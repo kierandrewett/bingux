@@ -139,7 +139,9 @@ other edit (a path, a connection, an access point, a rule) is `pencil`.
 
 The controls family is drawn by hand where a fork glyph cannot be placed on whole pixels or is the wrong picture: the
 chevrons (`chevron-right`, `chevron-left`, `pan-*`) are 1.5 px polylines with a mitred point and a sharp inner angle;
-`list-bullets` and `squares-four` sit on whole pixels (2 px bars and dots on rows 2-4, 7-9, 12-14; four 5 px squares);
+`list-bullets` and `squares-four` sit on whole pixels (2 px bars and dots on rows 2-4, 7-9, 12-14; four 5 px squares),
+and so do the four `text-align-*` icons (four 2 px bars on rows 1-3, 5-7, 9-11, 13-15, long and short, as a 1.5 px
+bar would blur); `arrow-up-line` is `arrow-down-line` turned upside down;
 `squares-overlap` draws both sheets with one radius; `corners-out` and `corners-in` are four corner brackets, out and
 in, as lucide's maximize and minimize; `gear` is one cog (a ring, eight tapered teeth, a round hole); `sun` is a true
 circle with eight rays; `power` is a true circle in a 1.5 px stroke (r 5.25, centre (8, 9), outer edge 2 to 14) open at

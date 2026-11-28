@@ -1,0 +1,5 @@
+<svg viewBox="0 0 16 16">
+  <line x1="8" y1="13.75" x2="8" y2="6" stroke="black" stroke-width="1.5"/>
+  <polyline points="4.25,9.5 8,5.75 11.75,9.5" stroke="black" stroke-width="1.5"/>
+  <line x1="2.75" y1="2.75" x2="13.25" y2="2.75" stroke="black" stroke-width="1.5"/>
+</svg>

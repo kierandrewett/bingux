@@ -5,24 +5,25 @@
 # `dx`/`dy` a translation; build.py adds the half pixel shift that leaves the fewest soft edges. Nothing is ever warped (docs/icons.md).
 # Directives below (read by labels.py): #policy <category>: files (fill/outline policy), #symmetric, #mark, #exempt <rule>, #mirror_rtl.
 
-#policy action: square-check crop square-pencil clock-ccw floppy-disk squares-overlap letters-aa asterisk brackets-square cursor-click brackets-angle quotes letter-b letter-i letter-t letter-s-strike link arrowhead repeat repeat-1 shuffle arrow-ccw pencil square-arrow-up window-sidebar person-arrows funnel corners-out squares-four list-bullets list-numbers pushpin window-inset arrow-cw corners-in frame-corners magnifier-plus magnifier-minus square-plus tabs window-split book-open translate file-magnifier bookmark-plus arrow-down-line check-line arrows-cw cursor square-dashed
-#policy control: chevron-right chevron-left plus dots-six minus star check lines-three chevron-down chevron-up bracket-arrow-right arrows-left-right power dots-three cross square square-arrow-up-right squares-overlap-left arrow-up arrow-left-right-bars bracket-bottom line-vertical
-#policy detail: folder-dashed notepad circle-slash file-doc window tablet hand-tap envelope subtitles phone sliders prompt eye-slash eye globe calendar glasses
+#policy action: square-check crop square-pencil clock-ccw floppy-disk squares-overlap letters-aa asterisk brackets-square cursor-click brackets-angle quotes letter-b letter-i letter-t letter-s-strike link arrowhead repeat repeat-1 shuffle arrow-ccw pencil square-arrow-up window-sidebar person-arrows funnel corners-out squares-four list-bullets list-numbers pushpin window-inset arrow-cw corners-in frame-corners magnifier-plus magnifier-minus square-plus tabs window-split book-open translate file-magnifier bookmark-plus arrow-down-line check-line arrows-cw cursor square-dashed arrow-uturn-left arrow-uturn-right scissors clipboard-text paperclip paper-plane text-align-left text-align-centre text-align-right text-align-justify letter-u-line arrow-up-line backspace
+#policy control: chevron-right chevron-left plus dots-six minus star check lines-three chevron-down chevron-up bracket-arrow-right arrows-left-right power dots-three cross square square-arrow-up-right squares-overlap-left arrow-up arrow-left-right-bars bracket-bottom line-vertical arrow-down
+#policy detail: folder-dashed notepad circle-slash file-doc window tablet hand-tap envelope subtitles phone sliders prompt eye-slash eye globe calendar glasses speech-bubble-text envelope-open fingerprint
 #policy drawn: wifi-cross wifi wifi-slash wifi-0 wifi-2 wifi-1 circle-arrow-up-right
 #policy indicator: waveform speaker-wave-2 speaker speaker-wave-1 speaker-cross battery-0 battery-0-bolt battery-10 battery-10-bolt battery-100 battery-100-check battery-100-bolt battery-20 battery-20-bolt battery-30 battery-30-bolt battery-40 battery-40-bolt battery-50 battery-50-bolt battery-60 battery-60-bolt battery-70 battery-70-bolt battery-80 battery-80-bolt battery-90 battery-90-bolt battery-exclamation bluetooth bluetooth-slash network-cross arrows-up-down network router
-#policy object: calculator puzzle-piece airplane file-pdf cube file music-notes headphones microphone microphone-slash speaker-box file-audio person bookmark camera webcam coffee-cup laptop key sun folder-open hard-drive folder folder-monitor folder-file-text folder-arrow-down folder-music-note folder-plus folder-image folder-person folder-file folder-play square-letters-aa image gamepad disc usb server devices moon-stars bell-slash package gauge bolt leaf gear bell easel printer monitor-arrow-up table file-text file-code house id-card trash video-camera moon padlock-open cookie map-pin mask
+#policy object: calculator puzzle-piece airplane file-pdf cube file music-notes headphones microphone microphone-slash speaker-box file-audio person bookmark camera webcam coffee-cup laptop key sun folder-open hard-drive folder folder-monitor folder-file-text folder-arrow-down folder-music-note folder-plus folder-image folder-person folder-file folder-play square-letters-aa image gamepad disc usb server devices moon-stars bell-slash package gauge bolt leaf gear bell easel printer monitor-arrow-up table file-text file-code house id-card trash video-camera moon padlock-open cookie map-pin mask archive-box tray flag tag cloud alarm-clock stopwatch credit-card person-plus lightbulb
 #policy section: palette keyboard mouse person-circle monitor-dock clock magnifier people monitor dots-nine
-#policy status: circle-cross circle-info triangle-exclamation circle-question eject pause play stop record rewind fast-forward skip-back skip-forward shield padlock circle-stop star-filled circle-play padlock-cross shield-check play-slash square-face-sad hourglass
+#policy status: circle-cross circle-info triangle-exclamation circle-question eject pause play stop record rewind fast-forward skip-back skip-forward shield padlock circle-stop star-filled circle-play padlock-cross shield-check play-slash square-face-sad hourglass heart
 #symmetric: person wifi wifi-1 wifi-2 wifi-0
 #mark: dots-six chevron-right chevron-left chevron-up chevron-down check plus minus cross square squares-overlap-left dots-three
 #exempt centre: speaker
 #exempt dots: wifi-slash
 # Icons that are flipped left to right when the interface reads right to left, because what they draw has a direction in the reading order: a
 # chevron or arrow that points forward or back, the panel a sidebar toggle shows at the start edge, a list's bullets at the start, a paper
-# plane that is sent. Not flipped: what is physical (a rotation, a speaker, a padlock, a fan), a media control (play points the way the
-# film runs), a check, a clock, a logo or a letter. design/rtl.md has the reasons. Checked by `build.py --check` and by the test
+# plane that is sent, undo and redo, the backspace key that points at the start. Not flipped: what is physical (a rotation, a speaker, a
+# padlock, a fan), a media control (play points the way the film runs), a check, a clock, a logo, a letter or a text alignment (left is
+# left). design/rtl.md has the reasons. Checked by `build.py --check` and by the test
 # `icons::tests::mirrored_icons_are_the_ones_labels_tsv_names`.
-#mirror_rtl: chevron-right chevron-left window-sidebar square-arrow-up list-bullets circle-question circle-arrow-up-right bracket-arrow-right
+#mirror_rtl: chevron-right chevron-left window-sidebar square-arrow-up list-bullets circle-question circle-arrow-up-right bracket-arrow-right arrow-uturn-left arrow-uturn-right paper-plane backspace
 
 wifi | Wi-Fi (sidebar), top-bar wireless; Wi-Fi list row, hero, top bar: full; Wi-Fi list row: good | Wi-Fi fan | custom: two 2 px arcs and a dot
 wifi-0 | Wi-Fi list row: no signal | ghost fan | custom: two 2 px arcs and a dot, all dim
@@ -250,3 +251,31 @@ bracket-bottom | Space (Browser Customise tray) | open bracket under the baselin
 line-vertical | Separator (Browser Customise tray) | vertical bar | custom: a 2 px bar, round ends
 square-face-sad | This tab crashed (Browser error page) | sad face on a tile | custom: a solid rounded square with a sad face cut out
 hourglass | The page is not responding (Browser error page) | hourglass | custom: a solid hourglass, corners rounded
+arrow-uturn-left | Undo (Text editor, Notes, Files, edit menus) | arrow curving back | ArrowUUpLeft bold
+arrow-uturn-right | Redo (Text editor, Notes, Files, edit menus) | arrow curving forward | ArrowUUpRight bold
+scissors | Cut (edit menus, Text editor, Files) | scissors | Scissors bold
+clipboard-text | Paste (edit menus, Text editor, Files) | clipboard with a written page | ClipboardText fill
+paperclip | Attach a file (Mail, chat, Browser forms) | paper clip | Paperclip bold
+archive-box | Archive (Mail), Compress (Files) | archive box | Archive fill
+tray | Inbox (Mail) | in-tray | Tray fill
+paper-plane | Send (Mail, chat) | paper plane | PaperPlaneTilt fill
+speech-bubble-text | Messages, comments, Send feedback | speech bubble with text | ChatCenteredText fill
+flag | Flag a message (Mail), Report a problem | flag | Flag fill
+tag | Tags and labels (Files, Mail, Notes) | label tag | Tag fill
+heart | Favourite (Media, Photos), Like | heart | Heart fill
+text-align-left | Align left (Text editor, Notes) | lines flush left | custom: four 2 px bars on whole pixel rows 1 to 3, 5 to 7, 9 to 11 and 13 to 15, long and short, flush left
+text-align-centre | Centre (Text editor, Notes) | lines centred | custom: the four bars of text-align-left, centred
+text-align-right | Align right (Text editor, Notes) | lines flush right | custom: the four bars of text-align-left, flush right
+text-align-justify | Justify (Text editor, Notes) | lines of one length | custom: the four bars of text-align-left, all long
+letter-u-line | Underline (Text editor, Notes slash menu) | underlined U | TextUnderline bold
+cloud | Online accounts, cloud storage; Weather: overcast | cloud | Cloud fill
+arrow-up-line | Upload (Files, Browser), Scroll to top | arrow up onto a line | custom: arrow-down-line turned upside down, a 1.5 px arrow up onto a 1.5 px line
+alarm-clock | Alarms (Clock), alarm notifications | alarm clock | Alarm fill
+stopwatch | Stopwatch and timers (Clock) | stopwatch | Timer fill
+credit-card | Payment methods (Browser autofill) | bank card | CreditCard fill
+fingerprint | Fingerprint login (Users, lock screen) | fingerprint | FingerprintSimple bold
+person-plus | Add user (Users), Add contact | person with a plus | UserPlus fill
+envelope-open | Mark as read (Mail) | open envelope | EnvelopeOpen fill
+lightbulb | Tips and suggestions (Settings, Welcome) | light bulb | Lightbulb fill
+arrow-down | Move down, sort descending | down arrow | ArrowDown bold
+backspace | Backspace (on-screen keyboard, Calculator) | backspace key | Backspace fill

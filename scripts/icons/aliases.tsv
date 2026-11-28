@@ -236,3 +236,31 @@ window	focus-top-bar
 window-inset	view-pip
 window-sidebar	sidebar-show
 window-split	split-view
+alarm-clock	alarm-clock	alarm
+archive-box	archive-box
+arrow-down	arrow-down	go-down
+arrow-up-line	arrow-up-line	go-top
+arrow-uturn-left	arrow-uturn-left	edit-undo
+arrow-uturn-right	arrow-uturn-right	edit-redo
+backspace	backspace
+clipboard-text	clipboard-text	edit-paste
+cloud	cloud	weather-overcast
+credit-card	credit-card
+envelope-open	envelope-open	mail-read
+fingerprint	fingerprint	auth-fingerprint
+flag	flag	mail-mark-important
+heart	heart	emblem-favorite
+letter-u-line	letter-u-line	format-text-underline
+lightbulb	lightbulb
+paper-plane	paper-plane	mail-send	document-send
+paperclip	paperclip	mail-attachment
+person-plus	person-plus	contact-new
+scissors	scissors	edit-cut
+speech-bubble-text	speech-bubble-text
+stopwatch	stopwatch
+tag	tag
+text-align-centre	text-align-centre	format-justify-center
+text-align-justify	text-align-justify	format-justify-fill
+text-align-left	text-align-left	format-justify-left
+text-align-right	text-align-right	format-justify-right
+tray	tray

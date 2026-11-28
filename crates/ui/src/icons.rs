@@ -302,6 +302,62 @@ pub enum Icon {
     SquareFaceSad,
     /// Not responding: an hourglass (Browser).
     Hourglass,
+    /// Undo: an arrow curving back (edit menus, Text editor, Files).
+    ArrowUturnLeft,
+    /// Redo: an arrow curving forward (edit menus, Text editor, Files).
+    ArrowUturnRight,
+    /// Cut: scissors (edit menus).
+    Scissors,
+    /// Paste: a clipboard with a written page (edit menus).
+    ClipboardText,
+    /// Attach a file: a paper clip (Mail, chat, forms).
+    Paperclip,
+    /// Archive (Mail), Compress (Files): an archive box.
+    ArchiveBox,
+    /// Inbox (Mail): an in-tray.
+    Tray,
+    /// Send (Mail, chat): a paper plane.
+    PaperPlane,
+    /// Messages, comments, feedback: a speech bubble with text.
+    SpeechBubbleText,
+    /// Flag a message (Mail), report a problem: a flag.
+    Flag,
+    /// Tags and labels (Files, Mail, Notes): a label tag.
+    Tag,
+    /// Favourite, like: a heart.
+    Heart,
+    /// Align left: four bars flush left (Text editor, Notes).
+    TextAlignLeft,
+    /// Centre: four bars centred (Text editor, Notes).
+    TextAlignCentre,
+    /// Align right: four bars flush right (Text editor, Notes).
+    TextAlignRight,
+    /// Justify: four bars of one length (Text editor, Notes).
+    TextAlignJustify,
+    /// Underline: an underlined U (Text editor, Notes).
+    LetterULine,
+    /// Online accounts, cloud storage, overcast weather: a cloud.
+    Cloud,
+    /// Upload, scroll to top: an arrow up onto a line.
+    ArrowUpLine,
+    /// Alarms (Clock): an alarm clock.
+    AlarmClock,
+    /// Stopwatch and timers (Clock): a stopwatch.
+    Stopwatch,
+    /// Payment methods (Browser autofill): a bank card.
+    CreditCard,
+    /// Fingerprint login (Users, lock screen): a fingerprint.
+    Fingerprint,
+    /// Add user, add contact: a person with a plus.
+    PersonPlus,
+    /// Mark as read (Mail): an open envelope.
+    EnvelopeOpen,
+    /// Tips and suggestions: a light bulb.
+    Lightbulb,
+    /// Move down, sort descending: a down arrow.
+    ArrowDown,
+    /// Backspace (on-screen keyboard, Calculator): the backspace key.
+    Backspace,
     /// Any icon of the chat fork at any weight, as the fork draws it (feature `chat-icons`).
     #[cfg(feature = "chat-icons")]
     Chat(crate::chat_icons::ChatIcon, crate::chat_icons::ChatWeight),
@@ -309,7 +365,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, in declaration order.
-    pub const ALL: [Icon; 204] = [
+    pub const ALL: [Icon; 232] = [
         Self::ChevronLeft,
         Self::ChevronRight,
         Self::WindowSidebar,
@@ -514,6 +570,34 @@ impl Icon {
         Self::LineVertical,
         Self::SquareFaceSad,
         Self::Hourglass,
+        Self::ArrowUturnLeft,
+        Self::ArrowUturnRight,
+        Self::Scissors,
+        Self::ClipboardText,
+        Self::Paperclip,
+        Self::ArchiveBox,
+        Self::Tray,
+        Self::PaperPlane,
+        Self::SpeechBubbleText,
+        Self::Flag,
+        Self::Tag,
+        Self::Heart,
+        Self::TextAlignLeft,
+        Self::TextAlignCentre,
+        Self::TextAlignRight,
+        Self::TextAlignJustify,
+        Self::LetterULine,
+        Self::Cloud,
+        Self::ArrowUpLine,
+        Self::AlarmClock,
+        Self::Stopwatch,
+        Self::CreditCard,
+        Self::Fingerprint,
+        Self::PersonPlus,
+        Self::EnvelopeOpen,
+        Self::Lightbulb,
+        Self::ArrowDown,
+        Self::Backspace,
     ];
 
     /// The embedded SVG source for this icon.
@@ -786,6 +870,34 @@ impl Icon {
             Self::LineVertical => include_bytes!("../icons/line-vertical-symbolic.svg"),
             Self::SquareFaceSad => include_bytes!("../icons/square-face-sad-symbolic.svg"),
             Self::Hourglass => include_bytes!("../icons/hourglass-symbolic.svg"),
+            Self::ArrowUturnLeft => include_bytes!("../icons/arrow-uturn-left-symbolic.svg"),
+            Self::ArrowUturnRight => include_bytes!("../icons/arrow-uturn-right-symbolic.svg"),
+            Self::Scissors => include_bytes!("../icons/scissors-symbolic.svg"),
+            Self::ClipboardText => include_bytes!("../icons/clipboard-text-symbolic.svg"),
+            Self::Paperclip => include_bytes!("../icons/paperclip-symbolic.svg"),
+            Self::ArchiveBox => include_bytes!("../icons/archive-box-symbolic.svg"),
+            Self::Tray => include_bytes!("../icons/tray-symbolic.svg"),
+            Self::PaperPlane => include_bytes!("../icons/paper-plane-symbolic.svg"),
+            Self::SpeechBubbleText => include_bytes!("../icons/speech-bubble-text-symbolic.svg"),
+            Self::Flag => include_bytes!("../icons/flag-symbolic.svg"),
+            Self::Tag => include_bytes!("../icons/tag-symbolic.svg"),
+            Self::Heart => include_bytes!("../icons/heart-symbolic.svg"),
+            Self::TextAlignLeft => include_bytes!("../icons/text-align-left-symbolic.svg"),
+            Self::TextAlignCentre => include_bytes!("../icons/text-align-centre-symbolic.svg"),
+            Self::TextAlignRight => include_bytes!("../icons/text-align-right-symbolic.svg"),
+            Self::TextAlignJustify => include_bytes!("../icons/text-align-justify-symbolic.svg"),
+            Self::LetterULine => include_bytes!("../icons/letter-u-line-symbolic.svg"),
+            Self::Cloud => include_bytes!("../icons/cloud-symbolic.svg"),
+            Self::ArrowUpLine => include_bytes!("../icons/arrow-up-line-symbolic.svg"),
+            Self::AlarmClock => include_bytes!("../icons/alarm-clock-symbolic.svg"),
+            Self::Stopwatch => include_bytes!("../icons/stopwatch-symbolic.svg"),
+            Self::CreditCard => include_bytes!("../icons/credit-card-symbolic.svg"),
+            Self::Fingerprint => include_bytes!("../icons/fingerprint-symbolic.svg"),
+            Self::PersonPlus => include_bytes!("../icons/person-plus-symbolic.svg"),
+            Self::EnvelopeOpen => include_bytes!("../icons/envelope-open-symbolic.svg"),
+            Self::Lightbulb => include_bytes!("../icons/lightbulb-symbolic.svg"),
+            Self::ArrowDown => include_bytes!("../icons/arrow-down-symbolic.svg"),
+            Self::Backspace => include_bytes!("../icons/backspace-symbolic.svg"),
             #[cfg(feature = "chat-icons")]
             // A weight the fork lacks is drawn in the regular weight, which every fork icon has.
             Self::Chat(icon, weight) => icon
@@ -881,6 +993,10 @@ impl Icon {
                 | Self::CircleQuestion
                 | Self::CircleArrowUpRight
                 | Self::BracketArrowRight
+                | Self::ArrowUturnLeft
+                | Self::ArrowUturnRight
+                | Self::PaperPlane
+                | Self::Backspace
         )
     }
 

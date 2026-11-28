@@ -65,3 +65,19 @@ letter-s-strike brackets-angle quotes link
 arrow-up square-plus tabs window-split mask book-open translate file-magnifier
 glasses bookmark-plus arrow-down-line check-line arrows-cw padlock-open padlock-cross shield-check cookie
 map-pin play-slash arrow-left-right-bars bracket-bottom line-vertical square-face-sad hourglass
+
+[editing]
+arrow-uturn-left arrow-uturn-right scissors squares-overlap clipboard-text trash backspace
+arrow-up arrow-down arrow-up-line arrow-down-line
+
+[text-formatting]
+letter-b letter-i letter-u-line letter-s-strike list-bullets list-numbers
+text-align-left text-align-centre text-align-right text-align-justify
+
+[mail-and-messages]
+envelope envelope-open tray archive-box paper-plane paperclip
+flag tag speech-bubble-text heart
+
+[clock-accounts-and-tips]
+clock alarm-clock stopwatch hourglass
+person person-plus fingerprint credit-card cloud lightbulb
