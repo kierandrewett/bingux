@@ -98,11 +98,11 @@ There are two weights.
 
 Other stroke widths, and only where named:
 
-| Width | Only for                                                                                                                                                                                                 |
-| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2 px  | a lone open line beside a solid mass (the padlock shackle), the drawn Wi-Fi family's arcs, the Desktop monitor's frame, the mark of a corner badge, a mark cut out of a large solid (the battery's tick) |
-| 1 px  | never a line on its own: the stroke that rounds a filled shape's corners (`pencil`), a cut, and text lines on a page knocked out of a solid (`folder-file-text`)                                         |
-| 3 px  | a cut only                                                                                                                                                                                               |
+| Width | Only for                                                                                                                                                         |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2 px  | the drawn Wi-Fi family's arcs, the mark of a corner badge, a mark cut out of a large solid (the battery's tick)                                                  |
+| 1 px  | never a line on its own: the stroke that rounds a filled shape's corners (`pencil`), a cut, and text lines on a page knocked out of a solid (`folder-file-text`) |
+| 3 px  | a cut only                                                                                                                                                       |
 
 The fork's `regular` weight (1 px wire) is not used: at 16 px it reads thin, small and rounder than the fills beside
 it, because the fork's corner radius is large next to a 1 px line. A named icon is never thickened or thinned to a
@@ -110,8 +110,9 @@ whole pixel (an offset with round joins also rounds the corners): a 1.5 px strok
 edge, which is how it looks, and is accepted.
 
 **One icon, one weight.** An outline icon may hold small solid parts (a dot, a keyhole: 3 px at most). A solid icon
-may hold 1.5 px lines for thin parts (the tab behind `tabs`, a slash). A 2 px solid bar inside a 1.5 px outline is
-two weights (the old pack `window-split`).
+may hold 1.5 px lines for thin parts (the tab behind `tabs`, a slash, the padlock's shackle, the hotspot's arcs). A
+2 px solid bar inside a 1.5 px outline is two weights (the old `window-split`), and so is a 2 px line beside a solid
+(the padlock's and the hotspot's old 2 px strokes, redrawn at 1.5 px in round 3).
 
 ### Which weight: the category
 
@@ -120,16 +121,16 @@ take, and `build.py --check` fails a fork icon whose weight does not match. Choo
 what the thing is, outline when its inner structure does (a globe's meridians, a calendar's dates). The look is the
 one released in `5d49113`.
 
-| Category    | Weight           | What belongs there                                                                                                                                                                                                                                                               |
-| ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `object`    | `fill`           | Things: devices (laptop, printer, webcam, headphones), places (folders, home, trash), tools, lock, bell, sun/moon, cookie, map pin, the private-window mask                                                                                                                      |
-| `status`    | `fill`           | Badges whose meaning is the mass: error, info, warning, help, secure/insecure, VPN, play, pause, eject, starred, trackers blocked, tab crashed, not responding                                                                                                                   |
-| `detail`    | `bold` or `fill` | Things recognised by their inner structure: globe (`bold`), envelope, calendar with dates, text and document files, eye (`fill`), touchpad, reading glasses (`bold`); the phone and the tablet are drawn                                                                         |
-| `section`   | `bold` or `fill` | The settings sidebar: Network, Bluetooth, Search, Power and Applications (`DotsNine`: nine round dots) are outlines; Displays, Sound, Appearance, Accessibility, Date and time, Users, Mouse and About are fills; the Keyboard and the Desktop (a monitor with a dock) are drawn |
-| `action`    | `bold` or `fill` | Verbs: share, refresh, search, zoom, rotate, sync, download, new tab, reader view (`bold`); delete, filter, sidebar toggle, bookmark this page (`fill`); copy, edit, full screen, list and grid views are drawn                                                                  |
-| `indicator` | `bold` or `fill` | Levels and states: wired network (`fill`); volume (`fill`); battery, Bluetooth and the hotspot are drawn by hand (`custom`)                                                                                                                                                      |
-| `control`   | `bold`           | Tick, plus, minus, close, menu, more, drag handle, window controls, outline star, up arrow, the toolbar's space marks; the chevrons, power and window-new are drawn                                                                                                              |
-| `drawn`     | strokes          | Drawn by hand: the Wi-Fi family (two 2 px arcs and a dot, symmetric about x = 8), the symbolic-link badge, never a fork glyph                                                                                                                                                    |
+| Category    | Weight           | What belongs there                                                                                                                                                                                                                                                                               |
+| ----------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `object`    | `fill`           | Things: devices (laptop, printer, webcam, headphones), places (folders, home, trash), tools, lock, bell, sun/moon, cookie, map pin, the private-window mask                                                                                                                                      |
+| `status`    | `fill`           | Badges whose meaning is the mass: error, info, warning, help, secure/insecure, VPN, play, pause, eject, starred, trackers blocked, tab crashed, not responding                                                                                                                                   |
+| `detail`    | `bold` or `fill` | Things recognised by their inner structure: globe (`bold`), envelope, calendar with dates, text and document files, eye (`fill`), touchpad, reading glasses (`bold`); the phone and the tablet are drawn                                                                                         |
+| `section`   | `bold` or `fill` | The settings sidebar: Network, Bluetooth, Search, Power and Applications (`DotsNine`: nine round dots) are outlines; Displays, Sound, Appearance, Accessibility, Date and time, Users, Mouse and About are fills; the Keyboard is drawn; the Desktop is the Displays monitor with a dock cut out |
+| `action`    | `bold` or `fill` | Verbs: share, refresh, search, zoom, rotate, sync, download, new tab (`bold`); delete, filter, sidebar toggle, bookmark this page, reader view (`fill`); copy, edit, full screen, list and grid views are drawn                                                                                  |
+| `indicator` | `bold` or `fill` | Levels and states: wired network (`fill`); volume (`fill`); battery, Bluetooth and the hotspot are drawn by hand (`custom`)                                                                                                                                                                      |
+| `control`   | `bold`           | Tick, plus, minus, close, menu, more, drag handle, window controls, outline star, up arrow, the toolbar's space marks; the chevrons, power and window-new are drawn                                                                                                                              |
+| `drawn`     | strokes          | Drawn by hand: the Wi-Fi family (two 2 px arcs and a dot, symmetric about x = 8), the symbolic-link badge, never a fork glyph                                                                                                                                                                    |
 
 Default applications: Web, Mail, Calendar, Text and Documents are fills, like Files, Photos, Music and Video; Text and
 Documents have their own icons (`file-text`, `file-doc`) so changing them never changes
@@ -140,9 +141,9 @@ The controls family is drawn by hand where a fork glyph cannot be placed on whol
 chevrons (`chevron-right`, `chevron-left`, `pan-*`) are 1.5 px polylines with a mitred point and a sharp inner angle;
 `list-bullets` and `squares-four` sit on whole pixels (2 px bars and dots on rows 2-4, 7-9, 12-14; four 5 px squares);
 `squares-overlap` draws both sheets with one radius; `corners-out` and `corners-in` are four corner brackets, out and
-in, as lucide's maximize and minimize; `gear` and `gear` are one cog (a ring, eight tapered
-teeth, a round hole); `sun` is a true circle with eight rays; `power` is a true circle (r 5,
-centre (8, 9)) open at the top, with the bar above it; `gauge` keeps its needle inside the dial.
+in, as lucide's maximize and minimize; `gear` is one cog (a ring, eight tapered teeth, a round hole); `sun` is a true
+circle with eight rays; `power` is a true circle in a 1.5 px stroke (r 5.25, centre (8, 9), outer edge 2 to 14) open at
+the top, with the bar above it; `gauge` keeps its needle inside the dial.
 
 ## Corners
 
@@ -271,7 +272,7 @@ the fork glyph or drawing, and its category. Mappings that were weak, and what w
 | --------------------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `hand-tap`                                                                        | `HandPointing` regular                             | 1 px wire, thinner than its neighbours                               | `HandTap` bold, as in `5d49113`                                                                                           |
 | `shield`                                                                          | `Shield` fill                                      | a plain shield                                                       | `ShieldCheckered` fill: the chequer of Material's VPN icon                                                                |
-| `preferences-desktop-wallpaper` (now `monitor-dock`)                              | `ImageSquare` bold                                 | a picture is the wallpaper, not the Desktop page                     | drawn: a monitor on a stand with a dock pill inside                                                                       |
+| `preferences-desktop-wallpaper` (now `monitor-dock`)                              | `ImageSquare` bold                                 | a picture is the wallpaper, not the Desktop page                     | `monitor`'s own `Monitor` fill with a dock pill cut out of the screen, so the monitor family is one drawing               |
 | `dots-nine`                                                                       | solid nine-dot square                              | a solid blob                                                         | `DotsNine` bold (nine round dots, no mass)                                                                                |
 | `tablet`, `phone`                                                                 | `DeviceTablet`, `DeviceMobile` fill                | two plain rounded rectangles, neither read as a tablet or a phone    | drawn: a landscape 14 x 10 body and a tall 6 x 14 body, each with a screen and a home button cut out                      |
 | `globe`, `envelope`, `calendar`                                                   | `Globe`, `EnvelopeSimple`, `CalendarBlank` fill    | the globe's filled disc hid its meridians; the calendar had no dates | `Globe` bold, `EnvelopeSimple` fill, `CalendarDots` fill                                                                  |

@@ -1,3 +1,5 @@
 <svg viewBox="0 0 16 16">
-  <fork name="AppWindow" weight="fill" mode="exact"/>
+  <fork name="AppWindow" weight="fill" mirror="right" dx="-0.5" dy="-0.5" align="none"/>
+  <circle cx="8.75" cy="4.75" r="0.75" fill="black" data-op="cut"/>
+  <circle cx="11.25" cy="4.75" r="0.75" fill="black" data-op="cut"/>
 </svg>

@@ -29,8 +29,8 @@ wifi-0 | Wi-Fi list row: no signal | ghost fan | custom: two 2 px arcs and a dot
 wifi-1 | Wi-Fi list row: weak | lit dot | custom: the dot, both arcs dim
 wifi-2 | Wi-Fi list row: ok | dot and inner arc | custom: dot and inner arc, the outer arc dim
 wifi-slash | Wi-Fi off | fan with slash | custom: two 2 px arcs and a dot, a slash with a 1 px gap cut around it
-padlock | Wi-Fi list row: secured network | padlock | custom: a rounded body, a round shackle and a keyhole
-router | Hotspot | Wi-Fi over a router | custom: two arcs and a dot over a rounded base with a light
+padlock | Wi-Fi list row: secured network | padlock | custom: a rounded body, a 1.5 px round shackle and a keyhole
+router | Hotspot | Wi-Fi over a router | custom: two 1.5 px arcs and a dot over a rounded solid base with a light cut out
 wifi-cross | top bar: no network | fan with x | custom: two 2 px arcs and a dot, an x at the lower right with a gap cut around it
 network-cross | top bar: network problem | network with x | custom: the filled Network glyph, an x at the lower right with a gap cut around it
 network | Network (sidebar), wired connection row, top-bar wired | wired network | Network fill
@@ -59,7 +59,7 @@ fast-forward | Forward 10 seconds (media controls) | fast forward | FastForward 
 bell | Notifications (top bar) | bell | Bell fill
 bell-slash | Do not disturb (top bar, Control Centre) | bell with slash | BellSlash fill
 dots-nine | Applications (sidebar), top-bar launcher | grid of nine dots | DotsNine bold
-power | Power (top bar, power menu) | power symbol | custom: a 2 px circle (r 5, centre (8, 9)) open at the top, a 2 px bar from y 2 to 8
+power | Power (top bar, power menu) | power symbol | custom: a 1.5 px circle (r 5.25, centre (8, 9)) open at the top, a 1.5 px bar from y 2 to 8.75
 bracket-arrow-right | Log Out (power menu) | arrow leaving a door | SignOut bold
 person-arrows | Switch User (power menu) | person with swap arrows | UserSwitch fill scale=0.98
 battery-100 | Power (sidebar), battery full | battery filled to the top | custom: a rounded body filled to the level, the rest dim, and a nub
@@ -94,7 +94,7 @@ moon-stars | Night light | moon and stars | MoonStars fill
 moon | Dark style | moon | Moon fill
 person-circle | Accessibility (sidebar) | person in circle | PersonSimpleCircle fill
 palette | Appearance (sidebar) | palette | Palette fill
-monitor-dock | Desktop (sidebar) | monitor with a dock | custom: a 2 px monitor outline on a stand, a dock pill inside it
+monitor-dock | Desktop (sidebar) | monitor with a dock | custom: the Monitor fill of monitor, a dock pill cut out of the screen
 monitor | Displays (sidebar), display device | monitor | Monitor fill
 monitor-arrow-up | Screen sharing (top-bar privacy indicator) | monitor with an arrow | MonitorArrowUp fill
 magnifier | Search (sidebar, search fields) | magnifier | MagnifyingGlass bold
@@ -127,7 +127,7 @@ lines-three | Main menu button | hamburger | List bold
 dots-three | More actions | three dots | DotsThreeVertical bold
 arrow-cw | Refresh; Rotate; Restart (power menu) | circular arrow | ArrowClockwise bold
 window-sidebar | Show sidebar | window with side pane | SidebarSimple fill
-window | Top bar | window with title bar | AppWindow fill
+window | Top bar | window with title bar | custom: the AppWindow fill body, its two title-bar dots cut out at the top right
 squares-overlap | Copy | two sheets | custom: two 1.5 px rounded squares of one radius, the back one cut away where the front one is
 trash | Forget, Trash; Delete | trash can | Trash fill
 funnel | Filter | funnel | Funnel fill
@@ -200,7 +200,7 @@ table | Spreadsheet (file list, grid, properties, tab titles) | table | Table fi
 easel | Presentation (file list, grid, properties, tab titles) | slide on an easel | PresentationChart fill
 circle-stop | Force quit, stop searching (shell) | circled stop | StopCircle fill
 circle-play | Run an action (search result, shell) | circled play | PlayCircle fill
-pushpin | Pin to the dock (shell) | push pin | custom: a solid thumbtack: cap, shaft, flange and needle on whole pixel columns
+pushpin | Pin to the dock (shell) | push pin | custom: a solid thumbtack tilted 45 degrees: cap, shaft, flange and needle, head top right
 prompt | Terminal (shell sidebar, desktop widget) | terminal prompt | Terminal bold
 notepad | Notes (shell sidebar, desktop widget) | notepad | Notepad fill
 circle-slash | Action not available (on-screen display) | prohibited | Prohibit bold
@@ -231,7 +231,7 @@ square-plus | New tab (Browser main menu, Customise tray, Settings) | square wit
 tabs | Tab groups (Browser rail, group actions) | tab with one behind it | custom: a solid tab with a dot and a label cut out, a 1.5 px bar behind it
 window-split | Split view (Browser tray, split handle) | window cut in two | custom: a 1.5 px rounded square cut by a 1.5 px divider
 mask | Private window (Browser header mark, main menu) | domino mask | custom: a solid mask with two eyes cut out
-book-open | Reader view (Browser address chip, tray) | open book | custom: an open book in 1.5 px outline
+book-open | Reader view (Browser address chip, tray) | open book | custom: a solid open book, two bowed pages meeting at a point below the spine, the spine cut out
 translate | Translate (Browser address chip, Languages settings) | the characters 文A | Translate bold
 file-magnifier | Find in page (Browser tray, main menu) | page with a magnifier | custom: a 1.5 px page with a magnifier knocked out over its corner
 glasses | Reading list (Browser rail, toolbar, Library) | glasses | custom: two 1.5 px rings, a bridge and the temples
@@ -239,8 +239,8 @@ bookmark-plus | Bookmark this page (Browser Library, Bookmark button) | bookmark
 arrow-down-line | Downloads (Browser toolbar, rail, Settings) | arrow onto a line | custom: a 1.5 px arrow onto a 1.5 px line
 check-line | A finished download (Browser downloads panel) | tick onto a line | custom: a 1.5 px tick onto the download line
 arrows-cw | Sync (Browser Settings) | two arrows chasing round | ArrowsClockwise bold
-padlock-open | Not secure, http (Browser address chip, site card) | open padlock | custom: the padlock body with the shackle lifted open on the left
-padlock-cross | Certificate not valid (Browser address chip, site card) | padlock with a cross | custom: the padlock body with a 1.5 px cross cut out
+padlock-open | Not secure, http (Browser address chip, site card) | open padlock | custom: the padlock body with the 1.5 px shackle lifted open on the left
+padlock-cross | Certificate not valid (Browser address chip, site card) | padlock with a cross | custom: the padlock body with a 1.5 px cross cut out, the 1.5 px shackle
 shield-check | Trackers blocked on this page (Browser omnibox, privacy report) | shield with a tick | ShieldCheck fill
 cookie | Cookies and site data (Browser site card) | bitten biscuit | custom: a solid disc, a bite and four chips cut out
 map-pin | Location permission (Browser prompts, site card) | map pin | custom: a solid map pin with a round hole
