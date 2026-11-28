@@ -201,7 +201,7 @@ table | Spreadsheet (file list, grid, properties, tab titles) | table | Table fi
 easel | Presentation (file list, grid, properties, tab titles) | slide on an easel | PresentationChart fill
 circle-stop | Force quit, stop searching (shell) | circled stop | StopCircle fill
 circle-play | Run an action (search result, shell) | circled play | PlayCircle fill
-pushpin | Pin to the dock (shell) | push pin | custom: a solid thumbtack tilted 45 degrees: cap, shaft, flange and needle, head top right
+pushpin | Pin to the dock (shell) | push pin | custom: a solid thumbtack tilted 45 degrees: cap, tapered body, flange and a short round-ended needle, head top left
 prompt | Terminal (shell sidebar, desktop widget) | terminal prompt | Terminal bold
 notepad | Notes (shell sidebar, desktop widget) | notepad | Notepad fill
 circle-slash | Action not available (on-screen display) | prohibited | Prohibit bold
