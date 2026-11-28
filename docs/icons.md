@@ -6,8 +6,8 @@ application _uses_ an icon (`icon(Icon::Search, IconSize::Control, colour)`, the
 [Bingux: Icons canvas](https://doop.drewett.dev/c/U36E5dVEoo) (bingux-doop `frames/icons/30-guidelines.mjs`); in them
 the squares are an icon's real 16 px pixels and the thin blue line is its vector outline.
 
-There is one set. The glyphs the Browser design once drew in a separate Doop "pack" are in it
-(`feat/icon-set`, 2026-11-27); nothing outside `scripts/icons/src` is a Bingux symbolic icon.
+There is one set: every Bingux symbolic icon is a source in `scripts/icons/src`, and nothing outside it is a Bingux
+symbolic icon. No icon belongs to a pack or a category of origin; an old name an icon had is an alias in `aliases.tsv`.
 
 | Path                                  | What it is                                                                   |
 | ------------------------------------- | ---------------------------------------------------------------------------- |
@@ -248,8 +248,8 @@ the Adwaita-style names the files still carry on this branch become aliases when
 
 - **Logos and marks.** A third-party logo (an extension, a website, a company) is an image, shown in its own colours as
   the image its owner ships: a favicon tile, an extension's icon, an app icon. It is never redrawn as a symbolic icon
-  and never goes in `scripts/icons`. The Doop pack's `ublock-origin` (the uO shield) and `shield-keyhole` (a
-  shield with a keyhole) were exactly that and were deleted; the Browser shows the extensions' own images.
+  and never goes in `scripts/icons`. The Browser's `ublock-origin` (the uO shield) and `shield-keyhole` (a shield
+  with a keyhole) drawings were exactly that and were deleted; the Browser shows the extensions' own images.
   A standard symbol that is the concept stays a set icon (the Bluetooth rune, USB).
 - **Colour icons.** The Files app's file and folder icons (34: the 22 file families, ten folders, the Trash empty and
   full) are lit, rounded pictures in the style of the Files app icon, not tinted glyphs. They are their own set:
@@ -291,7 +291,7 @@ the fork glyph or drawing, and its category. Mappings that were weak, and what w
 | `x-office-document`, `x-office-spreadsheet`, `x-office-presentation`              | a page marked DOC, XLS, PPT                        | a file extension is not a picture, and DOC is `file-doc`             | removed: documents are `file-text`, spreadsheets `table`, presentations `easel`                                           |
 | `waveform`                                                                        | `Waveform` bold                                    | the Sound page's fallback device is not a sound card                 | the Sound page uses `Icon::Sound`; the file stays for the shell's Bluetooth devices (BlueZ names it)                      |
 | `square-pencil`                                                                   | `NotePencil` fill                                  | used for every edit, and a pencil that looked odd                    | drawn pencil; `pencil` is the general edit icon                                                                           |
-| the Doop pack's 24 Browser glyphs                                                 | a separate set in bingux-doop                      | two sets, two rule books                                             | in the crate (`feat/icon-set`); `shield` and `puzzle-piece` were `shield` and `puzzle-piece`                              |
+| the Browser's 24 glyphs                                                           | drawn in bingux-doop, outside the set              | two sets, two rule books                                             | in the one set (`feat/icon-set`) under shape names; their old names are aliases in `aliases.tsv`                          |
 
 The Adwaita names the shell used to take from the Adwaita theme, and what replaced each, are in
 [design/icon-adwaita-replacement.md](../design/icon-adwaita-replacement.md).
