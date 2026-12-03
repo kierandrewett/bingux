@@ -85,7 +85,13 @@ pub enum Look {
 pub fn page(look: Look, hue: f32, scroll: f32, width: u32, height: u32, scale: f32) -> Vec<u8> {
     let mut canvas = Canvas::new(width, height, scale);
     let logical_width = width as f32 / scale;
-    canvas.fill(0.0, 0.0, logical_width, height as f32 / scale, [255, 255, 255]);
+    canvas.fill(
+        0.0,
+        0.0,
+        logical_width,
+        height as f32 / scale,
+        [255, 255, 255],
+    );
     if look == Look::Blank {
         return canvas.bytes;
     }
@@ -98,12 +104,24 @@ pub fn page(look: Look, hue: f32, scroll: f32, width: u32, height: u32, scale: f
     canvas.fill(0.0, at(0.0), logical_width, 56.0, accent);
     canvas.fill(24.0, at(18.0), 96.0, 20.0, [255, 255, 255]);
     for index in 0..4 {
-        canvas.fill(logical_width - 360.0 + index as f32 * 84.0, at(22.0), 64.0, 12.0, soft);
+        canvas.fill(
+            logical_width - 360.0 + index as f32 * 84.0,
+            at(22.0),
+            64.0,
+            12.0,
+            soft,
+        );
     }
     match look {
         Look::Video => {
             canvas.fill(24.0, at(80.0), logical_width - 48.0, 360.0, [20, 22, 26]);
-            canvas.fill(logical_width / 2.0 - 24.0, at(240.0), 48.0, 48.0, [240, 240, 240]);
+            canvas.fill(
+                logical_width / 2.0 - 24.0,
+                at(240.0),
+                48.0,
+                48.0,
+                [240, 240, 240],
+            );
             canvas.fill(24.0, at(420.0), logical_width - 48.0, 6.0, [90, 92, 98]);
             canvas.fill(24.0, at(420.0), (logical_width - 48.0) * 0.37, 6.0, accent);
         }
@@ -130,7 +148,13 @@ pub fn page(look: Look, hue: f32, scroll: f32, width: u32, height: u32, scale: f
             }
             // More below the fold, so the page scrolls.
             for block in 0..6 {
-                canvas.fill(24.0, at(760.0 + block as f32 * 170.0), logical_width - 48.0, 120.0, if block % 2 == 0 { soft } else { faint });
+                canvas.fill(
+                    24.0,
+                    at(760.0 + block as f32 * 170.0),
+                    logical_width - 48.0,
+                    120.0,
+                    if block % 2 == 0 { soft } else { faint },
+                );
             }
         }
     }
@@ -159,7 +183,11 @@ mod tests {
         let scrolled = page(Look::Site, 210.0, 56.0, 400, 300, 1.0);
         let header = pixel(&top, 400, 10, 10);
         assert_ne!(header, [255, 255, 255], "the header is coloured at the top");
-        assert_eq!(pixel(&scrolled, 400, 10, 10), pixel(&top, 400, 10, 66), "what was 56 px down is at the top");
+        assert_eq!(
+            pixel(&scrolled, 400, 10, 10),
+            pixel(&top, 400, 10, 66),
+            "what was 56 px down is at the top"
+        );
     }
 
     #[test]

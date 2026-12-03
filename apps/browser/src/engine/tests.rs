@@ -167,10 +167,7 @@ fn an_engine_that_does_not_start_is_a_window_that_says_why_and_tries_again_when_
     );
     let mut browser = Browser::new(double.clone(), Options::default());
     browser.poll();
-    assert_eq!(
-        failed(&browser),
-        Some((FailureCause::ProfileUnsafe, true, 0))
-    );
+    assert_eq!(failed(&browser), Some((FailureCause::StartFailed, true, 0)));
     // The window opens on the page, with no tab asked of an engine that is not there.
     browser.open_first(&["example.com".to_string()]);
     assert!(browser.tabs.is_empty());
