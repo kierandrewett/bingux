@@ -262,7 +262,7 @@ impl Component for SettingsPage {
             )
             .footer(tr!("browser-permissions-footer"));
         let settings = &info.settings;
-        let mut engine = Group::new(tr!("browser-settings-engine-title"))
+        let engine = Group::new(tr!("browser-settings-engine-title"))
             .description(tr!("browser-settings-engine-description"))
             .row(property_row(
                 tr!("browser-settings-engine-title"),
@@ -307,9 +307,6 @@ impl Component for SettingsPage {
                 tr!("browser-settings-languages-label"),
                 settings.locales.clone(),
             ));
-        engine = engine.row(
-            row(tr!("browser-settings-sandbox-label")).subtitle(settings.sandbox_floor.clone()),
-        );
         let security = EngineRows::security_groups(info.security.as_ref());
         let content = page_column()
             .child(heading(tr!("browser-settings-title")))

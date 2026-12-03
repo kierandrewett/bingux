@@ -16,11 +16,11 @@ fn engine_of_today() -> Arc<TestDoubleBackend> {
     })
 }
 
-/// An engine that does not start because it does not trust the profile folder.
-fn engine_unsafe_profile() -> Arc<TestDoubleBackend> {
+/// An engine that does not start because its library is not there.
+fn engine_not_started() -> Arc<TestDoubleBackend> {
     TestDoubleBackend::failed_start(
-        FailureCause::ProfileUnsafe,
-        "profile_dir: /home/kieran/.local/share/bingux-browser/profile is writable by group or others.",
+        FailureCause::StartFailed,
+        "libvivarium.so.0: cannot open shared object file.",
     )
 }
 
@@ -82,8 +82,8 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
         ),
         scenario("engine-violation", &["example.com"], engine_violation),
         Scenario {
-            engine: Some(engine_unsafe_profile),
-            ..scenario("profile-unsafe", &[], nothing)
+            engine: Some(engine_not_started),
+            ..scenario("start-failed", &[], nothing)
         },
     ]
 }

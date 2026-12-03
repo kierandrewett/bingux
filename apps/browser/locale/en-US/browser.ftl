@@ -514,7 +514,6 @@ browser-settings-remote-label = Remote Settings
 browser-settings-webrtc-label = WebRTC addresses
 browser-settings-processes-label = Content processes
 browser-settings-languages-label = Languages
-browser-settings-sandbox-label = Required sandbox
 browser-settings-title = Settings
 # $server is the mirror the browser was started with.
 browser-settings-remote-mirror = Security data only, from { $server }
@@ -571,12 +570,6 @@ browser-engine-violation-description = The part that shows web pages did somethi
     }
 browser-engine-locked-title = This profile is in use
 browser-engine-locked-description = Another copy of the browser is using the same profile. Close it, then try again.
-browser-engine-sandbox-title = The browser could not start safely
-# $message is the engine's own account.
-browser-engine-sandbox-description = It could not set up the protection that keeps web pages away from your files, so it did not run: { $message }.
-browser-engine-unsafe-title = The profile folder is not safe
-# $message names the folder and the rule the engine gave.
-browser-engine-unsafe-description = The browser did not start because it does not trust its profile folder: { $message }. Make the folder yours alone (no access for anyone else, no links out of it), then try again.
 browser-engine-start-failed-title = The browser could not start
 browser-engine-start-failed-description = { $message }. Check how the browser was installed, then try again.
 # How the engine ended, for the person who searches for it.

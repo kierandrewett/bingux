@@ -140,9 +140,9 @@ fn a_restart_opens_every_tab_again_where_it_was_and_the_engine_is_ready_again() 
 fn a_restart_is_offered_only_when_the_engine_says_it_is_safe() {
     let (mut browser, double) = browser();
     double.fail_engine(
-        FailureCause::SandboxFloor,
-        "the sandbox level was not reached",
-        1,
+        FailureCause::ProtocolViolation,
+        "a frame was sent for a session that is not there",
+        0,
         false,
     );
     browser.poll();
@@ -162,8 +162,8 @@ fn a_restart_is_offered_only_when_the_engine_says_it_is_safe() {
 #[test]
 fn an_engine_that_does_not_start_is_a_window_that_says_why_and_tries_again_when_told() {
     let double = TestDoubleBackend::failed_start(
-        FailureCause::ProfileUnsafe,
-        "profile_dir: /p is writable by group or others.",
+        FailureCause::StartFailed,
+        "libvivarium.so.0: cannot open shared object file.",
     );
     let mut browser = Browser::new(double.clone(), Options::default());
     browser.poll();
@@ -178,7 +178,7 @@ fn an_engine_that_does_not_start_is_a_window_that_says_why_and_tries_again_when_
         browser.take_notices().is_empty(),
         "the page says why; no toast says it again"
     );
-    // The person fixed the folder.
+    // The person installed the library.
     double.fix_start();
     browser.restart_engine();
     browser.poll();
@@ -197,8 +197,8 @@ fn an_engine_that_does_not_start_is_a_window_that_says_why_and_tries_again_when_
 #[test]
 fn a_restart_that_does_not_work_keeps_saying_why_with_the_new_words() {
     let double = TestDoubleBackend::failed_start(
-        FailureCause::ProfileUnsafe,
-        "profile_dir: /p is writable by group or others.",
+        FailureCause::StartFailed,
+        "libvivarium.so.0: cannot open shared object file.",
     );
     let mut browser = Browser::new(double.clone(), Options::default());
     browser.poll();
@@ -206,7 +206,7 @@ fn a_restart_that_does_not_work_keeps_saying_why_with_the_new_words() {
     browser.poll();
     assert_eq!(
         failed(&browser).map(|(cause, ..)| cause),
-        Some(FailureCause::ProfileUnsafe)
+        Some(FailureCause::StartFailed)
     );
     let notices = browser.take_notices();
     assert!(

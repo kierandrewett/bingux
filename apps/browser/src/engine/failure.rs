@@ -28,20 +28,10 @@ impl EnginePage {
     }
 
     /// The words of the page for an engine that is gone. `message` is the
-    /// engine's or the library's own account (it names a folder and a rule when
-    /// the profile is not safe); `restartable` says a new engine may be started.
+    /// engine's or the library's own account; `restartable` says a new engine
+    /// may be started.
     pub fn of(cause: FailureCause, message: &str, code: u32, restartable: bool) -> Self {
-        // The library says "invalid configuration `profile_dir`: profile_dir: ..." for a refused
-        // folder: the person needs the folder and the rule, once.
-        let message = message.trim();
-        let message = message
-            .strip_prefix("invalid configuration")
-            .and_then(|rest| rest.split_once("`: ").map(|(_, rest)| rest))
-            .unwrap_or(message);
-        let message = message
-            .strip_prefix("profile_dir: ")
-            .unwrap_or(message)
-            .trim_end_matches('.');
+        let message = message.trim().trim_end_matches('.');
         let restart = if restartable { "yes" } else { "no" };
         let (icon, title, text) = match cause {
             FailureCause::Crashed => (
@@ -62,16 +52,6 @@ impl EnginePage {
                 Icon::DialogWarning,
                 tr!("browser-engine-locked-title"),
                 tr!("browser-engine-locked-description"),
-            ),
-            FailureCause::SandboxFloor => (
-                Icon::DialogWarning,
-                tr!("browser-engine-sandbox-title"),
-                tr!("browser-engine-sandbox-description", message = message),
-            ),
-            FailureCause::ProfileUnsafe => (
-                Icon::DialogWarning,
-                tr!("browser-engine-unsafe-title"),
-                tr!("browser-engine-unsafe-description", message = message),
             ),
             FailureCause::StartFailed => (
                 Icon::DialogError,
@@ -116,55 +96,12 @@ mod tests {
     }
 
     #[test]
-    fn an_unsafe_profile_names_the_folder_and_the_rule_the_engine_gave() {
-        crate::locale::register();
-        let page = EnginePage::of(
-            FailureCause::ProfileUnsafe,
-            "profile_dir: /home/u/.local/share/bingux-browser/profile is writable by group or others.",
-            0,
-            true,
-        );
-        assert_eq!(page.title, "The profile folder is not safe");
-        assert!(page.text.contains(
-            "/home/u/.local/share/bingux-browser/profile is writable by group or others"
-        ));
-        assert!(
-            !page.text.contains(".."),
-            "one full stop, not two: {}",
-            page.text
-        );
-        assert!(page.restart, "the person fixes the folder and tries again");
-    }
-
-    #[test]
-    fn the_librarys_own_prefix_is_not_said_twice() {
-        crate::locale::register();
-        let page = EnginePage::of(
-            FailureCause::ProfileUnsafe,
-            "invalid configuration `profile_dir`: profile_dir: /p is writable by group or others (mode 0777); another user could replace its contents.",
-            0,
-            true,
-        );
-        assert!(
-            !page.text.contains("invalid configuration") && !page.text.contains("profile_dir"),
-            "{}",
-            page.text
-        );
-        assert!(
-            page.text
-                .contains("/p is writable by group or others (mode 0777)")
-        );
-    }
-
-    #[test]
     fn every_cause_has_a_page_with_a_title_and_words() {
         crate::locale::register();
         for cause in [
             FailureCause::Crashed,
             FailureCause::ProtocolViolation,
             FailureCause::ProfileLocked,
-            FailureCause::SandboxFloor,
-            FailureCause::ProfileUnsafe,
             FailureCause::StartFailed,
         ] {
             let page = EnginePage::of(cause, "a message.", 0, false);

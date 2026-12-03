@@ -26,7 +26,7 @@ impl Engine {
             },
         };
         // An engine that does not start is not a reason to exit: the window opens and says why
-        // (a profile folder that is not safe, a sandbox it cannot reach), and offers to try again.
+        // (a library that is not there, a configuration it refused), and offers to try again.
         Ok(Engine::new(bingux_ui::web_view::engine::start(
             Config::from_environment(folders),
         )))

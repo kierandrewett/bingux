@@ -11,7 +11,6 @@
 #                            them (engine/ and the store below it), for tests and development
 #   BINGUX_BROWSER_REMOTE_SETTINGS (off | security | mozilla) and
 #   BINGUX_BROWSER_REMOTE_SETTINGS_SERVER   where revocation data comes from
-#   BINGUX_BROWSER_FILE_DIRS extra folders file:// pages may read (path list)
 #   BINGUX_BROWSER_BUILD     debug (default; dependencies are optimised) or release
 #   CARGO_TARGET_DIR         where Cargo builds, default build/cargo under the repository
 #   --no-build               first argument: start what is already built
