@@ -130,8 +130,6 @@ pub struct EngineSettings {
     /// What a page's WebRTC connection may reveal about the machine, in words:
     /// the host's choice when it made one, else the engine's own fixed policy.
     pub webrtc_ip_policy: String,
-    /// The sandbox the engine must reach, or it does not start.
-    pub sandbox_floor: String,
 }
 
 /// Where the engine is in its start.

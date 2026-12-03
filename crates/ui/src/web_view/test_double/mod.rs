@@ -644,9 +644,6 @@ impl BrowserBackend for TestDoubleBackend {
                 webrtc_ip_policy:
                     "The engine's own fixed policy: no local or TCP addresses are shared"
                         .to_string(),
-                sandbox_floor:
-                    "Standard: web content level 6, network level 2, seccomp on every process"
-                        .to_string(),
             },
             security: inner.report.clone(),
         }
@@ -1168,7 +1165,6 @@ pub fn healthy_report() -> SecurityReport {
         key: key.to_string(),
         value: value.to_string(),
         status,
-        required: pid.is_some(),
         pid,
     };
     let mut entries = vec![

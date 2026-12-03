@@ -1,8 +1,8 @@
 //! The engine's requests in the control's words, and the control's answers
 //! in the engine's.
 //!
-//! The crate hands each request to a delegate method with the question (an
-//! `Ask` of its kind) and a typed `Responder` that answers it. The control
+//! The crate hands each request to a concern trait's method as an `Ask` of
+//! its kind: the question and the one-shot answer in one value. The control
 //! already has one model for questions: a [`Request`](crate::web_view::Request)
 //! out, a [`Response`] back. This module is the bridge between the two and
 //! adds no third: a question for the person becomes a control
@@ -22,7 +22,6 @@
 
 use std::path::{Path, PathBuf};
 
-use vivarium::certificates::{CertErrorFlags, CertErrorReply, CertErrorRequest, CertProblems};
 use vivarium::contextual_identities::ContextualIdentityId;
 use vivarium::downloads::{DownloadEvent, DownloadState as EngineDownload};
 use vivarium::error::Error;
@@ -38,7 +37,7 @@ use vivarium::prompts::{
     SelectRequest as EngineSelect,
 };
 use vivarium::request::{Remember, RequestId as EngineRequest, Responder};
-use vivarium::security::Origin;
+use vivarium::security::{CertErrorFlags, CertErrorReply, CertErrorRequest, CertProblems, Origin};
 
 use crate::web_view::backend::FindQuery;
 use crate::web_view::events::{Disposition, NewWindow, TabEvent};

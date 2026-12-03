@@ -5,7 +5,6 @@
 //! field arrives.
 
 use vivarium::diagnostics::ProcessReason;
-use vivarium::environment::{ColorScheme, Environment};
 use vivarium::error::{Error, Result, Status};
 use vivarium::input::{
     self as vi, Button, Buttons, ContextMenuOrigin, CursorKind, FocusMove, KeyAction, KeyLocation,
@@ -54,46 +53,6 @@ pub(super) fn pointer(event: &PointerEvent) -> vi::PointerEvent {
         .with_click_count(event.click_count);
     out.time_ns = now();
     out
-}
-
-/// The text colour for something drawn in `accent` (`0xAARRGGBB`): white as long
-/// as it keeps a contrast of 3 to 1 with it (the least WCAG asks of an
-/// interface component, and what the shell's blue and every Adwaita accent but
-/// the yellow ones are drawn with), else black.
-pub(super) fn on_accent(accent: u32) -> u32 {
-    let channel = |shift: u32| {
-        let value = f64::from((accent >> shift) & 0xFF) / 255.0;
-        if value <= 0.039_28 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let luminance = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
-    // Contrast with white is 1.05 / (luminance + 0.05): at least 3 below 0.30.
-    if luminance <= 0.30 {
-        0xFFFF_FFFF
-    } else {
-        0xFF00_0000
-    }
-}
-
-/// The engine-wide environment for the host's appearance. ABI 2.0 takes the
-/// colour scheme, the accent and a palette of system colours; the host's
-/// motion, contrast, text scale and locales have no field there, so pages
-/// keep the engine's own for those.
-pub(super) fn environment(
-    environment: &crate::web_view::environment::PageEnvironment,
-) -> Environment {
-    Environment {
-        color_scheme: Some(if environment.dark() {
-            ColorScheme::Dark
-        } else {
-            ColorScheme::Light
-        }),
-        accent: Some((environment.accent, on_accent(environment.accent))),
-        palette: None,
-    }
 }
 
 /// What a page sees for one notch of a wheel: three lines, as Firefox on GTK
@@ -295,46 +254,6 @@ mod tests {
     use super::*;
     use crate::web_view::environment::{PageEnvironment, PageScheme};
     use crate::web_view::input::Mods;
-
-    #[test]
-    fn the_hosts_appearance_becomes_the_engines_environment() {
-        let host = PageEnvironment {
-            scheme: PageScheme::Dark,
-            accent: 0xFF11_2233,
-            reduced_motion: true,
-            more_contrast: false,
-            text_scale: 1.5,
-            locales: vec!["de-DE".to_string()],
-        };
-        let engine = environment(&host);
-        assert_eq!(engine.color_scheme, Some(ColorScheme::Dark));
-        assert_eq!(
-            engine.accent,
-            Some((0xFF11_2233, 0xFFFF_FFFF)),
-            "white on a dark accent"
-        );
-        assert_eq!(
-            engine.palette, None,
-            "the engine keeps its own system colours"
-        );
-        assert_eq!(
-            environment(&PageEnvironment::default()).color_scheme,
-            Some(ColorScheme::Light)
-        );
-    }
-
-    #[test]
-    fn the_text_on_the_accent_is_the_one_that_can_be_read() {
-        assert_eq!(
-            on_accent(0xFF35_84E4),
-            0xFFFF_FFFF,
-            "the shell's blue takes white"
-        );
-        assert_eq!(on_accent(0xFF26_A269), 0xFFFF_FFFF, "a green takes white");
-        assert_eq!(on_accent(0xFFF6_D32D), 0xFF00_0000, "a yellow takes black");
-        assert_eq!(on_accent(0xFF00_0000), 0xFFFF_FFFF);
-        assert_eq!(on_accent(0xFFFF_FFFF), 0xFF00_0000);
-    }
 
     #[test]
     fn a_process_that_went_away_is_crashed_or_killed() {

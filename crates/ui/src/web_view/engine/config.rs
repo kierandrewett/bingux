@@ -1,5 +1,5 @@
-//! What the host tells the engine: the profile and the folders around it, the
-//! folders it may read, how it learns about revoked certificates, who it says
+//! What the host tells the engine: the profile and the folders around it,
+//! how it learns about revoked certificates, who it says
 //! it is. All of it is chosen here, once, when the host starts the engine,
 //! and shown on the settings page; the engine reads nothing else.
 //!
@@ -14,10 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use vivarium::config::{
-    Directories, Identity, Limits, Locales, RemoteSettings as EngineRemoteSettings, SandboxFloor,
-};
+use vivarium::config::{Directories, Identity, Limits, RemoteSettings as EngineRemoteSettings};
 use vivarium::engine::{Engine, EngineBuilder};
+use vivarium::preferences::{Pref, PrefAction};
 
 use crate::web_view::backend::{EngineSettings, RemoteSettings};
 
@@ -68,7 +67,6 @@ pub struct Config {
     /// Where the engine's runtime sockets go, when not below the profile.
     pub runtime: Option<PathBuf>,
     pub downloads: PathBuf,
-    pub read_dirs: Vec<PathBuf>,
     pub remote_settings: RemoteSettings,
     pub remote_settings_server: Option<String>,
     pub content_processes: u32,
@@ -119,8 +117,7 @@ impl Config {
     /// `BINGUX_BROWSER_REMOTE_SETTINGS` is `off`, `security` or `mozilla` and
     /// `BINGUX_BROWSER_REMOTE_SETTINGS_SERVER` the mirror `security` reads from
     /// (without one, or without a choice, the security data comes from
-    /// Mozilla). `BINGUX_BROWSER_FILE_DIRS` (a path list) adds folders `file://`
-    /// pages may read, `BINGUX_BROWSER_WEBRTC_IP_POLICY` (`default`,
+    /// Mozilla). `BINGUX_BROWSER_WEBRTC_IP_POLICY` (`default`,
     /// `default-public`, `public-only`, `relay-only`) asks for a WebRTC address
     /// policy and `VIVARIUM_SDK_DIR` names the engine.
     pub fn from_environment(folders: EngineFolders) -> Self {
@@ -166,34 +163,6 @@ impl Config {
             _ => RemoteSettings::MozillaDirect,
         };
         let downloads = home.join("Downloads");
-        // Folders `file://` pages may read: the usual ones of the home folder
-        // that exist, and the ones the host names. The download folder is not
-        // one of them: it is a folder of the engine's own, like the profile,
-        // cache, dumps and sockets, and the engine refuses to start when a
-        // folder pages may read overlaps one of those (one inside the other).
-        let mut read_dirs: Vec<PathBuf> = ["Documents", "Desktop", "Pictures", "Videos", "Music"]
-            .iter()
-            .map(|name| home.join(name))
-            .filter(|dir| dir.is_dir())
-            .collect();
-        if let Some(extra) = var_os("BINGUX_BROWSER_FILE_DIRS") {
-            read_dirs.extend(std::env::split_paths(&extra).filter(|dir| dir.is_absolute()));
-        }
-        let engines_own: Vec<&PathBuf> = [
-            Some(&profile),
-            cache.as_ref(),
-            crash.as_ref(),
-            runtime.as_ref(),
-            Some(&downloads),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        read_dirs.retain(|dir| {
-            !engines_own
-                .iter()
-                .any(|own| dir.starts_with(own) || own.starts_with(dir))
-        });
         Self {
             profile,
             ephemeral: private,
@@ -201,7 +170,6 @@ impl Config {
             crash,
             runtime,
             downloads,
-            read_dirs,
             remote_settings,
             remote_settings_server: server,
             content_processes: 0,
@@ -254,20 +222,23 @@ impl Config {
         }
     }
 
-    /// The builder for this configuration. The engine must reach the standard
-    /// sandbox or it does not start.
+    /// The locale as ordinary prefs, as Firefox's own are: `intl.locale.requested`,
+    /// and `intl.accept_languages` for `Accept-Language` and `navigator.languages`.
+    /// The crate locks every start pref, so these are applied with `Set` once
+    /// the engine runs, before the first session.
+    pub(super) fn locale_prefs(&self) -> Vec<PrefAction> {
+        ["intl.locale.requested", "intl.accept_languages"]
+            .into_iter()
+            .map(|name| PrefAction::Set(Pref::string(name, self.locales.clone())))
+            .collect()
+    }
+
+    /// The builder for this configuration.
     pub(super) fn builder(&self) -> EngineBuilder {
         let mut builder = Engine::builder(self.profile.clone())
             .directories(self.directories())
             .identity(self.identity())
-            .locales(Locales {
-                locales: vec![self.locales.clone()],
-            })
             .remote_settings(self.remote_settings_choice())
-            .sandbox_floor(SandboxFloor::Standard)
-            // A browser offers developer tools (F12). The engine still refuses a
-            // toolbox for a private tab and for another toolbox.
-            .allow_devtools(true)
             .limits(Limits {
                 max_content_processes: self.content_processes,
                 ..Limits::default()
@@ -275,9 +246,6 @@ impl Config {
             // The UI thread drops the engine at quit: a stuck engine is killed
             // after this, not after the library's ten seconds.
             .shutdown_timeout(Duration::from_secs(3));
-        for dir in &self.read_dirs {
-            builder = builder.file_read_dir(dir.clone());
-        }
         if let Some(sdk) = &self.sdk {
             builder = builder.resource_dir(sdk.clone());
         }
@@ -316,9 +284,6 @@ impl Config {
             },
             locales: self.locales.clone(),
             webrtc_ip_policy,
-            sandbox_floor:
-                "Standard: web content level 6, network level 2, seccomp on every process"
-                    .to_string(),
         }
     }
 
@@ -494,7 +459,7 @@ mod tests {
         );
         assert_eq!(identity.user_agent_suffix, None, "and nothing appended");
         assert_eq!(identity.remoting_name.as_deref(), Some("bingux-browser"));
-        assert_eq!(c.builder().config().locales.locales, ["de-DE"]);
+        assert_eq!(c.locales, "de-DE");
     }
 
     #[test]
@@ -522,24 +487,17 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_pages_may_read_never_overlaps_a_folder_of_the_engines_own() {
-        // The engine refuses to start on such an overlap (it did, once the
-        // first run had made ~/Downloads): the folder is left out instead.
-        let c = config(
-            host(),
-            &[
-                ("HOME", "/h"),
-                (
-                    "BINGUX_BROWSER_FILE_DIRS",
-                    "/h/pages:/h/Downloads:/h/Downloads/sub:/h:/h/.cache/bingux-browser",
-                ),
-            ],
+    fn the_locale_is_an_ordinary_pref_set_after_start_never_a_locked_one() {
+        let c = config(host(), &[("LANG", "de_DE.UTF-8")]);
+        assert!(
+            c.builder().config().prefs.is_empty(),
+            "nothing is locked at start"
         );
-        assert_eq!(
-            c.read_dirs,
-            [Path::new("/h/pages")],
-            "the download folder, the home holding the profile and the cache are not pages' to read"
-        );
+        let set: Vec<PrefAction> = ["intl.locale.requested", "intl.accept_languages"]
+            .into_iter()
+            .map(|name| PrefAction::Set(Pref::string(name, "de-DE")))
+            .collect();
+        assert_eq!(c.locale_prefs(), set);
     }
 
     #[test]

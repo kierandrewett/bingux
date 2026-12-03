@@ -6,7 +6,7 @@
 //! | Contextual identity | the default one for tabs, the private one for private tabs, one per container |
 //! | `Session` | a tab; its id is the [`TabId`] |
 //! | Events | delegate methods of `events::Host`, each a [`BrowserEvent`](crate::web_view::BrowserEvent) |
-//! | Requests (`Ask` and `Responder`) | a control [`Request`](crate::web_view::Request) answered with a [`Response`], a pop-up tab, or the engine's default, by `requests.rs` |
+//! | Requests (`Ask`) | a control [`Request`](crate::web_view::Request) answered with a [`Response`], a pop-up tab, or the engine's default, by `requests.rs` |
 //! | `Frame` | the tab's [`PageSurface`], by `frames.rs` |
 //! | Request subscriptions | [`Capabilities`], by `caps.rs` |
 //! | `SecurityReport` | [`crate::web_view::report::SecurityReport`] on the settings page |
@@ -132,7 +132,6 @@ fn security_report(engine: &Engine) -> Option<SecurityReport> {
             key: entry.key.clone(),
             value: entry.value.clone(),
             status: report_status(entry.status),
-            required: entry.required,
             pid: entry.pid,
         })
         .collect();
@@ -381,13 +380,13 @@ impl BrowserBackend for GeckoBackend {
     }
 
     fn accept_tab(&self, new: TabId, config: &TabConfig) -> Done {
-        let reply = lock(&self.shared.state)
+        let ask = lock(&self.shared.state)
             .windows
             .remove(&new)
             .ok_or(BackendError::NoSuchTab(new))?;
         // The session lives in its opener's contextual identity and has its
         // opener; the rest of the configuration is the browser's.
-        let session = reply
+        let session = ask
             .adopt(Self::session_config(config))
             .map_err(|error| failed(&error, new, "opening a window"))?;
         self.adopt(session);
@@ -407,7 +406,7 @@ impl BrowserBackend for GeckoBackend {
         }
         match window {
             // A pop-up the browser does not take: the engine closes its provisional session.
-            Some(reply) => match reply.answer(NewWindowReply::Refuse) {
+            Some(ask) => match ask.answer(NewWindowReply::Refuse) {
                 Err(error) if !error.is_request_closed() => {
                     Err(failed(&error, tab, "closing a window"))
                 }
@@ -477,33 +476,27 @@ impl BrowserBackend for GeckoBackend {
         self.call(tab, "zooming", |session| session.set_zoom(zoom))
     }
 
+    /// The colour scheme is what reaches pages: a session holds its own (it
+    /// was made with one), so each live session is told. The engine reads the
+    /// accent, system colours and fonts from the OS itself, and the rest of
+    /// [`PageEnvironment`] has no call in the crate.
     fn set_environment(&self, environment: &PageEnvironment) -> Done {
-        let runtime = self.runtime()?;
+        self.runtime()?;
         let scheme = if environment.dark() {
             ColorScheme::Dark
         } else {
             ColorScheme::Light
         };
-        // A session holds its own colour scheme (it was made with one), and
-        // an engine that does not take the engine-wide environment takes the
-        // scheme only this way, so each live session is told too.
         for entry in lock(&self.shared.state).live.values() {
-            if let Err(error) = entry.session.set_color_scheme(scheme)
-                && !error.is_session_gone()
-            {
-                return Err(BackendError::Engine(error.to_string()));
+            match entry.session.set_color_scheme(scheme) {
+                Err(error) if error.is_engine_failed() => return Err(BackendError::EngineGone),
+                Err(error) if !error.is_session_gone() => {
+                    return Err(BackendError::Engine(error.to_string()));
+                }
+                _ => {}
             }
         }
-        match runtime
-            .engine
-            .set_environment(&convert::environment(environment))
-        {
-            Ok(()) => Ok(()),
-            // The engine of today announces no environment: the sessions have their scheme.
-            Err(error) if error.is_unsupported() => Ok(()),
-            Err(error) if error.is_engine_failed() => Err(BackendError::EngineGone),
-            Err(error) => Err(BackendError::Engine(error.to_string())),
-        }
+        Ok(())
     }
 
     fn send(&self, tab: TabId, input: PageInput) -> Done {

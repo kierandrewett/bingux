@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use vivarium::delegate::mock::{MockEngine, SentBody};
 use vivarium::error::Status;
 use vivarium::event::EventKind;
 use vivarium::navigation::{NewWindowFlags, TargetWindow};
@@ -13,6 +12,7 @@ use vivarium::permissions::{PermissionItemFlags, PermissionState, PermissionType
 use vivarium::request::{
     Remember, RequestCloseReason, RequestKind as Kind, RequestPayload, Verdict,
 };
+use vivarium::testing::{MockEngine, SentBody};
 
 use super::*;
 use crate::web_view::requests::{PermissionKind, Response};
@@ -160,17 +160,6 @@ fn an_engine_that_died_is_restartable_when_it_says_so() {
         !restartable,
         "a protocol violation is not, unless the engine says so"
     );
-    let EngineEvent::Failed { restartable, .. } = failed_event(&failure(
-        Status::EngineFailed,
-        1,
-        EngineFailedFlags::SANDBOX_FLOOR,
-    )) else {
-        panic!("a failure")
-    };
-    assert!(
-        !restartable,
-        "the same engine would fail the same floor again"
-    );
 }
 
 #[test]
@@ -193,15 +182,7 @@ fn a_protocol_violation_is_not_a_crash() {
 }
 
 #[test]
-fn a_locked_profile_and_a_sandbox_that_was_not_met_are_told_apart() {
-    assert_eq!(
-        failure_cause(&failure(
-            Status::EngineFailed,
-            1,
-            EngineFailedFlags::SANDBOX_FLOOR
-        )),
-        FailureCause::SandboxFloor
-    );
+fn a_locked_profile_is_told_from_a_crash() {
     let locked = failed_event(&failure(
         Status::EngineFailed,
         1,
@@ -262,6 +243,7 @@ fn camera(mock: &MockEngine) -> vivarium::request::Request {
                 detail: String::new(),
             }],
             stored_state: PermissionState::Default,
+            devices: Vec::new(),
         }),
     );
     request.origin.serialized = "https://example.org".to_string();
@@ -455,12 +437,11 @@ fn a_new_window_waits_as_a_tab_to_take_and_one_not_taken_is_refused() {
         crate::web_view::Disposition::BackgroundTab
     );
     assert!(window.user_gesture);
-    let reply = lock(&shared.state)
+    let ask = lock(&shared.state)
         .windows
         .remove(new)
         .expect("the responder waits for the browser");
-    reply
-        .answer(vivarium::navigation::NewWindowReply::Refuse)
+    ask.answer(vivarium::navigation::NewWindowReply::Refuse)
         .expect("refused");
     assert_eq!(mock.sent()[0].verdict, Some(Verdict::Refuse));
 }

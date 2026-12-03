@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use vivarium::delegate::Dispatcher;
 use vivarium::downloads::{DownloadAction, DownloadId};
 use vivarium::engine::Engine;
-use vivarium::error::{Error, Status};
+use vivarium::error::Error;
 
 use super::caps;
 use super::config::Config;
@@ -50,19 +50,11 @@ pub(super) struct Runtime {
     failed: AtomicBool,
 }
 
-/// An engine error that stopped the start, as the browser says it. A profile
-/// that is not safe is its own case: the page names the folder and the rule.
+/// An engine error that stopped the start, as the browser says it.
 pub(super) fn start_failure(error: &Error) -> StartFailure {
-    let cause = if error.is_profile_unsafe() {
-        FailureCause::ProfileUnsafe
-    } else if error.status() == Some(Status::SandboxFloor) {
-        FailureCause::SandboxFloor
-    } else {
-        FailureCause::StartFailed
-    };
     StartFailure {
         message: error.to_string(),
-        cause,
+        cause: FailureCause::StartFailed,
     }
 }
 
@@ -79,6 +71,11 @@ impl Runtime {
             .on_wake(move || queue.wake())
             .start()
             .map_err(|error| start_failure(&error))?;
+        for action in config.locale_prefs() {
+            engine
+                .pref_apply(&action)
+                .map_err(|error| start_failure(&error))?;
+        }
         // Before the first session: the engine never asks a question the
         // browser has no prompt for.
         let accepted = caps::subscribe(&engine).map_err(|error| start_failure(&error))?;

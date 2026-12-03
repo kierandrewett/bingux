@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use vivarium::contextual_identities::ContextualIdentity;
-use vivarium::navigation::NewWindowReply;
-use vivarium::request::Responder;
+use vivarium::navigation::NewWindowRequest;
+use vivarium::request::Ask;
 use vivarium::session::{Session, SessionId};
 
 use super::requests::Open;
@@ -49,7 +49,7 @@ pub(super) struct State {
     pub live: HashMap<TabId, Entry>,
     /// `window.open` requests the host has not answered yet, by the
     /// provisional session the engine made for them.
-    pub windows: HashMap<TabId, Responder<NewWindowReply>>,
+    pub windows: HashMap<TabId, Ask<NewWindowRequest>>,
     /// The other open requests, by the id the browser knows them by.
     pub requests: HashMap<RequestId, Asked>,
     pub next_request: u32,

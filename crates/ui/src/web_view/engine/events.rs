@@ -1,41 +1,43 @@
 //! What the engine says, turned into [`BrowserEvent`]s: the backend's
 //! delegate.
 //!
-//! [`Host`] implements the crate's delegate traits. The crate's `Dispatcher`
-//! calls one of its methods per event, on the UI thread, when the backend's
-//! `poll_events` runs (the engine's wake hook woke the UI's task). Every
-//! method the browser has no use for keeps its default: an event is dropped,
-//! a request gets the default answer of its kind. Events arrive in the order
-//! the engine produced them; the queue between this delegate and the UI keeps
-//! that order.
+//! [`Host`] is the crate's [`Delegate`]. The crate's `Dispatcher` calls one of
+//! its methods per event, on the UI thread, when the backend's `poll_events`
+//! runs (the engine's wake hook woke the UI's task). The browser keeps all its
+//! tabs in one [`Shared`], so the routers answer every session with the host
+//! itself (`session`, `view`), and the concerns it answers (`prompts`,
+//! `permissions`, `navigation`, `downloads`) are the host too. A concern it
+//! does not answer (autofill, extensions, actors) is `None`: its requests get
+//! the default of their kind. Every method the browser has no use for keeps
+//! its default: an event is dropped, a request gets the default answer of its
+//! kind. Events arrive in the order the engine produced them; the queue
+//! between this delegate and the UI keeps that order.
 
 use std::path::Path;
 
-use vivarium::certificates::{CertErrorReply, CertErrorRequest, CertificateDelegate};
-use vivarium::default_delegates;
-use vivarium::diagnostics::{CrashDelegate, ProcessInfo};
-use vivarium::display::{DisplayDelegate, FrameAvailable, ZoomChanged};
+use vivarium::delegate::{Cx, Delegate, SessionCx};
+use vivarium::diagnostics::ProcessInfo;
+use vivarium::display::{FrameAvailable, ZoomChanged};
 use vivarium::downloads::{
     Conflict, DownloadDelegate, DownloadEvent, DownloadReply, DownloadRequest,
 };
-use vivarium::engine::{EngineDelegate, EngineFailedFlags, EngineFailure};
-use vivarium::input::{Cursor, InputDelegate};
+use vivarium::engine::{EngineFailedFlags, EngineFailure};
+use vivarium::input::Cursor;
 use vivarium::navigation::{
-    FindProgress, FindResult, Load, LoadState, Location, NavigationDelegate, NewWindowReply,
-    NewWindowRequest, ProgressDelegate, SessionHistory,
+    FindProgress, FindResult, Load, LoadState, Location, NavigationDelegate, NewWindowRequest,
+    SessionHistory,
 };
 use vivarium::operation::{Blob, OpKind, OpResult, Operation};
-use vivarium::permissions::{PermissionDelegate, PermissionReply, PermissionRequest};
+use vivarium::permissions::{PermissionDelegate, PermissionRequest};
 use vivarium::prompts::{
-    AuthReply, AuthRequest, ContextMenuReply, ContextMenuRequest, DialogKind as EngineDialog,
-    FilePickerReply, FilePickerRequest, JsDialogReply, JsDialogRequest, PromptDelegate,
-    SelectReply, SelectRequest,
+    AuthRequest, ContextMenuRequest, DialogKind as EngineDialog, FilePickerRequest,
+    JsDialogRequest, PromptDelegate, SelectRequest,
 };
-use vivarium::request::{Ask, RequestClosed, Responder};
-use vivarium::security::{SecurityDelegate, SecurityInfo, SecurityReport};
+use vivarium::request::{Ask, RequestClosed};
+use vivarium::security::{CertErrorRequest, SecurityInfo, SecurityReport};
 use vivarium::session::{
-    CloseReason, ContentDelegate, FullscreenReply, ModeFlags, ModeRequest, SessionClosed,
-    SessionDelegate, SessionId, SessionReady,
+    CloseReason, FullscreenReply, FullscreenRequest, ModeFlags, SessionClosed, SessionDelegate,
+    SessionId, SessionReady, ViewDelegate,
 };
 
 use super::CLEAR_HISTORY_TAG;
@@ -85,8 +87,6 @@ pub(super) fn load(load: &Load) -> TabEvent {
 pub(super) fn failure_cause(failure: &EngineFailure) -> FailureCause {
     if failure.is_protocol_violation() {
         FailureCause::ProtocolViolation
-    } else if failure.flags.contains(EngineFailedFlags::SANDBOX_FLOOR) {
-        FailureCause::SandboxFloor
     } else if failure.flags.contains(EngineFailedFlags::PROFILE_LOCKED) {
         FailureCause::ProfileLocked
     } else {
@@ -98,8 +98,7 @@ pub(super) fn failure_cause(failure: &EngineFailure) -> FailureCause {
 /// the engine says it is safe, and also when it simply died (`kill -9` and a
 /// crash set no flag: the engine cannot say anything) or found the profile in
 /// use: starting again is harmless, and when it does not work the window says
-/// why. It is not offered for a protocol violation unless the engine says so,
-/// nor when the sandbox floor was not met (the same engine would fail again).
+/// why. It is not offered for a protocol violation unless the engine says so.
 pub(super) fn failed_event(failure: &EngineFailure) -> EngineEvent {
     let cause = failure_cause(failure);
     EngineEvent::Failed {
@@ -146,8 +145,32 @@ impl Host<'_> {
     }
 }
 
-impl EngineDelegate for Host<'_> {
-    fn on_engine_ready(&mut self) {
+impl Delegate for Host<'_> {
+    fn session(&mut self, _: SessionId) -> Option<&mut dyn SessionDelegate> {
+        Some(self)
+    }
+
+    fn view(&mut self, _: SessionId) -> Option<&mut dyn ViewDelegate> {
+        Some(self)
+    }
+
+    fn prompts(&mut self) -> Option<&mut dyn PromptDelegate> {
+        Some(self)
+    }
+
+    fn permissions(&mut self) -> Option<&mut dyn PermissionDelegate> {
+        Some(self)
+    }
+
+    fn navigation(&mut self) -> Option<&mut dyn NavigationDelegate> {
+        Some(self)
+    }
+
+    fn downloads(&mut self) -> Option<&mut dyn DownloadDelegate> {
+        Some(self)
+    }
+
+    fn on_engine_ready(&mut self, _: &Cx) {
         self.shared.push(BrowserEvent::Engine(EngineEvent::Ready));
     }
 
@@ -155,7 +178,7 @@ impl EngineDelegate for Host<'_> {
     /// with the reason `EngineFailed`, and the browser kept the tabs): let go
     /// of every handle of this engine. A new engine opens the tabs again at
     /// their addresses (ABI 2.0 hands the host no saved session state).
-    fn on_engine_failed(&mut self, failure: EngineFailure) {
+    fn on_engine_failed(&mut self, _: &Cx, failure: EngineFailure) {
         {
             let mut state = lock(&self.shared.state);
             state.live.clear();
@@ -170,7 +193,7 @@ impl EngineDelegate for Host<'_> {
 
     /// The settled result of a search, by the tab it was started with: what
     /// the live counts cannot say (a page with no match).
-    fn on_operation_result(&mut self, result: OpResult) {
+    fn on_operation_result(&mut self, _: &Cx, result: OpResult) {
         let (kind, tag) = (result.op_kind, result.user_tag);
         match kind {
             OpKind::PrintPdf => return self.print_settled(tag, result),
@@ -191,9 +214,48 @@ impl EngineDelegate for Host<'_> {
         }
     }
 
+    fn on_security_report(&mut self, _: &Cx, _: SecurityReport) {
+        self.shared
+            .push(BrowserEvent::Engine(EngineEvent::SecurityChanged));
+    }
+
+    fn on_session_ready(&mut self, cx: &SessionCx, _: SessionReady) {
+        self.tab(cx.id, TabEvent::Ready);
+    }
+
+    fn on_session_closed(&mut self, cx: &SessionCx, closed: SessionClosed) {
+        let tab = tab_of(cx.id);
+        match closed.reason {
+            // The engine failed: the tab stays, so a new engine can open it again.
+            // `EngineFailed` follows and says it for all of them.
+            CloseReason::EngineFailed => {}
+            // A window nobody took: it never was a tab.
+            CloseReason::WindowRejected => {
+                lock(&self.shared.state).windows.remove(&tab);
+            }
+            CloseReason::Requested | CloseReason::ByPage => {
+                lock(&self.shared.state).live.remove(&tab);
+                self.tab(cx.id, TabEvent::Closed { error: None });
+            }
+            _ => {
+                lock(&self.shared.state).live.remove(&tab);
+                let why = if closed.message.is_empty() {
+                    format!("{:?}", closed.reason)
+                } else {
+                    closed.message
+                };
+                self.tab(cx.id, TabEvent::Closed { error: Some(why) });
+            }
+        }
+    }
+
+    fn on_close_requested(&mut self, cx: &SessionCx) {
+        self.tab(cx.id, TabEvent::CloseRequested);
+    }
+
     /// The engine ended a question itself (its deadline, a navigation): the
     /// UI forgets it.
-    fn on_request_closed(&mut self, closed: RequestClosed) {
+    fn on_request_closed(&mut self, _: &Cx, closed: RequestClosed) {
         let mut state = lock(&self.shared.state);
         let found = state
             .requests
@@ -208,102 +270,34 @@ impl EngineDelegate for Host<'_> {
             return;
         }
         // A pop-up the engine gave up on: its session closes by itself.
-        state
-            .windows
-            .retain(|_, reply| reply.id() != closed.request_id);
+        state.windows.retain(|_, ask| ask.id != closed.request_id);
     }
 }
 
 impl SessionDelegate for Host<'_> {
-    fn on_session_ready(&mut self, session: SessionId, _: SessionReady) {
-        self.tab(session, TabEvent::Ready);
+    fn on_title_changed(&mut self, cx: &SessionCx, title: String) {
+        self.tab(cx.id, TabEvent::Title(title));
     }
 
-    fn on_session_closed(&mut self, session: SessionId, closed: SessionClosed) {
-        let tab = tab_of(session);
-        match closed.reason {
-            // The engine failed: the tab stays, so a new engine can open it again.
-            // `EngineFailed` follows and says it for all of them.
-            CloseReason::EngineFailed => {}
-            // A window nobody took: it never was a tab.
-            CloseReason::WindowRejected => {
-                lock(&self.shared.state).windows.remove(&tab);
-            }
-            CloseReason::Requested | CloseReason::ByPage => {
-                lock(&self.shared.state).live.remove(&tab);
-                self.tab(session, TabEvent::Closed { error: None });
-            }
-            _ => {
-                lock(&self.shared.state).live.remove(&tab);
-                let why = if closed.message.is_empty() {
-                    format!("{:?}", closed.reason)
-                } else {
-                    closed.message
-                };
-                self.tab(session, TabEvent::Closed { error: Some(why) });
-            }
-        }
-    }
-
-    fn on_close_requested(&mut self, session: SessionId) {
-        self.tab(session, TabEvent::CloseRequested);
-    }
-}
-
-impl ContentDelegate for Host<'_> {
-    fn on_title(&mut self, session: SessionId, title: String) {
-        self.tab(session, TabEvent::Title(title));
-    }
-
-    fn on_favicon(&mut self, session: SessionId, url: String) {
-        self.tab(session, TabEvent::Favicon(url));
+    fn on_favicon_changed(&mut self, cx: &SessionCx, url: String) {
+        self.tab(cx.id, TabEvent::Favicon(url));
     }
 
     /// The link under the pointer; empty means none.
-    fn on_status_text(&mut self, session: SessionId, text: String) {
+    fn on_status_text_changed(&mut self, cx: &SessionCx, text: String) {
         self.tab(
-            session,
+            cx.id,
             TabEvent::HoverLink((!text.is_empty()).then_some(text)),
         );
     }
 
-    fn on_zoom(&mut self, session: SessionId, zoom: ZoomChanged) {
-        self.tab(session, TabEvent::Zoom(zoom.zoom));
+    fn on_fullscreen_changed(&mut self, cx: &SessionCx, entering: bool) {
+        self.tab(cx.id, TabEvent::Fullscreen(entering));
     }
 
-    fn on_fullscreen_changed(&mut self, session: SessionId, entering: bool) {
-        self.tab(session, TabEvent::Fullscreen(entering));
-    }
-
-    /// A page asks to fill the screen. A tab the person is looking at may
-    /// (the window then follows `on_fullscreen_changed`); a hidden tab may
-    /// not, and neither does a page that asks while no tab is shown. Leaving
-    /// is always granted.
-    fn on_fullscreen_request(
-        &mut self,
-        session: SessionId,
-        ask: Ask<ModeRequest>,
-        reply: Responder<FullscreenReply>,
-    ) {
-        let visible = lock(&self.shared.state)
-            .live
-            .get(&tab_of(session))
-            .is_some_and(|entry| entry.visible);
-        let allowed = !ask.payload.flags.contains(ModeFlags::ENTER) || visible;
-        let answer = if allowed {
-            FullscreenReply::Granted
-        } else {
-            FullscreenReply::Refused
-        };
-        // An engine that ended the question first needs no answer.
-        let _ = reply.answer(answer);
-    }
-}
-
-impl NavigationDelegate for Host<'_> {
-    fn on_location(&mut self, session: SessionId, location: Location) {
+    fn on_location_changed(&mut self, cx: &SessionCx, location: Location) {
         self.tab(
-            session,
+            cx.id,
             TabEvent::Location {
                 url: location.url,
                 can_back: location.can_back,
@@ -312,9 +306,9 @@ impl NavigationDelegate for Host<'_> {
         );
     }
 
-    fn on_session_history(&mut self, session: SessionId, history: SessionHistory) {
+    fn on_history_changed(&mut self, cx: &SessionCx, history: SessionHistory) {
         self.tab(
-            session,
+            cx.id,
             TabEvent::History {
                 index: history.index as usize,
                 entries: history
@@ -329,9 +323,9 @@ impl NavigationDelegate for Host<'_> {
         );
     }
 
-    fn on_find_result(&mut self, session: SessionId, find: FindProgress) {
+    fn on_find_result(&mut self, cx: &SessionCx, find: FindProgress) {
         self.tab(
-            session,
+            cx.id,
             TabEvent::FindResult {
                 current: find.current,
                 total: find.total,
@@ -339,16 +333,48 @@ impl NavigationDelegate for Host<'_> {
         );
     }
 
+    fn on_load(&mut self, cx: &SessionCx, state: Load) {
+        self.tab(cx.id, load(&state));
+    }
+
+    fn on_security_changed(&mut self, cx: &SessionCx, security: SecurityInfo) {
+        self.tab(
+            cx.id,
+            TabEvent::Security(convert::security(security.state, security.flags)),
+        );
+    }
+
+    /// The content process of the tab is gone.
+    fn on_process_gone(&mut self, cx: &SessionCx, process: ProcessInfo) {
+        self.tab(cx.id, TabEvent::ProcessGone(convert::gone(process.reason)));
+    }
+}
+
+impl ViewDelegate for Host<'_> {
+    fn on_frame_available(&mut self, cx: &SessionCx, _: FrameAvailable) {
+        if let Some(entry) = lock(&self.shared.state).live.get(&tab_of(cx.id)) {
+            frames::take(entry);
+        }
+    }
+
+    fn on_zoom_changed(&mut self, cx: &SessionCx, zoom: ZoomChanged) {
+        self.tab(cx.id, TabEvent::Zoom(zoom.zoom));
+    }
+
+    fn on_cursor_changed(&mut self, cx: &SessionCx, cursor: Cursor) {
+        if let Some(entry) = lock(&self.shared.state).live.get(&tab_of(cx.id)) {
+            entry.surface.set_cursor(convert::cursor(cursor.kind));
+        }
+    }
+}
+
+impl NavigationDelegate for Host<'_> {
     /// `window.open`: the engine made a provisional session; the browser takes
     /// it as a tab (`accept_tab`, which adopts it) or not (`close_tab`, which
     /// refuses it). A request with no provisional session is refused here.
-    fn on_new_window_request(
-        &mut self,
-        session: SessionId,
-        ask: Ask<NewWindowRequest>,
-        reply: Responder<NewWindowReply>,
-    ) {
+    fn on_new_window_request(&mut self, cx: &SessionCx, ask: Ask<NewWindowRequest>) {
         let Some(new) = ask.payload.new_session.map(tab_of) else {
+            ask.dismiss();
             return;
         };
         let event = requests::new_tab(
@@ -356,115 +382,56 @@ impl NavigationDelegate for Host<'_> {
             requests::origin_text(&ask.origin, &ask.top_origin),
             &ask.payload,
         );
-        lock(&self.shared.state).windows.insert(new, reply);
-        self.tab(session, event);
-    }
-}
-
-impl ProgressDelegate for Host<'_> {
-    fn on_load(&mut self, session: SessionId, state: Load) {
-        self.tab(session, load(&state));
-    }
-
-    fn on_security_changed(&mut self, session: SessionId, security: SecurityInfo) {
-        self.tab(
-            session,
-            TabEvent::Security(convert::security(security.state, security.flags)),
-        );
-    }
-}
-
-impl DisplayDelegate for Host<'_> {
-    fn on_frame_available(&mut self, session: SessionId, _: FrameAvailable) {
-        if let Some(entry) = lock(&self.shared.state).live.get(&tab_of(session)) {
-            frames::take(entry);
-        }
-    }
-}
-
-impl InputDelegate for Host<'_> {
-    fn on_cursor(&mut self, session: SessionId, cursor: Cursor) {
-        if let Some(entry) = lock(&self.shared.state).live.get(&tab_of(session)) {
-            entry.surface.set_cursor(convert::cursor(cursor.kind));
-        }
+        lock(&self.shared.state).windows.insert(new, ask);
+        self.tab(cx.id, event);
     }
 }
 
 impl PromptDelegate for Host<'_> {
-    fn on_js_dialog_request(
-        &mut self,
-        session: SessionId,
-        ask: Ask<JsDialogRequest>,
-        reply: Responder<JsDialogReply>,
-    ) {
+    fn on_js_dialog_request(&mut self, cx: &SessionCx, ask: Ask<JsDialogRequest>) {
         let prompt = ask.payload.dialog == EngineDialog::Prompt;
         let kind = RequestKind::Dialog(requests::dialog(
             requests::origin_text(&ask.origin, &ask.top_origin),
             &ask.payload,
         ));
-        self.ask(session, kind, Open::Dialog { prompt, reply });
-    }
-
-    fn on_auth_request(
-        &mut self,
-        session: SessionId,
-        ask: Ask<AuthRequest>,
-        reply: Responder<AuthReply>,
-    ) {
         self.ask(
-            session,
-            RequestKind::Auth(requests::auth(&ask.payload)),
-            Open::Auth(reply),
+            cx.id,
+            kind,
+            Open::Dialog {
+                prompt,
+                reply: ask.into_responder(),
+            },
         );
     }
 
-    fn on_select_request(
-        &mut self,
-        session: SessionId,
-        ask: Ask<SelectRequest>,
-        reply: Responder<SelectReply>,
-    ) {
-        self.ask(
-            session,
-            RequestKind::Select(requests::select(&ask.payload)),
-            Open::Select(reply),
-        );
+    fn on_auth_request(&mut self, cx: &SessionCx, ask: Ask<AuthRequest>) {
+        let kind = RequestKind::Auth(requests::auth(&ask.payload));
+        self.ask(cx.id, kind, Open::Auth(ask.into_responder()));
     }
 
-    fn on_file_picker_request(
-        &mut self,
-        session: SessionId,
-        ask: Ask<FilePickerRequest>,
-        reply: Responder<FilePickerReply>,
-    ) {
-        self.ask(
-            session,
-            RequestKind::FilePicker(requests::picker(&ask.payload)),
-            Open::FilePicker(reply),
-        );
+    fn on_cert_error_request(&mut self, cx: &SessionCx, ask: Ask<CertErrorRequest>) {
+        let kind = RequestKind::CertError(requests::cert_error(&ask.payload));
+        self.ask(cx.id, kind, Open::CertError(ask.into_responder()));
     }
 
-    fn on_context_menu_request(
-        &mut self,
-        session: SessionId,
-        ask: Ask<ContextMenuRequest>,
-        reply: Responder<ContextMenuReply>,
-    ) {
-        self.ask(
-            session,
-            RequestKind::ContextMenu(requests::context_target(&ask.payload)),
-            Open::ContextMenu(reply),
-        );
+    fn on_select_request(&mut self, cx: &SessionCx, ask: Ask<SelectRequest>) {
+        let kind = RequestKind::Select(requests::select(&ask.payload));
+        self.ask(cx.id, kind, Open::Select(ask.into_responder()));
+    }
+
+    fn on_file_picker_request(&mut self, cx: &SessionCx, ask: Ask<FilePickerRequest>) {
+        let kind = RequestKind::FilePicker(requests::picker(&ask.payload));
+        self.ask(cx.id, kind, Open::FilePicker(ask.into_responder()));
+    }
+
+    fn on_context_menu_request(&mut self, cx: &SessionCx, ask: Ask<ContextMenuRequest>) {
+        let kind = RequestKind::ContextMenu(requests::context_target(&ask.payload));
+        self.ask(cx.id, kind, Open::ContextMenu(ask.into_responder()));
     }
 }
 
 impl PermissionDelegate for Host<'_> {
-    fn on_permission_request(
-        &mut self,
-        session: SessionId,
-        ask: Ask<PermissionRequest>,
-        reply: Responder<PermissionReply>,
-    ) {
+    fn on_permission_request(&mut self, cx: &SessionCx, ask: Ask<PermissionRequest>) {
         let kind = RequestKind::Permission(crate::web_view::requests::PermissionRequest {
             origin: requests::origin_text(&ask.origin, &ask.top_origin),
             kinds: ask
@@ -474,36 +441,36 @@ impl PermissionDelegate for Host<'_> {
                 .map(requests::permission_kind)
                 .collect(),
         });
-        self.ask(session, kind, Open::Permission(reply));
+        self.ask(cx.id, kind, Open::Permission(ask.into_responder()));
     }
-}
 
-impl CertificateDelegate for Host<'_> {
-    fn on_cert_error_request(
-        &mut self,
-        session: SessionId,
-        ask: Ask<CertErrorRequest>,
-        reply: Responder<CertErrorReply>,
-    ) {
-        self.ask(
-            session,
-            RequestKind::CertError(requests::cert_error(&ask.payload)),
-            Open::CertError(reply),
-        );
+    /// A page asks to fill the screen. A tab the person is looking at may
+    /// (the window then follows `on_fullscreen_changed`); a hidden tab may
+    /// not, and neither does a page that asks while no tab is shown. Leaving
+    /// is always granted.
+    fn on_fullscreen_request(&mut self, cx: &SessionCx, ask: Ask<FullscreenRequest>) {
+        let visible = lock(&self.shared.state)
+            .live
+            .get(&tab_of(cx.id))
+            .is_some_and(|entry| entry.visible);
+        let allowed = !ask.payload.flags.contains(ModeFlags::ENTER) || visible;
+        let answer = if allowed {
+            FullscreenReply::Granted
+        } else {
+            FullscreenReply::Refused
+        };
+        // An engine that ended the question first needs no answer.
+        let _ = ask.answer(answer);
     }
 }
 
 impl DownloadDelegate for Host<'_> {
     /// A download belongs to a contextual identity, not to a page: the
     /// engine's event names no session.
-    fn on_download(
-        &mut self,
-        identity: Option<vivarium::contextual_identities::ContextualIdentityId>,
-        download: DownloadEvent,
-    ) {
+    fn on_download(&mut self, cx: &Cx, download: DownloadEvent) {
         let owner = {
             let state = lock(&self.shared.state);
-            requests::download_owner(download.flags, identity, |id| {
+            requests::download_owner(download.flags, cx.contextual_identity(), |id| {
                 state
                     .identities
                     .iter()
@@ -518,38 +485,14 @@ impl DownloadDelegate for Host<'_> {
 
     /// The browser saves what it is offered, under a name that does not
     /// overwrite another file, in the download folder.
-    fn on_download_request(
-        &mut self,
-        _: SessionId,
-        ask: Ask<DownloadRequest>,
-        reply: Responder<DownloadReply>,
-    ) {
+    fn on_download_request(&mut self, _: &SessionCx, ask: Ask<DownloadRequest>) {
         let target = requests::download_target(self.downloads, &ask.payload.suggested_name);
-        let _ = reply.answer(DownloadReply::Save {
+        let _ = ask.answer(DownloadReply::Save {
             path: target.to_string_lossy().into_owned(),
             conflict: Conflict::Unique,
         });
     }
 }
-
-impl SecurityDelegate for Host<'_> {
-    fn on_security_report(&mut self, _: SecurityReport) {
-        self.shared
-            .push(BrowserEvent::Engine(EngineEvent::SecurityChanged));
-    }
-}
-
-impl CrashDelegate for Host<'_> {
-    /// The content process of the tab is gone.
-    fn on_process_gone(&mut self, session: SessionId, process: ProcessInfo) {
-        self.tab(
-            session,
-            TabEvent::ProcessGone(convert::gone(process.reason)),
-        );
-    }
-}
-
-default_delegates!(Host<'_>: ExtensionDelegate, LocaleDelegate);
 
 #[cfg(test)]
 mod tests;

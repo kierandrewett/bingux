@@ -44,7 +44,11 @@ impl CheckStatus {
                 CheckStatus::Fail => 4,
             }
         }
-        if rank(other) > rank(self) { other } else { self }
+        if rank(other) > rank(self) {
+            other
+        } else {
+            self
+        }
     }
 }
 
@@ -54,8 +58,6 @@ pub struct ReportEntry {
     pub key: String,
     pub value: String,
     pub status: CheckStatus,
-    /// The start fails when this one does.
-    pub required: bool,
     /// The process the entry is about, when it is about one.
     pub pid: Option<u32>,
 }
@@ -103,14 +105,24 @@ impl ProcessSandbox {
     pub fn summary(&self) -> String {
         let mut parts = Vec::new();
         match self.level.as_deref() {
-            Some(level) if level.chars().all(|c| c.is_ascii_digit()) => parts.push(format!("sandbox level {level}")),
+            Some(level) if level.chars().all(|c| c.is_ascii_digit()) => {
+                parts.push(format!("sandbox level {level}"))
+            }
             Some(level) => parts.push(format!("sandbox {level}")),
             None => {}
         }
         for (held, name, missing) in [
             (self.seccomp, "seccomp filter", "no seccomp filter"),
-            (self.no_new_privs, "no new privileges", "can gain privileges"),
-            (self.capabilities_dropped, "no capabilities", "holds capabilities"),
+            (
+                self.no_new_privs,
+                "no new privileges",
+                "can gain privileges",
+            ),
+            (
+                self.capabilities_dropped,
+                "no capabilities",
+                "holds capabilities",
+            ),
         ] {
             match held {
                 Some(true) => parts.push(name.to_string()),
@@ -219,7 +231,10 @@ fn process_key(key: &str) -> Option<(u32, &str)> {
 fn sandbox_kind(key: &str) -> Option<&str> {
     let rest = key.strip_prefix("sandbox.")?;
     let kind = rest.strip_suffix(".level").unwrap_or(rest);
-    KINDS.iter().any(|(known, _)| *known == kind).then_some(kind)
+    KINDS
+        .iter()
+        .any(|(known, _)| *known == kind)
+        .then_some(kind)
 }
 
 #[derive(Default)]
@@ -261,7 +276,8 @@ impl SecurityReport {
         let mut checks = Vec::new();
         for entry in entries {
             if let Some((pid, field)) = process_key(&entry.key) {
-                let Some(group) = kind_of_pid.get(&pid).and_then(|kind| groups.get_mut(kind)) else {
+                let Some(group) = kind_of_pid.get(&pid).and_then(|kind| groups.get_mut(kind))
+                else {
                     // A process whose type was never reported is a check of its own.
                     checks.push(SecurityCheck {
                         label: format!("Process {pid} {field}"),
@@ -280,12 +296,19 @@ impl SecurityReport {
                 if field != "type" {
                     group.note(entry.status);
                 }
-            } else if let Some(group) = sandbox_kind(&entry.key).and_then(|kind| groups.get_mut(kind)) {
+            } else if let Some(group) =
+                sandbox_kind(&entry.key).and_then(|kind| groups.get_mut(kind))
+            {
                 group.level = Some(entry.value.clone());
                 group.note(entry.status);
             } else {
                 let label = check_label(&entry.key).map_or_else(
-                    || sandbox_kind(&entry.key).map_or_else(|| entry.key.clone(), |kind| format!("{} sandbox", kind_label(kind))),
+                    || {
+                        sandbox_kind(&entry.key).map_or_else(
+                            || entry.key.clone(),
+                            |kind| format!("{} sandbox", kind_label(kind)),
+                        )
+                    },
                     str::to_string,
                 );
                 checks.push(SecurityCheck {
@@ -307,7 +330,12 @@ impl SecurityReport {
                 status: group.status.unwrap_or(CheckStatus::Unknown),
             })
             .collect();
-        let rank = |kind: &str| KINDS.iter().position(|(known, _)| *known == kind).unwrap_or(KINDS.len());
+        let rank = |kind: &str| {
+            KINDS
+                .iter()
+                .position(|(known, _)| *known == kind)
+                .unwrap_or(KINDS.len())
+        };
         processes.sort_by_key(|process| rank(&process.kind));
         Self {
             overall,
@@ -320,7 +348,11 @@ impl SecurityReport {
     /// An invariant does not hold, in the report as a whole or in a kind of
     /// process. A warning is not a failure.
     pub fn has_failure(&self) -> bool {
-        self.overall == CheckStatus::Fail || self.processes.iter().any(|process| process.status == CheckStatus::Fail)
+        self.overall == CheckStatus::Fail
+            || self
+                .processes
+                .iter()
+                .any(|process| process.status == CheckStatus::Fail)
     }
 }
 
@@ -333,7 +365,6 @@ mod tests {
             key: key.to_string(),
             value: value.to_string(),
             status,
-            required: pid.is_some(),
             pid,
         }
     }
@@ -344,15 +375,44 @@ mod tests {
             entry("sandbox.content.level", "6", CheckStatus::Ok, None),
             entry("sandbox.socket.level", "2", CheckStatus::Ok, None),
             entry("sandbox.rdd", "disabled", CheckStatus::Warn, None),
-            entry("sandbox.gpu", "none: no GPU process, compositor in the engine process", CheckStatus::Info, None),
+            entry(
+                "sandbox.gpu",
+                "none: no GPU process, compositor in the engine process",
+                CheckStatus::Info,
+                None,
+            ),
             entry("profile.dir.mode", "0700", CheckStatus::Ok, None),
             entry("some.future.key", "x", CheckStatus::Info, None),
         ];
-        for (pid, kind, seccomp) in [(11, "content", "2"), (12, "content", "2"), (13, "socket", "2")] {
-            entries.push(entry(&format!("process.{pid}.type"), kind, CheckStatus::Ok, Some(pid)));
-            entries.push(entry(&format!("process.{pid}.seccomp"), seccomp, CheckStatus::Ok, Some(pid)));
-            entries.push(entry(&format!("process.{pid}.no_new_privs"), "1", CheckStatus::Ok, Some(pid)));
-            entries.push(entry(&format!("process.{pid}.cap_eff"), "0", CheckStatus::Ok, Some(pid)));
+        for (pid, kind, seccomp) in [
+            (11, "content", "2"),
+            (12, "content", "2"),
+            (13, "socket", "2"),
+        ] {
+            entries.push(entry(
+                &format!("process.{pid}.type"),
+                kind,
+                CheckStatus::Ok,
+                Some(pid),
+            ));
+            entries.push(entry(
+                &format!("process.{pid}.seccomp"),
+                seccomp,
+                CheckStatus::Ok,
+                Some(pid),
+            ));
+            entries.push(entry(
+                &format!("process.{pid}.no_new_privs"),
+                "1",
+                CheckStatus::Ok,
+                Some(pid),
+            ));
+            entries.push(entry(
+                &format!("process.{pid}.cap_eff"),
+                "0",
+                CheckStatus::Ok,
+                Some(pid),
+            ));
         }
         entries
     }
@@ -360,11 +420,18 @@ mod tests {
     #[test]
     fn processes_are_grouped_by_kind_with_the_sandbox_level_of_the_kind() {
         let report = SecurityReport::from_entries(CheckStatus::Warn, 3, &healthy());
-        let kinds: Vec<(&str, usize)> = report.processes.iter().map(|p| (p.kind.as_str(), p.count)).collect();
+        let kinds: Vec<(&str, usize)> = report
+            .processes
+            .iter()
+            .map(|p| (p.kind.as_str(), p.count))
+            .collect();
         assert_eq!(kinds, [("content", 2), ("socket", 1)]);
         let content = &report.processes[0];
         assert_eq!(content.title(), "Web content (2 processes)");
-        assert_eq!(content.summary(), "Sandbox level 6, seccomp filter, no new privileges, no capabilities");
+        assert_eq!(
+            content.summary(),
+            "Sandbox level 6, seccomp filter, no new privileges, no capabilities"
+        );
         assert_eq!(report.processes[1].title(), "Network");
         assert!(!report.has_failure(), "a warning is not a failure");
     }
@@ -372,28 +439,65 @@ mod tests {
     #[test]
     fn a_sandbox_key_of_a_kind_with_no_process_is_a_check_with_a_name() {
         let report = SecurityReport::from_entries(CheckStatus::Warn, 1, &healthy());
-        let rdd = report.checks.iter().find(|check| check.label == "Media decoding sandbox").expect("rdd row");
-        assert_eq!((rdd.value.as_str(), rdd.status), ("disabled", CheckStatus::Warn));
-        let gpu = report.checks.iter().find(|check| check.label == "Graphics process sandbox").expect("gpu row");
+        let rdd = report
+            .checks
+            .iter()
+            .find(|check| check.label == "Media decoding sandbox")
+            .expect("rdd row");
+        assert_eq!(
+            (rdd.value.as_str(), rdd.status),
+            ("disabled", CheckStatus::Warn)
+        );
+        let gpu = report
+            .checks
+            .iter()
+            .find(|check| check.label == "Graphics process sandbox")
+            .expect("gpu row");
         assert_eq!(gpu.status, CheckStatus::Info);
     }
 
     #[test]
     fn keys_have_names_and_an_unknown_key_stays_as_it_is() {
         let report = SecurityReport::from_entries(CheckStatus::Ok, 1, &healthy());
-        assert!(report.checks.iter().any(|check| check.label == "Profile folder permissions" && check.value == "0700"));
-        assert!(report.checks.iter().any(|check| check.label == "some.future.key"), "unknown keys are informational");
-        assert!(!report.checks.iter().any(|check| check.label.starts_with("process.")), "process keys are not rows of their own");
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.label == "Profile folder permissions" && check.value == "0700")
+        );
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.label == "some.future.key"),
+            "unknown keys are informational"
+        );
+        assert!(
+            !report
+                .checks
+                .iter()
+                .any(|check| check.label.starts_with("process.")),
+            "process keys are not rows of their own"
+        );
     }
 
     #[test]
     fn one_process_without_seccomp_is_reported_for_its_kind() {
         let mut entries = healthy();
         entries.retain(|entry| entry.key != "process.12.seccomp");
-        entries.push(entry("process.12.seccomp", "0", CheckStatus::Fail, Some(12)));
+        entries.push(entry(
+            "process.12.seccomp",
+            "0",
+            CheckStatus::Fail,
+            Some(12),
+        ));
         let report = SecurityReport::from_entries(CheckStatus::Fail, 2, &entries);
         let content = &report.processes[0];
-        assert_eq!(content.seccomp, Some(false), "a kind has seccomp only when every process of it has");
+        assert_eq!(
+            content.seccomp,
+            Some(false),
+            "a kind has seccomp only when every process of it has"
+        );
         assert_eq!(content.status, CheckStatus::Fail);
         assert!(content.summary().contains("no seccomp filter"));
         assert!(report.has_failure());
@@ -407,7 +511,14 @@ mod tests {
         ];
         let report = SecurityReport::from_entries(CheckStatus::Ok, 1, &entries);
         let content = &report.processes[0];
-        assert_eq!((content.level.as_deref(), content.no_new_privs, content.capabilities_dropped), (None, None, None));
+        assert_eq!(
+            (
+                content.level.as_deref(),
+                content.no_new_privs,
+                content.capabilities_dropped
+            ),
+            (None, None, None)
+        );
         assert_eq!(content.summary(), "Seccomp filter");
     }
 

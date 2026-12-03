@@ -17,7 +17,7 @@
 
 use vivarium::engine::Engine;
 use vivarium::error::Result;
-use vivarium::request::{RequestDelegate, RequestKind};
+use vivarium::request::{RequestKind, Subscription};
 
 use crate::web_view::backend::Capabilities;
 
@@ -39,28 +39,30 @@ pub(super) const ANSWERED: &[RequestKind] = &[
 
 /// Subscribes to the kinds the browser answers that the engine can send, and
 /// returns those. The whole set is tried first; when the engine refuses it as
-/// unsupported, each kind is tried alone, as `Engine::delegate_all` does for
-/// every kind.
+/// unsupported, each kind is tried alone.
 pub(super) fn subscribe(engine: &Engine) -> Result<Vec<RequestKind>> {
-    let all: Vec<RequestDelegate> = ANSWERED
+    let all: Vec<Subscription> = ANSWERED
         .iter()
-        .map(|kind| RequestDelegate::new(*kind))
+        .map(|kind| Subscription::new(*kind))
         .collect();
-    match engine.set_request_delegates(&all) {
+    match engine.set_subscriptions(&all) {
         Ok(()) => return Ok(ANSWERED.to_vec()),
         Err(error) if error.is_unsupported() => {}
         Err(error) => return Err(error),
     }
     let mut accepted = Vec::with_capacity(all.len());
-    for delegate in all {
-        match engine.set_request_delegates(std::slice::from_ref(&delegate)) {
-            Ok(()) => accepted.push(delegate),
+    for subscription in all {
+        match engine.set_subscriptions(std::slice::from_ref(&subscription)) {
+            Ok(()) => accepted.push(subscription),
             Err(error) if error.is_unsupported() => {}
             Err(error) => return Err(error),
         }
     }
-    engine.set_request_delegates(&accepted)?;
-    Ok(accepted.into_iter().map(|delegate| delegate.kind).collect())
+    engine.set_subscriptions(&accepted)?;
+    Ok(accepted
+        .into_iter()
+        .map(|subscription| subscription.kind)
+        .collect())
 }
 
 /// Whether the engine took a call, from what it answered: `Some(true)` when
@@ -89,14 +91,14 @@ pub(super) fn capabilities(accepted: &[RequestKind], download_control: bool) -> 
         // The request is answered here and progress comes as events.
         downloads: asks(RequestKind::Download),
         download_control,
-        // `ContentDelegate::on_status_text`: an event, nothing to announce.
+        // `SessionDelegate::on_status_text_changed`: an event, nothing to announce.
         hover_links: true,
         // ABI 2.0 has no audio state event and no mute call.
         audio: false,
         // The crate has no composition call.
         composition: false,
         form_pickers: asks(RequestKind::Select) && asks(RequestKind::FilePicker),
-        // `ContentDelegate::on_favicon`: an event, nothing to announce.
+        // `SessionDelegate::on_favicon_changed`: an event, nothing to announce.
         favicons: true,
     }
 }

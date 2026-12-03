@@ -117,11 +117,6 @@ pub enum FailureCause {
     ProtocolViolation,
     /// Another engine has the profile open.
     ProfileLocked,
-    /// The engine could not enforce the sandbox the host requires.
-    SandboxFloor,
-    /// The profile folder is not safe to use (`VV_ERR_PROFILE_UNSAFE`): the
-    /// engine did not start, and the message names the folder and the rule.
-    ProfileUnsafe,
     /// The engine did not start for another reason (a library that is not
     /// there, a configuration it refused).
     StartFailed,

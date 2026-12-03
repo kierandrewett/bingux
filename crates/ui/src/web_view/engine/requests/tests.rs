@@ -26,13 +26,13 @@
 
 use std::path::Path;
 
-use vivarium::certificates::{CertFlags, CertInfo};
 use vivarium::display::Rect;
 use vivarium::error::Status;
 use vivarium::navigation::{FindResult, FindStep};
 use vivarium::operation::{OpFailure, OpKind};
 use vivarium::permissions::{PermissionItemFlags, PermissionType};
 use vivarium::prompts::{AuthScheme, SelectOption as EngineOption};
+use vivarium::security::{CertFlags, CertInfo};
 use vivarium::session::SessionId;
 
 use super::*;

@@ -4,18 +4,23 @@
 //! colours: `prefers-color-scheme`, `prefers-reduced-motion`,
 //! `prefers-contrast`, `AccentColor`, the text scale. The host has these as
 //! bingux-ui tokens; [`PageEnvironment`] is the one value that carries them to
-//! the engine, built from the tokens by [`PageEnvironment::from_tokens`] and
+//! the backend, built from the tokens by [`PageEnvironment::from_tokens`] and
 //! sent again by the browser whenever the tokens change.
+//!
+//! The engine reads the operating system's colour scheme, accent, system
+//! colours and fonts, and its text scale and time zone, itself, as Firefox's
+//! widget does; the crate's engine-wide environment holds only the screens.
+//! What the backend can still set is the colour scheme of each session.
 //!
 //! | bingux-ui | Page sees |
 //! | --------- | --------- |
 //! | `Tokens::scheme` (`PreferDark`) | `prefers-color-scheme: dark`, `color-scheme: light dark` pages draw dark, scrollbars and form controls in the dark theme; `Default` and `PreferLight` are light |
-//! | `Tokens::accent` | the `AccentColor` / `AccentColorText` system colours (`accent-color: auto`, focus rings) |
-//! | `Tokens::reduced_motion` | `prefers-reduced-motion: reduce` |
-//! | the stress/text scale (`BINGUX_TEXT_SCALE`) | the text scale the engine multiplies its default font size by |
-//! | the locale of the process (`LANG`) | `navigator.languages` and `Accept-Language` |
+//! | `Tokens::accent` | none: the engine reads the OS accent for `AccentColor` / `AccentColorText` |
+//! | `Tokens::reduced_motion` | none: the crate has no call for it |
+//! | the stress/text scale (`BINGUX_TEXT_SCALE`) | none: the engine reads the OS text scale |
+//! | the locale of the process (`LANG`) | `navigator.languages` and `Accept-Language`, as the start prefs `intl.locale.requested` and `intl.accept_languages` (`Config`, not this value) |
 //! | contrast | `prefers-contrast`: bingux-ui has no contrast preference yet, so pages always see "no preference" |
-//! | the interface font | none: the ABI has no setting for the default fonts, so pages use the engine's |
+//! | the interface font | none: the engine reads the system font itself |
 
 use crate::theme::{Scheme, Tokens};
 
@@ -104,7 +109,13 @@ mod tests {
     #[test]
     fn the_text_scale_stays_in_what_the_engine_accepts() {
         let tokens = Tokens::new("blue", Scheme::PreferDark, false);
-        assert_eq!(PageEnvironment::from_tokens(&tokens, 9.0, Vec::new()).text_scale, 3.0);
-        assert_eq!(PageEnvironment::from_tokens(&tokens, 0.1, Vec::new()).text_scale, 0.5);
+        assert_eq!(
+            PageEnvironment::from_tokens(&tokens, 9.0, Vec::new()).text_scale,
+            3.0
+        );
+        assert_eq!(
+            PageEnvironment::from_tokens(&tokens, 0.1, Vec::new()).text_scale,
+            0.5
+        );
     }
 }
