@@ -60,10 +60,7 @@ Settings (the search engine) are written when they change; history is written at
 the profile's store thread. The settings page says when either is not being kept and why. A private window reads
 its profile's settings and writes nothing.
 
-`file://` pages may read `Documents`, `Desktop`, `Pictures`, `Videos` and `Music` of the home folder (those that
-exist) and the folders `BINGUX_BROWSER_FILE_DIRS` names (a path list). A folder inside one of the engine's own
-folders above, or holding one, is left out, the download folder included: the engine refuses to start when a
-folder pages may read overlaps one of its own.
+`file://` pages read what Gecko's own file policy lets them read: the browser names no folders for it.
 
 `BINGUX_BROWSER_WEBRTC_IP_POLICY` (`default`, `default-public`, `public-only`, `relay-only`) asks for a WebRTC
 address policy. ABI 2.0 has no call that sets one, so the engine keeps its own fixed policy (no local or TCP
@@ -175,10 +172,10 @@ The engine is a process of its own; the window outlives it.
   again at its address: ABI 2.0 hands the host no saved session state, so history, scroll position and form
   data are not taken up. If the engine still does not start, the page says so again with the new words.
 - **It does not start.** `engine::start` never fails: it returns a backend whose first event is `Failed`
-  with the cause, and the window opens with the page. A profile folder the engine does not trust
-  (`VV_ERR_PROFILE_UNSAFE`: wrong owner, writable by others, a link out of it, planted files) names the folder
-  and the rule and offers to try again once it is fixed; a sandbox the engine cannot reach
-  (`VV_ERR_SANDBOX_FLOOR`) offers only to close; a profile another engine has locked offers to try again.
+  with the cause (`StartFailed`), and the window opens with the page, which shows the library's or the
+  engine's own account and offers to try again. The engine has no sandbox floor or profile-folder check of
+  its own to report any more: it runs the sandbox Gecko ships. A profile another engine has locked offers to
+  try again.
 - **It reports on itself.** The settings page shows the engine's own security report (`vv_engine_security_report`):
   the sandbox of each kind of process (level, seccomp, no new privileges, capabilities) and every other
   check by name, with a warning in amber and a failure in red. Until the engine has produced one
@@ -286,20 +283,19 @@ device sent:
 
 `PageEnvironment` (`bingux_ui::web_view::environment`) carries the window's look to the engine and is sent on
 `EngineEvent::Ready` and whenever the tokens change (`use_side_effect_with_deps` in `ui/app.rs`); new tabs
-are made in the current scheme. ABI 2.0's engine-wide call (`Engine::set_environment`) has three fields: the
-colour scheme, the accent colour with the text drawn on it (black or white, by luminance) and a palette of
-system colours, which the browser does not set. An engine that does not take the call answers
-`Unsupported`, which is not an error: the colour scheme also goes to each session
-(`Session::set_color_scheme`), and new sessions are made in it.
+are made in the current scheme. The engine-wide `Engine::set_environment` now holds only the screens: the
+engine reads the OS colour scheme, accent, system colours and fonts, the text scale and the time zone itself,
+as Firefox's widget does. What the browser can still say is the colour scheme, which goes to each session
+(`Session::set_color_scheme`) and to new sessions (`SessionConfig::color_scheme`).
 
-| bingux-ui                                        | the page sees                                                       |
-| ------------------------------------------------ | ------------------------------------------------------------------- |
-| `Tokens::scheme` `PreferDark`                    | `prefers-color-scheme: dark`; `Default` and `PreferLight` are light |
-| `Tokens::accent`                                 | `AccentColor` system colour                                         |
-| `LANG`                                           | `navigator.languages` (set at engine start)                         |
-| `Tokens::reduced_motion`, `stress::text_scale()` | nothing: ABI 2.0 has no field for them                              |
-| (no token)                                       | `prefers-contrast: no-preference`; `forced-colors: none`            |
-| the interface font                               | nothing: the ABI has no default-font setting                        |
+| bingux-ui                                        | the page sees                                                                                                                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Tokens::scheme` `PreferDark`                    | `prefers-color-scheme: dark`; `Default` and `PreferLight` are light                                                                                                 |
+| `Tokens::accent`                                 | nothing: the engine reads the OS accent (`AccentColor`) itself                                                                                                      |
+| `LANG`                                           | `navigator.languages` and `Accept-Language`, as the ordinary (unlocked) prefs `intl.locale.requested` and `intl.accept_languages`, set once after the engine starts |
+| `Tokens::reduced_motion`, `stress::text_scale()` | nothing: the crate has no call for them                                                                                                                             |
+| (no token)                                       | `prefers-contrast: no-preference`; `forced-colors: none`                                                                                                            |
+| the interface font                               | nothing: the engine reads the system font itself                                                                                                                    |
 
 ## User agent
 

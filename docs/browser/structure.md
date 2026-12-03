@@ -396,26 +396,26 @@ small view type that borrows it (`Transfer<'_>`, `CertProblem<'_>`) and gives th
 
 Snapshot scenarios, in the order of today's table, each beside the feature it shows:
 
-| Scenarios                                                                               | Owner         |
-| --------------------------------------------------------------------------------------- | ------------- |
-| `newtab`                                                                                | `new_tab`     |
-| `page`, `fullscreen`                                                                    | `page`        |
-| `tabs`, `tab-menu`, `tab-list`, `popup`                                                 | `tabs`        |
-| `tabs-few`, `tabs-forty`, `tabs-forty-end`                                              | `tabs`        |
-| `tab-list-all`, `tab-list-private`                                                      | `tabs`        |
-| `loading`, `hover`                                                                      | `navigation`  |
-| `permission`, `dialog`, `auth`                                                          | `prompts`     |
-| `cert`, `cert-details`, `cert-pinned`, `error`, `crash`                                 | `error_pages` |
-| `find`, `find-missing`                                                                  | `find`        |
-| `downloads`                                                                             | `downloads`   |
-| `info`, `info-plain`, `security`, `security-pending`                                    | `site_info`   |
-| `menu`, `context`                                                                       | `menus`       |
-| `settings`                                                                              | `settings`    |
-| `suggestions`                                                                           | `address`     |
-| `zoom`                                                                                  | `zoom`        |
-| `private`                                                                               | `private`     |
-| `rtl`                                                                                   | `app`         |
-| `capabilities`, `engine-failed`, `engine-restart`, `engine-violation`, `profile-unsafe` | `engine`      |
+| Scenarios                                                                             | Owner         |
+| ------------------------------------------------------------------------------------- | ------------- |
+| `newtab`                                                                              | `new_tab`     |
+| `page`, `fullscreen`                                                                  | `page`        |
+| `tabs`, `tab-menu`, `tab-list`, `popup`                                               | `tabs`        |
+| `tabs-few`, `tabs-forty`, `tabs-forty-end`                                            | `tabs`        |
+| `tab-list-all`, `tab-list-private`                                                    | `tabs`        |
+| `loading`, `hover`                                                                    | `navigation`  |
+| `permission`, `dialog`, `auth`                                                        | `prompts`     |
+| `cert`, `cert-details`, `cert-pinned`, `error`, `crash`                               | `error_pages` |
+| `find`, `find-missing`                                                                | `find`        |
+| `downloads`                                                                           | `downloads`   |
+| `info`, `info-plain`, `security`, `security-pending`                                  | `site_info`   |
+| `menu`, `context`                                                                     | `menus`       |
+| `settings`                                                                            | `settings`    |
+| `suggestions`                                                                         | `address`     |
+| `zoom`                                                                                | `zoom`        |
+| `private`                                                                             | `private`     |
+| `rtl`                                                                                 | `app`         |
+| `capabilities`, `engine-failed`, `engine-restart`, `engine-violation`, `start-failed` | `engine`      |
 
 The harness stays in `snapshot/`. It holds:
 
