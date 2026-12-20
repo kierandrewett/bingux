@@ -8,6 +8,7 @@ pub mod calendar;
 pub mod common;
 pub mod containers;
 pub mod data;
+pub mod desktop;
 pub mod documents;
 pub mod feedback;
 pub mod files;
