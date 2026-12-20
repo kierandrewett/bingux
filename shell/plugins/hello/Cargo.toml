@@ -1,0 +1,19 @@
+[package]
+name = "bingux-shell-hello"
+description = "A program plugin that shows one bar-like surface and a popup. It exists to test bingux-shell-host in real sessions."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "bingux-shell-hello"
+path = "src/main.rs"
+
+[dependencies]
+bingux-shell-host = { path = "../../host" }
+gnoblin.workspace = true
+
+[lints]
+workspace = true
