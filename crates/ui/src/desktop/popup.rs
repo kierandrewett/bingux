@@ -12,7 +12,7 @@ use freya::prelude::*;
 use crate::component::ComponentName;
 
 use super::paint;
-use crate::style::desktop::{card_chrome, space};
+use crate::style::desktop::{card_frame, space};
 use crate::style::*;
 use crate::surface::use_tokens;
 use crate::theme::Tokens;
@@ -26,7 +26,9 @@ pub struct PopupChrome {
     pub radius: f32,
     /// The fill: [`DeskPaint::Popup`], translucent, or flat and opaque.
     pub surface: [u8; 4],
-    /// The 1 px line just inside the card's edge: [`DeskPaint::Outline`].
+    /// The 1 px line just inside the card's edge: [`DeskPaint::Outline`]. It blends over what is
+    /// behind the card, not over the fill (the fill stops 1 px inside it), so a host draws it as a
+    /// node border over the backdrop; [`ChromeDraw::Host`] leaves that ring of the buffer clear.
     pub outline: [u8; 4],
     /// The 1 px stroke just outside it: [`DeskPaint::OuterOutline`]
     /// (`PanelOutline.qml`).
@@ -187,13 +189,20 @@ impl PopupCard {
 impl Component for PopupCard {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let card = rect()
+        // The fill sits 1 px inside the frame, so the outline's ring is the only thing there:
+        // it blends over what is behind the card, as `ShellPopup.qml`'s does. Drawn by a host,
+        // the ring is left clear in the buffer for the host's border effect to blend over.
+        let fill = rect()
+            .tw(&tokens, &[w_full(), p(self.padding), clip(), bg(paint(self.surface))])
+            .child(self.content.clone());
+        let frame = rect()
             .component("PopupCard")
-            .tw(&tokens, &[w(self.width), p(self.padding), clip()]);
-        let card = match self.draw {
-            ChromeDraw::Tree => card_chrome(card, &tokens, self.surface, Desk::CARD_RADIUS),
-            ChromeDraw::Host => card.tw(&tokens, &[bg(paint(self.surface))]),
-        };
-        card.child(self.content.clone())
+            .tw(&tokens, &[w(self.width), p(space::EDGE)]);
+        match self.draw {
+            ChromeDraw::Tree => card_frame(frame, &tokens, Desk::CARD_RADIUS).child(
+                fill.tw(&tokens, &[rounded_by(Radius::Overlay, -space::EDGE.fixed_px())]),
+            ),
+            ChromeDraw::Host => frame.child(fill),
+        }
     }
 }

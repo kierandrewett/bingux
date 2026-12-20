@@ -1064,11 +1064,14 @@ fn a_popup_card_is_320_wide_rounded_20_and_drawn_by_the_tree_or_the_host() {
             "a rounded corner shows the backdrop, drew {}",
             colour_to_hex(corner)
         );
+        // The inner outline blends over the backdrop, not over the fill: `ShellPopup.qml`.
+        let ring = over(DeskPaint::Outline.color(&tokens), DeskPaint::Stage.color(&tokens));
+        assert_close("the outline over the backdrop", shot.at(M + 160.0, M + 0.3), ring);
         shot.show("tree");
 
         let mut shot = render("card-host", card_host, (400.0, 200.0), scale, scheme, flat);
         assert_close("host fill", shot.at(M + 160.0, M + 40.0), fill);
-        assert_close("host corner is square", shot.at(M + 1.0, M + 1.0), fill);
+        assert_close("host corner is square", shot.at(M + 2.0, M + 2.0), fill);
         shot.show("host");
     }
 }

@@ -61,6 +61,8 @@ pub mod space {
     pub const BAR_INSET: Space = Space::new(3.0, 3.0);
     /// `Theme.barControlGap`, the gap between bar controls: 2 px.
     pub const BAR_GAP: Space = Space::new(2.0, 2.0);
+    /// The 1 px a popup card's outline takes at its edge, round the fill.
+    pub const EDGE: Space = Space::new(1.0, 1.0);
     /// `Theme.tooltipHorizontalPadding`: 12 px.
     pub const TIP_X: Space = Space::new(12.0, 12.0);
     /// `Theme.tooltipVerticalPadding`: 10 px.
@@ -657,11 +659,14 @@ fn from_hsv(hue: f32, saturation: f32, value: f32, alpha: u8) -> Color {
     Color::from_argb(alpha, to8(r), to8(g), to8(b))
 }
 
-/// `rect` painted as a desktop card drawn in the tree (`ShellPopup.qml`'s `material`,
-/// `PanelOutline.qml` and `PopupShadow.qml`): `surface` filled and rounded by `radius`, the
-/// 1 px [`DeskPaint::Outline`] inside, the 1 px [`DeskPaint::OuterOutline`] stroke outside, and
-/// the three shadow layers of [`POPUP_SHADOW`] unless the surface is flat.
-pub(crate) fn card_chrome(rect: Rect, tokens: &Tokens, surface: DeskPaint, radius: f32) -> Rect {
+/// `rect` framed as a desktop card drawn in the tree (`ShellPopup.qml`'s `material`,
+/// `PanelOutline.qml` and `PopupShadow.qml`): rounded by `radius`, the 1 px
+/// [`DeskPaint::Outline`] inside, the 1 px [`DeskPaint::OuterOutline`] stroke outside, and the
+/// three shadow layers of [`POPUP_SHADOW`] unless the surface is flat. The frame paints no fill:
+/// the fill goes in a box 1 px inside it, so the inner outline blends over what is behind the
+/// card and not over the fill, as the QML's does (a reference frame reads 65 where a line over
+/// the fill reads 70).
+pub(crate) fn card_frame(rect: Rect, tokens: &Tokens, radius: f32) -> Rect {
     let stroke = |alignment: BorderAlignment, colour: Color| {
         Border::new()
             .width(BorderWidth {
@@ -675,7 +680,6 @@ pub(crate) fn card_chrome(rect: Rect, tokens: &Tokens, surface: DeskPaint, radiu
     };
     let mut rect = rect
         .corner_radius(radius)
-        .background(surface.color(tokens))
         .border(stroke(
             BorderAlignment::Inner,
             DeskPaint::Outline.color(tokens),
