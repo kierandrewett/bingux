@@ -101,10 +101,15 @@ pub fn save(index: &Index, app: &str, app_version: &str, path: &Path) -> Result<
         .parent()
         .ok_or_else(|| Error::Corrupt("snapshot path has no directory".into()))?;
     fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    // One temporary file for each write: the delayed save and a save on demand
+    // can run at once in this process, and two writers sharing a file would
+    // truncate each other's and then rename it from under the second.
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = dir.join(format!(
-        ".{}.tmp{}",
+        ".{}.tmp{}-{}",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("snapshot"),
-        std::process::id()
+        std::process::id(),
+        WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let write = || -> std::io::Result<()> {
         let mut f = fs::OpenOptions::new()
