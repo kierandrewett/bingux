@@ -229,6 +229,25 @@ struct PopupInfo {
 /// Decorates the content of a popup before the host takes it.
 type Wrap = Box<dyn Fn(Box<dyn Content>) -> Box<dyn Content>>;
 
+/// How a backend keeps its popups on the output: the room it leaves clear at each edge, and whether a popup that does not fit on
+/// the side it asked for goes to the other side of what it opens from (the default) or only slides along the edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    /// The room kept clear at the top, right, bottom and left of the output, in logical pixels.
+    pub safe: [f32; 4],
+    /// Whether a popup flips to the opposite side before it slides.
+    pub flip: bool,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            safe: [0.0; 4],
+            flip: true,
+        }
+    }
+}
+
 struct Inner {
     handle: Handle,
     look: Look,
@@ -236,6 +255,7 @@ struct Inner {
     roots: RefCell<HashMap<u64, RootInfo>>,
     popups: RefCell<HashMap<Token, PopupInfo>>,
     next: Cell<Token>,
+    placement: Cell<Placement>,
     /// Decorates the content of each popup the backend makes (a probe, for example).
     wrap: RefCell<Option<Wrap>>,
 }
@@ -260,6 +280,7 @@ impl EmbedPopups {
                 popups: RefCell::default(),
                 next: Cell::new(1),
                 wrap: RefCell::new(None),
+                placement: Cell::new(Placement::default()),
             }),
         }
     }
@@ -267,6 +288,11 @@ impl EmbedPopups {
     /// Makes `wrap` decorate the content of each popup this backend makes.
     pub fn set_wrap(&self, wrap: impl Fn(Box<dyn Content>) -> Box<dyn Content> + 'static) {
         *self.inner.wrap.borrow_mut() = Some(Box::new(wrap));
+    }
+
+    /// Keeps this backend's popups inside `placement`'s safe room, and flips them or not as it says.
+    pub fn set_placement(&self, placement: Placement) {
+        self.inner.placement.set(placement);
     }
 
     /// Says where the root `root_id` (of an [`EmbedContent`]) is: the node it draws in, and the output.
@@ -314,17 +340,20 @@ impl Inner {
             let info = roots.get(&root_id)?;
             (info.node, info.output.clone())
         };
+        let placement = self.placement.get();
+        let [top, right, bottom, left] = placement.safe;
         let bounds = UiRect {
-            x: output.x as f32,
-            y: output.y as f32,
-            width: output.width as f32,
-            height: output.height as f32,
+            x: output.x as f32 + left,
+            y: output.y as f32 + top,
+            width: (output.width as f32 - left - right).max(0.0),
+            height: (output.height as f32 - top - bottom).max(0.0),
         };
-        let card = resolve_popup(
-            request.placement(),
-            (origin.0 as f32, origin.1 as f32),
-            bounds,
-        );
+        let mut asked = *request.placement();
+        if !placement.flip {
+            asked.adjust.flip_x = false;
+            asked.adjust.flip_y = false;
+        }
+        let card = resolve_popup(&asked, (origin.0 as f32, origin.1 as f32), bounds);
         let rect = Rect::new(
             f64::from(card.x),
             f64::from(card.y),

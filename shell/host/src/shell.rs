@@ -99,6 +99,15 @@ pub struct SurfaceSpec {
     pub input: bool,
     /// Where it appears.
     pub outputs: Outputs,
+    /// Whether it is a picture over the whole output that moves as one (a wallpaper): the host makes a `frame` for it, a node
+    /// at the output's rectangle that clips what it holds, in it a `layer` that [`Handle::animate`] and [`Handle::zoom`] play
+    /// on (so a zoom never spills onto the next output), and in that one buffer node per tile. A picture over the tree's
+    /// limits (8192 pixels on a side, 32 MiB) is cut into tiles at full resolution; the factory is called for each tile, with
+    /// its piece of the output in [`Attach::tile`]. Used with an `anchor` on all four edges and a `size` of 0.
+    pub cover: bool,
+    /// Whether it draws. A surface that does not is a click catcher: its picture is one transparent pixel stretched over the
+    /// node, so it costs no memory, and its content hears the input and never renders.
+    pub draws: bool,
 }
 
 impl SurfaceSpec {
@@ -114,6 +123,8 @@ impl SurfaceSpec {
             look: Look::default(),
             input: true,
             outputs: Outputs::All,
+            cover: false,
+            draws: true,
         }
     }
 }
@@ -229,6 +240,22 @@ pub struct Motion {
     pub curve: Curve,
 }
 
+/// A compositor-side zoom of a node: its scale goes from `from` to `to` about the middle of the node, which is where the
+/// compositor pivots a node's scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zoom {
+    /// The scale it starts at, written at once.
+    pub from: f64,
+    /// The scale it ends at.
+    pub to: f64,
+    /// How long it takes, in seconds.
+    pub seconds: f64,
+    /// How long it waits before it starts.
+    pub delay: f64,
+    /// The curve.
+    pub curve: Curve,
+}
+
 /// Wakes the shell from another thread: a task finished and a content has something to paint.
 #[derive(Clone)]
 pub struct Waker {
@@ -280,6 +307,20 @@ enum Request {
         zone: Option<u32>,
     },
     Repaint(Nid),
+    Set {
+        node: Nid,
+        property: &'static str,
+        value: f64,
+    },
+    Zoom {
+        node: Nid,
+        zoom: Zoom,
+    },
+    Raise(Nid),
+    SetScale {
+        node: Nid,
+        scale: f64,
+    },
 }
 
 struct Queue {
@@ -382,6 +423,30 @@ impl Handle {
     pub fn repaint(&self, node: Nid) {
         self.push(Request::Repaint(node));
     }
+
+    /// Writes a number to a property of a node at once (`opacity`): the start of a [`Motion`] or a [`Zoom`].
+    pub fn set_number(&self, node: Nid, property: &'static str, value: f64) {
+        self.push(Request::Set {
+            node,
+            property,
+            value,
+        });
+    }
+
+    /// Plays a [`Zoom`] on a node: its scale, about the middle of the node, along the curve.
+    pub fn zoom(&self, node: Nid, zoom: Zoom) {
+        self.push(Request::Zoom { node, zoom });
+    }
+
+    /// Brings a node over the others of its band: a wallpaper's new layer goes over the one it replaces.
+    pub fn raise(&self, node: Nid) {
+        self.push(Request::Raise(node));
+    }
+
+    /// Writes the scale of a node at once, the same on both axes, about the middle of the node.
+    pub fn set_scale(&self, node: Nid, scale: f64) {
+        self.push(Request::SetScale { node, scale });
+    }
 }
 
 /// Makes a surface's content for one output.
@@ -408,6 +473,10 @@ struct Pane {
     frame: Frame,
     owed: Owed,
     label: String,
+    /// Whether the content draws. A pane that does not keeps a one pixel picture and is never rendered.
+    draws: bool,
+    /// The size in logical pixels it was last sized for.
+    logical: (f64, f64),
 }
 
 impl Pane {
@@ -419,8 +488,20 @@ impl Pane {
     }
 }
 
-struct Slot {
+/// One buffer node of a cover surface: a piece of the output's picture.
+struct Tile {
     node: Nid,
+    /// Its place in the output's own logical pixels.
+    rect: Rect,
+}
+
+struct Slot {
+    /// The surface's node in its band: its buffer node, or a cover surface's frame.
+    node: Nid,
+    /// A cover surface's layer, the node its motion is played on.
+    layer: Option<Nid>,
+    /// A cover surface's buffer nodes.
+    tiles: Vec<Tile>,
     rect: Rect,
     /// The output's own scale, last seen.
     output_scale: f64,
@@ -597,7 +678,7 @@ impl<S: Stage> Shell<S> {
             .collect()
     }
 
-    /// The node of a surface on an output.
+    /// The node of a surface on an output: its buffer node, or a cover surface's frame.
     pub fn surface_node(&self, surface: SurfaceId, output: Nid) -> Option<Nid> {
         self.surfaces
             .iter()
@@ -605,6 +686,27 @@ impl<S: Stage> Shell<S> {
             .slots
             .get(&output)
             .map(|slot| slot.node)
+    }
+
+    /// The layer of a cover surface on an output, the node its motion is played on.
+    pub fn surface_layer(&self, surface: SurfaceId, output: Nid) -> Option<Nid> {
+        self.surfaces
+            .iter()
+            .find(|s| s.id == surface)?
+            .slots
+            .get(&output)?
+            .layer
+    }
+
+    /// The buffer nodes of a cover surface on an output, one per tile, with each tile's place in the output's own logical
+    /// pixels.
+    pub fn surface_tiles(&self, surface: SurfaceId, output: Nid) -> Vec<(Nid, Rect)> {
+        self.surfaces
+            .iter()
+            .find(|s| s.id == surface)
+            .and_then(|s| s.slots.get(&output))
+            .map(|slot| slot.tiles.iter().map(|tile| (tile.node, tile.rect)).collect())
+            .unwrap_or_default()
     }
 
     /// The node of a popup.
@@ -912,7 +1014,7 @@ impl<S: Stage> Shell<S> {
                 .collect();
             for output in gone {
                 if let Some(slot) = self.surfaces[index].slots.remove(&output) {
-                    self.drop_pane(slot.node);
+                    self.drop_slot(slot);
                 }
             }
             for output in &wanted {
@@ -944,6 +1046,10 @@ impl<S: Stage> Shell<S> {
             spec_margin,
             Rect::new(output.x, output.y, output.width, output.height),
         );
+        if self.surfaces[index].spec.cover {
+            self.ensure_cover(index, output, rect);
+            return;
+        }
         if let Some(slot) = self.surfaces[index].slots.get(&output.id) {
             let node = slot.node;
             let moved = slot.rect != rect;
@@ -1003,8 +1109,10 @@ impl<S: Stage> Shell<S> {
         }
         let attach = Attach {
             node,
+            stack: node,
             output: output.clone(),
             origin: (rect.x, rect.y),
+            tile: Rect::new(rect.x - output.x, rect.y - output.y, rect.width, rect.height),
             handle: self.handle.clone(),
         };
         let mut content = (self.surfaces[index].factory)(&attach);
@@ -1017,6 +1125,8 @@ impl<S: Stage> Shell<S> {
             frame: Frame::new(1, 1),
             owed: Owed::Whole,
             label: String::new(),
+            draws: self.surfaces[index].spec.draws,
+            logical: (rect.width, rect.height),
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
@@ -1024,6 +1134,8 @@ impl<S: Stage> Shell<S> {
             output.id,
             Slot {
                 node,
+                layer: None,
+                tiles: Vec::new(),
                 rect,
                 output_scale: output.scale,
             },
@@ -1061,6 +1173,170 @@ impl<S: Stage> Shell<S> {
             let _ = self.stage.set_cursor("");
         }
         let _ = self.stage.destroy(node);
+    }
+
+    /// Takes a surface's nodes off an output: every pane of it, and its frame with everything beneath.
+    fn drop_slot(&mut self, slot: Slot) {
+        if slot.tiles.is_empty() {
+            self.drop_pane(slot.node);
+            return;
+        }
+        for tile in &slot.tiles {
+            self.panes.remove(&tile.node);
+            self.input.forget_node(tile.node);
+            if self.hover == Some(tile.node) {
+                self.hover = None;
+                self.cursor = None;
+                let _ = self.stage.set_cursor("");
+            }
+        }
+        let _ = self.stage.destroy(slot.node);
+    }
+
+    /// Makes, moves or remakes the nodes of a cover surface on `output`: a frame at the output's rectangle that clips, a layer in
+    /// it, and in that the tiles of the picture (one, unless the picture passes the tree's limits). `rect` is the output's.
+    fn ensure_cover(&mut self, index: usize, output: &OutputInfo, rect: Rect) {
+        let local = Rect::new(0.0, 0.0, rect.width, rect.height);
+        let grid = place::tiles(rect.width, rect.height, output.scale);
+        if let Some(slot) = self.surfaces[index].slots.get(&output.id) {
+            let same = slot.tiles.len() == grid.len()
+                && slot.tiles.iter().zip(&grid).all(|(tile, rect)| tile.rect == *rect);
+            if same {
+                let (frame, layer, moved) = (slot.node, slot.layer, slot.rect != rect);
+                let nodes: Vec<Nid> = slot.tiles.iter().map(|tile| tile.node).collect();
+                if moved {
+                    self.place_node(frame, rect);
+                    if let Some(layer) = layer {
+                        self.place_node(layer, local);
+                    }
+                }
+                for node in nodes {
+                    let scale = self.scale_of(node, output.scale);
+                    let Some(pane) = self.panes.get_mut(&node) else {
+                        continue;
+                    };
+                    let (width, height) = pane.logical;
+                    if (pane.requested - scale).abs() > 1e-9 {
+                        configure(pane, (width, height), scale, &self.caps);
+                    }
+                }
+                if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
+                    slot.rect = rect;
+                    slot.output_scale = output.scale;
+                }
+                return;
+            }
+            // The tiles changed (the output was resized or rescaled across a limit): make them again.
+            if let Some(slot) = self.surfaces[index].slots.remove(&output.id) {
+                self.drop_slot(slot);
+            }
+        }
+        let tag = if output.connector.is_empty() {
+            format!("{}", output.id.0)
+        } else {
+            output.connector.clone()
+        };
+        let name = format!("{} {tag}", self.surfaces[index].spec.name);
+        let (band, accepts, draws) = {
+            let spec = &self.surfaces[index].spec;
+            (spec.band, spec.input, spec.draws)
+        };
+        let (frame, layer) = match (
+            self.stage.create_group(&format!("{name} frame")),
+            self.stage.create_group(&format!("{name} layer")),
+        ) {
+            (Ok(frame), Ok(layer)) => (frame, layer),
+            (frame, layer) => {
+                for node in [frame, layer].into_iter().flatten() {
+                    let _ = self.stage.destroy(node);
+                }
+                self.log(
+                    Level::Warn,
+                    &format!("shell: {name} could not be made"),
+                );
+                return;
+            }
+        };
+        let made = self
+            .stage
+            .set(frame, "band", Val::from(band.name()))
+            .and_then(|()| self.stage.set(frame, "clip", Val::Bool(true)))
+            .map(|()| self.place_node(frame, rect))
+            .map(|()| self.place_node(layer, local))
+            .and_then(|()| self.stage.insert_into(layer, frame))
+            .and_then(|()| self.stage.insert_top(frame));
+        if let Err(error) = made {
+            self.log(
+                Level::Warn,
+                &format!("shell: {name} could not be set up: {error}"),
+            );
+            let _ = self.stage.destroy(frame);
+            return;
+        }
+        let mut tiles = Vec::with_capacity(grid.len());
+        for (number, piece) in grid.iter().enumerate() {
+            let tile_name = format!("{name} tile {number}");
+            let node = match self.stage.create_buffer(&tile_name) {
+                Ok(node) => node,
+                Err(error) => {
+                    self.log(
+                        Level::Warn,
+                        &format!("shell: {tile_name} could not be made: {error}"),
+                    );
+                    continue;
+                }
+            };
+            let made = self
+                .stage
+                .set(node, "input", Val::Bool(accepts))
+                .map(|()| self.place_node(node, *piece))
+                .and_then(|()| self.stage.insert_into(node, layer));
+            if let Err(error) = made {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: {tile_name} could not be set up: {error}"),
+                );
+                let _ = self.stage.destroy(node);
+                continue;
+            }
+            let attach = Attach {
+                node: layer,
+                stack: frame,
+                output: output.clone(),
+                origin: (rect.x + piece.x, rect.y + piece.y),
+                tile: *piece,
+                handle: self.handle.clone(),
+            };
+            let mut content = (self.surfaces[index].factory)(&attach);
+            content.set_waker(self.waker());
+            let scale = self.scale_of(node, output.scale);
+            let mut pane = Pane {
+                content,
+                requested: scale,
+                scale,
+                frame: Frame::new(1, 1),
+                logical: (piece.width, piece.height),
+                owed: Owed::Whole,
+                label: String::new(),
+                draws,
+            };
+            configure(&mut pane, (piece.width, piece.height), scale, &self.caps);
+            self.panes.insert(node, pane);
+            tiles.push(Tile {
+                node,
+                rect: *piece,
+            });
+        }
+        self.surfaces[index].slots.insert(
+            output.id,
+            Slot {
+                node: frame,
+                layer: Some(layer),
+                tiles,
+                rect,
+                output_scale: output.scale,
+            },
+        );
     }
 
     /// Sums what the surfaces reserve per output and writes it where it changed.
@@ -1147,6 +1423,38 @@ impl<S: Stage> Shell<S> {
                         pane.ask();
                     }
                 }
+                Request::Set {
+                    node,
+                    property,
+                    value,
+                } => {
+                    if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+                        self.log(
+                            Level::Warn,
+                            &format!("shell: {property} could not be written: {error}"),
+                        );
+                    }
+                }
+                Request::Zoom { node, zoom } => self.zoom(node, &zoom),
+                Request::Raise(node) => {
+                    if let Err(error) = self.stage.insert_top(node) {
+                        self.log(
+                            Level::Warn,
+                            &format!("shell: a node could not be raised: {error}"),
+                        );
+                    }
+                }
+                Request::SetScale { node, scale } => {
+                    if let Err(error) =
+                        self.stage
+                            .set(node, "scale", Val::List(vec![scale, scale, 1.0]))
+                    {
+                        self.log(
+                            Level::Warn,
+                            &format!("shell: a scale could not be written: {error}"),
+                        );
+                    }
+                }
             }
         }
         any
@@ -1166,6 +1474,32 @@ impl<S: Stage> Shell<S> {
             self.log(
                 Level::Warn,
                 &format!("shell: {} could not be animated: {error}", motion.property),
+            );
+        }
+    }
+
+    /// Plays `zoom` on `node`: the scale is set to where it starts, then played to where it ends.
+    pub fn zoom(&mut self, node: Nid, zoom: &Zoom) {
+        let list = |scale: f64| vec![scale, scale, 1.0];
+        if let Err(error) = self.stage.set(node, "scale", Val::List(list(zoom.from))) {
+            self.log(
+                Level::Warn,
+                &format!("shell: a scale could not be written: {error}"),
+            );
+            return;
+        }
+        let timing = Timed {
+            seconds: zoom.seconds,
+            delay: zoom.delay,
+            samples: zoom.curve.sample_for(zoom.seconds),
+        };
+        if let Err(error) = self
+            .stage
+            .set_timed_list(node, "scale", &list(zoom.to), &timing)
+        {
+            self.log(
+                Level::Warn,
+                &format!("shell: a scale could not be animated: {error}"),
             );
         }
     }
@@ -1261,6 +1595,8 @@ impl<S: Stage> Shell<S> {
             frame: Frame::new(1, 1),
             owed: Owed::Whole,
             label: String::new(),
+            draws: true,
+            logical: (rect.width, rect.height),
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
@@ -1589,7 +1925,11 @@ impl<S: Stage> Shell<S> {
             };
             let owed = std::mem::replace(&mut pane.owed, Owed::Nothing);
             pane.content.tick(now);
-            let damage = pane.content.render(&mut pane.frame);
+            let damage = if pane.draws {
+                pane.content.render(&mut pane.frame)
+            } else {
+                Damage::none()
+            };
             let label = pane.content.label();
             if label != pane.label {
                 pane.label.clone_from(&label);
@@ -1626,9 +1966,15 @@ impl<S: Stage> Shell<S> {
 
 /// Sizes a pane for `size` logical pixels at `scale`, makes its picture, and tells its content.
 fn configure(pane: &mut Pane, size: (f64, f64), scale: f64, caps: &Caps) {
-    let (width, height, effective) = place::picture_size(size.0, size.1, scale);
+    let (width, height, effective) = if pane.draws {
+        place::picture_size(size.0, size.1, scale)
+    } else {
+        // A click catcher's picture is one transparent pixel, stretched over its node.
+        (1, 1, scale)
+    };
     pane.requested = scale;
     pane.scale = effective;
+    pane.logical = size;
     if pane.frame.width() != width || pane.frame.height() != height {
         pane.frame = Frame::new(width, height);
     }
