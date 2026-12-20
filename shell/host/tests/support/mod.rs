@@ -361,6 +361,24 @@ impl Stage for Fake {
             .map_err(|e| refused(property, e))
     }
 
+    fn set_timed_list(
+        &mut self,
+        node: Nid,
+        property: &str,
+        to: &[f64],
+        timing: &Timed,
+    ) -> Result<()> {
+        let animation = TxAnimation {
+            seconds: Some(timing.seconds),
+            delay: Some(timing.delay),
+            tween: None,
+            samples: Some(timing.samples.clone()),
+        };
+        self.session
+            .set(node.0, property, MirrorValue::List(to.to_vec()), animation)
+            .map_err(|e| refused(property, e))
+    }
+
     fn set_effects(&mut self, node: Nid, effects: &[Fx]) -> Result<()> {
         let list = effects.iter().map(effect_properties).collect();
         self.session

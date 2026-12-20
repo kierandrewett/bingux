@@ -67,7 +67,6 @@ symlinks to the binary and select the same modes:
 | `bingux-lock`        | `lock`      | `LockShell.qml`      |
 | `bingux-greeter`     | `greeter`   | `GreeterShell.qml`   |
 | `bingux-popouts`     | `popouts`   | `PopoutsShell.qml`   |
-| `bingux-wallpaper`   | `wallpaper` | `WallpaperShell.qml` |
 | `bingux-search-ui`   | `search`    | `SearchShell.qml`    |
 | `bingux-switcher-ui` | `switcher`  | `SwitcherShell.qml`  |
 | `bingux-emoji-ui`    | `emoji`     | `EmojiShell.qml`     |

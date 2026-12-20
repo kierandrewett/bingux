@@ -17,16 +17,12 @@ def test_gnoblin_answers_on_its_control_socket_with_one_virtual_monitor(desktop)
     assert "Meta-0" in monitors and f"{WIDTH}" in monitors and f"{HEIGHT}" in monitors
 
 
-def test_the_shell_maps_its_bar_wallpaper_and_dock_where_a_desktop_has_them(desktop):
+def test_the_shell_maps_its_bar_and_dock_where_a_desktop_has_them(desktop):
     layers = {layer["namespace"]: layer for layer in desktop.layers() if layer.get("mapped")}
 
     bar = layers["bingux-top-bar"]["geometry"]
     assert (bar["x"], bar["y"], bar["width"]) == (0, 0, WIDTH)
     assert 24 <= bar["height"] <= 48
-
-    wallpaper = layers["bingux-wallpaper"]
-    assert wallpaper["layer"] == "background"
-    assert (wallpaper["geometry"]["width"], wallpaper["geometry"]["height"]) == (WIDTH, HEIGHT)
 
     dock = layers["bingux-dock"]
     assert dock["layer"] == "top" and "bottom" in dock["anchor"]
