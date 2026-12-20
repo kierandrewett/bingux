@@ -578,7 +578,7 @@ pub const POPUP: &[Spec] = &[
                     .child(DESK_CAPTION.label(&tokens, "Connected to Home"))
                     .child(control_switch(true, |_| {})),
             )
-            .width(Dim::DeskPopup),
+            .width(Dim::Menu),
         )
     }),
     Spec::forced("Flat palette", || {
@@ -587,7 +587,7 @@ pub const POPUP: &[Spec] = &[
             vstack(S2)
                 .child(DESK_HEADING.label(&tokens, "Network"))
                 .child(DESK_CAPTION.label(&tokens, "Opaque, no shadow or blur")),
-        ))
+        ).width(Dim::Menu))
     }),
     Spec::forced("The chrome a host draws", || {
         let tokens = use_tokens();
