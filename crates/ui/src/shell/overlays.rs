@@ -343,6 +343,11 @@ pub fn use_overlays() -> Overlays {
     use_consume::<Overlays>()
 }
 
+/// A root context a host provides to learn whether a dialog or menu of the window's own is open
+/// (`EmbedRoot::wants_keyboard`).
+#[derive(Clone)]
+pub(crate) struct OverlayProbe(pub(crate) Rc<std::cell::Cell<bool>>);
+
 /// Provides [`Overlays`] for the main window and draws its layers over `child`.
 #[derive(PartialEq)]
 pub struct OverlayHost {
@@ -366,6 +371,11 @@ impl Component for OverlayHost {
         let scope = current_scope_id();
         let overlays = use_hook(move || Overlays::in_scope(scope));
         use_provide_context(|| overlays);
+        // A host that gives the keyboard to a surface only while it needs it asks whether a menu
+        // or dialog is open.
+        if let Some(OverlayProbe(open)) = try_consume_root_context::<OverlayProbe>() {
+            open.set(overlays.dialog_open() || overlays.menu_open());
+        }
         // A vetoed pop asks its question through these overlays.
         use_hook(move || {
             if let Some(router) = try_router() {

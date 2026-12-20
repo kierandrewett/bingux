@@ -1111,7 +1111,7 @@ impl Component for NavigationSplitView {
         crate::app::claim_window_title();
         use_side_effect_with_deps(&window_title, |title| {
             let title = title.clone();
-            crate::shell::window::with_window(move |window| window.set_title(&title));
+            crate::host::request(crate::host::WindowRequest::Title(title));
         });
 
         // Each page owns its scroll controller, so a page reached by Back is
@@ -1786,7 +1786,7 @@ impl Component for NavigationSplitView {
                     }
                     search_id.request_focus();
                 } else if control && (letter == "q" || letter == "w") {
-                    crate::document::guard::request_close(Platform::window_id());
+                    crate::document::guard::request_close(crate::host::window_id());
                 } else if event.key == Key::Named(NamedKey::Enter)
                     && searching
                     && search_focus.read().is_focused()

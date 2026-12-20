@@ -762,7 +762,7 @@ impl Component for TreeRow {
                 .on_press(move |event: Event<PressEventData>| {
                     event.stop_propagation();
                     // Alt opens or closes the whole subtree, as Chrome does.
-                    let subtree = freya_winit::modifiers::live().contains(Modifiers::ALT);
+                    let subtree = crate::input::held_modifiers().contains(Modifiers::ALT);
                     on_toggle.call((id, subtree));
                 });
         }

@@ -1,0 +1,876 @@
+//! The runtime behind an [`EmbedRoot`](super::EmbedRoot): a Freya runner, its tree and everything
+//! a window gives one (a platform window, fonts, a ticker, accessibility), with no window.
+//!
+//! It follows `freya-testing`'s `TestingRunner`, which does the same for tests, and the winit
+//! driver (`vendor/freya-winit`, `window.rs` and `renderer.rs`) for what a real window does that
+//! the tests do not: scale changes, hover refresh after a wheel, key releases when focus is
+//! lost, the wake-up when a task is ready. Several cores share a thread, so what is shared
+//! (the platform, the clipboard, the fonts a task loads) is kept once per thread.
+
+use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
+use std::time::Instant;
+
+use accesskit::Role;
+use freya::engine::prelude::{
+    AlphaType, ColorType, FontCollection, FontMgr, ImageInfo, PixelGeometry, SkData, SurfaceProps,
+    SurfacePropsFlags, TypefaceFontProvider, register_font_typeface, wrap_pixels,
+};
+use freya::prelude::*;
+use freya_components::cache::AssetCacher;
+use freya_components::integration::integration;
+use freya_core::integration::*;
+use freya_core::user_event::{GlobalUserEvent, UserEvent};
+use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use torin::prelude::{Area, Size2D};
+
+use crate::host::WindowRequest;
+
+/// What the platform window's callbacks and the host-facing functions of [`crate::host`] share
+/// with a core: the things a tree asks for that are not a tree's to do.
+#[derive(Default)]
+pub(crate) struct Link {
+    /// A component asked for a frame (`RequestRedraw`): an animation started.
+    pub(crate) redraw: Cell<bool>,
+    pub(crate) focus: RefCell<Option<AccessibilityFocusStrategy>>,
+    pub(crate) requests: RefCell<Vec<WindowRequest>>,
+    pub(crate) ime: Cell<Option<Area>>,
+}
+
+thread_local! {
+    /// The cores of this thread by window id, for [`crate::host`].
+    static REGISTRY: RefCell<HashMap<u64, Weak<Link>>> = RefCell::new(HashMap::new());
+    /// Fonts a task loaded with `Platform::load_font`, in order; every core applies the ones it
+    /// has not seen.
+    static LOADED_FONTS: RefCell<Vec<(Cow<'static, str>, Bytes)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_ID: Cell<u64> = const { Cell::new(1) };
+}
+
+/// Window ids of cores start here: far from a winit id, and from the bits the popup and window
+/// stacks borrow (61 and 62).
+const ID_BASE: u64 = 1 << 60;
+
+pub(crate) fn link_of(id: u64) -> Option<Rc<Link>> {
+    REGISTRY.with(|registry| registry.borrow().get(&id).and_then(Weak::upgrade))
+}
+
+/// The thread's platform and clipboard, made once. A runtime made by another host on this thread
+/// (a `TestingRunner`) may have made them first; they are kept.
+fn ensure_globals() {
+    let globals = GlobalContexts::register();
+    globals.get_context_or_insert(|| {
+        Platform::new(|event| match event {
+            GlobalUserEvent::LoadFont {
+                font_name,
+                font_data,
+            } => {
+                LOADED_FONTS.with_borrow_mut(|fonts| fonts.push((font_name, font_data)));
+            }
+            // There is no browser to open a URL in and no event loop to exit: the host's own
+            // handling of these is its business, and nothing in a tree waits for them.
+            GlobalUserEvent::OpenUrl(_) | GlobalUserEvent::Exit | GlobalUserEvent::Erased(_) => {}
+        })
+    });
+    globals.get_context_or_insert(|| {
+        freya::clipboard::Clipboard::create(Some(Box::new(MemoryClipboard::default())))
+    });
+}
+
+/// The clipboard of a host that has none of its own: text copied in one root pastes in any other
+/// of the process, and nowhere else.
+#[derive(Default)]
+struct MemoryClipboard(String);
+
+impl copypasta::ClipboardProvider for MemoryClipboard {
+    fn get_contents(&mut self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(self.0.clone())
+    }
+
+    fn set_contents(
+        &mut self,
+        contents: String,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.0 = contents;
+        Ok(())
+    }
+}
+
+/// Calls the host's wake-up from whichever thread woke a task.
+#[derive(Default)]
+pub(crate) struct WakeHook(Mutex<Option<Arc<dyn Fn() + Send + Sync>>>);
+
+impl WakeHook {
+    pub(crate) fn set(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+    }
+}
+
+impl Wake for WakeHook {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        let hook = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
+/// The interface font, read from the system once for every core of the process.
+fn interface_fonts() -> &'static [Arc<[u8]>] {
+    static FILES: std::sync::OnceLock<Vec<Arc<[u8]>>> = std::sync::OnceLock::new();
+    FILES.get_or_init(|| {
+        crate::theme::font_files(crate::theme::font_family(), 4)
+            .into_iter()
+            .map(Arc::from)
+            .collect()
+    })
+}
+
+/// Text engine state of one core.
+struct Fonts {
+    collection: FontCollection,
+    manager: FontMgr,
+    provider: TypefaceFontProvider,
+    default: Vec<Cow<'static, str>>,
+    /// How many of `LOADED_FONTS` this core has registered.
+    loaded: usize,
+}
+
+impl Fonts {
+    fn new() -> Self {
+        let mut collection = FontCollection::new();
+        let provider = TypefaceFontProvider::new();
+        let manager: FontMgr = provider.clone().into();
+        collection.set_default_font_manager(FontMgr::default(), None);
+        collection.set_dynamic_font_manager(manager.clone());
+        collection.paragraph_cache_mut().turn_on(false);
+        let mut fonts = Self {
+            collection,
+            manager,
+            provider,
+            default: freya_core::style::default_fonts::default_fonts(),
+            loaded: 0,
+        };
+        // The interface font from its files, so every weight is a real instance (see
+        // `theme::with_font`); without files Freya looks the family up by name.
+        let family = crate::theme::font_family();
+        let mut found = false;
+        for bytes in interface_fonts() {
+            found |= fonts.register(family, bytes);
+        }
+        if found {
+            fonts.default = vec![Cow::Borrowed(family)];
+        }
+        fonts
+    }
+
+    fn register(&mut self, name: &str, data: &[u8]) -> bool {
+        let Some(typeface) = self
+            .collection
+            .fallback_manager()
+            .and_then(|manager| manager.new_from_data(SkData::new_copy(data), None))
+        else {
+            eprintln!("[embed] could not load the font {name}");
+            return false;
+        };
+        register_font_typeface(&mut self.provider, name, typeface);
+        true
+    }
+
+    /// Registers the fonts tasks loaded since the last call. True when there were some.
+    fn catch_up(&mut self) -> bool {
+        let pending: Vec<(Cow<'static, str>, Bytes)> = LOADED_FONTS.with_borrow(|fonts| {
+            fonts
+                .get(self.loaded..)
+                .map(<[_]>::to_vec)
+                .unwrap_or_default()
+        });
+        self.loaded += pending.len();
+        for (name, data) in &pending {
+            self.register(name, data);
+        }
+        if pending.is_empty() {
+            return false;
+        }
+        self.collection.clear_caches();
+        true
+    }
+}
+
+pub(crate) const TILE: usize = 64;
+/// The shortest time between two frames: 60 per second.
+pub(crate) const FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
+
+pub(crate) struct Core {
+    id: u64,
+    pub(crate) link: Rc<Link>,
+    pub(crate) runner: Runner,
+    tree: Rc<RefCell<Tree>>,
+    nodes_state: NodesState<NodeId>,
+    accessibility: AccessibilityTree,
+    events_receiver: UnboundedReceiver<EventsChunk>,
+    events_sender: UnboundedSender<EventsChunk>,
+    platform: PlatformWindow,
+    ticker: RenderingTickerSender,
+    fonts: Fonts,
+    wake: Arc<WakeHook>,
+    /// Logical size and scale. The layout and the buffer are in physical pixels.
+    size: (f32, f32),
+    scale: f64,
+    /// Something changed that a frame has not shown yet.
+    render_needed: bool,
+    /// The last [`pump`](Core::pump) found something to do.
+    activity: bool,
+    /// Input arrived that `tick` has not processed yet.
+    input_pending: bool,
+    /// The next frame must report the whole buffer.
+    full_damage: bool,
+    /// Where the pointer is, in physical pixels, while it is over the root.
+    pointer: Option<CursorPoint>,
+    /// A wheel moved the content: the hover is refreshed once the layout is.
+    refresh_hover: bool,
+    pressed_keys: Vec<(Key, Code)>,
+    /// What the buffer held after the last frame, for the damage.
+    last: Vec<u8>,
+    last_render: Option<Instant>,
+    clock: Instant,
+    /// The background the buffer is cleared to; transparent for a shell surface.
+    clear: Color,
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        REGISTRY.with_borrow_mut(|registry| registry.remove(&self.id));
+        if let Some(contexts) = GlobalContexts::try_get()
+            && let Some(platform) = contexts.try_get_context::<Platform>()
+        {
+            platform.unregister_window(self.id);
+        }
+    }
+}
+
+impl Core {
+    /// A runtime that shows `root` at `size` logical pixels and `scale`. `setup` provides the root
+    /// contexts the content reads, before the first render.
+    pub(crate) fn new(
+        root: Rc<dyn Fn() -> Element>,
+        size: (f32, f32),
+        scale: f64,
+        setup: impl FnOnce(&mut Runner),
+    ) -> Self {
+        crate::runtime::mark_ui_thread();
+        crate::resilience::install();
+        ensure_globals();
+
+        let id = ID_BASE + NEXT_ID.with(|next| next.replace(next.get() + 1));
+        let link = Rc::new(Link::default());
+        REGISTRY.with_borrow_mut(|registry| {
+            registry.retain(|_, link| link.strong_count() > 0);
+            registry.insert(id, Rc::downgrade(&link));
+        });
+
+        let (events_sender, events_receiver) = unbounded();
+        let app: AppComponent = (move || {
+            let root = root.clone();
+            crate::resilience::window_boundary(crate::tr!("ui-app-unnamed"), root)
+        })
+        .into();
+        let mut runner = Runner::new(move || integration(app.clone()).into_element());
+        runner.provide_root_context(ScreenReader::new);
+        let (ticker, rendering_ticker) = RenderingTicker::new();
+        runner.provide_root_context(|| rendering_ticker);
+        runner.provide_root_context(AnimationClock::new);
+        runner.provide_root_context(AssetCacher::create);
+        runner.provide_root_context(TargetPlatform::detect);
+
+        let tree = Rc::new(RefCell::new(Tree::default()));
+        let physical = Size2D::new(size.0 * scale as f32, size.1 * scale as f32);
+        let platform = runner.run_in({
+            let link = link.clone();
+            move || PlatformWindow {
+                id,
+                focused_accessibility_id: State::create(ACCESSIBILITY_ROOT_ID),
+                focused_accessibility_node: State::create(accesskit::Node::new(Role::Window)),
+                root_size: State::create(physical),
+                scale_factor: State::create(scale),
+                custom_scale_factor: State::create(1.0),
+                navigation_mode: State::create(NavigationMode::NotKeyboard),
+                preferred_theme: State::create(PreferredTheme::Light),
+                // A shell surface is on screen for as long as it exists: what refreshes itself only
+                // while "the window" is focused (`runtime::window_focus`) must go on.
+                is_app_focused: State::create(true),
+                accent_color: State::create(AccentColor::default()),
+                sender: Rc::new(move |event| match event {
+                    UserEvent::RequestRedraw => link.redraw.set(true),
+                    UserEvent::FocusAccessibilityNode(strategy) => {
+                        link.focus.borrow_mut().replace(strategy);
+                    }
+                    // The host owns the scale: there is no zoom of a surface.
+                    UserEvent::SetCustomScaleFactor(_) => {}
+                }),
+            }
+        });
+        Platform::get().register_window(platform.clone());
+        runner.provide_root_context(|| CurrentWindowId(platform.id));
+        runner.provide_root_context(|| tree.borrow().accessibility_generator.clone());
+        setup(&mut runner);
+
+        let fonts = Fonts::new();
+        runner.provide_root_context(|| fonts.collection.clone());
+
+        let mut core = Self {
+            id,
+            link,
+            runner,
+            tree,
+            nodes_state: NodesState::default(),
+            accessibility: AccessibilityTree::default(),
+            events_receiver,
+            events_sender,
+            platform,
+            ticker,
+            fonts,
+            wake: Arc::new(WakeHook::default()),
+            size,
+            scale,
+            render_needed: true,
+            activity: false,
+            input_pending: false,
+            full_damage: true,
+            pointer: None,
+            refresh_hover: false,
+            pressed_keys: Vec::new(),
+            last: Vec::new(),
+            last_render: None,
+            clock: Instant::now(),
+            // ui-lint: allow(the buffer's clear colour, not a box: a shell surface is transparent)
+            clear: Color::TRANSPARENT,
+        };
+        core.tree.borrow_mut().set_scale_factor(scale as f32);
+        core.pump();
+        core
+    }
+
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub(crate) fn size(&self) -> (f32, f32) {
+        self.size
+    }
+
+    pub(crate) fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    /// The buffer's size in pixels.
+    pub(crate) fn pixel_size(&self) -> (u32, u32) {
+        (
+            (f64::from(self.size.0) * self.scale).round().max(1.0) as u32,
+            (f64::from(self.size.1) * self.scale).round().max(1.0) as u32,
+        )
+    }
+
+    pub(crate) fn set_clear(&mut self, colour: Color) {
+        self.clear = colour;
+        self.invalidate();
+    }
+
+    pub(crate) fn set_wake(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        self.wake.set(hook);
+    }
+
+    pub(crate) fn clock(&mut self, now: Instant) {
+        self.clock = now;
+    }
+
+    /// Asks for a frame of everything: the buffer may no longer hold what was drawn.
+    pub(crate) fn invalidate(&mut self) {
+        self.render_needed = true;
+        self.full_damage = true;
+    }
+
+    pub(crate) fn resize(&mut self, size: (f32, f32)) {
+        if size == self.size {
+            return;
+        }
+        self.size = size;
+        let physical = self.physical();
+        self.platform.root_size.set_if_modified(physical);
+        let mut tree = self.tree.borrow_mut();
+        tree.layout.clear_dirty();
+        tree.layout.invalidate(NodeId::ROOT);
+        drop(tree);
+        self.invalidate();
+        self.input_pending = true;
+    }
+
+    pub(crate) fn set_scale(&mut self, scale: f64) {
+        if (scale - self.scale).abs() < f64::EPSILON {
+            return;
+        }
+        self.scale = scale;
+        self.platform.scale_factor.set(scale);
+        self.platform.root_size.set_if_modified(self.physical());
+        {
+            let mut tree = self.tree.borrow_mut();
+            tree.set_scale_factor(scale as f32);
+            tree.layout.reset();
+            tree.text_cache.reset();
+        }
+        self.invalidate();
+        self.input_pending = true;
+    }
+
+    fn physical(&self) -> Size2D {
+        let (width, height) = self.pixel_size();
+        Size2D::new(width as f32, height as f32)
+    }
+
+    /// Runs `run` in the runtime of this core (states written outside a component).
+    pub(crate) fn run_in<T>(&self, run: impl FnOnce() -> T) -> T {
+        self.runner.run_in(run)
+    }
+
+    // ----- input
+
+    fn physical_point(&self, x: f32, y: f32) -> CursorPoint {
+        CursorPoint::new(f64::from(x) * self.scale, f64::from(y) * self.scale)
+    }
+
+    pub(crate) fn send(&mut self, event: PlatformEvent) {
+        self.input_pending = true;
+        let processed = EventsMeasurerAdapter {
+            tree: &mut self.tree.borrow_mut(),
+            scale_factor: self.scale,
+        }
+        .run(
+            &mut vec![event],
+            &mut self.nodes_state,
+            self.accessibility.focused_node_id(),
+        );
+        let _ = self
+            .events_sender
+            .unbounded_send(EventsChunk::Processed(processed));
+    }
+
+    pub(crate) fn pointer_moved(&mut self, x: f32, y: f32) {
+        let cursor = self.physical_point(x, y);
+        self.pointer = Some(cursor);
+        self.send(PlatformEvent::Mouse {
+            name: MouseEventName::MouseMove,
+            cursor,
+            button: None,
+        });
+    }
+
+    pub(crate) fn pointer_button(&mut self, x: f32, y: f32, button: MouseButton, pressed: bool) {
+        let cursor = self.physical_point(x, y);
+        self.pointer = Some(cursor);
+        if pressed {
+            self.platform
+                .navigation_mode
+                .set_if_modified(NavigationMode::NotKeyboard);
+        }
+        self.send(PlatformEvent::Mouse {
+            name: if pressed {
+                MouseEventName::MouseDown
+            } else {
+                MouseEventName::MouseUp
+            },
+            cursor,
+            button: Some(button),
+        });
+    }
+
+    pub(crate) fn pointer_left(&mut self) {
+        let cursor = self.pointer.take().unwrap_or_default();
+        self.send(PlatformEvent::PointerExit { cursor });
+    }
+
+    /// A wheel or touchpad event at the pointer: `dx` and `dy` are in notches for `Line` and in
+    /// logical pixels for `Pixel`, with winit's signs.
+    pub(crate) fn scroll(
+        &mut self,
+        x: f32,
+        y: f32,
+        dx: f64,
+        dy: f64,
+        source: WheelSource,
+        phase: WheelPhase,
+    ) {
+        let cursor = self.physical_point(x, y);
+        self.pointer = Some(cursor);
+        let (dx, dy) = match source {
+            // A notch is a logical distance; a touchpad's delta is in physical pixels, which
+            // Freya divides by the scale again.
+            WheelSource::Line => (
+                dx * freya_core::bingux_input::wheel_step(),
+                dy * freya_core::bingux_input::wheel_step(),
+            ),
+            _ => {
+                let factor = freya_core::bingux_input::touchpad_factor() * self.scale;
+                (dx * factor, dy * factor)
+            }
+        };
+        let outer = freya_core::events::data::set_current_wheel_phase(phase);
+        self.send(PlatformEvent::Wheel {
+            name: WheelEventName::Wheel,
+            scroll: (dx, dy).into(),
+            cursor,
+            source,
+        });
+        freya_core::events::data::set_current_wheel_phase(outer);
+        self.refresh_hover = true;
+    }
+
+    pub(crate) fn touch(&mut self, id: u64, x: f32, y: f32, phase: TouchPhase) {
+        let location = self.physical_point(x, y);
+        self.pointer = Some(location);
+        if phase == TouchPhase::Started {
+            self.platform
+                .navigation_mode
+                .set_if_modified(NavigationMode::NotKeyboard);
+        }
+        let name = match phase {
+            TouchPhase::Started => TouchEventName::TouchStart,
+            TouchPhase::Moved => TouchEventName::TouchMove,
+            TouchPhase::Ended => TouchEventName::TouchEnd,
+            TouchPhase::Cancelled => TouchEventName::TouchCancel,
+        };
+        self.send(PlatformEvent::Touch {
+            name,
+            location,
+            finger_id: id,
+            phase,
+            force: None,
+        });
+    }
+
+    pub(crate) fn key(&mut self, down: bool, key: Key, code: Code, modifiers: Modifiers) {
+        freya_core::bingux_input::set_live_modifiers(modifiers);
+        self.pressed_keys.retain(|(_, pressed)| *pressed != code);
+        if down {
+            self.pressed_keys.push((key.clone(), code));
+        }
+        self.send(PlatformEvent::Keyboard {
+            name: if down {
+                KeyboardEventName::KeyDown
+            } else {
+                KeyboardEventName::KeyUp
+            },
+            key,
+            code,
+            modifiers,
+        });
+    }
+
+    /// The root has or lost the keyboard. Keys released while another surface had it are never
+    /// heard of, so losing it releases the ones held.
+    pub(crate) fn set_focused(&mut self, focused: bool) {
+        if !focused {
+            let modifiers = freya_core::bingux_input::live_modifiers();
+            freya_core::bingux_input::set_live_modifiers(Modifiers::empty());
+            let released: Vec<_> = std::mem::take(&mut self.pressed_keys);
+            for (key, code) in released {
+                self.send(PlatformEvent::Keyboard {
+                    name: KeyboardEventName::KeyUp,
+                    key,
+                    code,
+                    modifiers,
+                });
+            }
+        }
+        self.input_pending = true;
+    }
+
+    // ----- running
+
+    /// Polls tasks and events, applies what changed to the tree and lays it out. Returns whether
+    /// there was anything to do.
+    pub(crate) fn pump(&mut self) -> bool {
+        // The host is woken when a task becomes ready: poll the runner's wait once with a waker that
+        // calls it. A ready task or dirty scope ends the wait at once, which is what `sync_and_update`
+        // is for.
+        {
+            let waker = Waker::from(self.wake.clone());
+            let mut cx = Context::from_waker(&waker);
+            let mut wait = std::pin::pin!(self.runner.handle_events());
+            let _ = wait.as_mut().poll(&mut cx);
+        }
+        self.settle_passes();
+        if std::mem::take(&mut self.refresh_hover)
+            && let Some(cursor) = self.pointer
+        {
+            // The content moved under a still pointer: what it is over now is known only once the
+            // layout is.
+            self.send(PlatformEvent::Mouse {
+                name: MouseEventName::MouseMove,
+                cursor,
+                button: None,
+            });
+            self.settle_passes();
+        }
+        if self.link.redraw.take() {
+            self.render_needed = true;
+            self.activity = true;
+        }
+        self.input_pending = false;
+        std::mem::take(&mut self.activity)
+    }
+
+    /// Pass after pass until nothing more changes: a layout can send events, and an event can
+    /// change what is laid out.
+    fn settle_passes(&mut self) {
+        for _ in 0..6 {
+            let mut busy = self.process_focus();
+            busy |= self.process_chunks();
+            self.runner.handle_events_immediately();
+            let mutations = self.runner.sync_and_update();
+            let empty = mutations.is_empty();
+            let scale = self.scale as f32;
+            let result = self
+                .runner
+                .run_in(|| self.tree.borrow_mut().apply_mutations(mutations, scale));
+            if result.needs_render {
+                self.render_needed = true;
+            }
+            self.activity |= busy || !empty || result.needs_render;
+            if let Some(strategy) = result.auto_focus {
+                self.link.focus.borrow_mut().replace(strategy);
+                busy = true;
+            }
+            if self.fonts.catch_up() {
+                let mut tree = self.tree.borrow_mut();
+                tree.layout.reset();
+                tree.text_cache.reset();
+                self.render_needed = true;
+            }
+            self.measure();
+            self.commit_accessibility();
+            if empty && !busy && !result.needs_render {
+                break;
+            }
+        }
+    }
+
+    fn process_focus(&mut self) -> bool {
+        let Some(strategy) = self.link.focus.borrow_mut().take() else {
+            return false;
+        };
+        self.tree
+            .borrow_mut()
+            .accessibility_diff
+            .request_focus(strategy);
+        true
+    }
+
+    fn process_chunks(&mut self) -> bool {
+        let mut any = false;
+        while let Ok(chunk) = self.events_receiver.try_recv() {
+            any = true;
+            match chunk {
+                EventsChunk::Processed(processed) => {
+                    EventsExecutorAdapter {
+                        runner: &mut self.runner,
+                    }
+                    .run(&mut self.nodes_state, processed);
+                }
+                EventsChunk::Batch(events) => {
+                    for event in events {
+                        self.runner.handle_event(
+                            event.node_id,
+                            event.name,
+                            event.data,
+                            event.bubbles,
+                        );
+                    }
+                }
+            }
+        }
+        any
+    }
+
+    fn measure(&mut self) {
+        let started = freya_core::bingux_frame::enabled().then(Instant::now);
+        let size = self.physical();
+        self.tree.borrow_mut().measure_layout(
+            size,
+            &mut self.fonts.collection,
+            &self.fonts.manager,
+            &self.events_sender,
+            &mut self.nodes_state,
+            self.scale,
+            &self.fonts.default,
+        );
+        if let Some(started) = started {
+            freya_core::bingux_frame::record(
+                freya_core::bingux_frame::Stage::Layout,
+                started.elapsed(),
+            );
+        }
+    }
+
+    fn commit_accessibility(&mut self) {
+        let update = self.accessibility.process_updates(
+            &mut self.tree.borrow_mut(),
+            &self.events_sender,
+            "",
+        );
+        self.platform
+            .focused_accessibility_id
+            .set_if_modified(update.focus);
+        let Some(node_id) = self.accessibility.focused_node_id() else {
+            return;
+        };
+        let tree = self.tree.borrow();
+        if let Some(layout_node) = tree.layout.get(&node_id) {
+            self.platform.focused_accessibility_node.set_if_modified(
+                AccessibilityTree::create_node(node_id, layout_node, &tree, ""),
+            );
+        }
+    }
+
+    // ----- frames
+
+    pub(crate) fn frame_wanted(&self) -> bool {
+        self.render_needed || self.input_pending || self.link.redraw.get()
+    }
+
+    /// When the next frame is due: now, or the end of the frame interval since the last one.
+    pub(crate) fn next_frame_due(&self) -> Option<Instant> {
+        self.frame_wanted()
+            .then(|| self.last_render.map_or(self.clock, |last| last + FRAME))
+    }
+
+    /// Paints the tree into `pixels` (premultiplied RGBA8, `width * 4` bytes a row) and returns
+    /// the rectangles that differ from the last frame. Nothing is painted, and `pixels` is not
+    /// touched, while nothing changed.
+    pub(crate) fn render(&mut self, pixels: &mut [u8]) -> Vec<[u32; 4]> {
+        // Input or a resize the host has not ticked yet is in this frame.
+        if self.input_pending {
+            self.pump();
+        }
+        let (width, height) = self.pixel_size();
+        let (w, h) = (width as usize, height as usize);
+        assert!(
+            pixels.len() >= w * h * 4,
+            "embed: the buffer holds {} bytes, a {width}x{height} frame needs {}",
+            pixels.len(),
+            w * h * 4
+        );
+        if !self.render_needed && !self.full_damage {
+            return Vec::new();
+        }
+        self.render_needed = false;
+        let pixels = &mut pixels[..w * h * 4];
+
+        let started = freya_core::bingux_frame::enabled().then(Instant::now);
+        let info = ImageInfo::new(
+            (width as i32, height as i32),
+            ColorType::RGBA8888,
+            AlphaType::Premul,
+            None,
+        );
+        match wrap_pixels(&info, pixels, Some(w * 4), surface_props().as_ref()) {
+            Some(mut surface) => {
+                RenderPipeline {
+                    font_collection: &mut self.fonts.collection,
+                    font_manager: &self.fonts.manager,
+                    tree: &self.tree.borrow(),
+                    canvas: surface.canvas(),
+                    scale_factor: self.scale,
+                    background: self.clear,
+                }
+                .render();
+            }
+            None => {
+                eprintln!("[embed] could not wrap the buffer ({width}x{height}) as a surface");
+                return Vec::new();
+            }
+        }
+        if let Some(started) = started {
+            freya_core::bingux_frame::record(
+                freya_core::bingux_frame::Stage::Render,
+                started.elapsed(),
+            );
+        }
+        // Animations and loads that waited for a frame go on.
+        self.ticker.notify();
+        self.last_render = Some(Instant::now());
+
+        let full = std::mem::take(&mut self.full_damage);
+        super::damage::compare(&mut self.last, pixels, w, h, full)
+    }
+
+    /// The text of every label and paragraph of the tree (tests).
+    #[cfg(test)]
+    pub(crate) fn labels(&self) -> Vec<String> {
+        let tree = self.tree.borrow();
+        let mut found = Vec::new();
+        tree.traverse_depth(|id| {
+            let Some(element) = tree.elements.get(&id) else {
+                return;
+            };
+            if let Some(label) = Label::try_downcast(element.as_ref()) {
+                found.push(label.text.to_string());
+            } else if let Some(paragraph) = Paragraph::try_downcast(element.as_ref()) {
+                found.push(
+                    paragraph
+                        .spans
+                        .iter()
+                        .map(|span| span.text.to_string())
+                        .collect(),
+                );
+            }
+        });
+        found
+    }
+
+    // ----- state the host reads
+
+    pub(crate) fn cursor(&self) -> (CursorIcon, bool) {
+        let tree = self.tree.borrow();
+        (
+            tree.cursor_icon(&self.nodes_state),
+            tree.cursor_visible(&self.nodes_state),
+        )
+    }
+
+    pub(crate) fn focused_role(&self) -> Role {
+        self.platform.focused_accessibility_node.peek().role()
+    }
+}
+
+/// The surface properties of a window's own software surface, so text is drawn with the same
+/// contrast and gamma in a window and in a buffer.
+fn surface_props() -> Option<SurfaceProps> {
+    #[cfg(target_os = "linux")]
+    {
+        Some(SurfaceProps::new_with_text_properties(
+            SurfacePropsFlags::default(),
+            PixelGeometry::Unknown,
+            0.2,
+            1.0,
+        ))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (PixelGeometry::Unknown, SurfacePropsFlags::default());
+        None
+    }
+}

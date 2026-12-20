@@ -952,6 +952,13 @@ pub fn provide_tokens() -> Tokens {
         });
     });
     use_provide_root_context(|| tokens);
+    bridge_tokens(tokens)
+}
+
+/// Bridges `tokens` into Freya's component theme and returns the current tokens: what
+/// [`provide_tokens`] does once the tokens exist. A host that gives the tokens to the root itself
+/// (`embed`) calls it in its root component.
+pub(crate) fn bridge_tokens(tokens: SharedTokens) -> Tokens {
     let current = *tokens.0.read();
     let mut theme_state = use_init_theme(|| freya_theme(&current));
     use_side_effect(move || {
@@ -1174,6 +1181,7 @@ pub fn font_files(family: &str, limit: usize) -> Vec<Vec<u8>> {
 /// the weight by smearing the outlines, which looks heavy and blotchy.
 /// Loading the files gives real instances for every weight. When the family
 /// has no file, Freya falls back to its own system lookup by name.
+#[cfg(feature = "winit")]
 pub(crate) fn with_font(config: LaunchConfig) -> LaunchConfig {
     let family = font_family();
     let mut config = config;

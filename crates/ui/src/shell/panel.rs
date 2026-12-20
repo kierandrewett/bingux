@@ -18,7 +18,6 @@ use crate::focus::{FocusCore, claim_press, release_press, use_focus_core};
 use crate::motion::{PRESENCE_SCALE, use_presence};
 use crate::nav::ModalKind;
 use crate::nav::router::use_modal;
-use crate::popup_windows::MARGIN;
 use crate::popup_windows::backend::{Parent, PopupBackend};
 use crate::popup_windows::place;
 use crate::popup_windows::portal::{NativePopup, ParentSlot, Want, use_native_popup};
@@ -284,11 +283,11 @@ pub(crate) fn scrim_amount(offset: f32, travel: f32) -> f32 {
 
 /// A rectangle in window coordinates: its top-left corner and its size.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct PanelRect {
-    pub(crate) x: f32,
-    pub(crate) y: f32,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
+pub struct PanelRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
 impl PanelRect {
@@ -1608,9 +1607,9 @@ impl Panel {
     }
 
     /// What a popup window shows: the card, and the query pill under it.
-    fn native_content(&self, tokens: &Tokens, origin: (f32, f32)) -> Element {
+    fn native_content(&self, tokens: &Tokens, origin: (f32, f32), gutter: f32) -> Element {
         let local = LocalMenu {
-            margin: MARGIN,
+            margin: gutter,
             origin,
         };
         rect()
@@ -1645,11 +1644,12 @@ impl Panel {
                 .token()
                 .map(|token| (Parent::Popup(token), slot.card_origin())),
             None => Some((
-                Parent::Window(<Platform as freya_winit::WinitPlatformExt>::window_id()),
+                Parent::Window(u64::from(crate::host::window_id())),
                 (0.0, 0.0),
             )),
         };
-        let origin = (placed.x - MARGIN, placed.y - MARGIN);
+        let gutter = backend.gutter();
+        let origin = (placed.x - gutter, placed.y - gutter);
         if let Some((parent, card_origin)) = from {
             let placement = place::request(self.trigger, size, direction).relative_to(card_origin);
             popup.sync(
@@ -1660,7 +1660,7 @@ impl Panel {
                     parent,
                     origin,
                     on_dismiss: dismiss.clone(),
-                    content: self.native_content(tokens, origin),
+                    content: self.native_content(tokens, origin, gutter),
                 },
             );
         }

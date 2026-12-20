@@ -1,5 +1,5 @@
 //! Bingux patch: how long the window spends on a frame, for
-//! `BINGUX_FRAME_STATS` (read by bingux-ui's `frame_view::stats`).
+//! `BINGUX_FRAME_STATS` (read by bingux-ui's `frame_view::stats`; the winit driver and `bingux_ui::embed` record into it).
 //!
 //! Off until [`enable`] is called: each probe is then one relaxed load.
 //!

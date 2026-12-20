@@ -43,15 +43,14 @@ pub(crate) fn must_wait(window: u64) -> bool {
 
 /// Closes `window` without asking again: what a guard calls when the person
 /// has answered.
-pub(crate) fn close_now(window: freya::winit::window::WindowId) {
-    use freya::prelude::*;
+pub(crate) fn close_now(window: crate::host::WindowId) {
     crate::app::window_going(u64::from(window));
-    Platform::get().close_window(window);
+    crate::host::close_window(window);
 }
 
 /// Closes `window`, unless a guard asks to wait: what a window's own Close
 /// button and Ctrl+W do. A window with no guard goes at once.
-pub(crate) fn request_close(window: freya::winit::window::WindowId) {
+pub(crate) fn request_close(window: crate::host::WindowId) {
     if !must_wait(u64::from(window)) {
         close_now(window);
     }

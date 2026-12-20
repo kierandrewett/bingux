@@ -28,6 +28,7 @@
 
 mod actions;
 mod set;
+#[cfg_attr(not(feature = "winit"), allow(dead_code))]
 mod tearoff;
 #[cfg(test)]
 mod tests;

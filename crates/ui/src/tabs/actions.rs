@@ -239,8 +239,9 @@ impl<P: TabContent> Tabs<P> {
     /// the strip, it opens a window of its own and this window keeps the
     /// rest. Still held, this window is what follows the pointer, so it keeps
     /// only that tab and the others go to a window of their own.
+    #[cfg(feature = "winit")]
     pub fn tear(mut self, detach: Detach) {
-        let Some(entry) = windows::find(Platform::window_id()) else {
+        let Some(entry) = windows::find(crate::host::window_id()) else {
             return;
         };
         let size = entry.size.get();
@@ -262,9 +263,10 @@ impl<P: TabContent> Tabs<P> {
     /// this window: Files' New window (Ctrl+N), an editor's new window. The
     /// window is one of the application's windows like any other, so its tab
     /// can be dragged back onto this one.
+    #[cfg(feature = "winit")]
     pub fn open_window(self, content: P) {
         let size =
-            windows::find(Platform::window_id()).map_or((0.0, 0.0), |entry| entry.size.get());
+            windows::find(crate::host::window_id()).map_or((0.0, 0.0), |entry| entry.size.get());
         windows::open(vec![super::set::Moved { content }], 0, size);
     }
 
@@ -283,9 +285,11 @@ impl<P: TabContent> Tabs<P> {
             let set = self.set.read();
             (set.active(), set.can_reopen())
         };
-        tab_strip(items, current)
-            .on_select(move |id: u64| self.select(id))
-            .on_detach(move |detach: Detach| self.tear(detach))
+        let strip = tab_strip(items, current).on_select(move |id: u64| self.select(id));
+        // A tab torn off the strip opens a window of its own: only where there are windows.
+        #[cfg(feature = "winit")]
+        let strip = strip.on_detach(move |detach: Detach| self.tear(detach));
+        strip
             .probe(window.probe())
             .insertion(window.insertion())
             .on_close(move |id: u64| self.close(id))

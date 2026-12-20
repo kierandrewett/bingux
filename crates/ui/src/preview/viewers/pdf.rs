@@ -934,7 +934,7 @@ impl Component for Reading {
                 if event.phase.is_end() {
                     return;
                 }
-                let modifiers = freya_winit::modifiers::live();
+                let modifiers = crate::input::held_modifiers();
                 if modifiers.contains(Modifiers::CONTROL) {
                     event.stop_propagation();
                     zoom_step(if event.delta_y < 0.0 { 1 } else { -1 });

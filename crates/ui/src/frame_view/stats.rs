@@ -14,7 +14,7 @@
 //! * `input->frame`: from the last input event the view forwarded to the next
 //!   frame that reached the screen.
 //! * `layout`, `render` and `present`: the window's own frame, from the vendored
-//!   winit driver (`freya_winit::bingux_frame`): measuring the tree, recording the
+//!   winit driver or the embed host (`freya_core::bingux_frame`): measuring the tree, recording the
 //!   draw of the whole tree, and the driver's whole present (render, the flush
 //!   that rasterises and uploads, the swap). A `present` that sits near the
 //!   refresh interval whatever `render` costs is the swap waiting for vertical
@@ -43,7 +43,10 @@ impl Series {
         sorted.sort_by(f64::total_cmp);
         let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
         let p95 = sorted[((sorted.len() as f64 * 0.95) as usize).min(sorted.len() - 1)];
-        format!("{mean:.1} mean {p95:.1} p95 {:.1} max", sorted[sorted.len() - 1])
+        format!(
+            "{mean:.1} mean {p95:.1} p95 {:.1} max",
+            sorted[sorted.len() - 1]
+        )
     }
 }
 
@@ -71,10 +74,11 @@ fn enabled() -> bool {
     static ON: AtomicBool = AtomicBool::new(false);
     static READ: OnceLock<()> = OnceLock::new();
     READ.get_or_init(|| {
-        let on = std::env::var("BINGUX_FRAME_STATS").is_ok_and(|value| !value.is_empty() && value != "0");
+        let on = std::env::var("BINGUX_FRAME_STATS")
+            .is_ok_and(|value| !value.is_empty() && value != "0");
         ON.store(on, Ordering::Relaxed);
         if on {
-            freya_winit::bingux_frame::enable();
+            freya_core::bingux_frame::enable();
         }
     });
     ON.load(Ordering::Relaxed)
@@ -168,7 +172,7 @@ pub(crate) fn shown() {
         }
         let span = now - state.printed;
         if span >= EVERY {
-            let (layout, render, present) = freya_winit::bingux_frame::take();
+            let (layout, render, present) = freya_core::bingux_frame::take();
             state.layout.0.extend(layout);
             state.render.0.extend(render);
             state.present.0.extend(present);

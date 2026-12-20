@@ -347,6 +347,8 @@ def spawns_processes(text: str) -> bool:
 
 BLOCKING_ALLOWED: dict[str, str] = {
     "crates/ui/src/runtime.rs": "the guarded wrappers themselves",
+    "crates/ui/src/embed/mod.rs": "`EmbedRoot::settle` waits for work on the host's start-up thread before the first frame; it is documented as a start-up call, never made in a frame",
+    "crates/ui/src/embed/tests.rs": "test: paces the frames of a headless root, no window thread",
     "crates/ui/src/resilience/relaunch.rs": "`exec` of a fresh copy after an unrecoverable failure: the process is being replaced",
     "crates/ui/src/files/compress.rs": "load_names reads the destination folder inside a use_resource loader, on a worker, never in render",
     "crates/ui/src/task.rs": "the worker pool: its threads sleep and spawn by design",

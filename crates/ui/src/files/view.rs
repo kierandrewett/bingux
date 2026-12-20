@@ -365,7 +365,7 @@ impl Ctx {
             }
             return;
         }
-        let held = freya_winit::modifiers::live();
+        let held = crate::input::held_modifiers();
         if self.multiple && held.contains(Modifiers::CONTROL) {
             selection.write().toggle(&path);
             self.on_pick.call(entry_index);
@@ -479,7 +479,7 @@ impl Ctx {
         }
         let selected = self.selected_owned();
         // Shift held while the menu opens adds Delete permanently to it.
-        let shift = freya_winit::modifiers::live().contains(Modifiers::SHIFT);
+        let shift = crate::input::held_modifiers().contains(Modifiers::SHIFT);
         self.show_menu(
             trigger,
             context_menu::menu_for_entries(&self.env, &selected, shift, keyboard),
@@ -729,7 +729,7 @@ impl Ctx {
         if at.0 > area.max_x() - S4.px() {
             return;
         }
-        let held = freya_winit::modifiers::live();
+        let held = crate::input::held_modifiers();
         let additive = held.contains(Modifiers::CONTROL) || held.contains(Modifiers::SHIFT);
         match mouse.button {
             Some(MouseButton::Right) => {
@@ -1043,7 +1043,7 @@ impl Ctx {
                 None => outside,
             };
             if let Some(dest) = dest {
-                let copy = freya_winit::modifiers::live().contains(Modifiers::CONTROL);
+                let copy = crate::input::held_modifiers().contains(Modifiers::CONTROL);
                 let selected = self.selected_owned();
                 actions::run(
                     &self.env,
@@ -1633,7 +1633,7 @@ impl Component for FileView {
                 .accepts([Format::Uris])
                 .enabled(gestures.session.is_some())
                 .preferred(|info: DragInfo| {
-                    let held = freya_winit::modifiers::live();
+                    let held = crate::input::held_modifiers();
                     if held.contains(Modifiers::CONTROL) {
                         DragAction::Copy
                     } else if held.contains(Modifiers::SHIFT) || info.local {
@@ -2325,7 +2325,7 @@ impl Component for DragChip {
         };
         let at = *self.pointer.read();
         let origin = *self.origin.read();
-        let copy = freya_winit::modifiers::live().contains(Modifiers::CONTROL);
+        let copy = crate::input::held_modifiers().contains(Modifiers::CONTROL);
         let drag_icon = drag.icon;
         let label = if copy {
             format!("{} {}", tr!("ui-files-drag-copy"), drag.label)

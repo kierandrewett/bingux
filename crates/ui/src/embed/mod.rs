@@ -1,0 +1,670 @@
+//! A bingux-ui root without a window.
+//!
+//! An [`EmbedRoot`] mounts what an application's window root mounts (the tokens, the overlay
+//! host with menus, dialogs and tooltips, the root's keyboard navigation) and draws it into a
+//! buffer the host owns. The host is a program that has a surface but no window system of its
+//! own to hand Freya, such as a Gnoblin plugin drawing into a `buffer` node: it forwards its
+//! input, asks when to draw, and sends what changed.
+//!
+//! ```ignore
+//! let mut root = EmbedRoot::new(|| bar().into_element(), (1920.0, 32.0), 1.0, Appearance::default());
+//! root.set_waker(|| wake_the_event_loop());
+//! let mut pixels = vec![0u8; root.pixel_buffer_len()];
+//! loop {
+//!     // on input: root.pointer_move(x, y); root.key(&KeyEvent::down("Return", "\r")); ...
+//!     root.tick(Instant::now());
+//!     if root.next_frame_due().is_some_and(|due| due <= Instant::now()) {
+//!         let damage = root.render(&mut pixels);
+//!         if !damage.is_empty() { send(&pixels, damage.rects()); }
+//!     }
+//!     // sleep until root.next_frame_due() or the next wake-up
+//! }
+//! ```
+//!
+//! # What the host does
+//!
+//! - **Time.** [`tick`](EmbedRoot::tick) runs what is ready: tasks, animations, events, layout.
+//!   Call it when the host was woken ([`set_waker`](EmbedRoot::set_waker) says when a task became
+//!   ready on another thread), after input, and when [`next_frame_due`](EmbedRoot::next_frame_due)
+//!   says so. [`render`](EmbedRoot::render) paints; it costs nothing while nothing changed, and it
+//!   is what lets animations run on: call it from the time `next_frame_due` gives. A
+//!   [`settle`](EmbedRoot::settle) before the first frame lets icons that rasterise on a worker
+//!   arrive, so the first frame is not blank.
+//! - **Units.** Sizes and pointer positions are logical pixels; the buffer is
+//!   `size * scale` pixels, rounded ([`pixel_size`](EmbedRoot::pixel_size)).
+//! - **Popups.** A menu, submenu, dropdown or popover that would open an `xdg_popup` asks the
+//!   [`PopupBackend`] installed with [`set_popup_backend`](EmbedRoot::set_popup_backend). The
+//!   backend makes a surface placed against the request's anchor, and draws the card in it with
+//!   [`EmbedRoot::popup`]: a second root in the same process that shares the opener's reactive
+//!   state. The opener keeps the keyboard: send the keys a popup surface gets to the root the
+//!   popup grew from. With no backend, popups are drawn inside the root, clipped to its buffer.
+//! - **Windows.** What a tree asks of its window ([`WindowRequest`]: a title, a close, a drag)
+//!   is collected for [`take_requests`](EmbedRoot::take_requests).
+//!
+//! Nothing here is thread safe: roots, popup backends and the host's calls live on one thread,
+//! the one that runs [`tick`](EmbedRoot::tick). Without the `winit` feature a build links no
+//! winit, glutin or ash.
+//!
+//! # Differences from an application window
+//!
+//! There is no drag and drop with other programs and no native popup windows from the root
+//! itself; the clipboard is the process's own (text copied in one root pastes in another, and
+//! not outside); `Application::run`, `shell::with_window` and tab tear-off windows do not exist.
+//! The rest of bingux-ui behaves as in a window.
+
+mod core;
+mod damage;
+mod keys;
+mod popup;
+#[cfg(all(test, feature = "testing"))]
+mod tests;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use freya::prelude::*;
+
+pub use crate::host::WindowRequest;
+pub use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
+pub use crate::popup_windows::place::{Adjust, Edge, PopupRequest, resolve as resolve_popup};
+pub use crate::shell::panel::PanelRect as Rect;
+pub use crate::theme::Scheme;
+
+/// Everything a plugin builds its elements from, so it names no Freya crate: the elements
+/// (`rect`, `label`), the hooks (`use_state`, `use_side_effect`), `Component` and `Element`.
+/// Bingux's own components are in [`prelude`](crate::prelude).
+pub mod view {
+    pub use freya::prelude::*;
+}
+
+use self::core::Core;
+use crate::popup_windows::InstalledBackend;
+use crate::shell::overlays::{OverlayHost, OverlayProbe};
+use crate::theme::{SharedTokens, Tokens};
+
+/// How a root looks: what a window reads from the desktop's settings, given by the host instead.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Appearance {
+    /// The accent colour's name: one of [`theme::accent_names`](crate::theme::accent_names)
+    /// (`"blue"`, `"teal"`, ...). An unknown name is the first of them.
+    pub accent: String,
+    /// The colour scheme.
+    pub scheme: Scheme,
+    /// Motion that is not essential is skipped: every transition is instant.
+    pub reduced_motion: bool,
+    /// The radius in logical pixels of the corner the host rounds its surfaces to
+    /// ([`Radius::Window`](crate::style::Radius::Window)). It is set for the whole process.
+    pub corner_radius: f32,
+}
+
+impl Default for Appearance {
+    /// What `bingux.toml` and the environment pin, and the shell's own defaults (dark, blue)
+    /// for the rest; nothing is read from the system's settings, which blocks.
+    fn default() -> Self {
+        let startup = crate::platform::appearance::startup();
+        Self {
+            accent: startup.accent.to_string(),
+            scheme: startup.scheme,
+            reduced_motion: startup.reduced_motion,
+            corner_radius: 12.0,
+        }
+    }
+}
+
+impl Appearance {
+    fn tokens(&self) -> Tokens {
+        let accent = crate::theme::accent_named(&self.accent)
+            .or_else(|| crate::theme::accent_names().next())
+            .unwrap_or("blue");
+        crate::access::set(crate::access::Access {
+            reduced_motion: self.reduced_motion,
+            ..crate::access::Access::current()
+        });
+        crate::style::set_window_radius(self.corner_radius);
+        Tokens::new(accent, self.scheme, self.reduced_motion)
+    }
+}
+
+/// The modifier keys held with a key or a pointer event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    /// The Super (Windows, Command) key.
+    pub logo: bool,
+}
+
+impl Modifiers {
+    fn freya(self) -> freya::prelude::Modifiers {
+        let mut held = freya::prelude::Modifiers::empty();
+        held.set(freya::prelude::Modifiers::SHIFT, self.shift);
+        held.set(freya::prelude::Modifiers::CONTROL, self.ctrl);
+        held.set(freya::prelude::Modifiers::ALT, self.alt);
+        held.set(freya::prelude::Modifiers::META, self.logo);
+        held
+    }
+}
+
+/// Whether a key went down or up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyState {
+    Down,
+    Up,
+}
+
+/// One key event, as the compositor's keymap gave it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyEvent<'a> {
+    pub state: KeyState,
+    /// The keysym's name (`"Return"`, `"BackSpace"`, `"Left"`, `"a"`, `"ISO_Left_Tab"`).
+    pub keysym: &'a str,
+    /// The text the key made with the modifiers held; empty for a key that makes none (an arrow,
+    /// Escape). A chord with Ctrl makes a control character here: leave it, the keysym names the
+    /// key.
+    pub text: &'a str,
+    /// The modifiers held when the key went down or up, as the keymap's state has them.
+    pub modifiers: Modifiers,
+    /// The physical key by its W3C name (`"KeyC"`, `"Digit1"`), for shortcuts that must work
+    /// in any layout; `None` when the host does not know it.
+    pub code: Option<&'a str>,
+}
+
+impl<'a> KeyEvent<'a> {
+    /// A key press with no modifiers and no physical key.
+    pub fn down(keysym: &'a str, text: &'a str) -> Self {
+        Self {
+            state: KeyState::Down,
+            keysym,
+            text,
+            modifiers: Modifiers::default(),
+            code: None,
+        }
+    }
+
+    /// A key release with no modifiers and no physical key.
+    pub fn up(keysym: &'a str) -> Self {
+        Self {
+            state: KeyState::Up,
+            keysym,
+            text: "",
+            modifiers: Modifiers::default(),
+            code: None,
+        }
+    }
+
+    /// The same event with `modifiers` held.
+    pub fn with_modifiers(mut self, modifiers: Modifiers) -> Self {
+        self.modifiers = modifiers;
+        self
+    }
+
+    /// The same event on the physical key `code`.
+    pub fn with_code(mut self, code: &'a str) -> Self {
+        self.code = Some(code);
+        self
+    }
+}
+
+/// A pointer button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerButton {
+    Left,
+    Right,
+    Middle,
+    Back,
+    Forward,
+    Other(u16),
+}
+
+impl PointerButton {
+    fn freya(self) -> MouseButton {
+        match self {
+            Self::Left => MouseButton::Left,
+            Self::Right => MouseButton::Right,
+            Self::Middle => MouseButton::Middle,
+            Self::Back => MouseButton::Back,
+            Self::Forward => MouseButton::Forward,
+            Self::Other(number) => MouseButton::Other(number),
+        }
+    }
+}
+
+/// What a scroll's numbers are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollUnit {
+    /// Notches of a wheel. Each is [`BINGUX_WHEEL_STEP`] logical pixels (64 by default), as in a
+    /// window.
+    ///
+    /// [`BINGUX_WHEEL_STEP`]: freya_core::bingux_input::wheel_step
+    Notches,
+    /// Logical pixels of a touchpad or another smooth source.
+    Pixels,
+}
+
+/// Where a scroll is in a touchpad gesture. A wheel's notches have none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollPhase {
+    /// A notch of a wheel, or a scroll made by code.
+    #[default]
+    None,
+    /// The fingers started to scroll. Carries the first delta.
+    Began,
+    /// The gesture goes on.
+    Changed,
+    /// The fingers lifted. Carries no delta (pass 0, 0).
+    Ended,
+    /// The system cancelled the gesture. Carries no delta.
+    Cancelled,
+}
+
+/// The cursor the root wants: a CSS cursor name (`"default"`, `"pointer"`, `"text"`,
+/// `"ew-resize"`), which is the cursor-shape protocol's name with `-` for `_`; and whether to
+/// show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub name: &'static str,
+    pub visible: bool,
+}
+
+/// What changed in a frame: rectangles `[x, y, width, height]` in buffer pixels. Empty means
+/// nothing changed, and there is nothing to send. The first frame, after a resize or a scale
+/// change, and after [`EmbedRoot::invalidate`] is one rectangle: the whole buffer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Damage {
+    rects: Vec<[u32; 4]>,
+}
+
+impl Damage {
+    /// Nothing changed.
+    pub fn is_empty(&self) -> bool {
+        self.rects.is_empty()
+    }
+
+    /// The changed areas, merged from the 64 x 64 tiles that differ.
+    pub fn rects(&self) -> &[[u32; 4]] {
+        &self.rects
+    }
+
+    /// The smallest rectangle that holds all of it.
+    pub fn bounds(&self) -> Option<[u32; 4]> {
+        let first = self.rects.first()?;
+        let (mut left, mut top) = (first[0], first[1]);
+        let (mut right, mut bottom) = (first[0] + first[2], first[1] + first[3]);
+        for rect in &self.rects[1..] {
+            left = left.min(rect[0]);
+            top = top.min(rect[1]);
+            right = right.max(rect[0] + rect[2]);
+            bottom = bottom.max(rect[1] + rect[3]);
+        }
+        Some([left, top, right - left, bottom - top])
+    }
+}
+
+/// A bingux-ui root drawn into a buffer. See the [module](self) for how a host runs one.
+pub struct EmbedRoot {
+    core: Core,
+    /// The tokens every component of the root and of its popups reads; `None` for a popup root,
+    /// which reads its opener's.
+    tokens: Option<SharedTokens>,
+    open_popups: Rc<RefCell<HashSet<Token>>>,
+    overlay_open: Rc<Cell<bool>>,
+}
+
+impl EmbedRoot {
+    /// Mounts `app` at `size` logical pixels and `scale`, as an application mounts the root of its
+    /// window: inside the tokens of `appearance`, an [`OverlayHost`] and the root's keyboard
+    /// navigation. `app` runs on every render of the root, like a component.
+    ///
+    /// Reads the interface font from the system the first time in a process (`fc-list`): do it at
+    /// start-up, not in a frame.
+    pub fn new<E: IntoElement>(
+        app: impl Fn() -> E + 'static,
+        size: (f32, f32),
+        scale: f64,
+        appearance: Appearance,
+    ) -> Self {
+        let overlay_open = Rc::new(Cell::new(false));
+        let app: Rc<dyn Fn() -> Element> = Rc::new(move || app().into_element());
+        let root: Rc<dyn Fn() -> Element> =
+            Rc::new(move || EmbedShell { app: app.clone() }.into_element());
+        let mut tokens = None;
+        let probe = overlay_open.clone();
+        let core = Core::new(root, size, scale, |runner| {
+            let shared =
+                runner.provide_root_context(|| SharedTokens(State::create(appearance.tokens())));
+            runner.provide_root_context(|| OverlayProbe(probe));
+            tokens = Some(shared);
+        });
+        Self {
+            core,
+            tokens,
+            open_popups: Rc::default(),
+            overlay_open,
+        }
+    }
+
+    /// The root of a popup the backend was asked to open: the card of a menu, submenu, dropdown
+    /// or popover, in a root of its own that shares the opener's reactive state and tokens.
+    /// `request` is what [`PopupBackend::open`] was given and `token` what it returned for it;
+    /// the root is the card's size plus [`PopupBackend::gutter`] on each side.
+    pub fn popup(request: &OpenRequest, token: Token, scale: f64) -> Self {
+        popup::mount(request, token, scale)
+    }
+
+    /// The id the host knows this root by: `Parent::Window(id)` of the popups it opens.
+    pub fn id(&self) -> u64 {
+        self.core.id()
+    }
+
+    /// The root's size in logical pixels.
+    pub fn size(&self) -> (f32, f32) {
+        self.core.size()
+    }
+
+    /// The scale: buffer pixels per logical pixel.
+    pub fn scale(&self) -> f64 {
+        self.core.scale()
+    }
+
+    /// The buffer's size in pixels: [`size`](Self::size) times [`scale`](Self::scale), rounded.
+    pub fn pixel_size(&self) -> (u32, u32) {
+        self.core.pixel_size()
+    }
+
+    /// The length in bytes of a buffer for [`render`](Self::render).
+    pub fn pixel_buffer_len(&self) -> usize {
+        let (width, height) = self.pixel_size();
+        width as usize * height as usize * 4
+    }
+
+    /// Changes the size. The next frame is the whole buffer, at the new size
+    /// ([`pixel_buffer_len`](Self::pixel_buffer_len)).
+    pub fn resize(&mut self, size: (f32, f32)) {
+        self.core.resize(size);
+    }
+
+    /// Changes the scale. The next frame is the whole buffer.
+    pub fn set_scale(&mut self, scale: f64) {
+        self.core.set_scale(scale);
+    }
+
+    /// Changes the accent, scheme, reduced motion and corner radius; every component of the root,
+    /// and of the popups it opened, follows.
+    pub fn set_appearance(&mut self, appearance: Appearance) {
+        let Some(tokens) = self.tokens else {
+            return;
+        };
+        let next = appearance.tokens();
+        self.core.run_in(|| {
+            let mut shared = tokens.0;
+            shared.set_if_modified(next);
+        });
+        // The corner radius is read where the frame is drawn, not from a state.
+        self.core.invalidate();
+    }
+
+    /// The colour the buffer is cleared to before drawing, as premultiplied sRGB bytes. A shell
+    /// surface is transparent (the default); a test that compares with an opaque capture clears
+    /// to white.
+    pub fn set_clear_color(&mut self, rgba: [u8; 4]) {
+        // ui-lint: allow(the buffer's clear colour, not a box)
+        self.core
+            .set_clear(Color::from_argb(rgba[3], rgba[0], rgba[1], rgba[2]));
+    }
+
+    /// Installs the backend that opens popups of this root and of the popups it opens. Install it
+    /// before the first [`tick`](Self::tick): a panel decides how to draw when it renders.
+    pub fn set_popup_backend(&mut self, backend: Rc<dyn PopupBackend>) {
+        let tracked: Rc<dyn PopupBackend> =
+            Rc::new(popup::Tracked::new(backend, self.open_popups.clone()));
+        self.core
+            .runner
+            .provide_root_context(|| InstalledBackend(tracked));
+        self.core.invalidate();
+    }
+
+    /// Calls `wake` when something in the root needs [`tick`](Self::tick): a task finished on
+    /// another thread, a timer ran out. It may be called from any thread, so it should only
+    /// wake the host's loop.
+    pub fn set_waker(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.core.set_wake(Arc::new(wake));
+    }
+
+    // ----- input
+
+    /// The pointer moved to `(x, y)`, in logical pixels of the root.
+    pub fn pointer_move(&mut self, x: f32, y: f32) {
+        self.core.pointer_moved(x, y);
+    }
+
+    /// A pointer button went down at `(x, y)`.
+    pub fn pointer_down(&mut self, x: f32, y: f32, button: PointerButton) {
+        self.core.pointer_button(x, y, button.freya(), true);
+    }
+
+    /// A pointer button went up at `(x, y)`.
+    pub fn pointer_up(&mut self, x: f32, y: f32, button: PointerButton) {
+        self.core.pointer_button(x, y, button.freya(), false);
+    }
+
+    /// The pointer left the root.
+    pub fn leave(&mut self) {
+        self.core.pointer_left();
+    }
+
+    /// A scroll at `(x, y)`. The signs are winit's and a window's: a wheel notch away from the user
+    /// is `dy = +1` and moves the content down. `phase` is the touchpad gesture's, as in a
+    /// window: `Ended` and `Cancelled` carry no delta.
+    pub fn scroll(
+        &mut self,
+        x: f32,
+        y: f32,
+        dx: f64,
+        dy: f64,
+        unit: ScrollUnit,
+        phase: ScrollPhase,
+    ) {
+        let source = match unit {
+            ScrollUnit::Notches => WheelSource::Line,
+            ScrollUnit::Pixels => WheelSource::Pixel,
+        };
+        let phase = match phase {
+            ScrollPhase::None => WheelPhase::None,
+            ScrollPhase::Began => WheelPhase::Began,
+            ScrollPhase::Changed => WheelPhase::Changed,
+            ScrollPhase::Ended => WheelPhase::Ended,
+            ScrollPhase::Cancelled => WheelPhase::Cancelled,
+        };
+        self.core.scroll(x, y, dx, dy, source, phase);
+    }
+
+    /// A finger touched down at `(x, y)`.
+    pub fn touch_down(&mut self, finger: u64, x: f32, y: f32) {
+        self.core.touch(finger, x, y, TouchPhase::Started);
+    }
+
+    /// A finger moved to `(x, y)`.
+    pub fn touch_move(&mut self, finger: u64, x: f32, y: f32) {
+        self.core.touch(finger, x, y, TouchPhase::Moved);
+    }
+
+    /// A finger lifted at `(x, y)`.
+    pub fn touch_up(&mut self, finger: u64, x: f32, y: f32) {
+        self.core.touch(finger, x, y, TouchPhase::Ended);
+    }
+
+    /// The system took the finger's touch away.
+    pub fn touch_cancel(&mut self, finger: u64, x: f32, y: f32) {
+        self.core.touch(finger, x, y, TouchPhase::Cancelled);
+    }
+
+    /// A key went down or up. Its modifiers are also what pointer handlers read as held
+    /// (Alt-click, Ctrl-click) until the next key event says otherwise: send an event for each
+    /// modifier key too.
+    pub fn key(&mut self, event: &KeyEvent<'_>) {
+        let key = keys::map_key(event.keysym, event.text);
+        let code = keys::map_code(event.code);
+        self.core.key(
+            event.state == KeyState::Down,
+            key,
+            code,
+            event.modifiers.freya(),
+        );
+    }
+
+    /// The root has the keyboard. (The root is never "unfocused" for what refreshes itself while its
+    /// window is: a shell surface is on screen for as long as it exists.)
+    pub fn focus_in(&mut self) {
+        self.core.set_focused(true);
+    }
+
+    /// The root lost the keyboard: the keys still held are released.
+    pub fn focus_out(&mut self) {
+        self.core.set_focused(false);
+    }
+
+    // ----- time and frames
+
+    /// Runs what is ready at `now`: tasks and timers, animation steps, queued input, and the layout
+    /// of what changed. Cheap when nothing is.
+    pub fn tick(&mut self, now: Instant) {
+        self.core.clock(now);
+        self.core.pump();
+    }
+
+    /// Ticks until the root has been quiet for a few frames or `limit` has passed, so what a
+    /// first frame waits for (icons rasterised on a worker, a font load) is in it. Blocks; call
+    /// it at start-up.
+    pub fn settle(&mut self, limit: Duration) {
+        let end = Instant::now() + limit;
+        let mut quiet = 0;
+        while quiet < 3 && Instant::now() < end {
+            self.core.clock(Instant::now());
+            if self.core.pump() {
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+
+    /// When to draw the next frame, or `None` while nothing changed since the last one. Frames
+    /// are at most 60 a second, so the time may be a little after the call. Ask after
+    /// [`tick`](Self::tick).
+    pub fn next_frame_due(&self) -> Option<Instant> {
+        self.core.next_frame_due()
+    }
+
+    /// Draws the root into `pixels`: premultiplied RGBA8, rows packed at `width * 4` bytes, top
+    /// left first ([`pixel_buffer_len`](Self::pixel_buffer_len) bytes at least). Returns what
+    /// changed since the last frame, compared in 64 x 64 pixel tiles; with nothing changed `pixels`
+    /// is not touched and the damage is empty. Send the picture only for a frame that has damage.
+    /// `pixels` must hold what the last call left in it, except after a resize: the damage is
+    /// relative to it.
+    ///
+    /// Panics if `pixels` is shorter than a frame.
+    pub fn render(&mut self, pixels: &mut [u8]) -> Damage {
+        Damage {
+            rects: self.core.render(pixels),
+        }
+    }
+
+    /// The next [`render`](Self::render) reports the whole buffer: the host lost what it held.
+    pub fn invalidate(&mut self) {
+        self.core.invalidate();
+    }
+
+    // ----- what the host reads
+
+    /// The cursor the root wants under the pointer.
+    pub fn cursor(&self) -> Cursor {
+        let (icon, visible) = self.core.cursor();
+        Cursor {
+            name: icon.name(),
+            visible,
+        }
+    }
+
+    /// Whether the root wants the keyboard now: a text field has the focus, a menu or dialog is
+    /// open, or a popup of it is. A host that gives a surface the keyboard only when asked
+    /// (a bar) does so while this is true.
+    pub fn wants_keyboard(&self) -> bool {
+        freya_core::accessibility::ime::is_ime_role(self.core.focused_role())
+            || self.overlay_open.get()
+            || !self.open_popups.borrow().is_empty()
+    }
+
+    /// What the tree asked of its window since the last call, in order.
+    pub fn take_requests(&mut self) -> Vec<WindowRequest> {
+        std::mem::take(&mut *self.core.link.requests.borrow_mut())
+    }
+
+    /// Where an input method's popup goes: the caret of a view that draws its own, in logical
+    /// pixels of the root; `None` for the whole focused control.
+    pub fn ime_area(&self) -> Option<Rect> {
+        self.core.link.ime.get().map(|area| Rect {
+            x: area.min_x(),
+            y: area.min_y(),
+            width: area.width(),
+            height: area.height(),
+        })
+    }
+}
+
+/// The root's content: tokens, fonts and the overlay host around the host's `app`.
+#[derive(Clone)]
+struct EmbedShell {
+    app: Rc<dyn Fn() -> Element>,
+}
+
+impl PartialEq for EmbedShell {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.app, &other.app)
+    }
+}
+
+impl Component for EmbedShell {
+    fn render(&self) -> impl IntoElement {
+        let shared = use_consume::<SharedTokens>();
+        let _ = crate::theme::bridge_tokens(shared);
+        rect()
+            .expanded()
+            .font_family(crate::theme::font_family())
+            .child(OverlayHost::new((self.app)()))
+    }
+}
+
+// ----- what `crate::host` finds out about a root by its window id
+
+/// Hands `request` to the root with window id `window`. `Err` gives it back when there is no
+/// such root: the window is not an embed root.
+pub(crate) fn deliver(window: u64, request: WindowRequest) -> Result<(), WindowRequest> {
+    match core::link_of(window) {
+        Some(link) => {
+            link.requests.borrow_mut().push(request);
+            Ok(())
+        }
+        None => Err(request),
+    }
+}
+
+/// Asks the host of root `window` to close its surface. False when it is not an embed root.
+pub(crate) fn close(window: u64) -> bool {
+    deliver(window, WindowRequest::Close).is_ok()
+}
+
+/// Records where `window`'s input method popup goes. False when it is not an embed root.
+pub(crate) fn set_ime_area(window: u64, area: Option<torin::prelude::Area>) -> bool {
+    match core::link_of(window) {
+        Some(link) => {
+            link.ime.set(area);
+            true
+        }
+        None => false,
+    }
+}
