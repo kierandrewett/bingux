@@ -117,9 +117,11 @@ changes, and that an idle shell sends no transaction at all.
 
 ### Where it stands
 
-Tier 1 (36 tests) and tier 2 (29 tests) pass, and `cargo clippy --all-targets` and `cargo fmt --check` are clean, on a
-Debian trixie box with Rust 1.99.1. Tier 3 passes (8 tests) with `--renderer software` and with `--renderer gles` on
-Mesa's llvmpipe 25.0.7 (OpenGL ES 3.2), against Gnoblin `05f620cdd` built in release.
+Tier 1 (36 tests) and tier 2 (33 tests) pass, and `cargo clippy --all-targets` and `cargo fmt --check` are clean, on a
+Debian trixie box with Rust 1.99.1. Tier 3 passes (9 tests) with `--renderer software` and with `--renderer gles` on
+Mesa's llvmpipe 25.0.7 (OpenGL ES 3.2), against Gnoblin `05f620cdd` built in release. The bar and the menu in tier 3 are
+bingux-ui: `hello` draws a menu button with `bingux_shell_host::embed::EmbedContent`, and the menu it opens is a host popup
+made by `EmbedPopups`.
 
 What the GLES run showed: the renderer starts and draws everything the host writes except the blur. The popup's blur
 is a `program` effect of 8 passes; on llvmpipe the compositor logged `a shader pass took a strike and is switched off ...
@@ -129,31 +131,37 @@ host never writes one there. The blur therefore needs a GPU to be seen; this san
 
 ### Measurements
 
-`tests/desktop/shell-measure.py` runs `hello` with `probe true`, opens and closes the 400x600 popup 20 times, and prints
-the plugin's `VmRSS` and per-picture times. The commands, on the box, in `tests/desktop`
-(`GNOBLIN_PREFIX` and `BINGUX_SHELL_TARGET` set as for `shell-session.sh`):
+`tests/desktop/shell-measure.py` runs `hello` with `probe true`, `menu-items 16` and `menu-wide true`, opens and closes
+the menu 20 times, and prints the plugin's `VmRSS` and per-picture times. The menu is 220x600 logical pixels (the card
+does not grow wider than its content allows, so the long labels did not reach 400). The commands, on the box, in
+`tests/desktop` (`GNOBLIN_PREFIX` set as for `shell-session.sh`, `BINGUX_SHELL_TARGET` the Cargo target directory):
 
 ```sh
-shell-measure.py --renderer R --mode 2560x1440 --scale 1 --bar-height 64 --rounds 20   # bar 2560x64, popup 400x600 pixels
-shell-measure.py --renderer R --mode 2560x1440 --scale 2 --rounds 20                    # bar 2560x64, popup 800x1200 pixels
+shell-measure.py --renderer R --mode 2560x1440 --scale 1 --bar-height 64 --rounds 20   # bar 2560x64, menu 220x600 pixels
+shell-measure.py --renderer R --mode 2560x1440 --scale 2 --bar-height 64 --rounds 20   # bar 2560x128, menu 440x1200 pixels
 ```
 
 What the numbers are: `VmRSS` of the plugin process; `render_us` is the time `Content::render` took for the picture
 written; `after_write` is the time from the end of that render to the next frame the compositor reported presented
-(`frame_sequence`), and `compositor_draw_ms` is the compositor's `frame_last_draw_ms` for that frame. The content is the
-host's `Placeholder` (a fill and rectangles), so `render_us` is the cost of the host's own paint, not of a bingux-ui frame.
-Each row is the median and the largest of the picture writes of one run, on a box at a load average near 80, so the
-largest values include other jobs' interference. One run of 20 rounds each; no repeats.
+(`frame_sequence`), and `compositor_draw_ms` is the compositor's `frame_last_draw_ms` for that frame. The pictures are
+bingux-ui frames. Each row is the median of the picture writes of one run, on a shared box, so the maxima (in the JSON)
+include other jobs' interference. One run of 20 rounds each; no repeats.
 
-| Run (renderer, scale)     | RSS idle / popup open / after close (KiB) | bar render median (µs) | popup render median (µs) | bar after-write median (ms) | popup after-write median (ms) | popup compositor draw median (ms) |
-| ------------------------- | ----------------------------------------- | ---------------------- | ------------------------ | --------------------------- | ----------------------------- | --------------------------------- |
-| software, 1 (2560x64)     | 3952 / 7720 / 8112                        | 6                      | 168                      | 49.9                        | 13.7                          | 1.0                               |
-| software, 2 (2560x64)     | 3936 / 10268 / 15336                      | 14                     | 691                      | 81.4                        | 60.5                          | 1.0                               |
-| gles (llvmpipe), 1        | 3936 / 8104 / 8128                        | 5                      | 167                      | 31.6                        | 42.8                          | 46.3                              |
-| gles (llvmpipe), 2        | 4004 / 8556 / 15436                       | 14                     | 676                      | 61.1                        | 101.8                         | 95.8                              |
+| Run (renderer, scale)     | RSS idle / menu open / after close / 5 s later (MiB) | bar render median (µs) | menu render median (µs) | bar after-write median (ms) | menu after-write median (ms) | menu compositor draw median (ms) |
+| ------------------------- | ---------------------------------------------------- | ---------------------- | ----------------------- | --------------------------- | ---------------------------- | -------------------------------- |
+| software, 1 (2560x64)     | 31.7 / 38.5 / 51.9 / 51.9                            | 510                    | 4982                    | 14.3                        | 5.4                          | 1                                |
+| software, 2 (2560x128)    | 34.4 / 43.1 / 55.9 / 55.9                            | 906                    | 26763                   | 24.3                        | 12.0                         | 1                                |
+| gles (llvmpipe), 1        | 31.6 / 38.5 / 52.2 / 52.2                            | 505                    | 9032                    | 52.5                        | 9.2                          | 23                               |
+| gles (llvmpipe), 2        | 36.0 / 48.9 / 55.7 / 55.7                            | 868                    | 20954                   | 19.8                        | 13.7                         | 16                               |
 
-The first, full paint of the 2560x64 bar took 0.27 ms. The bar rows count every write of the run, most of which are the
-small hover repaint of the button, so their median render is far below a full paint. `--out FILE` writes the raw JSON of a run.
+**Memory does not return after the menu closes.** Software, scale 1, `--rounds` 5 / 20 / 60 end at 37.9 / 51.9 / 90.7 MiB
+(RSS idle 31.7, first open 38.5): about 1 MiB stays for every open and close, which is the size of a 220x600 picture
+(528 KB) twice over. The host drops the popup's pane (the picture and the content) when the node is removed
+(`Shell::drop_pane`), so the root a popup made with `EmbedRoot::popup` is either not freed when it is dropped, or something
+holds it: not yet found. The bar and the first open do not account for it, since the growth is linear in the rounds.
+
+The bar rows count every write of the run, most of which are the hover repaint of the button, so their median render is
+far below a full paint. `--out FILE` writes the raw JSON of a run.
 
 The session harness was moved from Mutter's devkit, `init.lua` and RemoteDesktop to the start-up above. The Quickshell
 scenarios (`session/test_*.py` other than `test_host_hello.py`) have not run: there is no Quickshell build or Bingux prefix

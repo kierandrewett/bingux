@@ -245,6 +245,9 @@ impl Waker {
     }
 }
 
+/// What an opener makes a popup with in the host's turn: its spec and its content, or nothing to cancel it.
+type PopupBuild = Box<dyn FnOnce() -> Option<(PopupSpec, Box<dyn Content>)>>;
+
 /// What a content asks of the host.
 enum Request {
     OpenPopup {
@@ -258,7 +261,7 @@ enum Request {
     /// that must not build the popup's root inside the call that asked for it.
     OpenPopupWith {
         id: PopupId,
-        build: Box<dyn FnOnce() -> Option<(PopupSpec, Box<dyn Content>)>>,
+        build: PopupBuild,
     },
     ResizePopup {
         id: PopupId,

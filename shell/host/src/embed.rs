@@ -15,8 +15,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bingux_ui::embed::{
-    Appearance, EmbedRoot, KeyEvent, Modifiers as UiModifiers, OpenRequest, Parent, PointerButton, PopupBackend,
-    PopupEvent, Rect as UiRect, ScrollPhase, ScrollUnit, Token, resolve_popup,
+    Appearance, EmbedRoot, KeyEvent, Modifiers as UiModifiers, OpenRequest, Parent, PointerButton,
+    PopupBackend, PopupEvent, Rect as UiRect, ScrollPhase, ScrollUnit, Token, resolve_popup,
 };
 
 use crate::content::{
@@ -153,7 +153,8 @@ impl Content for EmbedContent {
                 } else {
                     KeyEvent::up(key)
                 };
-                self.root.key(&event.with_modifiers(ui_modifiers(*modifiers)));
+                self.root
+                    .key(&event.with_modifiers(ui_modifiers(*modifiers)));
             }
             Input::Touch { phase, id, x, y } => {
                 let (x, y) = (*x as f32, *y as f32);
@@ -188,7 +189,8 @@ impl Content for EmbedContent {
             for row in 0..height.min(frame.height()) as usize {
                 let from = row * width as usize * 4;
                 let to = row * frame.width() as usize * 4;
-                frame.rows_mut()[to..to + columns].copy_from_slice(&self.scratch[from..from + columns]);
+                frame.rows_mut()[to..to + columns]
+                    .copy_from_slice(&self.scratch[from..from + columns]);
             }
             damage
         };
@@ -224,6 +226,9 @@ struct PopupInfo {
     rect: Rect,
 }
 
+/// Decorates the content of a popup before the host takes it.
+type Wrap = Box<dyn Fn(Box<dyn Content>) -> Box<dyn Content>>;
+
 struct Inner {
     handle: Handle,
     look: Look,
@@ -232,7 +237,7 @@ struct Inner {
     popups: RefCell<HashMap<Token, PopupInfo>>,
     next: Cell<Token>,
     /// Decorates the content of each popup the backend makes (a probe, for example).
-    wrap: RefCell<Option<Box<dyn Fn(Box<dyn Content>) -> Box<dyn Content>>>>,
+    wrap: RefCell<Option<Wrap>>,
 }
 
 /// bingux-ui's [`PopupBackend`] over the host's popups. Install one `Rc<EmbedPopups>` on every root of a surface
