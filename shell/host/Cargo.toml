@@ -1,0 +1,24 @@
+[package]
+name = "bingux-shell-host"
+description = "A Bingux shell surface on Gnoblin: buffer nodes per output, reserved space, popups, node effects, motion and input."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# `embed`: a bingux-ui root as the content of a surface, and bingux-ui's popups as the host's popups.
+embed = ["dep:bingux-ui"]
+
+[dependencies]
+gnoblin.workspace = true
+bingux-ui = { workspace = true, optional = true }
+
+[dev-dependencies]
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
+
+[lints]
+workspace = true

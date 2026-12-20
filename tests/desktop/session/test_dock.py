@@ -48,6 +48,6 @@ def test_a_second_window_of_the_same_app_shares_the_icon(desktop):
 def test_the_icon_goes_when_the_last_window_closes(desktop):
     client = desktop.launch(["foot", "sleep", "600"], title="foot")
     desktop.wait_until(lambda: dock_apps(desktop), 15, "foot to appear in the dock")
-    desktop.gnoblinctl("window", "close", str(client.window["id"]))
+    desktop.gnoblinctl("window", "call", str(client.window["id"]), "close")
     desktop.wait_until(lambda: dock_apps(desktop) == [], 15, "the dock to empty")
     assert desktop.windows() == []

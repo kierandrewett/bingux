@@ -1,0 +1,45 @@
+//! `bingux-shell-host`: a Bingux shell surface on Gnoblin.
+//!
+//! Gnoblin draws no UI. A plugin draws into `buffer` nodes and the compositor shows them. This crate is everything a shell
+//! plugin needs around the drawing, so that each surface (the top bar, the dock, a notification, the OSD) is a content and
+//! a [`SurfaceSpec`], and nothing else:
+//!
+//! - [`Shell`]: one buffer node per surface per output, with hot-plug, scale changes and a debounce; room reserved with
+//!   `desks.reserve`; popups as their own nodes over an outside-click catcher, with the keyboard taken and given back;
+//!   input mapped from the compositor's events, with key repeat and the cursor shape; and a frame loop that paints only what
+//!   asked for a frame and writes pixels only with damage.
+//! - [`Look`]: corner radius, shadows, borders and backdrop blur as node effects, so the buffer stays tight to its card.
+//! - [`Curve`] and [`Motion`]: compositor-side motion with Qt-compatible easing sampled for `set_timed`.
+//! - [`Content`]: the seam to a renderer. The bingux-ui embed root implements it; [`Placeholder`] is a stand-in.
+//! - [`start`]: the entry point of a program plugin; [`GnoblinStage`] is the [`Stage`] it runs on, and the tests run the same
+//!   [`Shell`] on Gnoblin's test compositor.
+//!
+//! The crate names no Freya type and no Skia type: a renderer arrives as a [`Content`].
+
+pub mod blur;
+pub mod content;
+pub mod curve;
+#[cfg(feature = "embed")]
+pub mod embed;
+mod gnoblin_stage;
+pub mod input;
+pub mod look;
+pub mod place;
+pub mod placeholder;
+mod run;
+pub mod shell;
+pub mod stage;
+
+pub use blur::Blur;
+pub use content::{Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase};
+pub use curve::Curve;
+pub use gnoblin_stage::GnoblinStage;
+pub use look::{Border, Caps, Look, Shadow};
+pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
+pub use placeholder::{Block, Placeholder};
+pub use run::start;
+pub use shell::{
+    Band, Factory, Handle, Hooks, Motion, Outputs, PopupId, PopupMotion, PopupSpec, Shell,
+    SurfaceId, SurfaceSpec, Waker,
+};
+pub use stage::{Nid, OutputInfo, Rgba, Stage};

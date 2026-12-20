@@ -1,0 +1,1502 @@
+//! Contract tests: what a surface does to the compositor's tree, on Gnoblin's test compositor.
+//!
+//! These assert what pixels cannot show: the bands and places of nodes, the room reserved, the effects written, the keyboard
+//! focus and grab a popup takes and gives back, the compositor-side motion, the input a content hears, and that an idle shell
+//! writes nothing. The compositor applies the real write rules, so a write the schema refuses fails the test with its reason.
+#![allow(clippy::type_complexity)]
+mod support;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use bingux_shell_host::Stage as _;
+use bingux_shell_host::stage::Level;
+use bingux_shell_host::{
+    Align, Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Curve, Damage, Edge,
+    Frame, Handle, Input, Look, Margin, Motion, Nid, Outputs, PopupMotion, PopupSpec, Rect, Rgba,
+    Shadow, Side, Size, SurfaceSpec,
+};
+use gnoblin_testkit::compositor::ROOT;
+use gnoblin_tree_client::tree_mirror::{EventFields, MirrorValue, TreeEvent, TreeIncoming, TxOp};
+use support::{Rig, SEAT};
+
+const DP1: u64 = 30;
+const HDMI: u64 = 31;
+const FRAME: Duration = Duration::from_millis(16);
+
+/// What a probe content saw and what it will do next.
+#[derive(Default)]
+struct Seen {
+    resizes: Vec<(f64, f64, f64, Caps)>,
+    inputs: Vec<Input>,
+    ticks: usize,
+    renders: usize,
+    ended: Vec<(String, bool)>,
+    cursor: Cursor,
+    /// What the next render reports as damaged; `None` is "nothing changed".
+    damage: Option<Vec<[u32; 4]>>,
+    /// A frame is due at this time without any input.
+    due: Option<Instant>,
+}
+
+struct Probe {
+    seen: Rc<RefCell<Seen>>,
+    on_input: Option<Box<dyn FnMut(&Input)>>,
+    /// Whether any input marks the whole picture damaged.
+    reactive: bool,
+    first: bool,
+}
+
+impl Probe {
+    fn new(seen: &Rc<RefCell<Seen>>) -> Self {
+        Self {
+            seen: Rc::clone(seen),
+            on_input: None,
+            reactive: true,
+            first: true,
+        }
+    }
+}
+
+impl Content for Probe {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.seen
+            .borrow_mut()
+            .resizes
+            .push((width, height, scale, *caps));
+        self.first = true;
+    }
+
+    fn input(&mut self, input: &Input) {
+        self.seen.borrow_mut().inputs.push(input.clone());
+        if let Some(on_input) = self.on_input.as_mut() {
+            on_input(input);
+        }
+        if self.reactive {
+            self.seen.borrow_mut().damage = Some(vec![[0, 0, 2, 2]]);
+        }
+    }
+
+    fn tick(&mut self, _now: Instant) {
+        self.seen.borrow_mut().ticks += 1;
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        self.seen.borrow().due
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        let mut seen = self.seen.borrow_mut();
+        seen.renders += 1;
+        for pixel in frame.rows_mut().as_chunks_mut::<4>().0 {
+            *pixel = [40, 40, 40, 255];
+        }
+        if std::mem::take(&mut self.first) {
+            return Damage::full(frame);
+        }
+        if let Some(due) = seen.due {
+            // A content that is animating names its next frame after it paints one.
+            seen.due = Some(due + FRAME);
+        }
+        // An animation's frame is a change, whether or not an input said so.
+        match seen.damage.take() {
+            Some(rects) => Damage(rects),
+            None if seen.due.is_some() => Damage(vec![[0, 0, 1, 1]]),
+            None => Damage::none(),
+        }
+    }
+
+    fn cursor(&self) -> Cursor {
+        self.seen.borrow().cursor
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        self.seen
+            .borrow_mut()
+            .ended
+            .push((property.to_owned(), completed));
+    }
+}
+
+fn probe_factory(seen: &Rc<RefCell<Seen>>) -> bingux_shell_host::Factory {
+    let seen = Rc::clone(seen);
+    Box::new(move |_: &Attach| Box::new(Probe::new(&seen)))
+}
+
+fn two_outputs() -> Rig {
+    Rig::new(&[
+        (DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
+        (HDMI, "HDMI-A-1", (1920.0, 0.0, 1280.0, 720.0), 2.0),
+    ])
+}
+
+fn bar_spec() -> SurfaceSpec {
+    let mut spec = SurfaceSpec::new(
+        "bar",
+        Band::Top,
+        Anchor::TOP_BAR,
+        Size {
+            width: 0,
+            height: 32,
+        },
+    );
+    spec.exclusive = Some(Edge::Top);
+    spec
+}
+
+fn text(rig: &Rig, node: Nid, key: &str) -> String {
+    match rig.comp.value(node.0, key) {
+        Some(MirrorValue::Text(text)) => text,
+        other => panic!("{key} of {node:?} is {other:?}"),
+    }
+}
+
+fn rect_of(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
+    let n = |key| rig.comp.number(node.0, key);
+    (n("x"), n("y"), n("width"), n("height"))
+}
+
+fn picture(rig: &mut Rig, node: Nid) -> support::Written {
+    rig.stage()
+        .picture(node)
+        .unwrap_or_else(|| panic!("no picture on {node:?}"))
+}
+
+fn reserve_of(rig: &Rig, output: u64) -> Vec<f64> {
+    match rig.comp.value(output, "reserve") {
+        Some(MirrorValue::List(list)) => list,
+        None => Vec::new(),
+        other => panic!("reserve is {other:?}"),
+    }
+}
+
+fn effects_of(rig: &Rig, node: Nid) -> Vec<String> {
+    match rig.comp.value(node.0, "effects") {
+        Some(MirrorValue::Effects(list)) => list
+            .iter()
+            .map(|fx| {
+                if fx.kind == "shadow" && fx.inset {
+                    "inset-shadow".to_owned()
+                } else {
+                    fx.kind.clone()
+                }
+            })
+            .collect(),
+        None => Vec::new(),
+        other => panic!("effects are {other:?}"),
+    }
+}
+
+fn pointer(rig: &Rig, node: Nid, kind: &str, x: f64, y: f64, button: u64) {
+    rig.comp.pointer(node.0, kind, x, y, button);
+}
+
+// ---- surfaces ----------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_bar_is_one_buffer_node_per_output_in_its_band_at_its_edge() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+
+    let first = rig.node("bar DP-1");
+    let second = rig.node("bar HDMI-A-1");
+    assert_eq!(
+        rig.comp.parent_of(first.0),
+        Some(ROOT),
+        "inserted into the tree"
+    );
+    assert_eq!(text(&rig, first, "band"), "top");
+    assert_eq!(rect_of(&rig, first), (0.0, 0.0, 1920.0, 32.0));
+    assert_eq!(
+        rect_of(&rig, second),
+        (1920.0, 0.0, 1280.0, 32.0),
+        "placed on its own output"
+    );
+    assert_eq!(rig.comp.flag(first.0, "input"), Some(true));
+    assert_eq!(rig.comp.ids_of_class("buffer").len(), 2);
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn the_picture_is_made_at_the_outputs_scale_and_a_resize_tells_the_content() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+
+    let (first_node, second_node) = (rig.node("bar DP-1"), rig.node("bar HDMI-A-1"));
+    let first = picture(&mut rig, first_node);
+    assert_eq!((first.width, first.height), (1920, 32));
+    let second = picture(&mut rig, second_node);
+    assert_eq!(
+        (second.width, second.height),
+        (2560, 64),
+        "1280x32 logical at scale 2"
+    );
+    assert!(
+        second.damage.is_empty(),
+        "the first picture is all of it: an empty list"
+    );
+    let resizes: Vec<(f64, f64, f64)> = seen
+        .borrow()
+        .resizes
+        .iter()
+        .map(|(w, h, s, _)| (*w, *h, *s))
+        .collect();
+    assert!(
+        resizes.contains(&(1920.0, 32.0, 1.0)) && resizes.contains(&(1280.0, 32.0, 2.0)),
+        "{resizes:?}"
+    );
+}
+
+#[test]
+fn bars_and_docks_reserve_room_summed_per_output() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    let mut dock = SurfaceSpec::new(
+        "dock",
+        Band::Top,
+        Anchor::BOTTOM,
+        Size {
+            width: 600,
+            height: 64,
+        },
+    );
+    dock.margin = Margin {
+        bottom: 8,
+        ..Margin::default()
+    };
+    dock.exclusive = Some(Edge::Bottom);
+    dock.outputs = Outputs::Primary;
+    let dock = rig.shell.add_surface(dock, probe_factory(&seen));
+    rig.start();
+
+    assert_eq!(
+        reserve_of(&rig, DP1),
+        [32.0, 0.0, 72.0, 0.0],
+        "the bar's 32 on top, the dock's 64 and its margin below"
+    );
+    assert_eq!(
+        reserve_of(&rig, HDMI),
+        [32.0, 0.0, 0.0, 0.0],
+        "the dock is on the primary output only"
+    );
+    assert_eq!(
+        rect_of(&rig, rig.node("dock DP-1")),
+        (660.0, 1008.0, 600.0, 64.0)
+    );
+
+    // A dock that hides gives its room back without leaving.
+    rig.shell.handle().set_reserved(dock, Some(0));
+    rig.turn();
+    assert_eq!(reserve_of(&rig, DP1), [32.0, 0.0, 0.0, 0.0]);
+    rig.shell.handle().set_reserved(dock, None);
+    rig.turn();
+    assert_eq!(reserve_of(&rig, DP1), [32.0, 0.0, 72.0, 0.0]);
+}
+
+#[test]
+fn an_output_that_appears_gets_its_node_after_the_settle_and_one_that_goes_loses_it() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    assert!(rig.comp.named("bar HDMI-A-1").is_none());
+
+    rig.comp
+        .create_screen(HDMI, "HDMI-A-1", (1920.0, 0.0, 1280.0, 720.0), false);
+    rig.turn();
+    assert!(
+        rig.comp.named("bar HDMI-A-1").is_none(),
+        "a burst is waited out before the nodes follow it"
+    );
+    assert!(
+        rig.shell.next_wake().is_some(),
+        "and the shell says when to come back"
+    );
+    rig.advance(Duration::from_millis(31));
+    let node = rig.node("bar HDMI-A-1");
+    assert_eq!(rect_of(&rig, node), (1920.0, 0.0, 1280.0, 32.0));
+    assert_eq!(
+        reserve_of(&rig, HDMI),
+        [32.0, 0.0, 0.0, 0.0],
+        "the new output's room is reserved too"
+    );
+
+    rig.comp.destroy(HDMI);
+    rig.turn();
+    rig.advance(Duration::from_millis(31));
+    assert!(
+        rig.comp.named("bar HDMI-A-1").is_none(),
+        "the node goes with its output"
+    );
+    assert!(rig.comp.named("bar DP-1").is_some());
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_burst_of_output_changes_moves_the_node_once() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    rig.comp.clear_sent();
+
+    // A mode switch resizes, rescales and moves the output in three batches.
+    rig.comp
+        .external_set(DP1, "width", MirrorValue::Double(1280.0));
+    rig.turn();
+    rig.advance(Duration::from_millis(10));
+    rig.comp
+        .external_set(DP1, "output_scale", MirrorValue::Double(2.0));
+    rig.advance(Duration::from_millis(10));
+    rig.comp.external_set(DP1, "x", MirrorValue::Double(100.0));
+    rig.advance(Duration::from_millis(9));
+    assert_eq!(
+        rect_of(&rig, node),
+        (0.0, 0.0, 1920.0, 32.0),
+        "29 ms after the first change nothing has moved"
+    );
+    rig.advance(Duration::from_millis(5));
+    assert_eq!(rect_of(&rig, node), (100.0, 0.0, 1280.0, 32.0));
+    let writes = rig
+        .stage()
+        .comp
+        .sets_of(node.0)
+        .iter()
+        .filter(|key| *key == "width")
+        .count();
+    assert_eq!(writes, 1, "one write of the new width, not one per change");
+    let size = picture(&mut rig, node);
+    assert_eq!(
+        (size.width, size.height),
+        (2560, 64),
+        "repainted at the new scale"
+    );
+}
+
+#[test]
+fn a_node_whose_buffer_scale_the_compositor_raises_is_repainted_sharper() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    assert_eq!(picture(&mut rig, node).width, 1920);
+
+    // The node sits on a second output of scale 1.5 too: the compositor publishes the largest.
+    rig.comp
+        .external_set(node.0, "buffer_scale", MirrorValue::Double(1.5));
+    rig.turn();
+    rig.advance(Duration::from_millis(31));
+    let after = picture(&mut rig, node);
+    assert_eq!((after.width, after.height), (2880, 48));
+    assert_eq!(
+        seen.borrow().resizes.last().map(|(_, _, scale, _)| *scale),
+        Some(1.5)
+    );
+}
+
+#[test]
+fn a_picture_over_the_trees_limits_is_made_smaller_not_refused() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 7680.0, 4320.0), 2.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    let written = picture(&mut rig, node);
+    assert!(written.width <= 8192 && written.width > 7000, "{written:?}");
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+    let (_, _, scale, _) = seen.borrow().resizes.last().copied().expect("a resize");
+    assert!(
+        scale < 2.0,
+        "the content paints at the scale it really has: {scale}"
+    );
+}
+
+// ---- effects ----------------------------------------------------------------------------------------------------------
+
+fn card_look() -> Look {
+    let black = Rgba::new(0, 0, 0, 100);
+    Look {
+        radius: 12.0,
+        background: Some(Rgba::new(30, 30, 34, 200)),
+        shadows: vec![
+            Shadow {
+                offset_x: 0.0,
+                offset_y: 4.0,
+                blur: 16.0,
+                spread: 0.0,
+                colour: black,
+                inset: false,
+            },
+            Shadow {
+                offset_x: 0.0,
+                offset_y: 1.0,
+                blur: 0.0,
+                spread: 0.0,
+                colour: black,
+                inset: true,
+            },
+        ],
+        borders: vec![Border {
+            width: 1.0,
+            offset: 0.0,
+            colour: black,
+            inset: true,
+        }],
+        blur: Some(Blur::default()),
+    }
+}
+
+#[test]
+fn corners_shadows_borders_and_blur_are_node_effects_in_paint_order() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut spec = bar_spec();
+    spec.look = card_look();
+    rig.shell.add_surface(spec, probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+
+    assert_eq!(rig.comp.number(node.0, "corner_radius"), 12.0);
+    assert_eq!(
+        effects_of(&rig, node),
+        ["shadow", "program", "background", "inset-shadow", "border"]
+    );
+    let Some(MirrorValue::Effects(list)) = rig.comp.value(node.0, "effects") else {
+        panic!("effects");
+    };
+    let blur = list
+        .iter()
+        .find(|fx| fx.kind == "program")
+        .expect("the blur");
+    let shape: Vec<(&str, u64)> = blur
+        .program
+        .iter()
+        .map(|pass| (pass.first.as_str(), pass.downscale))
+        .collect();
+    assert_eq!(
+        shape[0],
+        ("backdrop", 2),
+        "the first pass reads the backdrop, at half resolution"
+    );
+    assert_eq!(
+        shape.last(),
+        Some(&("pass:6", 1)),
+        "the resolve is at full resolution"
+    );
+    assert_eq!(
+        blur.program.len(),
+        8,
+        "the blur plugin's plan for its defaults"
+    );
+    assert_eq!(blur.pad, 51.0);
+    assert!(
+        blur.program
+            .last()
+            .is_some_and(|pass| pass.source.contains("fn pcg("))
+    );
+}
+
+#[test]
+fn a_renderer_without_programs_gets_no_blur_and_the_content_is_told_to_go_flat() {
+    let mut rig = Rig::with_kinds(
+        &[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)],
+        &support::SOFTWARE_KINDS,
+    );
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut spec = bar_spec();
+    spec.look = card_look();
+    rig.shell.add_surface(spec, probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+
+    assert_eq!(
+        effects_of(&rig, node),
+        ["shadow", "background", "inset-shadow", "border"],
+        "no program on the software renderer"
+    );
+    let caps = seen
+        .borrow()
+        .resizes
+        .last()
+        .map(|(_, _, _, caps)| *caps)
+        .expect("a resize");
+    assert!(
+        !caps.program,
+        "the content learns it, and uses its flat palette"
+    );
+    assert_eq!(
+        rig.comp.value(node.0, "skipped"),
+        None,
+        "nothing is sent that the renderer would have to skip"
+    );
+}
+
+#[test]
+fn a_look_can_be_replaced_while_the_surface_is_up() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    assert!(effects_of(&rig, node).is_empty());
+    rig.shell.handle().set_look(node, card_look());
+    rig.turn();
+    assert_eq!(effects_of(&rig, node).len(), 5);
+}
+
+// ---- motion -----------------------------------------------------------------------------------------------------------
+
+fn timed_sets(rig: &Rig, node: Nid, key: &str) -> Vec<(f64, f64, Vec<f64>)> {
+    rig.comp
+        .ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            TxOp::Set {
+                node: n,
+                key: k,
+                value: MirrorValue::Double(to),
+                seconds: Some(seconds),
+                samples,
+                ..
+            } if n == node.0 && k == key => Some((to, seconds, samples.unwrap_or_default())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_motion_is_a_timed_write_along_the_sampled_curve_and_its_end_reaches_the_content() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    rig.comp.clear_sent();
+
+    rig.shell.handle().animate(
+        node,
+        Motion {
+            property: "y",
+            to: -32.0,
+            seconds: 0.2,
+            delay: 0.0,
+            curve: Curve::OUT_BACK,
+        },
+    );
+    rig.turn();
+    let sets = timed_sets(&rig, node, "y");
+    assert_eq!(sets.len(), 1, "{sets:?}");
+    let (to, seconds, samples) = &sets[0];
+    assert_eq!((*to, *seconds), (-32.0, 0.2));
+    assert_eq!(samples.first(), Some(&0.0));
+    assert_eq!(samples.last(), Some(&1.0));
+    assert!(
+        samples.len() >= 9,
+        "sampled finely enough for 200 ms: {}",
+        samples.len()
+    );
+    assert!(
+        samples.iter().any(|sample| *sample > 1.05),
+        "OutBack overshoots: {samples:?}"
+    );
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+
+    rig.comp.track_ended(node.0, "y", true, None);
+    rig.turn();
+    assert_eq!(seen.borrow().ended, [("y".to_owned(), true)]);
+}
+
+// ---- input ------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn pointer_scroll_and_touch_reach_the_content_in_its_own_coordinates() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+
+    pointer(&rig, node, "enter", 10.0, 5.0, 0);
+    pointer(&rig, node, "motion", 12.0, 6.0, 0);
+    pointer(&rig, node, "press", 12.0, 6.0, 0x110);
+    pointer(&rig, node, "release", 12.0, 6.0, 0x110);
+    rig.comp.push(TreeIncoming::Event(TreeEvent {
+        frame: 0,
+        seq: 0,
+        node: node.0,
+        kind: "scroll".to_owned(),
+        fields: EventFields {
+            x: 12.0,
+            y: 6.0,
+            dx: 0.0,
+            dy: -15.0,
+            ..EventFields::default()
+        },
+    }));
+    pointer(&rig, node, "touch_down", 40.0, 8.0, 3);
+    pointer(&rig, node, "touch_up", 40.0, 8.0, 3);
+    pointer(&rig, node, "leave", 0.0, 0.0, 0);
+    rig.turn();
+
+    let inputs = seen.borrow().inputs.clone();
+    assert_eq!(inputs[0], Input::PointerEnter { x: 10.0, y: 5.0 });
+    assert_eq!(inputs[1], Input::PointerMove { x: 12.0, y: 6.0 });
+    assert_eq!(
+        inputs[2],
+        Input::PointerButton {
+            x: 12.0,
+            y: 6.0,
+            button: Button::Left,
+            pressed: true
+        }
+    );
+    assert_eq!(
+        inputs[3],
+        Input::PointerButton {
+            x: 12.0,
+            y: 6.0,
+            button: Button::Left,
+            pressed: false
+        }
+    );
+    assert_eq!(
+        inputs[4],
+        Input::Scroll {
+            x: 12.0,
+            y: 6.0,
+            dx: 0.0,
+            dy: -15.0
+        }
+    );
+    assert!(
+        matches!(inputs[5], Input::Touch { id: 3, x, .. } if x == 40.0),
+        "{:?}",
+        inputs[5]
+    );
+    assert_eq!(inputs.len(), 8);
+}
+
+#[test]
+fn the_cursor_follows_the_content_under_the_pointer_and_is_given_back_on_leave() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    let shape = |rig: &Rig| match rig.comp.value(SEAT, "cursor_shape") {
+        Some(MirrorValue::Text(text)) => text,
+        other => panic!("cursor_shape is {other:?}"),
+    };
+
+    pointer(&rig, node, "enter", 1.0, 1.0, 0);
+    rig.turn();
+    assert_eq!(shape(&rig), "default");
+    seen.borrow_mut().cursor = Cursor::Pointer;
+    pointer(&rig, node, "motion", 2.0, 1.0, 0);
+    rig.turn();
+    assert_eq!(shape(&rig), "pointer");
+    pointer(&rig, node, "leave", 0.0, 0.0, 0);
+    rig.turn();
+    assert_eq!(
+        shape(&rig),
+        "",
+        "an empty name gives the cursor back to what is under the pointer"
+    );
+}
+
+#[test]
+fn a_held_key_repeats_on_the_hosts_schedule_and_modifiers_are_tracked() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let handle = rig.shell.handle();
+    let opened = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&opened);
+    let make = Rc::clone(&seen);
+    rig.shell.add_surface(
+        bar_spec(),
+        Box::new(move |_: &Attach| {
+            let mut probe = Probe::new(&make);
+            let (handle, slot, make) = (handle.clone(), Rc::clone(&slot), Rc::clone(&make));
+            probe.on_input = Some(Box::new(move |input| {
+                if matches!(input, Input::PointerButton { pressed: true, .. }) {
+                    let mut spec =
+                        PopupSpec::new("menu", Rect::new(0.0, 0.0, 50.0, 32.0), (200.0, 100.0));
+                    spec.close_on_escape = true;
+                    *slot.borrow_mut() = Some(handle.open_popup(spec, Box::new(Probe::new(&make))));
+                }
+            }));
+            Box::new(probe)
+        }),
+    );
+    rig.start();
+    let bar = rig.node("bar DP-1");
+    pointer(&rig, bar, "press", 5.0, 5.0, 0x110);
+    rig.turn();
+    let popup = rig
+        .shell
+        .popup_node(opened.borrow().expect("a popup id"))
+        .expect("the popup's node");
+    assert_eq!(rig.stage().focus(), Some(popup), "keys go to the popup");
+
+    rig.comp.key(popup.0, "Control_L", "", true);
+    rig.comp.key(popup.0, "a", "a", true);
+    rig.turn();
+    seen.borrow_mut().inputs.clear();
+    rig.advance(Duration::from_millis(499));
+    assert!(
+        seen.borrow().inputs.is_empty(),
+        "no repeat before the delay"
+    );
+    rig.advance(Duration::from_millis(2));
+    let repeats: Vec<Input> = seen.borrow().inputs.clone();
+    assert_eq!(repeats.len(), 1, "{repeats:?}");
+    let Input::Key {
+        key,
+        repeat: true,
+        pressed: true,
+        modifiers,
+        ..
+    } = &repeats[0]
+    else {
+        panic!("{repeats:?}");
+    };
+    assert_eq!(key, "a");
+    assert!(modifiers.ctrl, "the modifier is carried by the repeat");
+    rig.comp.key(popup.0, "a", "a", false);
+    rig.turn();
+    seen.borrow_mut().inputs.clear();
+    rig.advance(Duration::from_secs(2));
+    assert!(
+        seen.borrow().inputs.is_empty(),
+        "releasing the key ends the repeat"
+    );
+    assert_eq!(rig.shell.next_wake(), None);
+}
+
+// ---- popups -----------------------------------------------------------------------------------------------------------
+
+struct Popups {
+    rig: Rig,
+    bar: Nid,
+    window: u64,
+    opened: Rc<RefCell<Option<bingux_shell_host::PopupId>>>,
+    seen: Rc<RefCell<Seen>>,
+}
+
+fn with_popup(spec: impl Fn() -> PopupSpec + 'static) -> Popups {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let window = 50;
+    rig.comp.create_window(window, "Terminal", "foot");
+    rig.comp.focus(window);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let opened = Rc::new(RefCell::new(None));
+    let (handle_slot, seen_for_factory) = (Rc::clone(&opened), Rc::clone(&seen));
+    rig.shell.add_surface(
+        bar_spec(),
+        Box::new(move |attach: &Attach| {
+            let mut probe = Probe::new(&seen_for_factory);
+            let handle: Handle = attach.handle.clone();
+            let (slot, popup_seen) = (Rc::clone(&handle_slot), Rc::clone(&seen_for_factory));
+            let popup = spec();
+            probe.on_input = Some(Box::new(move |input| {
+                if matches!(input, Input::PointerButton { pressed: true, .. }) {
+                    let content = Box::new(Probe::new(&popup_seen));
+                    *slot.borrow_mut() = Some(handle.open_popup(popup.clone(), content));
+                }
+            }));
+            Box::new(probe)
+        }),
+    );
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    Popups {
+        rig,
+        bar,
+        window,
+        opened,
+        seen,
+    }
+}
+
+fn plain_popup() -> PopupSpec {
+    let mut spec = PopupSpec::new("menu", Rect::new(100.0, 4.0, 80.0, 24.0), (300.0, 200.0));
+    spec.gap = 4.0;
+    spec
+}
+
+impl Popups {
+    fn open(&mut self) -> (bingux_shell_host::PopupId, Nid) {
+        pointer(&self.rig, self.bar, "press", 5.0, 5.0, 0x110);
+        self.rig.turn();
+        let id = self.opened.borrow().expect("a popup id");
+        let node = self.rig.shell.popup_node(id).expect("the popup's node");
+        (id, node)
+    }
+
+    fn layer(&self) -> Option<Nid> {
+        self.rig.comp.named("bingux-popups DP-1").map(Nid)
+    }
+}
+
+#[test]
+fn a_popup_is_a_node_over_an_outside_click_catcher_at_the_overlay_band() {
+    let mut popups = with_popup(plain_popup);
+    assert!(
+        popups.layer().is_none(),
+        "no catcher while no popup is open"
+    );
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+
+    let layer = Nid(rig
+        .comp
+        .named("bingux-popups DP-1")
+        .expect("the catcher layer"));
+    assert_eq!(text(rig, layer, "band"), "overlay");
+    assert_eq!(text(rig, layer, "input_mode"), "capture");
+    assert_eq!(
+        rect_of(rig, layer),
+        (0.0, 0.0, 1920.0, 1080.0),
+        "the layer covers the output"
+    );
+    let catcher = Nid(rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    assert_eq!(rig.comp.parent_of(catcher.0), Some(layer.0));
+    assert_eq!(rect_of(rig, catcher), (0.0, 0.0, 1920.0, 1080.0));
+    assert_eq!(
+        rig.comp.parent_of(node.0),
+        Some(layer.0),
+        "the popup is a child of the layer, over the catcher"
+    );
+    let children = rig.comp.children(layer.0);
+    assert_eq!(children, [catcher.0, node.0], "stacked after the catcher");
+    assert_eq!(
+        rect_of(rig, node),
+        (100.0, 32.0, 300.0, 200.0),
+        "below its anchor, 4 px away, in the layer's coordinates"
+    );
+    assert_eq!(
+        rig.shell.popup_rect(id),
+        Some(Rect::new(100.0, 32.0, 300.0, 200.0))
+    );
+    let written = picture(rig, node);
+    assert_eq!(
+        (written.width, written.height),
+        (300, 200),
+        "tight to the card"
+    );
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_popup_takes_the_keyboard_and_escape_gives_it_back() {
+    let mut popups = with_popup(plain_popup);
+    let (_, node) = popups.open();
+    let window = popups.window;
+    let rig = &mut popups.rig;
+    assert_eq!(rig.stage().focus(), Some(node));
+
+    rig.comp.key(node.0, "Escape", "", true);
+    rig.comp.key(node.0, "Escape", "", false);
+    rig.turn();
+    assert!(!rig.comp.exists(node.0), "the popup is gone");
+    assert!(
+        rig.comp.named("bingux-popups DP-1").is_none(),
+        "and its layer with it"
+    );
+    assert_eq!(
+        rig.stage().focus(),
+        Some(Nid(window)),
+        "the window that had the keyboard has it again"
+    );
+    assert!(rig.shell.open_popups().is_empty());
+    let escape_heard = popups
+        .seen
+        .borrow()
+        .inputs
+        .iter()
+        .any(|input| matches!(input, Input::Key { key, .. } if key == "Escape"));
+    assert!(
+        escape_heard,
+        "the content heard Escape before the host closed it"
+    );
+}
+
+#[test]
+fn a_click_outside_closes_every_popup_and_a_click_on_one_does_not() {
+    let mut popups = with_popup(plain_popup);
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    pointer(rig, node, "press", 10.0, 10.0, 0x110);
+    pointer(rig, node, "release", 10.0, 10.0, 0x110);
+    rig.turn();
+    assert!(
+        rig.comp.exists(node.0),
+        "a click on the popup is the popup's"
+    );
+
+    let catcher = Nid(rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    pointer(rig, catcher, "press", 900.0, 500.0, 0x110);
+    rig.turn();
+    assert!(
+        rig.comp.exists(node.0),
+        "closing waits for the release, so the click does not fall through to a window"
+    );
+    pointer(rig, catcher, "release", 900.0, 500.0, 0x110);
+    rig.turn();
+    assert!(!rig.comp.exists(node.0));
+    assert!(rig.comp.named("bingux-popups-catcher DP-1").is_none());
+}
+
+#[test]
+fn a_grab_is_held_while_the_popup_is_open_and_released_when_it_closes() {
+    let mut popups = with_popup(|| PopupSpec {
+        grab: true,
+        ..plain_popup()
+    });
+    assert!(popups.rig.comp.claimed().is_empty());
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    assert_eq!(
+        rig.comp.claimed(),
+        ["keyboard"],
+        "one keyboard grab, on the popup"
+    );
+    assert_eq!(
+        rig.comp.borrow().claims[0].second,
+        i64::try_from(node.0).expect("an id"),
+        "for the popup's node"
+    );
+
+    rig.comp.key(node.0, "Escape", "", true);
+    rig.turn();
+    assert!(
+        rig.comp.claimed().is_empty(),
+        "the grab is released with the popup"
+    );
+}
+
+#[test]
+fn focus_is_not_taken_back_from_a_window_the_user_chose_meanwhile() {
+    let mut popups = with_popup(plain_popup);
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    rig.comp.create_window(51, "Files", "nautilus");
+    rig.comp.focus(51);
+    rig.turn();
+
+    rig.comp.key(node.0, "Escape", "", true);
+    rig.turn();
+    assert_eq!(
+        rig.stage().focus(),
+        Some(Nid(51)),
+        "the user's choice stands"
+    );
+}
+
+#[test]
+fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_it_ended() {
+    let motion = PopupMotion {
+        seconds: 0.18,
+        curve: Curve::OutCubic,
+        slide: 8.0,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    popups.rig.comp.clear_sent();
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+
+    let instant_zero = rig.comp.ops().into_iter().any(|op| {
+        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), seconds: None, .. } if n == node.0 && key == "opacity" && v == 0.0)
+    });
+    assert!(
+        instant_zero,
+        "it starts invisible: an instant write of 0 precedes the timed one"
+    );
+    let fade = timed_sets(rig, node, "opacity");
+    assert_eq!(fade.len(), 1);
+    assert_eq!((fade[0].0, fade[0].1), (1.0, 0.18));
+    let slide = timed_sets(rig, node, "y");
+    assert_eq!(slide.len(), 1, "and slides into place");
+    assert_eq!(slide[0].0, 32.0);
+
+    rig.comp.clear_sent();
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    assert!(
+        rig.comp.exists(node.0),
+        "it is still there while it fades out"
+    );
+    let out = timed_sets(rig, node, "opacity");
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].0, 0.0);
+    assert_eq!(
+        rig.comp.flag(node.0, "input"),
+        Some(false),
+        "a closing popup takes no input"
+    );
+    assert_eq!(
+        rig.stage().focus(),
+        Some(Nid(popups.window)),
+        "the keyboard is back as soon as it starts to close"
+    );
+
+    rig.comp.track_ended(node.0, "opacity", true, None);
+    rig.turn();
+    assert!(!rig.comp.exists(node.0));
+    assert!(rig.comp.named("bingux-popups DP-1").is_none());
+}
+
+#[test]
+fn a_closing_popup_is_removed_at_its_deadline_if_the_compositor_never_says_it_ended() {
+    let motion = PopupMotion {
+        seconds: 0.1,
+        curve: Curve::Linear,
+        slide: 0.0,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    assert!(
+        rig.shell.next_wake().is_some(),
+        "the shell asks to be woken at the deadline"
+    );
+    rig.advance(Duration::from_millis(400));
+    assert!(!rig.comp.exists(node.0));
+}
+
+#[test]
+fn a_cancelled_open_does_not_remove_a_popup_that_is_closing() {
+    let motion = PopupMotion {
+        seconds: 0.2,
+        curve: Curve::Linear,
+        slide: 0.0,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    // The open animation's track is cut short by the close's: that is not the close having ended.
+    rig.comp.track_ended(node.0, "opacity", false, None);
+    rig.turn();
+    assert!(rig.comp.exists(node.0), "only a completed fade removes it");
+    rig.comp.track_ended(node.0, "opacity", true, None);
+    rig.turn();
+    assert!(!rig.comp.exists(node.0));
+}
+
+#[test]
+fn closing_a_popup_closes_the_popups_opened_from_it() {
+    let mut popups = with_popup(plain_popup);
+    let (parent, parent_node) = popups.open();
+    let rig = &mut popups.rig;
+    let mut child = PopupSpec::new(
+        "submenu",
+        Rect::new(110.0, 40.0, 200.0, 24.0),
+        (150.0, 100.0),
+    );
+    child.parent = Some(parent);
+    child.side = Side::Right;
+    child.align = Align::Start;
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let child_id = rig
+        .shell
+        .handle()
+        .open_popup(child, Box::new(Probe::new(&seen)));
+    rig.turn();
+    let child_node = rig.shell.popup_node(child_id).expect("the child");
+    assert_eq!(
+        rig.stage().focus(),
+        Some(child_node),
+        "the topmost popup has the keyboard"
+    );
+    assert_eq!(rig.shell.open_popups(), [parent, child_id]);
+
+    rig.comp.key(child_node.0, "Escape", "", true);
+    rig.turn();
+    assert!(!rig.comp.exists(child_node.0), "Escape closes the topmost");
+    assert!(rig.comp.exists(parent_node.0));
+    assert_eq!(
+        rig.stage().focus(),
+        Some(parent_node),
+        "and the keyboard goes to the one below"
+    );
+
+    rig.shell.handle().close_popup(parent);
+    rig.turn();
+    assert!(!rig.comp.exists(parent_node.0));
+    assert_eq!(rig.stage().focus(), Some(Nid(popups.window)));
+}
+
+#[test]
+fn a_popup_whose_output_goes_away_is_removed() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let id = rig.shell.handle().open_popup(
+        PopupSpec::new("menu", Rect::new(2000.0, 10.0, 50.0, 20.0), (100.0, 100.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    rig.start();
+    rig.turn();
+    let node = rig
+        .shell
+        .popup_node(id)
+        .expect("a popup on the second output");
+    assert!(
+        rig.comp.named("bingux-popups HDMI-A-1").is_some(),
+        "it opened on the output its anchor is on"
+    );
+    rig.comp.destroy(HDMI);
+    rig.turn();
+    rig.advance(Duration::from_millis(31));
+    assert!(!rig.comp.exists(node.0));
+    assert!(rig.shell.open_popups().is_empty());
+}
+
+// ---- the frame loop ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn an_idle_shell_writes_nothing_and_asks_for_no_wake() {
+    let mut popups = with_popup(plain_popup);
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    rig.turn();
+    rig.comp.clear_sent();
+    for _ in 0..120 {
+        rig.advance(FRAME);
+    }
+    assert_eq!(
+        rig.stage().any_picture_writes(),
+        0,
+        "two seconds of nothing: no picture was written"
+    );
+    assert!(
+        rig.comp.transactions().is_empty(),
+        "and nothing at all was sent: {:?}",
+        rig.comp.transactions()
+    );
+    assert_eq!(
+        rig.shell.next_wake(),
+        None,
+        "the shell sleeps until something happens"
+    );
+    assert!(rig.comp.exists(node.0));
+}
+
+#[test]
+fn input_paints_only_what_the_content_says_changed() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    let before = rig.stage().picture_writes(node);
+
+    pointer(&rig, node, "motion", 7.0, 7.0, 0);
+    rig.turn();
+    assert_eq!(rig.stage().picture_writes(node), before + 1);
+    let written = picture(&mut rig, node);
+    assert_eq!(
+        written.damage,
+        [[0, 0, 2, 2]],
+        "the content's rectangle, and the compositor repaints only that"
+    );
+
+    // An input the content ignores (it reports no damage) writes nothing.
+    seen.borrow_mut().damage = None;
+    let writes = rig.stage().picture_writes(node);
+    rig.shell.handle().repaint(node);
+    rig.turn();
+    assert_eq!(
+        rig.stage().picture_writes(node),
+        writes,
+        "a paint that changed nothing is not sent"
+    );
+
+    // Damage over the whole picture is the empty list, which says the same without a rectangle.
+    seen.borrow_mut().damage = Some(vec![[0, 0, 1920, 32]]);
+    rig.shell.handle().repaint(node);
+    rig.turn();
+    assert!(picture(&mut rig, node).damage.is_empty());
+    // More than 64 rectangles are the one that holds them.
+    seen.borrow_mut().damage = Some((0..70).map(|i| [i * 4, 0, 2, 2]).collect());
+    rig.shell.handle().repaint(node);
+    rig.turn();
+    assert_eq!(picture(&mut rig, node).damage, [[0, 0, 278, 2]]);
+}
+
+#[test]
+fn a_content_with_an_animation_is_painted_at_its_due_times_and_not_between() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    let start = rig.now;
+    seen.borrow_mut().due = Some(start + FRAME);
+    assert_eq!(
+        rig.shell.next_wake(),
+        Some(start + FRAME),
+        "the shell asks to be woken for the next frame"
+    );
+    let base = rig.stage().picture_writes(node);
+
+    rig.advance(Duration::from_millis(5));
+    assert_eq!(rig.stage().picture_writes(node), base, "not due yet");
+    rig.advance(Duration::from_millis(11));
+    assert_eq!(rig.stage().picture_writes(node), base + 1, "due: one frame");
+    let ticks = seen.borrow().ticks;
+    seen.borrow_mut().due = None;
+    rig.advance(Duration::from_millis(100));
+    assert_eq!(
+        rig.stage().picture_writes(node),
+        base + 1,
+        "the animation ended and the writes stopped"
+    );
+    assert_eq!(
+        seen.borrow().ticks,
+        ticks,
+        "and the content is not ticked either"
+    );
+}
+
+#[test]
+fn a_content_woken_from_another_thread_is_ticked_without_any_input() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    let woken = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&woken);
+    rig.shell.set_notify(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    rig.start();
+    let waker = rig.shell.waker();
+    let ticks = seen.borrow().ticks;
+
+    std::thread::spawn(move || {
+        waker.wake();
+        waker.wake();
+    })
+    .join()
+    .expect("the thread ends");
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        1,
+        "the plugin thread is asked once, however many times the wake came"
+    );
+    rig.turn();
+    assert_eq!(
+        seen.borrow().ticks,
+        ticks + 1,
+        "the next turn gave the content its frame"
+    );
+}
+
+#[test]
+fn an_output_with_no_size_gets_no_node_and_no_warning() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 0.0, 0.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    assert!(rig.comp.named("bar DP-1").is_none());
+    assert!(
+        rig.logs
+            .borrow()
+            .iter()
+            .all(|(level, _)| *level != Level::Warn)
+    );
+}
+
+// ---- popups made by a toolkit's popup backend ---------------------------------------------------------------------------
+
+/// A popup whose opener places it, builds it in the host's turn, hears about it and keeps the keyboard.
+struct Backed {
+    rig: Rig,
+    bar: Nid,
+    bar_seen: Rc<RefCell<Seen>>,
+    popup_seen: Rc<RefCell<Seen>>,
+    events: Rc<RefCell<Vec<&'static str>>>,
+    handle: Handle,
+    opened: Rc<RefCell<Option<bingux_shell_host::PopupId>>>,
+}
+
+fn backed() -> Backed {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let bar_seen = Rc::new(RefCell::new(Seen::default()));
+    let popup_seen = Rc::new(RefCell::new(Seen::default()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let opened = Rc::new(RefCell::new(None));
+    let handle_slot: Rc<RefCell<Option<Handle>>> = Rc::default();
+    let (bar_for_factory, popup_for_factory, events_for_factory) = (
+        Rc::clone(&bar_seen),
+        Rc::clone(&popup_seen),
+        Rc::clone(&events),
+    );
+    let (opened_slot, handle_for_factory) = (Rc::clone(&opened), Rc::clone(&handle_slot));
+    rig.shell.add_surface(
+        bar_spec(),
+        Box::new(move |attach: &Attach| {
+            let mut probe = Probe::new(&bar_for_factory);
+            let handle: Handle = attach.handle.clone();
+            *handle_for_factory.borrow_mut() = Some(handle.clone());
+            let (node, popup_seen, events, opened) = (
+                attach.node,
+                Rc::clone(&popup_for_factory),
+                Rc::clone(&events_for_factory),
+                Rc::clone(&opened_slot),
+            );
+            probe.on_input = Some(Box::new(move |input| {
+                if !matches!(input, Input::PointerButton { pressed: true, .. }) {
+                    return;
+                }
+                let (popup_seen, events) = (Rc::clone(&popup_seen), Rc::clone(&events));
+                let id = handle.open_popup_with(move || {
+                    events.borrow_mut().push("built");
+                    let mut spec = PopupSpec::new("menu", Rect::default(), (200.0, 150.0));
+                    spec.rect = Some(Rect::new(500.0, 100.0, 200.0, 150.0));
+                    spec.close_on_escape = false;
+                    spec.key_target = Some(node);
+                    let (on_open, on_dismiss) = (Rc::clone(&events), Rc::clone(&events));
+                    spec.hooks = bingux_shell_host::Hooks {
+                        on_open: Some(Rc::new(move || on_open.borrow_mut().push("open"))),
+                        on_dismiss: Some(Rc::new(move || on_dismiss.borrow_mut().push("dismiss"))),
+                    };
+                    Some((spec, Box::new(Probe::new(&popup_seen)) as Box<dyn Content>))
+                });
+                *opened.borrow_mut() = Some(id);
+            }));
+            Box::new(probe)
+        }),
+    );
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    let handle = handle_slot.borrow().clone().expect("the factory ran");
+    Backed {
+        rig,
+        bar,
+        bar_seen,
+        popup_seen,
+        events,
+        handle,
+        opened,
+    }
+}
+
+impl Backed {
+    fn open(&mut self) -> Nid {
+        pointer(&self.rig, self.bar, "press", 5.0, 5.0, 0x110);
+        self.rig.turn();
+        let id = self.opened.borrow().expect("a popup id");
+        self.rig.shell.popup_node(id).expect("the popup's node")
+    }
+}
+
+#[test]
+fn a_popup_made_by_its_opener_is_built_in_the_hosts_turn_and_goes_where_the_opener_put_it() {
+    let mut backed = backed();
+    assert!(backed.events.borrow().is_empty());
+    let node = backed.open();
+    assert_eq!(*backed.events.borrow(), ["built", "open"]);
+    assert_eq!(
+        rect_of(&backed.rig, node),
+        (500.0, 100.0, 200.0, 150.0),
+        "exactly the rectangle the opener gave, in the layer's coordinates"
+    );
+    assert_eq!(backed.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn the_keys_a_popup_hears_go_to_the_content_that_opened_it() {
+    let mut backed = backed();
+    let node = backed.open();
+    assert_eq!(
+        backed.rig.stage().focus(),
+        Some(node),
+        "the popup holds the seat's keyboard"
+    );
+    backed.rig.comp.key(node.0, "a", "a", true);
+    backed.rig.comp.key(node.0, "a", "a", false);
+    backed.rig.turn();
+    let heard = |seen: &Rc<RefCell<Seen>>| {
+        seen.borrow()
+            .inputs
+            .iter()
+            .filter(|input| matches!(input, Input::Key { key, .. } if key == "a"))
+            .count()
+    };
+    assert_eq!(heard(&backed.bar_seen), 2, "the opener heard both events");
+    assert_eq!(heard(&backed.popup_seen), 0, "the popup heard neither");
+
+    backed.rig.comp.key(node.0, "Escape", "", true);
+    backed.rig.turn();
+    assert!(
+        backed.rig.comp.exists(node.0),
+        "the opener closes the popup, not the host, when it says so"
+    );
+}
+
+#[test]
+fn an_outside_click_tells_the_opener_before_the_popup_is_closed() {
+    let mut backed = backed();
+    let node = backed.open();
+    let catcher = Nid(backed
+        .rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    pointer(&backed.rig, catcher, "press", 900.0, 500.0, 0x110);
+    pointer(&backed.rig, catcher, "release", 900.0, 500.0, 0x110);
+    backed.rig.turn();
+    assert_eq!(*backed.events.borrow(), ["built", "open", "dismiss"]);
+    assert!(!backed.rig.comp.exists(node.0));
+}
+
+#[test]
+fn a_popup_can_be_given_a_new_size_while_it_is_open() {
+    let mut backed = backed();
+    let node = backed.open();
+    let id = backed.opened.borrow().expect("a popup id");
+    backed.handle.resize_popup(id, (260.0, 180.0));
+    backed.rig.turn();
+    assert_eq!(
+        rect_of(&backed.rig, node),
+        (500.0, 100.0, 260.0, 180.0),
+        "the node follows"
+    );
+    let seen = backed.popup_seen.borrow();
+    let last = seen.resizes.last().expect("the content was told");
+    assert_eq!((last.0, last.1), (260.0, 180.0));
+    drop(seen);
+    let written = picture(&mut backed.rig, node);
+    assert_eq!((written.width, written.height), (260, 180));
+}

@@ -1,0 +1,55 @@
+# The Gnoblin plugins of the Bingux shell and the host they share (design/shell.md). One workspace, one lockfile.
+#
+# Every member is a program plugin: `gnoblin` is built with `program`, so no member links a Gnoblin library, and Cargo's
+# feature unification cannot turn `program` on for a native plugin because there is none here. A native plugin (the switcher's
+# input filter) gets a workspace of its own.
+[workspace]
+resolver = "3"
+members = ["host", "plugins/hello"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+# The plugin SDK, pinned to the revision the box and the session tests run (docs/desktop-testing.md).
+gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee", default-features = false, features = ["program", "stdlib"] }
+# Gnoblin's test compositor and the tree client it speaks, for the contract tests.
+gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee" }
+gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee" }
+gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+# A panic in surface code must unwind to the SDK's guard, which logs it and delivers the next event; an abort would end the
+# plugin process for one bad frame (CONTRIBUTING.md, "Panics are never fatal").
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"
+
+# The design system the surfaces are drawn with, without its windowing (`embed`: no winit, glutin or ash).
+[workspace.dependencies.bingux-ui]
+path = "../crates/ui"
+default-features = false
+features = ["embed"]
+
+# The desktop scroll feel and the embed root's components: the same patches as `crates/ui/Cargo.toml`.
+[patch.crates-io]
+freya-winit = { path = "../vendor/freya-winit" }
+freya-core = { path = "../vendor/freya-core" }
+freya-animation = { path = "../vendor/freya-animation" }
+freya-components = { path = "../vendor/freya-components" }
+torin = { path = "../vendor/torin" }
+winit = { path = "../vendor/winit" }
+# The engine of the web view (`bingux-ui` lists it as an optional dependency, which the lockfile still resolves), from the
+# repository next to this one.
+vivarium = { path = "../../vivarium/crates/vivarium" }
+vivarium-sys = { path = "../../vivarium/crates/vivarium-sys" }

@@ -115,7 +115,7 @@ def test_the_runtime_directory_and_session_bus_are_the_sessions_own(desktop):
         assert bus_id != host.stdout
     names = desktop.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
                          "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.ListNames"]).stdout  # fmt: skip
-    assert "org.gnome.Mutter.RemoteDesktop" in names  # it is Gnoblin's bus
+    assert "org.freedesktop.DBus" in names  # the session's own bus answers, and no host service is on it:
     for host_service in ("org.gnome.Shell", "org.freedesktop.NetworkManager", "org.freedesktop.login1"):
         assert host_service not in names, f"{host_service} is on the session's bus"
 

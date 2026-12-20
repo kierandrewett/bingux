@@ -8,18 +8,15 @@
 What starts, in order, inside one bubblewrap sandbox (`sandbox.py`):
 
 1. a private `dbus-daemon` whose socket is in the session's runtime directory;
-2. `gnoblin --devkit --wayland-display NAME`, with `GNOBLIN_DEVKIT_KEEP_SESSION=1`.
-   Gnoblin's devkit mode asks Mutter to start a viewer window on a parent
-   Wayland display and ends the session when the viewer exits. There is no
-   parent display here, the viewer fails to open one, and the keep-session
-   variable makes Mutter carry on, with its 1280x720 virtual monitor still
-   rendered and still readable by `grim`. No second compositor is involved.
-   (`GNOME_DEVKIT_HEADLESS`, which two Gnoblin scripts mention, is not read by
-   any code in Mutter or Gnoblin.)
-3. Gnoblin's autostart list from this checkout's `gnoblin/bingux.lua`: the
-   wallpaper, the shell (`shell/bingux`) and the popouts;
-4. `bingux-statusd` (CPU/RAM, network, notifications), when it is built;
-5. an input helper (`inputd.py`) holding one RemoteDesktop session.
+2. `gnoblin --config config.kdl` on its headless backend (`GNOBLIN_BACKEND=headless`): virtual outputs with no window and
+   no hardware, whose pictures `grim` reads through `wlr-screencopy`. The compositor draws with the software renderer
+   unless the config names another (`SessionConfig.renderer`). `config.kdl` is written by `kdl.py` from what the test
+   asks for: the plugins that run, a program plugin's file, and nothing else. There is no `init.lua` and no Mutter.
+3. what the config starts: for `desktop="quickshell"` the autostart entries the QML shell needs (the wallpaper, the shell
+   and the popouts from `shell/bingux`); for `desktop="plugins"` the Gnoblin plugins of the test, which are the shell;
+4. `bingux-statusd` (CPU/RAM, network, notifications), when it is built and the QML shell runs;
+5. the input: `wtype` for keys (`zwp_virtual_keyboard_v1`) and a virtual pointer (`zwlr_virtual_pointer_v1`), both
+   clients of the session's own socket (`wlinput.py`).
 
 Commands are run inside the sandbox with `nsenter` (`run`, `spawn`), so a test
 sees what a program in the session sees. Everything the session writes is in
@@ -39,16 +36,17 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import imaging, keysyms
+from . import imaging, wlinput
+from .kdl import Block, SessionConfig
 from .logs import LogReport, scan_logs
 from .sandbox import SandboxSpec, bwrap_argv, nsenter_argv
 from .stack import Stack
 
-DISPLAY_NAME = "bx-0"
+# The sockets Gnoblin makes in the runtime directory are `wayland-N`; the session finds the one that appears.
 # A slow or busy machine (a CI runner, a developer machine under a build) needs longer waits, not
 # different tests: BINGUX_TEST_TIMEOUT_SCALE=3 triples every `wait_until`.
 TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
-MONITOR = (1280, 720)
+RENDERERS = ("software", "gles", "vulkan")
 REST_POINTER = (1100, 450)
 
 # Services of the real session that a test sandbox may activate on the bus.
@@ -159,7 +157,7 @@ class Client:
 
     def close(self, timeout: float = 5.0) -> None:
         if self.window and self.session.alive:
-            self.session.gnoblinctl("window", "close", str(self.window.get("id", "")), check=False)
+            self.session.close_window(self.window)
         try:
             self.process.wait(timeout)
         except subprocess.TimeoutExpired:
@@ -176,15 +174,20 @@ class Session:
     artefacts: Path
     name: str = "session"
     gpu: bool = False
-    shell: bool = True
+    # "quickshell": the QML shell from this checkout, started by autostart; "plugins": what `config` runs is the desktop.
+    desktop: str = "quickshell"
+    # What `gnoblin` runs. The default is the compositor with its bundled plugins and, for the QML shell, its autostart.
+    config: SessionConfig = field(default_factory=SessionConfig)
     services: tuple[str, ...] = ("bingux-statusd",)
     env: dict[str, str] = field(default_factory=dict)  # extra variables for everything in the session
 
     root: Path = field(init=False)
+    display: str = field(init=False, default="")  # the Wayland socket Gnoblin made, once it exists
+    size: tuple[int, int, int, int] = field(init=False, default=(0, 0, 0, 0))  # the layout's x, y, width, height
     _bwrap: subprocess.Popen | None = field(init=False, default=None)
     _inner_pid: int = field(init=False, default=0)
     _spawned: list[Client] = field(init=False, default_factory=list)
-    _input: subprocess.Popen | None = field(init=False, default=None)
+    _pointer: wlinput.VirtualPointer | None = field(init=False, default=None)
     _tree: set[int] = field(init=False, default_factory=set)
     _shots: int = field(init=False, default=0)
     started_at: float = field(init=False, default=0.0)
@@ -248,11 +251,10 @@ class Session:
             "GDK_BACKEND": "wayland",
             "QT_QPA_PLATFORM": "wayland",
             "CLUTTER_BACKEND": "wayland",
-            "GNOBLIN_DEVKIT_KEEP_SESSION": "1",
+            "GNOBLIN_BACKEND": "headless",
             "QT_LOGGING_RULES": "qt.qpa.services=false",
         }
-        env.update({k: v for k, v in stack.gnoblin_env.items() if k not in ("XDG_DATA_DIRS", "GNOBLIN_LIBDIR")})
-        env["GNOBLIN_LIBDIR"] = stack.gnoblin_env.get("GNOBLIN_LIBDIR", "lib64")
+        env.update({k: v for k, v in stack.gnoblin_env.items() if k != "XDG_DATA_DIRS"})
         if not self.gpu:
             env["LIBGL_ALWAYS_SOFTWARE"] = "1"
         if bingux:
@@ -263,13 +265,14 @@ class Session:
                     "BINGUX_AUDIO_METER": str(bingux / "bin" / "bingux-audio-meter"),
                 }
             )
-        env.update(
-            {
-                "BINGUX_QUICKSHELL": str(stack.quickshell),
-                "BINGUX_CONFIG_PATH": str(stack.shell_dir),
-                "BINGUX_PYTHON": "/usr/bin/python3",
-            }
-        )
+        if stack.quickshell:
+            env.update(
+                {
+                    "BINGUX_QUICKSHELL": str(stack.quickshell),
+                    "BINGUX_CONFIG_PATH": str(stack.shell_dir),
+                    "BINGUX_PYTHON": "/usr/bin/python3",
+                }
+            )
         for program, variable in (
             ("bingux-config", "BINGUX_CONFIG_BIN"),
             ("bingux-settings", "BINGUX_SETTINGS_BIN"),
@@ -283,7 +286,7 @@ class Session:
 
     def client_env(self) -> dict[str, str]:
         env = self.sandbox_env()
-        env["WAYLAND_DISPLAY"] = DISPLAY_NAME
+        env["WAYLAND_DISPLAY"] = self.display
         return env
 
     # -- life cycle ----------------------------------------------------------
@@ -299,6 +302,10 @@ class Session:
         (self.root / ".owner").write_text(str(os.getpid()))
         for sub in ("run", "tmp", "home", "logs", "tmp/bin"):
             (self.root / sub).mkdir(mode=0o700)
+        # Xwayland makes its sockets here; the sandbox's /tmp is this directory, which starts empty.
+        x11 = self.root / "tmp" / ".X11-unix"
+        x11.mkdir()
+        x11.chmod(0o1777)
         try:
             self._prepare()
             self._launch(timeout)
@@ -307,16 +314,21 @@ class Session:
             raise
         return self
 
+    def _config(self) -> SessionConfig:
+        """The config of this run: what the test asked for, plus the autostart the QML shell needs."""
+        if self.desktop != "quickshell":
+            return self.config
+        # What gnoblin/bingux.lua autostarted under the old compositor: the wallpaper first, so it can map while the shell starts.
+        entries = (("bingux-background", "bingux-wallpaper"), ("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
+        autostart = Block("autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries))
+        return SessionConfig(self.config.renderer, (autostart, *self.config.plugins), self.config.blocks)
+
     def _prepare(self) -> None:
-        stack = self.stack
         home = self.root / "home"
         config = home / ".config" / "gnoblin"
         config.mkdir(parents=True)
-        (config / "init.lua").write_text(
-            "-- Written by tests/desktop: the checkout's Bingux module, nothing else.\n"
-            f'gnoblin.load("{stack.repo}/gnoblin/bingux.lua")\n'
-        )
-        # The commands gnoblin/bingux.lua autostarts, as the packaged launchers run them.
+        (config / "config.kdl").write_text(self._config().render())
+        # The commands the autostart names, as the packaged launchers run them.
         for command, entry in (
             ("bingux", ""),
             ("bingux-wallpaper", "/WallpaperShell.qml"),
@@ -362,19 +374,19 @@ class Session:
             "dbus-daemon --config-file=/tmp/dbus.conf --nofork --print-address=1 >/logs/dbus.log 2>&1 &\n"
             f'for _ in $(seq 1 100); do [ -S "{self.runtime}/bus" ] && break; sleep 0.1; done\n'
             "unset WAYLAND_DISPLAY DISPLAY\n"
-            f"exec gnoblin --devkit --wayland-display {DISPLAY_NAME} >/logs/gnoblin.log 2>&1\n"
+            f'exec gnoblin --config "{self.home}/.config/gnoblin/config.kdl" >/logs/gnoblin.log 2>&1\n'
         )
 
     def _launch(self, timeout: float) -> None:
         stack = self.stack
-        read_only = [stack.repo, stack.gnoblin_prefix, stack.quickshell.parent]
-        if stack.bingux_prefix:
-            read_only.append(stack.bingux_prefix)
-        if stack.cargo_target:
-            read_only.append(stack.cargo_target)
+        read_only = [stack.repo, stack.gnoblin_prefix]
+        for optional in (stack.quickshell and stack.quickshell.parent, stack.bingux_prefix, stack.cargo_target, stack.shell_target):
+            if optional:
+                read_only.append(optional)
         read_only = sorted({p.resolve() for p in read_only}, key=lambda p: len(p.parts))
         # Quickshell's directory is only needed when it lives outside /usr.
         read_only = [p for p in read_only if not str(p).startswith(("/usr/bin", "/usr/local/bin"))]
+        pointer_program = wlinput.build_virtual_pointer(self.root / "tmp")
         status_read, status_write = os.pipe()
         spec = SandboxSpec(
             root=self.root,
@@ -404,12 +416,13 @@ class Session:
             except (ValueError, KeyError) as error:
                 raise SessionError(f"bwrap did not report its child ({error}); see bwrap.log") from error
         self._wait_for(self._compositor_ready, timeout, "Gnoblin to answer on its control socket")
-        if self.shell:
+        self.size = self._layout()
+        if self.desktop == "quickshell":
             self._wait_for(self._shell_ready, timeout, "the Bingux shell's bar and wallpaper")
             self._wait_for(lambda: bool(self.shell_ipc("shell", "status")), timeout, "the shell's IPC")
-        for service in self.services:
-            self._start_service(service)
-        self._start_input()
+            for service in self.services:
+                self._start_service(service)
+        self._start_input(pointer_program)
         self._tree = descendants(self._bwrap.pid)
         self.namespaces = {
             kind: os.readlink(f"/proc/{self._inner_pid}/ns/{kind}") for kind in ("pid", "mnt", "net", "user")
@@ -429,11 +442,29 @@ class Session:
         raise SessionError(f"timed out after {timeout:.0f}s waiting for {what}\n{self.tail('gnoblin.log')}")
 
     def _compositor_ready(self) -> bool:
-        return (self.root / "run" / DISPLAY_NAME).exists() and "pong" in self.gnoblinctl("ping", check=False)
+        # Gnoblin's Wayland socket is `gnoblin-wayland.sock` in the runtime directory (its log says `listening socket=...`).
+        socket = self.root / "run" / "gnoblin-wayland.sock"
+        if not socket.exists():
+            return False
+        self.display = socket.name
+        return "pong" in self.gnoblinctl("ping", check=False)
+
+    def _layout(self) -> tuple[int, int, int, int]:
+        """The bounding box of every output, in logical pixels: what an absolute pointer position is measured against."""
+        ids = [o["id"] for o in self._gnoblin_json("output", "list").get("objects", [])]
+        boxes = []
+        for output in ids:
+            x, y, w, h = (int(self.gnoblinctl("output", "get", str(output), key).strip()) for key in ("x", "y", "width", "height"))
+            boxes.append((x, y, x + w, y + h))
+        if not boxes:
+            raise SessionError("Gnoblin reports no output")
+        left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+        return (left, top, max(b[2] for b in boxes) - left, max(b[3] for b in boxes) - top)
 
     def _shell_ready(self) -> bool:
-        namespaces = {layer["namespace"] for layer in self.layers() if layer.get("mapped")}
-        return {"bingux-top-bar", "bingux-wallpaper"} <= namespaces
+        # The QML shell's bar and wallpaper are layer-shell surfaces, which `gnoblinctl` of this Gnoblin does not list (see
+        # docs/desktop-testing.md, "Gnoblin gaps"): the shell's own IPC answers once its panels exist.
+        return bool(self.shell_ipc("shell", "status"))
 
     def _start_service(self, program: str) -> None:
         binary = self.stack.binary(program)
@@ -441,41 +472,36 @@ class Session:
             return
         self.spawn([str(binary)], name=program).service = True
 
-    def _start_input(self) -> None:
-        if shutil.which("python3") is None:
-            return
-        script = self.stack.repo / "tests" / "desktop" / "bxdesktop" / "inputd.py"
-        self._input = subprocess.Popen(
-            nsenter_argv(self._inner_pid, ["/usr/bin/python3", str(script)], nsenter=str(self.stack.tools["nsenter"])),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=(self.artefacts / "inputd.log").open("wb"),
-            env=self.client_env(),
-            text=True,
-        )
-        assert self._input.stdout
-        ready = self._input.stdout.readline()
-        if not ready or not json.loads(ready).get("ready"):
-            raise SessionError("the input helper did not start; see inputd.log (it needs PyGObject)")
-        # Observed: Mutter drops the first two or three key events of a new RemoteDesktop session
-        # (the virtual keyboard is not yet known to the seat). Shift taps are harmless to every client.
-        for _ in range(4):
-            self._send(op="key", keysym=keysyms.keysym("Shift_L"), down=True)
-            self._send(op="key", keysym=keysyms.keysym("Shift_L"), down=False)
-            time.sleep(0.1)
+    def _start_input(self, pointer_program: Path) -> None:
+
+        def start() -> subprocess.Popen:
+            _, _, width, height = self.size  # read when the pointer starts, so a changed layout is followed
+            return subprocess.Popen(
+                self._nsenter(["/tmp/" + pointer_program.name, str(width), str(height)]),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=(self.artefacts / "virtual-pointer.log").open("ab"),
+                env=self.client_env(),
+                text=True,
+            )
+
+        self._pointer = wlinput.VirtualPointer(start)
+        # The virtual keyboard of the first wtype is new to the seat; a first Shift tap makes it known without a visible effect.
+        self.run(["wtype", "-k", "Shift_L"], check=False)
+
+    def relayout(self) -> None:
+        """Read the outputs again after a mode or scale change, and make the virtual pointer measure against the new layout."""
+        self.size = self._layout()
+        if self._pointer is not None:
+            self._pointer.close()
 
     def stop(self) -> None:
         """Stop everything in the session, collect its logs, remove its root. Safe to call twice."""
         if getattr(self, "root", None) is None:
             return
-        if self._input is not None:
-            try:
-                assert self._input.stdin
-                self._input.stdin.close()
-                self._input.wait(3)
-            except (OSError, subprocess.TimeoutExpired):
-                self._input.kill()
-            self._input = None
+        if self._pointer is not None:
+            self._pointer.close()
+            self._pointer = None
         tree = descendants(self._bwrap.pid) | self._tree if self._bwrap else set()
         for client in self._spawned:
             if client.process.poll() is None:
@@ -581,13 +607,28 @@ class Session:
         return done.stdout
 
     def _gnoblin_json(self, *args: str) -> dict:
-        return json.loads(self.gnoblinctl(*args))
+        return json.loads(self.gnoblinctl("--json", *args))
+
+    def _objects(self, kind: str) -> list[dict]:
+        """The live objects of one type (`window`, `output`), each as one flat dict: its id and its properties."""
+        flat = []
+        for item in self._gnoblin_json(kind, "list").get("objects", []):
+            flat.append({**{k: v for k, v in item.items() if k != "properties"}, **item.get("properties", {})})
+        return flat
+
+    def close_window(self, window: dict) -> None:
+        """Ask a window to close. `gnoblinctl window call ID close` is declared but this build serves no method on a window
+        (`unknown-member`, docs/desktop-testing.md, "Gnoblin gaps"), so the program that owns it is sent SIGTERM instead."""
+        done = self.run(["gnoblinctl", "window", "call", str(window["id"]), "close"], check=False)
+        if done.returncode != 0 and window.get("pid"):
+            self.run(["kill", "-TERM", str(window["pid"])], check=False)
 
     def windows(self) -> list[dict]:
-        return self._gnoblin_json("window", "list").get("windows", [])
+        return self._objects("window")
 
     def layers(self) -> list[dict]:
-        return self._gnoblin_json("layer", "list").get("layers", [])
+        """Layer-shell surfaces. This Gnoblin has no `layer` object in `gnoblinctl` (docs/desktop-testing.md, "Gnoblin gaps")."""
+        raise SessionError("gnoblinctl has no `layer list`: layer-shell surfaces cannot be listed from outside the compositor")
 
     def layer(self, namespace: str) -> dict | None:
         return next((layer for layer in self.layers() if layer["namespace"] == namespace and layer.get("mapped")), None)
@@ -657,46 +698,34 @@ class Session:
 
     # -- input ---------------------------------------------------------------
 
-    def _send(self, **message) -> None:
-        if self._input is None or self._input.poll() is not None:
-            raise SessionError("the input helper is not running")
-        assert self._input.stdin and self._input.stdout
-        self._input.stdin.write(json.dumps(message) + "\n")
-        self._input.stdin.flush()
-        reply = json.loads(self._input.stdout.readline() or '{"ok": false, "error": "input helper closed"}')
-        if not reply.get("ok"):
-            raise SessionError(f"input {message['op']} failed: {reply.get('error')}")
-
     def key(self, *chord: str, settle: float = 0.15) -> None:
         """Press a chord: `key("Return")`, `key("Alt_L", "Tab")`. Modifiers are held until the last key is released."""
-        symbols = [keysyms.keysym(name) for name in chord]
-        for symbol in symbols:
-            self._send(op="key", keysym=symbol, down=True)
-        for symbol in reversed(symbols):
-            self._send(op="key", keysym=symbol, down=False)
+        self.run(wlinput.wtype_argv(chord))
         time.sleep(settle)
 
     def type(self, text: str, settle: float = 0.15) -> None:
-        for character in text:
-            symbol = keysyms.keysym_for_character(character)
-            self._send(op="key", keysym=symbol, down=True)
-            self._send(op="key", keysym=symbol, down=False)
+        self.run(["wtype", "--", text])
         time.sleep(settle)
 
     def move(self, x: int, y: int, settle: float = 0.1) -> None:
-        """Put the pointer at stage coordinates (x, y)."""
-        self._send(op="warp", x=x, y=y)
+        """Put the pointer at global logical coordinates (x, y)."""
+        assert self._pointer is not None, "the session has no pointer"
+        left, top, _, _ = self.size
+        self._pointer.send(f"move {x - left} {y - top}")
         time.sleep(settle)
 
     def click(
         self, x: int | None = None, y: int | None = None, button: str = "left", settle: float = 0.3, hold: float = 0.08
     ) -> None:
+        """Press and release the left button, at (x, y) when given. The virtual pointer has only that button."""
+        assert self._pointer is not None, "the session has no pointer"
+        if button != "left":
+            raise SessionError("the virtual pointer (tests/lib/virtual-pointer.c) has only the left button")
         if x is not None and y is not None:
             self.move(x, y)
-        code = {"left": 0x110, "right": 0x111, "middle": 0x112}[button]
-        self._send(op="button", button=code, down=True)
+        self._pointer.send("press")
         time.sleep(hold)  # toolkits that handle press and release on separate frames drop a zero-length click
-        self._send(op="button", button=code, down=False)
+        self._pointer.send("release")
         time.sleep(settle)
 
     def settled(
@@ -733,7 +762,8 @@ class Session:
         self.wait_until(reacted, timeout, f"the screen to react to the pointer at ({x}, {y})", interval=0.1)
 
     def scroll(self, dy: float, settle: float = 0.2) -> None:
-        self._send(op="axis", dx=0.0, dy=dy)
+        assert self._pointer is not None, "the session has no pointer"
+        self._pointer.send(f"scroll {int(dy)}")
         time.sleep(settle)
 
     # -- pictures ------------------------------------------------------------
@@ -809,8 +839,10 @@ class Session:
                 client.process.terminate()
             self._spawned.remove(client)
         for window in self.windows():
-            self.gnoblinctl("window", "close", str(window["id"]), check=False)
-        for panel in ("search", "calendar", "controls", "notifications", "metrics"):
-            self.shell_ipc("shell", "panel", panel, "close")
-        self.move(*REST_POINTER, settle=0.2)  # over bare wallpaper: nothing is hovered when a test starts
+            self.close_window(window)
+        if self.desktop == "quickshell":
+            for panel in ("search", "calendar", "controls", "notifications", "metrics"):
+                self.shell_ipc("shell", "panel", panel, "close")
+        left, top, width, height = self.size
+        self.move(left + width * 3 // 4, top + height // 2, settle=0.2)  # over bare wallpaper: nothing is hovered
         self.wait_until(lambda: not self.windows(), 10, "every client window to close")

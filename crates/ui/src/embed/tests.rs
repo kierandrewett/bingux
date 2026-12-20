@@ -543,6 +543,71 @@ fn a_menu_goes_to_the_hosts_popup_backend_and_is_drawn_in_a_second_root() {
     assert!(!root.wants_keyboard(), "a dismissed popup is not open");
 }
 
+/// Opens `Page`'s menu through a [`TestHost`] and mounts the card in a root of its own, as a host does.
+fn open_page_menu() -> (EmbedRoot, Vec<u8>, EmbedRoot, Vec<u8>, Rc<TestHost>) {
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
+    root.set_popup_backend(host.clone());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    root.pointer_move(300.0, 200.0);
+    root.pointer_down(300.0, 200.0, PointerButton::Right);
+    root.pointer_up(300.0, 200.0, PointerButton::Right);
+    settle(&mut root, &mut pixels);
+    let mut popup = {
+        let asked = host.asked.borrow();
+        let (token, request) = asked.first().expect("the menu asked for a popup");
+        EmbedRoot::popup(request, *token, 1.0)
+    };
+    let mut popup_pixels = Vec::new();
+    settle(&mut popup, &mut popup_pixels);
+    (root, pixels, popup, popup_pixels, host)
+}
+
+/// Presses and releases `keysym` in `root`, then lets both roots catch up.
+fn press_key(
+    root: &mut EmbedRoot,
+    pixels: &mut Vec<u8>,
+    popup: &mut EmbedRoot,
+    popup_pixels: &mut Vec<u8>,
+    keysym: &str,
+) {
+    root.key(&KeyEvent::down(keysym, ""));
+    root.key(&KeyEvent::up(keysym));
+    settle(root, pixels);
+    settle(popup, popup_pixels);
+}
+
+#[test]
+fn the_keys_a_host_sends_to_the_opener_move_the_highlight_in_the_menus_popup_root() {
+    let (mut root, mut pixels, mut popup, mut popup_pixels, _host) = open_page_menu();
+    let idle = popup_pixels.clone();
+    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Down");
+    assert_ne!(
+        idle, popup_pixels,
+        "Down highlights the first row of the card the popup root draws"
+    );
+    let first = popup_pixels.clone();
+    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Down");
+    assert_ne!(first, popup_pixels, "Down again moves it to the next row");
+    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Home");
+    assert_eq!(first, popup_pixels, "Home goes back to the first row");
+}
+
+#[test]
+fn enter_chooses_the_highlighted_row_and_closes_the_menu() {
+    let (mut root, mut pixels, mut popup, mut popup_pixels, host) = open_page_menu();
+    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Down");
+    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Return");
+    let end = Instant::now() + Duration::from_secs(10);
+    while root.wants_keyboard() && Instant::now() < end {
+        frame(&mut root, &mut pixels);
+        std::thread::sleep(FRAME);
+    }
+    assert!(!root.wants_keyboard(), "Enter closed the menu");
+    assert_eq!(host.closed.borrow().len(), 1, "and the host was asked to close its popup");
+}
+
 #[test]
 fn a_root_with_no_popup_backend_draws_its_menu_inside_itself() {
     let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
@@ -574,6 +639,103 @@ fn what_a_tree_asks_of_its_window_goes_to_the_host() {
         vec![WindowRequest::Title("Bar".into())]
     );
     assert!(root.take_requests().is_empty());
+}
+
+#[test]
+fn a_dropped_root_leaves_nothing_behind() {
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let mut root = EmbedRoot::new(|| Rows.into_element(), (200.0, 100.0), 1.0, appearance());
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        ids.push(root.id());
+        let link = core::link_of(root.id()).expect("a live root is registered");
+        let weak = Rc::downgrade(&link);
+        drop(link);
+        drop(root);
+        assert!(
+            weak.upgrade().is_none(),
+            "something still holds the link of the dropped root {}",
+            ids[ids.len() - 1]
+        );
+    }
+}
+
+fn resident_kib() -> u64 {
+    std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|text| text.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .map_or(0, |pages| pages * 4)
+}
+
+#[test]
+fn making_and_dropping_roots_does_not_grow_the_process() {
+    let make = || {
+        let mut root = EmbedRoot::new(|| Rows.into_element(), (220.0, 310.0), 1.0, appearance());
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+    };
+    for _ in 0..10 {
+        make();
+    }
+    let before = resident_kib();
+    for _ in 0..40 {
+        make();
+    }
+    let grown = resident_kib().saturating_sub(before);
+    eprintln!("resident growth over 40 roots: {grown} KiB");
+    assert!(
+        grown < 4096,
+        "40 roots made and dropped left {grown} KiB behind"
+    );
+}
+
+/// A bar with one menu button, as a shell draws it.
+#[derive(PartialEq, Clone)]
+struct ButtonBar;
+
+impl Component for ButtonBar {
+    fn render(&self) -> impl IntoElement {
+        let _ = use_tokens();
+        rect().expanded().child(crate::shell::menu::menu_button(
+            "Hello",
+            vec![
+                menu_item("One", |_| {}),
+                menu_item("Two", |_| {}),
+                menu_item("Three", |_| {}),
+            ],
+        ))
+    }
+}
+
+#[test]
+fn a_menu_opened_by_a_click_on_its_button_takes_the_arrow_keys() {
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| ButtonBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    root.set_popup_backend(host.clone());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    root.pointer_move(30.0, 20.0);
+    root.pointer_down(30.0, 20.0, PointerButton::Left);
+    root.pointer_up(30.0, 20.0, PointerButton::Left);
+    settle(&mut root, &mut pixels);
+    let mut popup = {
+        let asked = host.asked.borrow();
+        let (token, request) = asked.first().expect("the click opened the menu");
+        EmbedRoot::popup(request, *token, 1.0)
+    };
+    let mut popup_pixels = Vec::new();
+    settle(&mut popup, &mut popup_pixels);
+    let idle = popup_pixels.clone();
+    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Down");
+    assert_ne!(idle, popup_pixels, "Down highlights a row of the menu");
+    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Return");
+    let end = Instant::now() + Duration::from_secs(10);
+    while root.wants_keyboard() && Instant::now() < end {
+        frame(&mut root, &mut pixels);
+        std::thread::sleep(FRAME);
+    }
+    assert!(!root.wants_keyboard(), "Enter chose the row and closed the menu");
 }
 
 #[test]
