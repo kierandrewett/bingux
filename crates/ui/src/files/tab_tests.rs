@@ -227,8 +227,10 @@ fn switching_tabs_moves_nothing_around_the_file_view() {
     let pill_before = pill(&mut shot);
     assert!(pill_before.is_some(), "the window has its status bar");
     let shown_before = rows(&mut shot);
+    // Recent, Home and the computer are always listed; the user folders and the
+    // Trash only when the machine has them, so a bare home has just those three.
     assert!(
-        before["PlaceRow"].len() >= 4,
+        before["PlaceRow"].len() >= 3,
         "the sidebar lists the places: {before:?}"
     );
     assert!(
