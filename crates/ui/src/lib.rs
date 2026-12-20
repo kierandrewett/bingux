@@ -14,6 +14,9 @@ pub mod a11y;
 mod a11y_tests;
 pub mod about;
 pub mod access;
+// Without `winit` the application loop has no caller: what only `Application::run` and the
+// windows it opens use is left unused.
+#[cfg_attr(not(feature = "winit"), allow(dead_code, unused_imports))]
 pub mod app;
 pub mod app_icon;
 pub mod calendar;
@@ -28,6 +31,8 @@ pub mod crop;
 pub mod document;
 pub mod drag;
 pub mod elide;
+#[cfg(feature = "embed")]
+pub mod embed;
 #[cfg(all(test, feature = "testing"))]
 mod expander_tests;
 pub mod files;
@@ -35,9 +40,14 @@ pub mod focus;
 pub mod format;
 pub mod frame_view;
 pub mod group;
+pub(crate) mod host;
 pub mod i18n;
 pub mod icons;
 pub mod input;
+#[cfg(feature = "winit")]
+pub(crate) mod inspector;
+#[cfg(not(feature = "winit"))]
+#[path = "inspector/headless.rs"]
 pub(crate) mod inspector;
 pub mod layers;
 pub mod layout;

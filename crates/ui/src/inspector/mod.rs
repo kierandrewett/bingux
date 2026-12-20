@@ -24,8 +24,8 @@ mod box_model;
 mod computed;
 mod details;
 mod dom_tree;
-mod errors;
 mod editor;
+mod errors;
 mod highlight;
 pub(crate) mod layout_checks;
 mod layout_tab;
@@ -34,17 +34,17 @@ mod overrides;
 mod perf;
 mod perf_log;
 mod perf_sample;
-mod watchdog;
+#[cfg(feature = "testing")]
+mod probe_checks;
 mod props;
 mod route;
 mod shot;
-#[cfg(feature = "testing")]
-mod probe_checks;
 pub(crate) mod snapshot;
 #[cfg(feature = "testing")]
 pub(crate) mod state_checks;
 mod target;
 mod toolbar;
+mod watchdog;
 mod window;
 
 use std::cell::RefCell;
@@ -117,7 +117,8 @@ impl FreyaPlugin for InspectorPlugin {
         }
         match event {
             PluginEvent::WindowCreated { window, .. } => {
-                let first = STORE.with(|store| !std::mem::replace(&mut store.borrow_mut().seen_window, true));
+                let first = STORE
+                    .with(|store| !std::mem::replace(&mut store.borrow_mut().seen_window, true));
                 if first && open_at_start() {
                     let title = window.title();
                     let _ = open_inspector(window.id(), &title);
@@ -133,7 +134,7 @@ impl FreyaPlugin for InspectorPlugin {
                 let id = window.id();
                 // The modifiers the window reported with the key, and those the
                 // process saw held: a window that just got focus can lag behind.
-                let modifiers = *modifiers | freya_winit::modifiers::live();
+                let modifiers = *modifiers | crate::input::held_modifiers();
                 if key_log() {
                     eprintln!(
                         "[inspector-key] window {id:?} {} key={key:?} code={code:?} mods={modifiers:?}",
@@ -149,7 +150,8 @@ impl FreyaPlugin for InspectorPlugin {
                 // One toggle per physical press: a held key repeats.
                 if *is_pressed
                     && is_toggle_key(key, *code, modifiers)
-                    && !STORE.with(|store| std::mem::replace(&mut store.borrow_mut().toggle_down, true))
+                    && !STORE
+                        .with(|store| std::mem::replace(&mut store.borrow_mut().toggle_down, true))
                 {
                     toggle_in(id, &window.title());
                 }
@@ -177,7 +179,8 @@ impl FreyaPlugin for InspectorPlugin {
                     with(instance, |instance| {
                         instance.history.record_input(Instant::now())
                     });
-                    **consumed |= pick_at(instance, effective_scale(window.id()), *position, *pressed);
+                    **consumed |=
+                        pick_at(instance, effective_scale(window.id()), *position, *pressed);
                 }
             }
             PluginEvent::BeforeMeasuringLayout { window, tree } => {
@@ -236,8 +239,9 @@ fn is_inspect_key(key: &Key, code: Code, modifiers: Modifiers) -> bool {
 
 /// `BINGUX_INSPECT_KEYLOG=1` prints every key event the plugin sees.
 fn key_log() -> bool {
-    static ON: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var_os("BINGUX_INSPECT_KEYLOG").is_some_and(|v| v == "1"));
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var_os("BINGUX_INSPECT_KEYLOG").is_some_and(|v| v == "1")
+    });
     *ON
 }
 
@@ -434,7 +438,9 @@ fn register_in_stack(id: InstanceId, window: WindowId) {
     let Some(target) = STORE.with(|store| store.borrow().registry.target_of(id)) else {
         return;
     };
-    crate::layers::with_stack(|stack| stack.open_tool(u64::from(window), u64::from(target), "inspector"));
+    crate::layers::with_stack(|stack| {
+        stack.open_tool(u64::from(window), u64::from(target), "inspector")
+    });
 }
 
 /// Opens an inspector over `target`, whose title is `target_title`. The window is a child of
@@ -454,12 +460,12 @@ fn open_inspector(target: WindowId, target_title: &str) -> Result<InstanceId, ta
                     let root: Rc<dyn Fn() -> Element> = Rc::new(move || window::root(id));
                     move || crate::resilience::window_boundary("The inspector", root.clone())
                 })
-                    .with_title("Inspector")
-                    .with_parent(target)
-                    .with_size(1000.0, 680.0)
-                    .with_min_size(640.0, 420.0)
-                    // Its own header bar draws the window controls.
-                    .with_decorations(false),
+                .with_title("Inspector")
+                .with_parent(target)
+                .with_size(1000.0, 680.0)
+                .with_min_size(640.0, 420.0)
+                // Its own header bar draws the window controls.
+                .with_decorations(false),
             )
             .await
     });
@@ -577,7 +583,10 @@ fn window_closed(window: WindowId) {
     // An inspector closing while the target is at phone size gives the target
     // its own size back.
     if let Some(id) = STORE.with(|store| store.borrow().registry.instance_of_window(window))
-        && with(id, |instance| instance.phone.is_some_and(|phone| *phone.peek())).unwrap_or(false)
+        && with(id, |instance| {
+            instance.phone.is_some_and(|phone| *phone.peek())
+        })
+        .unwrap_or(false)
     {
         apply_phone(id, false);
     }
@@ -601,7 +610,9 @@ fn window_closed(window: WindowId) {
 /// [`target::CAPTURE_GAP`]. A refused capture is remembered, and the
 /// inspector asks for one more layout when its window next polls.
 fn capture(id: InstanceId, window: WindowId, tree: &Tree) {
-    let due = with(id, |instance| !instance.paused && instance.throttle.due(Instant::now()));
+    let due = with(id, |instance| {
+        !instance.paused && instance.throttle.due(Instant::now())
+    });
     if due != Some(true) {
         return;
     }
@@ -654,7 +665,10 @@ pub(crate) fn layout_findings() -> Vec<layout_checks::Finding> {
 
 /// The hovered node of the inspector's snapshot, with that snapshot.
 fn hovered(id: InstanceId) -> Option<(Rc<Snapshot>, u64)> {
-    with(id, |instance| Some((instance.snapshot.clone()?, instance.hover?))).flatten()
+    with(id, |instance| {
+        Some((instance.snapshot.clone()?, instance.hover?))
+    })
+    .flatten()
 }
 
 /// Sets the hovered node and redraws the target, so the box shows on its
@@ -724,8 +738,7 @@ fn pick_at(id: InstanceId, scale: f32, position: (f64, f64), pressed: Option<boo
     if pressed == Some(false) {
         // The release of a swallowed press is swallowed too, even if the press
         // ended pick mode.
-        return with(id, |instance| std::mem::take(&mut instance.swallow_release))
-            .unwrap_or(false);
+        return with(id, |instance| std::mem::take(&mut instance.swallow_release)).unwrap_or(false);
     }
     let Some((picking, snapshot)) =
         with(id, |instance| (instance.picking, instance.snapshot.clone()))

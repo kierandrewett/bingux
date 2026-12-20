@@ -346,6 +346,7 @@ impl Application {
     /// Run the application with `root` as its window content. Returns when
     /// the window closes, or straight away when another copy took the
     /// address.
+    #[cfg(feature = "winit")]
     pub fn run<E: IntoElement + 'static>(self, root: impl Fn() -> E + 'static) {
         let table = Arc::new(self.route_table());
         let _ = IDENTITY.set((self.app_id.clone(), self.title.clone()));
@@ -454,6 +455,7 @@ impl Application {
 /// routes, title and window attributes as the first. [`Application::run`]
 /// keeps one for [`open_window`].
 #[derive(Clone)]
+#[cfg(feature = "winit")]
 struct Blueprint {
     table: Arc<RouteTable>,
     root: Rc<dyn Fn() -> Element>,
@@ -463,6 +465,7 @@ struct Blueprint {
     transparent: bool,
 }
 
+#[cfg(feature = "winit")]
 impl Blueprint {
     /// The window opening on `initial`, `size` big. A window with a `seed`
     /// hands it to its root, which takes it with [`use_window_seed`].
@@ -504,7 +507,7 @@ impl Blueprint {
             use_side_effect_with_deps(&language, move |_| {
                 if !claim.0.get() {
                     let title = app_title();
-                    crate::shell::window::with_window(move |window| window.set_title(&title));
+                    crate::host::request(crate::host::WindowRequest::Title(title));
                 }
             });
             let name = match app_title() {
@@ -544,6 +547,7 @@ impl Blueprint {
     }
 }
 
+#[cfg(feature = "winit")]
 thread_local! {
     /// The blueprint of the running application, for [`open_window`].
     static SPAWNER: RefCell<Option<Blueprint>> = const { RefCell::new(None) };
@@ -551,6 +555,7 @@ thread_local! {
 
 /// What a new window is handed at birth, once.
 #[derive(Clone)]
+#[cfg(feature = "winit")]
 struct SeedCell(Rc<RefCell<Option<Box<dyn std::any::Any>>>>);
 
 /// Open another window of this application, on `location` (the app's home
@@ -563,6 +568,7 @@ struct SeedCell(Rc<RefCell<Option<Box<dyn std::any::Any>>>>);
 /// its own (a second Files window, a window a tab was torn off into). A window
 /// that belongs to another (a dialog or tool window that must stay above its
 /// parent and go with it) is opened with [`open_child_window`].
+#[cfg(feature = "winit")]
 pub async fn open_window<T: 'static>(
     seed: T,
     location: Option<&str>,
@@ -574,6 +580,7 @@ pub async fn open_window<T: 'static>(
 /// Like [`open_window`], but the new window is a child of `parent`: the compositor keeps it above
 /// `parent` and moves it with it (`xdg_toplevel.set_parent`), and the window stack
 /// (`layers::WindowStack`) records the link.
+#[cfg(feature = "winit")]
 pub async fn open_child_window<T: 'static>(
     parent: freya::winit::window::WindowId,
     seed: T,
@@ -583,6 +590,7 @@ pub async fn open_child_window<T: 'static>(
     open_window_under(Some(parent), seed, location, size).await
 }
 
+#[cfg(feature = "winit")]
 async fn open_window_under<T: 'static>(
     parent: Option<freya::winit::window::WindowId>,
     seed: T,
@@ -630,6 +638,7 @@ async fn open_window_under<T: 'static>(
 /// The seed this window was opened with by [`open_window`], taken the first
 /// time the root asks and kept for its life. `None` for a window the person
 /// opened by launching the application, or of another type.
+#[cfg(feature = "winit")]
 pub fn use_window_seed<T: Clone + 'static>() -> Option<T> {
     use_hook(|| {
         try_consume_context::<SeedCell>()
@@ -643,6 +652,7 @@ pub fn use_window_seed<T: Clone + 'static>() -> Option<T> {
 /// a window whose documents hold unsaved work asks first and closes itself
 /// when it has been answered; any other window goes, and leaves the window
 /// stack.
+#[cfg(feature = "winit")]
 fn close_requested(id: freya::winit::window::WindowId) -> freya_winit::config::CloseDecision {
     if crate::document::guard::must_wait(u64::from(id)) {
         return freya_winit::config::CloseDecision::KeepOpen;
@@ -678,6 +688,7 @@ fn window_closing(id: u64) -> bool {
 /// the only place a window starts. [`Application::run`] is the only caller,
 /// and `scripts/ui-lint.py` fails on `LaunchConfig::new()` or `freya::launch`
 /// anywhere else.
+#[cfg(feature = "winit")]
 fn launch_application(window: WindowConfig, borderless: bool) {
     crate::warm::enable();
     let mut config = theme::with_font(LaunchConfig::new());
@@ -856,7 +867,7 @@ impl Inbox {
 /// entry in any history.
 fn start_forwarding(inbox: Arc<Inbox>, router: Router) {
     spawn(async move {
-        let window = u64::from(Platform::window_id());
+        let window = u64::from(crate::host::window_id());
         loop {
             let text = inbox.next(|| window_closing(window)).await;
             if !text.is_empty() {
@@ -870,7 +881,7 @@ fn start_forwarding(inbox: Arc<Inbox>, router: Router) {
                     (_, None) => {}
                 }
             }
-            Platform::get().focus_window(Platform::window_id());
+            crate::host::focus_window(crate::host::window_id());
         }
     });
 }

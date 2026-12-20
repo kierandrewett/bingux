@@ -339,7 +339,7 @@ fn wheel_step() -> f64 {
 /// Whether Ctrl is held right now. A wheel handler uses it to tell a zoom
 /// from a scroll.
 pub fn ctrl_held() -> bool {
-    freya_winit::modifiers::live().contains(Modifiers::CONTROL)
+    crate::input::held_modifiers().contains(Modifiers::CONTROL)
 }
 
 // ---------------------------------------------------------------------------

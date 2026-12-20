@@ -46,9 +46,11 @@
 //! the compositor gives the popup to that window. The compositor's popup grab dismisses the
 //! popup on a press anywhere that is not part of the app.
 
-pub(crate) mod backend;
-pub(crate) mod place;
+pub mod backend;
+pub mod place;
 pub(crate) mod portal;
+#[cfg(feature = "winit")]
+pub(crate) mod wayland;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -57,9 +59,11 @@ use std::rc::Rc;
 mod route_tests;
 use freya::prelude::*;
 
-pub(crate) use backend::{PopupBackend, WaylandBackend};
 #[cfg(test)]
 pub(crate) use backend::FakeBackend;
+pub use backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
+#[cfg(feature = "winit")]
+pub(crate) use wayland::WaylandBackend;
 
 /// Logical pixels of transparent surface around a popup's card, for its shadow. The card's
 /// `Raised` elevation reaches 32 px below it.
@@ -79,10 +83,11 @@ pub(crate) fn to_opener_space(point: (f32, f32)) -> (f32, f32) {
     }
 }
 
-/// Whether a tree is the content of a popup window.
-pub(crate) fn in_popup_window() -> bool {
-    try_consume_context::<freya_winit::popup::PopupMarker>().is_some()
-}
+/// The popup backend a host installed for a root ([`EmbedRoot::set_popup_backend`](
+/// crate::embed::EmbedRoot::set_popup_backend)), provided as a root context so every panel of
+/// the root, and of the popups it opens, finds it.
+#[derive(Clone)]
+pub(crate) struct InstalledBackend(pub(crate) Rc<dyn PopupBackend>);
 
 thread_local! {
     static BACKEND: RefCell<Option<Rc<dyn PopupBackend>>> = const { RefCell::new(None) };
@@ -95,18 +100,37 @@ pub(crate) fn set_backend(backend: Option<Rc<dyn PopupBackend>>) {
     BACKEND.with(|slot| *slot.borrow_mut() = backend);
 }
 
-/// The backend popups open through, or `None` when this process has none: X11, a headless
-/// snapshot, or a compositor that refused a popup earlier.
+/// The backend popups open through, or `None` when popups stay in their windows: X11, a
+/// headless snapshot, a root whose host installed none, or a compositor that refused a popup
+/// earlier. A host's backend (installed on the root being rendered) comes first; then the
+/// thread's own, which is the Wayland one in an application window. Call it where a component
+/// runs: the host's backend is a root context.
 pub(crate) fn backend() -> Option<Rc<dyn PopupBackend>> {
+    if let Some(InstalledBackend(backend)) = try_consume_root_context::<InstalledBackend>() {
+        return Some(backend).filter(|backend| backend.available());
+    }
     if REFUSED.with(std::cell::Cell::get) {
         return None;
     }
     BACKEND.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        if slot.is_none() && freya_winit::popup::supported() {
-            *slot = Some(Rc::new(WaylandBackend::default()));
+        #[cfg(feature = "winit")]
+        {
+            let mut slot = slot.borrow_mut();
+            if slot.is_none() && freya_winit::popup::supported() {
+                *slot = Some(Rc::new(WaylandBackend::default()));
+            }
         }
-        slot.clone().filter(|backend| backend.available())
+        slot.borrow().clone().filter(|backend| backend.available())
+    })
+}
+
+/// Whether `backend` is the thread's own, whose refusal is remembered for every popup after it.
+/// A host's backend refuses one popup at a time.
+pub(crate) fn is_ambient(backend: &Rc<dyn PopupBackend>) -> bool {
+    BACKEND.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|ambient| Rc::ptr_eq(ambient, backend))
     })
 }
 
@@ -120,7 +144,9 @@ pub(crate) fn raw_backend() -> Option<Rc<dyn PopupBackend>> {
 pub(crate) fn note_refused() {
     REFUSED.with(|refused| {
         if !refused.replace(true) {
-            eprintln!("[popups] the compositor refused a popup window: popups stay inside their windows");
+            eprintln!(
+                "[popups] the compositor refused a popup window: popups stay inside their windows"
+            );
         }
     });
 }
@@ -150,7 +176,10 @@ struct ContentInner {
 impl PopupContent {
     pub(crate) fn new(element: Element) -> Self {
         Self {
-            inner: Rc::new(RefCell::new(ContentInner { element, wake: None })),
+            inner: Rc::new(RefCell::new(ContentInner {
+                element,
+                wake: None,
+            })),
         }
     }
 

@@ -16,13 +16,12 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::host::WindowId;
 use freya::prelude::*;
-use freya::winit::window::WindowId;
 
 use super::set::{Moved, TabContent, TabSet};
 use super::tearoff;
 use crate::controls::StripProbe;
-use crate::shell::with_window;
 
 /// The tabs of one window, as another window moves them: erased, because the
 /// registry holds the windows of one application, whatever its tabs show.
@@ -165,6 +164,7 @@ impl<P: TabContent> Birth<P> {
 /// into them) selected. Returns at once; the window appears when the
 /// compositor has made it. The new window's router starts at the home
 /// location: the tabs it shows are its own, whatever it was opened on.
+#[cfg(feature = "winit")]
 pub(crate) fn open<P: TabContent>(tabs: Vec<Moved<P>>, on_show: usize, size: (f32, f32)) {
     if tabs.is_empty() {
         return;
@@ -230,7 +230,7 @@ impl TabWindow {
 /// a later window, its number. The window is removed when it closes. Call it
 /// once per window, from the component that owns `set`.
 pub fn use_tab_window<P: TabContent>(set: State<TabSet<P>>, name: &str) -> TabWindow {
-    let window_id = Platform::window_id();
+    let window_id = crate::host::window_id();
     let marker = use_state(|| None::<usize>);
     let ghost = use_state(|| false);
     let probe = use_hook(StripProbe::new);
@@ -258,7 +258,7 @@ pub fn use_tab_window<P: TabContent>(set: State<TabSet<P>>, name: &str) -> TabWi
         move |(name, ordinal): &(String, u32)| {
             let title = title(name, &crate::app::app_title(), *ordinal);
             *title_cell.borrow_mut() = title.clone();
-            with_window(move |window| window.set_title(&title));
+            crate::host::request(crate::host::WindowRequest::Title(title));
         }
     });
     TabWindow {

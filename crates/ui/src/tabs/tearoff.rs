@@ -30,9 +30,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::controls::StripLayout;
-use crate::shell::with_window;
+use crate::host::WindowId;
 use freya::prelude::*;
-use freya::winit::window::WindowId;
 
 use super::windows::{self, Entry};
 use crate::window::compositor::{Anchor, Frame, Locator};
@@ -228,9 +227,7 @@ fn held_at(anchor: Anchor, pointer: (f32, f32), press: (f32, f32)) -> (f32, f32)
 /// of its own and nothing is waiting on it but the first pointer event that
 /// ends the session.
 pub(crate) fn begin(dragged: &Entry, pointer: (f32, f32), press: (f32, f32)) {
-    with_window(|window| {
-        let _ = window.drag_window();
-    });
+    crate::host::request(crate::host::WindowRequest::DragMove);
     let locator = Locator::detect();
     let inside = locator
         .as_ref()
@@ -415,8 +412,8 @@ fn finish(over: Option<(WindowId, usize)>) {
         return;
     };
     to.tabs.insert_moved(at, moved);
-    Platform::get().focus_window(target);
-    Platform::get().close_window(session.dragged);
+    crate::host::focus_window(target);
+    crate::host::close_window(session.dragged);
 }
 
 #[cfg(test)]

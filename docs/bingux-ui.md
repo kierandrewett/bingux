@@ -6020,3 +6020,116 @@ icon, label, on_press).active(bool)])` is the same bar on its own.
 - **Keyboard.** The buttons are one Tab stop. Left and Right (mirrored in a
   right-to-left window), Home and End move between them, and Tab leaves the bar.
   Menu buttons and the prominent action keep their own stops.
+
+## Embedding without a window
+
+`bingux_ui::embed` draws a bingux-ui root into a buffer its host owns. It is for a program that
+has a surface but no window system to hand Freya: a Gnoblin plugin drawing into a `buffer` node
+(`design/shell.md`). An `EmbedRoot` mounts what an application's window root mounts (the tokens,
+`OverlayHost` with its menus, dialogs and tooltips, the keyboard navigation of the root) and
+the host forwards its input to it.
+
+### Features
+
+| Feature   | What it adds                                                                                                                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `winit`   | **On by default.** Freya's window driver: `Application::run`, native popup windows (`xdg_popup`), drag and drop and the typed clipboard over the window's Wayland connection, window chrome, the inspector window. |
+| `embed`   | `bingux_ui::embed`: `EmbedRoot`, the popup backend trait, the window requests of a tree. Needs no window.                                                                                                          |
+| `testing` | `Snapshot` and the headless harness. Implies `embed`.                                                                                                                                                              |
+
+A host depends on `bingux-ui = { path = "...", default-features = false, features = ["embed"] }`.
+That build links no winit, glutin or ash (`cargo tree -e normal -i winit` finds nothing). Without
+`winit`, what a window owns has a real alternative and not a stub:
+
+- The clipboard is Freya's own, in the process: text copied in one root pastes in another, and
+  nowhere else. Other formats stay in the process, as they do on X11.
+- A tree's requests to its window (`Title`, `Minimize`, `ToggleMaximize`, `Resize`, `DragMove`,
+  `Close`) are collected for the host (`EmbedRoot::take_requests`); an input method's area
+  (a view that draws its own caret) is `EmbedRoot::ime_area`.
+- Popups go to the host's `PopupBackend` (below). Dialogs, sheets and the text edit bar stay in
+  their root, as they do in a window.
+- Not available: drag and drop with other programs, native popups from the window itself,
+  `Application::run`, `shell::with_window`, tab tear-off between toplevels, the inspector window.
+
+### The host's loop
+
+```rust
+use bingux_ui::embed::{Appearance, EmbedRoot, KeyEvent, PointerButton, ScrollPhase, ScrollUnit};
+
+let mut root = EmbedRoot::new(|| bar().into_element(), (1920.0, 32.0), 1.0, Appearance::default());
+root.set_waker(|| event_loop_waker.wake());           // from any thread
+root.settle(Duration::from_millis(200));              // icons rasterised on a worker are in frame one
+let mut pixels = vec![0u8; root.pixel_buffer_len()];
+
+// per event:   root.pointer_move(x, y);  root.pointer_down(x, y, PointerButton::Left);
+//              root.scroll(x, y, 0.0, -1.0, ScrollUnit::Notches, ScrollPhase::None);
+//              root.key(&KeyEvent::down("Return", "\r").with_modifiers(mods));
+// per wake-up: root.tick(Instant::now());
+//              if root.next_frame_due().is_some_and(|due| due <= Instant::now()) {
+//                  let damage = root.render(&mut pixels);
+//                  if !damage.is_empty() { send(&pixels, damage.rects()); }
+//              }
+//              sleep until root.next_frame_due() or the next wake-up
+```
+
+- **Buffers.** Premultiplied RGBA8, rows packed at `width * 4`, top left first: what Gnoblin's
+  `Pixels` takes. A shell surface is cleared to transparent. Sizes and pointer positions are
+  logical pixels; the buffer is `size * scale` rounded (`pixel_size`).
+- **Damage.** Freya repaints the whole tree each frame, so `render` compares the frame with the
+  last one in 64 x 64 pixel tiles and returns the changed tiles merged into `[x, y, w, h]`
+  rectangles. With nothing changed it paints nothing, leaves `pixels` alone and returns no damage:
+  send nothing. The first frame, a resize, a scale change and `invalidate()` are one rectangle,
+  the whole buffer.
+- **Time.** `tick` runs ready tasks, animation steps, queued input and layout. `next_frame_due`
+  is `None` while nothing changed, otherwise at most 60 frames a second from the last one. A frame
+  lets animations take their next step, so keep calling `render` at the times it gives while an
+  animation runs. `set_waker` calls back from any thread when a task finishes elsewhere.
+- **Input.** Wheel notches are `BINGUX_WHEEL_STEP` logical pixels (64) and a touchpad's
+  pixels are scaled as in a window; the signs are winit's. `key` takes the keysym's name, the
+  text and the modifiers; the modifiers of the last key event are what a press handler reads as
+  held (Alt-click, Ctrl-click), so send an event for each modifier key too. `focus_out`
+  releases the keys still held.
+- **State the host reads.** `cursor()` is a CSS cursor name (`"pointer"`, `"text"`) and whether to
+  show it; `wants_keyboard()` is true while a text field has the focus or a menu, dialog or
+  popup is open, for a host that gives the keyboard to a bar only then.
+- **Appearance.** `Appearance` is the accent (a name), scheme, reduced motion and the corner
+  radius of the host's surfaces (`Radius::Window`, for the whole process). `set_appearance`
+  repaints the root and the popups it opened.
+
+### Popups
+
+A menu, submenu, dropdown or popover that would open an `xdg_popup` asks the `PopupBackend`
+installed with `EmbedRoot::set_popup_backend` instead:
+
+```rust
+impl PopupBackend for Host {
+    fn available(&self) -> bool { true }
+    fn gutter(&self) -> f32 { 0.0 }           // margin for a shadow drawn in the buffer; 0 is a tight buffer
+    fn open(&self, request: OpenRequest) -> Token { /* keep it; make the surface later */ }
+    fn resize(&self, token: Token, size: (f32, f32)) { /* the card's new size */ }
+    fn close(&self, token: Token) { /* the popup and the popups opened from it */ }
+}
+```
+
+`request.placement()` is an `xdg_positioner`: the anchor rectangle (in the coordinates of
+`request.parent()`: a root's `id()` or another popup's card), which edge of it the popup attaches
+to, which way it grows, what the host may do when it would leave the output (`Adjust`: flip, then
+slide), and the card's size. `resolve_popup` is the reference answer to it, the compositor's
+side. The host makes a surface of the card's size plus `gutter` on each side, places it, and draws
+it with `EmbedRoot::popup(&request, token, scale)`: a second root in the same process that
+renders the card with the opener's tokens and state, so a row highlighted in the popup is
+highlighted in the state the opener reads. Do not make it inside `open`, which runs inside a
+render: make it from the host's loop.
+
+The opener keeps the keyboard and dismissal: send the keys a popup surface gets to the root the
+popup grew from, and tell it what became of the popup with `request.notify(...)`:
+`Ready` once the surface shows, `Refused` if there will be none (the card is then drawn in the
+opener), `Dismissed` on an outside click or Escape on the grab (the menu closes). Submenus ask the
+same backend with `Parent::Popup`. A host's refusal affects one popup; only the application's own
+`xdg_popup` backend remembers a refusal for the rest of the session.
+
+### Testing
+
+`bingux_ui::embed` tests run on `testing`: render a root and compare it with `Snapshot`'s frame,
+check the damage after input, play a compositor with a recording `PopupBackend`. Every
+`desktop` component of the shell has the same tests (`design/shell.md`).

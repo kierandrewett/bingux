@@ -11,7 +11,7 @@ use freya::prelude::Modifiers;
 
 /// The modifier keys held right now.
 pub fn held_modifiers() -> Modifiers {
-    freya_winit::modifiers::live()
+    freya_core::bingux_input::live_modifiers()
 }
 
 /// Whether Ctrl is held right now.

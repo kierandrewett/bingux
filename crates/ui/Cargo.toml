@@ -10,9 +10,27 @@ description = "Bingux design system for Freya applications"
 path = "src/lib.rs"
 
 [features]
-default = []
+default = ["winit"]
+# Windows: Freya's winit driver (GPU and software renderers, AccessKit), borderless window
+# chrome, `Application::run`, native popup windows (`xdg_popup`), drag and drop and the typed
+# clipboard over the window's Wayland connection. On by default, so an application is
+# unchanged; without it the crate links no winit, glutin or ash (see `embed`).
+winit = [
+    "freya/winit",
+    "freya/gpu",
+    "freya/accessibility",
+    "freya/platform-text-gamma",
+    "freya/borderless",
+    "dep:freya-winit",
+    "dep:sctk",
+    "dep:wayland-backend",
+]
+# Windowless hosting: `bingux_ui::embed` renders a bingux-ui root into a buffer its host owns,
+# takes the host's input, and asks the host for the surfaces of popups. Build with
+# `default-features = false, features = ["embed"]` to link no winit.
+embed = ["dep:freya-components"]
 # Headless rendering for snapshots and tests.
-testing = ["dep:freya-testing", "dep:freya-components"]
+testing = ["embed", "dep:freya-testing"]
 # Every icon of the chat icon fork as `Icon::Chat(..)` (3 MB of outlines): for choosing glyphs.
 chat-icons = []
 # `bingux_ui::location`: where the computer is, from the desktop's location
@@ -37,12 +55,14 @@ web-view-dynamic-load = ["web-view", "dep:vivarium", "dep:vivarium-sys", "vivari
 
 [dependencies]
 # `gif`: the picture viewer plays animated GIFs.
-freya = { version = "0.5.0-rc.10", features = ["borderless", "titlebar", "engine", "gif"] }
+# Windows come with the `winit` feature (it turns on freya's `winit`, `gpu`, `accessibility`
+# and `borderless`).
+freya = { version = "0.5.0-rc.10", default-features = false, features = ["titlebar", "engine", "gif"] }
 freya-core = "0.5.0-rc.10"
 torin = "0.5.0-rc.10"
-freya-winit = "0.5.0-rc.10"
+freya-winit = { version = "0.5.0-rc.10", optional = true, default-features = false }
 freya-testing = { version = "0.5.0-rc.10", optional = true }
-# Snapshots mount the same root integration as the windowed app (Tab focus).
+# The embed host and snapshots mount the same root integration as the windowed app (Tab focus).
 freya-components = { path = "../../vendor/freya-components", optional = true }
 accesskit = "0.24"
 bytes = "1"
@@ -114,8 +134,8 @@ copypasta = "0.10"
 # connection (`dnd::wayland`). The versions smithay-clipboard, under Freya's
 # clipboard, already brings in.
 [target.'cfg(target_os = "linux")'.dependencies]
-sctk = { package = "smithay-client-toolkit", version = "0.20", default-features = false, features = ["calloop"] }
-wayland-backend = { version = "0.3", features = ["client_system"] }
+sctk = { package = "smithay-client-toolkit", version = "0.20", default-features = false, features = ["calloop"], optional = true }
+wayland-backend = { version = "0.3", features = ["client_system"], optional = true }
 
 # Desktop scroll feel; see ../../vendor/README.md.
 [patch.crates-io]

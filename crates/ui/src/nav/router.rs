@@ -100,12 +100,18 @@ pub fn provide_router(table: Arc<RouteTable>, initial: &Location) -> Router {
     WINDOW_ROUTER.with(|slot| slot.set(Some(router)));
     // The inspector reads this window's stack from its Properties pane; the
     // reader goes away with the window, so it never reads a dropped state.
-    let window = use_hook(move || {
-        let window = Platform::window_id();
-        crate::inspector::register_navigation(window, std::rc::Rc::new(move || router.snapshot()));
-        window
-    });
-    use_drop(move || crate::inspector::unregister_navigation(window));
+    #[cfg(feature = "winit")]
+    {
+        let window = use_hook(move || {
+            let window = crate::host::window_id();
+            crate::inspector::register_navigation(
+                window,
+                std::rc::Rc::new(move || router.snapshot()),
+            );
+            window
+        });
+        use_drop(move || crate::inspector::unregister_navigation(window));
+    }
     router
 }
 

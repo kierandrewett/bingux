@@ -429,7 +429,7 @@ struct Store {
     feed: Arc<Feed<(DocumentId, FileChange)>>,
     /// The window's close button and Alt+F4, through the close guard.
     close_requests: Arc<Feed<()>>,
-    window_id: freya::winit::window::WindowId,
+    window_id: crate::host::WindowId,
     entries: Vec<Entry>,
     recents: Vec<PathBuf>,
     recents_file: Option<PathBuf>,
@@ -562,7 +562,7 @@ pub fn use_documents(
     let overlays = use_overlays();
     let window = use_window();
     let scene = use_scene_state();
-    let window_id = Platform::window_id();
+    let window_id = crate::host::window_id();
     let store = use_state(move || Store {
         drafts: match &config.sandbox {
             Some(dir) => Drafts::in_dir(dir.join("drafts")),

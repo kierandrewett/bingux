@@ -969,7 +969,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                 }
                 WindowEvent::ModifiersChanged(modifiers) => {
                     app.modifiers_state = modifiers.state();
-                    crate::modifiers::set_live(winit_mappings::map_winit_modifiers(app.modifiers_state));
+                    freya_core::bingux_input::set_live_modifiers(winit_mappings::map_winit_modifiers(app.modifiers_state));
                 }
                 WindowEvent::Moved(position) => {
                     // A popup's `Moved` is where the compositor put it (see winit's `with_popup`).
@@ -1045,7 +1045,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                             )
                                 .into();
 
-                            let layout_started = crate::bingux_frame::enabled().then(std::time::Instant::now);
+                            let layout_started = freya_core::bingux_frame::enabled().then(std::time::Instant::now);
                             app.tree.measure_layout(
                                 size,
                                 &mut self.font_collection,
@@ -1056,7 +1056,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                                 &self.fallback_fonts,
                             );
                             if let Some(started) = layout_started {
-                                crate::bingux_frame::record(crate::bingux_frame::Stage::Layout, started.elapsed());
+                                freya_core::bingux_frame::record(freya_core::bingux_frame::Stage::Layout, started.elapsed());
                             }
                             app.platform.root_size.set_if_modified(size);
                             app.process_layout_on_next_render = false;
@@ -1084,7 +1084,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                         }
 
                         let resource_cache = app.driver.resource_cache_usage();
-                        let present_started = crate::bingux_frame::enabled().then(std::time::Instant::now);
+                        let present_started = freya_core::bingux_frame::enabled().then(std::time::Instant::now);
                         let present_result = app.driver.present(
                             app.window.inner_size().cast(),
                             &app.window,
@@ -1108,10 +1108,10 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                                     background: app.background,
                                 };
 
-                                let render_started = crate::bingux_frame::enabled().then(std::time::Instant::now);
+                                let render_started = freya_core::bingux_frame::enabled().then(std::time::Instant::now);
                                 render_pipeline.render();
                                 if let Some(started) = render_started {
-                                    crate::bingux_frame::record(crate::bingux_frame::Stage::Render, started.elapsed());
+                                    freya_core::bingux_frame::record(freya_core::bingux_frame::Stage::Render, started.elapsed());
                                 }
 
                                 let cached_assets = app.runner.with_root_context(|| {
@@ -1153,7 +1153,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                             },
                         );
                         if let Some(started) = present_started {
-                            crate::bingux_frame::record(crate::bingux_frame::Stage::Present, started.elapsed());
+                            freya_core::bingux_frame::record(freya_core::bingux_frame::Stage::Present, started.elapsed());
                         }
                         if let Err(error) = present_result {
                             tracing::warn!(

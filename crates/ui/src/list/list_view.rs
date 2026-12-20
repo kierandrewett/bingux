@@ -1265,7 +1265,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Component for ListLine<T, K> {
                         PointerEventData::Mouse(mouse) => match mouse.button {
                             Some(MouseButton::Left) if enabled => {
                                 pressing.set(true);
-                                ctx.press_down(display, freya_winit::modifiers::live());
+                                ctx.press_down(display, crate::input::held_modifiers());
                             }
                             Some(MouseButton::Right) => {
                                 event.stop_propagation();
@@ -1336,7 +1336,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Component for ListLine<T, K> {
                             }
                         }
                         PressEventData::Mouse(_) => {
-                            ctx.press_up(display, freya_winit::modifiers::live())
+                            ctx.press_up(display, crate::input::held_modifiers())
                         }
                         _ => {}
                     }

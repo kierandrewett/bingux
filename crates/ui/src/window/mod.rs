@@ -46,7 +46,6 @@ use freya::prelude::*;
 use crate::component::ComponentName;
 use crate::focus::provide_focus_core;
 use crate::nav::Location;
-use crate::shell::with_window;
 use crate::style::{
     INSET_SCALE, Paint, PointerKind, Radius, SizeClass, Tw, WindowDensity, bg, center, clip,
     mirror_density, rounded_scaled, window_density,
@@ -241,21 +240,16 @@ pub fn use_main_window() -> MainWindow {
 
 impl WindowLike for MainWindow {
     fn close(self) {
-        crate::document::guard::request_close(Platform::window_id());
+        crate::document::guard::request_close(crate::host::window_id());
     }
 
     fn resize_to(self, width: f32, height: f32) {
-        with_window(move |window| {
-            let _ = window.request_inner_size(freya::winit::dpi::LogicalSize::new(
-                f64::from(width),
-                f64::from(height),
-            ));
-        });
+        crate::host::request(crate::host::WindowRequest::Resize { width, height });
     }
 
     fn set_title(self, title: impl Into<String>) {
         let title = title.into();
-        with_window(move |window| window.set_title(&title));
+        crate::host::request(crate::host::WindowRequest::Title(title));
     }
 
     fn size(self) -> (f32, f32) {
@@ -284,13 +278,13 @@ impl WindowParent for MainWindow {
 
 impl Minimizable for MainWindow {
     fn minimize(self) {
-        with_window(|window| window.set_minimized(true));
+        crate::host::request(crate::host::WindowRequest::Minimize);
     }
 }
 
 impl Maximizable for MainWindow {
     fn toggle_maximize(self) {
-        with_window(|window| window.set_maximized(!window.is_maximized()));
+        crate::host::request(crate::host::WindowRequest::ToggleMaximize);
     }
 }
 
