@@ -9,16 +9,23 @@ Motion is the compositor's, so it is only seen with a renderer that draws it: th
 renderer has no program effects, which the plugin takes (as the QML does of software rendering) for reduced motion, so a picture
 appears at once there, and the tests that follow say so.
 
-Differences from the QML shell that remain, each with its reason:
+Differences from the QML shell that remain (parity shots: `~/.cache/bingux-shell-port/parity/wallpaper/INDEX.md`), each with its reason:
 
-* The menu card's fill is bingux-ui's popover colour and its rows are 36 px tall, not the QML's translucent #303030 at 0.8 and 38 px
-  rows: the desktop menu tokens belong to the shell's token work, which is not part of this surface.
-* The card fades in over 160 ms and out over 160 ms; the QML also scales it from 0.9 about its top middle on opening and closes over
-  120 ms. Gnoblin pivots a node's scale about its middle only, and the host's popup motion has one duration.
-* The picture is resampled with Catmull-Rom at the output's pixels; Qt's smooth scaler differs by a few levels at edges.
-  A picture of the output's own size is copied exactly.
+* The menu's rows are 36 px tall, so its card is 160 px, not the QML's 38 px rows and 174 px card; its fill is bingux-ui's popover
+  colour, not the QML's translucent #303030 at 0.8. bingux-ui's menu takes its row height and fill from the generic menu tokens,
+  and a desktop skin for menus (rows, hover and press fills from `DeskPaint`) is not part of the desktop components yet.
+* The card fades in over 160 ms and out over 120 ms as the QML's does, but it does not also scale from 0.9 about its top middle.
+  Gnoblin pivots a node's scale about the node's middle only; this closes when Gnoblin's node pivot (PR 879) lands.
+* The unset desktop shows Gnoblin's own background colour; the reference harness's compositor had its own. Nothing is drawn by
+  the plugin in either.
+* The picture is resampled with Catmull-Rom at the output's pixels; Qt's smooth scaler differs by a few levels at edges. A picture
+  of the output's own size is copied exactly.
 * The Settings page is started by Gnoblin directly; the QML went through `application_spawn.py`, which only resets an inherited
   negative nice.
+* With the software renderer a card can be captured part way through its fade, because the headless software output does not
+  redraw a timed write without other damage; the menu tests there read a change of more than 5 levels, not the final colours.
+* A first show and a cross-fade are seen only with `--renderer gles`; the software renderer has no program effects, which the
+  plugin takes (as the QML takes software rendering) for reduced motion.
 """
 
 from __future__ import annotations
