@@ -1,0 +1,88 @@
+//! The desktop's scope: the density it is pinned to, and a stand-in for the wallpaper.
+
+use freya::prelude::*;
+
+use super::paint;
+use crate::style::*;
+use crate::surface::use_tokens;
+use crate::theme::SharedTokens;
+
+/// Lays `child` out at the desktop's one density. The shell's sizes are fixed (a 32 px bar,
+/// a 36 px switch row), and bingux-ui's size class grows controls for a finger: a touch on a
+/// laptop's screen would otherwise make the bar and every popup taller. Everything below this
+/// scope reads the regular class and a mouse, whatever the window did.
+pub fn desktop_scope(child: impl Into<Element>) -> DesktopScope {
+    DesktopScope { child: child.into() }
+}
+
+/// See [`desktop_scope`].
+#[derive(PartialEq)]
+pub struct DesktopScope {
+    child: Element,
+}
+
+impl Component for DesktopScope {
+    fn render(&self) -> impl IntoElement {
+        use_provide_context(|| WindowDensity::new(SizeClass::Regular, PointerKind::Mouse));
+        rect().child(self.child.clone())
+    }
+}
+
+/// A stand-in for the wallpaper behind glass ([`DeskPaint::Stage`]): a specimen of a bar, a
+/// card or a tooltip is shown on it, so its translucent fill reads as it does in the shell
+/// and not against a white page. It holds `child` with `margin` of room all round.
+pub fn stage(child: impl Into<Element>) -> Stage {
+    Stage { child: child.into(), margin: S4 }
+}
+
+/// See [`stage`].
+#[derive(PartialEq)]
+pub struct Stage {
+    child: Element,
+    margin: Space,
+}
+
+impl Stage {
+    /// The room round the child.
+    pub fn margin(mut self, margin: Space) -> Self {
+        self.margin = margin;
+        self
+    }
+}
+
+impl Component for Stage {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        rect()
+            .tw(&tokens, &[w_full(), p(self.margin), bg(paint(DeskPaint::Stage)), rounded(Radius::Card)])
+            .child(self.child.clone())
+    }
+}
+
+/// `child` under the flat palette of software rendering ([`Tokens::flat_desktop`]): opaque
+/// surfaces, no shadow and no blur, and no motion. A host whose renderer cannot blur wraps its
+/// whole tree in this, as `Theme.qml` switches on `softwareRendering`; a specimen shows the
+/// two looks side by side. It follows the window's accent and scheme as they change.
+///
+/// [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
+pub fn flat_desktop_scope(child: impl Into<Element>) -> FlatDesktopScope {
+    FlatDesktopScope { child: child.into() }
+}
+
+/// See [`flat_desktop_scope`].
+#[derive(PartialEq)]
+pub struct FlatDesktopScope {
+    child: Element,
+}
+
+impl Component for FlatDesktopScope {
+    fn render(&self) -> impl IntoElement {
+        let window = use_consume::<SharedTokens>();
+        let mut own = use_hook(|| State::create(window.0.peek().flat_desktop()));
+        use_side_effect(move || {
+            own.set_if_modified(window.0.read().flat_desktop());
+        });
+        use_provide_context(|| SharedTokens(own));
+        rect().child(self.child.clone())
+    }
+}

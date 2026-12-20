@@ -140,6 +140,9 @@ SKIP_FILES = {
     # the raw token colours of every ground a row is drawn on.
     ROOT / "crates/ui/src/files/colour.rs",
     ROOT / "crates/ui/src/files/colour_tests.rs",
+    # The desktop pixel tests read the raw numbers of the shell's `Theme.qml` back from the
+    # rendered frame, which is what they check the tokens against.
+    ROOT / "crates/ui/src/desktop/tests.rs",
     # Test fixtures that measure exact geometry or paint raw probe colours:
     # RTL mirror probes, a bright-red dialog under a menu, a blue test PNG.
     ROOT / "crates/ui/src/controls/hit_area_tests.rs",

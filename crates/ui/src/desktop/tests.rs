@@ -1,0 +1,818 @@
+//! The desktop components, rendered at 1x and 2x in both schemes and the flat palette, with the
+//! numbers of the QML read back from the frame.
+//!
+//! Each test names the QML it matches. Set `BINGUX_DESKTOP_SHOTS` to a directory and every
+//! frame is also written there as `<test>-<scheme>-<scale>x.png`.
+
+use std::time::Duration;
+
+use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
+use freya::prelude::*;
+
+use super::*;
+use crate::controls::{icon_button, segmented, switch};
+use crate::icons::Icon;
+use crate::snapshot::Snapshot;
+use crate::style::*;
+use crate::surface::over;
+use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
+
+/// The room a specimen has round it on the stage: `stage`'s default margin, `S4`.
+const M: f32 = 16.0;
+
+#[derive(PartialEq)]
+struct Root {
+    build: fn() -> Element,
+    scheme: Scheme,
+    flat: bool,
+}
+
+impl Component for Root {
+    fn render(&self) -> impl IntoElement {
+        let _ = provide_tokens();
+        let inner = desktop_scope(stage((self.build)()).into_element()).into_element();
+        let inner = if self.flat {
+            flat_desktop_scope(inner).into_element()
+        } else {
+            inner
+        };
+        scheme_scope(self.scheme, inner)
+    }
+}
+
+/// The tokens a specimen is drawn with.
+fn tokens(scheme: Scheme, flat: bool) -> Tokens {
+    let tokens = Tokens::new("blue", scheme, false);
+    if flat { tokens.flat_desktop() } else { tokens }
+}
+
+/// A rendered specimen and the way to read its pixels in logical coordinates.
+struct Shot {
+    shot: Snapshot,
+    scale: f32,
+    name: String,
+    scheme: Scheme,
+    flat: bool,
+}
+
+fn render(
+    name: &str,
+    build: fn() -> Element,
+    size: (f32, f32),
+    scale: f32,
+    scheme: Scheme,
+    flat: bool,
+) -> Shot {
+    let mut shot = Snapshot::with_scale(
+        move || Root { build, scheme, flat }.into_element(),
+        size,
+        f64::from(scale),
+    );
+    shot.settle(Duration::from_millis(400));
+    Shot { shot, scale, name: name.to_string(), scheme, flat }
+}
+
+impl Shot {
+    fn tokens(&self) -> Tokens {
+        tokens(self.scheme, self.flat)
+    }
+
+    /// The pixel at a logical point, opaque.
+    fn at(&mut self, x: f32, y: f32) -> Color {
+        let png = self.shot.runner().render();
+        let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
+        let mut surface =
+            raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
+        surface.canvas().draw_image(&image, (0, 0), None);
+        let info = surface.canvas().image_info();
+        let row = info.min_row_bytes();
+        let mut bytes = vec![0u8; info.compute_byte_size(row)];
+        assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
+        let px = ((x * self.scale).round() as usize).min(image.width() as usize - 1);
+        let py = ((y * self.scale).round() as usize).min(image.height() as usize - 1);
+        let at = py * row + px * 4;
+        colour_from_argb(255, bytes[at + 2], bytes[at + 1], bytes[at])
+    }
+
+    fn hover(&mut self, x: f32, y: f32) {
+        self.shot.hover(x * self.scale, y * self.scale);
+        self.shot.settle(Duration::from_millis(400));
+    }
+
+    fn press(&mut self, x: f32, y: f32) {
+        self.shot.press((x * self.scale, y * self.scale));
+        self.shot.settle(Duration::from_millis(400));
+    }
+
+    fn release(&mut self, x: f32, y: f32) {
+        self.shot.release((x * self.scale, y * self.scale));
+        self.shot.settle(Duration::from_millis(400));
+    }
+
+    /// Writes the frame for the owner to look at, when `BINGUX_DESKTOP_SHOTS` is set.
+    fn show(&mut self, state: &str) {
+        let Ok(dir) = std::env::var("BINGUX_DESKTOP_SHOTS") else { return };
+        let scheme = match (self.scheme.is_dark(), self.flat) {
+            (true, false) => "dark",
+            (false, false) => "light",
+            (true, true) => "dark-flat",
+            (false, true) => "light-flat",
+        };
+        let file = format!("{dir}/{}-{state}-{scheme}-{}x.png", self.name, self.scale);
+        self.shot.save(file);
+    }
+}
+
+/// Whether two colours agree to within `tolerance` on every channel.
+fn close(a: Color, b: Color, tolerance: u8) -> bool {
+    a.r().abs_diff(b.r()) <= tolerance
+        && a.g().abs_diff(b.g()) <= tolerance
+        && a.b().abs_diff(b.b()) <= tolerance
+}
+
+fn assert_close(what: &str, got: Color, want: Color) {
+    assert!(
+        close(got, want, 3),
+        "{what}: drew {} where the QML's numbers give {}",
+        colour_to_hex(got),
+        colour_to_hex(want)
+    );
+}
+
+/// `paint` over the stage, as a glass surface reads on it.
+fn on_stage(tokens: &Tokens, paint: DeskPaint) -> Color {
+    over(paint.color(tokens), DeskPaint::Stage.color(tokens))
+}
+
+/// Every look: dark and light, glass and flat, at 1x and 2x.
+const LOOKS: [(Scheme, bool, f32); 6] = [
+    (Scheme::PreferDark, false, 1.0),
+    (Scheme::PreferDark, false, 2.0),
+    (Scheme::PreferLight, false, 1.0),
+    (Scheme::PreferLight, false, 2.0),
+    (Scheme::PreferDark, true, 1.0),
+    (Scheme::PreferLight, true, 2.0),
+];
+
+// ---- Tokens ---------------------------------------------------------------
+
+fn rgba8(r: u8, g: u8, b: u8, a: f32) -> Color {
+    Color::from_argb((a * 255.0).round() as u8, r, g, b)
+}
+
+/// `Theme.qml`'s dark colours, read off its lines, against `DeskPaint`.
+#[test]
+fn the_dark_colours_are_themes() {
+    let dark = tokens(Scheme::PreferDark, false);
+    let want = |paint: DeskPaint| paint.color(&dark);
+    // `Theme.qml:62-65`: rgb 27 at 50 %, rgb 48 at 80 % and at 55 %.
+    assert_eq!(want(DeskPaint::Bar), rgba8(27, 27, 27, 0.5));
+    assert_eq!(want(DeskPaint::Popup), rgba8(48, 48, 48, 0.8));
+    assert_eq!(want(DeskPaint::Overlay), rgba8(48, 48, 48, 0.55));
+    // `Theme.qml:68-76`: the nested card, hover and press layers.
+    assert_eq!(want(DeskPaint::Elevated), rgba8(64, 64, 69, 0.28));
+    assert_eq!(want(DeskPaint::Hover), rgba8(107, 107, 112, 0.34));
+    assert_eq!(want(DeskPaint::Pressed), rgba8(133, 133, 138, 0.46));
+    // `Theme.qml:90-91`: the edge, and the switch's off pair.
+    assert_eq!(want(DeskPaint::Outline), rgba8(80, 80, 80, 0.75));
+    assert_eq!(want(DeskPaint::SwitchOffTrack), Color::from_rgb(0x3c, 0x3c, 0x40));
+    assert_eq!(want(DeskPaint::SwitchOffOutline), Color::from_rgb(0x9b, 0x9b, 0xa0));
+    assert_eq!(want(DeskPaint::Text), Color::from_rgb(0xfa, 0xfa, 0xfa));
+    assert_eq!(want(DeskPaint::Muted), Color::from_rgb(0xb0, 0xb0, 0xb0));
+    assert_eq!(want(DeskPaint::Danger), Color::from_rgb(0xff, 0x7b, 0x63));
+    assert_eq!(want(DeskPaint::DangerInk), Color::from_rgb(0xff, 0xad, 0x90));
+    assert_eq!(want(DeskPaint::NotificationBadge), Color::from_rgb(0xe5, 0x2f, 0x3c));
+    assert_eq!(want(DeskPaint::BarDivider).a(), 0x20);
+    assert_eq!(want(DeskPaint::TooltipSurface), rgba8(31, 31, 33, 0.82));
+}
+
+/// `Theme.accentColorFor("blue")` in the dark scheme: the base lifted 22 % towards white.
+#[test]
+fn the_accent_is_themes_blue() {
+    let dark = tokens(Scheme::PreferDark, false);
+    let qml = crate::theme::accent_for("blue", true);
+    assert!(
+        close(dark.accent, qml, 1),
+        "the accent is {}, Theme.qml's blue is {}",
+        colour_to_hex(dark.accent),
+        colour_to_hex(qml)
+    );
+}
+
+/// `Theme.flatSurfaces`: each translucent fill composed over the backdrop `Theme.qml` names.
+#[test]
+fn the_flat_palette_composes_each_fill_over_its_backdrop() {
+    let flat = tokens(Scheme::PreferDark, true);
+    let grey = |level: f32| rgba8((level * 255.0).round() as u8, (level * 255.0).round() as u8, (level * 255.0).round() as u8, 1.0);
+    let flatten = |fg: Color, bd: Color| over(fg, bd);
+    let popup = flatten(rgba8(48, 48, 48, 0.8), grey(0.106));
+    assert_eq!(DeskPaint::Popup.color(&flat), popup);
+    assert_eq!(DeskPaint::Popup.color(&flat).a(), 255);
+    assert_eq!(DeskPaint::Bar.color(&flat), flatten(rgba8(27, 27, 27, 0.5), grey(0.086)));
+    assert_eq!(
+        DeskPaint::Hover.color(&flat),
+        flatten(rgba8(107, 107, 112, 0.34), popup),
+        "`hover` is flattened over `popupSurface`, itself flat"
+    );
+    assert_eq!(DeskPaint::OuterOutline.color(&flat), Color::from_rgb(11, 11, 11));
+    assert_eq!(DeskPaint::ContentShadow.color(&flat).a(), 0, "flat surfaces carry no shadow");
+    for paint in [
+        DeskPaint::Bar,
+        DeskPaint::Popup,
+        DeskPaint::Overlay,
+        DeskPaint::Elevated,
+        DeskPaint::Hover,
+        DeskPaint::Pressed,
+        DeskPaint::Outline,
+        DeskPaint::TooltipSurface,
+    ] {
+        assert_eq!(paint.color(&flat).a(), 255, "{paint:?} is opaque when flat");
+    }
+    assert!(flat.reduced_motion, "the QML turns motion off with software rendering");
+    assert_eq!(PopupChrome::of(&flat).shadows.len(), 0);
+    assert!(!PopupChrome::of(&flat).blur);
+}
+
+/// Text and the muted ink read on every desktop surface in both schemes: AA, 4.5:1.
+#[test]
+fn text_reads_on_the_desktop_surfaces_in_both_schemes() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for flat in [false, true] {
+            let tokens = tokens(scheme, flat);
+            let stage = DeskPaint::Stage.color(&tokens);
+            for surface in [DeskPaint::Popup, DeskPaint::Bar, DeskPaint::Overlay] {
+                let ground = over(surface.color(&tokens), stage);
+                for ink in [DeskPaint::Text, DeskPaint::Muted] {
+                    let ratio = crate::contrast::ratio_opaque(ink.color(&tokens), ground);
+                    assert!(
+                        ratio >= 4.5,
+                        "{ink:?} on {surface:?} over the stage is {ratio:.2}:1 ({scheme:?}, flat {flat})"
+                    );
+                }
+            }
+            let tip = over(DeskPaint::TooltipSurface.color(&tokens), stage);
+            assert!(crate::contrast::ratio_opaque(DeskPaint::TooltipInk.color(&tokens), tip) >= 4.5);
+            assert!(crate::contrast::ratio_opaque(DeskPaint::TooltipMuted.color(&tokens), tip) >= 4.5);
+        }
+    }
+}
+
+/// A switch's off edge reaches 3:1 on the popup: `Theme.controlOffOutline`'s promise.
+#[test]
+fn the_switch_off_edge_reaches_three_to_one_on_the_popup() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        let tokens = tokens(scheme, false);
+        let popup = on_stage(&tokens, DeskPaint::Popup);
+        let edge = DeskPaint::SwitchOffOutline.color(&tokens);
+        let ratio = crate::contrast::ratio_opaque(edge, popup);
+        assert!(ratio >= 3.0, "the off edge is {ratio:.2}:1 on the popup ({scheme:?})");
+    }
+}
+
+/// The sizes the QML sets, by `Theme.qml` property.
+#[test]
+fn the_sizes_are_themes() {
+    let regular = SizeClass::Regular;
+    let compact = SizeClass::Compact;
+    for class in [regular, compact] {
+        // `barHeight`, `controlHeight`, a notification's glyph and header, all 32.
+        assert_eq!(Dim::Box8.px_in(class), 32.0);
+        assert_eq!(Dim::Box5.px_in(class), 20.0, "sliderHandleSize");
+        assert_eq!(Dim::Box6.px_in(class), 24.0, "osdIconSize, dockBadgeSize");
+        assert_eq!(Dim::Box12.px_in(class), 48.0, "osdIconTileSize");
+        assert_eq!(Dim::Box14.px_in(class), 56.0, "dockIconSize");
+        assert_eq!(Dim::Box18.px_in(class), 72.0, "dockItemSize");
+        assert_eq!(Dim::Box22.px_in(class), 88.0, "dockHeight");
+        assert_eq!(Dim::DeskPopup.px_in(class), 320.0, "ShellPopup.popupWidth");
+        assert_eq!(Dim::DeskTooltipMax.px_in(class), 320.0, "TooltipBubble.maximumWidth");
+        assert_eq!(Dim::DeskNotification.px_in(class), 384.0, "notificationWidth");
+        assert_eq!(Dim::DeskOsd.px_in(class), 360.0, "osdWidth");
+        assert_eq!(Dim::SearchInput.px_in(class), 52.0);
+        assert_eq!(Dim::SearchResult.px_in(class), 50.0);
+        assert_eq!(Dim::CalendarAgenda.px_in(class), 144.0);
+        assert_eq!(Dim::SegmentMin.px_in(class), 42.0);
+        assert_eq!(TextSize::Dense.px_in(class), 12.0, "fontSmall");
+        assert_eq!(TextSize::Search.px_in(class), 19.0);
+        assert_eq!(TextSize::Lead.px_in(class), 20.0, "osdPercentSize");
+        assert_eq!(IconSize::Large.px_in(regular), 24.0);
+    }
+    assert_eq!(Radius::Bar.px(), 5.0, "barControlRadius");
+    assert_eq!(Radius::Control.px(), 12.0, "radius, tooltipRadius");
+    assert_eq!(Radius::Overlay.px(), Desk::CARD_RADIUS, "cardRadius");
+    assert_eq!(Radius::Tile.px(), Desk::SHELL_RADIUS, "shellRadius");
+    assert_eq!(Radius::Card.px(), Desk::NOTIFICATION_RADIUS, "notificationRadius");
+    assert_eq!(Radius::Search.px(), 18.0, "searchCardRadius");
+    assert_eq!(inset_radius(20.0, 12.0), Radius::Inner.px(), "menuWidgetRadius: insetRadius(cardRadius, padding)");
+    assert_eq!(inset_radius(4.0, 12.0), 0.0);
+    // The app tokens the shell reuses at the regular density.
+    assert_eq!(Dim::SwitchWidth.px_in(regular), 36.0);
+    assert_eq!(Dim::SwitchHeight.px_in(regular), 20.0);
+    assert_eq!(Dim::SwitchThumb.px_in(regular), 16.0);
+    assert_eq!(Dim::SwitchThumbPressed.px_in(regular), 18.0);
+    assert_eq!(Dim::SliderTrack.px_in(regular), 6.0, "sliderTrackHeight");
+    assert_eq!(Dim::SliderTrackActive.px_in(regular), 8.0, "sliderActiveTrackHeight");
+    assert_eq!(Dim::SliderThumb.px_in(regular), 16.0, "sliderThumbSize");
+    assert_eq!(Dim::Control.px_in(regular), 36.0, "sliderControlHeight, ActionButton");
+    assert_eq!(IconSize::Control.px_in(regular), 16.0, "iconSize");
+    assert_eq!(IconSize::Mark.px_in(regular), 12.0);
+    assert_eq!(space::PAD.fixed_px(), 12.0, "padding");
+    assert_eq!(space::POPUP_PAD.fixed_px(), 16.0, "popupPadding");
+    assert_eq!(space::BAR_PAD.fixed_px(), 6.0, "barControlPadding");
+    assert_eq!(space::BAR_INSET.fixed_px(), 3.0, "barControlInset");
+    assert_eq!(S2.fixed_px(), 8.0, "gap");
+    assert_eq!(S1.fixed_px(), 4.0, "spaceSmall");
+    assert_eq!(Desk::DOCK_PADDING, 8.0, "dockPadding: padding - spaceSmall");
+    assert_eq!(Desk::OSD_HEIGHT, 16.0 * 2.0 + 48.0 + 12.0 + 8.0, "osdHeight");
+}
+
+/// `Theme.qml`'s durations, all of them, with reduced motion at zero.
+#[test]
+fn the_durations_are_themes() {
+    use DeskMotion::*;
+    for (motion, ms) in [
+        (PopupOpen, 160),
+        (PopupClose, 120),
+        (Tooltip, 160),
+        (Quick, 120),
+        (StatusIndicator, 180),
+        (NotificationEnter, 420),
+        (NotificationGroup, 260),
+        (NotificationStack, 320),
+        (MediaArt, 220),
+        (MediaAction, 180),
+        (OsdClose, 180),
+        (OsdLevel, 120),
+        (CalendarFade, 180),
+        (CalendarPage, 240),
+        (SearchOpen, 90),
+        (SearchClose, 65),
+        (PreviewFade, 180),
+        (PreviewOpen, 200),
+        (PreviewClose, 150),
+        (SessionEnter, 420),
+        (SessionExit, 360),
+        (Press, 80),
+        (SwitchTravel, 100),
+        (SwitchWidth, 80),
+        (Roll, 140),
+        (MarqueeDwell, 500),
+        (MarqueeRest, 800),
+    ] {
+        assert_eq!(motion.ms(), ms, "{motion:?}");
+        assert_eq!(motion.curve(), Curve::OutCubic);
+    }
+    assert_eq!(PopupOpen.duration(&tokens(Scheme::PreferDark, false)), 160);
+    assert_eq!(PopupOpen.duration(&tokens(Scheme::PreferDark, true)), 0, "software mode is reduced motion");
+    assert_eq!(crate::motion::ROLL_MS, Roll.ms(), "the clock's digits roll as RollingNumber.qml does");
+}
+
+#[test]
+fn out_cubic_and_linear_are_qts() {
+    assert_eq!(Curve::OutCubic.at(0.0), 0.0);
+    assert_eq!(Curve::OutCubic.at(1.0), 1.0);
+    assert!((Curve::OutCubic.at(0.5) - 0.875).abs() < 1e-6);
+    assert_eq!(Curve::Linear.at(0.25), 0.25);
+}
+
+/// `Theme.usageColor`: 80 % warns, 95 % is danger, and a missing reading is normal.
+#[test]
+fn usage_colours_switch_at_80_and_95() {
+    assert_eq!(usage_paint(79.9, DeskPaint::Text), DeskPaint::Text);
+    assert_eq!(usage_paint(80.0, DeskPaint::Text), DeskPaint::Warning);
+    assert_eq!(usage_paint(94.9, DeskPaint::Text), DeskPaint::Warning);
+    assert_eq!(usage_paint(95.0, DeskPaint::Text), DeskPaint::Danger);
+    assert_eq!(usage_paint(f64::NAN, DeskPaint::Muted), DeskPaint::Muted);
+}
+
+/// `Qt.darker` and `Qt.lighter` in HSV, as `ActionButton.qml` fills a primary button with them.
+#[test]
+fn qt_darker_and_lighter_scale_the_value() {
+    let blue = colour_from_argb(255, 53, 132, 228);
+    let darker = qt_darker(blue, 2.0);
+    assert!(close(darker, colour_from_argb(255, 26, 66, 114), 2), "{}", colour_to_hex(darker));
+    let lighter = qt_lighter(colour_from_argb(255, 100, 100, 100), 1.5);
+    assert!(close(lighter, colour_from_argb(255, 150, 150, 150), 1), "{}", colour_to_hex(lighter));
+    // Past full value the saturation gives way, as in Qt.
+    let washed = qt_lighter(blue, 2.0);
+    assert_eq!(washed.b(), 255);
+    assert!(washed.r() > blue.r());
+}
+
+use crate::style::desktop::{qt_darker, qt_lighter, space};
+
+/// A popup card's chrome as `ShellPopup.qml` and `PopupShadow.qml` set it.
+#[test]
+fn the_popup_chrome_is_shell_popups() {
+    let dark = tokens(Scheme::PreferDark, false);
+    let chrome = PopupChrome::of(&dark);
+    assert_eq!(chrome.radius, 20.0);
+    assert_eq!(chrome.padding, 16.0);
+    assert_eq!(chrome.width, 320.0);
+    assert_eq!(chrome.shadows.len(), 3);
+    assert_eq!(chrome.shadows[0], ShadowLayer { x: 0.0, y: 18.0, blur: 64.0, spread: 8.0, opacity: 0.38 });
+    assert_eq!(chrome.shadows[1], ShadowLayer { x: 0.0, y: 8.0, blur: 24.0, spread: 2.0, opacity: 0.26 });
+    assert_eq!(chrome.shadows[2], ShadowLayer { x: 0.0, y: 2.0, blur: 6.0, spread: 0.0, opacity: 0.32 });
+    assert_eq!(chrome.shadow_reach(), 64.0 + 8.0 + 18.0);
+    assert_eq!((chrome.open_ms, chrome.close_ms), (160, 120));
+    assert!(chrome.blur);
+    // Opening grows from 0.9 and 0 along out cubic; closing only fades.
+    let start = chrome.open_at(0.0);
+    assert_eq!((start.scale, start.opacity), (0.9, 0.0));
+    let end = chrome.open_at(160.0);
+    assert_eq!((end.scale, end.opacity), (1.0, 1.0));
+    let mid = chrome.open_at(80.0);
+    assert!((mid.opacity - 0.875).abs() < 1e-6 && (mid.scale - 0.9875).abs() < 1e-6);
+    let closing = chrome.close_at(60.0);
+    assert_eq!(closing.scale, 1.0);
+    assert!((closing.opacity - 0.125).abs() < 1e-6);
+    // No motion: whole when opening, gone when closing.
+    let still = PopupChrome::of(&tokens(Scheme::PreferDark, true));
+    assert_eq!(still.open_at(0.0).opacity, 1.0);
+    assert_eq!(still.close_at(0.0).opacity, 0.0);
+}
+
+/// Where a tooltip goes under a control (`BarTooltip.qml:85-91`).
+#[test]
+fn a_tooltip_sits_centred_under_its_control_and_keeps_8_px_from_the_edges() {
+    let anchor = AnchorRect { x: 100.0, y: 0.0, width: 32.0, height: 32.0 };
+    assert_eq!(anchor.tooltip_position((80.0, 30.0), (800.0, 600.0)), (76.0, 40.0));
+    let edge = AnchorRect { x: 0.0, y: 0.0, width: 32.0, height: 32.0 };
+    assert_eq!(edge.tooltip_position((80.0, 30.0), (800.0, 600.0)).0, 8.0);
+    let right = AnchorRect { x: 780.0, y: 0.0, width: 32.0, height: 32.0 };
+    assert_eq!(right.tooltip_position((80.0, 30.0), (800.0, 600.0)).0, 800.0 - 80.0 - 8.0);
+}
+
+// ---- Rendered components -------------------------------------------------
+
+fn bar_face(state: BarState) -> Element {
+    bar_control_surface(state, rect().tw_layout(&[w(Dim::Box14), h(Dim::Box1)]))
+        .padding(Space::new(0.0, 0.0))
+        .into_element()
+}
+
+fn bar_rest() -> Element {
+    bar_face(BarState::default())
+}
+fn bar_hover() -> Element {
+    bar_face(BarState { hovered: true, ..BarState::default() })
+}
+fn bar_pressed() -> Element {
+    bar_face(BarState { hovered: true, pressed: true, ..BarState::default() })
+}
+fn bar_selected() -> Element {
+    bar_face(BarState { selected: true, ..BarState::default() })
+}
+
+/// `BarControlSurface.qml`: the face is inset 3 px from a 32 px target, rounded by 5, and shows
+/// pressed over hovered over selected over nothing.
+#[test]
+fn the_bar_control_face_is_inset_3_px_and_rounded_5_px() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("bar-face", bar_hover, (120.0, 80.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let hover = on_stage(&tokens, DeskPaint::Hover);
+        let stage = DeskPaint::Stage.color(&tokens);
+        // The target is 32 px high and as wide as its content (56 px) with the 3 px inset in.
+        assert_close("the face", shot.at(M + 28.0, M + 16.0), hover);
+        assert_close("above the face", shot.at(M + 28.0, M + 1.0), stage);
+        assert_close("below the face", shot.at(M + 28.0, M + 31.0), stage);
+        assert_close("left of the face", shot.at(M + 1.0, M + 16.0), stage);
+        assert_close("just inside the top edge", shot.at(M + 28.0, M + 4.0), hover);
+        // The corner is rounded by 5: the face's own corner pixel is not painted.
+        assert_close("the corner", shot.at(M + 3.6, M + 3.6), stage);
+        assert_close("5 px along the edge", shot.at(M + 9.0, M + 3.6), hover);
+        shot.show("hover");
+    }
+}
+
+#[test]
+fn the_bar_control_face_stacks_pressed_over_hovered_over_selected() {
+    let mut rest = render("bar-face", bar_rest, (120.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let tokens = rest.tokens();
+    assert_close("rest", rest.at(M + 28.0, M + 16.0), DeskPaint::Stage.color(&tokens));
+    let mut selected = render("bar-face", bar_selected, (120.0, 80.0), 1.0, Scheme::PreferDark, false);
+    assert_close("selected", selected.at(M + 28.0, M + 16.0), on_stage(&tokens, DeskPaint::Elevated));
+    let mut pressed = render("bar-face", bar_pressed, (120.0, 80.0), 1.0, Scheme::PreferDark, false);
+    assert_close("pressed", pressed.at(M + 28.0, M + 16.0), on_stage(&tokens, DeskPaint::Pressed));
+}
+
+fn pill_specimen() -> Element {
+    pill([rect().tw_layout(&[w(Dim::Box14), h(Dim::Box1)]).into_element()])
+        .interactive()
+        .into_element()
+}
+
+/// `Pill.qml`: as wide as its content and 12 px, 32 px high, and hovered it shows the hover face.
+#[test]
+fn a_pill_is_its_content_and_12_px_wide_and_shows_hover() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2], LOOKS[5]] {
+        let mut shot = render("pill", pill_specimen, (160.0, 80.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert_close("rest", shot.at(M + 34.0, M + 16.0), stage);
+        shot.hover(M + 34.0, M + 16.0);
+        let hover = on_stage(&tokens, DeskPaint::Hover);
+        // 56 px of content, 6 px each side: the target is 68 wide, the face from 3 to 65.
+        assert_close("hovered face", shot.at(M + 34.0, M + 16.0), hover);
+        assert_close("the face's right end", shot.at(M + 63.0, M + 16.0), hover);
+        assert_close("past the face", shot.at(M + 67.0, M + 16.0), stage);
+        shot.show("hover");
+    }
+}
+
+fn switch_off() -> Element {
+    control_switch(false, |_| {}).into_element()
+}
+fn switch_on() -> Element {
+    control_switch(true, |_| {}).into_element()
+}
+fn app_switch_off() -> Element {
+    switch(false, |_| {}).into_element()
+}
+
+/// `ControlSwitch.qml`: 36 x 20, an opaque off track with a 1 px edge, a 16 px thumb in the text
+/// colour 2 px in; on, the accent with a white thumb at the far end.
+#[test]
+fn the_switch_is_36_by_20_with_the_off_pair_and_a_16_px_thumb() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("switch-off", switch_off, (100.0, 60.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        assert_close("off track", shot.at(M + 30.0, M + 10.0), DeskPaint::SwitchOffTrack.color(&tokens));
+        assert_close("off thumb", shot.at(M + 10.0, M + 10.0), DeskPaint::Text.color(&tokens));
+        assert_close("off edge", shot.at(M + 26.0, M + 0.4), DeskPaint::SwitchOffOutline.color(&tokens));
+        assert_close("past the track", shot.at(M + 39.0, M + 10.0), DeskPaint::Stage.color(&tokens));
+        assert_close("below the track", shot.at(M + 20.0, M + 21.5), DeskPaint::Stage.color(&tokens));
+        // The thumb is 16 px: 2 px of track show before it and after it.
+        assert_close("track before the thumb", shot.at(M + 1.5, M + 10.0), DeskPaint::SwitchOffTrack.color(&tokens));
+        shot.show("off");
+
+        let mut shot = render("switch-on", switch_on, (100.0, 60.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        assert_close("on track", shot.at(M + 6.0, M + 10.0), tokens.accent);
+        assert_close("on thumb", shot.at(M + 26.0, M + 10.0), Paint::Knob.color(&tokens));
+        shot.show("on");
+    }
+}
+
+/// Hovered the track takes white at 8 %, pressed black at 16 %.
+#[test]
+fn the_switch_hover_and_press_layers_are_white_8_and_black_16() {
+    let mut shot = render("switch-off", switch_off, (100.0, 60.0), 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    let track = DeskPaint::SwitchOffTrack.color(&tokens);
+    shot.hover(M + 30.0, M + 10.0);
+    let hovered = over(Color::from_argb(20, 255, 255, 255), track);
+    assert_close("hover", shot.at(M + 30.0, M + 10.0), hovered);
+    shot.press(M + 30.0, M + 10.0);
+    let pressed = over(Color::from_argb(41, 0, 0, 0), track);
+    assert_close("pressed", shot.at(M + 30.0, M + 10.0), pressed);
+    shot.release(M + 30.0, M + 10.0);
+}
+
+/// The app's switch is untouched by the skin: its off track is the control fill.
+#[test]
+fn the_app_switch_keeps_its_look() {
+    let mut shot = render("switch-app", app_switch_off, (100.0, 60.0), 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    assert_close("app off track", shot.at(M + 30.0, M + 10.0), Paint::Control.color(&tokens));
+}
+
+fn rail() -> Element {
+    segment_rail(
+        vec![("a".into(), "One".into()), ("b".into(), "Two".into()), ("c".into(), "Three".into())],
+        "b",
+        |_: String| {},
+    )
+    .into_element()
+}
+
+fn the_app_rail() -> Element {
+    segmented(vec![("a".into(), "One".into()), ("b".into(), "Two".into())], "a", |_: String| {})
+        .into_element()
+}
+
+/// `SegmentedControl.qml`: 32 px high, a 9 px elevated rail, the selected segment in the hover
+/// colour inside it.
+#[test]
+fn the_rail_is_32_px_with_the_selected_segment_in_the_hover_colour() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("rail", rail, (300.0, 80.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let elevated = on_stage(&tokens, DeskPaint::Elevated);
+        // The rail's padding, 2 px in.
+        assert_close("the rail's inset", shot.at(M + 2.0, M + 16.0), elevated);
+        assert_close("above the rail", shot.at(M + 60.0, M - 2.0), DeskPaint::Stage.color(&tokens));
+        assert_close("below the rail", shot.at(M + 60.0, M + 34.0), DeskPaint::Stage.color(&tokens));
+        // The unselected first segment is the rail itself.
+        assert_close("an unselected segment", shot.at(M + 14.0, M + 5.0), elevated);
+        // The selected second one is the hover layer over the rail. Find it on the row's middle.
+        let hover = over(DeskPaint::Hover.color(&tokens), elevated);
+        let mut found = false;
+        for x in (30..200).step_by(2) {
+            if close(shot.at(M + x as f32, M + 5.0), hover, 3) {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "no pixel of the rail's top band is the selected segment's hover colour");
+        shot.show("rail");
+    }
+}
+
+#[test]
+fn the_app_rail_keeps_its_look() {
+    let mut shot = render("rail-app", the_app_rail, (300.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    assert_close("app rail", shot.at(M + 2.0, M + 16.0), Paint::Control.color(&tokens));
+}
+
+fn seek_half() -> Element {
+    seek_slider(0.5, |_| {}).width(Dim::Field).into_element()
+}
+
+/// `SeekSlider.qml`: a 36 px row, the track 6 px between the handle's end centres, the fill in
+/// the text colour to the thumb.
+#[test]
+fn the_seek_slider_track_is_6_px_and_filled_in_the_text_colour() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("seek", seek_half, (300.0, 80.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let centre = M + 18.0;
+        // The row is 240 wide: the track runs 10 to 230, the thumb centre at 120.
+        assert_close("fill", shot.at(M + 40.0, centre), DeskPaint::Text.color(&tokens));
+        assert_close("track", shot.at(M + 200.0, centre), on_stage(&tokens, DeskPaint::Outline));
+        // 6 px thick: 2.5 px above the centre is in, 3.6 px is out.
+        assert_close("track edge in", shot.at(M + 200.0, centre - 2.5), on_stage(&tokens, DeskPaint::Outline));
+        assert_close("track edge out", shot.at(M + 200.0, centre - 3.8), DeskPaint::Stage.color(&tokens));
+        // The thumb is 16 px in the text colour, with its 1 px elevated edge.
+        assert_close("thumb", shot.at(M + 120.0, centre), DeskPaint::Text.color(&tokens));
+        assert_close("left of the track", shot.at(M + 4.0, centre), DeskPaint::Stage.color(&tokens));
+        shot.show("rest");
+    }
+}
+
+/// Hovered, the track thickens to 8 px and the fill turns to the accent.
+#[test]
+fn the_seek_slider_thickens_and_takes_the_accent_under_the_pointer() {
+    let mut shot = render("seek", seek_half, (300.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    let centre = M + 18.0;
+    shot.hover(M + 200.0, centre);
+    assert_close("accent fill", shot.at(M + 40.0, centre), tokens.accent);
+    assert_close("8 px track", shot.at(M + 180.0, centre - 3.5), on_stage(&tokens, DeskPaint::Outline));
+    // The preview of the value under the pointer: muted at 32 % over the track.
+    let preview = over(DeskPaint::Muted.color(&tokens).with_af32(0.32), on_stage(&tokens, DeskPaint::Outline));
+    assert_close("preview", shot.at(M + 130.0, centre - 2.0), preview);
+    shot.show("hover");
+}
+
+fn seek_boost() -> Element {
+    seek_slider(1.25, |_| {}).range(0.0, 1.5).warning_from(1.0).width(Dim::Field).into_element()
+}
+
+/// The boost zone: past the limit the fill is the warning colour, the marker sits at the limit.
+#[test]
+fn the_seek_slider_draws_the_boost_zone_in_the_warning_colour() {
+    let mut shot = render("seek-boost", seek_boost, (300.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    let centre = M + 18.0;
+    // The limit is at 2/3 of the 220 px track from x = 10: 156.7. The value is at 5/6: 193.3.
+    assert_close("before the limit", shot.at(M + 100.0, centre), DeskPaint::Text.color(&tokens));
+    assert_close("in the boost", shot.at(M + 175.0, centre), DeskPaint::SliderWarning.color(&tokens));
+    assert_close("empty past the value", shot.at(M + 215.0, centre), on_stage(&tokens, DeskPaint::Outline));
+    shot.show("boost");
+}
+
+fn card_tree() -> Element {
+    popup_card(rect().tw_layout(&[w_full(), h(Dim::Box12)])).into_element()
+}
+fn card_host() -> Element {
+    popup_card(rect().tw_layout(&[w_full(), h(Dim::Box12)])).draw(ChromeDraw::Host).into_element()
+}
+
+/// `ShellPopup.qml`: 320 px, the fill translucent over what is behind, corners of 20, content
+/// 16 px in. Drawn by the host, the tree paints a square fill and leaves the corners to it.
+#[test]
+fn a_popup_card_is_320_wide_rounded_20_and_drawn_by_the_tree_or_the_host() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("card", card_tree, (400.0, 200.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Popup);
+        assert_close("card fill", shot.at(M + 160.0, M + 40.0), fill);
+        // 80 px tall: 48 of content and 16 above and below.
+        assert_close("below the card", shot.at(M + 160.0, M + 100.0), DeskPaint::Stage.color(&tokens));
+        // The corner of radius 20 leaves its outermost pixel to what is behind.
+        let corner = shot.at(M + 1.0, M + 1.0);
+        assert!(
+            close(corner, DeskPaint::Stage.color(&tokens), 40) && !close(corner, fill, 6),
+            "a rounded corner shows the backdrop, drew {}",
+            colour_to_hex(corner)
+        );
+        shot.show("tree");
+
+        let mut shot = render("card-host", card_host, (400.0, 200.0), scale, scheme, flat);
+        assert_close("host fill", shot.at(M + 160.0, M + 40.0), fill);
+        assert_close("host corner is square", shot.at(M + 1.0, M + 1.0), fill);
+        shot.show("host");
+    }
+}
+
+fn bubble() -> Element {
+    tooltip_bubble("Volume: 40%").into_element()
+}
+fn bubble_wrapped() -> Element {
+    tooltip_bubble(
+        "A long explanation that has to wrap because it is much wider than three hundred and twenty pixels of room",
+    )
+    .into_element()
+}
+
+/// `TooltipBubble.qml`: dark in both schemes, rounded 12, text 12 px from the sides.
+#[test]
+fn a_tooltip_is_dark_glass_in_both_schemes() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("tooltip", bubble, (300.0, 120.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::TooltipSurface);
+        assert_close("the bubble", shot.at(M + 6.0, M + 15.0), fill);
+        let corner = shot.at(M + 1.0, M + 1.0);
+        assert!(!close(corner, fill, 6), "the corner of radius 12 is rounded, drew {}", colour_to_hex(corner));
+        shot.show("line");
+    }
+}
+
+/// The bubble never grows past 320 px: long text wraps inside it.
+#[test]
+fn a_long_tooltip_wraps_inside_320_px() {
+    let mut shot = render("tooltip", bubble_wrapped, (500.0, 200.0), 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    let fill = on_stage(&tokens, DeskPaint::TooltipSurface);
+    assert_close("inside the 320 px", shot.at(M + 300.0, M + 5.0), fill);
+    assert_close("past 320 px", shot.at(M + 330.0, M + 5.0), DeskPaint::Stage.color(&tokens));
+    shot.show("wrapped");
+}
+
+fn app_icon_button() -> Element {
+    icon_button(Icon::Refresh, |_: ()| {}).into_element()
+}
+
+fn bar_button() -> Element {
+    desk_icon_button("audio-volume-high-symbolic", "Volume", |_: ()| {}).bar().into_element()
+}
+
+/// `IconButton.qml` on the bar: 32 px, the bar control's face under the pointer.
+#[test]
+fn a_bar_icon_button_is_32_px_and_shows_the_bar_face() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[3]] {
+        let mut shot = render("bar-button", bar_button, (100.0, 80.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        shot.hover(M + 4.0, M + 16.0);
+        let hover = on_stage(&tokens, DeskPaint::Hover);
+        assert_close("the face", shot.at(M + 5.0, M + 16.0), hover);
+        assert_close("outside the 32 px", shot.at(M + 34.0, M + 16.0), DeskPaint::Stage.color(&tokens));
+        shot.show("hover");
+    }
+    // The app's icon button stays 36 px.
+    let mut app = render("app-button", app_icon_button, (100.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let tokens = app.tokens();
+    assert_close("beside the 36 px app button", app.at(M + 37.0, M + 16.0), DeskPaint::Stage.color(&tokens));
+}
+
+fn button_primary() -> Element {
+    desk_button("Connect", |_: ()| {}).tone(ButtonTone::Primary).into_element()
+}
+
+/// `ActionButton.qml`: 36 px high, the accent fill when primary and its radius 8.
+#[test]
+fn a_primary_button_is_the_accent_36_px_high() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2]] {
+        let mut shot = render("button", button_primary, (200.0, 80.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        assert_close("fill", shot.at(M + 4.0, M + 18.0), tokens.accent);
+        assert_close("below the 36 px", shot.at(M + 20.0, M + 37.5), DeskPaint::Stage.color(&tokens));
+        assert_close("corner of radius 8", shot.at(M + 0.8, M + 0.8), DeskPaint::Stage.color(&tokens));
+        shot.show("primary");
+    }
+}
+
+fn count_specimen() -> Element {
+    animated_count(7).into_element()
+}
+
+/// A count is a clipped box at least 16 px tall, as `AnimatedCount.implicitHeight` is.
+#[test]
+fn a_count_shows_its_number_in_a_box_16_px_tall() {
+    let mut shot = render("count", count_specimen, (100.0, 60.0), 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    // Text pixels exist inside the box and none above it.
+    let mut ink = false;
+    for x in 0..14 {
+        for y in 0..16 {
+            if close(shot.at(M + x as f32, M + y as f32), DeskPaint::Text.color(&tokens), 40) {
+                ink = true;
+            }
+        }
+    }
+    assert!(ink, "the count draws its digit");
+    shot.show("seven");
+}

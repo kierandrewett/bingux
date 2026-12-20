@@ -1,5 +1,8 @@
 //! The switch: `ControlSwitch.qml`. A 36 x 20 pill, accent when on and
-//! elevated with a 1 px outline when off, with a 16 px thumb inset 2 px.
+//! elevated with a 1 px outline when off, with a 16 px thumb inset 2 px. The desktop skin
+//! ([`Switch::desktop`]) is the shell's: an opaque off track with an edge that reads 3:1
+//! on a popup, a state layer of white at 8 % under the pointer and black at 16 % while
+//! pressed, no thumb shadow, and a 1 px text-coloured edge for keyboard focus.
 
 use accesskit::Toggled;
 use freya::animation::*;
@@ -26,6 +29,7 @@ pub struct Switch {
     enabled: bool,
     on_toggle: EventHandler<bool>,
     semantics: Option<Semantics>,
+    desktop: bool,
 }
 
 pub fn switch(on: bool, on_toggle: impl Into<EventHandler<bool>>) -> Switch {
@@ -34,6 +38,7 @@ pub fn switch(on: bool, on_toggle: impl Into<EventHandler<bool>>) -> Switch {
         enabled: true,
         on_toggle: on_toggle.into(),
         semantics: None,
+        desktop: false,
     }
 }
 
@@ -47,6 +52,12 @@ impl Switch {
     /// row: a label of its own for a switch outside one, a hint.
     pub fn semantics(mut self, semantics: Semantics) -> Self {
         self.semantics = Some(semantics);
+        self
+    }
+
+    /// Draw the shell's look: see the module docs. [`crate::desktop::control_switch`].
+    pub fn desktop(mut self) -> Self {
+        self.desktop = true;
         self
     }
 }
@@ -79,8 +90,33 @@ impl Component for Switch {
         let field = use_field_label();
         let semantics = self.semantics.clone();
 
-        let track = if on { Paint::Accent } else { Paint::Control };
-        let thumb = thumb_paint(on);
+        let desktop = self.desktop;
+        let track = if on {
+            Paint::Accent
+        } else if desktop {
+            Paint::Desk(DeskPaint::SwitchOffTrack)
+        } else {
+            Paint::Control
+        };
+        let thumb = if desktop && !on {
+            Paint::Desk(DeskPaint::Text)
+        } else {
+            thumb_paint(on)
+        };
+        let keyboard = focus() == Focus::Keyboard;
+        // The edge: the app's outline when off; the shell's off edge when off and a text edge
+        // while the keyboard is on it (`ControlSwitch.qml:20-21`).
+        let edge = if desktop && keyboard {
+            Some(Line::Edge(Paint::Desk(DeskPaint::Text)))
+        } else if !on {
+            Some(if desktop {
+                Line::Edge(Paint::Desk(DeskPaint::SwitchOffOutline))
+            } else {
+                Line::Outline
+            })
+        } else {
+            None
+        };
         let pressed = enabled && pressing();
         let thumb_width = if pressed {
             Dim::SwitchThumbPressed.px()
@@ -106,7 +142,7 @@ impl Component for Switch {
             Function::Cubic,
         );
 
-        rect()
+        let face = rect()
             .component("Switch")
             .published(|| Published::call("switch").arg(Prop::flag("on", self.on).live()))
             .a11y_id(a11y_id)
@@ -129,7 +165,9 @@ impl Component for Switch {
                     bg(track),
                 ],
             )
-            .maybe(!on, |element| element.tw(&tokens, &[border(Line::Outline)]))
+            .maybe(edge.is_some(), |element| {
+                element.tw(&tokens, &[border(edge.unwrap_or(Line::Outline))])
+            })
             .maybe(!enabled, |element| element.opacity(DISABLED_OPACITY))
             // At compact density the hit area reads the hover (see `hit_area`): the
             // switch's own box ends at its face, so a pointer in the ring never reaches it.
@@ -177,7 +215,21 @@ impl Component for Switch {
                 &tokens,
                 &[
                     rounded(Radius::Pill),
-                    surface(Paint::Transparent, enabled && hovering(), pressed, false),
+                    if desktop {
+                        // `ControlSwitch.qml:22-33`: white at 8 % under the pointer, black at
+                        // 16 % while pressed.
+                        fill(if !enabled {
+                            Paint::Transparent.color(&tokens)
+                        } else if pressed {
+                            Paint::Backdrop.color(&tokens).with_af32(0.16)
+                        } else if hovering() {
+                            Paint::Knob.color(&tokens).with_af32(0.08)
+                        } else {
+                            Paint::Transparent.color(&tokens)
+                        })
+                    } else {
+                        surface(Paint::Transparent, enabled && hovering(), pressed, false)
+                    },
                 ],
             ))
             .child(
@@ -189,15 +241,8 @@ impl Component for Switch {
                             .left(thumb_x),
                     )
                     .width(Size::px(thumb_w))
-                    .tw(
-                        &tokens,
-                        &[
-                            h(Dim::SwitchThumb),
-                            rounded(Radius::Pill),
-                            bg(thumb),
-                            shadow(Elevation::Knob),
-                        ],
-                    ),
+                    .tw(&tokens, &[h(Dim::SwitchThumb), rounded(Radius::Pill), bg(thumb)])
+                    .maybe(!desktop, |thumb| thumb.tw(&tokens, &[shadow(Elevation::Knob)])),
             )
             // At compact density the painted switch is 28 px tall and a finger
             // needs 44: the hit area is widened, the drawing is not.
@@ -205,6 +250,11 @@ impl Component for Switch {
                 let face = (Dim::SwitchWidth.px(), Dim::SwitchHeight.px());
                 hit_area(face, (face.0.max(TOUCH_MIN), TOUCH_MIN), hovering, pressing)
             }))
-            .focusable(focus())
+            ;
+        if desktop {
+            face.into_element()
+        } else {
+            face.focusable(focus()).into_element()
+        }
     }
 }
