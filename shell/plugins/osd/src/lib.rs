@@ -1,0 +1,203 @@
+//! `osd`: the on-screen display: a card for volume, microphone and brightness feedback, on every output.
+//!
+//! ```kdl
+//! osd {
+//!     path "/path/to/bingux-shell-osd"
+//!     dock-clearance 104   // logical pixels from the bottom edge to the top of the dock, default 104
+//! }
+//! ```
+//!
+//! The card is 360 by 100 logical pixels, centred along the bottom of each output, `dock-clearance` plus 16 pixels up (the
+//! QML put it 16 pixels over the dock: the dock's surface, its padding and the dock's own padding make 104 with the default
+//! 72 pixel icons). It is a tight `overlay` buffer node that takes no input and never the keyboard, so a click goes through
+//! it to the window below. Its look (corners of 24, the two 1 px outlines) is node effects; the picture is [`OsdCard`].
+//!
+//! Environment, read once as the QML shell reads it: `BINGUX_REDUCED_MOTION=1` plays every motion in no time. The
+//! compositor's own reduced-motion setting and a renderer with no programs (the flat palette) do the same.
+//!
+//! # What shows a card
+//!
+//! - **Volume and microphone**: the default output and input of Gnoblin's audio service ([`service`], [`audio`]), by the
+//!   rule `bingux-statusd` used: a level that moved by more than 0.004 or a mute that flipped on the same default device,
+//!   gathered over 50 ms.
+//! - **Brightness and other status cards**: the card supports them ([`bingux_ui::desktop::OsdReading::status`]), and
+//!   [`Osd::show`] takes any record, but nothing in the shell produces one. Nor did the QML.
+//! - **The compositor's own OSD requests** (`gnoblin.osd.requested`): Gnoblin has no equivalent event, so they are not shown.
+//!
+//! A record is on show for 1.5 s from the moment it is read; a newer one for the same monitor replaces it and restarts the
+//! clock.
+//!
+//! [`OsdCard`]: bingux_ui::desktop::OsdCard
+
+pub mod audio;
+pub mod service;
+pub mod state;
+pub mod surface;
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use bingux_shell_host::{Anchor, Attach, Band, Content, Margin, Shell, Size, SurfaceSpec};
+use bingux_ui::desktop::OsdReading;
+use bingux_ui::style::{Desk, Dim};
+use gnoblin::{Gnoblin, LogLevel};
+
+use crate::state::{Record, Targets};
+use crate::surface::{Hub, OsdContent};
+
+/// The gap between the card and what is under it, `Theme.gap * 2`.
+const ABOVE_DOCK: u32 = 16;
+
+/// The distance from the bottom edge to the top of the dock when the config says nothing: the dock's surface of 88 pixels,
+/// plus its padding of 8 and the 8 pixels the QML adds (`dockTopFromBottom + dockPadding`).
+pub const DOCK_CLEARANCE: u32 = 104;
+
+/// What the config block says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// Logical pixels from the bottom edge to the top of the dock.
+    pub dock_clearance: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            dock_clearance: DOCK_CLEARANCE,
+        }
+    }
+}
+
+/// The OSD: the records on show, and the surface that draws them.
+#[derive(Clone)]
+pub struct Osd {
+    hub: Rc<Hub>,
+    config: Config,
+}
+
+impl Osd {
+    /// An OSD with nothing to show.
+    pub fn new(config: Config) -> Self {
+        Self {
+            hub: Hub::new(),
+            config,
+        }
+    }
+
+    /// The surface's spec: bottom centre, tight to the card, above the dock, taking no input.
+    pub fn spec(&self) -> SurfaceSpec {
+        let mut spec = SurfaceSpec::new(
+            "bingux-osd",
+            Band::Overlay,
+            Anchor::BOTTOM,
+            Size {
+                width: Dim::DeskOsd.px().round() as u32,
+                height: Desk::OSD_HEIGHT.round() as u32,
+            },
+        );
+        spec.margin = Margin {
+            bottom: self.config.dock_clearance + ABOVE_DOCK,
+            ..Margin::default()
+        };
+        spec.input = false;
+        spec
+    }
+
+    /// Puts the card on `shell`.
+    pub fn install<S: bingux_shell_host::Stage>(&self, shell: &mut Shell<S>) {
+        let hub = Rc::clone(&self.hub);
+        shell.add_surface(
+            self.spec(),
+            Box::new(move |attach: &Attach| -> Box<dyn Content> {
+                Box::new(OsdContent::new(Rc::clone(&hub), attach))
+            }),
+        );
+    }
+
+    /// Shows `reading` on the outputs `targets` names, from `now`.
+    pub fn show(&self, monitor: u32, targets: Targets, reading: OsdReading, now: Instant) {
+        self.hub.state.borrow_mut().show(
+            Record {
+                monitor,
+                targets,
+                reading,
+            },
+            now,
+        );
+        self.hub.wake();
+    }
+}
+
+/// What `osd::show ICON LABEL [LEVEL [MAX]]` asks for: a card on every output. A status (no level) when `LEVEL` is left out.
+///
+/// The export is the way into the OSD for anything that is not the audio service: a `call` shortcut in `config.kdl`,
+/// `gnoblinctl plugin call osd::show display-brightness-symbolic "" 0.72`, or the plugin that one day produces brightness.
+fn export_show(g: &Gnoblin, osd: Osd) -> gnoblin::Result<()> {
+    use gnoblin::Val;
+    g.host().export("osd::show", move |args| {
+        let text = |at: usize| match args.get(at) {
+            Some(Val::Text(text)) => text.clone(),
+            _ => String::new(),
+        };
+        let number = |at: usize, default: f64| match args.get(at) {
+            Some(Val::Double(number)) => *number,
+            Some(Val::Int(number)) => *number as f64,
+            Some(Val::Uint(number)) => *number as f64,
+            _ => default,
+        };
+        let (icon, label) = (text(0), text(1));
+        if icon.is_empty() {
+            return Ok(Val::Text("osd::show takes an icon name first".to_owned()));
+        }
+        let reading = if args.len() > 2 {
+            OsdReading::new(icon, label, number(2, -1.0), number(3, 1.0))
+        } else {
+            OsdReading::status(icon, label)
+        };
+        osd.show(0, Targets::All, reading, Instant::now());
+        Ok(Val::Text("shown".to_owned()))
+    })?;
+    Ok(())
+}
+
+/// A config setting that is a whole number.
+fn whole(block: &gnoblin::config::Block, name: &str, default: u32) -> u32 {
+    block
+        .get(name)
+        .ok()
+        .flatten()
+        .and_then(|node| node.int().ok())
+        .and_then(|number| u32::try_from(number).ok())
+        .unwrap_or(default)
+}
+
+/// The plugin: installs the card, follows the audio service and runs the shell until the compositor stops the plugin.
+///
+/// # Errors
+///
+/// A subscription to the compositor was refused.
+pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    let block = g.config()?;
+    let config = Config {
+        dock_clearance: whole(&block, "dock-clearance", DOCK_CLEARANCE),
+    };
+    let osd = Osd::new(config);
+    let producer = osd.clone();
+    let osd_for_export = osd.clone();
+    let host = g.host().clone();
+    bingux_shell_host::start(g, move |shell| osd.install(shell))?;
+    let publish: service::Publish = Rc::new(move |reading| {
+        producer.show(0, Targets::All, reading, Instant::now());
+    });
+    export_show(g, osd_for_export)?;
+    match service::start(g, publish) {
+        // The feed lives as long as the plugin: the listeners end with it.
+        Ok(feed) => std::mem::forget(feed),
+        Err(error) => host.log_at(
+            LogLevel::Warn,
+            &format!(
+                "osd: the audio service is not available, so volume changes show no card: {error}"
+            ),
+        ),
+    }
+    Ok(())
+}

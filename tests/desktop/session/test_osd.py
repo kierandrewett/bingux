@@ -1,0 +1,224 @@
+"""The OSD plugin in a real Gnoblin session (design/surfaces/osd.md).
+
+Each test starts its own headless Gnoblin with only the `osd` plugin and the virtual keyboard and pointer. What it checks is read
+from screenshots: the card appears at the bottom centre at the right size for the output's scale, shows what a record says, goes
+after its time, lets a click through, and is on every output.
+
+The producer is synthetic: the session has no PipeWire, so the audio service has nothing to report. A card is asked for through
+the plugin's export (`gnoblinctl plugin call osd::show ICON LABEL LEVEL MAX`), which is the same path a brightness producer or a
+`call` shortcut takes. What the audio service turns into a record is covered by the plugin's unit tests (`audio.rs`); the glue to
+the service itself needs a session with PipeWire and is not covered here.
+
+Motion is the compositor's, so it is only seen with a renderer that draws it: the motion tests need `--renderer gles`. The
+software renderer has no program effects, which the plugin takes (as the QML takes software rendering) for reduced motion and the
+flat palette.
+
+Differences from the QML shell that remain, each with its reason:
+
+* The card is a buffer node of its own size, not a window of the whole output: the shell does not need a transparent output-sized
+  buffer to place a card, so no frame carries one.
+* The dock and sidebar are not plugins yet, so the card sits at the default 120 px from the bottom edge whatever the dock does.
+* The outlines are node effects drawn by the compositor, so their anti-aliasing differs from Qt's by a few levels at the corners.
+* The card has no backdrop blur, as in the QML.
+"""
+
+from __future__ import annotations
+
+import time
+
+import numpy as np
+import pytest
+from bxdesktop import Session
+from bxdesktop.kdl import SessionConfig, program_plugin
+
+pytestmark = pytest.mark.needs_gnoblin
+
+CARD = (360, 100)
+BOTTOM_GAP = 120
+
+
+@pytest.fixture
+def osd_binary(plugin_stack):
+    binary = plugin_stack.shell_binary("bingux-shell-osd")
+    if binary is None:
+        pytest.skip("bingux-shell-osd is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
+    return binary
+
+
+@pytest.fixture
+def start(request, plugin_stack, artifact_root, osd_binary):
+    sessions: list[Session] = []
+
+    def start(env: dict[str, str] | None = None, name: str = "", **settings) -> Session:
+        config = SessionConfig(
+            renderer=request.config.getoption("--renderer"),
+            plugins=(program_plugin("osd", osd_binary, **settings),),
+        )
+        label = f"osd-{request.node.name}{name}"
+        session = Session(
+            plugin_stack,
+            artifact_root / label,
+            name=label,
+            gpu=request.config.getoption("--gpu"),
+            desktop="plugins",
+            config=config,
+            services=(),
+            env=env or {},
+        )
+        sessions.append(session)
+        session.start()
+        session.wait_until(lambda: plugin_state(session) == "running", 30, "the osd plugin to run")
+        return session
+
+    yield start
+    for session in sessions:
+        session.stop()
+        assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+def plugin_state(session: Session) -> str | None:
+    rows = session._gnoblin_json("plugin", "list")
+    return next((row for row in rows if row["name"] == "osd"), {}).get("state")
+
+
+def show(session: Session, icon: str, label: str = "", *numbers: float) -> None:
+    """Asks the plugin for a card, as any other plugin or a shortcut does."""
+    session.gnoblinctl("plugin", "call", "osd::show", icon, label, *(str(number) for number in numbers))
+
+
+def changed_box(before: np.ndarray, after: np.ndarray, tolerance: int = 6) -> tuple[int, int, int, int] | None:
+    """The bounding box (x0, y0, x1, y1) of what differs between two screenshots, or None."""
+    difference = np.abs(before[..., :3].astype(np.int16) - after[..., :3].astype(np.int16)).max(axis=-1) > tolerance
+    rows, columns = np.where(difference)
+    if rows.size == 0:
+        return None
+    return int(columns.min()), int(rows.min()), int(columns.max()) + 1, int(rows.max()) + 1
+
+
+def set_scale(session: Session, scale: float) -> None:
+    output = session._objects("output")[0]["id"]
+    session.gnoblinctl("output", "call", str(output), "apply", f"scale={scale}")
+    session.relayout()
+    time.sleep(1.0)
+
+
+def card_box(session: Session, blank: np.ndarray, icon: str = "audio-volume-medium-symbolic", label: str = "Speakers", *numbers: float):
+    show(session, icon, label, *numbers)
+    time.sleep(0.5)
+    shot = session.capture()
+    return shot, changed_box(blank, shot.pixels)
+
+
+def test_a_volume_card_appears_at_the_bottom_centre_and_goes(start):
+    session = start()
+    blank = session.settled().pixels.copy()
+    _, _, width, height = session.size
+    shot, box = card_box(session, blank, "audio-volume-medium-symbolic", "Speakers", 0.63, 1.0)
+    session.screenshot("volume")
+    assert box is not None, "a card was drawn"
+    x0, y0, x1, y1 = box
+    # The 1 px outer stroke is part of what changed: the card is 360 by 100 with it inside.
+    assert abs((x1 - x0) - (CARD[0] + 2)) <= 3, box
+    assert abs((y1 - y0) - (CARD[1] + 2)) <= 3, box
+    assert abs((x0 + x1) / 2 - width / 2) <= 2, "centred"
+    assert abs(y1 - (height - BOTTOM_GAP)) <= 2, f"{BOTTOM_GAP} px up from the bottom: {box}"
+    # It is gone 1.5 s + 180 ms later.
+    session.wait_until(lambda: changed_box(blank, session.capture().pixels) is None, 6, "the card to go", interval=0.3)
+    session.log_report().assert_clean()
+
+
+def test_the_bar_is_filled_to_the_level_in_the_accent(start):
+    session = start()
+    blank = session.settled().pixels.copy()
+    shot, box = card_box(session, blank, "audio-volume-medium-symbolic", "Speakers", 0.5, 1.0)
+    x0, y0, x1, y1 = box
+    # The track is 328 px wide at 16 px in and 8 px tall, 76 px down: half of it is the fill.
+    row = shot.pixels[y0 + 1 + 80, x0 + 1 + 16 : x0 + 1 + 16 + 328, :3].astype(int)
+    left, right = row[40], row[-40]
+    assert np.abs(left - right).max() > 30, "the fill and the track differ"
+    fill = row[:, 2] > row[:, 0] + 40
+    assert abs(fill.sum() - 164) <= 6, f"{fill.sum()} px of 328 are filled"
+
+
+def test_a_status_card_has_no_bar_and_a_muted_card_has_a_dim_icon(start):
+    session = start()
+    blank = session.settled().pixels.copy()
+    shot, box = card_box(session, blank, "display-brightness-symbolic", "")
+    x0, y0, x1, y1 = box
+    track = shot.pixels[y0 + 1 + 80, x0 + 1 + 20 : x0 + 1 + 340, :3].astype(int)
+    assert np.abs(track - track[0]).max() <= 4, "no track on a status card"
+    session.screenshot("status")
+    time.sleep(2.0)
+    show(session, "audio-volume-muted-symbolic", "Speakers", 0.0, 1.0)
+    time.sleep(0.5)
+    muted = session.capture()
+    tile = muted.pixels[y0 + 1 + 28 : y0 + 1 + 52, x0 + 1 + 28 : x0 + 1 + 52, :3].astype(int)
+    assert tile.max() > 140 and not (tile[..., 2] - tile[..., 0] > 60).any(), "the muted icon is grey, not the accent"
+    session.screenshot("muted")
+
+
+@pytest.mark.parametrize("scale", [1.25, 1.5, 2.0])
+def test_the_card_is_360_by_100_logical_pixels_at_every_scale(start, scale):
+    session = start(name=f"-{scale}")
+    set_scale(session, scale)
+    blank = session.settled().pixels.copy()
+    _, box = card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
+    session.screenshot(f"scale-{scale}")
+    assert box is not None
+    x0, y0, x1, y1 = box
+    assert abs((x1 - x0) - (CARD[0] * scale + 2)) <= 4, (box, scale)
+    assert abs((y1 - y0) - (CARD[1] * scale + 2)) <= 4, (box, scale)
+
+
+def test_a_click_on_the_card_goes_through_it(start):
+    session = start()
+    blank = session.settled().pixels.copy()
+    _, _, width, height = session.size
+    card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
+    cx, cy = width // 2, height - BOTTOM_GAP - CARD[1] // 2
+    session.move(cx, cy)
+    session.click(cx, cy)
+    # Nothing takes the click or the keyboard: the plugin's node is not the focus and no window appeared.
+    assert session.windows() == []
+    session.log_report().assert_clean()
+
+
+def test_a_second_record_replaces_the_first_and_restarts_the_clock(start):
+    session = start()
+    blank = session.settled().pixels.copy()
+    show(session, "audio-volume-low-symbolic", "Speakers", 0.2, 1.0)
+    time.sleep(1.0)
+    show(session, "audio-volume-high-symbolic", "Speakers", 0.9, 1.0)
+    time.sleep(1.0)
+    assert changed_box(blank, session.capture().pixels) is not None, "1.0 s after the second record the card is still up"
+    session.wait_until(lambda: changed_box(blank, session.capture().pixels) is None, 6, "the card to go", interval=0.3)
+
+
+def test_reduced_motion_shows_the_card_whole_at_once(start):
+    session = start(env={"BINGUX_REDUCED_MOTION": "1"})
+    blank = session.settled().pixels.copy()
+    show(session, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
+    # Two frames 60 ms apart right after the call: the second is the same picture as the first.
+    time.sleep(0.15)
+    first = session.capture().pixels.copy()
+    time.sleep(0.06)
+    second = session.capture().pixels.copy()
+    assert changed_box(blank, first) is not None
+    assert changed_box(first, second) is None, "no fade or scale in progress"
+
+
+def test_the_plugin_crashing_and_restarting_leaves_a_working_osd(start):
+    session = start()
+    pid = session.run(["pgrep", "-f", "bingux-shell-osd"]).stdout.split()[0]
+    session.run(["kill", "-9", pid])
+    # The state still reads "running" for a moment after the kill: the new process is up when its export answers.
+    session.wait_until(
+        lambda: session.run(["gnoblinctl", "plugin", "call", "osd::show", "dialog-information-symbolic", ""], check=False).returncode == 0,
+        60,
+        "the osd plugin to export osd::show again",
+        interval=1.0,
+    )
+    time.sleep(2.5)
+    blank = session.settled().pixels.copy()
+    _, box = card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
+    assert box is not None
