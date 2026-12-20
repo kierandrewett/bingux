@@ -134,7 +134,6 @@ SidebarTasks 1.0 SidebarTasks.qml
 
 HardwareDetails 1.0 HardwareDetails.qml
 
-BarReorderHandle 1.0 BarReorderHandle.qml
 ReorderSlide 1.0 ReorderSlide.qml
 NotesContextMenu 1.0 NotesContextMenu.qml
 

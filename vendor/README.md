@@ -1,9 +1,9 @@
 # Vendored Freya crates
 
-Copies of `freya-core`, `freya-winit`, `freya-components` and `freya-animation` 0.5.0-rc.10, used
-through `[patch.crates-io]` in `crates/ui`, `apps/settings`,
-`apps/taxonomy`, `apps/files` and `apps/preview`. Every app lists all four, so the whole
-Freya stack resolves one `freya-core`; a manifest that patches only some of them fails to build.
+Copies of `freya-core`, `freya-winit`, `freya-components` and `freya-animation` 0.5.0-rc.10, plus
+`torin` and `winit`, used through `[patch.crates-io]` in `crates/ui` and every app in `apps/`.
+Every manifest lists all six, so the whole Freya stack resolves one `freya-core`; a manifest that
+patches only some of them fails to build.
 The changes are panic resilience (`freya-core`, `freya-winit`) and scroll feel for a desktop:
 
 - `freya-core/src/guard.rs` (new), `runner.rs`, `element.rs`, `helpers.rs`, `event_handler.rs`,
@@ -261,7 +261,7 @@ settings and catches panics itself.
 
 ## `torin` and right to left
 
-`torin` 0.5.0-rc.13 is vendored too (patched in all four app manifests, like the Freya crates) so
+`torin` 0.5.0-rc.13 is vendored too (patched in every app manifest and `crates/ui`, like the Freya crates) so
 the layout engine can mirror. `Node::rtl` reflects a node's stacked and absolute children about its
 box after they are laid out left to right (margins are swapped with the child, global positions stay
 physical, scroll offsets keep their sign), and the cached-layout fast path re-measures a child whose
@@ -293,7 +293,7 @@ name in a list or a sidebar row was painted outside its cell (nothing visible), 
 
 ## `winit` and popup windows
 
-`winit` 0.30.13 is vendored (patched in all four app manifests, like the Freya crates) so a window can be
+`winit` 0.30.13 is vendored (patched in every app manifest and `crates/ui`, like the Freya crates) so a window can be
 an `xdg_popup`: a menu, dropdown list or popover the compositor places against its parent, which can
 leave the parent's bounds. `design/popup-windows.md` has the evidence and the decisions. Changes:
 

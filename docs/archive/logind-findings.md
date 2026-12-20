@@ -11,7 +11,7 @@ evidence, not claims, so every row says how it was observed:
 * **not run**: written in the harness (scenario 10), no completed run.
 
 The hosted session is a logind session of class `user`, type `wayland`, created by the PAM
-service `bsm-login`, with no seat (decision D4 in [architecture.md](architecture.md)).
+service `bsm-login`, with no seat (decision D4 in [architecture.md](../bsm/architecture.md)).
 
 ## What works
 
@@ -32,7 +32,7 @@ service `bsm-login`, with no seat (decision D4 in [architecture.md](architecture
 
 | Area | Observation | How |
 | ---- | ----------- | --- |
-| polkit and "local" | `pkcheck` treats a seatless session as not local ([helper.md](helper.md)); `50-bsm.rules` therefore names the actions a hosted session may do. `login1.reboot`, `reboot-multiple-sessions`, `power-off` are `yes` for a hosted Gnoblin; `login1.halt` is `auth_admin_keep`, `udisks2.filesystem-mount-system` is `auth_admin` (BsmPackaging, same image). | by hand |
+| polkit and "local" | `pkcheck` treats a seatless session as not local ([helper.md](../bsm/helper.md)); `50-bsm.rules` therefore names the actions a hosted session may do. `login1.reboot`, `reboot-multiple-sessions`, `power-off` are `yes` for a hosted Gnoblin; `login1.halt` is `auth_admin_keep`, `udisks2.filesystem-mount-system` is `auth_admin` (BsmPackaging, same image). | by hand |
 | polkit defaults of this image | `pkaction` reports `implicit active: yes` for `login1.reboot-multiple-sessions`, `power-off-multiple-sessions` and `suspend-multiple-sessions` as well, so the rule file does not widen the stock default for an active session here (the manager review assumed the stock default needed an administrator). | by hand, `pkaction --verbose` |
 | Hosted power requests | `bsm` asks polkit about the caller's bus name. A one-shot `bsmctl reboot --json` from a hosted session exits before polkit answers: polkit returns `NameHasNoOwner`, bsm fails closed and the operation ends `unauthorised`. The shell's `BsmSession.qml` runs exactly that form, so Restart and Shut Down from a hosted desktop cannot succeed. `--wait` was not verified. | by hand, journal line `polkit check failed: logind_failure: CheckAuthorization: ... NameHasNoOwner` |
 | Accounts that read raw input | The image puts the `live` account in `input` and `wheel`. Any process of such an account can read the keyboard events of the machine, including passwords typed at the greeter. Ordinary accounts (the harness uses `alice` and `bob`, groups `audio` and `video` only) cannot. | by hand |

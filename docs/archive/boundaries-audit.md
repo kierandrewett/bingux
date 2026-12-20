@@ -1,7 +1,7 @@
 # Boundaries audit, 2026-11
 
 Every Bingux app and the shared window components, checked against
-[the boundary guideline](boundaries.md). The scan in
+[the boundary guideline](../../design/boundaries.md). The scan in
 `crates/ui/src/shell/boundary_scan_tests.rs` holds the result: its `PENDING`
 list names any file still out of line.
 
@@ -42,6 +42,6 @@ list names any file still out of line.
 
 - Text Editor's Zed-style layout (project panel, breadcrumb row, bottom and
   outline panels): a follow-up after its Doop redesign. Prose is per file
-  type, not a mode: see [the note on prose](text-editor-writing-mode.md).
+  type, not a mode: see [the note on prose](../../design/text-editor-writing-mode.md).
 - Maps and Browser: designed in Doop only; their shell gaps are collected
   from their `DESIGN.md` files when they are built.

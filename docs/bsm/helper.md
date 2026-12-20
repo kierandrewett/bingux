@@ -501,7 +501,7 @@ with the connection, because their requests are gone with it.
 
 ## Review fixes
 
-Findings of `docs/bsm/review-helper.md` fixed in the helper (regression tests in
+Findings of `docs/archive/review-helper.md` fixed in the helper (regression tests in
 `bsm/helper/tests` and `tests/bsm-helper-root.sh`; the root script passed 120
 checks on the 2026-10-26 ISO after them):
 
