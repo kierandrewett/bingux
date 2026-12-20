@@ -915,14 +915,14 @@ fn the_window_guard_asks_about_every_unsaved_document_and_a_refused_close_can_be
     session.set_text(second, "22");
     // The compositor's close request and the window's own button both come
     // through the guard registered for the window.
-    let held = session.run(|_| guard::must_wait(u64::from(Platform::window_id())));
+    let held = session.run(|_| guard::must_wait(u64::from(crate::host::window_id())));
     assert!(held, "a window with a guard is held");
     session.wait_for("Save changes to 2 documents?");
     assert!(session.shows("“a.txt” and “b.txt” have unsaved changes"));
     session.click("Cancel");
     assert!(first.is_unsaved() && second.is_unsaved());
     // The refusal is forgotten: the next close asks again.
-    session.run(|_| guard::must_wait(u64::from(Platform::window_id())));
+    session.run(|_| guard::must_wait(u64::from(crate::host::window_id())));
     session.wait_for("Save changes to 2 documents?");
 }
 

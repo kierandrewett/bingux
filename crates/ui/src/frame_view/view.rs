@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use freya::prelude::*;
-use freya_winit::extensions::WinitPlatformExt;
 
 use super::geometry::{Report, SizeReporter};
 use super::input::{
@@ -76,7 +75,7 @@ impl Live {
                 position: at,
                 button,
                 buttons: self.buttons.get(),
-                modifiers: freya_winit::modifiers::live(),
+                modifiers: crate::input::held_modifiers(),
                 click_count: count,
             });
         }
@@ -182,7 +181,7 @@ impl Live {
             _ => None,
         };
         if self.ime.replace(area) != area {
-            Platform::get().set_ime_cursor_area(self.window.id.into(), area);
+            crate::host::set_ime_area(self.window.id.into(), area);
         }
     }
 
@@ -619,8 +618,8 @@ fn attach_input(face: Rect, live: &Rc<Live>, core: &FocusCore, a11y_id: Accessib
             event.stop_propagation();
             super::stats::input();
             let scaling = WheelScaling {
-                step: freya_winit::bingux_scroll::wheel_step(),
-                touchpad: freya_winit::bingux_scroll::touchpad_factor(),
+                step: freya_core::bingux_input::wheel_step(),
+                touchpad: freya_core::bingux_input::touchpad_factor(),
                 scale: *live.window.scale_factor.peek(),
             };
             handler.call(WheelInput {
@@ -629,7 +628,7 @@ fn attach_input(face: Rect, live: &Rc<Live>, core: &FocusCore, a11y_id: Accessib
                     event.element_location.x as f32,
                     event.element_location.y as f32,
                 ),
-                modifiers: freya_winit::modifiers::live(),
+                modifiers: crate::input::held_modifiers(),
                 phase: event.phase,
             });
         }

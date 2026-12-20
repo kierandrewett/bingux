@@ -77,12 +77,22 @@ fn a_context_menu_goes_to_the_popup_backend_and_not_into_its_window() {
     shot.right_click(300.0, 200.0);
     shot.settle(Duration::from_millis(300));
     let calls = fake.calls();
-    let Some(Call::Open { placement, parent, .. }) = calls.first() else {
+    let Some(Call::Open {
+        placement, parent, ..
+    }) = calls.first()
+    else {
         panic!("the menu was not handed to the backend: {calls:?}");
     };
-    assert!(matches!(parent, Parent::Window(_)), "a menu is a popup of its window");
+    assert!(
+        matches!(parent, Parent::Window(_)),
+        "a menu is a popup of its window"
+    );
     assert_eq!((placement.anchor.x, placement.anchor.y), (300.0, 200.0));
-    assert!(placement.size.0 > 100.0 && placement.size.1 > 50.0, "{:?}", placement.size);
+    assert!(
+        placement.size.0 > 100.0 && placement.size.1 > 50.0,
+        "{:?}",
+        placement.size
+    );
     assert!(
         !properties_label_in_window(&mut shot),
         "the card is the popup's, it is not drawn in the window"
@@ -104,7 +114,11 @@ fn a_menu_the_compositor_dismissed_can_be_opened_again() {
     shot.settle(Duration::from_millis(400));
     shot.right_click(200.0, 150.0);
     shot.settle(Duration::from_millis(300));
-    let opens = fake.calls().iter().filter(|call| matches!(call, Call::Open { .. })).count();
+    let opens = fake
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, Call::Open { .. }))
+        .count();
     assert_eq!(opens, 2, "{:?}", fake.calls());
     reset();
 }
@@ -119,7 +133,10 @@ fn a_refused_popup_draws_the_menu_in_the_window() {
     shot.settle(Duration::from_millis(300));
     shot.right_click(300.0, 200.0);
     shot.settle(Duration::from_millis(400));
-    assert!(properties_label_in_window(&mut shot), "a refused popup falls back to the window");
+    assert!(
+        properties_label_in_window(&mut shot),
+        "a refused popup falls back to the window"
+    );
     reset();
 }
 
@@ -138,11 +155,10 @@ fn without_a_backend_the_menu_is_drawn_in_its_window() {
 mod stacking {
     use super::*;
     use crate::layers::{WindowKind, with_stack};
+    use crate::popup_windows::PopupContent;
     use crate::popup_windows::backend::{OpenRequest, PopupBackend, stack_id};
     use crate::popup_windows::place::{Adjust, Edge, PopupRequest};
-    use crate::popup_windows::PopupContent;
     use crate::shell::panel::PanelRect;
-    use freya::winit::window::WindowId;
 
     fn fresh() {
         reset();
@@ -152,7 +168,12 @@ mod stacking {
     fn open(fake: &FakeBackend, parent: Parent) -> u64 {
         fake.open(OpenRequest {
             placement: PopupRequest {
-                anchor: PanelRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+                anchor: PanelRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                },
                 edge: Edge::TopLeft,
                 gravity: Edge::BottomRight,
                 adjust: Adjust::ALL,
@@ -163,6 +184,7 @@ mod stacking {
             contexts: ContextSnapshot::default(),
             origin: (0.0, 0.0),
             on_event: Rc::new(|_| {}),
+            gutter: 0.0,
         })
     }
 
@@ -170,7 +192,7 @@ mod stacking {
     fn a_submenu_chain_stacks_in_order_and_closes_newest_first() {
         fresh();
         let fake = FakeBackend::default();
-        let window = WindowId::from(7_u64);
+        let window = 7_u64;
         let menu = open(&fake, Parent::Window(window));
         let sub = open(&fake, Parent::Popup(menu));
         let subsub = open(&fake, Parent::Popup(sub));
@@ -188,20 +210,31 @@ mod stacking {
                 _ => None,
             })
             .collect();
-        assert_eq!(closed, vec![subsub, sub, menu], "a popup is destroyed before its parent");
-        assert_eq!(with_stack(|stack| stack.ids()), vec![7], "closing returns to the window");
+        assert_eq!(
+            closed,
+            vec![subsub, sub, menu],
+            "a popup is destroyed before its parent"
+        );
+        assert_eq!(
+            with_stack(|stack| stack.ids()),
+            vec![7],
+            "closing returns to the window"
+        );
     }
 
     #[test]
     fn a_menu_is_above_its_window_and_a_dialog_opened_after_it_stays_below_it() {
         fresh();
         let fake = FakeBackend::default();
-        let window = WindowId::from(7_u64);
+        let window = 7_u64;
         let menu = open(&fake, Parent::Window(window));
         // The app opens a modal dialog from the window while the menu is up: the menu is above
         // everything of its app, the dialog above the window.
         with_stack(|stack| stack.open(900, WindowKind::Dialog, Some(7), true, "About"));
-        assert_eq!(with_stack(|stack| stack.ids()), vec![7, 900, stack_id(menu)]);
+        assert_eq!(
+            with_stack(|stack| stack.ids()),
+            vec![7, 900, stack_id(menu)]
+        );
         assert!(with_stack(|stack| stack.blocked(7)));
         fake.close(menu);
         assert_eq!(with_stack(|stack| stack.ids()), vec![7, 900]);
@@ -215,10 +248,13 @@ mod stacking {
             stack.open(7, WindowKind::Toplevel, None, false, "Files");
             stack.open(900, WindowKind::Dialog, Some(7), true, "Preferences");
         });
-        let dropdown = open(&fake, Parent::Window(WindowId::from(900_u64)));
+        let dropdown = open(&fake, Parent::Window(900_u64));
         with_stack(|stack| stack.open(901, WindowKind::Dialog, Some(900), true, "Choose a file"));
         // The chooser is a dialog of the dialog: above it, below the dropdown the dialog opened.
-        assert_eq!(with_stack(|stack| stack.ids()), vec![7, 900, 901, stack_id(dropdown)]);
+        assert_eq!(
+            with_stack(|stack| stack.ids()),
+            vec![7, 900, 901, stack_id(dropdown)]
+        );
         fake.close(dropdown);
         with_stack(|stack| stack.close(901));
         assert_eq!(with_stack(|stack| stack.ids()), vec![7, 900]);
@@ -232,11 +268,11 @@ mod stacking {
             stack.open(7, WindowKind::Toplevel, None, false, "Files");
             stack.open(8, WindowKind::Toplevel, None, false, "Inspector");
         });
-        let menu = open(&fake, Parent::Window(WindowId::from(7_u64)));
+        let menu = open(&fake, Parent::Window(7_u64));
         with_stack(|stack| stack.raise(7));
         assert_eq!(with_stack(|stack| stack.ids()), vec![8, 7, stack_id(menu)]);
         // The inspector's own popup sits above the inspector, not above Files.
-        let other = open(&fake, Parent::Window(WindowId::from(8_u64)));
+        let other = open(&fake, Parent::Window(8_u64));
         let ids = with_stack(|stack| stack.ids());
         let at = |id: u64| ids.iter().position(|i| *i == id).unwrap();
         assert!(at(stack_id(other)) > at(8) && at(stack_id(menu)) > at(7));
@@ -247,7 +283,7 @@ mod stacking {
         fresh();
         let fake = FakeBackend::default();
         fake.refuse_next(true);
-        let _ = open(&fake, Parent::Window(WindowId::from(7_u64)));
+        let _ = open(&fake, Parent::Window(7_u64));
         assert!(with_stack(|stack| stack.ids()).iter().all(|id| *id == 7));
         reset();
     }
@@ -272,7 +308,8 @@ mod stacking {
             rect().expanded().on_press(move |_: Event<PressEventData>| {
                 use crate::window::WindowParent;
                 // ui-lint: allow(test fixture: a sub-window body of a fixed size)
-                let _ = window.open(crate::window::popup("Sub-window", rect().width(Size::px(40.0)).height(Size::px(40.0))));
+                let body = rect().width(Size::px(40.0)).height(Size::px(40.0));
+                let _ = window.open(crate::window::popup("Sub-window", body));
             })
         }
     }
@@ -287,7 +324,12 @@ mod stacking {
         let dump = crate::layers::dump_stack();
         let lines: Vec<&str> = dump.lines().collect();
         assert!(lines.len() >= 2, "{dump}");
-        assert!(lines[0].contains("Sub-window") && lines[0].contains("Dialog") && lines[0].contains("modal=true"), "{dump}");
+        assert!(
+            lines[0].contains("Sub-window")
+                && lines[0].contains("Dialog")
+                && lines[0].contains("modal=true"),
+            "{dump}"
+        );
         assert!(lines[1].contains("Toplevel"), "{dump}");
         shot.key(Key::Named(NamedKey::Escape));
         shot.settle(Duration::from_millis(800));

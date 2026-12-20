@@ -22,14 +22,12 @@ use crate::{
         WinitRenderer,
     },
 };
-pub mod bingux_frame;
 pub mod bingux_scroll;
 mod accessibility;
 mod clipboard;
 pub mod config;
 mod drivers;
 pub mod extensions;
-pub mod modifiers;
 pub mod integration;
 pub mod plugins;
 pub mod popup;

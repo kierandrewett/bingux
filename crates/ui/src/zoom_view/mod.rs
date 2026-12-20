@@ -511,7 +511,7 @@ impl Component for ZoomView {
             let now = *handle.view.peek();
             let natural = *handle.natural.peek();
             let delta = event.delta_y as f32;
-            if freya_winit::modifiers::live().contains(Modifiers::CONTROL) {
+            if crate::input::held_modifiers().contains(Modifiers::CONTROL) {
                 event.stop_propagation();
                 let at = (
                     event.element_location.x as f32 - vw / 2.0,

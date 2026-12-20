@@ -169,8 +169,22 @@ pub enum Radius {
     Window,
 }
 
+/// Bits of the window corner radius in force (12 px until a host sets one).
+static WINDOW_RADIUS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x4140_0000);
+
+/// Sets the radius of the window corner, [`Radius::Window`], for the whole process: an embed host
+/// draws its surfaces at the radius its compositor rounds corners to. Clamped to 0..=64.
+pub fn set_window_radius(px: f32) {
+    let px = if px.is_finite() {
+        px.clamp(0.0, 64.0)
+    } else {
+        12.0
+    };
+    WINDOW_RADIUS.store(px.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 impl Radius {
-    pub const fn px(self) -> f32 {
+    pub fn px(self) -> f32 {
         match self {
             Radius::Mark => 4.0,
             Radius::Control => 12.0,
@@ -179,7 +193,9 @@ impl Radius {
             Radius::Card => 16.0,
             Radius::Overlay => 20.0,
             Radius::Tile => 24.0,
-            Radius::Window => 12.0,
+            Radius::Window => {
+                f32::from_bits(WINDOW_RADIUS.load(std::sync::atomic::Ordering::Relaxed))
+            }
             Radius::Pill => 999.0,
         }
     }

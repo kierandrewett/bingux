@@ -248,7 +248,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Component for TableRow<T, K> {
                             Some(MouseButton::Left) => {
                                 pressing.set(true);
                                 let col = column_at(&ctx, mouse.element_location.x as f32);
-                                ctx.press_cell(display, col, freya_winit::modifiers::live());
+                                ctx.press_cell(display, col, crate::input::held_modifiers());
                             }
                             Some(MouseButton::Right) if menu => {
                                 event.stop_propagation();
@@ -286,7 +286,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Component for TableRow<T, K> {
                             }
                         }
                         PressEventData::Mouse(_) => {
-                            ctx.press_done(display, freya_winit::modifiers::live());
+                            ctx.press_done(display, crate::input::held_modifiers());
                         }
                         _ => {}
                     }

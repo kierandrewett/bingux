@@ -76,7 +76,7 @@ impl Clipboard {
     /// too: the clipboard outlives the window).
     pub fn write(self, payload: Payload) {
         let data = payload.resolve();
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "winit"))]
         if let Some(worker) = crate::dnd::wayland::worker() {
             worker.send(crate::dnd::wayland::Command::SetSelection {
                 primary: self.primary,
@@ -100,7 +100,7 @@ impl Clipboard {
 
     /// Empty the clipboard, if this program put what is on it there.
     pub fn clear(self) {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "winit"))]
         if let Some(worker) = crate::dnd::wayland::worker() {
             worker.send(crate::dnd::wayland::Command::SetSelection {
                 primary: self.primary,
@@ -113,7 +113,7 @@ impl Clipboard {
 
     /// The MIME types on the clipboard now.
     pub fn mime_types(self) -> Vec<String> {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "winit"))]
         if let Some(worker) = crate::dnd::wayland::worker() {
             let selection = worker
                 .shared
@@ -159,7 +159,7 @@ impl Clipboard {
             .best_mime(&mime_types)
             .ok_or(ClipboardError::Empty)?
             .to_string();
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "winit"))]
         if let Some(worker) = crate::dnd::wayland::worker() {
             return read_wayland(worker, self.primary, mime)
                 .map(|(mime, bytes)| Received::new(mime, bytes));
@@ -184,7 +184,7 @@ impl Clipboard {
     /// [`read`](Self::read) on a background thread, for data that may be
     /// large or slow (a picture from an image editor).
     pub async fn read_async(self, format: Format) -> Result<Received, ClipboardError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "winit"))]
         if let Some(worker) = crate::dnd::wayland::worker() {
             let mime = format
                 .best_mime(&self.mime_types())
@@ -227,7 +227,7 @@ fn text_of(data: &[(String, Arc<[u8]>)]) -> Option<String> {
     String::from_utf8(bytes.to_vec()).ok()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 fn read_wayland(
     worker: &crate::dnd::wayland::Worker,
     primary: bool,
@@ -283,10 +283,10 @@ fn read_wayland(
 
 /// Freya's text fields read and write `freya::clipboard::Clipboard`; once
 /// the Wayland connection is up, that is this clipboard's text.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 struct FreyaBridge;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 impl copypasta::ClipboardProvider for FreyaBridge {
     fn get_contents(&mut self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
         Clipboard::general()
@@ -309,7 +309,7 @@ impl copypasta::ClipboardProvider for FreyaBridge {
 
 /// Route Freya's clipboard through this one. Called once the Wayland
 /// connection is up; never before, so a test's own clipboard stays.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 pub(crate) fn install_freya_bridge() {
     use std::sync::atomic::{AtomicBool, Ordering};
     static INSTALLED: AtomicBool = AtomicBool::new(false);

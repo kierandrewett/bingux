@@ -875,7 +875,7 @@ impl Component for PlaceRow {
                 .accepts([Format::Uris])
                 .enabled(session.is_some() && self.drop.is_some())
                 .preferred(|info: DragInfo| {
-                    let held = freya_winit::modifiers::live();
+                    let held = crate::input::held_modifiers();
                     if held.contains(Modifiers::CONTROL) {
                         DragAction::Copy
                     } else if held.contains(Modifiers::SHIFT) || info.local {

@@ -77,4 +77,6 @@ pub use panel::choice_sheet;
 pub use popover::{Popover, SuggestionRow, popover, suggestion_row};
 pub use screen::{Pane, Screen, use_chrome_inset};
 pub use status_page::{StatusPage, status_page};
-pub use window::{HeaderBar, InertControls, WindowControls, drag_on_pointer_down, with_window};
+#[cfg(feature = "winit")]
+pub use window::with_window;
+pub use window::{HeaderBar, InertControls, WindowControls, drag_on_pointer_down};

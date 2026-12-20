@@ -12,7 +12,7 @@ use freya::prelude::*;
 
 use super::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
 use super::place::PopupRequest;
-use super::{MARGIN, PopupContent, PopupOrigin};
+use super::{PopupContent, PopupOrigin};
 use crate::resilience::error_boundary;
 
 /// The popup a panel's nested panels (a submenu) and the content of the popup itself open their
@@ -32,7 +32,10 @@ struct ParentInner {
 impl ParentSlot {
     pub(crate) fn new() -> Self {
         Self {
-            inner: Rc::new(ParentInner { token: Cell::new(None), card_origin: Cell::new((0.0, 0.0)) }),
+            inner: Rc::new(ParentInner {
+                token: Cell::new(None),
+                card_origin: Cell::new((0.0, 0.0)),
+            }),
         }
     }
 
@@ -89,6 +92,8 @@ struct Inner {
     /// The compositor took the popup; it stays closed until the panel's owner closes it.
     dismissed: Cell<bool>,
     refused: State<bool>,
+    /// The backend the popup was last synced with, to close it when the panel goes.
+    backend: RefCell<Option<Rc<dyn PopupBackend>>>,
 }
 
 /// The lifecycle of one popup window as its panel sees it.
@@ -108,6 +113,7 @@ impl NativePopup {
                 dismiss: RefCell::new(EventHandler::new(|_: ()| {})),
                 dismissed: Cell::new(false),
                 refused,
+                backend: RefCell::new(None),
             }),
         }
     }
@@ -126,6 +132,7 @@ impl NativePopup {
     /// changes nothing here.
     pub(crate) fn sync(&self, backend: &Rc<dyn PopupBackend>, want: Want) {
         let inner = &self.inner;
+        *inner.backend.borrow_mut() = Some(backend.clone());
         *inner.dismiss.borrow_mut() = want.on_dismiss.clone();
         if !want.open {
             inner.dismissed.set(false);
@@ -161,6 +168,7 @@ impl NativePopup {
         inner.size.set(placement.size);
         inner.phase.set(Phase::Opening);
         let events = inner.clone();
+        let ambient = super::is_ambient(backend);
         let on_event: Rc<dyn Fn(PopupEvent)> = Rc::new(move |event| match event {
             PopupEvent::Ready => {
                 if events.phase.get() == Phase::Opening {
@@ -170,7 +178,9 @@ impl NativePopup {
             PopupEvent::Refused => {
                 events.phase.set(Phase::Refused);
                 events.token.set(None);
-                super::note_refused();
+                if ambient {
+                    super::note_refused();
+                }
                 let mut refused = events.refused;
                 refused.set(true);
             }
@@ -189,6 +199,7 @@ impl NativePopup {
             contexts: snapshot_contexts(),
             origin,
             on_event,
+            gutter: backend.gutter(),
         });
         // A backend that answered at once (the fake one) has already said what became of it.
         if matches!(inner.phase.get(), Phase::Opening | Phase::Open) {
@@ -209,13 +220,9 @@ impl NativePopup {
 
     /// The panel is gone.
     fn shutdown(&self) {
-        if let Some(backend) = super::backend() {
+        let backend = self.inner.backend.borrow().clone();
+        if let Some(backend) = backend {
             self.close(&backend);
-        } else if let Some(token) = self.inner.token.take() {
-            // The backend went away under an open popup (a refusal elsewhere): close it anyway.
-            if let Some(backend) = super::raw_backend() {
-                backend.close(token);
-            }
         }
     }
 }
@@ -236,12 +243,13 @@ pub(crate) fn popup_root(
     contexts: &ContextSnapshot,
     origin: PopupOrigin,
     token: Token,
+    gutter: f32,
 ) -> Element {
     use_hook(|| provide_context_snapshot(contexts));
     use_provide_context(move || origin);
     use_provide_context(move || {
         let slot = ParentSlot::new();
-        slot.set(Some(token), (MARGIN, MARGIN));
+        slot.set(Some(token), (gutter, gutter));
         slot
     });
     let wake = use_state(|| 0_u64);

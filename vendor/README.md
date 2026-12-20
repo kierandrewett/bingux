@@ -319,3 +319,17 @@ the window it grew from, focus swallowed between a window and its popups), `exte
   element; the tree walk of the test runner (`find_many`) then unwrapped `None` (taxonomy page
   `files/file-manager-and-chooser`, `freya-testing` `lib.rs:663`). A guard for this is
   `controls::tooltip::tests`' neighbours in `bingux-taxonomy` (`tests.rs`, every page opens).
+
+## `freya-core` input state, for hosts without winit
+
+- `freya-core/src/bingux_input.rs` (new): the modifier keys held right now
+  (`set_live_modifiers`, `live_modifiers`) and the wheel tuning (`wheel_step`, `touchpad_factor`),
+  which `freya-winit` kept in `modifiers.rs` and `bingux_scroll.rs`. A host without winit
+  (`bingux_ui::embed`) feeds the same state, so alt and ctrl clicks and the 64 px wheel step behave
+  as in a window. `freya-winit/src/bingux_scroll.rs` re-exports the wheel functions;
+  `freya-winit/src/modifiers.rs` is gone (its caller, the renderer, sets the state in `freya-core`).
+- `freya-core/src/bingux_frame.rs` (moved from `freya-winit`): the frame timing for
+  `BINGUX_FRAME_STATS`, which the embed host records into too.
+- `freya-core/src/lib.rs`: `integration` also exports `ragnarok`'s `EventsMeasurerRunner` and
+  `EventsExecutorRunner`, the traits a host needs to run `EventsMeasurerAdapter` and
+  `EventsExecutorAdapter` (`freya-testing` takes ragnarok directly).

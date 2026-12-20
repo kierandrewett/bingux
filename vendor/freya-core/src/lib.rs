@@ -1,5 +1,7 @@
 pub mod accessibility;
 pub mod animation_clock;
+pub mod bingux_frame;
+pub mod bingux_input;
 pub mod current_context;
 pub mod data;
 pub mod debug;
@@ -176,7 +178,11 @@ pub mod prelude {
 
 /// Used by renderers such as freya-testing, freya-winit or just integration crates.
 pub mod integration {
-    pub use ragnarok::NodesState;
+    pub use ragnarok::{
+        EventsExecutorRunner,
+        EventsMeasurerRunner,
+        NodesState,
+    };
     pub use rustc_hash::*;
 
     pub use crate::{

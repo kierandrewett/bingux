@@ -21,7 +21,7 @@
 //! otherwise; a target's [`DragInfo::position`] is from its own top-left.
 
 mod payload;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 pub(crate) mod wayland;
 
 use std::cell::{Cell, RefCell};
@@ -402,7 +402,7 @@ impl DropHandle {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Origin {
     /// A Wayland drag; the serial of its enter event names it.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(all(target_os = "linux", feature = "winit")), allow(dead_code))]
     Wayland(u32),
     /// A drag of this window that never left it (no Wayland, or touch).
     Window,
@@ -467,7 +467,7 @@ pub(crate) fn provide_drop_hub() {
             surface: Cell::new(None),
         }))
     });
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "winit"))]
     {
         use_hook({
             let hub = hub.clone();
@@ -479,13 +479,13 @@ pub(crate) fn provide_drop_hub() {
             }
         });
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", feature = "winit")))]
     let _ = hub;
 }
 
 /// Start the Wayland worker if it is not running, register this window's
 /// surface and route its drag events to the hub.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 fn connect(hub: DropHub) {
     use freya::winit::raw_window_handle::{
         HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
@@ -528,7 +528,7 @@ fn connect(hub: DropHub) {
     });
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 fn dnd_actions(actions: DragActions) -> wayland_dnd::DndAction {
     let mut out = wayland_dnd::DndAction::empty();
     if actions.contains(DragAction::Copy) {
@@ -543,7 +543,7 @@ fn dnd_actions(actions: DragActions) -> wayland_dnd::DndAction {
     out
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 fn from_dnd(actions: wayland_dnd::DndAction) -> DragActions {
     let mut out = DragActions::NONE;
     if actions.contains(wayland_dnd::DndAction::Copy) {
@@ -558,7 +558,7 @@ fn from_dnd(actions: wayland_dnd::DndAction) -> DragActions {
     out
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 mod wayland_dnd {
     pub use sctk::reexports::client::protocol::wl_data_device_manager::DndAction;
 }
@@ -604,7 +604,7 @@ impl DropHub {
             .cloned()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "winit"))]
     async fn wayland_event(&self, event: wayland::WindowEvent) {
         use wayland::WindowEvent;
         match event {
@@ -787,7 +787,7 @@ impl DropHub {
                 if over.origin == Origin::Window {
                     over.action = choice.as_ref().map(|choice| choice.preferred);
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(all(target_os = "linux", feature = "winit"))]
                 if let Origin::Wayland(serial) = over.origin
                     && let Some(worker) = wayland::worker()
                 {
@@ -948,7 +948,7 @@ impl DropHub {
 /// The action a target without its own choice prefers: Copy, Move with
 /// Shift, Copy with Ctrl.
 fn default_preferred() -> DragAction {
-    let held = freya_winit::modifiers::live();
+    let held = crate::input::held_modifiers();
     if held.contains(Modifiers::SHIFT) && !held.contains(Modifiers::CONTROL) {
         DragAction::Move
     } else {
@@ -957,10 +957,13 @@ fn default_preferred() -> DragAction {
 }
 
 /// Read the drop as `mime`.
-#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+#[cfg_attr(
+    not(all(target_os = "linux", feature = "winit")),
+    allow(unused_variables)
+)]
 async fn receive(origin: Origin, mime: String) -> Option<Received> {
     match origin {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "winit"))]
         Origin::Wayland(serial) => {
             let worker = wayland::worker()?;
             let (reply, answer) = futures_channel::oneshot::channel();
@@ -983,9 +986,12 @@ async fn receive(origin: Origin, mime: String) -> Option<Received> {
 }
 
 /// Tell the source the drop is handled (`ok`) or refused.
-#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+#[cfg_attr(
+    not(all(target_os = "linux", feature = "winit")),
+    allow(unused_variables)
+)]
 fn finish(origin: Origin, ok: bool, chosen: Option<DragAction>) {
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "winit"))]
     if let Origin::Wayland(serial) = origin
         && let Some(worker) = wayland::worker()
     {
@@ -1137,7 +1143,7 @@ impl Dragger {
     /// [`start`](Self::start)) only when this is true, as the pointer leaves
     /// the window.
     pub fn reaches_other_programs(&self) -> bool {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "winit"))]
         if let Some(hub) = &self.hub {
             return wayland::worker().is_some() && hub.0.surface.get().is_some();
         }
@@ -1168,7 +1174,7 @@ impl Dragger {
                 ended: None,
             });
         });
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "winit"))]
         if !request.touch
             && let Some(hub) = &self.hub
             && let (Some(worker), Some(surface)) = (wayland::worker(), hub.0.surface.get())
@@ -1223,7 +1229,7 @@ impl Dragger {
         if let Some(hub) = &self.hub {
             hub.clear();
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "winit"))]
         if let Some(worker) = wayland::worker() {
             worker.send(wayland::Command::CancelDrag);
         }
@@ -1233,7 +1239,7 @@ impl Dragger {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 fn start_wayland_drag(
     worker: &'static wayland::Worker,
     surface: usize,
@@ -1295,7 +1301,7 @@ fn start_wayland_drag(
 
 /// A picture of `area` of the window as it is drawn now, faded a little as
 /// a lifted thing is, held at `pointer`.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "winit"))]
 async fn snapshot(window: &PlatformWindow, area: Area, pointer: Point) -> Option<wayland::Icon> {
     use freya::engine::prelude::{AlphaType, ColorType, ImageInfo};
 

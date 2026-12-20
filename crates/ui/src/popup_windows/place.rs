@@ -16,7 +16,7 @@ use crate::shell::panel::{PANEL_GAP, PanelRect, PanelTrigger, Side};
 
 /// A point of a rectangle, or a direction: `xdg_positioner` anchor and gravity.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Edge {
+pub enum Edge {
     Centre,
     Top,
     Bottom,
@@ -72,16 +72,16 @@ impl Edge {
 /// What the compositor may do when the popup would run off the output, per axis: flip it to the
 /// other side of the anchor, or slide it along the edge until it fits. A flip is tried first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) struct Adjust {
-    pub(crate) flip_x: bool,
-    pub(crate) flip_y: bool,
-    pub(crate) slide_x: bool,
-    pub(crate) slide_y: bool,
+pub struct Adjust {
+    pub flip_x: bool,
+    pub flip_y: bool,
+    pub slide_x: bool,
+    pub slide_y: bool,
 }
 
 impl Adjust {
     /// Flip and slide on both axes: a context menu opened at a point.
-    pub(crate) const ALL: Self = Self {
+    pub const ALL: Self = Self {
         flip_x: true,
         flip_y: true,
         slide_x: true,
@@ -92,14 +92,14 @@ impl Adjust {
 /// A popup's place, asked for from the compositor. `anchor` is in the coordinates of the
 /// parent's window geometry; `size` is the popup's card, which the compositor keeps on the output.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct PopupRequest {
-    pub(crate) anchor: PanelRect,
+pub struct PopupRequest {
+    pub anchor: PanelRect,
     /// The point of `anchor` the popup attaches to.
-    pub(crate) edge: Edge,
+    pub edge: Edge,
     /// The direction the popup grows from that point.
-    pub(crate) gravity: Edge,
-    pub(crate) adjust: Adjust,
-    pub(crate) size: (f32, f32),
+    pub gravity: Edge,
+    pub adjust: Adjust,
+    pub size: (f32, f32),
 }
 
 impl PopupRequest {
@@ -122,15 +122,27 @@ impl PopupRequest {
 /// The gap between a popup and what opened it is part of the anchor rectangle, not an offset:
 /// the rectangle grows by the gap on the side the popup opens to and on the side it flips to, so a
 /// flipped popup keeps its gap whatever the compositor does with an offset.
-pub(crate) fn request(trigger: PanelTrigger, size: (f32, f32), direction: Direction) -> PopupRequest {
+pub(crate) fn request(
+    trigger: PanelTrigger,
+    size: (f32, f32),
+    direction: Direction,
+) -> PopupRequest {
     let rtl = direction.is_rtl();
     let anchor = trigger.anchor();
     match trigger {
         PanelTrigger::Pointer(_) => PopupRequest {
             // The menu's corner is at the pointer: the start corner, below it.
-            anchor: PanelRect { width: 1.0, height: 1.0, ..anchor },
+            anchor: PanelRect {
+                width: 1.0,
+                height: 1.0,
+                ..anchor
+            },
             edge: if rtl { Edge::TopRight } else { Edge::TopLeft },
-            gravity: if rtl { Edge::BottomLeft } else { Edge::BottomRight },
+            gravity: if rtl {
+                Edge::BottomLeft
+            } else {
+                Edge::BottomRight
+            },
             adjust: Adjust::ALL,
             size,
         },
@@ -148,7 +160,12 @@ pub(crate) fn request(trigger: PanelTrigger, size: (f32, f32), direction: Direct
                 anchor: rect,
                 edge,
                 gravity,
-                adjust: Adjust { flip_x: true, flip_y: false, slide_x: true, slide_y: true },
+                adjust: Adjust {
+                    flip_x: true,
+                    flip_y: false,
+                    slide_x: true,
+                    slide_y: true,
+                },
                 size,
             }
         }
@@ -167,7 +184,12 @@ pub(crate) fn request(trigger: PanelTrigger, size: (f32, f32), direction: Direct
                 anchor: rect,
                 edge,
                 gravity,
-                adjust: Adjust { flip_x: false, flip_y: true, slide_x: true, slide_y: true },
+                adjust: Adjust {
+                    flip_x: false,
+                    flip_y: true,
+                    slide_x: true,
+                    slide_y: true,
+                },
                 size,
             }
         }
@@ -181,7 +203,7 @@ pub(crate) fn request(trigger: PanelTrigger, size: (f32, f32), direction: Direct
 /// Anchor and gravity place it; if it runs off the output on an axis and the request allows, the
 /// anchor and gravity flip on that axis, kept only if the flipped place fits; if it still runs off
 /// and the request allows, it slides along the axis until it fits.
-pub(crate) fn resolve(request: &PopupRequest, parent: (f32, f32), output: PanelRect) -> PanelRect {
+pub fn resolve(request: &PopupRequest, parent: (f32, f32), output: PanelRect) -> PanelRect {
     let anchor = PanelRect {
         x: request.anchor.x + parent.0,
         y: request.anchor.y + parent.1,
@@ -190,15 +212,23 @@ pub(crate) fn resolve(request: &PopupRequest, parent: (f32, f32), output: PanelR
     let (mut x, mut y) = placed(anchor, request.edge, request.gravity, request.size);
 
     if constrained_x(x, request.size.0, output) && request.adjust.flip_x {
-        let (flipped, _) =
-            placed(anchor, request.edge.flipped_x(), request.gravity.flipped_x(), request.size);
+        let (flipped, _) = placed(
+            anchor,
+            request.edge.flipped_x(),
+            request.gravity.flipped_x(),
+            request.size,
+        );
         if !constrained_x(flipped, request.size.0, output) {
             x = flipped;
         }
     }
     if constrained_y(y, request.size.1, output) && request.adjust.flip_y {
-        let (_, flipped) =
-            placed(anchor, request.edge.flipped_y(), request.gravity.flipped_y(), request.size);
+        let (_, flipped) = placed(
+            anchor,
+            request.edge.flipped_y(),
+            request.gravity.flipped_y(),
+            request.size,
+        );
         if !constrained_y(flipped, request.size.1, output) {
             y = flipped;
         }
@@ -209,7 +239,12 @@ pub(crate) fn resolve(request: &PopupRequest, parent: (f32, f32), output: PanelR
     if request.adjust.slide_y {
         y = slid(y, request.size.1, output.y, output.bottom());
     }
-    PanelRect { x, y, width: request.size.0, height: request.size.1 }
+    PanelRect {
+        x,
+        y,
+        width: request.size.0,
+        height: request.size.1,
+    }
 }
 
 /// The top left of a popup of `size` attached by `edge` of `anchor`, growing `gravity`-wards.
@@ -252,13 +287,23 @@ fn slid(start: f32, size: f32, low: f32, high: f32) -> f32 {
 mod tests {
     use super::*;
 
-    const OUT: PanelRect = PanelRect { x: 0.0, y: 0.0, width: 1000.0, height: 800.0 };
+    const OUT: PanelRect = PanelRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1000.0,
+        height: 800.0,
+    };
 
     fn pointer(at: (f32, f32)) -> PanelTrigger {
         PanelTrigger::Pointer(at)
     }
 
-    fn card(trigger: PanelTrigger, size: (f32, f32), parent: (f32, f32), output: PanelRect) -> PanelRect {
+    fn card(
+        trigger: PanelTrigger,
+        size: (f32, f32),
+        parent: (f32, f32),
+        output: PanelRect,
+    ) -> PanelRect {
         // The trigger is in the coordinates of a parent at `parent`.
         let asked = request(trigger, size, Direction::Ltr);
         resolve(&asked, parent, output)
@@ -327,9 +372,19 @@ mod tests {
 
     #[test]
     fn an_output_left_of_the_origin_has_negative_coordinates() {
-        let left = PanelRect { x: -1920.0, y: 0.0, width: 1920.0, height: 1080.0 };
+        let left = PanelRect {
+            x: -1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
         // A window on that output; the menu goes past the output's right edge (x = 0).
-        let placed = card(pointer((1800.0, 100.0)), (180.0, 240.0), (-1920.0, 0.0), left);
+        let placed = card(
+            pointer((1800.0, 100.0)),
+            (180.0, 240.0),
+            (-1920.0, 0.0),
+            left,
+        );
         // The anchor is 1 px wide, so the flipped card ends on its far side: -119.
         assert_eq!(placed.x, -119.0 - 180.0);
         // And near its left edge nothing moves.
@@ -339,12 +394,26 @@ mod tests {
 
     #[test]
     fn a_menu_below_a_control_sits_a_gap_under_it_and_flips_above_it() {
-        let control = PanelRect { x: 40.0, y: 100.0, width: 120.0, height: 36.0 };
-        let asked = request(PanelTrigger::Control(control), (200.0, 160.0), Direction::Ltr);
+        let control = PanelRect {
+            x: 40.0,
+            y: 100.0,
+            width: 120.0,
+            height: 36.0,
+        };
+        let asked = request(
+            PanelTrigger::Control(control),
+            (200.0, 160.0),
+            Direction::Ltr,
+        );
         let placed = resolve(&asked, (0.0, 0.0), OUT);
         assert_eq!((placed.x, placed.y), (40.0, 136.0 + PANEL_GAP));
 
-        let low = PanelRect { x: 40.0, y: 700.0, width: 120.0, height: 36.0 };
+        let low = PanelRect {
+            x: 40.0,
+            y: 700.0,
+            width: 120.0,
+            height: 36.0,
+        };
         let asked = request(PanelTrigger::Control(low), (200.0, 160.0), Direction::Ltr);
         let placed = resolve(&asked, (0.0, 0.0), OUT);
         assert_eq!(placed.y, 700.0 - PANEL_GAP - 160.0);
@@ -353,8 +422,17 @@ mod tests {
 
     #[test]
     fn a_menu_under_a_control_slides_when_it_is_wider_than_the_room() {
-        let control = PanelRect { x: 900.0, y: 100.0, width: 80.0, height: 36.0 };
-        let asked = request(PanelTrigger::Control(control), (200.0, 160.0), Direction::Ltr);
+        let control = PanelRect {
+            x: 900.0,
+            y: 100.0,
+            width: 80.0,
+            height: 36.0,
+        };
+        let asked = request(
+            PanelTrigger::Control(control),
+            (200.0, 160.0),
+            Direction::Ltr,
+        );
         let placed = resolve(&asked, (0.0, 0.0), OUT);
         // No flip on x for a control's menu: it slides back inside.
         assert_eq!(placed.x, 800.0);
@@ -362,14 +440,32 @@ mod tests {
 
     #[test]
     fn a_submenu_opens_beside_its_row_and_flips_to_the_other_side() {
-        let row = PanelRect { x: 100.0, y: 220.0, width: 200.0, height: 32.0 };
-        let asked = request(PanelTrigger::Row(row, Side::Right), (180.0, 120.0), Direction::Ltr);
+        let row = PanelRect {
+            x: 100.0,
+            y: 220.0,
+            width: 200.0,
+            height: 32.0,
+        };
+        let asked = request(
+            PanelTrigger::Row(row, Side::Right),
+            (180.0, 120.0),
+            Direction::Ltr,
+        );
         let placed = resolve(&asked, (0.0, 0.0), OUT);
         assert_eq!((placed.x, placed.y), (300.0 + PANEL_GAP, 220.0));
 
         // The row's panel is at the right edge: the submenu goes to its left.
-        let edge_row = PanelRect { x: 760.0, y: 220.0, width: 200.0, height: 32.0 };
-        let asked = request(PanelTrigger::Row(edge_row, Side::Right), (180.0, 120.0), Direction::Ltr);
+        let edge_row = PanelRect {
+            x: 760.0,
+            y: 220.0,
+            width: 200.0,
+            height: 32.0,
+        };
+        let asked = request(
+            PanelTrigger::Row(edge_row, Side::Right),
+            (180.0, 120.0),
+            Direction::Ltr,
+        );
         let placed = resolve(&asked, (0.0, 0.0), OUT);
         assert_eq!(placed.x, 760.0 - PANEL_GAP - 180.0);
         assert_eq!(placed.y, 220.0);
@@ -377,8 +473,17 @@ mod tests {
 
     #[test]
     fn a_submenu_near_the_bottom_slides_up_instead_of_flipping() {
-        let row = PanelRect { x: 100.0, y: 740.0, width: 200.0, height: 32.0 };
-        let asked = request(PanelTrigger::Row(row, Side::Right), (180.0, 120.0), Direction::Ltr);
+        let row = PanelRect {
+            x: 100.0,
+            y: 740.0,
+            width: 200.0,
+            height: 32.0,
+        };
+        let asked = request(
+            PanelTrigger::Row(row, Side::Right),
+            (180.0, 120.0),
+            Direction::Ltr,
+        );
         let placed = resolve(&asked, (0.0, 0.0), OUT);
         assert_eq!(placed.y, 800.0 - 120.0);
         assert_eq!(placed.x, 300.0 + PANEL_GAP);

@@ -15,17 +15,17 @@ use crate::surface::{is_activation_key, use_tokens};
 use crate::typography::EMPHASIS;
 
 /// Run `callback` with the winit window of the current Freya window.
+#[cfg(feature = "winit")]
 pub fn with_window(callback: impl FnOnce(&mut freya::winit::window::Window) + 'static) {
-    Platform::get().with_window(Platform::window_id(), callback);
+    use freya_winit::WinitPlatformExt as _;
+    Platform::get().with_window(crate::host::window_id(), callback);
 }
 
 /// Starts a compositor move when the primary mouse button goes down on a
 /// header bar. Controls inside the bar stop propagation first.
 pub fn drag_on_pointer_down(event: Event<PointerEventData>) {
     if matches!(event.data(), PointerEventData::Mouse(_)) && event.data().is_primary() {
-        with_window(|window| {
-            let _ = window.drag_window();
-        });
+        crate::host::request(crate::host::WindowRequest::DragMove);
     }
 }
 
@@ -386,7 +386,7 @@ pub struct WindowControls;
 
 impl Component for WindowControls {
     fn render(&self) -> impl IntoElement {
-        let maximized = freya::borderless::use_maximized();
+        let maximized = crate::host::use_maximized();
         rect()
             .component("WindowControls")
             .tw_layout(&[flex_row(), items(Align::Center), gap(S1)])
@@ -520,10 +520,8 @@ fn run_window_action(action: Action) {
     });
     #[cfg(not(all(test, feature = "testing")))]
     match action {
-        Action::Minimize => with_window(|window| window.set_minimized(true)),
-        Action::ToggleMaximize => {
-            with_window(|window| window.set_maximized(!window.is_maximized()))
-        }
-        Action::Close => crate::document::guard::request_close(Platform::window_id()),
+        Action::Minimize => crate::host::request(crate::host::WindowRequest::Minimize),
+        Action::ToggleMaximize => crate::host::request(crate::host::WindowRequest::ToggleMaximize),
+        Action::Close => crate::document::guard::request_close(crate::host::window_id()),
     }
 }
