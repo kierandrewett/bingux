@@ -70,21 +70,94 @@ snapshot of the host's desktop processes, which must be unchanged afterwards, wi
 session's PID namespace gone and its root removed. `session/test_lifecycle.py` shows that stopping ends every
 process, that a failed start leaves nothing behind, and that `SIGKILL` of the test run takes the sandbox with it.
 
-## How Gnoblin runs without a parent display
+## How Gnoblin runs
 
-`gnoblin` starts a compositor only as `gnoblin --devkit --wayland-display NAME`. In that mode Mutter launches a
-preview window (`mutter-devkit`, a GTK application) on a parent Wayland display and ends the session when the
-window exits. The sandbox has no parent display, so the window fails to open (`Gtk-WARNING Failed to open
-display`). Mutter checks `GNOBLIN_DEVKIT_KEEP_SESSION=1` when the window exits (`src/core/meta-mdk.c`) and keeps
-the session running. The compositor keeps its virtual 1280x720 monitor, `grim` reads it, and no second
-compositor is needed. `GNOME_DEVKIT_HEADLESS`, which two Gnoblin scripts mention, is not read by any code in
-Mutter or Gnoblin. The two log lines this produces are in the allowed list of `bxdesktop/logs.py`, with that
-reason.
+`gnoblin --config FILE` starts the session, and `GNOBLIN_BACKEND=headless` gives it virtual outputs with no window and no
+hardware, whose pictures `grim` reads through `wlr-screencopy`. The harness writes `FILE`
+(`~/.config/gnoblin/config.kdl` of the run's home) from a `SessionConfig` (`bxdesktop/kdl.py`): the renderer
+(`compositor.renderer`, `software` unless a test or `--renderer` says `gles` or `vulkan`) and the plugins that run. A
+bundled plugin is on without a block (`blur`) or opt-in (`safe-areas true`); a program plugin is a block with a `path`.
+There is no `init.lua`, no Mutter and no devkit window.
 
-Gnoblin loads `~/.config/gnoblin/init.lua` from the run's home. The harness writes one line there that loads this
-checkout's `gnoblin/bingux.lua`, so Gnoblin's own autostart list starts the wallpaper, the shell and the popouts
-from the checkout's `shell/bingux`. The commands that file names are small launchers the harness writes to the
-sandbox's `/tmp/bin`, as the packaged ones would.
+Two desktops can run on it:
+
+- `desktop="quickshell"`: the QML shell from `shell/bingux`, started by an `autostart` block that names the three
+  launchers the harness writes to the sandbox's `/tmp/bin` (the wallpaper, the shell, the popouts). This replaces
+  `gnoblin/bingux.lua`, which no longer loads.
+- `desktop="plugins"`: the Gnoblin plugins of `shell/` are the desktop (`shell/plugins/hello` today).
+
+Input is `wtype` for keys (`zwp_virtual_keyboard_v1`) and a virtual pointer (`zwlr_virtual_pointer_v1`,
+`tests/lib/virtual-pointer.c`, which has only the left button and the wheel). Both are clients of the session's socket,
+so no host device is involved. The compositor's own socket is the `wayland-N` the harness finds in the runtime directory.
+
+## The shell session test
+
+`shell/host` (the crate `bingux-shell-host`) is the foundation of the Gnoblin shell: surfaces, popups, effects, motion
+and input for a program plugin. It is tested in three tiers (design/shell.md, "Testing"):
+
+| Tier                | Runs                                                    | Command                                                                           |
+| ------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 1 unit              | Geometry, easing, effects, input, damage, placeholder   | `cargo test --manifest-path shell/Cargo.toml -p bingux-shell-host --lib`          |
+| 2 contract          | The shell on Gnoblin's `FakeCompositor` (`gnoblin-testkit`) | `cargo test --manifest-path shell/Cargo.toml -p bingux-shell-host --test contract` |
+| 3 session           | `hello` in a real headless Gnoblin, screenshots, input  | `GNOBLIN_PREFIX=PREFIX tests/desktop/shell-session.sh [--renderer gles]`          |
+
+Tier 3 on a machine with the tools (a Gnoblin install, Rust, bubblewrap, nsenter, dbus-daemon, grim, wtype, foot, a C
+compiler with wayland-scanner, pytest, Pillow and numpy) is that one command. From another machine, into a proxbox box
+that has them: `tests/desktop/shell-session-on-box.sh BOX GNOBLIN_PREFIX [--renderer gles]`. It copies the checkout to
+the box, runs the command there and brings `environment.txt` (revisions, renderer, kernel), `stack.json`, the logs and
+the screenshots back to `build/desktop-test/box-BOX/`. The test (`session/test_host_hello.py`) starts Gnoblin with
+`hello`, `safe-areas` and the bundled `blur`, and checks: the plugin runs, the bar is drawn at the top, the pointer
+lights its button, a window keeps clear of the reserved room, a click opens the 400x600 popup, and Escape, an outside
+click and the popup's last row each close it.
+
+The contract tests assert what pixels cannot show: bands and places of nodes, room reserved, the effect list in paint
+order (and its absence of a `program` on the software renderer), timed writes with sampled curves, the keyboard focus and
+grab a popup takes and gives back (and does not take back from a window the user chose meanwhile), a debounce of output
+changes, and that an idle shell sends no transaction at all.
+
+### Where it stands
+
+Tier 1 (36 tests) and tier 2 (29 tests) pass, and `cargo clippy --all-targets` and `cargo fmt --check` are clean, on a
+Debian trixie box with Rust 1.99.1. Tier 3 has **not been run**: the Gnoblin build it needs (release, revision
+`05f620cdd`) had not finished on the shared box when this was written, so there are no screenshots, no answer on whether
+GLES on llvmpipe draws the `program` effects, and no measurements. `shell/plugins/hello` has a `probe true` setting that
+logs the time to render each picture and the time from a write to the next frame the compositor reports presented
+(`hello-probe:` lines in Gnoblin's log); until a session has run, this page makes no claim about memory use or frame cost.
+
+The session harness was moved from Mutter's devkit, `init.lua` and RemoteDesktop to the start-up above, but only
+`bxdesktop/fast/` (without `test_legacy_map`, which needs a git checkout) was run after the move. The Quickshell scenarios
+(`session/test_*.py` other than `test_host_hello.py`) have not run: there is no Quickshell build or Bingux prefix on the box.
+They skip, naming what is missing, when Quickshell is not found. Known work before they can pass:
+
+- `test_boot`, `test_dock` and `test_fullscreen_chrome` call `Session.layers()` or `gnoblinctl monitor list`. This
+  Gnoblin has neither; `layers()` raises, and boot readiness is the shell's own IPC.
+- `test_isolation` still expects `org.gnome.Mutter.RemoteDesktop` on the bus, and `logs.py` and `hostguard.py` still
+  list `mutter-devkit`.
+- The key and pointer names of `gnoblinctl window list --json` (`id`, `title`, `focused`, `y`) are the old ones; they are
+  read through `Session._objects`, which flattens `properties`, but were not checked against this Gnoblin's output.
+
+### Gnoblin gaps found
+
+Found by reading Gnoblin at `05f620cdd`; none is worked around except where said.
+
+1. A plugin crate cannot run its plugin in-process against `FakeCompositor`: `gnoblin-core-impl` says nothing outside its
+   own tests may depend on it (`src/lib.rs`, `impl-sealed`), and the `gnoblin-fixture-launcher` scenarios are fixed. The
+   host therefore runs over a `Stage` trait with two implementations (the SDK, and the fake over `gnoblin-tree-client`).
+   The conversion from the SDK's `Effect` and `Pixels` to the wire is only exercised in tier 3.
+2. `desks.reserve` is a method of the std object model, not a tree operation, so the fake compositor cannot see it. The
+   fake writes the screen's `reserve` list instead; tier 3 has to show `safe-areas` honouring the real call.
+3. `NodeEvent` carries no modifier state and no key repeat (`seat.toml`, key events); the host tracks modifier keys and
+   repeats at 500 ms / 30 ms, which may differ from the user's setting.
+4. The cursor is the seat's (`cursor_shape`), not a node's; the host writes it on enter and move and clears it on leave.
+5. Every `pixels` write carries all the rows (`Pixels::encode`); damage only limits the GPU upload. A 2560x64 bar is
+   655 KB per write. Partial payloads are already listed in design/shell.md.
+6. The blur plugin does not look at plugin `buffer` nodes, so the host writes the blur plugin's own `program` passes on
+   the node (`shell/host/src/blur.rs`, copied from `plugins/blur/src/program.rs` with a test of the plan's shape).
+7. `gnoblinctl` has no layer-shell listing and no tree dump, so tier 3 cannot assert node state and reads screenshots.
+8. `Host::insert_on_top` gives every unparented window to the root first on each call, so each surface that is made
+   touches the windows' order.
+9. Touch reaches a node only through a `Seat.grab` with touch scope according to the schema; a plain tap on a `buffer`
+   node was not checked, and the host maps `touch_*` events but has not seen one.
 
 ## What it needs
 

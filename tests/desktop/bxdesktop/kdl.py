@@ -1,0 +1,76 @@
+"""The `config.kdl` of a test session.
+
+Gnoblin reads one KDL file (`gnoblin --config FILE`). A session test says what it wants running, and `render` writes the file:
+bundled plugins are switched on or off by name, a plugin that is a program or a library is pointed at its file with `path`,
+and everything else a block holds is the plugin's own setting. Nothing is parsed back: the harness only ever writes.
+
+A value is written the way KDL spells it: strings in double quotes with `\\` and `\"` escaped, numbers and booleans bare.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+Value = str | int | float | bool | Path
+
+
+def literal(value: Value) -> str:
+    """One KDL value. A `Path` or `str` is quoted; a bool is `true` or `false`; numbers are bare."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return repr(value)
+    text = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{text}"'
+
+
+@dataclass(frozen=True)
+class Block:
+    """One top-level node of the file: `name { key value ... }`, or `name true|false` for a bare switch.
+
+    `settings` are written in order, one child node each; a value may be a list, written as several arguments
+    (`command "foot" "-T" "x"`). `children` are nested blocks (`rule "bar" { ... }`).
+    """
+
+    name: str
+    settings: tuple[tuple[str, Value | tuple[Value, ...]], ...] = ()
+    children: tuple[Block, ...] = ()
+    switch: bool | None = None
+
+    def lines(self, indent: int = 0) -> list[str]:
+        pad = "    " * indent
+        if self.switch is not None:
+            return [f"{pad}{self.name} {literal(self.switch)}"]
+        if not self.settings and not self.children:
+            return [f"{pad}{self.name} {{}}"]
+        out = [f"{pad}{self.name} {{"]
+        for key, value in self.settings:
+            values = value if isinstance(value, tuple) else (value,)
+            out.append(f"{pad}    {key} " + " ".join(literal(v) for v in values))
+        for child in self.children:
+            out += child.lines(indent + 1)
+        out.append(f"{pad}}}")
+        return out
+
+
+def program_plugin(name: str, path: Path, **settings: Value) -> Block:
+    """A plugin that is a program or a library at `path`, with its own settings (`popup_width=400` is `popup-width 400`)."""
+    pairs = (("path", path), *((key.replace("_", "-"), value) for key, value in settings.items()))
+    return Block(name, tuple(pairs))
+
+
+@dataclass(frozen=True)
+class SessionConfig:
+    """What a test session runs. `render()` is the file."""
+
+    renderer: str = "software"  # compositor.renderer: software, gles or vulkan
+    plugins: tuple[Block, ...] = ()
+    blocks: tuple[Block, ...] = field(default=())
+
+    def render(self) -> str:
+        compositor = Block("compositor", (("renderer", self.renderer),))
+        out = ["// Written by tests/desktop: what this test session runs, and nothing else.", *compositor.lines()]
+        for block in (*self.plugins, *self.blocks):
+            out += block.lines()
+        return "\n".join(out) + "\n"

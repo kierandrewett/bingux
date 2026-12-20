@@ -10,6 +10,8 @@ import pytest
 
 from bxdesktop import Session, Stack, StackUnavailable
 from bxdesktop.hostguard import HostSnapshot
+from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.session import RENDERERS
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -26,6 +28,12 @@ def pytest_addoption(parser):
         action="store_true",
         default=os.environ.get("BINGUX_TEST_REQUIRE") == "1",
         help="fail, instead of skip, when a piece of the stack is missing (CI sets this)",
+    )
+    group.addoption(
+        "--renderer",
+        default=os.environ.get("BINGUX_TEST_RENDERER", "software"),
+        choices=RENDERERS,
+        help="what the compositor draws with: software (default), gles (Mesa's llvmpipe without a GPU) or vulkan",
     )
 
 
@@ -108,3 +116,38 @@ def desktop(desktop_session: Session, request):
         except Exception:  # a screenshot of a failure must never hide the failure
             pass
     session.log_report(cursor).assert_clean()
+
+
+@pytest.fixture(scope="session")
+def plugin_stack(request) -> Stack:
+    """The pieces of a desktop made of Gnoblin plugins: Gnoblin, the built `shell/` workspace, and the input tools."""
+    try:
+        return Stack.discover(desktop="plugins")
+    except StackUnavailable as error:
+        if request.config.getoption("--require-desktop"):
+            pytest.fail(str(error), pytrace=False)
+        pytest.skip(str(error))
+
+
+@pytest.fixture(scope="session")
+def plugin_desktop(request, plugin_stack, artifact_root, host_before):
+    """One isolated Gnoblin session running the `hello` plugin of `shell/plugins/hello`, `safe-areas` and `blur`.
+
+    Its popup is 400x600 logical pixels, the size the host's measurements use. `blur` is a bundled plugin that is on without
+    a block; `safe-areas` is opt-in and makes windows keep clear of the room the bar reserves.
+    """
+    hello = plugin_stack.shell_binary("bingux-shell-hello")
+    if hello is None:
+        pytest.skip("bingux-shell-hello is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
+    config = SessionConfig(
+        renderer=request.config.getoption("--renderer"),
+        plugins=(Block("safe-areas", switch=True), program_plugin("hello", hello, popup_width=400, popup_height=600)),
+    )
+    session = Session(
+        plugin_stack, artifact_root / "plugins", name="plugins", gpu=request.config.getoption("--gpu"),
+        desktop="plugins", config=config, services=(),
+    )
+    session.start()
+    yield session
+    session.stop()
+    assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"

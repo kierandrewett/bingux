@@ -69,16 +69,18 @@ class Stack:
     repo: Path
     gnoblin_prefix: Path
     gnoblin_env: dict[str, str]
-    quickshell: Path
+    quickshell: Path | None  # None unless the QML shell was asked for (`discover(desktop="quickshell")`)
     shell_dir: Path
     bingux_prefix: Path | None
     cargo_target: Path | None
+    shell_target: Path | None = None  # the Cargo target directory of `shell/` (the Gnoblin plugins)
     tools: dict[str, Path] = field(default_factory=dict)
 
     # -- discovery -----------------------------------------------------------
 
     @classmethod
-    def discover(cls, environ: dict[str, str] | None = None) -> Stack:
+    def discover(cls, environ: dict[str, str] | None = None, desktop: str = "quickshell") -> Stack:
+        """Find the pieces of `desktop`: "quickshell" needs the QML shell and its plugins, "plugins" the built Gnoblin plugins."""
         env = dict(os.environ if environ is None else environ)
         missing: list[str] = []
 
@@ -89,9 +91,7 @@ class Stack:
             else _first_existing(DEFAULT_GNOBLIN_PREFIXES, lambda p: (p / "bin" / "gnoblin").is_file())
         )
         if gnoblin_prefix is None or not (gnoblin_prefix / "bin" / "gnoblin").is_file():
-            missing.append("Gnoblin (set GNOBLIN_PREFIX to a prefix with bin/gnoblin and libexec/gnoblin-env.sh)")
-        elif not (gnoblin_prefix / "libexec" / "gnoblin-env.sh").is_file():
-            missing.append(f"{gnoblin_prefix}/libexec/gnoblin-env.sh (a Gnoblin prefix without its environment script)")
+            missing.append("Gnoblin (set GNOBLIN_PREFIX to a prefix with bin/gnoblin and bin/gnoblinctl)")
 
         prefix_setting = env.get("BINGUX_TEST_PREFIX")
         bingux_prefix = (
@@ -101,32 +101,38 @@ class Stack:
         )
 
         quickshell = None
-        for candidate in (
-            env.get("BINGUX_QUICKSHELL"),
-            bingux_prefix and bingux_prefix / "bin" / "bingux-shell",
-            Path(os.path.expanduser("~/.local/share/gnoblin/quickshell-fedora/bin/quickshell")),
-            _which("gnoblin-quickshell"),
-            _which("quickshell"),
-            _which("qs"),
-        ):
-            if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
-                quickshell = Path(candidate)
-                break
-        if quickshell is None:
-            missing.append("Quickshell (set BINGUX_QUICKSHELL)")
-
-        if bingux_prefix is None or not (bingux_prefix / "lib" / "bingux" / "qml").is_dir():
-            missing.append(
-                "a Bingux prefix with lib/bingux/qml (the native QML plugins; set BINGUX_TEST_PREFIX, "
-                "or run `make install-user` to create one)"
-            )
-
         shell_dir = REPO / "shell" / "bingux"
-        if not (shell_dir / "shell.qml").is_file():
-            missing.append(f"{shell_dir}/shell.qml")
+        if desktop == "quickshell":
+            for candidate in (
+                env.get("BINGUX_QUICKSHELL"),
+                bingux_prefix and bingux_prefix / "bin" / "bingux-shell",
+                Path(os.path.expanduser("~/.local/share/gnoblin/quickshell-fedora/bin/quickshell")),
+                _which("gnoblin-quickshell"),
+                _which("quickshell"),
+                _which("qs"),
+            ):
+                if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+                    quickshell = Path(candidate)
+                    break
+            if quickshell is None:
+                missing.append("Quickshell (set BINGUX_QUICKSHELL)")
+            if bingux_prefix is None or not (bingux_prefix / "lib" / "bingux" / "qml").is_dir():
+                missing.append(
+                    "a Bingux prefix with lib/bingux/qml (the native QML plugins; set BINGUX_TEST_PREFIX, "
+                    "or run `make install-user` to create one)"
+                )
+            if not (shell_dir / "shell.qml").is_file():
+                missing.append(f"{shell_dir}/shell.qml")
+
+        shell_target = None
+        if desktop == "plugins":
+            setting = env.get("BINGUX_SHELL_TARGET")
+            shell_target = Path(setting) if setting else _first_existing(("shell/target",), Path.is_dir)
+            if shell_target is None:
+                missing.append("the Cargo target directory of `shell/` (set BINGUX_SHELL_TARGET)")
 
         tools = {}
-        for name in ("bwrap", "nsenter", "dbus-daemon", "grim", "gdbus"):
+        for name in ("bwrap", "nsenter", "dbus-daemon", "grim", "wtype", "cc", "wayland-scanner"):
             found = _which(name)
             if found is None:
                 missing.append(f"`{name}` on PATH")
@@ -135,7 +141,7 @@ class Stack:
 
         if missing:
             raise StackUnavailable("the isolated desktop needs: " + "; ".join(missing))
-        assert gnoblin_prefix and quickshell
+        assert gnoblin_prefix
         target = env.get("BINGUX_TEST_CARGO_TARGET") or env.get("CARGO_TARGET_DIR")
         cargo_target = Path(target) if target else _first_existing(("build/cargo",), Path.is_dir)
         return cls(
@@ -146,6 +152,7 @@ class Stack:
             shell_dir=shell_dir,
             bingux_prefix=bingux_prefix,
             cargo_target=cargo_target,
+            shell_target=shell_target,
             tools=tools,
         )
 
@@ -169,6 +176,16 @@ class Stack:
         """The first build of a Bingux program, or None."""
         builds = self.binaries(name)
         return builds[0] if builds else None
+
+    def shell_binary(self, name: str) -> Path | None:
+        """A built Gnoblin plugin program of `shell/` (the Cargo target of that workspace, release first), or None."""
+        if self.shell_target is None:
+            return None
+        for profile in ("release", "debug"):
+            candidate = self.shell_target / profile / name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return candidate
+        return None
 
     def snapshot_binary(self, name: str, workdir: Path) -> Path | None:
         """The first build of `name` made with `--features snapshot`, or None.
@@ -194,6 +211,8 @@ class Stack:
             "repo": str(self.repo),
             "gnoblin": str(self.gnoblin_prefix),
             "quickshell": str(self.quickshell),
+            "shell_target": str(self.shell_target),
+            "bin:bingux-shell-hello": str(self.shell_binary("bingux-shell-hello")),
             "shell_dir": str(self.shell_dir),
             "bingux_prefix": str(self.bingux_prefix),
             "cargo_target": str(self.cargo_target),
