@@ -209,6 +209,11 @@ pub struct PopupSpec {
     pub key_target: Option<Nid>,
     /// Calls back into the opener.
     pub hooks: Hooks,
+    /// Whether it is a free card rather than a menu: it floats over the shell with nothing under it, so a click beside it
+    /// reaches the windows beneath, and it never takes the keyboard, the grab or Escape, is not closed by an outside click or
+    /// by [`Handle::close_all_popups`], and keeps its place while menus open and close. A toast is one. A free card is
+    /// moved and animated by [`Handle::set_popup_number`] and [`Handle::animate_popup`].
+    pub free: bool,
 }
 
 impl PopupSpec {
@@ -230,6 +235,7 @@ impl PopupSpec {
             rect: None,
             key_target: None,
             hooks: Hooks::default(),
+            free: false,
         }
     }
 }
@@ -329,6 +335,15 @@ enum Request {
     SetScale {
         node: Nid,
         scale: f64,
+    },
+    PopupNumber {
+        id: PopupId,
+        property: &'static str,
+        value: f64,
+    },
+    PopupAnimate {
+        id: PopupId,
+        motion: Motion,
     },
 }
 
@@ -456,6 +471,21 @@ impl Handle {
     pub fn set_scale(&self, node: Nid, scale: f64) {
         self.push(Request::SetScale { node, scale });
     }
+
+    /// Writes a number to a property of a popup's node at once. `x` and `y` are in global logical pixels, as
+    /// [`PopupSpec::rect`] is; the popup's rectangle follows.
+    pub fn set_popup_number(&self, id: PopupId, property: &'static str, value: f64) {
+        self.push(Request::PopupNumber {
+            id,
+            property,
+            value,
+        });
+    }
+
+    /// Plays a [`Motion`] on a popup's node. `x` and `y` are in global logical pixels, as [`PopupSpec::rect`] is.
+    pub fn animate_popup(&self, id: PopupId, motion: Motion) {
+        self.push(Request::PopupAnimate { id, motion });
+    }
 }
 
 /// Makes a surface's content for one output.
@@ -554,6 +584,12 @@ struct Layer {
     rect: Rect,
 }
 
+/// The group of the free cards of one output: a plain group at the overlay band at the output's rectangle, with no catcher in it.
+struct Cards {
+    group: Nid,
+    rect: Rect,
+}
+
 /// Whether the popups hold the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Keyboard {
@@ -584,6 +620,7 @@ pub struct Shell<S: Stage> {
     panes: BTreeMap<Nid, Pane>,
     popups: Vec<PopupState>,
     layers: BTreeMap<Nid, Layer>,
+    cards: BTreeMap<Nid, Cards>,
     outputs: Vec<OutputInfo>,
     reserved: BTreeMap<Nid, [u32; 4]>,
     settle: Option<Instant>,
@@ -611,6 +648,7 @@ impl<S: Stage> Shell<S> {
             panes: BTreeMap::new(),
             popups: Vec::new(),
             layers: BTreeMap::new(),
+            cards: BTreeMap::new(),
             outputs: Vec::new(),
             reserved: BTreeMap::new(),
             settle: None,
@@ -881,7 +919,7 @@ impl<S: Stage> Shell<S> {
         let hooks: Vec<Rc<dyn Fn()>> = self
             .popups
             .iter()
-            .filter(|p| p.is_open())
+            .filter(|p| p.is_open() && !p.spec.free)
             .filter_map(|p| p.spec.hooks.on_dismiss.clone())
             .collect();
         for hook in hooks {
@@ -1458,6 +1496,35 @@ impl<S: Stage> Shell<S> {
                         pane.ask();
                     }
                 }
+                Request::PopupNumber {
+                    id,
+                    property,
+                    value,
+                } => self.popup_number(id, property, value),
+                Request::PopupAnimate { id, mut motion } => {
+                    let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open())
+                    else {
+                        continue;
+                    };
+                    let node = popup.node;
+                    let origin = self
+                        .outputs
+                        .iter()
+                        .find(|o| o.id == popup.output)
+                        .map_or((0.0, 0.0), |o| (o.x, o.y));
+                    match motion.property {
+                        "x" => {
+                            popup.rect.x = motion.to;
+                            motion.to -= origin.0;
+                        }
+                        "y" => {
+                            popup.rect.y = motion.to;
+                            motion.to -= origin.1;
+                        }
+                        _ => {}
+                    }
+                    self.animate(node, &motion);
+                }
                 Request::Set { node, .. }
                 | Request::SetScale { node, .. }
                 | Request::Zoom { node, .. }
@@ -1593,7 +1660,12 @@ impl<S: Stage> Shell<S> {
                 bounds,
             )
         });
-        let Some(layer) = self.ensure_layer(&output) else {
+        let layer = if spec.free {
+            self.ensure_cards(&output)
+        } else {
+            self.ensure_layer(&output)
+        };
+        let Some(layer) = layer else {
             return;
         };
         let name = format!("{}#{}", spec.name, id.0);
@@ -1684,6 +1756,74 @@ impl<S: Stage> Shell<S> {
         {
             on_open();
         }
+    }
+
+    /// Writes a number to a popup's node, translating a global `x` or `y` to the output's own.
+    fn popup_number(&mut self, id: PopupId, property: &'static str, value: f64) {
+        let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
+            return;
+        };
+        let node = popup.node;
+        let origin = self
+            .outputs
+            .iter()
+            .find(|o| o.id == popup.output)
+            .map_or((0.0, 0.0), |o| (o.x, o.y));
+        let value = match property {
+            "x" => {
+                popup.rect.x = value;
+                value - origin.0
+            }
+            "y" => {
+                popup.rect.y = value;
+                value - origin.1
+            }
+            _ => value,
+        };
+        if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+            self.log(
+                Level::Warn,
+                &format!("shell: {property} of a popup could not be written: {error}"),
+            );
+        }
+    }
+
+    /// The group the free cards of `output` go in, made if there is none: no catcher, so a click beside a card goes through.
+    fn ensure_cards(&mut self, output: &OutputInfo) -> Option<Nid> {
+        if let Some(cards) = self.cards.get(&output.id) {
+            return Some(cards.group);
+        }
+        let rect = Rect::new(output.x, output.y, output.width, output.height);
+        let tag = if output.connector.is_empty() {
+            format!("{}", output.id.0)
+        } else {
+            output.connector.clone()
+        };
+        let group = match self.stage.create_group(&format!("bingux-cards {tag}")) {
+            Ok(node) => node,
+            Err(error) => {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: the card layer could not be made: {error}"),
+                );
+                return None;
+            }
+        };
+        let made = self
+            .stage
+            .set(group, "band", Val::from(Band::Overlay.name()))
+            .map(|()| self.place_node(group, rect))
+            .and_then(|()| self.stage.insert_top(group));
+        if let Err(error) = made {
+            self.log(
+                Level::Warn,
+                &format!("shell: the card layer could not be set up: {error}"),
+            );
+            let _ = self.stage.destroy(group);
+            return None;
+        }
+        self.cards.insert(output.id, Cards { group, rect });
+        Some(group)
     }
 
     /// The catcher layer of `output`, made if there is none. Returns the group the popups go in.
@@ -1789,14 +1929,41 @@ impl<S: Stage> Shell<S> {
             let _ = self.stage.set(catcher, "width", Val::Num(rect.width));
             let _ = self.stage.set(catcher, "height", Val::Num(rect.height));
         }
+        let gone: Vec<Nid> = self
+            .cards
+            .keys()
+            .copied()
+            .filter(|id| !live.iter().any(|o| o.id == *id))
+            .collect();
+        for output in gone {
+            if let Some(cards) = self.cards.remove(&output) {
+                let _ = self.stage.destroy(cards.group);
+            }
+        }
+        for output in live {
+            let rect = Rect::new(output.x, output.y, output.width, output.height);
+            let Some(cards) = self.cards.get_mut(&output.id) else {
+                continue;
+            };
+            if cards.rect == rect {
+                continue;
+            }
+            cards.rect = rect;
+            let group = cards.group;
+            self.place_node(group, rect);
+        }
     }
 
     fn drop_layer_if_unused(&mut self, output: Nid) {
-        if self.popups.iter().any(|p| p.output == output) {
-            return;
-        }
-        if let Some(layer) = self.layers.remove(&output) {
+        if !self.popups.iter().any(|p| p.output == output && !p.spec.free)
+            && let Some(layer) = self.layers.remove(&output)
+        {
             let _ = self.stage.destroy(layer.group);
+        }
+        if !self.popups.iter().any(|p| p.output == output && p.spec.free)
+            && let Some(cards) = self.cards.remove(&output)
+        {
+            let _ = self.stage.destroy(cards.group);
         }
     }
 
@@ -1845,7 +2012,7 @@ impl<S: Stage> Shell<S> {
         let open: Vec<PopupId> = self
             .popups
             .iter()
-            .filter(|p| p.is_open())
+            .filter(|p| p.is_open() && !p.spec.free)
             .map(|p| p.id)
             .collect();
         for id in open {
