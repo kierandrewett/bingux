@@ -1032,6 +1032,10 @@ mod tests {
 
     #[test]
     fn volumes_are_made_and_open_together() {
+        // 7-Zip opens the volumes, whichever program made them.
+        let Some(seven_zip) = tool::seven_zip() else {
+            return;
+        };
         for format in [Format::Zip, Format::SevenZip] {
             if !format.is_available() {
                 continue;
@@ -1052,9 +1056,6 @@ mod tests {
             let dest = temp.dir("out");
             let mut job = job(&root, &dest, format);
             job.options.split_mib = Some(1);
-            if format == Format::Zip && tool::find("zip").is_none() && tool::seven_zip().is_none() {
-                continue;
-            }
             let packed = run(&job).unwrap_or_else(|error| panic!("{format:?}: {error}"));
             assert!(packed.files.len() >= 3, "{format:?}: {:?}", packed.files);
             let opened = temp.dir("opened");
@@ -1063,7 +1064,7 @@ mod tests {
             } else {
                 packed.archive.clone()
             };
-            let status = Command::new(tool::seven_zip().unwrap())
+            let status = Command::new(&seven_zip)
                 .args(["x", "-y"])
                 .arg(format!("-o{}", opened.display()))
                 .arg(&first)
@@ -1152,13 +1153,15 @@ mod tests {
         assert_ne!(fs::read(dest.join("out.zip")).unwrap(), b"old");
     }
 
+    // The next two check what is refused before any archive is made, whatever the
+    // format; plain tar needs only `tar`, where Zip needs `zip` or 7-Zip installed.
     #[test]
     fn nothing_left_after_the_filters_is_an_error_not_an_empty_archive() {
         let temp = Temp::new("nothing");
         let root = temp.dir("src");
         fs::write(root.join("a.log"), "x").unwrap();
         let dest = temp.dir("out");
-        let mut job = job(&root.join("a.log"), &dest, Format::Zip);
+        let mut job = job(&root.join("a.log"), &dest, Format::Tar);
         job.options.excludes = Excludes::parse("*.log").unwrap();
         let error = run(&job).unwrap_err();
         assert_eq!(error, Failure::EverythingLeftOut.error());
@@ -1170,19 +1173,19 @@ mod tests {
         let temp = Temp::new("bad");
         let file = temp.write("a.txt", "x");
         let dest = temp.dir("out");
-        let mut empty = job(&file, &dest, Format::Zip);
+        let mut empty = job(&file, &dest, Format::Tar);
         empty.roots.clear();
         assert!(run(&empty).is_err());
-        let mut relative = job(&file, &dest, Format::Zip);
+        let mut relative = job(&file, &dest, Format::Tar);
         relative.roots = vec![PathBuf::from("a.txt")];
         assert!(run(&relative).is_err());
-        let mut gone = job(&file, &dest, Format::Zip);
+        let mut gone = job(&file, &dest, Format::Tar);
         gone.dest_dir = dest.join("missing");
         assert!(run(&gone).is_err());
         let mut inside = job(
             &temp.path().join("out"),
             &temp.path().join("out"),
-            Format::Zip,
+            Format::Tar,
         );
         inside.options.delete_originals = true;
         assert_eq!(
