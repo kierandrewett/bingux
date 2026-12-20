@@ -57,9 +57,10 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - Components: every `bingux_ui::desktop` component has `embed` tests (render at 1x and 2x, both schemes, scripted
   pointer and keyboard input, settle, compare with a stored image) and passes the bingux-ui checks of
   `CONTRIBUTING.md` (taxonomy, layout, overflow, focus ring, tooltip, pixel, state and motion checks).
-- Plugin contract: each plugin runs in-process against Gnoblin's test compositor (`gnoblin-testkit`), with fake
-  services, and its tests assert what pixels cannot show: reserved space, bands, effects, keyboard focus and grabs
-  released when a popup closes, accessible labels, and no `pixels` writes while idle.
+- Plugin contract: each plugin's surface library runs in-process against Gnoblin's test compositor
+  (`gnoblin-testkit`), with fake services, and its tests assert what pixels cannot show: reserved space, bands,
+  effects, keyboard focus and grabs released when a popup closes, accessible labels, and no `pixels` writes while
+  idle. These tests do not cross the program-plugin process boundary; the session tests below do.
 - Sessions (target): `make test-desktop` will start Gnoblin on its headless backend with the Bingux plugins enabled
   in `config.kdl`, a private D-Bus bus with fake system services, the virtual keyboard and pointer for input, and
   screencopy for frames. Each plugin gets scenarios in `tests/desktop/session/`, including output hot-plug,
