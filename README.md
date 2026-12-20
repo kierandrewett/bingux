@@ -78,22 +78,22 @@ and the same file view as the file chooser.
 
 ## Source layout
 
-| Directory                       | What lives there                                                                                                                                                                          |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/`                         | Programs you launch: Settings (`apps/settings`), Files (`apps/files`), Preview (`apps/preview`) and the component catalogue (`apps/taxonomy`).                                            |
-| `crates/`                       | Rust libraries the apps and services share: the design system (`crates/ui`), the configuration store (`crates/config`), the file model, search, previews, data usage and the DSP plugins. |
-| `services/`                     | Background programs and helpers: search and status daemons, the portal backend, the session and shell helpers, the preview host and the sound effects engine.                             |
-| `bsm/`                          | The Bingux Session Manager: one directory per crate (`core`, `manager`, `compositor`, `host`, `helper`, `appearance`, `proto`).                                                           |
-| `shell/`                        | The desktop shell: the QML (`shell/bingux`), the Quickshell-based runtime (`shell/runtime`), its patches and the terminal widget.                                                         |
-| `gnoblin/`                      | What Bingux installs into the Gnoblin compositor: the Lua modules.                                                                                                                        |
-| `native/`                       | C and C++ components: QML plugins, Wayland helpers and the GTK frame helper.                                                                                                              |
-| `tools/`                        | Command-line tools: `binguxctl` and the inventory script.                                                                                                                                 |
-| `vendor/`                       | Forked third-party Rust crates (Freya and winit).                                                                                                                                         |
-| `data/`, `pkgsmith/`, `distro/` | Files that are installed as they are (units, policy, PAM, AppStream, man pages); the pkgsmith package scripts; the Bingux OS image and installer.                                         |
-| `docs/`, `design/`              | User and developer documentation; design rationale and rules.                                                                                                                             |
-| `scripts/`, `tests/`            | Build, install and lint scripts; component, input and integration checks. `scripts/test-desktop` starts an isolated nested desktop.                                                       |
+| Directory                       | What lives there                                                                                                                                                                                         |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/`                         | Programs you launch: Settings, Files, Preview, Calculator, Weather, Media, Calendar, Text Editor, the unshipped Browser and the component catalogue (`apps/taxonomy`); see `apps/README.md`.             |
+| `crates/`                       | Rust libraries the apps and services share: the design system (`crates/ui`), the configuration store (`crates/config`), the file model, search, previews, data usage, text, weather, media and calendar. |
+| `services/`                     | Background programs and helpers: search and status daemons, the portal backend, the session and shell helpers, the preview host and the sound effects engine.                                            |
+| `bsm/`                          | The Bingux Session Manager: one directory per crate (`core`, `manager`, `compositor`, `host`, `helper`, `appearance`, `proto`).                                                                          |
+| `shell/`                        | The desktop shell: the QML (`shell/bingux`), the Quickshell-based runtime (`shell/runtime`), its patches and the terminal widget.                                                                        |
+| `gnoblin/`                      | What Bingux installs into the Gnoblin compositor: the Lua modules.                                                                                                                                       |
+| `native/`                       | C and C++ components: QML plugins, Wayland helpers and the GTK frame helper.                                                                                                                             |
+| `tools/`                        | Command-line tools: `binguxctl` and the inventory script.                                                                                                                                                |
+| `vendor/`                       | Forked third-party Rust crates (Freya and winit).                                                                                                                                                        |
+| `data/`, `pkgsmith/`, `distro/` | Files that are installed as they are (units, policy, PAM, AppStream, man pages); the pkgsmith package scripts; the Bingux OS image and installer.                                                        |
+| `docs/`, `design/`              | User and developer documentation; design rationale and rules.                                                                                                                                            |
+| `scripts/`, `tests/`            | Build, install and lint scripts; component, input and integration checks. `scripts/test-desktop` starts an isolated nested desktop.                                                                      |
 
-A complete install includes the native text plugin and QML files. Quickshell and every Qt plugin must use a compatible Qt build.
+A complete install includes the native QML plugins (`effects`, `text-layout`, `wayland-sync`) and the QML files. Quickshell and every Qt plugin must use a compatible Qt build.
 
 ## Development
 
