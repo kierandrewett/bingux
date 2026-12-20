@@ -25,6 +25,7 @@ import argparse
 import json
 import re
 import statistics
+import subprocess
 import sys
 import tempfile
 import time
@@ -36,7 +37,9 @@ from bxdesktop import Session, Stack  # noqa: E402
 from bxdesktop.kdl import Block, SessionConfig, program_plugin  # noqa: E402
 from bxdesktop.session import processes_in_namespace  # noqa: E402
 
-WRITE = re.compile(r"hello-probe: write (\w+) (\d+)x(\d+) damage_rects=(\d+) render_us=(\d+)")
+WRITE = re.compile(
+    r"hello-probe: write (\w+) (\d+)x(\d+) damage_rects=(\d+) render_us=(\d+) layout_us=(\d+) paint_us=(\d+) compare_us=(\d+)"
+)
 SHOWN = re.compile(r"hello-probe: shown (\w+) after_write_us=(\d+) compositor_draw_ms=([0-9.]+|NaN)")
 
 
@@ -60,7 +63,23 @@ def hello_pid(session: Session) -> int:
 def summarise(values: list[float]) -> dict:
     if not values:
         return {"n": 0}
-    return {"n": len(values), "median": statistics.median(values), "max": max(values)}
+    ordered = sorted(values)
+
+    def percentile(share: float) -> float:
+        return ordered[min(len(ordered) - 1, int(share * len(ordered)))]
+
+    return {
+        "n": len(values),
+        "median": statistics.median(values),
+        "p90": percentile(0.90),
+        "p99": percentile(0.99),
+        "max": ordered[-1],
+    }
+
+
+def uptime() -> str:
+    """`uptime`'s line: the load average of the box the run is on, which every number of a run needs beside it."""
+    return subprocess.run(["uptime"], capture_output=True, text=True, check=False).stdout.strip()
 
 
 def main() -> int:
@@ -87,7 +106,13 @@ def main() -> int:
         ),
     )
     artefacts = Path(tempfile.mkdtemp(prefix="shell-measure-"))
-    result: dict = {"renderer": args.renderer, "scale": args.scale, "rounds": args.rounds, "artefacts": str(artefacts)}
+    result: dict = {
+        "renderer": args.renderer,
+        "scale": args.scale,
+        "rounds": args.rounds,
+        "artefacts": str(artefacts),
+        "uptime_before": uptime(),
+    }
     with Session(stack, artefacts, name="measure", desktop="plugins", config=config, services=()) as desktop:
         if args.scale != 1 or args.mode:
             output = desktop._objects("output")[0]["id"]
@@ -111,11 +136,12 @@ def main() -> int:
         result["rss_kib"]["after_close"] = rss_kib(pid)
         time.sleep(5.0)
         result["rss_kib"]["after_close_5s"] = rss_kib(pid)
-        log = desktop.gnoblinctl("log", "--plugin", "hello", "--limit", "5000", check=False)
+        log = desktop.gnoblinctl("log", "--plugin", "hello", "--limit", "100000", check=False)
         if "hello-probe" not in log:
-            log = desktop.tail("gnoblin.log", 5000)
+            log = desktop.tail("gnoblin.log", 100000)
         desktop.screenshot("measure-final")
         result["log_lines"] = log.count("hello-probe")
+        result["uptime_after"] = uptime()
     lines = log.splitlines()
     sized = [(index, match.group(1), f"{match.group(2)}x{match.group(3)}") for index, line in enumerate(lines) if (match := WRITE.search(line))]
     bar_sizes = [size for _, label, size in sized if label == "bar"]
@@ -125,9 +151,12 @@ def main() -> int:
     sizes: dict[str, str] = {}
     for line in lines[start:]:
         if match := WRITE.search(line):
-            label, w, h, _, render = match.groups()
+            label, w, h, _, render, layout, paint, compare = match.groups()
             sizes[label] = f"{w}x{h}"
             writes.setdefault(f"{label}:render_us", []).append(float(render))
+            writes.setdefault(f"{label}:layout_us", []).append(float(layout))
+            writes.setdefault(f"{label}:paint_us", []).append(float(paint))
+            writes.setdefault(f"{label}:compare_us", []).append(float(compare))
         elif match := SHOWN.search(line):
             label, after, drew = match.groups()
             writes.setdefault(f"{label}:after_write_us", []).append(float(after))

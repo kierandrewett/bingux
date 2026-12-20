@@ -118,20 +118,46 @@ def test_choosing_a_menu_item_closes_the_menu(plugin_desktop):
     assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) < 0.01
 
 
-def test_the_keyboard_reaches_the_menu_through_the_button_that_opened_it(plugin_desktop):
+def test_the_arrow_keys_home_end_and_enter_work_in_the_menu(plugin_desktop):
     desktop = plugin_desktop
     desktop.move(400, 300)
     before = desktop.settled(MENU_BOX)
     desktop.click(*BUTTON_CENTRE)
-    open_idle = desktop.settled(MENU_BOX)
-    assert open_idle.changed_fraction(before, MENU_BOX) > 0.5
-    desktop.key("Tab")
-    focused = desktop.settled(MENU_BOX)
-    desktop.screenshot("menu-keyboard")
-    assert focused.changed_fraction(open_idle, MENU_BOX, tolerance=3) > 0.002, "Tab puts the focus ring on a row of the menu"
+    idle = desktop.settled(MENU_BOX)
+    assert idle.changed_fraction(before, MENU_BOX) > 0.5
+
+    desktop.key("Down")
+    first = desktop.settled(MENU_BOX)
+    desktop.screenshot("menu-keyboard-down")
+    assert first.changed_fraction(idle, MENU_BOX, tolerance=3) > 0.002, "Down highlights the first row"
+    desktop.key("Down")
+    second = desktop.settled(MENU_BOX)
+    assert second.changed_fraction(first, MENU_BOX, tolerance=3) > 0.002, "Down again moves the highlight to the next row"
+    desktop.key("End")
+    last = desktop.settled(MENU_BOX)
+    assert last.changed_fraction(second, MENU_BOX, tolerance=3) > 0.002, "End goes to the last row"
+    desktop.key("Home")
+    assert desktop.settled(MENU_BOX).changed_fraction(first, MENU_BOX, tolerance=3) < 0.002, "Home goes back to the first row"
+    desktop.key("Up")
+    wrapped = desktop.settled(MENU_BOX)
+    assert wrapped.changed_fraction(first, MENU_BOX, tolerance=3) > 0.002, "Up from the first row leaves it"
     desktop.key("Escape")
-    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) < 0.01, "and Escape closes it"
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) < 0.01, "Escape closes the menu"
+
+
+def test_enter_chooses_the_highlighted_row_and_closes_the_menu(plugin_desktop):
+    desktop = plugin_desktop
+    desktop.move(400, 300)
+    before = desktop.settled(MENU_BOX)
+    desktop.click(*BUTTON_CENTRE)
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) > 0.5
+    desktop.key("Down")
+    desktop.key("Return")
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) < 0.01, "Enter chooses the row and the menu closes"
 
 
 def test_the_session_logged_no_error_about_the_plugin(plugin_desktop):
     plugin_desktop.log_report().assert_clean()
+    log = plugin_desktop.tail("gnoblin.log", 100000)
+    assert "event handler panicked" not in log, "a handler of the bingux-ui tree panicked (the guard caught it)"
+    assert "[ui-blocking]" not in log, "bingux-ui blocked the plugin's thread"

@@ -793,6 +793,26 @@ impl<S: Stage> Shell<S> {
         }
     }
 
+    /// The panes whose content shares state with `node`'s: the popups made for it, and, for a popup, its opener and the
+    /// opener's other popups.
+    fn related_panes(&self, node: Nid) -> Vec<Nid> {
+        let opener = self
+            .popups
+            .iter()
+            .find(|popup| popup.node == node)
+            .and_then(|popup| popup.spec.key_target)
+            .unwrap_or(node);
+        let mut related: Vec<Nid> = self
+            .popups
+            .iter()
+            .filter(|popup| popup.is_open() && popup.spec.key_target == Some(opener))
+            .map(|popup| popup.node)
+            .collect();
+        related.push(opener);
+        related.retain(|other| *other != node);
+        related
+    }
+
     /// Hands an input to the content of `node` and keeps the hover and the cursor.
     fn deliver(&mut self, node: Nid, input: &Input) {
         let Some(pane) = self.panes.get_mut(&node) else {
@@ -801,6 +821,12 @@ impl<S: Stage> Shell<S> {
         pane.content.input(input);
         pane.ask();
         let wanted = pane.content.cursor();
+        // A popup an opener made shares its state with the opener: what one heard may change what the other draws.
+        for related in self.related_panes(node) {
+            if let Some(pane) = self.panes.get_mut(&related) {
+                pane.ask();
+            }
+        }
         match input {
             Input::PointerEnter { .. } => {
                 self.hover = Some(node);

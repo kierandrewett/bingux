@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use freya::prelude::*;
+use freya_core::current_context::CurrentContext;
 
 use crate::component::ComponentName;
 use crate::focus::owner::{OverlayPhase, Restore, keeps_focus, restore_on_close};
@@ -111,6 +112,9 @@ pub struct Overlays {
     /// a toast centres on the page beside it, not on the whole window.
     /// `None` when the window shows no docked sidebar.
     sidebar: State<Option<(f32, f32)>>,
+    /// The window these overlays are in, so a menu closed by its host (an outside click, which comes from outside any
+    /// component) still finds it. `None` when made outside a window.
+    window: Option<u64>,
 }
 
 impl Overlays {
@@ -129,6 +133,9 @@ impl Overlays {
             toast_closing: State::create_in_scope(None, scope),
             next_toast: State::create_in_scope(0, scope),
             sidebar: State::create_in_scope(None, scope),
+            window: CurrentContext::try_with(|_| try_consume_root_context::<CurrentWindowId>())
+                .flatten()
+                .map(|id| id.0),
         }
     }
 
@@ -258,16 +265,26 @@ impl Overlays {
         }
     }
 
+    /// The window these overlays are in: the one they were made in, or the current one.
+    fn window(self) -> PlatformWindow {
+        self.window
+            .and_then(|id| Platform::get().try_window(id))
+            .unwrap_or_else(|| Platform::get().current_window())
+    }
+
     /// Gives focus back to the menu's owner when the menu still holds it.
     fn restore_focus(self) {
         let owner = self.menu_nav.peek().owner;
-        let holds = *Platform::get()
-            .current_window()
-            .focused_accessibility_id
-            .peek()
-            == self.menu_panel;
+        let window = self.window();
+        let holds = *window.focused_accessibility_id.peek() == self.menu_panel;
         if let (Some(owner), Restore::ToOwner) = (owner, restore_on_close(owner.is_some(), holds)) {
-            owner.request_focus();
+            // Not `owner.request_focus()`: that finds the window from the running component, and a menu its host
+            // dismisses (an outside click) is closed from outside every component.
+            if *window.focused_accessibility_id.peek() != owner {
+                window.send(UserEvent::FocusAccessibilityNode(
+                    AccessibilityFocusStrategy::Node(owner),
+                ));
+            }
         }
     }
 

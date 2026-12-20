@@ -140,28 +140,28 @@ fn interface_fonts() -> &'static [Arc<[u8]>] {
     })
 }
 
-/// Text engine state of one core.
-struct Fonts {
-    collection: FontCollection,
-    manager: FontMgr,
+/// What every core of a thread shares: the typefaces of the interface font and of the fonts tasks loaded. A typeface keeps
+/// its own copy of the font file (about 0.9 MB for the interface font), and a popup is a core of its own, so making them
+/// for each core cost that much again with every menu and kept it after the menu was gone.
+struct SharedFonts {
     provider: TypefaceFontProvider,
+    manager: FontMgr,
     default: Vec<Cow<'static, str>>,
-    /// How many of `LOADED_FONTS` this core has registered.
+    /// How many of `LOADED_FONTS` the provider has.
     loaded: usize,
 }
 
-impl Fonts {
+thread_local! {
+    static SHARED_FONTS: RefCell<Option<SharedFonts>> = const { RefCell::new(None) };
+}
+
+impl SharedFonts {
     fn new() -> Self {
-        let mut collection = FontCollection::new();
         let provider = TypefaceFontProvider::new();
         let manager: FontMgr = provider.clone().into();
-        collection.set_default_font_manager(FontMgr::default(), None);
-        collection.set_dynamic_font_manager(manager.clone());
-        collection.paragraph_cache_mut().turn_on(false);
-        let mut fonts = Self {
-            collection,
-            manager,
+        let mut shared = Self {
             provider,
+            manager,
             default: freya_core::style::default_fonts::default_fonts(),
             loaded: 0,
         };
@@ -170,29 +170,16 @@ impl Fonts {
         let family = crate::theme::font_family();
         let mut found = false;
         for bytes in interface_fonts() {
-            found |= fonts.register(family, bytes);
+            found |= register_typeface(&mut shared.provider, family, bytes);
         }
         if found {
-            fonts.default = vec![Cow::Borrowed(family)];
+            shared.default = vec![Cow::Borrowed(family)];
         }
-        fonts
+        shared
     }
 
-    fn register(&mut self, name: &str, data: &[u8]) -> bool {
-        let Some(typeface) = self
-            .collection
-            .fallback_manager()
-            .and_then(|manager| manager.new_from_data(SkData::new_copy(data), None))
-        else {
-            eprintln!("[embed] could not load the font {name}");
-            return false;
-        };
-        register_font_typeface(&mut self.provider, name, typeface);
-        true
-    }
-
-    /// Registers the fonts tasks loaded since the last call. True when there were some.
-    fn catch_up(&mut self) -> bool {
+    /// Registers the fonts tasks loaded since the last call.
+    fn catch_up(&mut self) {
         let pending: Vec<(Cow<'static, str>, Bytes)> = LOADED_FONTS.with_borrow(|fonts| {
             fonts
                 .get(self.loaded..)
@@ -201,11 +188,60 @@ impl Fonts {
         });
         self.loaded += pending.len();
         for (name, data) in &pending {
-            self.register(name, data);
+            register_typeface(&mut self.provider, name, data);
         }
-        if pending.is_empty() {
+    }
+}
+
+fn register_typeface(provider: &mut TypefaceFontProvider, name: &str, data: &[u8]) -> bool {
+    let Some(typeface) = FontMgr::default().new_from_data(SkData::new_copy(data), None) else {
+        eprintln!("[embed] could not load the font {name}");
+        return false;
+    };
+    register_font_typeface(provider, name, typeface);
+    true
+}
+
+/// Text engine state of one core.
+struct Fonts {
+    collection: FontCollection,
+    manager: FontMgr,
+    default: Vec<Cow<'static, str>>,
+    /// How many of `LOADED_FONTS` this core has taken into account.
+    loaded: usize,
+}
+
+impl Fonts {
+    fn new() -> Self {
+        let (manager, default) = SHARED_FONTS.with_borrow_mut(|slot| {
+            let shared = slot.get_or_insert_with(SharedFonts::new);
+            shared.catch_up();
+            (shared.manager.clone(), shared.default.clone())
+        });
+        let mut collection = FontCollection::new();
+        collection.set_default_font_manager(FontMgr::default(), None);
+        collection.set_dynamic_font_manager(manager.clone());
+        collection.paragraph_cache_mut().turn_on(false);
+        Self {
+            collection,
+            manager,
+            default,
+            loaded: LOADED_FONTS.with_borrow(Vec::len),
+        }
+    }
+
+    /// Takes in the fonts tasks loaded since the last call. True when there were some.
+    fn catch_up(&mut self) -> bool {
+        let total = LOADED_FONTS.with_borrow(Vec::len);
+        if total == self.loaded {
             return false;
         }
+        SHARED_FONTS.with_borrow_mut(|slot| {
+            if let Some(shared) = slot {
+                shared.catch_up();
+            }
+        });
+        self.loaded = total;
         self.collection.clear_caches();
         true
     }
@@ -816,7 +852,15 @@ impl Core {
         self.last_render = Some(Instant::now());
 
         let full = std::mem::take(&mut self.full_damage);
-        super::damage::compare(&mut self.last, pixels, w, h, full)
+        let compare_started = freya_core::bingux_frame::enabled().then(Instant::now);
+        let damage = super::damage::compare(&mut self.last, pixels, w, h, full);
+        if let Some(started) = compare_started {
+            freya_core::bingux_frame::record(
+                freya_core::bingux_frame::Stage::Present,
+                started.elapsed(),
+            );
+        }
+        damage
     }
 
     /// The text of every label and paragraph of the tree (tests).

@@ -118,7 +118,7 @@ changes, and that an idle shell sends no transaction at all.
 ### Where it stands
 
 Tier 1 (36 tests) and tier 2 (33 tests) pass, and `cargo clippy --all-targets` and `cargo fmt --check` are clean, on a
-Debian trixie box with Rust 1.99.1. Tier 3 passes (9 tests) with `--renderer software` and with `--renderer gles` on
+Debian trixie box with Rust 1.99.1. Tier 3 passes (10 tests) with `--renderer software` and with `--renderer gles` on
 Mesa's llvmpipe 25.0.7 (OpenGL ES 3.2), against Gnoblin `05f620cdd` built in release. The bar and the menu in tier 3 are
 bingux-ui: `hello` draws a menu button with `bingux_shell_host::embed::EmbedContent`, and the menu it opens is a host popup
 made by `EmbedPopups`.
@@ -142,26 +142,48 @@ shell-measure.py --renderer R --mode 2560x1440 --scale 2 --bar-height 64 --round
 ```
 
 What the numbers are: `VmRSS` of the plugin process; `render_us` is the time `Content::render` took for the picture
-written; `after_write` is the time from the end of that render to the next frame the compositor reported presented
-(`frame_sequence`), and `compositor_draw_ms` is the compositor's `frame_last_draw_ms` for that frame. The pictures are
-bingux-ui frames. Each row is the median of the picture writes of one run, on a shared box, so the maxima (in the JSON)
-include other jobs' interference. One run of 20 rounds each; no repeats.
+written, and `layout_us`, `paint_us` and `compare_us` are what the frame spent in the tree's layout, in painting into the
+buffer, and in comparing the buffer with the last frame's for damage (`bingux_ui::embed::take_frame_stages`; the layout
+is what ran since the last render, including input handling). `after_write` is the time from the end of a render to the
+next frame the compositor reported presented (`frame_sequence`), and `compositor_draw_ms` is the compositor's
+`frame_last_draw_ms` for that frame. The pictures are bingux-ui frames. `--out FILE` writes the raw JSON of a run, with
+`uptime` before and after it.
 
-| Run (renderer, scale)     | RSS idle / menu open / after close / 5 s later (MiB) | bar render median (µs) | menu render median (µs) | bar after-write median (ms) | menu after-write median (ms) | menu compositor draw median (ms) |
-| ------------------------- | ---------------------------------------------------- | ---------------------- | ----------------------- | --------------------------- | ---------------------------- | -------------------------------- |
-| software, 1 (2560x64)     | 31.7 / 38.5 / 51.9 / 51.9                            | 510                    | 4982                    | 14.3                        | 5.4                          | 1                                |
-| software, 2 (2560x128)    | 34.4 / 43.1 / 55.9 / 55.9                            | 906                    | 26763                   | 24.3                        | 12.0                         | 1                                |
-| gles (llvmpipe), 1        | 31.6 / 38.5 / 52.2 / 52.2                            | 505                    | 9032                    | 52.5                        | 9.2                          | 23                               |
-| gles (llvmpipe), 2        | 36.0 / 48.9 / 55.7 / 55.7                            | 868                    | 20954                   | 19.8                        | 13.7                         | 16                               |
+**The box was never quiet.** It has 8 cores and is shared by other agents' builds; the load average (`uptime`) during
+these runs was 17 to 47, so every thread got a fraction of a core and every time below is inflated by an unknown factor.
+What the runs can say is the shape: which stage dominates, and how the tail looks under contention. They cannot say what a
+menu costs on an idle machine.
 
-**Memory does not return after the menu closes.** Software, scale 1, `--rounds` 5 / 20 / 60 end at 37.9 / 51.9 / 90.7 MiB
-(RSS idle 31.7, first open 38.5): about 1 MiB stays for every open and close, which is the size of a 220x600 picture
-(528 KB) twice over. The host drops the popup's pane (the picture and the content) when the node is removed
-(`Shell::drop_pane`), so the root a popup made with `EmbedRoot::popup` is either not freed when it is dropped, or something
-holds it: not yet found. The bar and the first open do not account for it, since the growth is linear in the rounds.
+One run of 100 rounds each (the menu is opened and closed 100 times; each open writes one picture, its first, which is a
+full paint of a new root; the bar's writes are every hover repaint of the button).
 
-The bar rows count every write of the run, most of which are the hover repaint of the button, so their median render is
-far below a full paint. `--out FILE` writes the raw JSON of a run.
+| Run | load average at start → end | Picture | render ms: median / p90 / p99 / max | layout / paint / compare, median ms | paint p90 ms |
+| --- | --------------------------- | ------- | ----------------------------------- | ----------------------------------- | ------------ |
+| software, 1 | 17.7 → 34.0 | menu 220x600 | 2.9 / 10.4 / 18.2 / 18.2 | 2.3 / 2.8 / 0.04 | 10.4 |
+| software, 1 | same | bar 2560x64 | 0.5 / 1.5 / 6.2 / 12.5 | 0.03 / 0.4 / 0.07 | 0.9 |
+| software, 2 | 34.3 → 29.6 | menu 440x1200 | 15.3 / 21.7 / 39.6 / 39.6 | 4.1 / 13.9 / 0.32 | 20.6 |
+| software, 2 | same | bar 2560x128 | 0.9 / 2.2 / 14.0 / 35.7 | 0.03 / 0.7 / 0.17 | 1.8 |
+| gles (llvmpipe), 1 | 30.1 → 30.9 | menu 220x600 | 3.1 / 15.0 / 30.6 / 30.6 | 1.7 / 3.0 / 0.04 | 14.9 |
+| gles (llvmpipe), 1 | same | bar 2560x64 | 0.5 / 1.6 / 7.8 / 27.4 | 0.03 / 0.4 / 0.07 | 1.2 |
+| gles (llvmpipe), 2 | 30.1 → 47.5 | menu 440x1200 | 15.8 / 48.2 / 177.7 / 177.7 | 1.7 / 15.1 / 0.15 | 48.0 |
+| gles (llvmpipe), 2 | same | bar 2560x128 | 0.9 / 4.0 / 14.5 / 64.5 | 0.03 / 0.7 / 0.17 | 2.8 |
+
+Where the time goes at scale 2 (software, p90 21.7 ms against a 16.7 ms frame): painting the 440x1200 card is 13.9 ms of
+the 15.3 ms median (91%, and 20.6 of 21.7 at p90); layout is 4.1 ms; the tile compare is 0.3 ms, about 2% of the median. The
+menu is painted once per open, so each of these is a cold first frame of a new root. The renderer is Skia's CPU raster
+(the compositor-side blur is not part of it). Three things follow from the code, none tried yet, so they are inferences
+and not results: (1) every popup root builds its own `FontCollection` with the paragraph cache off, so each open shapes
+every label from scratch: sharing one collection per thread and turning the cache on would warm text across opens;
+(2) keeping the popup root of a menu alive between opens (a pool in `EmbedPopups`) would make an open a blit of a warm
+frame; (3) the first frame cannot be spread over several frames, so on a slow CPU it is one long frame whatever else is
+done. The menu's 16 rows were painted at about 0.5 megapixels; at scale 1 the same menu is 0.13 megapixels and its p90 is
+10 ms on the same loaded box.
+
+Memory is flat across menus now: RSS after the last close with 5, 20 and 60 rounds is 30.9, 30.9 and 30.8 MiB (idle 27.2
+MiB), where it grew by about 1 MiB per open and close before. A typeface keeps a copy of its font file (0.9 MB for the
+interface font) and every popup root made its own typefaces, so the copies of dropped roots stayed; the typefaces of the
+interface font are now made once per thread (`SharedFonts` in `crates/ui/src/embed/core.rs`). The test
+`making_and_dropping_roots_does_not_grow_the_process` fails above 4 MiB for 40 roots; the leak was 35 MiB, it is now 0 KiB.
 
 The session harness was moved from Mutter's devkit, `init.lua` and RemoteDesktop to the start-up above. The Quickshell
 scenarios (`session/test_*.py` other than `test_host_hello.py`) have not run: there is no Quickshell build or Bingux prefix

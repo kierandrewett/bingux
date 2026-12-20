@@ -114,7 +114,8 @@ impl Content for Probed {
         let started = Instant::now();
         let damage = self.inner.render(frame);
         let took = started.elapsed();
-        if PROBE.get() && !damage.is_empty() {
+        let stages = PROBE.get().then(bingux_ui::embed::take_frame_stages);
+        if let Some(stages) = stages.filter(|_| !damage.is_empty()) {
             self.pixels = (frame.width(), frame.height());
             WRITTEN.with(|written| {
                 *written.borrow_mut() = Some(Written {
@@ -126,10 +127,13 @@ impl Content for Probed {
             self.poster.log_at(
                 LogLevel::Info,
                 &format!(
-                    "hello-probe: write {} {width}x{height} damage_rects={} render_us={}",
+                    "hello-probe: write {} {width}x{height} damage_rects={} render_us={} layout_us={} paint_us={} compare_us={}",
                     self.label,
                     damage.0.len(),
-                    took.as_micros()
+                    took.as_micros(),
+                    (stages.layout_ms.iter().sum::<f64>() * 1000.0) as u64,
+                    (stages.paint_ms.iter().sum::<f64>() * 1000.0) as u64,
+                    (stages.compare_ms.iter().sum::<f64>() * 1000.0) as u64,
                 ),
             );
         }
@@ -218,6 +222,9 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
         .and_then(|node| node.bool().ok())
         .unwrap_or(false);
     PROBE.set(probe);
+    if probe {
+        bingux_ui::embed::time_frame_stages();
+    }
     let poster = g.host().poster();
     if probe {
         for output in g.host().outputs()? {

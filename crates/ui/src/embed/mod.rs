@@ -73,6 +73,30 @@ pub use crate::popup_windows::place::{Adjust, Edge, PopupRequest, resolve as res
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
 
+/// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per
+/// occurrence: layout of the tree, painting into the buffer, and comparing the buffer with the last frame's for damage.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FrameStages {
+    pub layout_ms: Vec<f64>,
+    pub paint_ms: Vec<f64>,
+    pub compare_ms: Vec<f64>,
+}
+
+/// Starts timing the stages of every frame of the process (a few clock reads a frame); see [`take_frame_stages`].
+pub fn time_frame_stages() {
+    freya_core::bingux_frame::enable();
+}
+
+/// The stage times recorded since the last call.
+pub fn take_frame_stages() -> FrameStages {
+    let (layout_ms, paint_ms, compare_ms) = freya_core::bingux_frame::take();
+    FrameStages {
+        layout_ms,
+        paint_ms,
+        compare_ms,
+    }
+}
+
 /// Everything a plugin builds its elements from, so it names no Freya crate: the elements
 /// (`rect`, `label`), the hooks (`use_state`, `use_side_effect`), `Component` and `Element`.
 /// Bingux's own components are in [`prelude`](crate::prelude).
