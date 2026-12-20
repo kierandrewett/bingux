@@ -54,6 +54,10 @@ pub struct OpenRequest {
     pub(crate) on_event: Rc<dyn Fn(PopupEvent)>,
     /// The backend's [`gutter`](PopupBackend::gutter) when the popup was asked for.
     pub(crate) gutter: f32,
+    /// Wakes the host of the root that opened the popup. What a popup's rows write (a highlight,
+    /// a page) is state of the opener, whose host would not otherwise know it has something to
+    /// draw; the popup's root calls this when it has had input.
+    pub(crate) opener_wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl OpenRequest {

@@ -436,6 +436,17 @@ impl Core {
         self.invalidate();
     }
 
+    /// This core's wake-up as a function, for a popup root that must wake the host of its opener.
+    pub(crate) fn waker_fn(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let hook = self.wake.clone();
+        Arc::new(move || hook.wake_by_ref())
+    }
+
+    /// Whether input has been queued that [`pump`](Self::pump) has not yet run.
+    pub(crate) fn input_queued(&self) -> bool {
+        self.input_pending
+    }
+
     pub(crate) fn set_wake(&self, hook: Arc<dyn Fn() + Send + Sync>) {
         self.wake.set(hook);
     }

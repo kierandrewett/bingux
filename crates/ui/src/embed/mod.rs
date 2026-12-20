@@ -69,7 +69,9 @@ use freya::prelude::*;
 
 pub use crate::host::WindowRequest;
 pub use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
-pub use crate::popup_windows::place::{Adjust, Edge, PopupRequest, resolve as resolve_popup};
+pub use crate::popup_windows::place::{
+    Adjust, Edge, Insets, PopupRequest, resolve as resolve_popup,
+};
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
 
@@ -472,7 +474,11 @@ impl EmbedRoot {
     /// before the first [`tick`](Self::tick): a panel decides how to draw when it renders.
     pub fn set_popup_backend(&mut self, backend: Rc<dyn PopupBackend>) {
         let tracked: Rc<dyn PopupBackend> =
-            Rc::new(popup::Tracked::new(backend, self.open_popups.clone()));
+            Rc::new(popup::Tracked::new(
+                backend,
+                self.open_popups.clone(),
+                self.core.waker_fn(),
+            ));
         self.core
             .runner
             .provide_root_context(|| InstalledBackend(tracked));
@@ -584,8 +590,14 @@ impl EmbedRoot {
     /// Runs what is ready at `now`: tasks and timers, animation steps, queued input, and the layout
     /// of what changed. Cheap when nothing is.
     pub fn tick(&mut self, now: Instant) {
+        let input = self.core.input_queued();
         self.core.clock(now);
         self.core.pump();
+        // A popup's rows write the opener's state (the row that is lit, the page a menu shows):
+        // the opener's host is woken to draw it, as it is for a task that became ready.
+        if input && let Some(wake) = self.popup.as_ref().and_then(popup::PopupMount::opener_wake) {
+            wake();
+        }
     }
 
     /// Ticks until the root has been quiet for a few frames or `limit` has passed, so what a

@@ -157,7 +157,7 @@ mod stacking {
     use crate::layers::{WindowKind, with_stack};
     use crate::popup_windows::PopupContent;
     use crate::popup_windows::backend::{OpenRequest, PopupBackend, stack_id};
-    use crate::popup_windows::place::{Adjust, Edge, PopupRequest};
+    use crate::popup_windows::place::{Adjust, Edge, Insets, PopupRequest};
     use crate::shell::panel::PanelRect;
 
     fn fresh() {
@@ -178,6 +178,7 @@ mod stacking {
                 gravity: Edge::BottomRight,
                 adjust: Adjust::ALL,
                 size: (100.0, 100.0),
+                keep_clear: Insets::NONE,
             },
             parent,
             content: PopupContent::new(rect().into_element()),
@@ -185,6 +186,7 @@ mod stacking {
             origin: (0.0, 0.0),
             on_event: Rc::new(|_| {}),
             gutter: 0.0,
+            opener_wake: None,
         })
     }
 

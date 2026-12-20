@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use freya::prelude::*;
 
@@ -19,6 +20,14 @@ pub(super) struct PopupMount {
     parent: Parent,
     origin: PopupOrigin,
     gutter: f32,
+    /// Wakes the host of the root that opened the popup.
+    opener_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl PopupMount {
+    pub(super) fn opener_wake(&self) -> Option<&Arc<dyn Fn() + Send + Sync>> {
+        self.opener_wake.as_ref()
+    }
 }
 
 /// The root of the popup `request` asked for: its card in a surface of the card's size plus the
@@ -50,6 +59,7 @@ pub(super) fn mount(request: &OpenRequest, token: Token, scale: f64) -> EmbedRoo
             parent: request.parent,
             origin,
             gutter,
+            opener_wake: request.opener_wake.clone(),
         }),
     }
 }
@@ -78,11 +88,16 @@ pub(super) fn reopen(mount: &PopupMount, request: &OpenRequest, token: Token) ->
 pub(super) struct Tracked {
     inner: Rc<dyn PopupBackend>,
     open: Rc<RefCell<HashSet<Token>>>,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Tracked {
-    pub(super) fn new(inner: Rc<dyn PopupBackend>, open: Rc<RefCell<HashSet<Token>>>) -> Self {
-        Self { inner, open }
+    pub(super) fn new(
+        inner: Rc<dyn PopupBackend>,
+        open: Rc<RefCell<HashSet<Token>>>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self { inner, open, wake }
     }
 }
 
@@ -96,6 +111,7 @@ impl PopupBackend for Tracked {
     }
 
     fn open(&self, mut request: OpenRequest) -> Token {
+        request.opener_wake = Some(self.wake.clone());
         let root_popup = matches!(request.parent, Parent::Window(_));
         if !root_popup {
             return self.inner.open(request);

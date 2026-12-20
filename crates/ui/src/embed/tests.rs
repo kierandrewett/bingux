@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use freya::engine::prelude::{AlphaType, ColorType, Data, Image, ImageInfo};
@@ -803,9 +804,13 @@ impl Component for CountingBar {
             .expanded()
             .horizontal()
             .child(
+                // ui-lint: allow(a bare box that counts the presses on it; the colour only marks it)
                 rect()
+                    // ui-lint: allow(a test fixture's box)
                     .width(Size::px(60.0))
+                    // ui-lint: allow(a test fixture's box)
                     .height(Size::px(40.0))
+                    // ui-lint: allow(a test fixture's box)
                     .background(Color::from_rgb(200, 40, 40))
                     .on_pointer_down(move |_: Event<PointerEventData>| *count.write() += 1),
             )
@@ -988,4 +993,396 @@ fn a_new_accent_repaints_the_root() {
     let damage = settle(&mut root, &mut pixels);
     assert!(!damage.is_empty());
     assert_ne!(before, pixels, "the accent box changed colour");
+}
+
+// ---- The shell's menu (`desktop::desk_menu`) through the host's popups ----------------------
+
+mod desk_menu {
+    use super::*;
+    use crate::desktop::{
+        DeskMenuAt, desk_menu, desk_menu_item, desk_menu_separator, desk_submenu,
+    };
+    use crate::shell::overlays::use_overlays;
+    use std::cell::RefCell;
+
+    /// What the rows did, in order.
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    /// A page that opens the shell's menu at the pointer on a right click.
+    #[derive(Clone)]
+    struct DeskPage {
+        log: Log,
+    }
+
+    impl PartialEq for DeskPage {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.log, &other.log)
+        }
+    }
+
+    fn menu(log: &Log) -> crate::desktop::DeskMenu {
+        let say = |name: &'static str| {
+            let log = log.clone();
+            move |_: ()| log.borrow_mut().push(name.to_string())
+        };
+        desk_menu(vec![
+            desk_menu_item("Open Terminal", say("terminal")),
+            desk_menu_item("Bingux Settings", say("settings")),
+            desk_menu_separator(),
+            desk_menu_item("Display Settings", say("display")).disabled(),
+            desk_submenu(
+                "More",
+                vec![
+                    desk_menu_item("Inner one", say("inner one")),
+                    desk_menu_item("Inner two", say("inner two")),
+                ],
+            ),
+        ])
+        .compact()
+    }
+
+    impl Component for DeskPage {
+        fn render(&self) -> impl IntoElement {
+            let _ = use_tokens();
+            let overlays = use_overlays();
+            let log = self.log.clone();
+            rect()
+                .expanded()
+                .on_pointer_down(move |event: Event<PointerEventData>| {
+                    let right = matches!(
+                        event.data(),
+                        PointerEventData::Mouse(mouse) if mouse.button == Some(MouseButton::Right)
+                    );
+                    if !right {
+                        return;
+                    }
+                    let at = event.global_location();
+                    overlays.show_desk_menu(
+                        DeskMenuAt::Desktop((at.x as f32, at.y as f32)),
+                        menu(&log),
+                    );
+                })
+        }
+    }
+
+    /// A card in the popup root starts at the host's gutter (8 px) and the rows 8 px inside it.
+    const GUTTER: f32 = 8.0;
+    const ROW0: f32 = GUTTER + 8.0;
+
+    /// The middle of the disabled "Display Settings": after two rows and a 9 px separator, 2 apart.
+    const DISABLED: f32 = ROW0 + 91.0 + 19.0;
+    /// The middle of the submenu row "More" under it.
+    const MORE: f32 = ROW0 + 131.0 + 19.0;
+
+    /// The y of the middle of row `index` of a menu with no separator before it (38 px rows, 2 apart).
+    fn row_y(index: usize) -> f32 {
+        ROW0 + index as f32 * 40.0 + 19.0
+    }
+
+    struct Open {
+        root: EmbedRoot,
+        pixels: Vec<u8>,
+        popup: EmbedRoot,
+        popup_pixels: Vec<u8>,
+        host: Rc<TestHost>,
+        log: Log,
+    }
+
+    fn open() -> Open {
+        let host = Rc::new(TestHost::default());
+        let log = Log::default();
+        let page = DeskPage { log: log.clone() };
+        let mut root = EmbedRoot::new(
+            move || page.clone().into_element(),
+            (800.0, 600.0),
+            1.0,
+            appearance(),
+        );
+        root.set_popup_backend(host.clone());
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        root.pointer_move(300.0, 200.0);
+        root.pointer_down(300.0, 200.0, PointerButton::Right);
+        root.pointer_up(300.0, 200.0, PointerButton::Right);
+        settle(&mut root, &mut pixels);
+        let mut popup = {
+            let asked = host.asked.borrow();
+            let (token, request) = asked.first().expect("the right click opened the menu");
+            EmbedRoot::popup(request, *token, 1.0)
+        };
+        let mut popup_pixels = Vec::new();
+        settle(&mut popup, &mut popup_pixels);
+        Open {
+            root,
+            pixels,
+            popup,
+            popup_pixels,
+            host,
+            log,
+        }
+    }
+
+    impl Open {
+        fn key(&mut self, keysym: &str) {
+            let text = if keysym == "space" { " " } else { "" };
+            self.root.key(&KeyEvent::down(keysym, text));
+            self.root.key(&KeyEvent::up(keysym));
+            settle(&mut self.root, &mut self.pixels);
+            settle(&mut self.popup, &mut self.popup_pixels);
+        }
+
+        /// Both roots tick until neither has anything left: what a host's loop does when each has
+        /// been woken.
+        fn catch_up(&mut self) {
+            for _ in 0..2 {
+                settle(&mut self.root, &mut self.pixels);
+                settle(&mut self.popup, &mut self.popup_pixels);
+            }
+        }
+
+        fn pixel(&self, x: f32, y: f32) -> [u8; 4] {
+            let (width, _) = self.popup.pixel_size();
+            let at = (y.round() as usize * width as usize + x.round() as usize) * 4;
+            self.popup_pixels[at..at + 4].try_into().unwrap()
+        }
+
+        fn labels(&self) -> Vec<String> {
+            self.popup.core.labels()
+        }
+
+        fn closed(&mut self) -> bool {
+            let end = Instant::now() + Duration::from_secs(10);
+            while self.root.wants_keyboard() && Instant::now() < end {
+                frame(&mut self.root, &mut self.pixels);
+                std::thread::sleep(FRAME);
+            }
+            !self.root.wants_keyboard()
+        }
+    }
+
+    /// The pixel a hovered row has over the card, as the sum of its channels.
+    fn weight(pixel: [u8; 4]) -> u32 {
+        pixel.iter().map(|channel| u32::from(*channel)).sum()
+    }
+
+    #[test]
+    fn the_menu_is_asked_of_the_backend_where_the_pointer_was_and_drawn_in_a_second_root() {
+        let open = open();
+        let asked = open.host.asked.borrow();
+        assert_eq!(asked.len(), 1);
+        let (_, request) = &asked[0];
+        assert_eq!(request.parent(), Parent::Window(open.root.id()));
+        let place = request.placement();
+        assert_eq!(
+            (place.anchor.x, place.anchor.y, place.edge, place.gravity),
+            (300.0, 200.0, Edge::TopLeft, Edge::BottomRight),
+            "the desktop's menu has its corner at the pointer"
+        );
+        assert_eq!(
+            (place.adjust.flip_x, place.adjust.flip_y, place.adjust.slide_x),
+            (false, false, true),
+            "and slides, never flips (`DesktopMenu.qml`)"
+        );
+        assert_eq!(place.keep_clear.top, 40.0, "the bar keeps it out of its room");
+        // Four rows, a 9 px separator and four gaps of 2, inside 8 px of card: 169 + 16.
+        assert_eq!(place.size, (220.0, 185.0));
+        assert!(open.root.wants_keyboard());
+        assert!(
+            !open.root.core.labels().iter().any(|text| text == "Open Terminal"),
+            "the card is the popup's, not the root's"
+        );
+        assert!(open.labels().iter().any(|text| text == "Open Terminal"));
+    }
+
+    #[test]
+    fn a_pointer_moving_over_a_row_lights_it_in_the_popups_root() {
+        let mut open = open();
+        // The row's right end holds no text: the same x on two rows differs only by the fill.
+        let x = GUTTER + 190.0;
+        let idle = weight(open.pixel(x, row_y(1)));
+        assert_eq!(idle, weight(open.pixel(x, row_y(0))), "no row is lit at rest");
+        open.popup.pointer_move(60.0, row_y(1));
+        settle(&mut open.popup, &mut open.popup_pixels);
+        let lit = weight(open.pixel(x, row_y(1)));
+        assert!(lit > idle, "the row under the pointer is lit: {lit} over {idle}");
+        assert_eq!(
+            idle,
+            weight(open.pixel(x, row_y(0))),
+            "and only that row"
+        );
+        // The pointer going on to the disabled row lights nothing.
+        open.popup.pointer_move(60.0, DISABLED);
+        settle(&mut open.popup, &mut open.popup_pixels);
+        assert_eq!(weight(open.pixel(x, row_y(1))), idle, "the first row went dark again");
+        assert_eq!(weight(open.pixel(x, DISABLED)), idle, "a disabled row does not light");
+        // And off the card altogether.
+        open.popup.pointer_move(60.0, row_y(0));
+        settle(&mut open.popup, &mut open.popup_pixels);
+        assert!(weight(open.pixel(x, row_y(0))) > idle);
+        open.popup.leave();
+        settle(&mut open.popup, &mut open.popup_pixels);
+        assert_eq!(weight(open.pixel(x, row_y(0))), idle, "the pointer left");
+    }
+
+    #[test]
+    fn the_arrows_the_host_sends_to_the_opener_light_the_rows_of_the_popup_in_order() {
+        let mut open = open();
+        let x = GUTTER + 190.0;
+        let idle = weight(open.pixel(x, row_y(0)));
+        open.key("Down");
+        assert!(weight(open.pixel(x, row_y(0))) > idle, "the first Down lights the first row");
+        open.key("Down");
+        assert_eq!(weight(open.pixel(x, row_y(0))), idle);
+        assert!(weight(open.pixel(x, row_y(1))) > idle, "the next row");
+        // The separator is 9 px, so row 3 and 4 are lower; the disabled "Display Settings" is
+        // skipped and the third Down reaches "More".
+        open.key("Down");
+        assert_eq!(weight(open.pixel(x, row_y(1))), idle);
+        assert!(weight(open.pixel(x, MORE)) > idle, "the disabled row was skipped");
+        open.key("Down");
+        assert!(
+            weight(open.pixel(x, row_y(0))) > idle,
+            "wrapping to the first row"
+        );
+    }
+
+    #[test]
+    fn enter_runs_the_lit_row_and_closes_the_menu() {
+        let mut open = open();
+        open.key("Down");
+        open.key("Down");
+        open.key("Return");
+        assert!(open.closed(), "Enter closed the menu");
+        assert_eq!(open.log.borrow().as_slice(), ["settings"]);
+        assert_eq!(open.host.closed.borrow().len(), 1, "and the host was asked to close its popup");
+    }
+
+    #[test]
+    fn right_opens_a_submenu_as_a_page_and_left_comes_back_then_closes() {
+        let mut open = open();
+        open.key("Up");
+        open.key("Right");
+        let labels = open.labels();
+        assert!(labels.iter().any(|text| text == "Back"), "{labels:?}");
+        assert!(labels.iter().any(|text| text == "Inner one"), "{labels:?}");
+        assert!(
+            !labels.iter().any(|text| text == "Open Terminal"),
+            "the page replaced the rows: {labels:?}"
+        );
+        assert!(
+            !open.host.resized.borrow().is_empty(),
+            "the card changed size with the page and the host was told"
+        );
+        open.key("Down");
+        open.key("Down");
+        open.key("Return");
+        assert!(open.closed());
+        assert_eq!(open.log.borrow().as_slice(), ["inner two"]);
+    }
+
+    #[test]
+    fn left_on_a_page_goes_back_and_on_the_first_page_closes() {
+        let mut open = open();
+        open.key("Up");
+        open.key("Right");
+        open.key("Left");
+        let labels = open.labels();
+        assert!(labels.iter().any(|text| text == "Open Terminal"), "{labels:?}");
+        assert!(!labels.iter().any(|text| text == "Back"));
+        open.key("Left");
+        assert!(open.closed(), "Left from the first page closes the menu");
+        assert!(open.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn escape_closes_the_menu_from_a_page() {
+        let mut open = open();
+        open.key("Up");
+        open.key("Right");
+        open.key("Escape");
+        assert!(open.closed());
+        assert!(open.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_click_on_a_row_in_the_popup_runs_it_and_a_click_on_a_submenu_row_opens_its_page() {
+        let mut open = open();
+        open.popup.pointer_move(60.0, MORE);
+        open.popup.pointer_down(60.0, MORE, PointerButton::Left);
+        open.popup.pointer_up(60.0, MORE, PointerButton::Left);
+        open.catch_up();
+        assert!(open.labels().iter().any(|text| text == "Inner two"));
+        // Back is the first thing of the page.
+        let back = ROW0 + 18.0;
+        open.popup.pointer_move(60.0, back);
+        open.popup.pointer_down(60.0, back, PointerButton::Left);
+        open.popup.pointer_up(60.0, back, PointerButton::Left);
+        open.catch_up();
+        assert!(open.labels().iter().any(|text| text == "Open Terminal"));
+        open.popup.pointer_move(60.0, row_y(0));
+        open.popup.pointer_down(60.0, row_y(0), PointerButton::Left);
+        open.popup.pointer_up(60.0, row_y(0), PointerButton::Left);
+        open.catch_up();
+        assert!(open.closed());
+        assert_eq!(open.log.borrow().as_slice(), ["terminal"]);
+    }
+
+    #[test]
+    fn a_press_outside_the_card_closes_the_menu_and_runs_nothing() {
+        let mut open = open();
+        open.root.pointer_move(700.0, 500.0);
+        open.root.pointer_down(700.0, 500.0, PointerButton::Left);
+        open.root.pointer_up(700.0, 500.0, PointerButton::Left);
+        settle(&mut open.root, &mut open.pixels);
+        assert!(open.closed());
+        assert!(open.log.borrow().is_empty());
+    }
+}
+
+/// The app's menu keeps which row is lit in the opener's state: a pointer over a row of the popup
+/// writes it from the popup's root, so the opener must be ticked before the popup can draw the
+/// lit row. The host does that when the opener's waker fires, which this test counts.
+#[test]
+fn a_pointer_over_a_row_of_an_app_menu_lights_it_once_the_opener_is_woken_and_ticked() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
+    let woken = Arc::new(AtomicUsize::new(0));
+    let counter = woken.clone();
+    root.set_waker(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    root.set_popup_backend(host.clone());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    root.pointer_move(300.0, 200.0);
+    root.pointer_down(300.0, 200.0, PointerButton::Right);
+    root.pointer_up(300.0, 200.0, PointerButton::Right);
+    settle(&mut root, &mut pixels);
+    let mut popup = {
+        let asked = host.asked.borrow();
+        let (token, request) = asked.first().expect("the menu asked for a popup");
+        EmbedRoot::popup(request, *token, 1.0)
+    };
+    let mut popup_pixels = Vec::new();
+    settle(&mut popup, &mut popup_pixels);
+    let idle = popup_pixels.clone();
+    let before = woken.load(Ordering::SeqCst);
+    // A control: a pointer off the card changes nothing in either root.
+    popup.pointer_move(2.0, 2.0);
+    settle(&mut popup, &mut popup_pixels);
+    settle(&mut root, &mut pixels);
+    settle(&mut popup, &mut popup_pixels);
+    assert_eq!(idle, popup_pixels, "a pointer off the card lights nothing");
+    let before = woken.load(Ordering::SeqCst);
+    // The first row of the card: the gutter, the card's padding and half a row.
+    popup.pointer_move(60.0, 8.0 + 8.0 + 16.0);
+    settle(&mut popup, &mut popup_pixels);
+    let lit_alone = popup_pixels != idle;
+    let _ = lit_alone;
+    let woke = woken.load(Ordering::SeqCst) > before;
+    settle(&mut root, &mut pixels);
+    settle(&mut popup, &mut popup_pixels);
+    assert_ne!(idle, popup_pixels, "the row under the pointer is lit");
+    assert!(woke, "the popup's write to the opener's state wakes the opener's host");
 }
