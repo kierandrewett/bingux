@@ -456,7 +456,7 @@ pub const SEGMENTED: &[Spec] = &[Spec::live("Three options", || {
                 ("balanced".into(), "Balanced".into()),
                 ("performance".into(), "Performance".into()),
             ],
-            &mode(),
+            &mode.read().clone(),
             move |next: String| mode.set(next),
         )
         .into_element(),
