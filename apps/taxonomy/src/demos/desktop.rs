@@ -1,0 +1,697 @@
+//! The desktop: the shell's glass surfaces and compact controls (`bingux_ui::desktop`) and the
+//! tokens they are made of. Every specimen sits on [`stage`], a stand-in for the wallpaper, in a
+//! [`desktop_scope`] that pins the shell's density, as the shell's own surfaces are.
+
+use bingux_ui::desktop::*;
+use bingux_ui::prelude::*;
+use bingux_ui::style::catalogue::PAINTS;
+use bingux_ui::style::desktop::space;
+use bingux_ui::style::{
+    Align, Curve, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, Desk, DeskMotion,
+    DeskPaint, POPUP_SHADOW, colour_to_hex, usage_paint,
+};
+use freya::prelude::*;
+
+use crate::model::Spec;
+
+/// `child` on the wallpaper stand-in, at the desktop's density.
+fn on_stage(child: impl IntoElement) -> Element {
+    desktop_scope(stage(child.into_element()).into_element()).into_element()
+}
+
+/// The same under the flat palette of software rendering.
+fn on_flat_stage(child: impl IntoElement) -> Element {
+    flat_desktop_scope(stage(child.into_element()).into_element()).into_element()
+}
+
+/// A popup card that holds `rows`, drawn in the tree.
+fn card(rows: Vec<Element>) -> Element {
+    popup_card(vstack(S2).children(rows)).width(Dim::Menu).into_element()
+}
+
+// ---- Tokens ---------------------------------------------------------------
+
+fn tokens_in(scheme: Scheme) -> Tokens {
+    Tokens::new(use_tokens().accent_name, scheme, false)
+}
+
+pub const COLOURS: &[Spec] = &[Spec::forced(
+    "Every desktop colour: dark, light, flat",
+    || {
+        let tokens = use_tokens();
+        let dark = tokens_in(Scheme::PreferDark);
+        let light = tokens_in(Scheme::PreferLight);
+        let flat = dark.flat_desktop();
+        let chip = |colour: Color| {
+            rect()
+                .tw(
+                    &tokens,
+                    &[
+                        w(Dim::Box7),
+                        h(Dim::Box7),
+                        rounded(Radius::Mark),
+                        fill(DeskPaint::Stage.color(&dark)),
+                    ],
+                )
+                .child(rect().tw(
+                    &tokens,
+                    &[w_full(), h_full(), rounded(Radius::Mark), fill(colour)],
+                ))
+                .into_element()
+        };
+        let mut column = vstack(S2);
+        for (name, paint) in PAINTS.iter().filter(|(name, _)| name.starts_with("Desk(")) {
+            column = column.child(
+                vstack(S1)
+                    .child(
+                        typography::BODY
+                            .label(&tokens, name.to_string())
+                            .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis),
+                    )
+                    .child(
+                        hstack(S3)
+                            .tw(&tokens, &[items(Align::Center)])
+                            .child(chip(paint.color(&dark)))
+                            .child(chip(paint.color(&light)))
+                            .child(chip(paint.color(&flat)))
+                            .child(
+                                typography::CODE
+                                    .in_ink(Ink::Muted)
+                                    .label(&tokens, colour_to_hex(paint.color(&dark)))
+                                    .max_lines(1),
+                            ),
+                    ),
+            );
+        }
+        column.into_element()
+    },
+)];
+
+pub const SIZES: &[Spec] = &[
+    Spec::forced("Desktop spaces", || {
+        let tokens = use_tokens();
+        let mut column = vstack(S2);
+        for (name, value) in [
+            ("PAD", space::PAD),
+            ("POPUP_PAD", space::POPUP_PAD),
+            ("PAD_LARGE", space::PAD_LARGE),
+            ("BAR_PAD", space::BAR_PAD),
+            ("BAR_INSET", space::BAR_INSET),
+            ("BAR_GAP", space::BAR_GAP),
+            ("TIP_X", space::TIP_X),
+            ("TIP_Y", space::TIP_Y),
+            ("TIP_GAP", space::TIP_GAP),
+            ("TILE_PAD", space::TILE_PAD),
+            ("ROW_GAP", space::ROW_GAP),
+        ] {
+            column = column.child(
+                hstack(S3)
+                    .tw(&tokens, &[items(Align::Center)])
+                    .child(
+                        rect()
+                            .tw(&tokens, &[w(Dim::Box24)])
+                            .child(typography::CODE.label(&tokens, name)),
+                    )
+                    .child(
+                        typography::CODE
+                            .in_ink(Ink::Muted)
+                            .label(&tokens, format!("{} px", value.fixed_px())),
+                    ),
+            );
+        }
+        column.into_element()
+    }),
+    Spec::forced("Desktop type", || {
+        let tokens = use_tokens();
+        on_stage(
+            vstack(S2)
+                .child(DESK_HEADING.label(&tokens, "Heading, 16 px semibold"))
+                .child(DESK_TEXT.label(&tokens, "Text, 14 px regular"))
+                .child(DESK_TEXT_STRONG.label(&tokens, "Strong text, 14 px semibold"))
+                .child(DESK_CAPTION.label(&tokens, "Caption, 12 px muted")),
+        )
+    }),
+];
+
+pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
+    let tokens = use_tokens();
+    let mut column = vstack(S1);
+    for motion in [
+        DeskMotion::PopupOpen,
+        DeskMotion::PopupClose,
+        DeskMotion::Tooltip,
+        DeskMotion::Quick,
+        DeskMotion::StatusIndicator,
+        DeskMotion::NotificationEnter,
+        DeskMotion::NotificationGroup,
+        DeskMotion::NotificationStack,
+        DeskMotion::MediaArt,
+        DeskMotion::MediaAction,
+        DeskMotion::OsdClose,
+        DeskMotion::OsdLevel,
+        DeskMotion::CalendarFade,
+        DeskMotion::CalendarPage,
+        DeskMotion::SearchOpen,
+        DeskMotion::SearchClose,
+        DeskMotion::PreviewFade,
+        DeskMotion::PreviewOpen,
+        DeskMotion::PreviewClose,
+        DeskMotion::SessionEnter,
+        DeskMotion::SessionExit,
+        DeskMotion::Press,
+        DeskMotion::SwitchTravel,
+        DeskMotion::SwitchWidth,
+        DeskMotion::Roll,
+        DeskMotion::MarqueeDwell,
+        DeskMotion::MarqueeRest,
+    ] {
+        let curve = match motion.curve() {
+            Curve::OutCubic => "out cubic",
+            Curve::Linear => "linear",
+        };
+        column = column.child(
+            typography::CODE.label(&tokens, format!("{motion:?}: {} ms, {curve}", motion.ms())),
+        );
+    }
+    column
+        .child(typography::CODE.in_ink(Ink::Muted).label(
+            &tokens,
+            format!(
+                "Popup opens from {} scale, tooltip from {}",
+                Desk::POPUP_INITIAL_SCALE,
+                Desk::TOOLTIP_HIDDEN_SCALE
+            ),
+        ))
+        .into_element()
+})];
+
+// ---- The bar --------------------------------------------------------------
+
+/// A bar-height strip of the bar's own colour, holding `children`.
+fn bar(children: Vec<Element>) -> Element {
+    let tokens = use_tokens();
+    rect()
+        .tw(
+            &tokens,
+            &[
+                flex_row(),
+                items(Align::Center),
+                gap(space::BAR_GAP),
+                h(Dim::Box8),
+                px(S2),
+                rounded(Radius::Tile),
+                bg(Paint::Desk(DeskPaint::Bar)),
+                border(Line::Edge(Paint::Desk(DeskPaint::Outline))),
+            ],
+        )
+        .children(children)
+        .into_element()
+}
+
+pub const PILL: &[Spec] = &[
+    Spec::live("Rest, hover and press", || {
+        let tokens = use_tokens();
+        on_stage(bar(vec![
+            pill([DESK_TEXT.label(&tokens, "Fri 20 Dec  15:42").into_element()])
+                .on_press("Clock", |_: ()| {})
+                .into_element(),
+            pill([
+                symbolic_icon("network-wireless-signal-good-symbolic").into_element(),
+                symbolic_icon("audio-volume-medium-symbolic").into_element(),
+                symbolic_icon("battery-level-80-charging-symbolic").into_element(),
+            ])
+            .on_press("System", |_: ()| {})
+            .into_element(),
+        ]))
+    }),
+    Spec::forced("Selected and held down", || {
+        let tokens = use_tokens();
+        on_stage(bar(vec![
+            pill([DESK_TEXT.label(&tokens, "Selected").into_element()])
+                .selected(true)
+                .into_element(),
+            pill([DESK_TEXT.label(&tokens, "Pressed").into_element()])
+                .pressed(true)
+                .into_element(),
+            pill([DESK_TEXT.label(&tokens, "Rest").into_element()]).into_element(),
+        ]))
+    }),
+    Spec::forced("Flat palette", || {
+        let tokens = use_tokens();
+        on_flat_stage(bar(vec![
+            pill([DESK_TEXT.label(&tokens, "No shadow").into_element()])
+                .selected(true)
+                .into_element(),
+            pill([DESK_TEXT.label(&tokens, "Opaque").into_element()]).into_element(),
+        ]))
+    }),
+];
+
+pub const BAR_CONTROL: &[Spec] = &[Spec::forced("Every state of the face", || {
+    let tokens = use_tokens();
+    let mut first = hstack(S2);
+    let mut second = hstack(S2);
+    for (index, (name, state)) in [
+        ("Rest", BarState::default()),
+        (
+            "Hover",
+            BarState {
+                hovered: true,
+                ..BarState::default()
+            },
+        ),
+        (
+            "Pressed",
+            BarState {
+                pressed: true,
+                ..BarState::default()
+            },
+        ),
+        (
+            "Selected",
+            BarState {
+                selected: true,
+                ..BarState::default()
+            },
+        ),
+        (
+            "Focused",
+            BarState {
+                focused: true,
+                ..BarState::default()
+            },
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let face = bar_control_surface(
+                state,
+                DESK_CAPTION
+                    .in_ink(Ink::Desk(DeskPaint::Text))
+                    .label(&tokens, name),
+            )
+        .face_padding(space::BAR_INSET);
+        if index < 3 {
+            first = first.child(face);
+        } else {
+            second = second.child(face);
+        }
+    }
+    on_stage(
+        vstack(S2)
+            .child(bar(vec![first.into_element()]))
+            .child(bar(vec![second.into_element()])),
+    )
+})];
+
+pub const ICON_BUTTON: &[Spec] = &[
+    Spec::live("On the bar", || {
+        on_stage(bar(vec![
+            desk_icon_button("audio-volume-high-symbolic", "Volume", |_: ()| {})
+                .bar()
+                .into_element(),
+            desk_icon_button(
+                "network-wireless-signal-good-symbolic",
+                "Network",
+                |_: ()| {},
+            )
+            .bar()
+            .highlighted(true)
+            .into_element(),
+            desk_icon_button("bluetooth-active-symbolic", "Bluetooth", |_: ()| {})
+                .bar()
+                .enabled(false)
+                .into_element(),
+        ]))
+    }),
+    Spec::live("In a panel", || {
+        on_stage(card(vec![
+            hstack(S1)
+                .child(desk_icon_button(
+                    "emblem-system-symbolic",
+                    "Settings",
+                    |_: ()| {},
+                ))
+                .child(
+                    desk_icon_button("system-lock-screen-symbolic", "Lock", |_: ()| {})
+                        .highlighted(true),
+                )
+                .child(
+                    desk_icon_button("system-shutdown-symbolic", "Power", |_: ()| {})
+                        .enabled(false),
+                )
+                .into_element(),
+        ]))
+    }),
+];
+
+// ---- Controls -------------------------------------------------------------
+
+pub const CONTROL_SURFACE: &[Spec] = &[Spec::forced(
+    "Rest, hover, pressed, selected, focused",
+    || {
+        let tokens = use_tokens();
+        let tile = |name: &str, state: ControlState| {
+            rect()
+                .tw(&tokens, &[w(Dim::Box14), h(Dim::Box9)])
+                .child(
+                    control_surface(
+                        &tokens,
+                        Paint::Desk(DeskPaint::Elevated),
+                        state,
+                        Radius::Control,
+                    )
+                    .tw(&tokens, &[center()])
+                    .child(DESK_CAPTION.label(&tokens, name.to_string())),
+                )
+                .into_element()
+        };
+        on_stage(card(vec![
+            hstack(S2)
+                .children([
+                    tile("Rest", ControlState::default()),
+                    tile(
+                        "Hover",
+                        ControlState {
+                            hovered: true,
+                            ..ControlState::default()
+                        },
+                    ),
+                    tile(
+                        "Pressed",
+                        ControlState {
+                            pressed: true,
+                            ..ControlState::default()
+                        },
+                    ),
+                ])
+                .into_element(),
+            hstack(S2)
+                .children([
+                    tile(
+                        "Selected",
+                        ControlState {
+                            selected: true,
+                            ..ControlState::default()
+                        },
+                    ),
+                    tile(
+                        "Focused",
+                        ControlState {
+                            focused: true,
+                            ..ControlState::default()
+                        },
+                    ),
+                    tile(
+                        "Disabled",
+                        ControlState {
+                            enabled: false,
+                            ..ControlState::default()
+                        },
+                    ),
+                ])
+                .into_element(),
+        ]))
+    },
+)];
+
+pub const DESK_BUTTON: &[Spec] = &[
+    Spec::live("Quiet, primary and danger", || {
+        on_stage(card(vec![
+            hstack(S2)
+                .child(desk_button("Cancel", |_: ()| {}))
+                .child(desk_button("Connect", |_: ()| {}).tone(ButtonTone::Primary))
+                .child(desk_button("Forget", |_: ()| {}).tone(ButtonTone::Danger))
+                .into_element(),
+            hstack(S2)
+                .child(desk_button("Flat", |_: ()| {}).flat())
+                .child(desk_button("Refresh", |_: ()| {}).icon("view-refresh-symbolic"))
+                .child(
+                    desk_button("More", |_: ()| {})
+                        .trailing_icon("go-next-symbolic")
+                        .flat(),
+                )
+                .child(desk_button("Disabled", |_: ()| {}).enabled(false))
+                .into_element(),
+        ]))
+    }),
+    Spec::forced("Leading content", || {
+        on_stage(card(vec![
+            desk_button("Open settings", |_: ()| {})
+                .icon("emblem-system-symbolic")
+                .align_left()
+                .into_element(),
+        ]))
+    }),
+];
+
+pub const SWITCH: &[Spec] = &[Spec::live("On, off and disabled", || {
+    let mut wifi = use_state(|| true);
+    let mut vpn = use_state(|| false);
+    on_stage(card(vec![
+        hstack(S4)
+            .child(control_switch(wifi(), move |next| wifi.set(next)))
+            .child(control_switch(vpn(), move |next| vpn.set(next)))
+            .child(control_switch(true, |_| {}).enabled(false))
+            .child(control_switch(false, |_| {}).enabled(false))
+            .into_element(),
+    ]))
+})];
+
+pub const SEGMENTED: &[Spec] = &[Spec::live("Three options", || {
+    let mut mode = use_state(|| "balanced".to_string());
+    on_stage(card(vec![
+        segment_rail(
+            vec![
+                ("saver".into(), "Saver".into()),
+                ("balanced".into(), "Balanced".into()),
+                ("performance".into(), "Performance".into()),
+            ],
+            &mode.read().clone(),
+            move |next: String| mode.set(next),
+        )
+        .into_element(),
+    ]))
+})];
+
+pub const SEEK_SLIDER: &[Spec] = &[
+    Spec::live("Level", || {
+        let mut level = use_state(|| 0.4_f64);
+        on_stage(card(vec![
+            seek_slider(level(), move |next| level.set(next))
+                .label("Volume")
+                .into_element(),
+        ]))
+    }),
+    Spec::live("With a boost zone", || {
+        let mut level = use_state(|| 1.2_f64);
+        on_stage(card(vec![
+            seek_slider(level(), move |next| level.set(next))
+                .range(0.0, 1.5)
+                .warning_from(1.0)
+                .label("Volume")
+                .into_element(),
+        ]))
+    }),
+    Spec::forced("Muted, disabled", || {
+        on_stage(card(vec![
+            seek_slider(0.6, |_| {}).muted(true).into_element(),
+            seek_slider(0.6, |_| {}).enabled(false).into_element(),
+        ]))
+    }),
+];
+
+pub const SESSION_SLIDER: &[Spec] = &[Spec::live("On glass", || {
+    let mut level = use_state(|| 0.5_f64);
+    on_stage(card(vec![
+        session_slider(level(), move |next| level.set(next))
+            .labels(
+                "Brightness",
+                format!("{}%", (level() * 100.0).round() as i64),
+            )
+            .into_element(),
+    ]))
+})];
+
+pub const COUNT: &[Spec] = &[Spec::live("Up and down", || {
+    let mut count = use_state(|| 3_i64);
+    on_stage(card(vec![
+        hstack(S3)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(animated_count(count()))
+            .child(desk_button("+1", move |_: ()| count.set(count() + 1)))
+            .child(desk_button("-1", move |_: ()| {
+                count.set((count() - 1).max(0))
+            }))
+            .child(desk_button("+40", move |_: ()| count.set(count() + 40)))
+            .into_element(),
+    ]))
+})];
+
+pub const MARQUEE: &[Spec] = &[Spec::live("Hover the row", || {
+    let tokens = use_tokens();
+    let mut hovered = use_state(|| false);
+    on_stage(card(vec![
+        rect()
+            .tw(&tokens, &[w(Dim::Box24)])
+            .on_pointer_enter(move |_| hovered.set(true))
+            .on_pointer_leave(move |_| hovered.set(false))
+            .child(
+                marquee_text("A title much longer than the room the row gives it")
+                    .active(hovered()),
+            )
+            .into_element(),
+    ]))
+})];
+
+pub const SYMBOLIC: &[Spec] = &[Spec::forced(
+    "By name, with an alias and a fallback",
+    || {
+        let tokens = use_tokens();
+        let mut row = hstack(S3).tw(&tokens, &[wrap(S3)]);
+        for name in [
+            "battery-level-10-symbolic",
+            "battery-level-50-charging-symbolic",
+            "battery-level-100-charged-symbolic",
+            "network-wireless-signal-weak-symbolic",
+            "audio-volume-muted-symbolic",
+            "audio-headset-symbolic",
+            "no-such-icon-symbolic",
+        ] {
+            row = row.child(symbolic_icon(name).size(IconSize::Large));
+        }
+        on_stage(row)
+    },
+)];
+
+// ---- Popups ---------------------------------------------------------------
+
+pub const POPUP: &[Spec] = &[
+    Spec::forced("A card drawn in the tree", || {
+        let tokens = use_tokens();
+        on_stage(
+            popup_card(
+                vstack(S2)
+                    .child(DESK_HEADING.label(&tokens, "Network"))
+                    .child(DESK_CAPTION.label(&tokens, "Connected to Home"))
+                    .child(control_switch(true, |_| {})),
+            )
+            .width(Dim::Menu),
+        )
+    }),
+    Spec::forced("Flat palette", || {
+        let tokens = use_tokens();
+        on_flat_stage(popup_card(
+            vstack(S2)
+                .child(DESK_HEADING.label(&tokens, "Network"))
+                .child(DESK_CAPTION.label(&tokens, "Opaque, no shadow or blur")),
+        ).width(Dim::Menu))
+    }),
+    Spec::forced("The chrome a host draws", || {
+        let tokens = use_tokens();
+        let chrome = PopupChrome::of(&tokens);
+        let hex = |bytes: [u8; 4]| {
+            colour_to_hex(bingux_ui::style::colour_from_argb(
+                bytes[3], bytes[0], bytes[1], bytes[2],
+            ))
+        };
+        let mut lines = vec![
+            format!(
+                "radius {} px, padding {} px, width {} px",
+                chrome.radius, chrome.padding, chrome.width
+            ),
+            format!("surface {}", hex(chrome.surface)),
+            format!(
+                "outline {}, outside {}",
+                hex(chrome.outline),
+                hex(chrome.outer_outline)
+            ),
+            format!("blur under the card: {}", chrome.blur),
+            format!(
+                "opens in {} ms, closes in {} ms",
+                chrome.open_ms, chrome.close_ms
+            ),
+            format!("shadow reaches {} px", chrome.shadow_reach()),
+        ];
+        for layer in &chrome.shadows {
+            lines.push(format!(
+                "shadow y {} blur {} spread {} at {}",
+                layer.y, layer.blur, layer.spread, layer.opacity
+            ));
+        }
+        let open = chrome.open_at(chrome.open_ms as f32 / 2.0);
+        lines.push(format!(
+            "half open: scale {:.3}, opacity {:.3}",
+            open.scale, open.opacity
+        ));
+        lines.push(format!(
+            "{} shadow layers in POPUP_SHADOW",
+            POPUP_SHADOW.len()
+        ));
+        let mut column = vstack(S1);
+        for line in lines {
+            column = column.child(typography::CODE.label(&tokens, line));
+        }
+        column.into_element()
+    }),
+];
+
+pub const TOOLTIP: &[Spec] = &[
+    Spec::forced("A line and a wrapped line", || {
+        on_stage(
+            vstack(S3)
+                .child(tooltip_bubble("Volume: 40%"))
+                .child(tooltip_bubble(
+                    "A longer explanation that does not fit on one line and so wraps inside the bubble",
+                )),
+        )
+    }),
+    Spec::forced("With details and a hint", || {
+        on_stage(
+            tooltip_bubble("Sound output")
+                .details([
+                    TooltipDetail {
+                        icon: Some("org.gnome.Nautilus".into()),
+                        label: "Files".into(),
+                        value: "Built-in speakers".into(),
+                    },
+                    TooltipDetail {
+                        icon: None,
+                        label: "Headphones".into(),
+                        value: "Connected over Bluetooth".into(),
+                    },
+                ])
+                .supporting("Scroll to change the volume"),
+        )
+    }),
+    Spec::forced("One line, cut short", || {
+        on_stage(
+            tooltip_bubble("A very long single line that is cut with an ellipsis at the end of it")
+                .single_line()
+                .max_width(Dim::Menu),
+        )
+    }),
+    Spec::forced("Usage colours", || {
+        let tokens = use_tokens();
+        on_stage(card(vec![
+            hstack(S3)
+                .children([50.0, 85.0, 97.0].map(|percent| {
+                    DESK_TEXT_STRONG
+                        .in_ink(Ink::Desk(usage_paint(percent, DeskPaint::Text)))
+                        .label(&tokens, format!("{percent}%"))
+                        .into_element()
+                }))
+                .into_element(),
+        ]))
+    }),
+];
+
+pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", || {
+    let tokens = use_tokens();
+    on_stage(DESK_TEXT.label(
+        &tokens,
+        "Everything inside is laid out at the regular size class and a mouse",
+    ))
+})];

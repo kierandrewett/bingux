@@ -81,6 +81,12 @@ pub fn use_tween_from(start: f32, target: f32, ms: u64) -> f32 {
     use_tween_with(start, target, ms, Function::Quad)
 }
 
+/// [`use_tween`] along a named [`Curve`]: the desktop's out cubic or its linear
+/// default. The desktop's components tween with this so every curve is a token.
+pub fn use_tween_curve(target: f32, ms: u64, curve: Curve) -> f32 {
+    use_tween_with(target, target, ms, curve.function())
+}
+
 /// The phase of a cycle that never ends: it runs from 0 up to 1 over `ms`
 /// milliseconds and starts over from 0 as it gets there, for as long as the
 /// caller is mounted. Every looping indicator (the spinner, the sweep and the

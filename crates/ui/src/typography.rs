@@ -49,6 +49,8 @@ pub enum Ink {
     Warning,
     /// Text and icons on the fill of a banner or toast of this kind.
     Notice(crate::theme::BannerKind),
+    /// A desktop colour used as text: the shell's text, muted and status inks.
+    Desk(crate::style::DeskPaint),
 }
 
 impl Ink {
@@ -67,6 +69,7 @@ impl Ink {
             Ink::Success => tokens.success_ink,
             Ink::Warning => tokens.warning_ink,
             Ink::Notice(kind) => tokens.notice(kind).ink,
+            Ink::Desk(paint) => paint.color(tokens),
         }
     }
 }

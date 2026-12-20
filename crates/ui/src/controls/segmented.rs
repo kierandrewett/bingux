@@ -14,6 +14,8 @@ use std::rc::Rc;
 
 use freya::prelude::*;
 
+use crate::desktop::{ControlState, state_fill};
+
 use super::direction::use_direction;
 use crate::component::ComponentName;
 use crate::motion::Focusable;
@@ -35,6 +37,7 @@ pub struct Segmented {
     fill: bool,
     tabs: bool,
     scroll: bool,
+    desktop: bool,
 }
 
 pub fn segmented(
@@ -49,6 +52,7 @@ pub fn segmented(
         fill: false,
         tabs: false,
         scroll: false,
+        desktop: false,
     }
 }
 
@@ -75,6 +79,15 @@ impl Segmented {
         self.scroll = true;
         self
     }
+
+    /// Draw the shell's rail (`SegmentedControl.qml`): 32 px high, a 9 px elevated rail with
+    /// 7 px segments 4 px inside it, the selected one in the hover colour, 12 px text and the
+    /// state layers of a control-centre surface. It stays a rail at any density.
+    /// [`crate::desktop::segment_rail`].
+    pub fn desktop(mut self) -> Self {
+        self.desktop = true;
+        self
+    }
 }
 
 impl Component for Segmented {
@@ -82,7 +95,7 @@ impl Component for Segmented {
         // On a phone a row has no room for a track of segments beside its
         // title, so the same choice is a value picker, as the dropdown is.
         // The density is read here, so a change swaps the child below.
-        if is_compact() && !self.fill && !self.tabs {
+        if is_compact() && !self.fill && !self.tabs && !self.desktop {
             return crate::controls::dropdown::dropdown(
                 self.options.clone(),
                 self.selected.clone(),
@@ -103,6 +116,7 @@ impl Component for Segmented {
             selected: self.selected.clone(),
             on_select: self.on_select.clone(),
             fill: self.fill,
+            desktop: self.desktop,
             measure: None,
         }
         .into_element()
@@ -166,6 +180,7 @@ impl Component for ScrollingRail {
             on_select: self.on_select.clone(),
             fill: false,
             measure: Some(widths),
+            desktop: false,
         };
         rect()
             .tw(&tokens, &[w_full(), h(Dim::Control)])
@@ -225,6 +240,19 @@ impl Component for SegmentRail {
         };
         let key_ids = ids.clone();
         let field = crate::a11y::use_field_label();
+        let (rail_height, rail_radius, rail_paint) = if self.desktop {
+            (Dim::Box8, Radius::Rail, Paint::Desk(DeskPaint::Elevated))
+        } else {
+            (
+                if fitted { Dim::RowButton } else { Dim::Control },
+                if fitted {
+                    Radius::Inner
+                } else {
+                    Radius::Control
+                },
+                Paint::Control,
+            )
+        };
         Element::from(
             rect()
                 // A segmented control is one choice of several: a radio group
@@ -234,17 +262,13 @@ impl Component for SegmentRail {
                 .tw(
                     &tokens,
                     &[
-                        h(if fitted { Dim::RowButton } else { Dim::Control }),
+                        h(rail_height),
                         flex_row(),
                         items(Align::Center),
                         p(S1),
                         gap(S1),
-                        rounded(if fitted {
-                            Radius::Inner
-                        } else {
-                            Radius::Control
-                        }),
-                        bg(Paint::Control),
+                        rounded(rail_radius),
+                        bg(rail_paint),
                     ],
                 )
                 .maybe(self.fill, |element| {
@@ -279,6 +303,7 @@ impl Component for SegmentRail {
                         text: text.clone(),
                         selected: *key == self.selected,
                         fill: self.fill,
+                        desktop: self.desktop,
                         on_select: self.on_select.clone(),
                         a11y_id: ids[index],
                         measure: self.measure.map(|widths| (index, widths)),
@@ -297,6 +322,7 @@ struct SegmentRail {
     selected: String,
     on_select: EventHandler<String>,
     fill: bool,
+    desktop: bool,
     /// Collects each segment's width; `Some` for a rail that scrolls.
     measure: Option<State<Vec<f32>>>,
 }
@@ -308,6 +334,7 @@ struct Segment {
     selected: bool,
     /// Share the rail's width equally with the other segments.
     fill: bool,
+    desktop: bool,
     on_select: EventHandler<String>,
     a11y_id: AccessibilityId,
     /// Where to report this segment's width, by its place in the rail, for a
@@ -321,15 +348,37 @@ impl Component for Segment {
         // Inside a rail that fills a row, the rail's radius less its padding.
         let fitted = crate::rows::use_row_fitted();
         // The face and its ring share one radius, so the ring follows the fill.
-        let radius = if fitted { Radius::Mark } else { Radius::Inner };
+        let radius = if self.desktop {
+            Radius::Segment
+        } else if fitted {
+            Radius::Mark
+        } else {
+            Radius::Inner
+        };
         let mut hovering = use_state(|| false);
+        let mut pressing = use_state(|| false);
         let a11y_id = self.a11y_id;
         let focus = use_focus(a11y_id);
         let enabled = use_enabled(true);
         let key = self.key.clone();
         let on_select = self.on_select.clone();
         let press = use_press();
-        rect()
+        let desktop_fill = state_fill(
+            &tokens,
+            if self.selected {
+                Paint::Desk(DeskPaint::Hover).color(&tokens)
+            } else {
+                Paint::Transparent.color(&tokens)
+            },
+            ControlState {
+                hovered: hovering(),
+                pressed: pressing(),
+                selected: false,
+                enabled,
+                focused: false,
+            },
+        );
+        let segment = rect()
             .component("Segment")
             .a11y_id(a11y_id)
             .a11y_focusable(enabled && self.selected)
@@ -343,11 +392,15 @@ impl Component for Segment {
                     px(S2),
                     center(),
                     rounded(radius),
-                    bg(if self.selected {
-                        Paint::Raised
+                    if self.desktop {
+                        fill(desktop_fill)
                     } else {
-                        Paint::Transparent
-                    }),
+                        bg(if self.selected {
+                            Paint::Raised
+                        } else {
+                            Paint::Transparent
+                        })
+                    },
                 ],
             )
             .maybe(self.fill, |element| element.tw(&tokens, &[w_flex()]))
@@ -368,15 +421,26 @@ impl Component for Segment {
                     }
                 })
             })
-            .maybe(self.selected, |element| {
+            .maybe(self.selected && !self.desktop, |element| {
                 element.tw(&tokens, &[shadow(Elevation::Knob)])
+            })
+            .maybe(self.desktop, |element| {
+                element.tw(&tokens, &[min_w(Dim::SegmentMin)])
+            })
+            .maybe(self.desktop && focus() == Focus::Keyboard, |element| {
+                element.tw(&tokens, &[border(Line::Edge(Paint::Accent))])
             })
             .maybe(enabled, |element| {
                 element
                     .on_pointer_enter(move |_| hovering.set(true))
-                    .on_pointer_leave(move |_| hovering.set(false))
+                    .on_pointer_leave(move |_| {
+                        hovering.set(false);
+                        pressing.set_if_modified(false);
+                    })
+                    .on_global_pointer_up(move |_| pressing.set_if_modified(false))
                     .on_pointer_down(move |event: Event<PointerEventData>| {
                         event.stop_propagation();
+                        pressing.set(true);
                         press.begin(&event, None);
                     })
                     .on_global_pointer_move(move |event: Event<PointerEventData>| {
@@ -394,15 +458,29 @@ impl Component for Segment {
             .child(
                 // The selected segment is raised; a hovered one only brightens
                 // its text, so it never reads as a second selection.
-                BODY.in_ink(if self.selected || hovering() {
-                    Ink::Text
+                if self.desktop {
+                    DESK_CAPTION.in_ink(Ink::Desk(if self.selected {
+                        DeskPaint::Text
+                    } else {
+                        DeskPaint::Muted
+                    }))
                 } else {
-                    Ink::Muted
-                })
+                    BODY.in_ink(if self.selected || hovering() {
+                        Ink::Text
+                    } else {
+                        Ink::Muted
+                    })
+                }
                 .label(&tokens, self.text.clone())
                 .max_lines(1),
-            )
-            .focusable(focus())
+            );
+        // The shell's segment draws its own 1 px focus line; the app's has the ring.
+        let segment = if self.desktop {
+            segment
+        } else {
+            segment.focusable(focus())
+        };
+        segment
             .maybe(self.fill, |wrapper| wrapper.tw(&tokens, &[w_flex()]))
             .tw(&tokens, &[h_full()])
     }

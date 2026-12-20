@@ -30,7 +30,7 @@ pub struct Space {
 }
 
 impl Space {
-    const fn new(regular: f32, compact: f32) -> Self {
+    pub(crate) const fn new(regular: f32, compact: f32) -> Self {
         Self { regular, compact }
     }
 
@@ -167,6 +167,18 @@ pub enum Radius {
     /// The window's own corner: the shell draws its frame at this radius, so
     /// anything that touches the window's bottom edge keeps clear of it.
     Window,
+    /// The desktop's bar control (a pill in the top bar, `Theme.barControlRadius`): the face
+    /// is inset 3 px in a 32 px bar, so 5 px reads as a tile of the bar and not a button.
+    Bar,
+    /// A segment of the desktop's segmented rail (`SegmentedControl.buttonRadius`): 7 px,
+    /// inside the rail's [`Radius::Rail`] and 4 px from its edge.
+    Segment,
+    /// The rail of the desktop's segmented control: the segment's radius and 2 px
+    /// (`SegmentedControl.radius`).
+    Rail,
+    /// The desktop's search card and its result rows (`Theme.searchCardRadius`): 18 px, a step
+    /// under [`Radius::Overlay`].
+    Search,
 }
 
 /// Bits of the window corner radius in force (12 px until a host sets one).
@@ -197,6 +209,10 @@ impl Radius {
                 f32::from_bits(WINDOW_RADIUS.load(std::sync::atomic::Ordering::Relaxed))
             }
             Radius::Pill => 999.0,
+            Radius::Bar => 5.0,
+            Radius::Segment => 7.0,
+            Radius::Rail => 9.0,
+            Radius::Search => 18.0,
         }
     }
 
@@ -232,6 +248,18 @@ pub enum TextSize {
     Display,
     /// A single large value, such as a clock.
     Hero,
+    /// The desktop's small text (`Theme.fontSmall`): captions, hints and values at 12 px, a
+    /// step above [`TextSize::Xs`] and under [`TextSize::Sm`].
+    Dense,
+    /// The desktop search field's input (`Theme.searchInputFontSize`): 19 px.
+    Search,
+    /// A value that leads a card, such as the OSD's percentage (`Theme.osdPercentSize`): 20 px.
+    Lead,
+    /// A processor or battery figure (`ProcessorDetails.qml`): 24 px.
+    Stat,
+    /// A large readout of a metric graph (`SystemPerformance.qml`): 26 px, `RollingNumber`'s
+    /// default size.
+    Metric,
 }
 
 impl TextSize {
@@ -258,6 +286,11 @@ impl TextSize {
             TextSize::Heading => (18.0, 19.0),
             TextSize::Display => (28.0, 30.0),
             TextSize::Hero => (36.0, 38.0),
+            TextSize::Dense => (12.0, 12.0),
+            TextSize::Search => (19.0, 19.0),
+            TextSize::Lead => (20.0, 20.0),
+            TextSize::Stat => (24.0, 24.0),
+            TextSize::Metric => (26.0, 26.0),
         }
     }
 }
@@ -276,6 +309,8 @@ pub enum IconSize {
     Row,
     /// The icon of an empty or status page: 48 px.
     Hero,
+    /// A symbol on a card or a tile, such as the OSD's (`Theme.osdIconSize`): 24 px.
+    Large,
     /// A full-colour application icon in a dropdown: 20 px.
     AppSmall,
     /// A full-colour application icon in a row: 32 px.
@@ -307,6 +342,7 @@ impl IconSize {
             IconSize::Control => (16.0, 18.0),
             IconSize::Row => (18.0, 20.0),
             IconSize::Hero => (48.0, 56.0),
+            IconSize::Large => (24.0, 28.0),
             IconSize::AppSmall => (20.0, 24.0),
             IconSize::App => (32.0, 36.0),
             IconSize::AppLarge => (64.0, 74.0),
@@ -431,6 +467,36 @@ pub enum Dim {
     Box9,
     Box11,
     Box24,
+    /// More square boxes by Tailwind step, for the desktop's fixed sizes: 24 (the OSD glyph,
+    /// a dock badge), 32 (the bar, a bar control, a notification's glyph and header), 48
+    /// (the OSD's glyph tile, a dismiss swipe), 56 (a dock icon), 72 (a dock tile) and
+    /// 88 px (the dock).
+    Box1,
+    Box6,
+    Box8,
+    Box12,
+    Box14,
+    Box18,
+    Box22,
+    /// One option of the desktop's segmented rail at its narrowest: 42 px
+    /// (`SegmentedControl.implicitWidth`).
+    SegmentMin,
+    /// The widest the desktop's tooltip bubble gets: 320 px (`TooltipBubble.maximumWidth`).
+    /// The app tooltip's [`Dim::TooltipMax`] is 280.
+    DeskTooltipMax,
+    /// A desktop popup card's width until its content asks for another: 320 px
+    /// (`ShellPopup.popupWidth`).
+    DeskPopup,
+    /// A notification card: 384 px (`Theme.notificationWidth`).
+    DeskNotification,
+    /// The OSD card: 360 px (`Theme.osdWidth`).
+    DeskOsd,
+    /// The search field's row: 52 px (`Theme.searchInputHeight`).
+    SearchInput,
+    /// A search result's row: 50 px (`Theme.searchResultHeight`).
+    SearchResult,
+    /// The calendar popup's agenda: 144 px (`Theme.calendarAgendaHeight`).
+    CalendarAgenda,
     /// The narrowest a tab of a tab strip gets before the strip scrolls: 36 px,
     /// a favicon with its tile's padding; 44 px on a phone, where it is a whole
     /// touch target. Tabs get here by sharing the strip when they no longer fit
@@ -700,6 +766,21 @@ impl Dim {
             | Dim::Box9
             | Dim::Box11
             | Dim::Box24
+            | Dim::Box1
+            | Dim::Box6
+            | Dim::Box8
+            | Dim::Box12
+            | Dim::Box14
+            | Dim::Box18
+            | Dim::Box22
+            | Dim::SegmentMin
+            | Dim::DeskTooltipMax
+            | Dim::DeskPopup
+            | Dim::DeskNotification
+            | Dim::DeskOsd
+            | Dim::SearchInput
+            | Dim::SearchResult
+            | Dim::CalendarAgenda
             | Dim::TabMin
             | Dim::TabMax
             | Dim::TabTitleMin
@@ -815,6 +896,21 @@ impl Dim {
             Dim::Box9 => same(36.0),
             Dim::Box11 => same(44.0),
             Dim::Box24 => same(96.0),
+            Dim::Box1 => same(4.0),
+            Dim::Box6 => same(24.0),
+            Dim::Box8 => same(32.0),
+            Dim::Box12 => same(48.0),
+            Dim::Box14 => same(56.0),
+            Dim::Box18 => same(72.0),
+            Dim::Box22 => same(88.0),
+            Dim::SegmentMin => same(42.0),
+            Dim::DeskTooltipMax => same(320.0),
+            Dim::DeskPopup => same(320.0),
+            Dim::DeskNotification => same(384.0),
+            Dim::DeskOsd => same(360.0),
+            Dim::SearchInput => same(52.0),
+            Dim::SearchResult => same(50.0),
+            Dim::CalendarAgenda => same(144.0),
             Dim::TabMin => (36.0, TOUCH_MIN),
             Dim::TabMax => same(200.0),
             Dim::TabTitleMin => (96.0, 120.0),
@@ -1038,6 +1134,8 @@ pub enum Paint {
     /// The fill behind a search hit in a code view, and behind the current hit.
     SearchHit,
     SearchCurrent,
+    /// A colour of the desktop's glass surfaces and marks; see [`DeskPaint`].
+    Desk(super::desktop::DeskPaint),
 }
 
 /// The tone of a message: information, a warning or an error.
@@ -1145,6 +1243,7 @@ impl Paint {
             Paint::SyntaxComment => tokens.syntax_comment,
             Paint::SearchHit => tokens.search_hit,
             Paint::SearchCurrent => tokens.search_current,
+            Paint::Desk(paint) => paint.color(tokens),
         }
     }
 }
