@@ -1,0 +1,478 @@
+//! The top bar's controls: `BarControlSurface.qml`, `Pill.qml` and the bar style of
+//! `IconButton.qml`.
+//!
+//! A bar control is a 32 px tall target with its face inset 3 px on every side and rounded by
+//! 5, so the pointer target keeps the bar's full height while the painted tile floats in it.
+//! The face is clear at rest, the hover layer under the pointer or keyboard focus, the press
+//! layer while down, and the elevated card while selected (a menu the control opened).
+
+use freya::prelude::*;
+
+use crate::component::ComponentName;
+
+use super::control::{ControlState, control_surface};
+use super::symbolic::symbolic_icon;
+use super::tooltip::AnchorRect;
+use crate::controls::press::use_press;
+use crate::motion::use_tween_curve;
+use crate::style::desktop::space;
+use crate::style::*;
+use crate::surface::{is_activation_key, use_enabled, use_tokens};
+
+/// What a bar control's face shows (`BarControlSurface.qml:4-7`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BarState {
+    pub hovered: bool,
+    pub pressed: bool,
+    pub selected: bool,
+    pub focused: bool,
+}
+
+impl BarState {
+    /// The face's fill (`BarControlSurface.qml:12`): pressed, else hovered or focused, else
+    /// selected, else nothing.
+    pub fn paint(self) -> Paint {
+        if self.pressed {
+            Paint::Desk(DeskPaint::Pressed)
+        } else if self.hovered || self.focused {
+            Paint::Desk(DeskPaint::Hover)
+        } else if self.selected {
+            Paint::Desk(DeskPaint::Elevated)
+        } else {
+            Paint::Transparent
+        }
+    }
+}
+
+/// A bar control's target and face around `content` (`BarControlSurface.qml`): 32 px high, the
+/// face inset 3 px and rounded by 5, with `content` centred in it. Put a [`pill`] or an icon in
+/// it; it is as wide as its content and `horizontal_padding`, or `width` when set.
+pub fn bar_control_surface(state: BarState, content: impl Into<Element>) -> BarControlSurface {
+    BarControlSurface {
+        state,
+        content: content.into(),
+        padding: Space::new(0.0, 0.0),
+        width: None,
+        fill_width: false,
+    }
+}
+
+/// See [`bar_control_surface`].
+#[derive(PartialEq)]
+pub struct BarControlSurface {
+    state: BarState,
+    content: Element,
+    padding: Space,
+    width: Option<Dim>,
+    fill_width: bool,
+}
+
+impl BarControlSurface {
+    /// Room beside the content inside the face. The QML pill's `horizontalPadding` (6 px) is
+    /// this and the 3 px inset together: pass the difference, [`space::BAR_PAD`] less
+    /// [`space::BAR_INSET`] (3 px).
+    pub fn face_padding(mut self, padding: Space) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    /// A fixed width, such as the icon button's 32 px square.
+    pub fn width(mut self, width: Dim) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// As wide as the parent gives (`panelLayout`).
+    pub fn fill_width(mut self) -> Self {
+        self.fill_width = true;
+        self
+    }
+}
+
+impl Component for BarControlSurface {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        rect()
+            .component("BarControlSurface")
+            .tw(&tokens, &[h(Dim::Box8), p(space::BAR_INSET)])
+            .maybe(self.width.is_some(), |outer| {
+                outer.tw(&tokens, &[w(self.width.unwrap_or(Dim::Box8))])
+            })
+            .maybe(self.fill_width, |outer| outer.tw(&tokens, &[w_full()]))
+            .child(
+                rect()
+                    .tw(
+                        &tokens,
+                        &[
+                            h_full(),
+                            center(),
+                            px(self.padding),
+                            rounded(Radius::Bar),
+                            bg(self.state.paint()),
+                        ],
+                    )
+                    .maybe(self.fill_width || self.width.is_some(), |face| {
+                        face.tw(&tokens, &[w_full()])
+                    })
+                    .child(self.content.clone()),
+            )
+    }
+}
+
+/// A pill of the bar (`Pill.qml`): children in a row 8 px apart, centred in a bar control
+/// 6 px from its ends. A pill that is `interactive` shows the hover layer under the pointer and
+/// takes the press; `selected` raises it to the elevated card while its menu is open.
+pub fn pill(children: impl IntoIterator<Item = Element>) -> Pill {
+    Pill {
+        children: children.into_iter().collect(),
+        spacing: S2,
+        interactive: false,
+        selected: false,
+        pressed: false,
+        panel_layout: false,
+        horizontal_padding: space::BAR_PAD,
+        label: None,
+        on_press: None,
+    }
+}
+
+/// See [`pill`].
+#[derive(PartialEq)]
+pub struct Pill {
+    children: Vec<Element>,
+    spacing: Space,
+    interactive: bool,
+    selected: bool,
+    pressed: bool,
+    panel_layout: bool,
+    horizontal_padding: Space,
+    label: Option<String>,
+    on_press: Option<EventHandler<()>>,
+}
+
+impl Pill {
+    /// The gap between children, 8 px by default (`Pill.spacing` is the row's).
+    pub fn item_gap(mut self, spacing: Space) -> Self {
+        self.spacing = spacing;
+        self
+    }
+
+    /// Track the pointer: the hover layer and the pointer cursor target.
+    pub fn interactive(mut self) -> Self {
+        self.interactive = true;
+        self
+    }
+
+    /// Show the elevated card of a pill whose popup is open.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Show the press layer without a press (a pill held down by a drag).
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+
+    /// Fill the parent's width and grow with the row, at least 32 px (a pill in a panel).
+    pub fn panel_layout(mut self) -> Self {
+        self.panel_layout = true;
+        self
+    }
+
+    /// The room between the target's edge and the content: 6 px (`Theme.barControlPadding`).
+    pub fn horizontal_padding(mut self, padding: Space) -> Self {
+        self.horizontal_padding = padding;
+        self
+    }
+
+    /// Run `on_press` when the pill is clicked or activated from the keyboard. The pill is
+    /// then a button named `label` for assistive technology, and it is interactive.
+    pub fn on_press(
+        mut self,
+        label: impl Into<String>,
+        on_press: impl Into<EventHandler<()>>,
+    ) -> Self {
+        self.label = Some(label.into());
+        self.on_press = Some(on_press.into());
+        self.interactive = true;
+        self
+    }
+}
+
+impl Component for Pill {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let mut hovering = use_state(|| false);
+        let mut pressing = use_state(|| false);
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
+        let press = use_press();
+        let enabled = use_enabled(true);
+        let state = BarState {
+            hovered: self.interactive && enabled && hovering(),
+            pressed: self.pressed || (enabled && pressing()),
+            selected: self.selected,
+            focused: self.on_press.is_some() && focus() == Focus::Keyboard,
+        };
+        let on_press = self.on_press.clone();
+        let key_press = self.on_press.clone();
+        // `Pill.qml:39-46`: a soft shadow under the content, none in the flat palette.
+        let shadow_colour = DeskPaint::ContentShadow.color(&tokens);
+        let row = rect()
+            .tw(
+                &tokens,
+                &[flex_row(), items(Align::Center), gap(self.spacing)],
+            )
+            .maybe(shadow_colour.a() > 0, |row| {
+                row.text_shadow(TextShadow::new(
+                    shadow_colour,
+                    (CONTENT_SHADOW.x, CONTENT_SHADOW.y),
+                    f64::from(CONTENT_SHADOW.blur / 3.0),
+                ))
+            })
+            .children(self.children.iter().cloned());
+        let surface = bar_control_surface(state, row).face_padding(Space::new(
+            (self.horizontal_padding.fixed_px() - space::BAR_INSET.fixed_px()).max(0.0),
+            0.0,
+        ));
+        let surface = if self.panel_layout {
+            surface.fill_width()
+        } else {
+            surface
+        };
+        rect()
+            .component("Pill")
+            .maybe(self.panel_layout, |pill| {
+                pill.tw(&tokens, &[w_full(), min_h(Dim::Box8)])
+            })
+            .maybe(self.on_press.is_some(), |pill| {
+                pill.a11y_id(a11y_id)
+                    .a11y_focusable(enabled)
+                    .a11y_enabled(enabled)
+                    .a11y_role(AccessibilityRole::Button)
+                    .a11y_alt(self.label.clone().unwrap_or_default())
+            })
+            .maybe(self.interactive && enabled, |pill| {
+                pill.on_pointer_enter(move |_| hovering.set(true))
+                    .on_pointer_leave(move |_| {
+                        hovering.set(false);
+                        pressing.set_if_modified(false);
+                    })
+                    .on_pointer_down(move |event: Event<PointerEventData>| {
+                        event.stop_propagation();
+                        pressing.set(true);
+                        press.begin(&event, None);
+                    })
+                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
+                        press.moved(&event);
+                    })
+                    .on_global_pointer_up(move |_| {
+                        press.release();
+                        pressing.set_if_modified(false);
+                    })
+            })
+            .maybe(on_press.is_some() && enabled, |pill| {
+                pill.on_press(move |event: Event<PressEventData>| {
+                    event.stop_propagation();
+                    if press.tap(&event)
+                        && let Some(on_press) = &on_press
+                    {
+                        on_press.call(());
+                        a11y_id.request_focus();
+                    }
+                })
+                .on_key_down(move |event: Event<KeyboardEventData>| {
+                    if is_activation_key(&event.key)
+                        && let Some(on_press) = &key_press
+                    {
+                        event.stop_propagation();
+                        on_press.call(());
+                    }
+                })
+            })
+            .child(surface)
+    }
+}
+
+/// A square icon button (`IconButton.qml`): a 32 px target holding a 16 px symbolic icon that
+/// shrinks to 88 % while it is down (80 ms, out cubic). On the bar ([`DeskIconButton::bar`]) its
+/// face is a bar control's; elsewhere it is the control centre's surface, rounded by 8.
+pub fn desk_icon_button(
+    icon: impl Into<String>,
+    label: impl Into<String>,
+    on_press: impl Into<EventHandler<()>>,
+) -> DeskIconButton {
+    DeskIconButton {
+        icon: icon.into(),
+        label: label.into(),
+        on_press: on_press.into(),
+        bar: false,
+        highlighted: false,
+        enabled: true,
+        on_hover: None,
+    }
+}
+
+/// See [`desk_icon_button`].
+#[derive(PartialEq)]
+pub struct DeskIconButton {
+    icon: String,
+    label: String,
+    on_press: EventHandler<()>,
+    bar: bool,
+    highlighted: bool,
+    enabled: bool,
+    on_hover: Option<EventHandler<Option<AnchorRect>>>,
+}
+
+impl DeskIconButton {
+    /// Use a bar control's face (`barStyle`).
+    pub fn bar(mut self) -> Self {
+        self.bar = true;
+        self
+    }
+
+    /// Show the selected face (`highlighted`): a menu this button opened is up.
+    pub fn highlighted(mut self, highlighted: bool) -> Self {
+        self.highlighted = highlighted;
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Told where the button is (in window coordinates) when the pointer or the keyboard
+    /// arrives at it, and `None` when they leave: what a host needs to place the tooltip
+    /// of [`crate::desktop::tooltip_bubble`] under it.
+    pub fn on_hover(mut self, on_hover: impl Into<EventHandler<Option<AnchorRect>>>) -> Self {
+        self.on_hover = Some(on_hover.into());
+        self
+    }
+}
+
+impl Component for DeskIconButton {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let mut hovering = use_state(|| false);
+        let mut pressing = use_state(|| false);
+        let mut area = use_state(Area::default);
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
+        let press = use_press();
+        let enabled = use_enabled(self.enabled);
+        let focused = focus() == Focus::Keyboard;
+        let down = enabled && pressing();
+        let on_press = self.on_press.clone();
+        let key_press = self.on_press.clone();
+        let hover_in = self.on_hover.clone();
+        let hover_out = self.on_hover.clone();
+        let hover_focus = self.on_hover.clone();
+        // `IconButton.qml:39-45`: the glyph shrinks while the button is down.
+        let scale = use_tween_curve(
+            if down { Desk::PRESS_SCALE } else { 1.0 },
+            DeskMotion::Press.duration(&tokens),
+            DeskMotion::Press.curve(),
+        );
+        use_side_effect_with_deps(&focused, move |&focused: &bool| {
+            if let Some(on_hover) = &hover_focus
+                && focused
+            {
+                on_hover.call(Some(AnchorRect::of(&area.peek())));
+            }
+        });
+        let ink = if enabled {
+            DeskPaint::Text
+        } else {
+            DeskPaint::Muted
+        };
+        let glyph = rect().scale(scale).child(
+            symbolic_icon(self.icon.clone())
+                .size(IconSize::Control)
+                .paint(Paint::Desk(ink)),
+        );
+        let face: Element = if self.bar {
+            bar_control_surface(
+                BarState {
+                    hovered: enabled && hovering(),
+                    pressed: down,
+                    selected: self.highlighted,
+                    focused,
+                },
+                glyph,
+            )
+            .width(Dim::Box8)
+            .into_element()
+        } else {
+            control_surface(
+                &tokens,
+                Paint::Transparent,
+                ControlState {
+                    hovered: hovering(),
+                    pressed: pressing(),
+                    selected: self.highlighted,
+                    enabled,
+                    focused,
+                },
+                Radius::Inner,
+            )
+            .tw(&tokens, &[center()])
+            .child(glyph)
+            .into_element()
+        };
+        rect()
+            .component("DeskIconButton")
+            .a11y_id(a11y_id)
+            .a11y_focusable(enabled)
+            .a11y_enabled(enabled)
+            .a11y_role(AccessibilityRole::Button)
+            .a11y_alt(self.label.clone())
+            .tw(&tokens, &[w(Dim::Box8), h(Dim::Box8)])
+            .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area))
+            .maybe(enabled, |button| {
+                button
+                    .on_pointer_enter(move |_| {
+                        hovering.set(true);
+                        if let Some(on_hover) = &hover_in {
+                            on_hover.call(Some(AnchorRect::of(&area.peek())));
+                        }
+                    })
+                    .on_pointer_leave(move |_| {
+                        hovering.set(false);
+                        pressing.set_if_modified(false);
+                        if let Some(on_hover) = &hover_out {
+                            on_hover.call(None);
+                        }
+                    })
+                    .on_pointer_down(move |event: Event<PointerEventData>| {
+                        event.stop_propagation();
+                        pressing.set(true);
+                        press.begin(&event, None);
+                    })
+                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
+                        press.moved(&event);
+                    })
+                    .on_global_pointer_up(move |_| {
+                        press.release();
+                        pressing.set_if_modified(false);
+                    })
+                    .on_press(move |event: Event<PressEventData>| {
+                        event.stop_propagation();
+                        if press.tap(&event) {
+                            on_press.call(());
+                            a11y_id.request_focus();
+                        }
+                    })
+                    .on_key_down(move |event: Event<KeyboardEventData>| {
+                        if is_activation_key(&event.key) {
+                            event.stop_propagation();
+                            key_press.call(());
+                        }
+                    })
+            })
+            .child(face)
+    }
+}

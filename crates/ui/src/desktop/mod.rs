@@ -1,0 +1,56 @@
+//! The desktop components: what the Bingux shell (the top bar, popups, the dock,
+//! notifications, the OSD, search and the lock screen) is built from, as general controls an
+//! app can use too.
+//!
+//! The shell's look is glass: translucent cards over a blurred wallpaper, a 32 px bar and
+//! compact 12 and 14 px type. The tokens are in [`crate::style`] ([`DeskPaint`], the `Box*`
+//! and `Desk*` sizes, [`DeskMotion`]); the components here put them together, and each cites
+//! the QML it ports in `shell/bingux` with the numbers it matches. `docs/bingux-ui.md`,
+//! "Desktop components", lists them all.
+//!
+//! - **Density:** every component is laid out at the regular size class. Wrap a desktop tree
+//!   in [`desktop_scope`], which pins it, so a touch on the screen never makes the bar grow.
+//! - **Glass:** a surface that lets the wallpaper through draws a translucent fill. A host
+//!   that can blur what is behind it (a Gnoblin node with a backdrop effect) does so under
+//!   the card; a host that cannot gets the flat palette ([`Tokens::flat_desktop`]), as the QML
+//!   does in software mode. Corners, outlines and shadows of a popup card are [`PopupChrome`]
+//!   data the host can draw as node effects, or [`popup_card`] draws in the tree.
+//! - **Motion:** what a host runs on a whole surface (a popup opening, a tooltip fading) is sampled
+//!   from [`DeskMotion`] and [`Curve`]; motion inside a component (hover, a switch's thumb, a
+//!   rolling number) is repainted by the component along the same tokens.
+//!
+//! [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
+
+mod bar;
+mod control;
+mod count;
+mod marquee;
+mod popup;
+mod scope;
+mod slider;
+mod symbolic;
+mod symbolic_set;
+mod tooltip;
+
+#[cfg(all(test, feature = "testing"))]
+mod tests;
+
+pub use bar::{
+    BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
+};
+pub use control::{
+    ButtonTone, ControlState, DeskButton, control_surface, control_switch, desk_button,
+    segment_rail, state_fill,
+};
+pub use count::{AnimatedCount, animated_count};
+pub use marquee::{MarqueeText, marquee_text};
+pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
+pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
+pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
+pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
+pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
+
+/// A desktop colour as a [`crate::style::Paint`], for the `bg(..)` and `ink(..)` utilities.
+pub(crate) const fn paint(paint: crate::style::DeskPaint) -> crate::style::Paint {
+    crate::style::Paint::Desk(paint)
+}

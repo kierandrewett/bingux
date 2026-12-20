@@ -23,6 +23,7 @@
 //! - A size is a [`Dim`]. A raw `Size::px` is allowed only for a value
 //!   computed at run time (a measured width, a drag offset, a chart).
 
+pub mod desktop;
 pub mod recipes;
 pub mod catalogue;
 pub mod painted;
@@ -32,6 +33,7 @@ use freya::prelude::*;
 
 use crate::theme::Tokens;
 
+pub use desktop::*;
 pub use recipes::*;
 pub use tokens::*;
 pub(crate) use painted::{checker, painted, painted_on_pixels};

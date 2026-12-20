@@ -4632,6 +4632,74 @@ rows (the inspector's Accessibility list does).
 `focus::shows_ring(focus)` is the one test for drawing a ring: true only for `Focus::Keyboard`, as CSS `:focus-visible`. A press with the pointer or a touch puts the window in pointer mode, so the control keeps its caret or fill and draws no ring; a key move (Tab, F6, arrows) draws one. Every ring (`FocusRing`, `wrap_ring`) asks it, and a control passes its `visual.focus` to `focusable_invalid` rather than forcing `Focus::Keyboard`. A text field draws its ring for keyboard focus only; `focus/modality_tests.rs` checks both paths.
 `focus::text_entry_focused()` is true while the focused node is a text input, so app key handlers (calendar's single-letter shortcuts) can leave typed characters to the field.
 
+## Desktop components
+
+`bingux_ui::desktop` holds what the Bingux shell is drawn with: the top bar's controls, popup
+cards, tooltips, the control centre's switches, sliders and segmented rail, rolling counts and
+symbolic icons by name. They are general controls: an app can use the shell's glass surfaces and
+its 32 px compact density. The shell's QML (`shell/bingux`) is the reference, and each component
+matches its numbers; the doc comment of each cites the QML file and line it took them from.
+
+Four rules hold for all of them:
+
+- The density is pinned. Wrap a desktop tree in `desktop_scope(child)`: it provides the regular
+  size class and a mouse, so a touch on the screen does not grow the bar. Tokens that equal a
+  shell value at that class are reused (`Radius::Control` is `Theme.radius`, `Dim::SwitchWidth` is
+  `ControlSwitch.qml`'s 36 px); a value that differs is a named token that does not change an app's
+  look (`Radius::Bar`, `Dim::Box8`, `TextSize::Dense`).
+- Colour is `DeskPaint`, used as `Paint::Desk(..)` and `Ink::Desk(..)`. `Theme.qml` defines the
+  dark scheme only, over a blurred wallpaper. The dark values are its own. The flat palette
+  (`Theme.flatSurfaces`, `surfaceColor()`) is `Tokens::reduce_transparency`: each translucent fill is
+  composed over the opaque backdrop the QML names for it, there is no shadow and no blur, and
+  `Tokens::flat_desktop()` (or `flat_desktop_scope`) also turns motion off as `softwareRendering`
+  does. The light scheme is derived (white glass, black state layers, the app palette's text and
+  status inks) because the QML has none; the tooltip stays dark in both schemes.
+- Time is `DeskMotion`: every duration of `Theme.qml` with its curve. The QML animates along
+  `Easing.OutCubic`, and a `NumberAnimation` or `ColorAnimation` that names no easing is linear in
+  Qt, so those are `Curve::Linear`. `DeskMotion::duration(&tokens)` is 0 under reduced motion.
+  A host samples whole-surface motion (a popup opening, a tooltip fading) from
+  `PopupChrome::open_at` and the curve; a component repaints its own.
+- A popup card is data first. `PopupChrome::of(&tokens)` gives the radius, fill, outline, the
+  outside stroke, the three shadow layers, whether the compositor blurs under it, the padding and
+  the open and close times as plain numbers, for a host that draws corners, strokes and shadows as
+  node effects and lets the tree paint a square fill (`ChromeDraw::Host`). A tree that draws it all
+  uses `ChromeDraw::Tree`.
+
+### What the components match
+
+| Component | QML source | Tokens | Matched numbers |
+| --- | --- | --- | --- |
+| `bar_control_surface`, `BarState` | `BarControlSurface.qml:1-13` | `Dim::Box8`, `space::BAR_INSET`, `Radius::Bar`, `DeskPaint::{Pressed, Hover, Elevated}` | 32 px target, face inset 3 px, radius 5; pressed over hovered or focused over selected over clear |
+| `pill` | `Pill.qml:1-55` | `space::BAR_PAD`, `S2`, `CONTENT_SHADOW`, `DeskPaint::ContentShadow` | width is content plus 12 px, 8 px between children, 32 px high (`panel_layout` fills and grows from 32 px), soft text shadow unless flat |
+| `desk_icon_button` | `IconButton.qml:1-90` | `Dim::Box8`, `IconSize::Control`, `Desk::PRESS_SCALE`, `DeskMotion::Press` | 32 px square, 16 px glyph, 88 % while down over 80 ms out cubic; bar face or control-centre face (radius 8) |
+| `control_surface`, `state_fill` | `ControlCentreButtonSurface.qml:1-48` | `DeskPaint::{Selection, Hover, Pressed}`, `Radius::Inner` | layers at 44 %, 42 % and 72 %; hover hidden while down; 1 px accent line for keyboard focus |
+| `desk_button` | `ActionButton.qml:1-81` | `Dim::Control`, `space::PAD`, `Radius::Inner`, `DeskPaint::{Elevated, DangerInk}` | 36 px high, 12 px padding, radius 8, 16 px glyphs 8 px from the label, primary fill `lighter(1.1)` and `darker(1.15)`, ink `darker(accent, 4.5)`, danger fill at 20, 26 and 30 % |
+| `control_switch` | `ControlSwitch.qml:1-56` | `Dim::SwitchWidth`, `SwitchHeight`, `SwitchThumb`, `DeskPaint::{SwitchOffTrack, SwitchOffOutline}` | 36 x 20, thumb 16 (18 pressed) inset 2, travel 100 ms and width 80 ms out cubic, white 8 % hover and black 16 % press layers, 45 % disabled |
+| `segment_rail` | `SegmentedControl.qml:1-70` | `Dim::Box8`, `Dim::SegmentMin`, `Radius::{Rail, Segment}`, `TextSize::Dense` | 32 px rail, radius 9, padding and gap 4, segments radius 7 and at least 42 px, selected in the hover colour, 12 px text |
+| `seek_slider` | `SeekSlider.qml:1-175` | `Dim::Control`, `Box5`, `SliderTrack`, `SliderTrackActive`, `SliderThumb`, `DeskPaint::{Outline, SliderWarning}` | 36 px row, track 6 px (8 px in use) over 120 ms, handle 20, thumb 16 at 130 % (110 % pressed), preview at 32 %, boost zone and marker |
+| `session_slider` | `SessionSlider.qml:1-136` | `Dim::Box5`, `Box1`, `SliderThumb`, `Paint::Track` | 20 px row, 4 px track at 22 %, 16 px handle, 15 px labels, keys by `step`, Page keys by a tenth |
+| `animated_count` | `AnimatedCount.qml:1-89` | `DeskMotion`, `TextSize::Dense`, `DESK_TEXT_STRONG` | 12 px semibold, `99+`, rolls through each value of a change up to 5 at `max(70, 180 / n)` ms, one 180 ms roll beyond |
+| `animated_number` | `RollingNumber.qml:1-143` | `ROLL_MS` | already in `motion`: 140 ms out cubic per digit |
+| `marquee_text` | `MarqueeText.qml:1-126` | `DeskMotion::{MarqueeDwell, MarqueeRest}` | 500 ms dwell, 32 px a second, 32 px gap, 800 ms rest, 12 px edge fade |
+| `popup_card`, `PopupChrome` | `ShellPopup.qml:1-298`, `PanelOutline.qml:1-28`, `PopupShadow.qml:1-61` | `Desk::CARD_RADIUS`, `space::POPUP_PAD`, `Dim::DeskPopup`, `POPUP_SHADOW` | radius 20, padding 16, width 320, outline and 1 px outside stroke, shadow layers (18, 64, 8, .38), (8, 24, 2, .26), (2, 6, 0, .32), open 160 ms from 0.9, close 120 ms |
+| `tooltip_bubble` | `TooltipBubble.qml:1-237`, `BarTooltip.qml:1-98` | `Dim::DeskTooltipMax`, `space::{TIP_X, TIP_Y, TIP_GAP}`, `DeskPaint::{TooltipSurface, TooltipOutline}` | radius 12, padding 12 and 10, up to 320 px, 14 px text with `lineHeight` 1.1, 20 px icons, 160 ms from 0.96, delay 500 ms (0 while warm) |
+| `symbolic_icon` | `SymbolicIcon.qml`, `BinguxIcons.qml`, `BinguxIconIndex.js`, `BinguxIconAliases.js` | `IconSize`, `DeskPaint::Text` | every file of the icon set by name, the alias table, the generic glyph for an unknown name |
+
+`marquee_text` and the two sliders take their text and fills from the same tokens as the
+rest. Not ported here: the avatar image of `IconButton.qml` (`controls::avatar` draws one),
+the capture tool's `capture-*.svg` glyphs and the search engine logo, which belong to the capture
+and search surfaces.
+
+The tokens, by file: `style/desktop.rs` holds `DeskPaint`, `DeskMotion`, `Curve`, `Desk` (the
+fixed numbers), `POPUP_SHADOW`, `CONTENT_SHADOW`, the desktop spaces and the type styles;
+`style/tokens.rs` holds the new `Radius`, `Dim`, `TextSize` and `IconSize` steps. The taxonomy
+(`Foundations`, "Desktop"; `Controls`, "Desktop bar" and "Desktop controls"; `Containers`, "Desktop
+surfaces") shows each in dark, light and flat.
+
+Each component has a pixel test in `crates/ui/src/desktop/tests.rs` that reads the numbers above
+back from the rendered frame at 1x and 2x, in both schemes and the flat palette. Set
+`BINGUX_DESKTOP_SHOTS` to a directory and the same tests write their frames there as PNGs.
+
 ## Taxonomy app
 
 `bingux-taxonomy` (`apps/taxonomy`) shows every component, element,
