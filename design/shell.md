@@ -49,6 +49,7 @@ the QML for a surface is removed once its plugin passes the parity checks below.
 | `emoji`          | EmojiPicker, EmojiHost, EmojiShell                                                                                                                                                                                                                                                        | `emoji`                  |
 | `window-tools`   | SnapAssist, WindowMenu, WorkspaceChangeSurface, NotRespondingDialog, ShellDialog, IdentifySurface, PadHelpSurface, FirstLoginIntro                                                                                                                                                        | `desktop`, `popouts`     |
 | `greeter`        | GreeterShell, Greeter\*, Kiosk\*, Bsm\*                                                                                                                                                                                                                                                   | `greeter` (OS image)     |
+| `installer`      | `distro/installer/shell/*.qml` (InstallerShell and its pages), on the same Quickshell runtime                                                                                                                                                                                             | installer (OS image)     |
 
 The table is the starting map; each surface's agent reads its QML in full and corrects the table.
 
@@ -97,6 +98,7 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
-- The greeter runs under the OS session manager's compositor, not Gnoblin: it becomes a bingux-ui Wayland client in
-  a later stage. The sidebar terminal uses Freya's terminal through bingux-ui. QML shell extensions are not ported;
-  Gnoblin plugins take their place.
+- The greeter runs under the OS session manager's compositor, and the OS installer runs in its own session; neither
+  runs under the desktop's Gnoblin. Both become bingux-ui Wayland clients in a later stage, and the Quickshell
+  runtime (`shell/runtime`, `shell/quickshell-patches`) is removed only after both have moved. The sidebar terminal
+  uses Freya's terminal through bingux-ui. QML shell extensions are not ported; Gnoblin plugins take their place.
