@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use freya::prelude::*;
 
+use crate::backends;
 use crate::pages::gnoblin;
 use crate::routes;
 use crate::system::{self, CommandError, CommandResult, background, background_then};
@@ -31,24 +32,13 @@ const GAP_4: f32 = S4.fixed_px();
 /// to snap flush with it.
 const ARRANGEMENT_SNAP: i32 = 12;
 
-const SERVICE: &str = "org.gnome.Mutter.DisplayConfig";
-const OBJECT: &str = "/org/gnome/Mutter/DisplayConfig";
-
-const INTERFACE: &str = "org.gnome.Mutter.DisplayConfig";
-/// `ApplyMonitorsConfig(serial, method, logical monitors, properties)`.
-const APPLY_SIGNATURE: &str = "uua(iiduba(ssa{sv}))a{sv}";
-/// Method 2 stores the configuration persistently, method 1 is temporary.
-const METHOD_PERSISTENT: &str = "2";
-/// A trial applies the layout for this session only. Nothing is saved.
-const METHOD_TEMPORARY: &str = "1";
 /// Seconds the user has to keep a trial layout before it reverts.
 const KEEP_SECONDS: u64 = 15;
-const COLOR: &str = "org.gnome.settings-daemon.plugins.color";
-const TEMP_MIN: u32 = 1700;
-const TEMP_MAX: u32 = 4700;
+use bingux_system::display::{
+    ApplyMethod, NightLight, TEMP_MAX, TEMP_MIN, kelvin_for_level, kelvin_level,
+};
 const TIMEOUT: Duration = Duration::from_secs(5);
 const TEMP_DEBOUNCE: Duration = Duration::from_millis(300);
-const SCALE_EPSILON: f64 = 1e-3;
 
 #[derive(PartialEq)]
 pub struct DisplaysPage;
@@ -283,18 +273,15 @@ impl Parser<'_> {
     }
 }
 
-/// One mode Mutter offers for a monitor.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Mode {
-    id: String,
-    width: u32,
-    height: u32,
-    refresh: f64,
-    scales: Vec<f64>,
-    preferred: bool,
+pub use bingux_system::display::{Mode, Monitor, SCALE_EPSILON};
+
+/// The words and options a mode shows.
+trait ModeView {
+    fn resolution(&self) -> String;
+    fn refresh_label(&self) -> String;
 }
 
-impl Mode {
+impl ModeView for Mode {
     fn resolution(&self) -> String {
         format!("{}x{}", self.width, self.height)
     }
@@ -305,40 +292,16 @@ impl Mode {
     }
 }
 
-/// A monitor and its draft settings. Edits change these fields; Apply sends
-/// them to Mutter.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Monitor {
-    connector: String,
-    name: String,
-    modes: Vec<Mode>,
-    /// Index into `modes` of the mode to apply.
-    mode: usize,
-    enabled: bool,
-    primary: bool,
-    x: i32,
-    y: i32,
-    scale: f64,
-    transform: u32,
+/// The choices a monitor offers, as (key, label) pairs for the dropdowns.
+trait MonitorView {
+    fn resolutions(&self) -> Vec<(String, String)>;
+    fn refresh_options(&self) -> Vec<(String, String)>;
+    fn scale_options(&self) -> Vec<(String, String)>;
+    fn scale_key(&self) -> String;
+    fn orientation_options(&self) -> Vec<(String, String)>;
 }
 
-impl Monitor {
-    fn selected(&self) -> &Mode {
-        &self.modes[self.mode]
-    }
-
-    /// Logical size in pixels after scale and rotation.
-    fn extent(&self) -> (i32, i32) {
-        let mode = self.selected();
-        let width = (f64::from(mode.width) / self.scale).round() as i32;
-        let height = (f64::from(mode.height) / self.scale).round() as i32;
-        if self.transform % 2 == 1 {
-            (height, width)
-        } else {
-            (width, height)
-        }
-    }
-
+impl MonitorView for Monitor {
     fn resolutions(&self) -> Vec<(String, String)> {
         let mut seen: Vec<(u32, u32)> = Vec::new();
         for mode in &self.modes {
@@ -399,49 +362,6 @@ impl Monitor {
             })
             .collect()
     }
-
-    /// The best mode among `candidates`: same refresh rate if possible, then
-    /// the preferred mode, then the fastest.
-    fn best_mode(&self, candidates: &[usize]) -> Option<usize> {
-        let refresh = self.selected().refresh;
-        candidates
-            .iter()
-            .copied()
-            .find(|&index| (self.modes[index].refresh - refresh).abs() < 0.01)
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .copied()
-                    .find(|&index| self.modes[index].preferred)
-            })
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .copied()
-                    .max_by(|&a, &b| self.modes[a].refresh.total_cmp(&self.modes[b].refresh))
-            })
-    }
-
-    fn select_mode(&mut self, index: usize) {
-        self.mode = index;
-        let scale = self.scale;
-        if !self.modes[index]
-            .scales
-            .iter()
-            .any(|supported| (supported - scale).abs() < SCALE_EPSILON)
-        {
-            self.scale = default_scale(&self.modes[index]);
-        }
-    }
-}
-
-fn default_scale(mode: &Mode) -> f64 {
-    mode.scales
-        .iter()
-        .copied()
-        .find(|scale| (scale - 1.0).abs() < SCALE_EPSILON)
-        .or_else(|| mode.scales.first().copied())
-        .unwrap_or(1.0)
 }
 
 fn transform_label(transform: u32) -> String {
@@ -511,16 +431,7 @@ enum Displays {
     },
 }
 
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Night {
-    enabled: bool,
-    kelvin: u32,
-    /// Whether the night light follows the schedule.
-    automatic: bool,
-    /// Schedule hours, from 0 to 24.
-    from: f64,
-    to: f64,
-}
+use bingux_system::display::Night;
 
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Page {
@@ -641,9 +552,8 @@ fn load_displays() -> Result<Displays, CommandError> {
     if let Some(layout) = fake_layout() {
         return Ok(layout);
     }
-    if let Ok((serial, monitors)) = mutter_call(true, "GetCurrentState", None, &[])
-        .and_then(|text| parse_mutter(&text).map_err(CommandError))
-    {
+    if let Ok(layout) = backends::displays().and_then(|displays| displays.layout()) {
+        let (serial, monitors) = (layout.serial, layout.monitors);
         let saved = monitors.clone();
         return Ok(Displays::Editable {
             serial,
@@ -659,163 +569,6 @@ fn load_displays() -> Result<Displays, CommandError> {
         }),
         Err(_) => Err(CommandError(tr!("displays-read-error"))),
     }
-}
-
-/// Calls a DisplayConfig method through `busctl`. `values` are the arguments
-/// for `signature`, one busctl word each.
-fn mutter_call(
-    json: bool,
-    member: &str,
-    signature: Option<&str>,
-    values: &[String],
-) -> CommandResult {
-    let mut args = vec!["--user"];
-    if json {
-        args.push("--json=short");
-    }
-    // `--` keeps negative positions from being read as busctl options.
-    args.extend(["call", "--", SERVICE, OBJECT, INTERFACE, member]);
-    if let Some(signature) = signature {
-        args.push(signature);
-    }
-    args.extend(values.iter().map(String::as_str));
-    system::run("busctl", &args, TIMEOUT)
-}
-
-/// Reads serial, monitors and the logical layout from `GetCurrentState`.
-fn parse_mutter(text: &str) -> Result<(u32, Vec<Monitor>), String> {
-    let root = parse_json(text)?;
-    let data = root.get("data").ok_or("DisplayConfig reply has no data")?;
-    let serial = data
-        .index(0)
-        .and_then(Json::number)
-        .ok_or("DisplayConfig reply has no serial")? as u32;
-    let mut monitors = data
-        .index(1)
-        .ok_or("DisplayConfig reply has no monitors")?
-        .items()
-        .iter()
-        .map(parse_monitor)
-        .collect::<Result<Vec<_>, _>>()?;
-
-    for logical in data
-        .index(2)
-        .ok_or("DisplayConfig reply has no logical monitors")?
-        .items()
-    {
-        let connector = logical
-            .index(5)
-            .and_then(|list| list.items().first())
-            .and_then(|spec| spec.index(0))
-            .and_then(Json::text)
-            .ok_or("logical monitor has no connector")?;
-        let monitor = monitors
-            .iter_mut()
-            .find(|monitor| monitor.connector == connector)
-            .ok_or_else(|| format!("logical monitor {connector} is not in the monitor list"))?;
-        monitor.enabled = true;
-        monitor.x = logical.index(0).and_then(Json::number).ok_or("no x")? as i32;
-        monitor.y = logical.index(1).and_then(Json::number).ok_or("no y")? as i32;
-        monitor.scale = logical.index(2).and_then(Json::number).ok_or("no scale")?;
-        monitor.transform = logical
-            .index(3)
-            .and_then(Json::number)
-            .ok_or("no transform")? as u32;
-        monitor.primary = logical.index(4).and_then(Json::boolean).unwrap_or(false);
-    }
-    Ok((serial, monitors))
-}
-
-fn parse_monitor(json: &Json) -> Result<Monitor, String> {
-    let spec = json.index(0).ok_or("monitor has no spec")?;
-    let connector = spec
-        .index(0)
-        .and_then(Json::text)
-        .ok_or("monitor has no connector")?
-        .to_string();
-    let display_name = json
-        .index(2)
-        .and_then(|props| props.get("display-name"))
-        .and_then(|value| value.get("data"))
-        .and_then(Json::text)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string);
-    let name = display_name
-        .or_else(|| {
-            let vendor_product = [spec.index(1), spec.index(2)]
-                .into_iter()
-                .flatten()
-                .filter_map(Json::text)
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            (!vendor_product.is_empty()).then_some(vendor_product)
-        })
-        .unwrap_or_else(|| connector.clone());
-
-    let mut modes = Vec::new();
-    let mut current = None;
-    for (index, mode) in json
-        .index(1)
-        .ok_or("monitor has no modes")?
-        .items()
-        .iter()
-        .enumerate()
-    {
-        let props = mode.index(6);
-        let flag = |key: &str| {
-            props
-                .and_then(|props| props.get(key))
-                .and_then(|value| value.get("data"))
-                .and_then(Json::boolean)
-                == Some(true)
-        };
-        if flag("is-current") {
-            current = Some(index);
-        }
-        modes.push(Mode {
-            id: mode
-                .index(0)
-                .and_then(Json::text)
-                .ok_or("mode has no id")?
-                .to_string(),
-            width: mode
-                .index(1)
-                .and_then(Json::number)
-                .ok_or("mode has no width")? as u32,
-            height: mode
-                .index(2)
-                .and_then(Json::number)
-                .ok_or("mode has no height")? as u32,
-            refresh: mode
-                .index(3)
-                .and_then(Json::number)
-                .ok_or("mode has no refresh")?,
-            scales: mode.index(5).map_or(Vec::new(), |list| {
-                list.items().iter().filter_map(Json::number).collect()
-            }),
-            preferred: flag("is-preferred"),
-        });
-    }
-    if modes.is_empty() {
-        return Err(format!("monitor {connector} has no modes"));
-    }
-    let selected = current
-        .or_else(|| modes.iter().position(|mode| mode.preferred))
-        .unwrap_or(0);
-    let scale = default_scale(&modes[selected]);
-    Ok(Monitor {
-        connector,
-        name,
-        modes,
-        mode: selected,
-        enabled: false,
-        primary: false,
-        x: 0,
-        y: 0,
-        scale,
-        transform: 0,
-    })
 }
 
 fn load_gnoblin() -> Result<Vec<Record>, CommandError> {
@@ -903,40 +656,12 @@ fn yes_no(flag: Option<bool>) -> String {
 }
 
 fn load_night() -> Result<Night, CommandError> {
-    let enabled = system::gsettings_get(COLOR, "night-light-enabled")?;
-    let temperature = system::gsettings_get(COLOR, "night-light-temperature")?;
-    let automatic = system::gsettings_get(COLOR, "night-light-schedule-automatic")?;
-    let from = system::gsettings_get(COLOR, "night-light-schedule-from")?;
-    let to = system::gsettings_get(COLOR, "night-light-schedule-to")?;
-    let kelvin = temperature
-        .split_whitespace()
-        .last()
-        .and_then(|value| value.parse::<u32>().ok())
-        .ok_or_else(|| CommandError(tr!("displays-night-read-error")))?;
-    Ok(Night {
-        enabled: enabled.trim() == "true",
-        kelvin,
-        automatic: automatic.trim() == "true",
-        from: hours(&from)?,
-        to: hours(&to)?,
-    })
-}
-
-/// Reads a schedule hour such as `18.0`.
-fn hours(text: &str) -> Result<f64, CommandError> {
-    text.trim()
-        .parse::<f64>()
-        .map_err(|_| CommandError(tr!("displays-night-read-error")))
-}
-
-/// Maps 1700..4700 K onto the slider's 0..100.
-fn kelvin_level(kelvin: u32) -> f64 {
-    f64::from(kelvin.clamp(TEMP_MIN, TEMP_MAX) - TEMP_MIN) / f64::from(TEMP_MAX - TEMP_MIN) * 100.0
-}
-
-fn kelvin_for_level(level: f64) -> u32 {
-    let level = level.clamp(0.0, 100.0);
-    TEMP_MIN + ((level / 100.0) * f64::from(TEMP_MAX - TEMP_MIN)).round() as u32
+    NightLight::new(&backends::SettingsRunner)
+        .read()
+        .map_err(|error| {
+            eprintln!("displays: night light could not be read: {}", error.message);
+            CommandError(tr!("displays-night-read-error"))
+        })
 }
 
 fn reload(model: State<Option<Page>>) {
@@ -1296,41 +1021,35 @@ fn validate(monitors: &[Monitor]) -> Result<(), String> {
     Ok(())
 }
 
-/// The `ApplyMonitorsConfig` arguments after the signature, for the enabled
-/// monitors only. Each logical monitor carries one physical monitor.
-fn apply_values(serial: u32, monitors: &[Monitor], method: &str) -> Vec<String> {
-    let logical: Vec<&Monitor> = monitors.iter().filter(|monitor| monitor.enabled).collect();
-    let mut values = vec![
-        serial.to_string(),
-        method.to_string(),
-        logical.len().to_string(),
-    ];
-    for monitor in logical {
-        values.extend([
-            monitor.x.to_string(),
-            monitor.y.to_string(),
-            monitor.scale.to_string(),
-            monitor.transform.to_string(),
-            monitor.primary.to_string(),
-            "1".to_string(),
-            monitor.connector.clone(),
-            monitor.selected().id.clone(),
-            "0".to_string(),
-        ]);
-    }
-    values.push("0".to_string());
-    values
-}
-
 /// The serial and the current layout, read fresh so a write never uses a
 /// stale serial.
 fn read_layout() -> Result<(u32, Vec<Monitor>), CommandError> {
-    mutter_call(true, "GetCurrentState", None, &[]).and_then(|text| {
-        parse_mutter(&text).map_err(|reason| {
-            eprintln!("displays: GetCurrentState could not be read: {reason}");
+    backends::displays()
+        .and_then(|displays| displays.layout())
+        .map(|layout| (layout.serial, layout.monitors))
+        .map_err(|error| {
+            eprintln!(
+                "displays: GetCurrentState could not be read: {}",
+                error.message
+            );
             CommandError(tr!("displays-read-error"))
         })
-    })
+}
+
+/// Sends `monitors` to the display service against `serial`.
+fn apply_layout(
+    serial: u32,
+    monitors: &[Monitor],
+    method: ApplyMethod,
+) -> Result<(), bingux_system::Error> {
+    backends::displays()?.apply(serial, monitors, method)
+}
+
+/// Why a trial layout was not applied.
+enum Trial {
+    /// The display service refused it: the layout changed since it was read.
+    Stale,
+    Failed(CommandError),
 }
 
 /// Applies the draft for a trial. Nothing is saved until the user keeps it.
@@ -1353,10 +1072,17 @@ fn apply(ctx: Ctx) {
     }
     let trial = monitors.clone();
     background_then(
-        move || -> Result<Vec<Monitor>, CommandError> {
-            let (serial, before) = read_layout()?;
-            let values = apply_values(serial, &trial, METHOD_TEMPORARY);
-            mutter_call(false, "ApplyMonitorsConfig", Some(APPLY_SIGNATURE), &values)?;
+        move || -> Result<Vec<Monitor>, Trial> {
+            let (serial, before) = read_layout().map_err(Trial::Failed)?;
+            apply_layout(serial, &trial, ApplyMethod::Temporary).map_err(|error| {
+                // Mutter refuses a layout based on a stale serial as "access
+                // denied": the layout changed under the draft.
+                if error.kind == bingux_system::ErrorKind::Denied {
+                    Trial::Stale
+                } else {
+                    Trial::Failed(backends::command_error(error))
+                }
+            })?;
             Ok(before)
         },
         move |result| match result {
@@ -1364,13 +1090,12 @@ fn apply(ctx: Ctx) {
                 error.set(None);
                 start_keep_prompt(ctx, monitors, before);
             }
-            // busctl reports Mutter's stale-serial rejection as "Access denied".
             // The layout changed under the draft, so reload and ask the user to redo it.
-            Err(failure) if failure.0.contains("Access denied") => {
+            Err(Trial::Stale) => {
                 error.set(Some(tr!("displays-layout-changed")));
                 reload(ctx.model);
             }
-            Err(failure) => {
+            Err(Trial::Failed(failure)) => {
                 eprintln!("displays: applying the layout failed: {}", failure.0);
                 error.set(Some(tr!("displays-apply-failed")));
             }
@@ -1436,8 +1161,9 @@ fn keep_layout(ctx: Ctx, draft: Vec<Monitor>) {
     background_then(
         move || -> CommandResult {
             let (serial, _) = read_layout()?;
-            let values = apply_values(serial, &draft, METHOD_PERSISTENT);
-            mutter_call(false, "ApplyMonitorsConfig", Some(APPLY_SIGNATURE), &values)
+            apply_layout(serial, &draft, ApplyMethod::Persistent)
+                .map(|()| String::new())
+                .map_err(backends::command_error)
         },
         move |result| match result {
             Ok(_) => {
@@ -1461,8 +1187,9 @@ fn revert_layout(ctx: Ctx, before: Vec<Monitor>) {
     background_then(
         move || -> CommandResult {
             let (serial, _) = read_layout()?;
-            let values = apply_values(serial, &before, METHOD_TEMPORARY);
-            mutter_call(false, "ApplyMonitorsConfig", Some(APPLY_SIGNATURE), &values)
+            apply_layout(serial, &before, ApplyMethod::Temporary)
+                .map(|()| String::new())
+                .map_err(backends::command_error)
         },
         move |result| match result {
             Ok(_) => reload(model),
@@ -1485,20 +1212,22 @@ fn update_night(mut model: State<Option<Page>>, change: impl FnOnce(&mut Night))
     }
 }
 
-/// Writes one night-light key. On failure the page reloads to show the real
+/// Night light's settings, written through the same runner as the rest of
+/// Settings.
+fn night_light() -> NightLight<'static, backends::SettingsRunner> {
+    static RUNNER: backends::SettingsRunner = backends::SettingsRunner;
+    NightLight::new(&RUNNER)
+}
+
+/// Writes the temperature. On failure the page reloads to show the real
 /// value again.
-fn write_night(
-    model: State<Option<Page>>,
-    mut error: State<Option<String>>,
-    key: &'static str,
-    value: String,
-) {
+fn write_night(model: State<Option<Page>>, mut error: State<Option<String>>, kelvin: u32) {
     background_then(
-        move || system::gsettings_set(COLOR, key, &value),
+        move || night_light().set_temperature(kelvin),
         move |result| match result {
             Ok(_) => error.set(None),
             Err(failure) => {
-                eprintln!("displays: writing night light failed: {}", failure.0);
+                eprintln!("displays: writing night light failed: {}", failure.message);
                 error.set(Some(tr!("displays-night-write-error")));
                 reload(model);
             }
@@ -1517,7 +1246,11 @@ fn with_night(page: &Option<Page>, change: impl FnOnce(&mut Night)) -> Option<Pa
 
 /// Shows one night-light change at once and writes it in the background. A
 /// failed write puts the page back as it was and shows a toast.
-fn night_write(ctx: Ctx, key: &'static str, value: String, change: impl FnOnce(&mut Night)) {
+fn night_write(
+    ctx: Ctx,
+    write: impl FnOnce() -> bingux_system::Result<()> + Send + 'static,
+    change: impl FnOnce(&mut Night),
+) {
     let previous = ctx.model.read().clone();
     let Some(next) = with_night(&previous, change) else {
         return;
@@ -1527,14 +1260,16 @@ fn night_write(ctx: Ctx, key: &'static str, value: String, change: impl FnOnce(&
         Some(ctx.overlays),
         previous,
         Some(next),
-        move || system::gsettings_set(COLOR, key, &value).map(|_| ()),
+        move || write().map_err(backends::command_error),
     );
 }
 
 fn set_night_enabled(ctx: Ctx, on: bool) {
-    night_write(ctx, "night-light-enabled", on.to_string(), move |night| {
-        night.enabled = on
-    });
+    night_write(
+        ctx,
+        move || night_light().set_enabled(on),
+        move |night| night.enabled = on,
+    );
 }
 
 /// Updates the displayed temperature at once and writes it once the slider
@@ -1552,12 +1287,7 @@ fn set_night_level(
     spawn(async move {
         timer(TEMP_DEBOUNCE).await;
         if *ticket.read() == next {
-            write_night(
-                model,
-                error,
-                "night-light-temperature",
-                format!("uint32 {kelvin}"),
-            );
+            write_night(model, error, kelvin);
         }
     });
 }
@@ -2005,8 +1735,7 @@ fn hour_key(hours: f64) -> String {
 fn set_night_schedule(ctx: Ctx, on: bool) {
     night_write(
         ctx,
-        "night-light-schedule-automatic",
-        on.to_string(),
+        move || night_light().set_automatic(on),
         move |night| night.automatic = on,
     );
 }
@@ -2015,18 +1744,17 @@ fn set_night_hour(ctx: Ctx, from: bool, key: &str) {
     let Ok(hour) = key.parse::<f64>() else {
         return;
     };
-    let gsettings_key = if from {
-        "night-light-schedule-from"
-    } else {
-        "night-light-schedule-to"
-    };
-    night_write(ctx, gsettings_key, format!("{hour:.1}"), move |night| {
-        if from {
-            night.from = hour;
-        } else {
-            night.to = hour;
-        }
-    });
+    night_write(
+        ctx,
+        move || night_light().set_hour(from, hour),
+        move |night| {
+            if from {
+                night.from = hour;
+            } else {
+                night.to = hour;
+            }
+        },
+    );
 }
 
 /// The colour a display shows at `kelvin`, from Tanner Helland's fit of

@@ -167,9 +167,7 @@ fn set_link(ctx: NetCtx, name: String, up: bool) {
     }
     model::toggle_link(ctx, vpn_key(&name), up, move || {
         if up {
-            // nmcli waits for the tunnel; its own limit is below ours so its
-            // message, not a killed process, is what comes back.
-            match nm::run(&["--wait", "60", "connection", "up", "id", &name]) {
+            match nm::up(&name) {
                 Ok(_) => Ok(()),
                 Err(reason) => {
                     set_failure(&name, Some(reason.clone()));
@@ -177,9 +175,7 @@ fn set_link(ctx: NetCtx, name: String, up: bool) {
                 }
             }
         } else {
-            nm::run(&["connection", "down", "id", &name])
-                .map(|_| ())
-                .map_err(CommandError)
+            nm::down(&name).map_err(CommandError)
         }
     });
 }
@@ -199,7 +195,7 @@ fn confirm_delete(ctx: NetCtx, name: String) {
             move |_| {
                 let target = name.clone();
                 system::background_then(
-                    move || nm::run(&["connection", "delete", "id", &target]),
+                    move || nm::delete(&target),
                     move |result| {
                         if let Err(message) = result {
                             ctx.overlays.toast(message);

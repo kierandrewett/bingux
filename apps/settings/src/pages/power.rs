@@ -3,8 +3,9 @@
 //! when the page opens and reloaded after each successful change.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
+use crate::backends;
+use bingux_system::power::duration_text;
 use bingux_ui::prelude::tr;
 use bingux_ui::runtime::{optimistic, optimistic_then};
 use bingux_ui::style::*;
@@ -63,7 +64,7 @@ struct Suspend {
 struct Model {
     battery: Result<Option<Battery>, CommandError>,
     profiles: Result<Profiles, CommandError>,
-    /// Whether `powerprofilesctl` is installed, checked off the UI thread.
+    /// Whether the power profiles service is there to ask, checked off the UI thread.
     profiles_tool: bool,
     idle_delay: Result<u32, CommandError>,
     lock_enabled: Result<bool, CommandError>,
@@ -78,11 +79,20 @@ struct Model {
     suspend_battery: Option<Suspend>,
 }
 
+/// Whether the power profiles service is there to ask (installed and on the
+/// bus), as opposed to there and failing.
+fn profiles_service_present() -> bool {
+    !matches!(
+        backends::power().and_then(|power| power.profiles()),
+        Err(error) if error.kind == bingux_system::ErrorKind::Unavailable
+    )
+}
+
 fn load() -> Model {
     Model {
         battery: battery(),
         profiles: profiles(),
-        profiles_tool: system::which("powerprofilesctl"),
+        profiles_tool: profiles_service_present(),
         idle_delay: gsettings_u32(SESSION, "idle-delay"),
         lock_enabled: system::gsettings_get(SCREENSAVER, "lock-enabled")
             .map(|raw| raw.trim() == "true"),
@@ -153,140 +163,53 @@ fn battery() -> Result<Option<Battery>, CommandError> {
     if let Some(fake) = fake_battery() {
         return Ok(Some(fake));
     }
-    let devices = system::run("upower", &["-e"], Duration::from_secs(5))?;
-    let Some(path) = devices
-        .lines()
-        .map(str::trim)
-        .find(|line| line.contains("battery"))
-    else {
+    let power = backends::power().map_err(backends::command_error)?;
+    let Some(info) = power.battery().map_err(backends::command_error)? else {
         return Ok(None);
     };
-    let info = system::run("upower", &["-i", path], Duration::from_secs(5))?;
-
-    let mut percentage = None;
-    let mut state = None;
-    let mut time = None;
-    let mut health = None;
-    for line in info.lines() {
-        let Some((key, value)) = line.trim().split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        match key.trim() {
-            "percentage" => percentage = Some(value.to_string()),
-            "capacity" => health = parse_health(value),
-            "state" => state = Some(battery_state(value)),
-            "time to empty" => time = Some((tr!("power-battery-time-empty"), value.to_string())),
-            "time to full" => time = Some((tr!("power-battery-time-full"), value.to_string())),
-            _ => {}
-        }
-    }
-
-    let fraction = percentage.as_deref().and_then(parse_fraction);
+    // UPower keeps no history for some batteries and refuses the call.
+    let history = power.charge_history(&info).unwrap_or_default();
+    let time = info
+        .time_to_full
+        .map(|seconds| (tr!("power-battery-time-full"), duration_text(seconds)))
+        .or_else(|| {
+            info.time_to_empty
+                .map(|seconds| (tr!("power-battery-time-empty"), duration_text(seconds)))
+        });
     Ok(Some(Battery {
-        fraction,
-        percentage: percentage.unwrap_or_else(|| tr!("power-battery-unknown")),
-        state: state.unwrap_or_else(|| tr!("power-battery-unknown")),
+        fraction: Some(info.fraction()),
+        percentage: format!("{:.0}%", info.percentage),
+        state: battery_state(info.state.word()),
         time,
-        history: charge_history(path).unwrap_or_default(),
+        history,
         offset: utc_offset(),
-        health,
+        health: info
+            .capacity
+            .map(|capacity| format!("{}%", capacity.round() as i64)),
     }))
 }
 
-/// Capacity such as `93.4%` as a whole-number health label, `93%`.
-fn parse_health(text: &str) -> Option<String> {
-    let value: f64 = text.trim().strip_suffix('%')?.trim().parse().ok()?;
-    (value.is_finite() && value > 0.0).then(|| format!("{}%", value.round() as i64))
-}
-
-/// A percentage such as `87%` as a fraction in `0..=1`.
-fn parse_fraction(text: &str) -> Option<f64> {
-    let value: f64 = text.trim().strip_suffix('%')?.trim().parse().ok()?;
-    Some((value / 100.0).clamp(0.0, 1.0))
-}
-
-/// Charge over the last day from UPower's history of `device`, as (Unix
-/// seconds, percent). The daemon refuses the call when it keeps no history.
-fn charge_history(device: &str) -> Result<Vec<(f64, f64)>, CommandError> {
-    let reply = system::run(
-        "gdbus",
-        &[
-            "call",
-            "--system",
-            "--dest",
-            "org.freedesktop.UPower",
-            "--object-path",
-            device,
-            "--method",
-            "org.freedesktop.UPower.Device.GetHistory",
-            "charge",
-            "86400",
-            "600",
-        ],
-        Duration::from_secs(5),
-    )?;
-    Ok(parse_history(&reply))
-}
-
-/// Read gdbus's reply, `([(time, percent, state), …],)`, into (time, percent)
-/// pairs. Each tuple sits between a `(` and the `)` after it.
-fn parse_history(reply: &str) -> Vec<(f64, f64)> {
-    reply
-        .split(')')
-        .filter_map(|piece| {
-            let inner = &piece[piece.rfind('(')? + 1..];
-            let mut fields = inner.split(',').map(str::trim);
-            let time: f64 = last_word(fields.next()?)?.parse().ok()?;
-            let percent: f64 = last_word(fields.next()?)?.parse().ok()?;
-            Some((time, percent))
-        })
-        .collect()
-}
-
-/// The last word of a field, so `uint64 1700000000` reads as its number.
-fn last_word(field: &str) -> Option<&str> {
-    field.split_whitespace().last()
-}
-
-/// The local offset from UTC in seconds, from `date +%z` (`+0100`).
+/// The local offset from UTC in seconds, for the time axis.
 fn utc_offset() -> i64 {
-    system::run("date", &["+%z"], Duration::from_secs(5))
-        .ok()
-        .and_then(|text| parse_offset(text.trim()))
-        .unwrap_or(0)
-}
-
-fn parse_offset(text: &str) -> Option<i64> {
-    let sign = match text.chars().next()? {
-        '+' => 1,
-        '-' => -1,
-        _ => return None,
-    };
-    let hours: i64 = text.get(1..3)?.parse().ok()?;
-    let minutes: i64 = text.get(3..5)?.parse().ok()?;
-    Some(sign * (hours * 3600 + minutes * 60))
+    bingux_system::power::utc_offset()
 }
 
 fn profiles() -> Result<Profiles, CommandError> {
-    let list = system::run("powerprofilesctl", &["list"], Duration::from_secs(5))?;
-    let active = system::run("powerprofilesctl", &["get"], Duration::from_secs(5))?;
-    let choices = list
-        .lines()
-        .filter(|line| !line.starts_with(char::is_whitespace))
-        .filter_map(|line| {
-            let name = line
-                .trim()
-                .trim_start_matches('*')
-                .trim()
-                .trim_end_matches(':')
-                .trim();
-            (!name.is_empty()).then(|| (name.to_string(), profile_label(name)))
+    let found = backends::power()
+        .and_then(|power| power.profiles())
+        .map_err(backends::command_error)?;
+    let choices = found
+        .choices
+        .into_iter()
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            let label = profile_label(&name);
+            (name, label)
         })
         .collect();
     Ok(Profiles {
         choices,
-        active: active.trim().to_string(),
+        active: found.active,
     })
 }
 
@@ -480,7 +403,10 @@ fn mode_group(
                 if offered && !active {
                     let key = key.clone();
                     choose(picks, loaded, overlays, "profile", key.clone(), move || {
-                        system::run("powerprofilesctl", &["set", &key], Duration::from_secs(5))
+                        backends::power()
+                            .and_then(|power| power.set_profile(&key))
+                            .map(|()| String::new())
+                            .map_err(backends::command_error)
                     });
                 }
             }),
