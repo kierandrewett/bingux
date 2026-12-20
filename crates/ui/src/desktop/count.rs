@@ -43,6 +43,7 @@ pub fn animated_count(value: i64) -> AnimatedCount {
         },
         format: label,
         step_values: true,
+        colour: None,
     }
 }
 
@@ -62,6 +63,7 @@ pub struct AnimatedCount {
     style: TextStyle,
     format: fn(i64) -> String,
     step_values: bool,
+    colour: Option<Color>,
 }
 
 impl AnimatedCount {
@@ -82,6 +84,13 @@ impl AnimatedCount {
     /// off, it goes straight to the new one (`stepValues`).
     pub fn step_values(mut self, step_values: bool) -> Self {
         self.step_values = step_values;
+        self
+    }
+
+    /// The text colour as a resolved colour, for a card that computed its own ink (the lock
+    /// screen's OSD is white whatever the theme says). The style's ink otherwise.
+    pub fn colour(mut self, colour: Color) -> Self {
+        self.colour = Some(colour);
         self
     }
 }
@@ -195,7 +204,11 @@ impl Component for AnimatedCount {
                 .height(Size::px(height))
                 .opacity(opacity)
                 .tw(&tokens, &[center()])
-                .child(self.style.label(&tokens, text).max_lines(1))
+                .child(match self.colour {
+                    Some(colour) => self.style.label_filled(&tokens, text, colour),
+                    None => self.style.label(&tokens, text),
+                }
+                .max_lines(1))
         };
         rect()
             .component("AnimatedCount")

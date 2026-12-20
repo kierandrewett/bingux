@@ -25,6 +25,7 @@ mod bar;
 mod control;
 mod count;
 mod marquee;
+mod osd;
 mod popup;
 mod scope;
 mod slider;
@@ -44,6 +45,7 @@ pub use control::{
 };
 pub use count::{AnimatedCount, animated_count};
 pub use marquee::{MarqueeText, marquee_text};
+pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};

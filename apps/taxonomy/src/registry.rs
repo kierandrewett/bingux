@@ -2688,6 +2688,20 @@ pub static ENTRIES: &[Entry] = &[
         body: Body::States(desktop::POPUP),
     },
     Entry {
+        name: "On-screen display card",
+        category: Category::Containers,
+        page: "Desktop surfaces",
+        api: "osd_card(OsdReading::new(icon, label, level, max_level) | OsdReading::status(icon, label)).palette(OsdPalette).width(px).draw(ChromeDraw::Tree | Host).animate_level(bool): OsdCard.qml, 360 by 100 px; the title and detail come from the icon's name, the bar and the percentage from the level",
+        doc: "desktop-components",
+        covers: &[
+            "OsdCard",
+            "OsdReading",
+            "OsdPalette",
+            "osd_card",
+        ],
+        body: Body::States(desktop::OSD),
+    },
+    Entry {
         name: "Tooltip bubble",
         category: Category::Containers,
         page: "Desktop surfaces",

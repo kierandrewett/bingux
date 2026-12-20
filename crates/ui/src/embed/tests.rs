@@ -989,3 +989,34 @@ fn a_new_accent_repaints_the_root() {
     assert!(!damage.is_empty());
     assert_ne!(before, pixels, "the accent box changed colour");
 }
+
+/// The tree reads a value the host owns: a write renders the root again, an equal write does not,
+/// and a root that is gone is no longer written to.
+#[test]
+fn a_shared_value_the_host_writes_renders_the_root_again() {
+    let shared = Shared::new(false);
+    let reader = shared.clone();
+    let mut root = EmbedRoot::new(
+        move || {
+            let on = reader.use_value();
+            rect()
+                .expanded()
+                .background(if on { Color::WHITE } else { Color::BLACK })
+        },
+        (40.0, 40.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    let dark = pixels.clone();
+    assert!(!shared.set(false), "an equal value changes nothing");
+    root.tick(Instant::now());
+    assert!(root.render(&mut pixels).is_empty(), "and renders nothing");
+    assert!(shared.set(true));
+    let damage = settle(&mut root, &mut pixels);
+    assert!(!damage.is_empty(), "a new value renders");
+    assert_ne!(dark, pixels);
+    drop(root);
+    assert!(shared.set(false), "a value is still settable with no reader");
+}

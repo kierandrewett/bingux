@@ -1228,3 +1228,235 @@ fn a_count_shows_its_number_in_a_box_16_px_tall() {
     assert!(ink, "the count draws its digit");
     shot.show("seven");
 }
+
+// ---- The on-screen display card -------------------------------------------
+
+use crate::style::desktop::OsdPalette;
+
+fn osd_volume() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-medium-symbolic",
+        "Speakers",
+        0.63,
+        1.0,
+    ))
+    .into_element()
+}
+fn osd_muted() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-muted-symbolic",
+        "Speakers",
+        0.0,
+        1.0,
+    ))
+    .into_element()
+}
+fn osd_status() -> Element {
+    osd_card(OsdReading::status("display-brightness-symbolic", "")).into_element()
+}
+fn osd_amplified() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-overamplified-symbolic",
+        "Speakers",
+        1.25,
+        1.5,
+    ))
+    .into_element()
+}
+fn osd_host() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-medium-symbolic",
+        "Speakers",
+        0.63,
+        1.0,
+    ))
+    .draw(ChromeDraw::Host)
+    .into_element()
+}
+fn osd_session() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-high-symbolic",
+        "Speakers",
+        0.5,
+        1.0,
+    ))
+    .palette(OsdPalette::session())
+    .into_element()
+}
+
+const OSD_SIZE: (f32, f32) = (400.0, 140.0);
+
+/// Whether any pixel of the rectangle (card coordinates) is within `tolerance` of `colour`.
+fn osd_has(shot: &mut Shot, from: (f32, f32), to: (f32, f32), colour: Color, tolerance: u8) -> bool {
+    let mut x = from.0;
+    while x <= to.0 {
+        let mut y = from.1;
+        while y <= to.1 {
+            if close(shot.at(M + x, M + y), colour, tolerance) {
+                return true;
+            }
+            y += 1.0;
+        }
+        x += 1.0;
+    }
+    false
+}
+
+/// `OsdCard.qml`: 360 by 100 px, radius 24, the tile 48 px at 16 px in, the track 8 px tall and
+/// 328 px wide 12 px under the row, filled with the accent to the level.
+#[test]
+fn the_osd_card_is_360_by_100_with_a_tile_a_track_and_a_fill() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("osd", osd_volume, OSD_SIZE, scale, scheme, flat);
+        let tokens = shot.tokens();
+        let palette = OsdPalette::desktop(&tokens);
+        let stage = DeskPaint::Stage.color(&tokens);
+        let card = over(palette.surface, stage);
+        assert_close("card fill", shot.at(M + 180.0, M + 6.0), card);
+        // The card ends at 360 and 100: its outline is the last pixel, the stage is past it.
+        assert_close("right of the card", shot.at(M + 362.0, M + 50.0), stage);
+        assert_close("under the card", shot.at(M + 180.0, M + 102.5), stage);
+        // The tile is 48 px at 16, 16 (the column is 68 tall, centred in 100): its corner
+        // regions show the elevated fill, 8 px rounded.
+        let tile = over(palette.tile, card);
+        assert_close("tile", shot.at(M + 18.0, M + 40.0), tile);
+        assert_close(
+            "the tile's rounded corner",
+            shot.at(M + 16.5, M + 16.5),
+            card,
+        );
+        // The track runs 16 to 344 at 76 to 84; the fill is 63% of 328 and ends at 222.6.
+        let track = over(palette.track, card);
+        assert_close("track", shot.at(M + 300.0, M + 80.0), track);
+        assert_close("fill", shot.at(M + 100.0, M + 80.0), palette.accent);
+        assert_close("fill end", shot.at(M + 221.0, M + 80.0), palette.accent);
+        assert_close("past the fill", shot.at(M + 225.0, M + 80.0), track);
+        assert_close("above the track", shot.at(M + 100.0, M + 74.0), card);
+        shot.show("volume");
+    }
+}
+
+/// A muted reading draws its icon in the muted ink and has a track with no fill.
+#[test]
+fn a_muted_osd_has_a_dim_icon_and_an_empty_track() {
+    let mut shot = render(
+        "osd-muted",
+        osd_muted,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    assert!(
+        !osd_has(&mut shot, (16.0, 16.0), (64.0, 64.0), palette.accent, 12),
+        "no accent in a muted icon"
+    );
+    assert!(
+        osd_has(&mut shot, (16.0, 16.0), (64.0, 64.0), palette.muted, 30),
+        "the muted icon is drawn in the muted ink"
+    );
+    let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+    assert_close(
+        "empty track",
+        shot.at(M + 20.0, M + 80.0),
+        over(palette.track, card),
+    );
+    shot.show("muted");
+}
+
+/// The live icon is the accent.
+#[test]
+fn a_live_osd_icon_is_the_accent() {
+    let mut shot = render("osd-icon", osd_volume, OSD_SIZE, 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    assert!(osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12));
+}
+
+/// A status has no bar and no number, and keeps the card's height: the row sits in the middle.
+#[test]
+fn a_status_osd_has_no_bar_and_centres_its_row() {
+    let mut shot = render("osd-status", osd_status, OSD_SIZE, 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+    // The row is 48 tall at 26 to 74; the old track's place is the card.
+    assert_close("no track", shot.at(M + 300.0, M + 80.0), card);
+    assert_close("no track at the left", shot.at(M + 20.0, M + 80.0), card);
+    assert_close(
+        "the tile is centred",
+        shot.at(M + 18.0, M + 50.0),
+        over(palette.tile, card),
+    );
+    assert_close("above the tile", shot.at(M + 18.0, M + 22.0), card);
+    assert!(
+        osd_has(&mut shot, (28.0, 38.0), (52.0, 62.0), palette.accent, 12),
+        "a status icon is the accent"
+    );
+    shot.show("status");
+}
+
+/// An amplified bar draws a 2 px notch in the card's colour at the normal level and fills to
+/// the level over the maximum.
+#[test]
+fn an_amplified_osd_has_a_notch_at_the_normal_level() {
+    let mut shot = render(
+        "osd-amplified",
+        osd_amplified,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    // 1.25 / 1.5 of 328 is 273: the fill reaches 289; the notch is at 328 / 1.5 = 218.7 + 16.
+    assert_close("fill", shot.at(M + 200.0, M + 80.0), palette.accent);
+    let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+    let notch = shot.at(M + 235.2, M + 80.0);
+    assert!(
+        !close(notch, palette.accent, 12),
+        "the notch breaks the fill, drew {}",
+        colour_to_hex(notch)
+    );
+    assert_close("fill after the notch", shot.at(M + 260.0, M + 80.0), palette.accent);
+    assert_close(
+        "track after the fill",
+        shot.at(M + 300.0, M + 80.0),
+        over(palette.track, card),
+    );
+    shot.show("amplified");
+}
+
+/// Drawn by a host, the tree paints a square fill and leaves the 1 px ring clear.
+#[test]
+fn a_host_drawn_osd_card_is_square_with_a_clear_ring() {
+    let mut shot = render("osd-host", osd_host, OSD_SIZE, 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    let stage = DeskPaint::Stage.color(&tokens);
+    let card = over(palette.surface, stage);
+    assert_close("square corner", shot.at(M + 2.0, M + 2.0), card);
+    assert_close("ring", shot.at(M + 0.3, M + 50.0), stage);
+    shot.show("host");
+}
+
+/// The lock screen's palette: translucent black, white ink and a white fill.
+#[test]
+fn the_lock_screens_osd_is_white_on_translucent_black() {
+    let mut shot = render("osd-session", osd_session, OSD_SIZE, 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    let palette = OsdPalette::session();
+    let stage = DeskPaint::Stage.color(&tokens);
+    let card = over(palette.surface, stage);
+    assert_close("fill", shot.at(M + 180.0, M + 6.0), card);
+    assert_close("white bar fill", shot.at(M + 100.0, M + 80.0), over(palette.accent, card));
+    assert_close(
+        "track",
+        shot.at(M + 300.0, M + 80.0),
+        over(palette.track, card),
+    );
+    shot.show("session");
+}
