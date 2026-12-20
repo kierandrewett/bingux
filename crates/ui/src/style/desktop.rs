@@ -1,0 +1,611 @@
+//! The desktop tokens: the glass surfaces and the compact density of the Bingux shell
+//! (the top bar, popups, tooltips, notifications, the dock), as general tokens an app can use
+//! too. An app that wants the bar's 32 px controls or a translucent card names these; the
+//! shell's components in [`crate::desktop`] are built from nothing else.
+//!
+//! Every value is read from `shell/bingux/Theme.qml`, and each doc comment cites the line.
+//! Where an app token already equals a shell value at the regular density the shell reuses
+//! it (`Radius::Control` is `Theme.radius`, `Dim::SwitchWidth` is `ControlSwitch.qml`'s
+//! 36 px); where the two differ this module adds a named token and the app's look does not
+//! change. The desktop is always laid out at the regular size class: wrap its trees in
+//! [`crate::desktop::desktop_scope`], which pins it, so a touch on a laptop screen does not
+//! grow the bar.
+//!
+//! # Colour
+//!
+//! [`DeskPaint`] is the colour of a shell surface or mark. `Theme.qml` defines one scheme, the
+//! dark one, over a translucent backdrop with an optional flat palette for software rendering
+//! (`flatSurfaces`, `surfaceColor()`):
+//!
+//! - **Dark** is the shell's own: every number below is `Theme.qml`'s.
+//! - **Flat** is [`Tokens::reduce_transparency`]: each translucent fill is composed over the
+//!   opaque backdrop `Theme.qml` names for it (`flatten(foreground, backdrop)`), so the surface
+//!   is opaque and carries no shadow. The QML turns motion off in the same mode
+//!   (`reducedMotion: env || softwareRendering`): [`Tokens::flat_desktop`] sets both.
+//! - **Light** has no QML counterpart. It is derived: white glass in place of the dark grey,
+//!   black state layers in place of the grey ones, and the app palette's own text, muted and
+//!   status inks (which are already held to contrast). The tooltip stays dark in both
+//!   schemes, as the app's floating surface does.
+//!
+//! # Time
+//!
+//! [`DeskMotion`] names every duration of `Theme.qml` with its curve. The shell animates
+//! almost everything along `Easing.OutCubic`; a Qt `NumberAnimation` or `ColorAnimation` that
+//! names no easing is linear, and those are [`Curve::Linear`] here, not a guess. Reduced
+//! motion makes every duration 0 ([`DeskMotion::duration`]).
+
+use freya::prelude::*;
+
+use super::{Space, TextSize};
+use crate::surface::over;
+use crate::theme::{Tokens, rgba};
+use crate::typography::{Ink, TextStyle};
+
+/// The desktop's own spaces, fixed at every density (`Theme.qml:152-156, 163-173, 204-206`).
+/// An app space that is the same at both classes is reused instead (`S1` is `spaceSmall`,
+/// `S2` is `gap`).
+pub mod space {
+    use super::Space;
+
+    /// `Theme.padding`, the padding of a panel row and of a control row: 12 px.
+    pub const PAD: Space = Space::new(12.0, 12.0);
+    /// `Theme.popupPadding`, a popup card's inset: 16 px.
+    pub const POPUP_PAD: Space = Space::new(16.0, 16.0);
+    /// `Theme.paddingLarge`: 20 px.
+    pub const PAD_LARGE: Space = Space::new(20.0, 20.0);
+    /// `Theme.barControlPadding`, the side padding of a bar control: 6 px.
+    pub const BAR_PAD: Space = Space::new(6.0, 6.0);
+    /// `Theme.activityIndicatorPadding`: 12 px.
+    pub const ACTIVITY_PAD: Space = Space::new(12.0, 12.0);
+    /// `Theme.barControlInset`, how far a control's face is inset from its 32 px target: 3 px.
+    pub const BAR_INSET: Space = Space::new(3.0, 3.0);
+    /// `Theme.barControlGap`, the gap between bar controls: 2 px.
+    pub const BAR_GAP: Space = Space::new(2.0, 2.0);
+    /// `Theme.tooltipHorizontalPadding`: 12 px.
+    pub const TIP_X: Space = Space::new(12.0, 12.0);
+    /// `Theme.tooltipVerticalPadding`: 10 px.
+    pub const TIP_Y: Space = Space::new(10.0, 10.0);
+    /// `Theme.tooltipRowSpacing` and the gap of a tooltip's column: 6 px.
+    pub const TIP_GAP: Space = Space::new(6.0, 6.0);
+    /// `Theme.compactTilePadding`: 12 px.
+    pub const TILE_COMPACT_PAD: Space = Space::new(12.0, 12.0);
+    /// `Theme.controlTilePadding`: 16 px.
+    pub const TILE_PAD: Space = Space::new(16.0, 16.0);
+    /// A control row's gap between its glyph and its text (`ControlRow.qml:154`): 10 px.
+    pub const ROW_GAP: Space = Space::new(10.0, 10.0);
+}
+
+/// The popup card's dimensions the host needs, as data (`ShellPopup.qml`, `Theme.qml`).
+/// An associated constant is not an export of its own: this one type names them all.
+pub struct Desk;
+
+impl Desk {
+    /// The corner radius of a shell card, `Theme.cardRadius` (20).
+    pub const CARD_RADIUS: f32 = 20.0;
+    /// `Theme.shellRadius`, the join of the bar and the screen: `cardRadius + 4` (24).
+    pub const SHELL_RADIUS: f32 = 24.0;
+    /// `Theme.tooltipRadius` (12).
+    pub const TOOLTIP_RADIUS: f32 = 12.0;
+    /// `Theme.notificationRadius` (16).
+    pub const NOTIFICATION_RADIUS: f32 = 16.0;
+    /// The scale a popup card opens from, `Theme.popupInitialScale` (0.9).
+    pub const POPUP_INITIAL_SCALE: f32 = 0.9;
+    /// The scale a tooltip opens from and closes to, `Theme.tooltipHiddenScale` (0.96).
+    pub const TOOLTIP_HIDDEN_SCALE: f32 = 0.96;
+    /// How long the pointer rests before a tooltip shows, `Theme.tooltipDelay` (500 ms), when
+    /// no tooltip is open or was a second ago.
+    pub const TOOLTIP_DELAY_MS: u64 = 500;
+    /// How long after a tooltip hides the next one opens at once, `Theme.tooltipCooldown`.
+    pub const TOOLTIP_COOLDOWN_MS: u64 = 1000;
+    /// How long a tooltip stays up with the pointer still on its control, `ShellTooltip.timeout`.
+    pub const TOOLTIP_TIMEOUT_MS: u64 = 8000;
+    /// The press scale of a bar icon button (`IconButton.qml:39`).
+    pub const PRESS_SCALE: f32 = 0.88;
+    /// The entrance opacity of a notification, `Theme.notificationEntranceOpacity` (0.65);
+    /// 1 under reduced motion.
+    pub const NOTIFICATION_ENTRANCE_OPACITY: f32 = 0.65;
+    /// How far a notification is swiped to dismiss, `Theme.notificationDismissDistance` (48).
+    pub const NOTIFICATION_DISMISS_DISTANCE: f32 = 48.0;
+    /// How long a dock audio badge stays after sound stops, `Theme.audioBadgeFadeOut` (2 s).
+    pub const AUDIO_BADGE_FADE_MS: u64 = 2000;
+    /// How long an app launch shows its feedback before giving up, `Theme.launchTimeout`.
+    pub const LAUNCH_TIMEOUT_MS: u64 = 3000;
+    /// The same for a dock launch, `Theme.dockLaunchTimeout`.
+    pub const DOCK_LAUNCH_TIMEOUT_MS: u64 = 20000;
+    /// The usage colour switches to warning at this percent, `Theme.usageColor` (80).
+    pub const USAGE_WARNING: f64 = 80.0;
+    /// ... and to danger at this one (95).
+    pub const USAGE_DANGER: f64 = 95.0;
+    /// The dock's padding, `Theme.dockPadding`: `padding - spaceSmall` (8).
+    pub const DOCK_PADDING: f32 = 8.0;
+    /// The OSD card's height, `Theme.osdHeight`: its padding twice, the glyph tile, the gap
+    /// and the level bar (16 * 2 + 48 + 12 + 8).
+    pub const OSD_HEIGHT: f32 = 100.0;
+}
+
+/// One layer of a shadow, as `PopupShadow.qml` lists them: offset, blur radius and spread in
+/// px, and the black's opacity. A host turns the list into node effects; a tree draws it with
+/// [`crate::desktop::PopupChrome::shadows`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowLayer {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub opacity: f32,
+}
+
+/// The three layers of a popup card's shadow, `PopupShadow.qml:11-34`. Flat surfaces have none.
+pub const POPUP_SHADOW: [ShadowLayer; 3] = [
+    ShadowLayer { x: 0.0, y: 18.0, blur: 64.0, spread: 8.0, opacity: 0.38 },
+    ShadowLayer { x: 0.0, y: 8.0, blur: 24.0, spread: 2.0, opacity: 0.26 },
+    ShadowLayer { x: 0.0, y: 2.0, blur: 6.0, spread: 0.0, opacity: 0.32 },
+];
+
+/// The soft drop shadow under the content of a bar control (`Pill.qml:39-46`): a
+/// `MultiEffect` of `shadowBlur: 0.28` (of its 32 px maximum) and `shadowVerticalOffset: 1.2`,
+/// in [`DeskPaint::ContentShadow`]. Flat surfaces have none.
+pub const CONTENT_SHADOW: ShadowLayer =
+    ShadowLayer { x: 0.0, y: 1.2, blur: 0.28 * 32.0, spread: 0.0, opacity: 1.0 };
+
+/// A curve a motion runs along. `Theme.qml`'s are `Easing.OutCubic`, and `Easing.Linear` for
+/// a `NumberAnimation` that names none (Qt's default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Curve {
+    /// `Easing.OutCubic`: `1 - (1 - t)^3`.
+    OutCubic,
+    /// `Easing.Linear`.
+    Linear,
+}
+
+impl Curve {
+    /// Progress from 0 to 1 along the curve at time `t` (0 to 1).
+    pub fn at(self, t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Curve::OutCubic => 1.0 - (1.0 - t).powi(3),
+            Curve::Linear => t,
+        }
+    }
+
+    /// The animation function that runs it (see [`crate::motion::use_tween_curve`]).
+    pub(crate) fn function(self) -> freya::animation::Function {
+        match self {
+            Curve::OutCubic => freya::animation::Function::Cubic,
+            Curve::Linear => freya::animation::Function::Linear,
+        }
+    }
+}
+
+/// Every named duration of `Theme.qml` and of the primitives in this module's family, in
+/// milliseconds, with its curve. [`DeskMotion::duration`] gives 0 under reduced motion, as
+/// `Theme.reducedMotion` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeskMotion {
+    /// A popup card opens: fade and scale from [`Desk::POPUP_INITIAL_SCALE`]
+    /// (`Theme.popupOpenMotion`, 160, out cubic).
+    PopupOpen,
+    /// A popup card closes: a fade (`Theme.popupCloseMotion`, 120, out cubic).
+    PopupClose,
+    /// A tooltip fades and scales in or out (`Theme.tooltipMotion`, 160, out cubic).
+    Tooltip,
+    /// The common short state change: a slider's track and thumb, a row's chevron
+    /// (`Theme.motion`, 120, out cubic where it names one, linear for opacity and colour).
+    Quick,
+    /// A bar indicator appears or goes (`Theme.statusIndicatorMotion`, 180).
+    StatusIndicator,
+    /// A notification slides in (`Theme.notificationMotion`, 420).
+    NotificationEnter,
+    /// A notification group expands (`Theme.notificationGroupMotion`, 260).
+    NotificationGroup,
+    /// The notification stack re-flows (`Theme.notificationStackMotion`, 320).
+    NotificationStack,
+    /// Album art cross-fades (`Theme.mediaArtMotion`, 220).
+    MediaArt,
+    /// A media action changes (`Theme.mediaActionMotion`, 180).
+    MediaAction,
+    /// The OSD card closes (`Theme.osdCloseMotion`, 180).
+    OsdClose,
+    /// The OSD level bar moves (`Theme.osdLevelMotion`, 120).
+    OsdLevel,
+    /// The calendar fades its parts (`Theme.calendarMotion`, 180).
+    CalendarFade,
+    /// The calendar turns a page (`Theme.calendarPageMotion`, 240).
+    CalendarPage,
+    /// The search card opens (`Theme.searchMotion`, 90).
+    SearchOpen,
+    /// The search card closes (`Theme.searchExitMotion`, 65).
+    SearchClose,
+    /// The preview pane fades (`Theme.previewMotion`, 180).
+    PreviewFade,
+    /// The preview opens (`Theme.previewOpenMotion`, 200).
+    PreviewOpen,
+    /// The preview closes (`Theme.previewCloseMotion`, 150).
+    PreviewClose,
+    /// The lock screen's clock and account slide in (`Theme.sessionEnterMotion`, 420).
+    SessionEnter,
+    /// ... and fade out before the desktop takes over (`Theme.sessionExitMotion`, 360).
+    SessionExit,
+    /// A bar icon button shrinks to [`Desk::PRESS_SCALE`] while down (`IconButton.qml:39`, 80).
+    Press,
+    /// A switch's thumb travels (`ControlSwitch.qml:49`, 100).
+    SwitchTravel,
+    /// A switch's thumb widens while pressed (`ControlSwitch.qml:42`, 80).
+    SwitchWidth,
+    /// A digit of a rolling number slides (`RollingNumber.qml`, 140).
+    Roll,
+    /// A marquee waits before it scrolls (`MarqueeText.qml:39`, 500).
+    MarqueeDwell,
+    /// A marquee rests at the end of a pass (`MarqueeText.qml:62`, 800).
+    MarqueeRest,
+}
+
+impl DeskMotion {
+    /// The duration in milliseconds, before reduced motion.
+    pub const fn ms(self) -> u64 {
+        match self {
+            DeskMotion::PopupOpen | DeskMotion::Tooltip => 160,
+            DeskMotion::PopupClose
+            | DeskMotion::Quick
+            | DeskMotion::OsdLevel => 120,
+            DeskMotion::StatusIndicator
+            | DeskMotion::MediaAction
+            | DeskMotion::OsdClose
+            | DeskMotion::CalendarFade
+            | DeskMotion::PreviewFade => 180,
+            DeskMotion::NotificationEnter | DeskMotion::SessionEnter => 420,
+            DeskMotion::NotificationGroup => 260,
+            DeskMotion::NotificationStack => 320,
+            DeskMotion::MediaArt => 220,
+            DeskMotion::CalendarPage => 240,
+            DeskMotion::SearchOpen => 90,
+            DeskMotion::SearchClose => 65,
+            DeskMotion::PreviewOpen => 200,
+            DeskMotion::PreviewClose => 150,
+            DeskMotion::SessionExit => 360,
+            DeskMotion::Press | DeskMotion::SwitchWidth => 80,
+            DeskMotion::SwitchTravel => 100,
+            DeskMotion::Roll => 140,
+            DeskMotion::MarqueeDwell => 500,
+            DeskMotion::MarqueeRest => 800,
+        }
+    }
+
+    /// The curve the motion runs along: out cubic, as the shell animates nearly everything.
+    pub const fn curve(self) -> Curve {
+        Curve::OutCubic
+    }
+
+    /// The duration under `tokens`: 0 when reduced motion is on.
+    pub fn duration(self, tokens: &Tokens) -> u64 {
+        tokens.motion(self.ms())
+    }
+}
+
+/// A colour of a desktop surface or mark. See the module docs for how each scheme and the
+/// flat palette are derived. `ThemeQml` below is `shell/bingux/Theme.qml`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeskPaint {
+    /// `ThemeQml.background` (#f5161616): the lock screen and the greeter.
+    Background,
+    /// `ThemeQml.surface` (#f0303030): a panel.
+    Panel,
+    /// `ThemeQml.shellSurface` (rgb 27 at 50 %): the top bar, the dock and the sidebar.
+    Bar,
+    /// `ThemeQml.popupSurface` (rgb 48 at 80 %): a popup card.
+    Popup,
+    /// `ThemeQml.overlaySurface` (rgb 48 at 55 %): the search and switcher cards.
+    Overlay,
+    /// `ThemeQml.elevated` (rgba 64 64 69 at 28 %): a card nested in a popup.
+    Elevated,
+    /// `ThemeQml.hover` (rgba 107 107 112 at 34 %): the hover layer.
+    Hover,
+    /// `ThemeQml.pressed` (rgba 133 133 138 at 46 %): the press layer.
+    Pressed,
+    /// `ThemeQml.selection`: the accent at 28 %.
+    Selection,
+    /// `ThemeQml.switcherSelection` (rgba 184 189 199 at 20 %).
+    SwitcherSelection,
+    /// `ThemeQml.outline` (rgb 80 at 75 %): the inner edge of a bar, a card and a control.
+    Outline,
+    /// `ThemeQml.panelOuterOutline` (black at 50 %): the 1 px stroke outside a panel.
+    OuterOutline,
+    /// `ThemeQml.barDivider` (#20ffffff): a divider on the bar.
+    BarDivider,
+    /// `ThemeQml.controlOffTrack` (#3c3c40): a switch's off track.
+    SwitchOffTrack,
+    /// `ThemeQml.controlOffOutline` (#9b9ba0): its edge, 3:1 on the popup.
+    SwitchOffOutline,
+    /// `ThemeQml.contentShadow` (black at 34 %): the shadow under bar content.
+    ContentShadow,
+    /// `ThemeQml.text` (#fafafa).
+    Text,
+    /// `ThemeQml.muted` (#b0b0b0).
+    Muted,
+    /// `ThemeQml.success` (#8ff0a4).
+    Success,
+    /// `ThemeQml.warning` (#f9f06b).
+    Warning,
+    /// `ThemeQml.danger` (#ff7b63).
+    Danger,
+    /// `ThemeQml.dangerInk` (#ffad90): text on a danger-tinted fill.
+    DangerInk,
+    /// A slider's boost zone and its marker (`SeekSlider.qml:7`, #ff737d).
+    SliderWarning,
+    /// `ThemeQml.tooltipSurface` (rgba 31 31 33 at 82 %): dark in both schemes.
+    TooltipSurface,
+    /// `ThemeQml.tooltipOutline` (white at 16 %).
+    TooltipOutline,
+    /// The text on a tooltip: `ThemeQml.text`, whatever the scheme, as the tooltip is dark.
+    TooltipInk,
+    /// The secondary text on a tooltip: `ThemeQml.muted`.
+    TooltipMuted,
+    /// `ThemeQml.recordingIndicator` (#c01c28).
+    RecordingIndicator,
+    /// `ThemeQml.privacyIndicator` (#ff7800).
+    PrivacyIndicator,
+    /// `ThemeQml.savingIndicator` (#5a5a60): a recording being written to disk.
+    SavingIndicator,
+    /// `ThemeQml.notificationBadge` (#e52f3c).
+    NotificationBadge,
+    /// `ThemeQml.searchRowSeparator`: the text colour at 8 % over the overlay.
+    SearchRowSeparator,
+    /// `ThemeQml.searchSelectionOutline` (rgba 126 159 200 at 22 %).
+    SearchSelectionOutline,
+    /// `ThemeQml.captureWindowShade` (black at 60 %).
+    CaptureWindowShade,
+    /// `ThemeQml.captureRegionShade` (black at 53 %).
+    CaptureRegionShade,
+    /// `ThemeQml.recordingShade` (black at 20 %).
+    RecordingShade,
+    /// `ThemeQml.captureHighlight`: the accent at 30 %.
+    CaptureHighlight,
+    /// A stand-in for the wallpaper behind glass, for a specimen or a test; the shell has the
+    /// real one. A plain mid-tone, so a translucent surface over it reads as it does over
+    /// a wallpaper.
+    Stage,
+}
+
+impl DeskPaint {
+    /// The colour in `tokens`: scheme, flat palette and increase contrast applied.
+    pub fn color(self, tokens: &Tokens) -> Color {
+        let dark = tokens.scheme.is_dark();
+        let flat = tokens.reduce_transparency;
+        // `Theme.surfaceColor(foreground, backdrop)`: the flat palette composes over an
+        // opaque backdrop, glass keeps its alpha.
+        let glass = |foreground: Color, backdrop: Color| {
+            if flat { over(foreground, backdrop) } else { foreground }
+        };
+        let grey = |level: f32| rgba(level, level, level, 1.0);
+        // The backdrops `Theme.qml` composes the flat palette over.
+        let (bar_tint, bar_backdrop) = if dark {
+            (rgba(0.106, 0.106, 0.106, 0.5), grey(0.086))
+        } else {
+            (rgba(0.96, 0.96, 0.96, 0.5), grey(0.90))
+        };
+        let (popup_tint, popup_backdrop) = if dark {
+            (rgba(0.188, 0.188, 0.188, 0.8), grey(0.106))
+        } else {
+            (rgba(0.98, 0.98, 0.98, 0.8), grey(0.96))
+        };
+        let popup = glass(popup_tint, popup_backdrop);
+        let bar = glass(bar_tint, bar_backdrop);
+        let overlay = if dark {
+            glass(rgba(0.188, 0.188, 0.188, 0.55), grey(0.106))
+        } else {
+            glass(rgba(0.98, 0.98, 0.98, 0.55), grey(0.96))
+        };
+        // A state layer over a popup, in the flat palette composed over the popup itself.
+        let layer = |dark_tint: Color, light_tint: Color| {
+            glass(if dark { dark_tint } else { light_tint }, popup)
+        };
+        let accent = tokens.accent;
+        match self {
+            DeskPaint::Background => {
+                if dark { glass(rgba(0.086, 0.086, 0.086, 0.96), grey(0.086)) } else { rgba(0.96, 0.96, 0.96, 0.96) }
+            }
+            DeskPaint::Panel => {
+                if dark { glass(rgba(0.188, 0.188, 0.188, 0.94), grey(0.188)) } else { rgba(0.94, 0.94, 0.94, 0.94) }
+            }
+            DeskPaint::Bar => bar,
+            DeskPaint::Popup => popup,
+            DeskPaint::Overlay => overlay,
+            DeskPaint::Elevated => glass(
+                if dark { rgba(0.25, 0.25, 0.27, 0.28) } else { rgba(0.0, 0.0, 0.0, 0.05) },
+                if dark { grey(0.188) } else { grey(0.98) },
+            ),
+            DeskPaint::Hover => layer(rgba(0.42, 0.42, 0.44, 0.34), rgba(0.0, 0.0, 0.0, 0.08)),
+            DeskPaint::Pressed => layer(rgba(0.52, 0.52, 0.54, 0.46), rgba(0.0, 0.0, 0.0, 0.16)),
+            DeskPaint::Selection => glass(accent.with_af32(0.28), popup),
+            DeskPaint::SwitcherSelection => layer(rgba(0.72, 0.74, 0.78, 0.20), rgba(0.0, 0.0, 0.0, 0.10)),
+            DeskPaint::Outline if tokens.high_contrast => tokens.outline,
+            DeskPaint::Outline => layer(rgba(0.314, 0.314, 0.314, 0.75), rgba(0.0, 0.0, 0.0, 0.14)),
+            DeskPaint::OuterOutline => match (flat, dark) {
+                (true, true) => grey(0.043),
+                (true, false) => grey(0.78),
+                (false, true) => rgba(0.0, 0.0, 0.0, 0.5),
+                (false, false) => rgba(0.0, 0.0, 0.0, 0.20),
+            },
+            DeskPaint::BarDivider => {
+                if dark { glass(rgba(1.0, 1.0, 1.0, 0.125), bar) } else { glass(rgba(0.0, 0.0, 0.0, 0.125), bar) }
+            }
+            DeskPaint::SwitchOffTrack => if dark { Color::from_rgb(0x3c, 0x3c, 0x40) } else { Color::from_rgb(0xd6, 0xd6, 0xda) },
+            DeskPaint::SwitchOffOutline => if dark { Color::from_rgb(0x9b, 0x9b, 0xa0) } else { Color::from_rgb(0x75, 0x75, 0x7b) },
+            DeskPaint::ContentShadow if flat => Color::TRANSPARENT,
+            DeskPaint::ContentShadow => rgba(0.0, 0.0, 0.0, if dark { 0.34 } else { 0.20 }),
+            DeskPaint::Text if dark && !tokens.high_contrast => Color::from_rgb(0xfa, 0xfa, 0xfa),
+            DeskPaint::Text => tokens.text,
+            DeskPaint::Muted if dark && !tokens.high_contrast => Color::from_rgb(0xb0, 0xb0, 0xb0),
+            DeskPaint::Muted => tokens.muted,
+            DeskPaint::Success if dark => Color::from_rgb(0x8f, 0xf0, 0xa4),
+            DeskPaint::Success => tokens.success_ink,
+            DeskPaint::Warning if dark => Color::from_rgb(0xf9, 0xf0, 0x6b),
+            DeskPaint::Warning => tokens.warning_ink,
+            DeskPaint::Danger if dark => Color::from_rgb(0xff, 0x7b, 0x63),
+            DeskPaint::Danger => tokens.danger,
+            DeskPaint::DangerInk if dark => Color::from_rgb(0xff, 0xad, 0x90),
+            DeskPaint::DangerInk => tokens.danger_ink,
+            DeskPaint::SliderWarning => Color::from_rgb(0xff, 0x73, 0x7d),
+            DeskPaint::TooltipSurface => {
+                let base = rgba(0.12, 0.12, 0.13, 0.82);
+                glass(base, grey(0.106))
+            }
+            DeskPaint::TooltipOutline => glass(rgba(1.0, 1.0, 1.0, 0.16), if dark { popup } else { grey(0.106) }),
+            DeskPaint::TooltipInk => Color::from_rgb(0xfa, 0xfa, 0xfa),
+            DeskPaint::TooltipMuted => Color::from_rgb(0xb0, 0xb0, 0xb0),
+            DeskPaint::RecordingIndicator => Color::from_rgb(0xc0, 0x1c, 0x28),
+            DeskPaint::PrivacyIndicator => Color::from_rgb(0xff, 0x78, 0x00),
+            DeskPaint::SavingIndicator => Color::from_rgb(0x5a, 0x5a, 0x60),
+            DeskPaint::NotificationBadge => Color::from_rgb(0xe5, 0x2f, 0x3c),
+            DeskPaint::SearchRowSeparator => glass(DeskPaint::Text.color(tokens).with_af32(0.08), overlay),
+            DeskPaint::SearchSelectionOutline => glass(Color::from_argb(56, 126, 159, 200), popup),
+            DeskPaint::CaptureWindowShade => glass(Color::from_argb(153, 0, 0, 0), grey(0.20)),
+            DeskPaint::CaptureRegionShade => glass(Color::from_argb(136, 0, 0, 0), grey(0.20)),
+            DeskPaint::RecordingShade => glass(Color::from_argb(51, 0, 0, 0), grey(0.20)),
+            DeskPaint::CaptureHighlight => glass(accent.with_af32(0.30), popup),
+            DeskPaint::Stage => if dark { Color::from_rgb(0x2a, 0x36, 0x46) } else { Color::from_rgb(0xc5, 0xcf, 0xdb) },
+        }
+    }
+}
+
+impl Tokens {
+    /// These tokens for software rendering, as `Theme.qml` is when `softwareRendering` is on:
+    /// the flat palette (opaque surfaces, no shadow or blur) and no motion
+    /// (`reducedMotion: env || softwareRendering`).
+    pub fn flat_desktop(self) -> Self {
+        Self { reduce_transparency: true, reduced_motion: true, ..self }
+    }
+}
+
+/// `Theme.usageColor(percent)`: the colour of a reading as it nears its limit: `normal` up to
+/// 80 %, warning from 80, danger from 95. A value that is not a finite number is `normal`.
+pub fn usage_paint(percent: f64, normal: DeskPaint) -> DeskPaint {
+    if !percent.is_finite() {
+        normal
+    } else if percent >= Desk::USAGE_DANGER {
+        DeskPaint::Danger
+    } else if percent >= Desk::USAGE_WARNING {
+        DeskPaint::Warning
+    } else {
+        normal
+    }
+}
+
+/// `Theme.insetRadius(outer, padding)`: the radius of a box `padding` px inside a box of
+/// radius `outer`, never negative. [`super::Radius::nested`] picks a token; this is the number.
+pub fn inset_radius(outer: f32, padding: f32) -> f32 {
+    (outer - padding).max(0.0)
+}
+
+/// The desktop's body text: 14 px, regular, in the text colour (`Theme.fontSize`). A QML `Text`
+/// is one line of its font's natural height, about 1.21 times the size for the shell's face;
+/// the leading of the desktop styles is that multiple.
+pub const DESK_TEXT: TextStyle = TextStyle {
+    size: TextSize::Md,
+    weight: FontWeight::NORMAL,
+    ink: Ink::Desk(DeskPaint::Text),
+    leading: 1.21,
+    tracking: 0.0,
+    tabular: false,
+    mono: false,
+};
+
+/// [`DESK_TEXT`] at the semibold weight (`Font.DemiBold`, 600): a tooltip row's label, a count.
+pub const DESK_TEXT_STRONG: TextStyle = TextStyle { weight: FontWeight::SEMI_BOLD, ..DESK_TEXT };
+
+/// The desktop's small text: 12 px in the muted colour (`Theme.fontSmall`), for a subtitle,
+/// a hint, a value.
+pub const DESK_CAPTION: TextStyle =
+    TextStyle { size: TextSize::Dense, ink: Ink::Desk(DeskPaint::Muted), ..DESK_TEXT };
+
+/// A card's heading: 16 px, semibold (`Theme.fontHeading`).
+pub const DESK_HEADING: TextStyle =
+    TextStyle { size: TextSize::Lg, weight: FontWeight::SEMI_BOLD, ..DESK_TEXT };
+
+/// `Qt.darker(colour, factor)`: the colour's value in HSV divided by `factor`.
+pub(crate) fn qt_darker(colour: Color, factor: f32) -> Color {
+    let (hue, saturation, value) = hsv(colour);
+    from_hsv(hue, saturation, value / factor, colour.a())
+}
+
+/// `Qt.lighter(colour, factor)`: the value multiplied by `factor`; what passes full value is
+/// taken from the saturation, as Qt does.
+pub(crate) fn qt_lighter(colour: Color, factor: f32) -> Color {
+    let (hue, saturation, value) = hsv(colour);
+    let value = value * factor;
+    if value > 1.0 {
+        from_hsv(hue, (saturation - (value - 1.0)).max(0.0), 1.0, colour.a())
+    } else {
+        from_hsv(hue, saturation, value, colour.a())
+    }
+}
+
+fn hsv(colour: Color) -> (f32, f32, f32) {
+    let (r, g, b) = (
+        f32::from(colour.r()) / 255.0,
+        f32::from(colour.g()) / 255.0,
+        f32::from(colour.b()) / 255.0,
+    );
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let hue = if delta == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / delta).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    let saturation = if max == 0.0 { 0.0 } else { delta / max };
+    (hue, saturation, max)
+}
+
+fn from_hsv(hue: f32, saturation: f32, value: f32, alpha: u8) -> Color {
+    let chroma = value * saturation;
+    let x = chroma * (1.0 - (hue.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match hue as u32 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let shift = value - chroma;
+    let to8 = |channel: f32| ((channel + shift) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color::from_argb(alpha, to8(r), to8(g), to8(b))
+}
+
+/// `rect` painted as a desktop card drawn in the tree (`ShellPopup.qml`'s `material`,
+/// `PanelOutline.qml` and `PopupShadow.qml`): `surface` filled and rounded by `radius`, the
+/// 1 px [`DeskPaint::Outline`] inside, the 1 px [`DeskPaint::OuterOutline`] stroke outside, and
+/// the three shadow layers of [`POPUP_SHADOW`] unless the surface is flat.
+pub(crate) fn card_chrome(rect: Rect, tokens: &Tokens, surface: DeskPaint, radius: f32) -> Rect {
+    let stroke = |alignment: BorderAlignment, colour: Color| {
+        Border::new()
+            .width(BorderWidth { top: 1.0, right: 1.0, bottom: 1.0, left: 1.0 })
+            .alignment(alignment)
+            .fill(colour)
+    };
+    let mut rect = rect
+        .corner_radius(radius)
+        .background(surface.color(tokens))
+        .border(stroke(BorderAlignment::Inner, DeskPaint::Outline.color(tokens)))
+        .border(stroke(BorderAlignment::Outer, DeskPaint::OuterOutline.color(tokens)));
+    if !tokens.reduce_transparency {
+        for layer in POPUP_SHADOW {
+            rect = rect.shadow(
+                Shadow::new()
+                    .position(ShadowPosition::Normal)
+                    .x(layer.x)
+                    .y(layer.y)
+                    .blur(layer.blur)
+                    .spread(layer.spread)
+                    .color(Color::BLACK.with_af32(layer.opacity)),
+            );
+        }
+    }
+    rect
+}
