@@ -1,0 +1,648 @@
+//! The bar's root: search on the left, the clock in the middle, and the right zone, over the bar's glass with its divider
+//! (`shell.qml:1116-1360`).
+//!
+//! The controls are bingux-ui pills. What each one shows comes from the [`Model`](crate::model::Model); what it asks for goes
+//! out through [`Actions`](super::Actions).
+
+use std::rc::Rc;
+
+use bingux_ui::desktop::{
+    AnchorRect, GraphSeries, activity_indicator, metric_graph, notification_badge, pill,
+    rate_maximum, status_indicator, symbolic_icon,
+};
+use bingux_ui::embed::view::*;
+use bingux_ui::prelude::use_tokens;
+use bingux_ui::style::desktop::space;
+use bingux_ui::style::{
+    Align, DeskPaint, Dim, IconSize, Paint, S0, S2, Space, Tw, bg, center, flex_row, gap, h, items,
+};
+use bingux_ui::typography::TextStyle;
+
+use super::widths;
+use super::{Actions, Ctx, Slot, TrayClick};
+use crate::config::Monitor;
+use crate::layout::{self, Control};
+use crate::model::{
+    Capture, Clock, Indicators, Keyboard, Metrics, Panel, Point, Privacy, TrayItem,
+};
+use crate::readout;
+
+/// The bar.
+#[derive(Clone, PartialEq)]
+pub struct Bar {
+    pub ctx: Ctx,
+    /// The surface's width in logical pixels.
+    pub width: f32,
+}
+
+fn primary() -> Space {
+    space::BAR_PRIMARY_PAD
+}
+
+/// A callback that tells the plugin where `slot` is.
+fn area(actions: &Rc<dyn Actions>, slot: Slot) -> impl Fn(AnchorRect) + 'static {
+    let actions = Rc::clone(actions);
+    move |rect: AnchorRect| actions.area(slot.clone(), rect)
+}
+
+/// A callback for the pointer coming to and leaving `slot`.
+fn hover(actions: &Rc<dyn Actions>, slot: Slot) -> impl Fn(Option<AnchorRect>) + 'static {
+    let actions = Rc::clone(actions);
+    move |at: Option<AnchorRect>| actions.hover(slot.clone(), at.is_some())
+}
+
+fn icon(name: &str) -> bingux_ui::embed::view::Element {
+    symbolic_icon(name).size(IconSize::Control).into_element()
+}
+
+/// The search button: a 16 px glyph in a 48 px control (`BarSearchButton.qml`).
+fn search(ctx: &Ctx) -> bingux_ui::embed::view::Element {
+    let actions = Rc::clone(ctx.actions());
+    let press = Rc::clone(&actions);
+    pill([icon("system-search-symbolic")])
+        .horizontal_padding(primary())
+        .on_area(area(&actions, Slot::Search))
+        .on_press("Search", move |()| press.toggle_search())
+        .into_element()
+}
+
+/// The clock: the date and the time, each with digits that roll (`shell.qml:1150-1190`).
+fn clock(ctx: &Ctx, clock: &Clock, selected: bool) -> bingux_ui::embed::view::Element {
+    let actions = Rc::clone(ctx.actions());
+    let press = Rc::clone(&actions);
+    let style = widths::bar_style();
+    let date = rolling(&clock.date, style);
+    let time = rolling(&clock.time, style);
+    pill([date, time])
+        .horizontal_padding(primary())
+        .selected(selected)
+        .on_area(area(&actions, Slot::Clock))
+        .on_press(
+            format!("Calendar, {} {}", clock.date, clock.time),
+            move |()| press.press(Slot::Clock),
+        )
+        .into_element()
+}
+
+/// One readout of the metrics pill: the caption, the value, and the graph once there are 10 s of history.
+fn readout_view(
+    monitor: Monitor,
+    metrics: &Metrics,
+    tokens_accent: bool,
+) -> bingux_ui::embed::view::Element {
+    let tokens = use_tokens();
+    let sample = metrics.sample.as_ref().filter(|_| metrics.available);
+    let value = sample.and_then(|sample| readout::numeric(monitor, sample));
+    let swap_total = sample.and_then(|sample| sample.swap_total);
+    let written = readout::text(monitor, value, swap_total);
+    let style = widths::small_style();
+    let caption_w = bingux_ui::controls::text_width(readout::caption(monitor), style);
+    let value_w = bingux_ui::controls::text_width(readout::reserved(monitor), style)
+        .max(bingux_ui::controls::text_width(&written, style))
+        .ceil();
+    let total = widths::readout(monitor).max(caption_w + 4.0 + value_w + 6.0 + 42.0);
+    let history = metrics.history.first().map(|first| first.at);
+    let graph_visible = history.is_some_and(|first| metrics.chart_time - first >= 10_000);
+    let points: Rc<Vec<(f64, Option<f64>)>> = Rc::new(
+        metrics
+            .history
+            .iter()
+            .map(|point: &Point| (point.at as f64, readout::plot(monitor, point)))
+            .collect(),
+    );
+    let windowed = bingux_ui::desktop::graph_window(&points, metrics.chart_time as f64, 60_000.0);
+    let peak = bingux_ui::desktop::graph_peak(&windowed);
+    let fixed = readout::maximum(monitor, sample.and_then(|sample| sample.logical_cpus), peak);
+    let maximum = if fixed > 0.0 {
+        fixed
+    } else {
+        rate_maximum(&[&windowed])
+    };
+    let ink = if tokens_accent {
+        Paint::Accent
+    } else {
+        Paint::Desk(DeskPaint::Text)
+    };
+    let value_element: bingux_ui::embed::view::Element = match readout::split_value(&written) {
+        Some((number, decimals, suffix)) => bingux_ui::motion::animated_number(number)
+            .decimals(decimals)
+            .suffix(suffix)
+            .style(style)
+            .silent()
+            .into_element(),
+        None => style.label(&tokens, written.clone()).into_element(),
+    };
+    rect()
+        .width(bingux_ui::embed::view::Size::px(total))
+        .height(bingux_ui::embed::view::Size::px(14.0))
+        .tw(&tokens, &[flex_row(), items(Align::Center)])
+        .child(style.label(&tokens, readout::caption(monitor)))
+        .child(
+            rect()
+                .margin(bingux_ui::embed::view::Gaps::new(0.0, 0.0, 0.0, 4.0))
+                .width(bingux_ui::embed::view::Size::px(value_w))
+                .child(value_element),
+        )
+        .child(rect().width(bingux_ui::embed::view::Size::flex(1.0)))
+        .child(
+            rect()
+                .width(bingux_ui::embed::view::Size::px(42.0))
+                .height(bingux_ui::embed::view::Size::px(12.0))
+                .maybe_child(graph_visible.then(|| {
+                    metric_graph([GraphSeries::new(points).ink(ink).filled()])
+                        .end(metrics.chart_time as f64)
+                        .maximum(maximum)
+                        .height(12.0)
+                        .width(42.0)
+                        .into_element()
+                })),
+        )
+        .into_element()
+}
+
+/// The metrics pill: two readouts to a column (`SystemMetrics.qml`).
+fn metrics_pill(
+    ctx: &Ctx,
+    metrics: &Metrics,
+    monitors: &[Monitor],
+    selected: bool,
+) -> bingux_ui::embed::view::Element {
+    let tokens = use_tokens();
+    let actions = Rc::clone(ctx.actions());
+    let (press, secondary) = (Rc::clone(&actions), Rc::clone(&actions));
+    let columns: Vec<bingux_ui::embed::view::Element> = monitors
+        .chunks(2)
+        .enumerate()
+        .map(|(index, pair)| {
+            let mut column = rect().tw(&tokens, &[bingux_ui::style::flex_col()]).margin(
+                bingux_ui::embed::view::Gaps::new(
+                    0.0,
+                    0.0,
+                    0.0,
+                    if index == 0 { 0.0 } else { 14.0 },
+                ),
+            );
+            for monitor in pair {
+                column = column.child(readout_view(
+                    *monitor,
+                    metrics,
+                    matches!(monitor, Monitor::Cpu | Monitor::Receive),
+                ));
+            }
+            column.into_element()
+        })
+        .collect();
+    let row = rect()
+        .tw(&tokens, &[flex_row(), items(Align::Center)])
+        .children(columns);
+    pill([row.into_element()])
+        .horizontal_padding(primary())
+        .selected(selected)
+        .item_gap(space::PAD)
+        .on_area(area(&actions, Slot::Metrics))
+        .on_hover(hover(&actions, Slot::Metrics))
+        .on_secondary(move |()| secondary.metrics_page(true))
+        .on_press("System monitors", move |()| press.metrics_page(false))
+        .into_element()
+}
+
+/// The keyboard layout selector: the short name of the layout in use (`InputSourceSelector.qml`).
+fn keyboard_pill(
+    ctx: &Ctx,
+    keyboard: &Keyboard,
+    selected: bool,
+) -> bingux_ui::embed::view::Element {
+    let actions = Rc::clone(ctx.actions());
+    let press = Rc::clone(&actions);
+    let label = keyboard
+        .current
+        .and_then(|index| keyboard.sources.get(index))
+        .map_or_else(
+            || "--".to_owned(),
+            |source| {
+                if source.short_name.is_empty() {
+                    source.id.clone()
+                } else {
+                    source.short_name.clone()
+                }
+            },
+        );
+    let tokens = use_tokens();
+    let label_w = widths::keyboard_label(keyboard);
+    let text = rect()
+        .width(bingux_ui::embed::view::Size::px(label_w))
+        .tw(&tokens, &[center()])
+        .child(widths::bar_style().label(&tokens, label));
+    let name = keyboard
+        .current
+        .and_then(|index| keyboard.sources.get(index))
+        .map_or_else(
+            || "Keyboard layout unavailable".to_owned(),
+            |source| format!("Keyboard layout {}", source.display_name),
+        );
+    pill([text.into_element()])
+        .horizontal_padding(primary())
+        .selected(selected)
+        .on_area(area(&actions, Slot::Keyboard))
+        .on_hover(hover(&actions, Slot::Keyboard))
+        .on_press(name, move |()| press.press(Slot::Keyboard))
+        .into_element()
+}
+
+/// The indicator cluster that opens Control Centre (`SystemIndicators.qml`).
+fn controls_pill(
+    ctx: &Ctx,
+    indicators: &Indicators,
+    selected: bool,
+) -> bingux_ui::embed::view::Element {
+    let tokens = use_tokens();
+    let actions = Rc::clone(ctx.actions());
+    let (press, wheel) = (Rc::clone(&actions), Rc::clone(&actions));
+    let slot = |icon: &str, label: &str, shown: bool, available: bool| {
+        status_indicator(icon, label)
+            .shown(shown)
+            .available(available)
+            .into_element()
+    };
+    let extra = |extra: &crate::model::Extra| slot(&extra.icon, &extra.label, extra.active, true);
+    let battery_label = if indicators.battery.present {
+        format!(
+            "Battery {} percent",
+            indicators.battery.percentage.round() as i64
+        )
+    } else {
+        "Battery status unavailable".to_owned()
+    };
+    let bluetooth_label = match indicators.bluetooth {
+        Some(0) | None => "Bluetooth on".to_owned(),
+        Some(count) => format!("Bluetooth, {count} connected"),
+    };
+    let sound = rect()
+        .on_wheel(move |event: Event<WheelEventData>| {
+            event.stop_propagation();
+            wheel.volume(if event.delta_y < 0.0 { 0.05 } else { -0.05 });
+        })
+        .child(slot(
+            indicators.sound.icon(),
+            "Audio",
+            indicators.sound.shown(),
+            true,
+        ));
+    let row = rect()
+        .tw(&tokens, &[flex_row(), items(Align::Center)])
+        .margin(bingux_ui::embed::view::Gaps::new(0.0, -4.0, 0.0, 0.0))
+        .child(slot(
+            indicators.link.icon(),
+            indicators.link.label(),
+            indicators.link.shown(),
+            true,
+        ))
+        .child(sound)
+        .child(slot(
+            &indicators.battery.icon(),
+            &battery_label,
+            indicators.battery.present,
+            true,
+        ))
+        .child(slot(
+            "bluetooth-active-symbolic",
+            &bluetooth_label,
+            indicators.bluetooth.is_some(),
+            true,
+        ))
+        .child(extra(&indicators.microphone))
+        .child(extra(&indicators.vpn))
+        .child(extra(&indicators.dnd))
+        .child(extra(&indicators.night_light))
+        .child(extra(&indicators.power))
+        .child(extra(&indicators.awake));
+    pill([row.into_element()])
+        .horizontal_padding(primary())
+        .selected(selected)
+        .on_area(area(&actions, Slot::Controls))
+        .on_hover(hover(&actions, Slot::Controls))
+        .on_press("Control Centre", move |()| press.press(Slot::Controls))
+        .into_element()
+}
+
+/// The bell, or the badge with the unread count in its place (`BarNotificationButton.qml`).
+fn bell(ctx: &Ctx, count: i64, pulse: u64, selected: bool) -> bingux_ui::embed::view::Element {
+    let actions = Rc::clone(ctx.actions());
+    let press = Rc::clone(&actions);
+    let face = if count > 0 {
+        notification_badge(count).pulse(pulse).into_element()
+    } else {
+        icon("preferences-system-notifications-symbolic")
+    };
+    pill([face])
+        .horizontal_padding(primary())
+        .selected(selected)
+        .on_area(area(&actions, Slot::Bell))
+        .on_hover(hover(&actions, Slot::Bell))
+        .on_press("Notifications", move |()| press.press(Slot::Bell))
+        .into_element()
+}
+
+/// The More button, shown while something overflowed (`BarOverflowButton.qml`).
+fn more(ctx: &Ctx, selected: bool) -> bingux_ui::embed::view::Element {
+    let actions = Rc::clone(ctx.actions());
+    let press = Rc::clone(&actions);
+    pill([icon("view-more-symbolic")])
+        .horizontal_padding(primary())
+        .selected(selected)
+        .on_area(area(&actions, Slot::More))
+        .on_hover(hover(&actions, Slot::More))
+        .on_press("More status controls", move |()| press.press(Slot::More))
+        .into_element()
+}
+
+/// The microphone and camera marks (`PrivacyIndicators.qml`).
+fn privacy_row(ctx: &Ctx, privacy: &Privacy) -> bingux_ui::embed::view::Element {
+    let tokens = use_tokens();
+    let actions = Rc::clone(ctx.actions());
+    let mut row = rect().tw(
+        &tokens,
+        &[flex_row(), items(Align::Center), gap(space::BAR_GAP)],
+    );
+    for (index, (shown, name, tip)) in [
+        (privacy.camera, "camera-web-symbolic", "Camera in use"),
+        (
+            privacy.microphone,
+            "audio-input-microphone-symbolic",
+            "Microphone in use",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if shown {
+            row = row.child(
+                activity_indicator("")
+                    .icon(name)
+                    .tooltip(tip)
+                    .on_hover(hover(&actions, Slot::Privacy(index))),
+            );
+        }
+    }
+    row.into_element()
+}
+
+/// The tray: 32 px an item (`Tray.qml`).
+fn tray_row(ctx: &Ctx, items: &[TrayItem], open: &[Panel]) -> bingux_ui::embed::view::Element {
+    let tokens = use_tokens();
+    let mut row = rect().tw(&tokens, &[flex_row(), items_center()]);
+    for (index, item) in items.iter().take(widths::TRAY_VISIBLE).enumerate() {
+        row = row.child(tray_item(ctx, item, open.contains(&Panel::Tray(index))));
+    }
+    pill([row.into_element()])
+        .horizontal_padding(S0)
+        .into_element()
+}
+
+fn items_center() -> bingux_ui::style::Util {
+    items(Align::Center)
+}
+
+/// The recording indicator (`RecordingIndicator.qml`).
+fn capture_pill(ctx: &Ctx, capture: &Capture, label: &str) -> bingux_ui::embed::view::Element {
+    let actions = Rc::clone(ctx.actions());
+    let press = Rc::clone(&actions);
+    let finalizing = capture.state == "finalizing";
+    let (colour, trailing) = if finalizing {
+        (DeskPaint::SavingIndicator, "document-save-symbolic")
+    } else if capture.recording() {
+        (
+            DeskPaint::RecordingIndicator,
+            "media-playback-stop-symbolic",
+        )
+    } else {
+        (DeskPaint::PrivacyIndicator, "media-playback-stop-symbolic")
+    };
+    let mut indicator = activity_indicator(label)
+        .filled(true)
+        .colour(colour)
+        .trailing_icon(trailing)
+        .on_hover(hover(&actions, Slot::Capture));
+    if capture.state == "countdown" {
+        indicator = indicator.icon("media-record-symbolic");
+    }
+    if !finalizing {
+        indicator = indicator.on_press(move |()| press.stop_capture(None));
+    }
+    indicator.into_element()
+}
+
+impl Bar {
+    fn control(&self, control: Control, parts: &Parts) -> Option<bingux_ui::embed::view::Element> {
+        let ctx = &self.ctx;
+        Some(match control {
+            Control::Capture => capture_pill(ctx, &parts.capture, &parts.capture_label),
+            Control::Tray => tray_row(ctx, &parts.tray, &parts.open),
+            Control::Privacy => privacy_row(ctx, &parts.privacy),
+            Control::Metrics => metrics_pill(
+                ctx,
+                &parts.metrics,
+                &parts.monitors,
+                parts.open.contains(&Panel::Metrics),
+            ),
+            Control::Keyboard => {
+                keyboard_pill(ctx, &parts.keyboard, parts.open.contains(&Panel::Keyboard))
+            }
+            Control::Overflow => more(ctx, parts.open.contains(&Panel::Overflow)),
+            Control::Controls => controls_pill(
+                ctx,
+                &parts.indicators,
+                parts.open.contains(&Panel::Controls),
+            ),
+            Control::Notifications => bell(
+                ctx,
+                parts.count,
+                parts.pulse,
+                parts.open.contains(&Panel::Notifications),
+            ),
+        })
+    }
+}
+
+/// What the bar read from the model in this render.
+struct Parts {
+    capture: Capture,
+    capture_label: String,
+    tray: Vec<TrayItem>,
+    privacy: Privacy,
+    metrics: Metrics,
+    monitors: Vec<Monitor>,
+    keyboard: Keyboard,
+    indicators: Indicators,
+    count: i64,
+    pulse: u64,
+    open: Vec<Panel>,
+}
+
+/// What the recording indicator says (`RecordingIndicator.label`).
+fn capture_label(capture: &Capture) -> String {
+    match capture.state.as_str() {
+        "recording" => format!("{}  Stop", capture.elapsed),
+        "finalizing" => "Saving\u{2026}".to_owned(),
+        "countdown" => format!("Starting in {}", capture.countdown),
+        "starting" => "Starting\u{2026}".to_owned(),
+        _ => capture.elapsed.clone(),
+    }
+}
+
+impl Component for Bar {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let model = self.ctx.model();
+        let clock_state = model.clock.read().clone();
+        let (count, pulse) = *model.notifications.read();
+        let capture = model.capture.read().clone();
+        let parts = Parts {
+            capture_label: capture_label(&capture),
+            capture,
+            tray: model.tray.read().clone(),
+            privacy: model.privacy.read().clone(),
+            metrics: model.metrics.read().clone(),
+            monitors: model.monitors.read().clone(),
+            keyboard: model.keyboard.read().clone(),
+            indicators: model.indicators.read().clone(),
+            count,
+            pulse,
+            open: model.open.read().clone(),
+        };
+        let show_metrics = self.ctx.config().metrics;
+        let w = widths::right(
+            &parts.indicators,
+            &parts.keyboard,
+            &parts.tray,
+            &parts.privacy,
+            &parts.capture,
+            &parts.capture_label,
+            parts.count,
+            show_metrics.then_some(parts.monitors.as_slice()),
+        );
+        let clock_w = widths::clock(&clock_state.date, &clock_state.time);
+        let plan = layout::plan(
+            &w,
+            layout::controls_budget(f64::from(self.width), f64::from(clock_w)),
+        );
+        let right: Vec<bingux_ui::embed::view::Element> = plan
+            .shown
+            .iter()
+            .filter_map(|control| self.control(*control, &parts))
+            .collect();
+        let selected_clock = parts.open.contains(&Panel::Calendar);
+        let left = rect()
+            .position(
+                bingux_ui::embed::view::Position::new_absolute()
+                    .top(0.0)
+                    .left(0.0),
+            )
+            .tw(&tokens, &[flex_row(), items(Align::Center), h(Dim::Box8)])
+            .child(search(&self.ctx));
+        let middle = rect()
+            .position(
+                bingux_ui::embed::view::Position::new_absolute()
+                    .top(0.0)
+                    .left(0.0),
+            )
+            .width(bingux_ui::embed::view::Size::fill())
+            .tw(&tokens, &[flex_row(), center(), h(Dim::Box8)])
+            .child(clock(&self.ctx, &clock_state, selected_clock));
+        let right = rect()
+            .position(
+                bingux_ui::embed::view::Position::new_absolute()
+                    .top(0.0)
+                    .right(0.0),
+            )
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    items(Align::Center),
+                    gap(space::BAR_GAP),
+                    h(Dim::Box8),
+                ],
+            )
+            .children(right);
+        let divider = rect()
+            .position(
+                bingux_ui::embed::view::Position::new_absolute()
+                    .bottom(0.0)
+                    .left(0.0),
+            )
+            .width(bingux_ui::embed::view::Size::fill())
+            .height(bingux_ui::embed::view::Size::px(1.0))
+            .tw(&tokens, &[bg(Paint::Desk(DeskPaint::BarDivider))]);
+        rect()
+            .width(bingux_ui::embed::view::Size::fill())
+            .height(bingux_ui::embed::view::Size::fill())
+            .tw(&tokens, &[bg(Paint::Desk(DeskPaint::Bar))])
+            .child(divider)
+            .child(left)
+            .child(middle)
+            .child(right)
+    }
+}
+
+/// Text whose digits roll (`RollingNumber.qml`): each run of digits is a number that rolls where it changes, the rest is
+/// plain text.
+fn rolling(text: &str, style: TextStyle) -> bingux_ui::embed::view::Element {
+    let tokens = use_tokens();
+    let mut row = rect().tw(&tokens, &[flex_row(), items(Align::Center)]);
+    let mut rest = text;
+    while !rest.is_empty() {
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        if digits > 0 {
+            let (run, tail) = rest.split_at(digits);
+            let value: f64 = run.parse().unwrap_or(0.0);
+            row = row.child(
+                bingux_ui::motion::animated_number(value)
+                    .min_digits(digits)
+                    .style(style)
+                    .silent(),
+            );
+            rest = tail;
+        } else {
+            let other = rest
+                .chars()
+                .take_while(|c| !c.is_ascii_digit())
+                .map(char::len_utf8)
+                .sum();
+            let (run, tail) = rest.split_at(other);
+            row = row.child(style.label(&tokens, run.to_owned()));
+            rest = tail;
+        }
+    }
+    row.into_element()
+}
+
+/// One icon of the tray: a 32 px control that answers the three buttons and the wheel (`Tray.qml`).
+fn tray_item(ctx: &Ctx, item: &TrayItem, selected: bool) -> bingux_ui::embed::view::Element {
+    let actions = Rc::clone(ctx.actions());
+    let key = item.key.clone();
+    let (press, middle, secondary, wheel) = (
+        Rc::clone(&actions),
+        Rc::clone(&actions),
+        Rc::clone(&actions),
+        Rc::clone(&actions),
+    );
+    let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key.clone());
+    let glyph = if item.icon.is_empty() {
+        bingux_ui::app_icon::app_icon("application-x-executable", IconSize::Control).into_element()
+    } else {
+        bingux_ui::app_icon::app_icon(item.icon.clone(), IconSize::Control).into_element()
+    };
+    pill([glyph])
+        .horizontal_padding(S2)
+        .selected(selected)
+        .on_area(area(&actions, Slot::Tray(key.clone())))
+        .on_hover(hover(&actions, Slot::Tray(key)))
+        .on_secondary(move |()| secondary.tray_click(&k3, TrayClick::Secondary))
+        .on_middle(move |()| middle.tray_click(&k2, TrayClick::Middle))
+        .on_wheel(move |delta: f64| wheel.tray_scroll(&k4, delta))
+        .on_press(item.name.clone(), move |()| {
+            press.tray_click(&k1, TrayClick::Primary)
+        })
+        .into_element()
+}
