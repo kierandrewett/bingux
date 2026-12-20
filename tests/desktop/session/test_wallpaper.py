@@ -179,6 +179,8 @@ def start_with_pictures(start, pictures: dict[str, tuple[int, int, int]], settin
     session = start(files=files, env=env, name=name)
     if settings:
         write_preferences(session, settings)
+        width, height = physical(session)
+        wait_for_picture(session, covered(session.root / "home" / "Pictures" / settings, width, height), tolerance=4.0, what="the picture")
     return session
 
 
@@ -231,14 +233,13 @@ def test_a_picture_that_is_not_png_jpeg_or_webp_goes_through_the_resolver_and_a_
     path = session.root / "home" / "Pictures" / "a.bmp"
     Image.open(session.root / "home" / "Pictures" / "a.png").save(path)
     write_preferences(session, "a.bmp")
-    time.sleep(3.0)
-    shot = session.capture()
     converter = session.run(["sh", "-c", "command -v magick"], check=False).returncode == 0
     if converter:
         width, height = physical(session)
-        assert difference(shot, covered(path, width, height)) <= 4.0, "converted and shown"
+        wait_for_picture(session, covered(path, width, height), tolerance=4.0, what="the converted picture")
     else:
-        assert shot.is_blank(), "no magick: the conversion fails and the desktop shows no picture"
+        time.sleep(3.0)
+        assert session.capture().is_blank(), "no magick: the conversion fails and the desktop shows no picture"
 
 
 # ---- motion -----------------------------------------------------------------------------------------------------------------
