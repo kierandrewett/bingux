@@ -202,6 +202,17 @@ impl PopupContent {
         self.inner.borrow().element.clone()
     }
 
+    /// Makes this content what `previous` was to the popup root that shows it: the root's redraw state is this content's.
+    pub(crate) fn take_over(&self, previous: &Self) {
+        let wake = previous.inner.borrow().wake;
+        self.inner.borrow_mut().wake = wake;
+    }
+
+    /// Redraws the popup with what it shows now.
+    pub(crate) fn redraw(&self) {
+        self.publish(self.element());
+    }
+
     fn bind(&self, wake: State<u64>) {
         self.inner.borrow_mut().wake = Some(wake);
     }

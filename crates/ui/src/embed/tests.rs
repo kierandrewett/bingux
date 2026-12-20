@@ -739,6 +739,59 @@ fn a_menu_opened_by_a_click_on_its_button_takes_the_arrow_keys() {
 }
 
 #[test]
+fn a_popup_root_that_was_kept_shows_the_next_open_of_its_menu_as_a_new_one_does() {
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| ButtonBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    root.set_popup_backend(host.clone());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    let click = |root: &mut EmbedRoot, pixels: &mut Vec<u8>| {
+        root.pointer_move(30.0, 20.0);
+        root.pointer_down(30.0, 20.0, PointerButton::Left);
+        root.pointer_up(30.0, 20.0, PointerButton::Left);
+        settle(root, pixels);
+    };
+    click(&mut root, &mut pixels);
+    let mut kept = {
+        let asked = host.asked.borrow();
+        let (token, request) = asked.first().expect("the click opened the menu");
+        EmbedRoot::popup(request, *token, 1.0)
+    };
+    let mut kept_pixels = Vec::new();
+    settle(&mut kept, &mut kept_pixels);
+
+    // The menu closes: the host is told it was dismissed, and the root is kept instead of dropped.
+    host.asked.borrow()[0].1.notify(PopupEvent::Dismissed);
+    let end = Instant::now() + Duration::from_secs(10);
+    while root.wants_keyboard() && Instant::now() < end {
+        frame(&mut root, &mut pixels);
+        std::thread::sleep(FRAME);
+    }
+    assert!(!root.wants_keyboard());
+
+    click(&mut root, &mut pixels);
+    let asked = host.asked.borrow();
+    let (token, request) = asked.get(1).expect("the second click opened the menu again");
+    assert!(
+        kept.reopen_popup(request, *token),
+        "the root of the same menu, opened at the same place, can show it"
+    );
+    settle(&mut kept, &mut kept_pixels);
+    let mut fresh = EmbedRoot::popup(request, *token, 1.0);
+    let mut fresh_pixels = Vec::new();
+    settle(&mut fresh, &mut fresh_pixels);
+    assert_eq!(
+        kept_pixels, fresh_pixels,
+        "the kept root draws what a new root of the request draws"
+    );
+    assert_eq!(
+        kept.render(&mut kept_pixels).rects(),
+        &[] as &[[u32; 4]],
+        "and has nothing more to draw"
+    );
+}
+
+#[test]
 fn a_resize_and_a_new_scale_are_a_whole_new_frame() {
     let mut root = EmbedRoot::new(|| Rows.into_element(), (200.0, 100.0), 1.0, appearance());
     let mut pixels = Vec::new();
