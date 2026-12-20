@@ -85,6 +85,24 @@ PHONE = lint.PHONE
 # rot. A control that is the same everywhere belongs in `ALLOW` (state_checks/mod.rs).
 ALLOWED: list[dict] = [
     {
+        "rule": "state-hover",
+        "capture": r"^taxonomy-controls-desktop-controls",
+        "where": r"SessionSlider",
+        "why": "Matches the shell's SessionSlider, which has no hover state (SessionSlider.qml: the handle and track do not change under the pointer).",
+    },
+    {
+        "rule": "state-press",
+        "capture": r"^taxonomy-controls-desktop-controls",
+        "where": r"SessionSlider",
+        "why": "Matches the shell's SessionSlider, which has no press state (SessionSlider.qml: only the value moves).",
+    },
+    {
+        "rule": "state-disabled",
+        "capture": r"^taxonomy-controls-desktop-bar",
+        "where": r"DeskIconButton",
+        "why": "Matches the shell's IconButton, which shows a disabled button only as a muted glyph at full opacity (IconButton.qml: `color: root.enabled ? Theme.text : Theme.muted`).",
+    },
+    {
         "rule": "cursor-map",
         "capture": r"^taxonomy-controls-desktop-controls",
         "where": r"SeekSlider|SessionSlider",
@@ -245,8 +263,14 @@ def run(job: dict, workdir: Path, timeout: int, env: dict) -> dict:
 TAXONOMY_CATEGORIES = ["foundations", "icons", "controls", "containers", "navigation", "data", "files", "inspector"]
 
 
-def taxonomy_jobs() -> list[dict]:
+def taxonomy_jobs(pages: list[str] | None = None) -> list[dict]:
+    """One job per sidebar category, or per `category/page` of `pages` (`--taxonomy-pages`)."""
     binary = str(lint.TARGET / "debug" / "bingux-taxonomy")
+    if pages:
+        return [
+            {"name": "taxonomy-" + page.replace("/", "-"), "argv": [binary, "--snapshot"], "pages": [page]}
+            for page in pages
+        ]
     return [
         {"name": f"taxonomy-{category}", "argv": [binary, "--snapshot"], "pages": [category]}
         for category in TAXONOMY_CATEGORIES
@@ -292,6 +316,11 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=2, help="captures to run at once")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per capture run")
     parser.add_argument("--job", default="", help="run only the captures whose name matches this regex (settings-sound-desktop, taxonomy-controls)")
+    parser.add_argument(
+        "--taxonomy-pages",
+        default="",
+        help="comma-separated taxonomy pages as `category/page` (foundations/desktop,controls/desktop-bar): sweep only these, one process each",
+    )
     parser.add_argument("--json", help="write every finding to this file")
     parser.add_argument("--keep", help="keep captures and logs in this directory")
     parser.add_argument("--build", action="store_true", help="build the three binaries first")
@@ -333,7 +362,7 @@ def main() -> int:
     if args.only in (None, "taxonomy") and not args.pages:
         if not taxonomy.exists():
             sys.exit(f"{taxonomy} is missing: build with --build")
-        jobs += taxonomy_jobs()
+        jobs += taxonomy_jobs([page for page in args.taxonomy_pages.split(",") if page])
     if args.only in (None, "files") and not args.pages:
         if not files.exists():
             sys.exit(f"{files} is missing: build with --build")
