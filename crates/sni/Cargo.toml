@@ -1,0 +1,27 @@
+[package]
+name = "bingux-sni"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+description = "The system tray: a StatusNotifierWatcher and host, StatusNotifierItem state and com.canonical.dbusmenu menus as plain Rust types; no UI"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# The bus, the change watch and the error type are shared with the other
+# system backends.
+bingux-system = { path = "../system" }
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+async-io = "2"
+futures-lite = "2"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+bingux-system = { path = "../system", features = ["testing"] }
+
+[profile.dev.package."*"]
+opt-level = 2
+debug-assertions = false
+overflow-checks = false

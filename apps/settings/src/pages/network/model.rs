@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use freya::prelude::*;
 
+use crate::backends;
 use crate::icons::{self, Icon};
 use crate::system::{self, CommandError, background_then};
 use crate::ui::{Overlays, Tokens, Window, centered_caption, heading, use_overlays, use_window};
@@ -81,196 +82,7 @@ pub fn capitalise(text: &str) -> String {
     }
 }
 
-/// The kind of a network device, from NetworkManager's `GENERAL.TYPE`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub enum DeviceKind {
-    Ethernet,
-    Wifi,
-    /// A mobile broadband modem (`gsm` or `cdma`).
-    Modem,
-    WireGuard,
-    Tun,
-    Other,
-}
-
-impl DeviceKind {
-    fn from_type(kind: &str) -> Self {
-        match kind {
-            "ethernet" => Self::Ethernet,
-            "wifi" => Self::Wifi,
-            "gsm" | "cdma" => Self::Modem,
-            "wireguard" => Self::WireGuard,
-            "tun" | "ip-tunnel" => Self::Tun,
-            _ => Self::Other,
-        }
-    }
-}
-
-/// One network device and what is live on it.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Device {
-    pub name: String,
-    pub kind: DeviceKind,
-    /// `connected`, `disconnected`, `unavailable`, `connecting (...)`, ...
-    pub state: String,
-    /// The active connection's name; empty when there is none.
-    pub connection: String,
-    pub uuid: String,
-    pub hwaddr: String,
-    /// Link speed in Mbit/s, when the device reports one.
-    pub speed: Option<u32>,
-    /// Whether a cable is plugged in (wired devices); true when unknown.
-    pub carrier: bool,
-    pub mtu: Option<u32>,
-    /// Addresses with their prefix, such as `192.168.0.72/24`.
-    pub ipv4: Vec<String>,
-    pub ipv6: Vec<String>,
-    pub gateway4: String,
-    pub gateway6: String,
-    pub dns: Vec<String>,
-}
-
-impl Device {
-    pub fn connected(&self) -> bool {
-        self.state.starts_with("connected")
-    }
-
-    pub fn has_connection(&self) -> bool {
-        !self.connection.is_empty()
-    }
-
-    /// The first IPv4 address without its prefix, or an empty string.
-    pub fn address4(&self) -> String {
-        self.ipv4
-            .first()
-            .map(|address| address.split('/').next().unwrap_or(address).to_string())
-            .unwrap_or_default()
-    }
-}
-
-/// Which plugin runs a VPN profile.
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub enum VpnKind {
-    WireGuard,
-    /// A NetworkManager VPN plugin, by service type such as
-    /// `org.freedesktop.NetworkManager.openvpn`.
-    Plugin(String),
-}
-
-/// One VPN profile.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Vpn {
-    pub name: String,
-    pub uuid: String,
-    pub kind: VpnKind,
-    pub active: bool,
-    pub activating: bool,
-    /// The tunnel device while it is up.
-    pub device: String,
-    pub autoconnect: bool,
-}
-
-/// The state of every radio and link, read in one pass.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Overview {
-    /// NetworkManager's global state: `connected`, `connecting`, `disconnected`, ...
-    pub state: String,
-    /// `full`, `limited`, `portal`, `none` or `unknown`.
-    pub connectivity: String,
-    /// `enabled`, `disabled` or `missing`, from `nmcli radio`.
-    pub wifi_hw: String,
-    pub wifi_on: bool,
-    pub wwan_hw: String,
-    pub wwan_on: bool,
-    /// Every radio is blocked in software (rfkill).
-    pub airplane: bool,
-    pub devices: Vec<Device>,
-    pub vpns: Vec<Vpn>,
-}
-
-impl Overview {
-    pub fn wifi_present(&self) -> bool {
-        self.wifi_hw != "missing"
-    }
-
-    /// Wi-Fi hardware exists and is not blocked.
-    pub fn wifi_usable(&self) -> bool {
-        self.wifi_hw != "missing" && self.wifi_hw != "disabled"
-    }
-
-    pub fn wifi_device(&self) -> Option<&Device> {
-        self.devices
-            .iter()
-            .find(|device| device.kind == DeviceKind::Wifi)
-    }
-
-    pub fn ethernet_devices(&self) -> impl Iterator<Item = &Device> {
-        self.devices
-            .iter()
-            .filter(|device| device.kind == DeviceKind::Ethernet)
-    }
-
-    pub fn modem_device(&self) -> Option<&Device> {
-        self.devices
-            .iter()
-            .find(|device| device.kind == DeviceKind::Modem)
-    }
-
-    /// A modem is present when NetworkManager has a modem device or reports
-    /// WWAN hardware.
-    pub fn modem_present(&self) -> bool {
-        self.modem_device().is_some() || self.wwan_hw != "missing"
-    }
-
-    /// The device the machine reaches the network through: the connected
-    /// device with a default gateway, wired before Wi-Fi before mobile (the
-    /// order NetworkManager's default route metrics give them).
-    pub fn primary(&self) -> Option<&Device> {
-        let rank = |kind: DeviceKind| match kind {
-            DeviceKind::Ethernet => 0,
-            DeviceKind::Wifi => 1,
-            _ => 2,
-        };
-        self.devices
-            .iter()
-            .filter(|device| {
-                device.connected()
-                    && matches!(
-                        device.kind,
-                        DeviceKind::Ethernet | DeviceKind::Wifi | DeviceKind::Modem
-                    )
-                    && (!device.gateway4.is_empty() || !device.gateway6.is_empty())
-            })
-            .min_by_key(|device| rank(device.kind))
-    }
-
-    pub fn vpn(&self, name: &str) -> Option<&Vpn> {
-        self.vpns.iter().find(|vpn| vpn.name == name)
-    }
-}
-
-/// True when the kernel has every radio blocked in software: the airplane
-/// state. Each radio reports a `soft` flag in `/sys/class/rfkill`; airplane
-/// mode is on only when there is at least one radio and all of them are
-/// blocked. Snapshot builds can fake it with `BINGUX_SETTINGS_FAKE_AIRPLANE`.
-pub fn airplane_blocked() -> bool {
-    #[cfg(feature = "snapshot")]
-    if let Some(value) = std::env::var_os("BINGUX_SETTINGS_FAKE_AIRPLANE") {
-        return value == "1";
-    }
-    let Ok(entries) = crate::system::read_dir("/sys/class/rfkill") else {
-        return false;
-    };
-    let mut any = false;
-    for entry in entries.flatten() {
-        let soft = crate::system::read_to_string(entry.path().join("soft")).unwrap_or_default();
-        any = true;
-        if soft.trim() != "1" {
-            return false;
-        }
-    }
-    any
-}
+pub use bingux_system::network::{Device, DeviceKind, Overview, Vpn, VpnKind};
 
 /// Turn airplane mode on or off. `rfkill`, not `nmcli radio all`: it blocks
 /// and unblocks every radio the kernel knows about, which is what airplane
@@ -280,15 +92,13 @@ pub fn set_airplane_mode(on: bool) -> Result<(), CommandError> {
     if std::env::var_os("BINGUX_SETTINGS_FAKE_AIRPLANE").is_some() || fake_scenario().is_some() {
         return Ok(());
     }
-    system::run(
-        "rfkill",
-        &[if on { "block" } else { "unblock" }, "all"],
-        QUICK,
+    bingux_system::network::set_airplane_mode(
+        std::path::Path::new(bingux_system::network::RFKILL_DEVICE),
+        on,
     )
-    .map(|_| ())
     .map_err(|error| {
         CommandError(super::plain(
-            &error.0,
+            &error.message,
             &if on {
                 tr!("network-airplane-on-failed")
             } else {
@@ -304,11 +114,11 @@ pub fn set_wifi_radio(on: bool) -> Result<(), CommandError> {
     if fake_scenario().is_some() || std::env::var_os("BINGUX_SETTINGS_FAKE_WIFI").is_some() {
         return Ok(());
     }
-    nmcli(&["radio", "wifi", if on { "on" } else { "off" }], QUICK)
-        .map(|_| ())
+    backends::network()
+        .and_then(|network| network.set_wifi_enabled(on))
         .map_err(|error| {
             CommandError(super::plain(
-                &error.0,
+                &error.message,
                 &if on {
                     tr!("network-wifi-on-failed")
                 } else {
@@ -316,118 +126,6 @@ pub fn set_wifi_radio(on: bool) -> Result<(), CommandError> {
                 },
             ))
         })
-}
-
-/// Parse `nmcli -t -f <fields> device show` output. Each device's block
-/// starts at its `GENERAL.DEVICE` line; the other keys are indexed (`IP4.DNS[2]`).
-fn parse_devices(output: &str) -> Vec<Device> {
-    let mut devices: Vec<Device> = Vec::new();
-    for line in output.lines() {
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let value = unescape(value);
-        // `IP4.DNS[2]` and `IP4.DNS` are the same key.
-        let key = key.split('[').next().unwrap_or(key);
-        if key == "GENERAL.DEVICE" {
-            devices.push(Device {
-                name: value,
-                kind: DeviceKind::Other,
-                state: String::new(),
-                connection: String::new(),
-                uuid: String::new(),
-                hwaddr: String::new(),
-                speed: None,
-                carrier: true,
-                mtu: None,
-                ipv4: Vec::new(),
-                ipv6: Vec::new(),
-                gateway4: String::new(),
-                gateway6: String::new(),
-                dns: Vec::new(),
-            });
-            continue;
-        }
-        let Some(device) = devices.last_mut() else {
-            continue;
-        };
-        let value = value.trim().to_string();
-        match key {
-            "GENERAL.TYPE" => device.kind = DeviceKind::from_type(&value),
-            // `100 (connected)` -> `connected`.
-            "GENERAL.STATE" => {
-                device.state = value
-                    .split_once(' ')
-                    .map(|(_, word)| word.trim_matches(['(', ')']).to_string())
-                    .unwrap_or(value);
-            }
-            "GENERAL.CONNECTION" if value != "--" => device.connection = value,
-            "GENERAL.CON-UUID" if value != "--" => device.uuid = value,
-            "GENERAL.HWADDR" if value != "--" => device.hwaddr = value,
-            "GENERAL.MTU" => device.mtu = value.parse().ok(),
-            "CAPABILITIES.SPEED" => {
-                device.speed = value.split_whitespace().next().and_then(|n| n.parse().ok())
-            }
-            "WIRED-PROPERTIES.CARRIER" => device.carrier = value != "off",
-            "IP4.ADDRESS" if !value.is_empty() => device.ipv4.push(value),
-            "IP6.ADDRESS" if !value.is_empty() => device.ipv6.push(value),
-            "IP4.GATEWAY" => device.gateway4 = value,
-            "IP6.GATEWAY" => device.gateway6 = value,
-            "IP4.DNS" | "IP6.DNS" if !value.is_empty() => device.dns.push(value),
-            _ => {}
-        }
-    }
-    // Loopback, bridges, veth pairs and the like are not connections a person
-    // manages here.
-    devices.retain(|device| device.kind != DeviceKind::Other);
-    // Container and VM links (veth pairs and the like) are Ethernet to
-    // NetworkManager, but they have no hardware behind them: the kernel gives
-    // a physical adapter a `device` link and a virtual one none.
-    devices.retain(|device| {
-        device.kind != DeviceKind::Ethernet
-            || std::path::Path::new("/sys/class/net")
-                .join(&device.name)
-                .join("device")
-                .exists()
-    });
-    devices
-}
-
-/// VPN profiles from `connection show` output (`NAME,UUID,TYPE,AUTOCONNECT,ACTIVE,DEVICE,STATE`).
-fn parse_vpns(output: &str, service: impl Fn(&str) -> String) -> Vec<Vpn> {
-    output
-        .lines()
-        .filter(|line| !line.is_empty())
-        .filter_map(|line| {
-            let fields = split_terse(line);
-            let field = |index: usize| fields.get(index).cloned().unwrap_or_default();
-            let kind = match field(2).as_str() {
-                "wireguard" => VpnKind::WireGuard,
-                "vpn" => VpnKind::Plugin(service(&field(1))),
-                _ => return None,
-            };
-            let state = field(6);
-            Some(Vpn {
-                name: field(0),
-                uuid: field(1),
-                kind,
-                active: field(4) == "yes" && state != "activating",
-                activating: state == "activating",
-                device: field(5),
-                autoconnect: field(3) == "yes",
-            })
-        })
-        .collect()
-}
-
-/// A VPN profile's plugin service type, or an empty string.
-fn vpn_service(uuid: &str) -> String {
-    nmcli(
-        &["-g", "vpn.service-type", "connection", "show", uuid],
-        QUICK,
-    )
-    .map(|text| text.trim().to_string())
-    .unwrap_or_default()
 }
 
 /// A snapshot build can stand in a whole network with
@@ -577,51 +275,15 @@ pub fn load_overview() -> Result<Overview, CommandError> {
     if let Some(scenario) = fake_scenario() {
         return Ok(fake_overview(&scenario));
     }
-    let general = split_terse(
-        nmcli(&["-t", "-f", "STATE,CONNECTIVITY", "general"], QUICK)
-            .map_err(|error| {
-                eprintln!("bingux-settings: nmcli general status failed: {}", error.0);
-                CommandError(tr!("network-status-error-read"))
-            })?
-            .trim(),
-    );
-    let radio =
-        split_terse(nmcli(&["-t", "-f", "WIFI-HW,WIFI,WWAN-HW,WWAN", "radio"], QUICK)?.trim());
-    let field = |list: &[String], index: usize| list.get(index).cloned().unwrap_or_default();
-    let devices = parse_devices(&nmcli(
-        &[
-            "-t",
-            "-f",
-            "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CONNECTION,GENERAL.CON-UUID,GENERAL.HWADDR,GENERAL.MTU,CAPABILITIES.SPEED,WIRED-PROPERTIES.CARRIER,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
-            "device",
-            "show",
-        ],
-        QUICK,
-    )?);
-    let vpns = parse_vpns(
-        &nmcli(
-            &[
-                "-t",
-                "-f",
-                "NAME,UUID,TYPE,AUTOCONNECT,ACTIVE,DEVICE,STATE",
-                "connection",
-                "show",
-            ],
-            QUICK,
-        )?,
-        vpn_service,
-    );
-    Ok(Overview {
-        state: field(&general, 0),
-        connectivity: field(&general, 1),
-        wifi_hw: field(&radio, 0),
-        wifi_on: field(&radio, 1) == "enabled",
-        wwan_hw: field(&radio, 2),
-        wwan_on: field(&radio, 3) == "enabled",
-        airplane: airplane_blocked(),
-        devices,
-        vpns,
-    })
+    backends::network()
+        .and_then(|network| network.overview())
+        .map_err(|error| {
+            eprintln!(
+                "bingux-settings: reading NetworkManager failed: {}",
+                error.message
+            );
+            CommandError(tr!("network-status-error-read"))
+        })
 }
 
 /// Milliseconds since the epoch of the last finished overview read, so

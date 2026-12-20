@@ -601,12 +601,26 @@ dependencies = [
  "bingux-audio-effects",
  "bingux-data-usage",
  "bingux-portal",
+ "bingux-system",
  "bingux-ui",
  "bytes",
  "freya",
  "libc",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "bingux-system"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "futures-lite",
+ "libc",
+ "serde",
+ "serde_json",
+ "zbus",
 ]
 
 [[package]]

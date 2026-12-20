@@ -5,7 +5,7 @@
 
 use freya::prelude::*;
 
-use super::nm::{self, HiddenSecurity, Security};
+use super::nm::{self, HiddenSecurity, Security, SecurityLabel};
 use crate::system::{CommandError, background_then};
 use crate::ui::{Group, Overlays, Status, choice_row, form_field, status, use_overlays};
 use bingux_ui::controls::form::validate;

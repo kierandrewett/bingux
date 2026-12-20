@@ -47,7 +47,7 @@ out at BinguxLaunched is retried up to three times and reported. Do not publish 
 at a host load average above 8.
 
 Status of the scenarios: tests/bsm-qemu-security.py implements all ten; the results of the runs
-that completed are in docs/bsm/security-scenarios-results.md.
+that completed are in docs/archive/security-scenarios-results.md.
 """
 
 from __future__ import annotations

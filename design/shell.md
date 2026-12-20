@@ -32,23 +32,23 @@ the QML for a surface is removed once its plugin passes the parity checks below.
 
 ## Surfaces
 
-| Plugin           | Reference QML (`shell/bingux`)                                                                                                                                                                                                                                                            | Quickshell process today |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `wallpaper`      | Wallpaper, WallpaperShell, DesktopMenu                                                                                                                                                                                                                                                    | `wallpaper`              |
-| `top-bar`        | `shell.qml` top bar, StatusBar, Bar\*, Pill, Tray, TrayMenu, SystemIndicators, StatusIndicator, NotificationIndicator, PrivacyIndicators, RecordingIndicator, BatteryStatus, WorkspaceWidget, InputSourceSelector, SystemMetrics, MediaControls, BarTooltip, CalendarPopup and Calendar\* | `desktop`                |
-| `control-centre` | ControlCentre and ControlCentre\*, ControlRow, ControlSwitch, ControlGroupPreview, HardwareDetails, ProcessorDetails, ServicesPanel, TailscalePage, SystemMetricsPopup, MetricGraph                                                                                                       | `desktop`, `popouts`     |
-| `dock`           | Dock and Dock\*, AppIcon, IconAccent, LaunchFeedback                                                                                                                                                                                                                                      | `desktop`                |
-| `notifications`  | NotificationState, NotificationStack, NotificationSurface, NotificationHistoryPopup, ShellNotifications, ShellNotice                                                                                                                                                                      | `desktop`, `popouts`     |
-| `osd`            | OsdCard, OsdState, OsdSurface, SessionOsd, `osd-bridge.js`                                                                                                                                                                                                                                | `popouts`                |
-| `search`         | SearchOverlay, SearchHost, SearchShell, SearchResult, SearchPreview, SearchSocket, SearchLaunchEffect, ApplicationLauncher, ApplicationCatalog, FilterField, Preview\*                                                                                                                    | `search`                 |
-| `switcher`       | WindowSwitcher, SwitcherHost, SwitcherShell                                                                                                                                                                                                                                               | `switcher`               |
-| `session`        | SessionScreen, SessionPower, SessionRow, SessionSlider, SessionLink, SessionActivity                                                                                                                                                                                                      | `desktop`                |
-| `lock`           | LockShell, LockAuthentication                                                                                                                                                                                                                                                             | `lock`                   |
-| `sidebar`        | TerminalSidebar, Sidebar\*, NotesContextMenu, NotesSlashMenu                                                                                                                                                                                                                              | `desktop`                |
-| `capture`        | CaptureShell, CaptureTool, CaptureHost, CaptureOptions, CaptureOptionRow, CaptureRegionMarker, RecordingRegion                                                                                                                                                                            | `capture`                |
-| `emoji`          | EmojiPicker, EmojiHost, EmojiShell                                                                                                                                                                                                                                                        | `emoji`                  |
-| `window-tools`   | SnapAssist, WindowMenu, WorkspaceChangeSurface, NotRespondingDialog, ShellDialog, IdentifySurface, PadHelpSurface, FirstLoginIntro                                                                                                                                                        | `desktop`, `popouts`     |
-| `greeter`        | GreeterShell, Greeter\*, Kiosk\*, Bsm\*                                                                                                                                                                                                                                                   | `greeter` (OS image)     |
+| Plugin           | Reference QML (`shell/bingux`)                                                                                                                                                                                                                                                                                                  | Quickshell process today |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `wallpaper`      | Wallpaper, WallpaperShell, DesktopMenu                                                                                                                                                                                                                                                                                          | `wallpaper`              |
+| `top-bar`        | `shell.qml` top bar, Bar\*, Pill, Tray, TrayMenu, SystemIndicators, StatusIndicator, NotificationIndicator, PrivacyIndicators, RecordingIndicator, BatteryStatus, WorkspaceWidget, InputSourceSelector, SystemMetrics, MediaControls, BarTooltip, CalendarPopup and Calendar\*, ApplicationLauncher (the calendar's app button) | `desktop`                |
+| `control-centre` | ControlCentre and ControlCentre\*, ControlRow, ControlSwitch, ControlGroupPreview, SessionPower (the power options page), HardwareDetails, ProcessorDetails, ServicesPanel, TailscalePage, SystemMetricsPopup, SystemPerformance, MetricGraph, ApplicationCatalog, FilterField                                                  | `desktop`                |
+| `dock`           | Dock and Dock\*, AppIcon, IconAccent, LaunchFeedback                                                                                                                                                                                                                                                                            | `desktop`                |
+| `notifications`  | NotificationState, NotificationStack, NotificationSurface, NotificationHistoryPopup, ShellNotifications, ShellNotice, SessionActivity (idle state that keeps notifications while away)                                                                                                                                          | `desktop`                |
+| `osd`            | OsdCard, OsdState, OsdSurface, SessionOsd (the lock screen's copy)                                                                                                                                                                                                                                                              | `desktop`, `lock`        |
+| `search`         | SearchOverlay, SearchHost, SearchShell, SearchResult, SearchPreview, SearchSocket, SearchLaunchEffect, SearchGroups.js, Preview\*, DocumentPreviewRequest                                                                                                                                                                       | `popouts`                |
+| `switcher`       | WindowSwitcher, SwitcherHost, SwitcherShell                                                                                                                                                                                                                                                                                     | `popouts`                |
+| `lock`           | LockShell, LockAuthentication, SessionScreen, StatusBar (the lock screen's bar), `auth/` (its AuthCard uses SessionLink for "Try again")                                                                                                                                                                                        | `lock`                   |
+| `sidebar`        | TerminalSidebar, Sidebar\*, NotesContextMenu, NotesSlashMenu                                                                                                                                                                                                                                                                    | `desktop`                |
+| `capture`        | CaptureShell, CaptureTool, CaptureHost, CaptureOptions, CaptureOptionRow, CaptureRegionMarker, RecordingRegion                                                                                                                                                                                                                  | `popouts`                |
+| `emoji`          | EmojiPicker, EmojiHost, EmojiShell                                                                                                                                                                                                                                                                                              | `popouts`                |
+| `window-tools`   | SnapAssist, WindowMenu, WorkspaceChangeSurface, NotRespondingDialog, ShellDialog, IdentifySurface, PadHelpSurface, FirstLoginIntro                                                                                                                                                                                              | `desktop`, `popouts`     |
+| `greeter`        | GreeterShell, Greeter\*, Kiosk\*, Bsm\*, SessionRow and SessionLink (used by the greeter screen and the bsm power menu)                                                                                                                                                                                                         | `greeter` (OS image)     |
+| `installer`      | `distro/installer/shell/*.qml` (InstallerShell and its pages), on the same Quickshell runtime; it also uses SessionRow and SessionSlider                                                                                                                                                                                        | installer (OS image)     |
 
 The table is the starting map; each surface's agent reads its QML in full and corrects the table.
 
@@ -57,23 +57,25 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - Components: every `bingux_ui::desktop` component has `embed` tests (render at 1x and 2x, both schemes, scripted
   pointer and keyboard input, settle, compare with a stored image) and passes the bingux-ui checks of
   `CONTRIBUTING.md` (taxonomy, layout, overflow, focus ring, tooltip, pixel, state and motion checks).
-- Plugin contract: each plugin runs in-process against Gnoblin's test compositor (`gnoblin-testkit`), with fake
-  services, and its tests assert what pixels cannot show: reserved space, bands, effects, keyboard focus and grabs
-  released when a popup closes, accessible labels, and no `pixels` writes while idle.
-- Sessions: `make test-desktop` starts Gnoblin on its headless backend with the Bingux plugins enabled in
-  `config.kdl`, a private D-Bus bus with fake system services, the virtual keyboard and pointer for input, and
-  screencopy for frames. Each plugin has scenarios in `tests/desktop/session/`, including output hot-plug,
-  fractional scale and a plugin crash and restart. The harness in `tests/desktop` still starts an older Gnoblin
-  through `init.lua` and the Quickshell shell; moving it to this start-up is part of the foundation work, and until
-  then it tests only the Quickshell shell.
+- Plugin contract: each plugin's surface library runs in-process against Gnoblin's test compositor
+  (`gnoblin-testkit`), with fake services, and its tests assert what pixels cannot show: reserved space, bands,
+  effects, keyboard focus and grabs released when a popup closes, accessible labels, and no `pixels` writes while
+  idle. These tests do not cross the program-plugin process boundary; the session tests below do.
+- Sessions (target): `make test-desktop` will start Gnoblin on its headless backend with the Bingux plugins enabled
+  in `config.kdl`, a private D-Bus bus with fake system services, the virtual keyboard and pointer for input, and
+  screencopy for frames. Each plugin gets scenarios in `tests/desktop/session/`, including output hot-plug,
+  fractional scale and a plugin crash and restart. Today the harness in `tests/desktop` starts an older Gnoblin
+  through `init.lua` and the Quickshell shell, so it tests only the Quickshell shell; moving it to the plugin
+  start-up is part of the foundation work.
 - Parity: for each surface, the same scenario runs against the Quickshell shell and against the plugin, and the
   screenshots are compared side by side with a tolerance. A surface passes parity when the differences left are
   listed and accepted in the surface's test file.
 
 ## Decisions
 
-- Plugin boundaries follow surfaces: each surface in the table is its own Gnoblin plugin with its own `config.kdl`
-  block. A plugin's surface code is a library, so a plugin crate is a thin entry point.
+- Plugin boundaries follow surfaces: each surface in the table that runs in the desktop session is its own Gnoblin
+  plugin with its own `config.kdl` block. A plugin's surface code is a library, so a plugin crate is a thin entry
+  point. `greeter` and `installer` are the exception: they are bingux-ui Wayland clients, not plugins (see below).
 - Plugins are program plugins (their own process), so a slow paint or a crash in a surface never stalls or ends the
   compositor. A surface that needs a compositor-thread hook (the switcher's input filter for the Alt release, a
   dialog provider) gets a small native plugin for that hook alone, which forwards to its program plugin.
@@ -89,9 +91,19 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - Buffers stay tight to the card they draw. Corners, shadows, borders and backdrop blur are node effects, so hit
   tests stay on the card and blur works on the GPU. When the renderer lacks `program` effects, surfaces use the
   flat palette, as the QML does in software mode.
+- A surface that must cover a whole output (the wallpaper, full-screen overlays) splits its picture into tiles,
+  each its own `buffer` node, when one picture would pass Gnoblin's limits (32 MiB of pixels or 8192 pixels on a
+  side): a 5K output at scale 1, or 4K at scale 2, needs several tiles. Tiles are drawn at full resolution; nothing
+  is downscaled. Parity is checked at scale 1, 1.25, 1.5 and 2.
+- Outputs follow the QML: the wallpaper (and its desktop menu) and the OSD are on every output (the OSD card shows
+  on each output its request names); the top bar, the dock and the surfaces anchored to them (control centre,
+  calendar, notifications) are on one output only, the one the QML bar picks. The host supports both, and each
+  plugin's surface spec says which it uses. Showing the bar and dock on every output is a separate feature, not part
+  of the port.
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
-- The greeter runs under the OS session manager's compositor, not Gnoblin: it becomes a bingux-ui Wayland client in
-  a later stage. The sidebar terminal uses Freya's terminal through bingux-ui. QML shell extensions are not ported;
-  Gnoblin plugins take their place.
+- The greeter runs under the OS session manager's compositor, and the OS installer runs in its own session; neither
+  runs under the desktop's Gnoblin. Both become bingux-ui Wayland clients in a later stage, and the Quickshell
+  runtime (`shell/runtime`, `shell/quickshell-patches`) is removed only after both have moved. The sidebar terminal
+  uses Freya's terminal through bingux-ui. QML shell extensions are not ported; Gnoblin plugins take their place.

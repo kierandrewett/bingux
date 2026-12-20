@@ -26,6 +26,8 @@ CRATE_DIRS = {
     "bingux-preview-core": "crates/preview-core",
     "bingux-search": "crates/search",
     "bingux-data-usage": "crates/data-usage",
+    "bingux-system": "crates/system",
+    "bingux-sni": "crates/sni",
     "bingux-config": "crates/config",
     "bingux-searchd": "services/searchd",
     "bingux-statusd": "services/statusd",

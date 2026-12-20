@@ -308,10 +308,8 @@ mod stacking {
             rect().expanded().on_press(move |_: Event<PressEventData>| {
                 use crate::window::WindowParent;
                 // ui-lint: allow(test fixture: a sub-window body of a fixed size)
-                let _ = window.open(crate::window::popup(
-                    "Sub-window",
-                    rect().width(Size::px(40.0)).height(Size::px(40.0)),
-                ));
+                let body = rect().width(Size::px(40.0)).height(Size::px(40.0));
+                let _ = window.open(crate::window::popup("Sub-window", body));
             })
         }
     }

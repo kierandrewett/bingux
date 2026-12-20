@@ -24,6 +24,9 @@ bingux-ui = { path = "../../crates/ui" }
 bingux-portal = { path = "../../services/portal" }
 bingux-data-usage = { path = "../../crates/data-usage" }
 bingux-audio-effects = { path = "../../services/audio-effects" }
+# The system backends Settings shares with the shell: network, VPN, Bluetooth,
+# power, displays and keyboard layouts.
+bingux-system = { path = "../../crates/system" }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 bytes = "1"

@@ -1,0 +1,36 @@
+[package]
+name = "bingux-system"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+description = "System backends shared by Bingux Settings and the shell: network, VPN, Bluetooth, power, display, brightness and keyboard layouts; no UI"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# `bingux_system::testing`: a private dbus-daemon and a scriptable fake D-Bus
+# service, for the tests of this crate, of `bingux-sni` and of the apps.
+testing = []
+
+[dependencies]
+# Every service is reached over D-Bus with zbus' blocking API. The only async
+# code is the signal reader behind `Watch`, which runs on a thread of its own.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+async-io = "2"
+async-channel = "2"
+futures-lite = "2"
+# The state types are cached by Settings between runs.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+
+[dev-dependencies]
+bingux-system = { path = ".", features = ["testing"] }
+tempfile = "3"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug-assertions = false
+overflow-checks = false

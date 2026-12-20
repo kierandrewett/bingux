@@ -23,7 +23,7 @@ OUTPUT ?= dist/bingux-$(VERSION).tar.xz
 SHELL := /bin/bash
 ROOT := $(abspath .)
 
-.PHONY: check-static test-desktop test-desktop-fast all native shell shell-archive daemons bsm apps icons icons-check doctor doctor-build check check-session layout-check overflow-check copy-check pixel-check stability-check motion-check ui-motion state-check rules-check install install-user uninstall-user install-apps uninstall-apps install-bsm prefix packages package-check licenses source-archive
+.PHONY: check-static test-desktop test-desktop-fast test-desktop-fast all native shell shell-archive daemons bsm apps icons icons-check doctor doctor-build check check-session layout-check overflow-check copy-check pixel-check stability-check motion-check ui-motion state-check rules-check install install-user uninstall-user install-apps uninstall-apps install-bsm prefix packages package-check licenses source-archive
 all: native shell daemons
 
 native: $(BUILD_DIR)/bingux-image-clipboard $(BUILD_DIR)/bingux-frame
@@ -223,6 +223,8 @@ check: doctor-build native daemons
 	$(CARGO) test --locked --manifest-path apps/preview/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) test --locked --manifest-path crates/search/Cargo.toml
 	$(CARGO) test --locked --manifest-path crates/data-usage/Cargo.toml
+	$(CARGO) test --locked --manifest-path crates/system/Cargo.toml
+	$(CARGO) test --locked --manifest-path crates/sni/Cargo.toml
 	$(CARGO) test --locked --manifest-path crates/text/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) test --locked --manifest-path apps/text-editor/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) test --locked --manifest-path apps/taxonomy/Cargo.toml --target-dir $(CARGO_TARGET)

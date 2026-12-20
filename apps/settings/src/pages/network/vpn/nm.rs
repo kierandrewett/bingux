@@ -95,6 +95,35 @@ pub fn activation_reason(message: &str) -> String {
     }
 }
 
+/// How long a VPN may take to come up. The system backend's own limit is
+/// below the caller's, so its message, not a killed thread, is what comes back.
+const UP: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn reason(error: bingux_system::Error) -> String {
+    activation_reason(&clean_error(&error.message))
+}
+
+/// Bring the profile named `name` up and wait for the tunnel.
+pub fn up(name: &str) -> Result<(), String> {
+    crate::backends::network()
+        .and_then(|network| network.up_by_id(name, UP))
+        .map_err(reason)
+}
+
+/// Take the profile named `name` down.
+pub fn down(name: &str) -> Result<(), String> {
+    crate::backends::network()
+        .and_then(|network| network.down_by_id(name))
+        .map_err(reason)
+}
+
+/// Delete the profile named `name`, and the keys it holds.
+pub fn delete(name: &str) -> Result<(), String> {
+    crate::backends::network()
+        .and_then(|network| network.delete_by_id(name))
+        .map_err(reason)
+}
+
 /// The name and UUID in nmcli's `Connection 'name' (uuid) successfully added.`
 pub fn added(output: &str) -> Option<(String, String)> {
     let line = output

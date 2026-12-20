@@ -143,12 +143,9 @@ pub fn has_power_profiles_hint() -> bool {
 }
 
 fn read_power_profiles() -> bool {
-    crate::system::run(
-        "powerprofilesctl",
-        &["get"],
-        std::time::Duration::from_secs(3),
-    )
-    .is_ok()
+    crate::backends::power()
+        .and_then(|power| power.profiles())
+        .is_ok()
 }
 
 fn read_battery() -> bool {

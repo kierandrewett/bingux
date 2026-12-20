@@ -1,15 +1,15 @@
 //! Bluetooth: the adapter's power and visibility, the devices it knows, and a
 //! scan that runs while this page is open. Everything goes through
-//! `bluetoothctl` on background threads; the scan is one child process per
-//! round, and it is killed when the scan stops or the page closes.
+//! `bingux_system::bluetooth` (BlueZ over D-Bus) on background threads; the
+//! scan is a guard that stops discovery when it is dropped.
 
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use freya::prelude::*;
 
+use crate::backends;
 use crate::icons::{self, Icon};
 use crate::pages::loading::revealed;
 use crate::routes;
@@ -20,54 +20,15 @@ use crate::ui::{
     skeleton_shape, spinner, status, status_page, strip_action, switch_row, use_overlays,
     use_page_busy, use_tokens,
 };
+use bingux_system::bluetooth::{Adapter, Block, Device, State as Model};
 use bingux_ui::layout::{hstack, vstack};
 use bingux_ui::prelude::{Router, i18n_id, tr, use_router};
 use bingux_ui::shell::{MenuItem, menu_item};
 use bingux_ui::style::*;
 
-const TIMEOUT: Duration = Duration::from_secs(10);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
-const PAIR_TIMEOUT: Duration = Duration::from_secs(30);
-/// Length of one scan round; a new round starts when it ends.
-const SCAN_SECONDS: &str = "25";
 /// Refresh while scanning, so new devices appear as they are found.
 const POLL_SCANNING: Duration = Duration::from_millis(2500);
 const POLL_IDLE: Duration = Duration::from_secs(8);
-
-#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-enum Block {
-    Software,
-    Hardware,
-}
-
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Adapter {
-    powered: bool,
-    discoverable: bool,
-    /// The name other devices see; the computer's name when BlueZ has none.
-    alias: String,
-}
-
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Device {
-    mac: String,
-    name: String,
-    paired: bool,
-    connected: bool,
-    trusted: bool,
-    battery: Option<u8>,
-    /// The freedesktop icon name BlueZ reports, such as `audio-headset`.
-    icon: String,
-}
-
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Model {
-    /// `None` when BlueZ has no controller.
-    adapter: Option<Adapter>,
-    /// Set when a switch on the computer or a system setting blocks Bluetooth.
-    blocked: Option<Block>,
-    devices: Vec<Device>,
-}
 
 type Loaded = Option<Result<Model, CommandError>>;
 
@@ -86,113 +47,51 @@ struct Ctx {
     overlays: Overlays,
 }
 
+/// One change to make, as the BlueZ call it is.
 #[derive(Clone)]
-struct Step {
-    /// The program to run: `bluetoothctl`, or `busctl` for a property BlueZ
-    /// has no `bluetoothctl` command for.
-    program: &'static str,
-    args: Vec<String>,
-    timeout: Duration,
+enum Action {
+    Power(bool),
+    Rename { mac: String, alias: String },
+    Trust { mac: String, on: bool },
+    Remove(String),
+    Connect(String),
+    Disconnect(String),
+    PairAndConnect(String),
 }
 
-fn step(args: &[&str], timeout: Duration) -> Step {
-    Step {
-        program: "bluetoothctl",
-        args: args.iter().map(|part| part.to_string()).collect(),
-        timeout,
+impl Action {
+    fn run(&self, bluetooth: &bingux_system::bluetooth::Bluetooth) -> bingux_system::Result<()> {
+        match self {
+            Self::Power(on) => bluetooth.set_powered(*on),
+            Self::Rename { mac, alias } => bluetooth.rename(mac, alias),
+            Self::Trust { mac, on } => bluetooth.set_trusted(mac, *on),
+            Self::Remove(mac) => bluetooth.remove(mac),
+            Self::Connect(mac) => bluetooth.connect(mac),
+            Self::Disconnect(mac) => bluetooth.disconnect(mac),
+            Self::PairAndConnect(mac) => bluetooth.pair_and_connect(mac),
+        }
     }
 }
 
-/// A user action: one or more commands, run in order.
+/// A user action: one or more changes, run in order.
 #[derive(Clone)]
 struct Job {
     mac: String,
     busy: String,
-    steps: Vec<Step>,
+    steps: Vec<Action>,
     /// A toast on success. Empty when the visible change is enough.
     done: String,
     /// The start of the toast on failure; the reason follows it.
     failed: String,
 }
 
-/// Run a `bluetoothctl` command.
-fn bluetoothctl(args: &[&str], timeout: Duration) -> Result<String, CommandError> {
-    run_tool("bluetoothctl", args, timeout)
-}
-
-/// Run a Bluetooth-related program and map its errors to user text.
-fn run_tool(program: &str, args: &[&str], timeout: Duration) -> Result<String, CommandError> {
-    system::run(program, args, timeout).map_err(|error| {
-        // Without bluetoothd, bluetoothctl aborts on a D-Bus assertion and
-        // prints a build-flag complaint that means nothing to a user.
-        if error.0.contains("D-Bus") || error.0.contains("rdynamic") {
-            CommandError(tr!("bluetooth-error-unavailable"))
-        } else {
-            error
-        }
-    })
-}
-
-/// The value of `key: value` in a `bluetoothctl` report, trimmed.
-fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    text.lines().find_map(|line| {
-        let (name, value) = line.trim().split_once(':')?;
-        (name.trim() == key).then(|| value.trim())
-    })
-}
-
-fn flag(text: &str, key: &str) -> Result<bool, CommandError> {
-    field(text, key)
-        .map(|value| value == "yes")
-        .ok_or_else(|| CommandError(tr!("bluetooth-error-status-read")))
-}
-
-/// `Battery Percentage` reads `0x5a (90)`; the percentage is in brackets.
-fn battery(value: &str) -> Option<u8> {
-    value
-        .split('(')
-        .nth(1)?
-        .trim_end_matches(')')
-        .trim()
-        .parse()
-        .ok()
-}
-
-/// Whether the kernel has a Bluetooth controller. Without one, and without
-/// bluetoothd, `bluetoothctl` waits for its whole timeout, so check first.
-fn has_controller() -> bool {
-    crate::system::read_dir("/sys/class/bluetooth")
-        .is_ok_and(|mut entries| entries.next().is_some())
-}
-
-/// Bluetooth blocked by a switch or by a system setting, from the radio
-/// kill switches the kernel reports.
-fn radio_block() -> Option<Block> {
-    for entry in crate::system::read_dir("/sys/class/rfkill").ok()?.flatten() {
-        let path = entry.path();
-        let kind = crate::system::read_to_string(path.join("type")).unwrap_or_default();
-        if kind.trim() != "bluetooth" {
-            continue;
-        }
-        let set = |name: &str| {
-            crate::system::read_to_string(path.join(name)).is_ok_and(|v| v.trim() == "1")
-        };
-        if set("hard") {
-            return Some(Block::Hardware);
-        }
-        if set("soft") {
-            return Some(Block::Software);
-        }
+/// Without bluetoothd there is nothing to ask; say so in words.
+fn unavailable_or(error: bingux_system::Error) -> CommandError {
+    if error.kind == bingux_system::ErrorKind::Unavailable {
+        CommandError(tr!("bluetooth-error-unavailable"))
+    } else {
+        CommandError(error.message)
     }
-    None
-}
-
-fn hostname() -> String {
-    crate::system::read_to_string("/etc/hostname")
-        .map(|name| name.trim().to_string())
-        .ok()
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| tr!("bluetooth-this-computer"))
 }
 
 /// Snapshot builds only: `BINGUX_SETTINGS_FAKE_BLUETOOTH=1` stands in a
@@ -214,6 +113,7 @@ fn fake_model() -> Option<Model> {
         adapter: Some(Adapter {
             powered: true,
             discoverable: false,
+            discovering: false,
             alias: "This computer".to_string(),
         }),
         blocked: None,
@@ -233,48 +133,15 @@ fn load() -> Result<Model, CommandError> {
     if let Some(model) = fake_model() {
         return Ok(model);
     }
-    let empty = Model {
-        adapter: None,
-        blocked: None,
-        devices: Vec::new(),
-    };
-    if !has_controller() || bluetoothctl(&["list"], TIMEOUT)?.trim().is_empty() {
-        return Ok(empty);
+    let mut state = backends::bluetooth()
+        .and_then(|bluetooth| bluetooth.state())
+        .map_err(unavailable_or)?;
+    if let Some(adapter) = state.adapter.as_mut() {
+        if adapter.alias.is_empty() {
+            adapter.alias = tr!("bluetooth-this-computer");
+        }
     }
-    let show = bluetoothctl(&["show"], TIMEOUT)?;
-    let adapter = Adapter {
-        powered: flag(&show, "Powered")?,
-        discoverable: flag(&show, "Discoverable")?,
-        alias: field(&show, "Alias")
-            .filter(|alias| !alias.is_empty())
-            .map_or_else(hostname, str::to_string),
-    };
-
-    let listing = bluetoothctl(&["devices"], TIMEOUT)?;
-    let mut devices = Vec::new();
-    for line in listing.lines() {
-        let Some(rest) = line.trim().strip_prefix("Device ") else {
-            continue;
-        };
-        let (mac, known_name) = rest.split_once(' ').unwrap_or((rest, ""));
-        let info = bluetoothctl(&["info", mac], TIMEOUT)?;
-        devices.push(Device {
-            mac: mac.to_string(),
-            name: field(&info, "Alias").unwrap_or(known_name).to_string(),
-            paired: flag(&info, "Paired")?,
-            connected: flag(&info, "Connected")?,
-            trusted: flag(&info, "Trusted").unwrap_or(false),
-            icon: field(&info, "Icon").unwrap_or_default().to_string(),
-            battery: field(&info, "Battery Percentage").and_then(battery),
-        });
-    }
-    devices.sort_by_key(|device| device.name.to_lowercase());
-
-    Ok(Model {
-        adapter: Some(adapter),
-        blocked: radio_block(),
-        devices,
-    })
+    Ok(state)
 }
 
 /// Set while a read is running, so polls do not pile up threads.
@@ -353,12 +220,15 @@ fn plain_reason(text: &str) -> String {
     tr!("bluetooth-error-try-later")
 }
 
-fn run_steps(steps: &[Step]) -> Result<(), String> {
+fn run_steps(steps: &[Action]) -> Result<(), String> {
+    let bluetooth = backends::bluetooth().map_err(|error| unavailable_or(error).0)?;
     for step in steps {
-        let args: Vec<&str> = step.args.iter().map(String::as_str).collect();
-        match run_tool(step.program, &args, step.timeout) {
-            Ok(text) => verdict(&text, false)?,
-            Err(error) => verdict(&error.0, true)?,
+        match step.run(&bluetooth) {
+            Ok(()) => {}
+            Err(error) if error.kind == bingux_system::ErrorKind::Unavailable => {
+                return Err(tr!("bluetooth-error-unavailable"));
+            }
+            Err(error) => verdict(&error.message, true)?,
         }
     }
     Ok(())
@@ -442,15 +312,13 @@ fn set_switch_job(ctx: Ctx, pending: State<Option<bool>>, job: Job, on: bool) {
 }
 
 fn power_job(on: bool) -> Job {
-    let (word, busy, failed) = if on {
+    let (busy, failed) = if on {
         (
-            "on",
             tr!("bluetooth-busy-power-on"),
             tr!("bluetooth-failed-power-on"),
         )
     } else {
         (
-            "off",
             tr!("bluetooth-busy-power-off"),
             tr!("bluetooth-failed-power-off"),
         )
@@ -458,16 +326,15 @@ fn power_job(on: bool) -> Job {
     Job {
         mac: String::new(),
         busy,
-        steps: vec![step(&["power", word], TIMEOUT)],
+        steps: vec![Action::Power(on)],
         done: String::new(),
         failed,
     }
 }
 
-/// Set the device's Alias over D-Bus; `bluetoothctl` has no rename command.
-/// An empty alias makes BlueZ show the device's own name again.
+/// Set the device's Alias. An empty alias makes BlueZ show the device's own
+/// name again.
 fn rename_job(device: &Device, alias: &str) -> Job {
-    let path = format!("/org/bluez/hci0/dev_{}", device.mac.replace(':', "_"));
     let done = if alias.is_empty() {
         tr!("bluetooth-toast-alias-reset", name = device.name.as_str())
     } else {
@@ -476,22 +343,9 @@ fn rename_job(device: &Device, alias: &str) -> Job {
     Job {
         mac: device.mac.clone(),
         busy: tr!("bluetooth-busy-rename"),
-        steps: vec![Step {
-            program: "busctl",
-            args: [
-                "--system",
-                "set-property",
-                "org.bluez",
-                path.as_str(),
-                "org.bluez.Device1",
-                "Alias",
-                "s",
-                alias,
-            ]
-            .iter()
-            .map(|part| part.to_string())
-            .collect(),
-            timeout: TIMEOUT,
+        steps: vec![Action::Rename {
+            mac: device.mac.clone(),
+            alias: alias.to_string(),
         }],
         done,
         failed: tr!("bluetooth-failed-rename", name = device.name.as_str()),
@@ -499,11 +353,13 @@ fn rename_job(device: &Device, alias: &str) -> Job {
 }
 
 fn trust_job(device: &Device, on: bool) -> Job {
-    let word = if on { "trust" } else { "untrust" };
     Job {
         mac: device.mac.clone(),
         busy: tr!("bluetooth-busy-save"),
-        steps: vec![step(&[word, device.mac.as_str()], TIMEOUT)],
+        steps: vec![Action::Trust {
+            mac: device.mac.clone(),
+            on,
+        }],
         done: String::new(),
         failed: tr!("bluetooth-failed-trust", name = device.name.as_str()),
     }
@@ -513,7 +369,7 @@ fn remove_job(device: &Device) -> Job {
     Job {
         mac: device.mac.clone(),
         busy: tr!("bluetooth-busy-forget"),
-        steps: vec![step(&["remove", device.mac.as_str()], TIMEOUT)],
+        steps: vec![Action::Remove(device.mac.clone())],
         done: tr!("bluetooth-toast-forgot", name = device.name.as_str()),
         failed: tr!("bluetooth-failed-forget", name = device.name.as_str()),
     }
@@ -523,13 +379,12 @@ fn remove_job(device: &Device) -> Job {
 /// otherwise (then connect). Pairing that needs a passkey fails here, because
 /// bluetoothctl has no agent to answer it.
 fn device_job(device: &Device) -> Job {
-    let mac = device.mac.as_str();
     let name = &device.name;
     if device.connected {
         Job {
             mac: device.mac.clone(),
             busy: tr!("bluetooth-busy-disconnect"),
-            steps: vec![step(&["disconnect", mac], TIMEOUT)],
+            steps: vec![Action::Disconnect(device.mac.clone())],
             done: tr!("bluetooth-toast-disconnected", name = name),
             failed: tr!("bluetooth-failed-disconnect", name = name),
         }
@@ -537,7 +392,7 @@ fn device_job(device: &Device) -> Job {
         Job {
             mac: device.mac.clone(),
             busy: tr!("bluetooth-busy-connect"),
-            steps: vec![step(&["connect", mac], CONNECT_TIMEOUT)],
+            steps: vec![Action::Connect(device.mac.clone())],
             done: tr!("bluetooth-toast-connected", name = name),
             failed: tr!("bluetooth-failed-connect", name = name),
         }
@@ -545,19 +400,17 @@ fn device_job(device: &Device) -> Job {
         Job {
             mac: device.mac.clone(),
             busy: tr!("bluetooth-busy-pair"),
-            steps: vec![
-                step(&["--timeout", "30", "pair", mac], PAIR_TIMEOUT),
-                step(&["connect", mac], CONNECT_TIMEOUT),
-            ],
+            steps: vec![Action::PairAndConnect(device.mac.clone())],
             done: tr!("bluetooth-toast-connected", name = name),
             failed: tr!("bluetooth-failed-pair", name = name),
         }
     }
 }
 
-/// Keeps `bluetoothctl scan on` running in rounds while started. Each round
-/// is one child process. `stop` kills the child; a loop from an earlier start
-/// sees its generation has changed and exits, so no process outlives its page.
+/// Keeps a BlueZ scan running while started, and this computer visible to
+/// the devices that find it. `stop` ends both; a start that is stopped
+/// before BlueZ answers ends as soon as it does, so no scan outlives its
+/// page.
 #[derive(Clone)]
 struct Scanner(Arc<Mutex<ScanSlot>>);
 
@@ -566,7 +419,7 @@ struct ScanSlot {
     /// Bumped on every start and stop.
     generation: u64,
     running: bool,
-    child: Option<Child>,
+    scan: Option<bingux_system::bluetooth::Scan>,
 }
 
 impl Scanner {
@@ -593,78 +446,32 @@ impl Scanner {
             slot.generation
         };
         let scanner = self.clone();
-        std::thread::spawn(move || scanner.run_rounds(generation));
-        // A computer other devices can pair with has to be visible. It is
-        // visible exactly while this page scans: BlueZ's own three minute
-        // limit would end it while the page is still open, so it is lifted
-        // here and visibility is switched off again in `stop`.
-        std::thread::spawn(|| {
-            let _ = bluetoothctl(&["discoverable-timeout", "0"], TIMEOUT);
-            let _ = bluetoothctl(&["discoverable", "on"], TIMEOUT);
+        std::thread::spawn(move || {
+            let started = backends::bluetooth().and_then(|bluetooth| bluetooth.scan());
+            let mut slot = scanner.lock();
+            if slot.generation != generation {
+                // Stopped while BlueZ was answering: dropping the scan ends it.
+                drop(slot);
+                drop(started);
+                return;
+            }
+            match started {
+                Ok(scan) => slot.scan = Some(scan),
+                Err(_) => slot.running = false,
+            }
         });
     }
 
     fn stop(&self) {
-        let was_running = self.lock().running;
-        if was_running {
-            std::thread::spawn(|| {
-                let _ = bluetoothctl(&["discoverable", "off"], TIMEOUT);
-            });
-        }
-        let child = {
+        let scan = {
             let mut slot = self.lock();
             slot.running = false;
             slot.generation += 1;
-            slot.child.take()
+            slot.scan.take()
         };
-        // Reaping waits for the child to exit, so it runs off the UI thread.
-        if let Some(mut child) = child {
-            std::thread::spawn(move || {
-                let _ = child.kill();
-                let _ = child.wait();
-            });
-        }
-    }
-
-    fn run_rounds(&self, generation: u64) {
-        loop {
-            {
-                let mut slot = self.lock();
-                if slot.generation != generation {
-                    return;
-                }
-                let mut command = Command::new("bluetoothctl");
-                command
-                    .args(["--timeout", SCAN_SECONDS, "scan", "on"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                bingux_ui::runtime::die_with_parent(&mut command);
-                let spawned = command.spawn();
-                match spawned {
-                    Ok(child) => slot.child = Some(child),
-                    Err(_) => {
-                        slot.running = false;
-                        return;
-                    }
-                }
-            }
-            // Wait for this round to end. `stop` kills and takes the child.
-            loop {
-                std::thread::sleep(Duration::from_millis(200));
-                let mut slot = self.lock();
-                if slot.generation != generation {
-                    return;
-                }
-                let ended = match slot.child.as_mut() {
-                    Some(child) => !matches!(child.try_wait(), Ok(None)),
-                    None => true,
-                };
-                if ended {
-                    slot.child = None;
-                    break;
-                }
-            }
+        // Ending a scan is two D-Bus calls, so it runs off the UI thread.
+        if let Some(scan) = scan {
+            std::thread::spawn(move || drop(scan));
         }
     }
 }
