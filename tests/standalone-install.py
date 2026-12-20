@@ -165,7 +165,6 @@ class InstallTest(unittest.TestCase):
                 "bingux",
                 "bingux-lock",
                 "bingux-popouts",
-                "bingux-wallpaper",
             ):
                 link = stage / "usr/bin" / name
                 self.assertTrue(link.is_symlink())

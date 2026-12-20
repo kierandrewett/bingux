@@ -321,7 +321,7 @@ class Session:
         if self.desktop != "quickshell":
             return self.config
         # What gnoblin/bingux.lua autostarted under the old compositor: the wallpaper first, so it can map while the shell starts.
-        entries = (("bingux-background", "bingux-wallpaper"), ("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
+        entries = (("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
         autostart = Block("autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries))
         return SessionConfig(self.config.renderer, (autostart, *self.config.plugins), self.config.blocks)
 
@@ -337,7 +337,6 @@ class Session:
         # The commands the autostart names, as the packaged launchers run them.
         for command, entry in (
             ("bingux", ""),
-            ("bingux-wallpaper", "/WallpaperShell.qml"),
             ("bingux-popouts", "/PopoutsShell.qml"),
         ):
             launcher = self.root / "tmp" / "bin" / command

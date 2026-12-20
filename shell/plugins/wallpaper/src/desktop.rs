@@ -33,6 +33,9 @@ pub const SAFE: [f32; 4] = [40.0, 8.0, 112.0, 8.0];
 /// How long the opener root outlives its menu: the popup fades out while it still reads the root's state.
 const LINGER: Duration = Duration::from_millis(500);
 
+/// How often the root is looked at while its menu is open.
+const POLL: Duration = Duration::from_millis(100);
+
 /// How long a root is given to open a menu before it is dropped as one that never will.
 const GIVE_UP: Duration = Duration::from_secs(3);
 
@@ -120,6 +123,8 @@ struct Open {
     root: EmbedContent,
     frame: Frame,
     since: Instant,
+    /// When the root is next looked at to see whether its menu has closed.
+    poll: Instant,
     /// A popup of the menu has been seen open.
     seen: bool,
     /// When the last popup was seen to have closed.
@@ -188,6 +193,7 @@ impl Desktop {
             root,
             frame: Frame::new(ROOT_SIZE as u32, ROOT_SIZE as u32),
             since: now,
+            poll: now + POLL,
             seen: false,
             closed: None,
         });
@@ -237,6 +243,7 @@ impl Content for Desktop {
     fn tick(&mut self, now: Instant) {
         if let Some(open) = &mut self.open {
             open.root.tick(now);
+            open.poll = now + POLL;
             let _ = open.root.render(&mut open.frame);
         }
         self.settle(now);
@@ -244,8 +251,7 @@ impl Content for Desktop {
 
     fn next_frame_due(&self) -> Option<Instant> {
         let open = self.open.as_ref()?;
-        let poll = Instant::now() + Duration::from_millis(100);
-        Some(open.root.next_frame_due().map_or(poll, |due| due.min(poll)))
+        Some(open.root.next_frame_due().map_or(open.poll, |due| due.min(open.poll)))
     }
 
     fn render(&mut self, _frame: &mut Frame) -> Damage {

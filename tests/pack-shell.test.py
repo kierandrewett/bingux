@@ -25,7 +25,6 @@ ENTRY_FILES = {
     "LockShell.qml",
     "GreeterShell.qml",
     "PopoutsShell.qml",
-    "WallpaperShell.qml",
     "SearchShell.qml",
     "SwitcherShell.qml",
     "EmojiShell.qml",

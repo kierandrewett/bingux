@@ -35,7 +35,6 @@ ENTRIES = {
     "lock": "LockShell.qml",
     "greeter": "GreeterShell.qml",
     "popouts": "PopoutsShell.qml",
-    "wallpaper": "WallpaperShell.qml",
     "search": "SearchShell.qml",
     "switcher": "SwitcherShell.qml",
     "emoji": "EmojiShell.qml",

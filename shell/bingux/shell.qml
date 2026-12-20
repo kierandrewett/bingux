@@ -116,8 +116,6 @@ ShellRoot {
     function closePanelsExcept(panel) {
         if (panel !== windowMenuPopup)
             windowMenuPopup.visible = false;
-        if (panel !== desktopMenuPopup)
-            desktopMenuPopup.visible = false;
         for (const widget of terminalSidebar.panelWidgets) {
             if (panel !== widget.popup)
                 widget.popup.visible = false;
@@ -152,9 +150,6 @@ ShellRoot {
     }
     WindowMenu {
         id: windowMenuPopup
-    }
-    DesktopMenu {
-        id: desktopMenuPopup
     }
     ShellPreferences {
         id: profileSettings
@@ -425,13 +420,6 @@ ShellRoot {
         function windowMenu(payload: string): void {
             root.closePanelsExcept(windowMenuPopup);
             windowMenuPopup.showRequest(payload);
-        }
-        function desktopMenu(screenName: string, x: real, y: real): void {
-            const target = Quickshell.screens.find(candidate => candidate.name === screenName);
-            if (!target || !Number.isFinite(x) || !Number.isFinite(y))
-                return;
-            root.closePanelsExcept(desktopMenuPopup);
-            desktopMenuPopup.openAt(target, x, y);
         }
         function status(): string {
             return JSON.stringify({

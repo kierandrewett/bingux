@@ -49,10 +49,9 @@ int main(int argc, char** argv) {
     g_autoptr(GVariant) entries =
         g_variant_lookup_value(document, "autostart", G_VARIANT_TYPE("av"));
     g_assert_nonnull(entries);
-    g_assert_cmpuint(g_variant_n_children(entries), ==, 3);
-    assert_entry(entries, 0, "bingux-background", "bingux-wallpaper");
-    assert_entry(entries, 1, "bingux", "bingux-candidate");
-    assert_entry(entries, 2, "bingux-popouts", "bingux-popouts");
+    g_assert_cmpuint(g_variant_n_children(entries), ==, 2);
+    assert_entry(entries, 0, "bingux", "bingux-candidate");
+    assert_entry(entries, 1, "bingux-popouts", "bingux-popouts");
 
     g_assert_cmpint(g_remove(root), ==, 0);
     g_assert_cmpint(g_rmdir(directory), ==, 0);

@@ -1281,6 +1281,9 @@ impl<S: Stage> Shell<S> {
             .stage
             .set(frame, "band", Val::from(band.name()))
             .and_then(|()| self.stage.set(frame, "clip", Val::Bool(true)))
+            // The groups are not what takes a press: the tiles are, so a click reaches them and what is under them.
+            .and_then(|()| self.stage.set(frame, "input", Val::Bool(false)))
+            .and_then(|()| self.stage.set(layer, "input", Val::Bool(false)))
             .map(|()| self.place_node(frame, rect))
             .map(|()| self.place_node(layer, local))
             .and_then(|()| self.stage.insert_into(layer, frame))
