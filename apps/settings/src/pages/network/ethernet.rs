@@ -1201,6 +1201,7 @@ mod tests {
 
     #[test]
     fn link_line_says_what_the_cable_and_link_do() {
+        crate::register_catalogue_for_tests();
         assert_eq!(
             link_line(&device("connected", true), None),
             "Connected · 1 Gbit/s"
@@ -1323,6 +1324,7 @@ Spare:cccc:802-3-ethernet::no
 
     #[test]
     fn every_wired_device_has_its_own_name() {
+        crate::register_catalogue_for_tests();
         let named = |name: &str, connection: &str| Device {
             name: name.to_string(),
             connection: connection.to_string(),

@@ -698,6 +698,7 @@ mod tests {
 
     #[test]
     fn routes_read_in_words() {
+        crate::register_catalogue_for_tests();
         assert_eq!(
             format_route("dst = 192.168.0.0/24, nh = 0.0.0.0, mt = 101"),
             "192.168.0.0/24 direct, metric 101"
@@ -715,6 +716,7 @@ mod tests {
 
     #[test]
     fn saved_routes_and_lists() {
+        crate::register_catalogue_for_tests();
         assert_eq!(
             parse_saved_routes(
                 "{ ip = 10.0.0.0/8, nh = 10.1.1.1, mt = 50 }, { ip = 172.16.0.0/12 }"
@@ -761,6 +763,7 @@ mod tests {
 
     #[test]
     fn saved_facts_come_from_profile_keys() {
+        crate::register_catalogue_for_tests();
         let pairs = Pairs::parse(
             "ipv4.method:manual\n\
              ipv4.addresses:192.168.1.5/24\n\
@@ -809,6 +812,7 @@ mod tests {
 
     #[test]
     fn type_names() {
+        crate::register_catalogue_for_tests();
         assert_eq!(kind_label("802-3-ethernet", ""), "Ethernet");
         assert_eq!(
             kind_label("vpn", "org.freedesktop.NetworkManager.openvpn"),
