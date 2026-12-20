@@ -31,7 +31,7 @@ native: $(BUILD_DIR)/bingux-image-clipboard $(BUILD_DIR)/bingux-frame
 	cd $(BUILD_DIR)/text && $(QMAKE) $(ROOT)/native/text-layout/text-layout.pro && $(MAKE)
 	cd $(BUILD_DIR)/effects && $(QMAKE) $(ROOT)/native/effects/effects.pro && $(MAKE)
 	cd $(BUILD_DIR)/wayland-sync && $(QMAKE) $(ROOT)/native/wayland-sync/sync.pro && $(MAKE)
-	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror native/audio-meter/main.c $(CFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/bingux-audio-meter $$($(PKG_CONFIG) --cflags --libs libpulse)
+	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror helpers/audio-meter/main.c $(CFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/bingux-audio-meter $$($(PKG_CONFIG) --cflags --libs libpulse)
 
 # bingux-shell: Quickshell (pinned submodule, Bingux patches applied) built
 # into one binary, plus the packed QML archive it runs.
@@ -42,14 +42,14 @@ shell: shell-archive
 shell-archive:
 	python3 scripts/pack-shell.py --version $(VERSION) $(BUILD_DIR)/bingux-shell.sxa
 
-$(BUILD_DIR)/bingux-image-clipboard: native/image-clipboard/main.c native/image-clipboard/ext-data-control-v1.xml
+$(BUILD_DIR)/bingux-image-clipboard: helpers/image-clipboard/main.c helpers/image-clipboard/ext-data-control-v1.xml
 	mkdir -p $(BUILD_DIR)
-	wayland-scanner client-header native/image-clipboard/ext-data-control-v1.xml $(BUILD_DIR)/ext-data-control-v1-client-protocol.h
-	wayland-scanner private-code native/image-clipboard/ext-data-control-v1.xml $(BUILD_DIR)/ext-data-control-v1-protocol.c
-	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror native/image-clipboard/main.c $(BUILD_DIR)/ext-data-control-v1-protocol.c -I$(BUILD_DIR) $(CFLAGS) $(LDFLAGS) -o $@ $$($(PKG_CONFIG) --cflags --libs wayland-client)
+	wayland-scanner client-header helpers/image-clipboard/ext-data-control-v1.xml $(BUILD_DIR)/ext-data-control-v1-client-protocol.h
+	wayland-scanner private-code helpers/image-clipboard/ext-data-control-v1.xml $(BUILD_DIR)/ext-data-control-v1-protocol.c
+	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror helpers/image-clipboard/main.c $(BUILD_DIR)/ext-data-control-v1-protocol.c -I$(BUILD_DIR) $(CFLAGS) $(LDFLAGS) -o $@ $$($(PKG_CONFIG) --cflags --libs wayland-client)
 
-$(BUILD_DIR)/bingux-frame: native/frame/paint-gtk.c native/frame/build.sh native/frame/vendor/client.c native/frame/vendor/paint.h native/frame/vendor/gnoblin-window-frame-v1.xml
-	bash native/frame/build.sh $(BUILD_DIR)
+$(BUILD_DIR)/bingux-frame: helpers/frame/paint-gtk.c helpers/frame/build.sh helpers/frame/vendor/client.c helpers/frame/vendor/paint.h helpers/frame/vendor/gnoblin-window-frame-v1.xml
+	bash helpers/frame/build.sh $(BUILD_DIR)
 
 # The Rust programs. Each crate has its own Cargo.lock, so each is built on its own.
 # bingux-settings, bingux-files, bingux-weather, bingux-media, bingux-preview, bingux-calendar and
