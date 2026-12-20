@@ -157,7 +157,7 @@ class Client:
 
     def close(self, timeout: float = 5.0) -> None:
         if self.window and self.session.alive:
-            self.session.gnoblinctl("window", "close", str(self.window.get("id", "")), check=False)
+            self.session.close_window(self.window)
         try:
             self.process.wait(timeout)
         except subprocess.TimeoutExpired:
@@ -302,6 +302,10 @@ class Session:
         (self.root / ".owner").write_text(str(os.getpid()))
         for sub in ("run", "tmp", "home", "logs", "tmp/bin"):
             (self.root / sub).mkdir(mode=0o700)
+        # Xwayland makes its sockets here; the sandbox's /tmp is this directory, which starts empty.
+        x11 = self.root / "tmp" / ".X11-unix"
+        x11.mkdir()
+        x11.chmod(0o1777)
         try:
             self._prepare()
             self._launch(timeout)
@@ -434,10 +438,11 @@ class Session:
         raise SessionError(f"timed out after {timeout:.0f}s waiting for {what}\n{self.tail('gnoblin.log')}")
 
     def _compositor_ready(self) -> bool:
-        sockets = sorted(p.name for p in (self.root / "run").glob("wayland-*") if not p.name.endswith(".lock"))
-        if not sockets:
+        # Gnoblin's Wayland socket is `gnoblin-wayland.sock` in the runtime directory (its log says `listening socket=...`).
+        socket = self.root / "run" / "gnoblin-wayland.sock"
+        if not socket.exists():
             return False
-        self.display = sockets[0]
+        self.display = socket.name
         return "pong" in self.gnoblinctl("ping", check=False)
 
     def _layout(self) -> tuple[int, int, int, int]:
@@ -592,7 +597,7 @@ class Session:
         return done.stdout
 
     def _gnoblin_json(self, *args: str) -> dict:
-        return json.loads(self.gnoblinctl(*args))
+        return json.loads(self.gnoblinctl("--json", *args))
 
     def _objects(self, kind: str) -> list[dict]:
         """The live objects of one type (`window`, `output`), each as one flat dict: its id and its properties."""
@@ -600,6 +605,13 @@ class Session:
         for item in self._gnoblin_json(kind, "list").get("objects", []):
             flat.append({**{k: v for k, v in item.items() if k != "properties"}, **item.get("properties", {})})
         return flat
+
+    def close_window(self, window: dict) -> None:
+        """Ask a window to close. `gnoblinctl window call ID close` is declared but this build serves no method on a window
+        (`unknown-member`, docs/desktop-testing.md, "Gnoblin gaps"), so the program that owns it is sent SIGTERM instead."""
+        done = self.run(["gnoblinctl", "window", "call", str(window["id"]), "close"], check=False)
+        if done.returncode != 0 and window.get("pid"):
+            self.run(["kill", "-TERM", str(window["pid"])], check=False)
 
     def windows(self) -> list[dict]:
         return self._objects("window")
@@ -817,7 +829,7 @@ class Session:
                 client.process.terminate()
             self._spawned.remove(client)
         for window in self.windows():
-            self.gnoblinctl("window", "close", str(window["id"]), check=False)
+            self.close_window(window)
         if self.desktop == "quickshell":
             for panel in ("search", "calendar", "controls", "notifications", "metrics"):
                 self.shell_ipc("shell", "panel", panel, "close")

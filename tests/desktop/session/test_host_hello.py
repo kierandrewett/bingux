@@ -27,17 +27,21 @@ def near(colour, expected, tolerance=8):
 
 
 def test_gnoblin_runs_the_plugin(plugin_desktop):
-    listing = plugin_desktop.gnoblinctl("plugin", "list")
-    line = next((row for row in listing.splitlines() if row.startswith("hello")), "")
-    assert "running" in line, f"hello is not running:\n{listing}\n{plugin_desktop.tail('gnoblin.log')}"
+    def hello_state():
+        rows = plugin_desktop._gnoblin_json("plugin", "list")
+        return next((row for row in rows if row["name"] == "hello"), {}).get("state")
+
+    state = plugin_desktop.wait_until(hello_state, 20, "the hello plugin to be listed")
+    assert state == "running", f"hello is {state}:\n{plugin_desktop.tail('gnoblin.log')}"
 
 
 def test_the_bar_is_drawn_along_the_top_of_the_output(plugin_desktop):
     desktop = plugin_desktop
-    shot = desktop.screenshot("bar")
     left, top, width, height = desktop.size
-    assert shot.size == (width, height)
     middle = ((left + width) // 2, top + 2, (left + width) // 2 + 200, top + BAR_HEIGHT - 2)
+    desktop.wait_until(lambda: near(desktop.capture().mean_colour(middle), BAR), 20, "the bar to be drawn")
+    shot = desktop.screenshot("bar")
+    assert shot.size == (width, height)
     assert near(shot.mean_colour(middle), BAR), shot.mean_colour(middle)
     assert near(shot.mean_colour((12, 8, 100, 24)), BUTTON), shot.mean_colour((12, 8, 100, 24))
     below = (middle[0], top + BAR_HEIGHT + 8, middle[2], top + BAR_HEIGHT + 60)
@@ -60,10 +64,12 @@ def test_a_window_keeps_clear_of_the_room_the_bar_reserves(plugin_desktop):
     desktop = plugin_desktop
     client = desktop.launch(["foot", "sleep", "600"], title="foot")
     try:
-        windows = desktop.windows()
-        assert windows, "no window"
-        # `safe-areas` reads the reserved room and keeps new windows inside what is left of the output.
-        assert min(window.get("y", 0) for window in windows) >= BAR_HEIGHT, windows
+        # The window is first placed at the origin and then by `safe-areas`, which keeps it inside what the bar leaves.
+        desktop.wait_until(
+            lambda: desktop.windows() and min(window["y"] for window in desktop.windows()) >= BAR_HEIGHT,
+            10,
+            f"safe-areas to place the window below the {BAR_HEIGHT} px the bar reserves",
+        )
     finally:
         client.close()
         desktop.wait_until(lambda: not desktop.windows(), 10, "the window to close")
