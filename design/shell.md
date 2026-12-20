@@ -90,6 +90,10 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - Buffers stay tight to the card they draw. Corners, shadows, borders and backdrop blur are node effects, so hit
   tests stay on the card and blur works on the GPU. When the renderer lacks `program` effects, surfaces use the
   flat palette, as the QML does in software mode.
+- A surface that must cover a whole output (the wallpaper, full-screen overlays) splits its picture into tiles,
+  each its own `buffer` node, when one picture would pass Gnoblin's limits (32 MiB of pixels or 8192 pixels on a
+  side): a 5K output at scale 1, or 4K at scale 2, needs several tiles. Tiles are drawn at full resolution; nothing
+  is downscaled. Parity is checked at scale 1, 1.25, 1.5 and 2.
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
