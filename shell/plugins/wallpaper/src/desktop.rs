@@ -18,8 +18,7 @@ use bingux_shell_host::{
     Waker,
 };
 use bingux_ui::embed::view::{
-    EventHandlersExt,
-    Component, ContainerSizeExt, Event, IntoElement, PointerEventData, rect,
+    Component, ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, rect,
 };
 use bingux_ui::embed::{Appearance, PointerButton};
 use bingux_ui::prelude::{menu_item, use_overlays};
@@ -140,11 +139,7 @@ pub struct Desktop {
 impl Desktop {
     /// The catcher of the output `attach` describes.
     pub fn new(attach: &Attach, entries: Rc<Vec<Entry>>, launcher: Rc<dyn Launcher>) -> Self {
-        let popups = EmbedPopups::new(
-            attach.handle.clone(),
-            card_look(),
-            Some(card_motion()),
-        );
+        let popups = EmbedPopups::new(attach.handle.clone(), card_look(), Some(card_motion()));
         popups.set_placement(Placement {
             safe: SAFE,
             flip: false,
@@ -210,7 +205,9 @@ impl Desktop {
         } else if open.seen && open.closed.is_none() {
             open.closed = Some(now);
         }
-        let done = open.closed.is_some_and(|at| now.duration_since(at) >= LINGER)
+        let done = open
+            .closed
+            .is_some_and(|at| now.duration_since(at) >= LINGER)
             || (!open.seen && now.duration_since(open.since) >= GIVE_UP);
         if done && let Some(open) = self.open.take() {
             self.popups.unbind(open.root.id());

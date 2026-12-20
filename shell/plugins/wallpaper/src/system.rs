@@ -60,7 +60,9 @@ impl Launcher for System {
                 if let Err(error) = bingux_ui::platform::notify::send(&notification) {
                     poster.log_at(
                         LogLevel::Warn,
-                        &format!("bingux-desktop-menu: the notification was not delivered: {error}"),
+                        &format!(
+                            "bingux-desktop-menu: the notification was not delivered: {error}"
+                        ),
                     );
                 }
             });

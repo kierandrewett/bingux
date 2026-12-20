@@ -106,7 +106,12 @@ fn a_cover_surface_is_a_clipping_frame_a_layer_and_one_tile_at_the_outputs_pixel
     );
     let n = |node: Nid, key: &str| rig.comp.number(node.0, key);
     assert_eq!(
-        (n(frame, "x"), n(frame, "y"), n(frame, "width"), n(frame, "height")),
+        (
+            n(frame, "x"),
+            n(frame, "y"),
+            n(frame, "width"),
+            n(frame, "height")
+        ),
         (0.0, 0.0, 1920.0, 1080.0)
     );
     let second = rig.node("wp DP-2 frame");
@@ -134,10 +139,19 @@ fn a_cover_surface_is_a_clipping_frame_a_layer_and_one_tile_at_the_outputs_pixel
         "at scale 2 the picture is the output's own pixels"
     );
     assert!(
-        log.borrow().attached.iter().all(|(node, _, _)| *node == layer || *node == rig.node("wp DP-2 layer")) && !log.borrow().attached.is_empty(),
+        log.borrow()
+            .attached
+            .iter()
+            .all(|(node, _, _)| *node == layer || *node == rig.node("wp DP-2 layer"))
+            && !log.borrow().attached.is_empty(),
         "a content is told the layer to play motion on"
     );
-    assert!(log.borrow().attached.iter().any(|(_, stack, _)| *stack == frame));
+    assert!(
+        log.borrow()
+            .attached
+            .iter()
+            .any(|(_, stack, _)| *stack == frame)
+    );
     assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
@@ -167,7 +181,11 @@ fn an_output_over_the_trees_limits_is_cut_into_tiles_each_at_full_resolution() {
         covered += rect.width * rect.height;
     }
     assert_eq!(covered, 5120.0 * 2880.0);
-    assert_eq!(log.borrow().attached.len(), tiles.len(), "a content for each tile");
+    assert_eq!(
+        log.borrow().attached.len(),
+        tiles.len(),
+        "a content for each tile"
+    );
     assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
@@ -178,7 +196,10 @@ fn a_zoom_sets_the_scale_and_plays_it_as_a_timed_write_about_the_layer() {
     let (spec, factory) = cover("wp", &log);
     let surface = rig.shell.add_surface(spec, factory);
     rig.start();
-    let layer = rig.shell.surface_layer(surface, Nid(SMALL)).expect("a layer");
+    let layer = rig
+        .shell
+        .surface_layer(surface, Nid(SMALL))
+        .expect("a layer");
     rig.comp.clear_sent();
 
     let handle = rig.shell.handle();
@@ -207,7 +228,9 @@ fn a_zoom_sets_the_scale_and_plays_it_as_a_timed_write_about_the_layer() {
                 seconds: Some(seconds),
                 samples,
                 ..
-            } if node == layer.0 && key == "scale" => Some((to, seconds, samples.unwrap_or_default())),
+            } if node == layer.0 && key == "scale" => {
+                Some((to, seconds, samples.unwrap_or_default()))
+            }
             _ => None,
         })
         .collect();
@@ -216,7 +239,10 @@ fn a_zoom_sets_the_scale_and_plays_it_as_a_timed_write_about_the_layer() {
     assert_eq!(timed[0].1, 1.1);
     assert_eq!(timed[0].2.first(), Some(&0.0));
     assert_eq!(timed[0].2.last(), Some(&1.0));
-    assert!(timed[0].2.windows(2).all(|pair| pair[0] <= pair[1]), "out cubic never goes back");
+    assert!(
+        timed[0].2.windows(2).all(|pair| pair[0] <= pair[1]),
+        "out cubic never goes back"
+    );
     assert_eq!(rig.warnings(), Vec::<String>::new());
 
     handle.set_scale(layer, 1.0);
@@ -247,7 +273,11 @@ fn raising_a_frame_puts_it_over_the_others_of_its_band() {
     assert_eq!(order(&rig), [a.0, b.0]);
     rig.shell.handle().raise(a);
     rig.turn();
-    assert_eq!(order(&rig), [b.0, a.0], "the raised frame is last, so drawn over");
+    assert_eq!(
+        order(&rig),
+        [b.0, a.0],
+        "the raised frame is last, so drawn over"
+    );
     assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
@@ -263,7 +293,11 @@ fn a_surface_that_does_not_draw_is_one_transparent_pixel_over_its_node_that_take
     spec.draws = false;
     let factory: bingux_shell_host::Factory = {
         let log = Rc::clone(&log);
-        Box::new(move |_: &Attach| Box::new(Tile { log: Rc::clone(&log) }))
+        Box::new(move |_: &Attach| {
+            Box::new(Tile {
+                log: Rc::clone(&log),
+            })
+        })
     };
     let surface = rig.shell.add_surface(spec, factory);
     rig.start();
@@ -271,7 +305,10 @@ fn a_surface_that_does_not_draw_is_one_transparent_pixel_over_its_node_that_take
     let picture = rig.stage().picture(node).expect("a picture");
     assert_eq!((picture.width, picture.height), (1, 1));
     assert_eq!(rig.comp.number(node.0, "width"), 1920.0);
-    assert_eq!(rig.comp.value(node.0, "input"), Some(MirrorValue::Bool(true)));
+    assert_eq!(
+        rig.comp.value(node.0, "input"),
+        Some(MirrorValue::Bool(true))
+    );
     assert_eq!(log.borrow().renders, 0, "a catcher is never asked to draw");
     assert_eq!(log.borrow().resizes, vec![(1920.0, 1080.0, 2.0)]);
     assert_eq!(rig.warnings(), Vec::<String>::new());
@@ -292,7 +329,10 @@ fn a_cover_surface_goes_with_its_output_and_follows_a_resize() {
         .external_set(SMALL, "height", MirrorValue::Double(720.0));
     rig.turn();
     rig.advance(Duration::from_millis(40));
-    let frame_after = rig.shell.surface_node(surface, Nid(SMALL)).expect("a frame");
+    let frame_after = rig
+        .shell
+        .surface_node(surface, Nid(SMALL))
+        .expect("a frame");
     assert_eq!(rig.comp.number(frame_after.0, "width"), 1280.0);
     let tiles = rig.shell.surface_tiles(surface, Nid(SMALL));
     assert_eq!(tiles[0].1, Rect::new(0.0, 0.0, 1280.0, 720.0));

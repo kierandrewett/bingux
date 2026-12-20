@@ -320,7 +320,10 @@ pub fn tiles(width: f64, height: f64, scale: f64) -> Vec<Rect> {
     let mut tiles = Vec::with_capacity(columns * rows);
     for row in 0..rows {
         for column in 0..columns {
-            let (left, right) = (edge(columns, column, width), edge(columns, column + 1, width));
+            let (left, right) = (
+                edge(columns, column, width),
+                edge(columns, column + 1, width),
+            );
             let (top, bottom) = (edge(rows, row, height), edge(rows, row + 1, height));
             tiles.push(Rect::new(left, top, right - left, bottom - top));
         }

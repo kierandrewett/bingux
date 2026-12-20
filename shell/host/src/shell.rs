@@ -714,7 +714,12 @@ impl<S: Stage> Shell<S> {
             .iter()
             .find(|s| s.id == surface)
             .and_then(|s| s.slots.get(&output))
-            .map(|slot| slot.tiles.iter().map(|tile| (tile.node, tile.rect)).collect())
+            .map(|slot| {
+                slot.tiles
+                    .iter()
+                    .map(|tile| (tile.node, tile.rect))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -1121,7 +1126,12 @@ impl<S: Stage> Shell<S> {
             stack: node,
             output: output.clone(),
             origin: (rect.x, rect.y),
-            tile: Rect::new(rect.x - output.x, rect.y - output.y, rect.width, rect.height),
+            tile: Rect::new(
+                rect.x - output.x,
+                rect.y - output.y,
+                rect.width,
+                rect.height,
+            ),
             handle: self.handle.clone(),
         };
         let mut content = (self.surfaces[index].factory)(&attach);
@@ -1209,7 +1219,11 @@ impl<S: Stage> Shell<S> {
         let grid = place::tiles(rect.width, rect.height, output.scale);
         if let Some(slot) = self.surfaces[index].slots.get(&output.id) {
             let same = slot.tiles.len() == grid.len()
-                && slot.tiles.iter().zip(&grid).all(|(tile, rect)| tile.rect == *rect);
+                && slot
+                    .tiles
+                    .iter()
+                    .zip(&grid)
+                    .all(|(tile, rect)| tile.rect == *rect);
             if same {
                 let (frame, layer, moved) = (slot.node, slot.layer, slot.rect != rect);
                 let nodes: Vec<Nid> = slot.tiles.iter().map(|tile| tile.node).collect();
@@ -1259,10 +1273,7 @@ impl<S: Stage> Shell<S> {
                 for node in [frame, layer].into_iter().flatten() {
                     let _ = self.stage.destroy(node);
                 }
-                self.log(
-                    Level::Warn,
-                    &format!("shell: {name} could not be made"),
-                );
+                self.log(Level::Warn, &format!("shell: {name} could not be made"));
                 return;
             }
         };
@@ -1331,10 +1342,7 @@ impl<S: Stage> Shell<S> {
             };
             configure(&mut pane, (piece.width, piece.height), scale, &self.caps);
             self.panes.insert(node, pane);
-            tiles.push(Tile {
-                node,
-                rect: *piece,
-            });
+            tiles.push(Tile { node, rect: *piece });
         }
         self.surfaces[index].slots.insert(
             output.id,

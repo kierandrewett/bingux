@@ -45,9 +45,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bingux_shell_host::{
-    Anchor, Attach, Band, Content, Nid, Shell, Size, SurfaceSpec,
-};
+use bingux_shell_host::{Anchor, Attach, Band, Content, Nid, Shell, Size, SurfaceSpec};
 use gnoblin::{Gnoblin, LogLevel};
 
 use crate::decode::Decoded;
@@ -122,7 +120,9 @@ impl Wallpaper {
     fn output(&self, attach: &Attach) -> Output {
         let mut inner = self.inner.borrow_mut();
         // An output that is gone has no tile left to hold its state.
-        inner.outputs.retain(|_, output| Rc::strong_count(output) > 1);
+        inner
+            .outputs
+            .retain(|_, output| Rc::strong_count(output) > 1);
         if let Some(output) = inner.outputs.get(&attach.output.id) {
             return Rc::clone(output);
         }
@@ -132,11 +132,11 @@ impl Wallpaper {
             self.base,
             Rc::clone(&self.backend),
         );
-        shared.stage.set_wanted(inner.wanted.clone(), Instant::now());
+        shared
+            .stage
+            .set_wanted(inner.wanted.clone(), Instant::now());
         let output = Rc::new(RefCell::new(shared));
-        inner
-            .outputs
-            .insert(attach.output.id, Rc::clone(&output));
+        inner.outputs.insert(attach.output.id, Rc::clone(&output));
         output
     }
 

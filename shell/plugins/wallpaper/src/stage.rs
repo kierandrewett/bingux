@@ -223,7 +223,8 @@ impl Stage {
     pub fn set_nodes(&mut self, layer: usize, nodes: Nodes) {
         self.layers[layer].nodes = Some(nodes);
         let shown = layer == self.front && self.layers[layer].picture.is_some();
-        self.ops.push(Op::Opacity(nodes.layer, if shown { 1.0 } else { 0.0 }));
+        self.ops
+            .push(Op::Opacity(nodes.layer, if shown { 1.0 } else { 0.0 }));
         self.ops.push(Op::Scale(nodes.layer, 1.0));
     }
 
@@ -276,7 +277,11 @@ impl Stage {
 
     /// Ends the reveal when its time has come.
     pub fn advance(&mut self, now: Instant) {
-        if self.reveal.as_ref().is_some_and(|reveal| now >= reveal.ends) {
+        if self
+            .reveal
+            .as_ref()
+            .is_some_and(|reveal| now >= reveal.ends)
+        {
             self.finish(now);
         }
     }
@@ -350,14 +355,21 @@ impl Stage {
                 self.ops.push(Op::Opacity(nodes.layer, 0.0));
                 self.ops.push(Op::Fade(nodes.layer, fade.as_secs_f64()));
                 if first {
-                    self.ops.push(Op::Zoom(nodes.layer, FIRST_SCALE, REVEAL.as_secs_f64()));
+                    self.ops
+                        .push(Op::Zoom(nodes.layer, FIRST_SCALE, REVEAL.as_secs_f64()));
                 } else {
                     self.ops.push(Op::Scale(nodes.layer, 1.0));
                 }
             }
         }
-        let duration = if self.settings.reduced { Duration::ZERO } else { REVEAL };
-        self.reveal = Some(Reveal { ends: now + duration });
+        let duration = if self.settings.reduced {
+            Duration::ZERO
+        } else {
+            REVEAL
+        };
+        self.reveal = Some(Reveal {
+            ends: now + duration,
+        });
         if self.settings.reduced {
             self.finish(now);
         }
@@ -465,7 +477,10 @@ mod tests {
         let [Op::Decode(ticket, _)] = ops.as_slice() else {
             panic!("one decode");
         };
-        assert_eq!(ticket.layer, 0, "the back layer is the one that was front before the first show");
+        assert_eq!(
+            ticket.layer, 0,
+            "the back layer is the one that was front before the first show"
+        );
         stage.decoded(*ticket, Ok(picture()), later);
         assert_eq!(
             stage.take_ops(),
@@ -476,10 +491,18 @@ mod tests {
                 Op::Scale(nodes(0).layer, 1.0),
             ]
         );
-        assert_eq!(stage.layer(1).status, Status::Ready, "the old picture stays beneath, opaque");
+        assert_eq!(
+            stage.layer(1).status,
+            Status::Ready,
+            "the old picture stays beneath, opaque"
+        );
         stage.advance(later + REVEAL);
         assert_eq!(stage.take_ops(), vec![Op::Opacity(nodes(1).layer, 0.0)]);
-        assert_eq!(stage.layer(1).status, Status::Null, "and is let go when the reveal ends");
+        assert_eq!(
+            stage.layer(1).status,
+            Status::Null,
+            "and is let go when the reveal ends"
+        );
     }
 
     #[test]
@@ -493,7 +516,10 @@ mod tests {
         let during = now + Duration::from_millis(300);
         stage.set_wanted(wanted(2), during);
         stage.set_wanted(wanted(3), during);
-        assert!(stage.take_ops().is_empty(), "nothing is asked of a layer in the middle of a fade");
+        assert!(
+            stage.take_ops().is_empty(),
+            "nothing is asked of a layer in the middle of a fade"
+        );
 
         stage.advance(now + REVEAL);
         let ops = stage.take_ops();
@@ -519,10 +545,16 @@ mod tests {
         stage.set_wanted(wanted(1), now);
         stage.advance(now + REVEAL);
         assert!(
-            stage.take_ops().iter().all(|op| !matches!(op, Op::Decode(..))),
+            stage
+                .take_ops()
+                .iter()
+                .all(|op| !matches!(op, Op::Decode(..))),
             "the front already shows it: nothing is decoded"
         );
-        assert_eq!(stage.layer(stage.front()).wanted.as_ref().map(|w| w.id), Some(1));
+        assert_eq!(
+            stage.layer(stage.front()).wanted.as_ref().map(|w| w.id),
+            Some(1)
+        );
     }
 
     #[test]
@@ -562,12 +594,19 @@ mod tests {
         };
         stage.decoded(*ticket, Err("unreadable".to_owned()), later);
         assert!(stage.take_ops().is_empty(), "no reveal, no motion");
-        assert_eq!(stage.layer(stage.front()).status, Status::Ready, "the old picture stays");
+        assert_eq!(
+            stage.layer(stage.front()).status,
+            Status::Ready,
+            "the old picture stays"
+        );
         assert_eq!(stage.layer(1 - stage.front()).status, Status::Error);
 
         stage.set_wanted(wanted(3), later);
         assert!(
-            stage.take_ops().iter().any(|op| matches!(op, Op::Decode(t, _) if t.wanted == 3)),
+            stage
+                .take_ops()
+                .iter()
+                .any(|op| matches!(op, Op::Decode(t, _) if t.wanted == 3)),
             "the failure does not stop the next choice"
         );
     }
@@ -584,9 +623,14 @@ mod tests {
         // The output changed size before the first answer: the layer asked again.
         stage.set_pixels((2560, 1440), now);
         let again = stage.take_ops();
-        assert!(matches!(again.as_slice(), [Op::Decode(second, _)] if second.pixels == (2560, 1440)));
+        assert!(
+            matches!(again.as_slice(), [Op::Decode(second, _)] if second.pixels == (2560, 1440))
+        );
         stage.decoded(first, Ok(picture()), now);
-        assert!(stage.take_ops().is_empty() && !stage.revealing(), "the old size is stale");
+        assert!(
+            stage.take_ops().is_empty() && !stage.revealing(),
+            "the old size is stale"
+        );
     }
 
     #[test]
@@ -602,7 +646,10 @@ mod tests {
         assert!(matches!(ops.as_slice(), [Op::Decode(ticket, _)] if ticket.pixels == (3840, 2160)));
         assert!(stage.layer(stage.front()).picture.is_some());
         assert_eq!(stage.layer(stage.front()).version, version);
-        assert!(!stage.revealing(), "a new size is not a new picture: no fade");
+        assert!(
+            !stage.revealing(),
+            "a new size is not a new picture: no fade"
+        );
     }
 
     #[test]
@@ -656,7 +703,8 @@ mod tests {
         stage.set_wanted(wanted(2), now + REVEAL * 2);
         let ops = answer(&mut stage, now + REVEAL * 2);
         assert!(
-            ops.iter().any(|op| matches!(op, Op::Fade(..))) && ops.iter().all(|op| !matches!(op, Op::Zoom(..))),
+            ops.iter().any(|op| matches!(op, Op::Fade(..)))
+                && ops.iter().all(|op| !matches!(op, Op::Zoom(..))),
             "a clear in between does not give the zoom back: {ops:?}"
         );
     }

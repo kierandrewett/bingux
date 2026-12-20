@@ -95,7 +95,9 @@ impl Workers {
                             Err(error) => {
                                 poster.log_at(
                                     LogLevel::Warn,
-                                    &format!("wallpaper: the preferences could not be read: {error}"),
+                                    &format!(
+                                        "wallpaper: the preferences could not be read: {error}"
+                                    ),
                                 );
                                 // A file that does not read keeps what the desktop shows; at the start there is nothing to keep.
                                 first.then(String::new)
