@@ -68,6 +68,8 @@ def main() -> int:
     parser.add_argument("--renderer", default="software", choices=("software", "gles", "vulkan"))
     parser.add_argument("--scale", type=int, default=1, choices=(1, 2))
     parser.add_argument("--rounds", type=int, default=10)
+    parser.add_argument("--mode", help="the output's mode, WxH (the output's logical size is that over --scale)")
+    parser.add_argument("--bar-height", type=int, default=32, help="the bar's logical height")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
 
@@ -79,17 +81,20 @@ def main() -> int:
         renderer=args.renderer,
         plugins=(
             Block("safe-areas", switch=True),
-            program_plugin("hello", hello, popup_width=400, popup_height=600, probe=True),
+            program_plugin(
+                "hello", hello, popup_width=400, popup_height=600, probe=True, bar_height=args.bar_height
+            ),
         ),
     )
     artefacts = Path(tempfile.mkdtemp(prefix="shell-measure-"))
     result: dict = {"renderer": args.renderer, "scale": args.scale, "rounds": args.rounds, "artefacts": str(artefacts)}
     with Session(stack, artefacts, name="measure", desktop="plugins", config=config, services=()) as desktop:
-        if args.scale != 1:
+        if args.scale != 1 or args.mode:
             output = desktop._objects("output")[0]["id"]
-            desktop.gnoblinctl("output", "call", str(output), "apply", f"scale={args.scale}")
-            time.sleep(1.0)
-            desktop.size = desktop._layout()
+            settings = [f"scale={args.scale}"] + ([f"mode={args.mode}@60.000"] if args.mode else [])
+            desktop.gnoblinctl("output", "call", str(output), "apply", *settings)
+            time.sleep(1.5)
+            desktop.relayout()
         left, top, width, height = desktop.size
         result["output_logical"] = [width, height]
         pid = hello_pid(desktop)
@@ -109,20 +114,25 @@ def main() -> int:
             log = desktop.tail("gnoblin.log", 5000)
         desktop.screenshot("measure-final")
         result["log_lines"] = log.count("hello-probe")
-    writes: dict[str, list[tuple[str, float]]] = {}
+    lines = log.splitlines()
+    sized = [(index, match.group(1), f"{match.group(2)}x{match.group(3)}") for index, line in enumerate(lines) if (match := WRITE.search(line))]
+    bar_sizes = [size for _, label, size in sized if label == "bar"]
+    # The mode and scale change reshape the bar once; only the writes after the bar has its final size are timed.
+    start = next((index for index, label, size in sized if label == "bar" and size == bar_sizes[-1]), 0) if bar_sizes else 0
+    writes: dict[str, list[float]] = {}
     sizes: dict[str, str] = {}
-    for line in log.splitlines():
+    for line in lines[start:]:
         if match := WRITE.search(line):
             label, w, h, _, render = match.groups()
             sizes[label] = f"{w}x{h}"
-            writes.setdefault(f"{label}:render_us", []).append(("", float(render)))
+            writes.setdefault(f"{label}:render_us", []).append(float(render))
         elif match := SHOWN.search(line):
             label, after, drew = match.groups()
-            writes.setdefault(f"{label}:after_write_us", []).append(("", float(after)))
+            writes.setdefault(f"{label}:after_write_us", []).append(float(after))
             if drew != "NaN":
-                writes.setdefault(f"{label}:compositor_draw_ms", []).append(("", float(drew)))
+                writes.setdefault(f"{label}:compositor_draw_ms", []).append(float(drew))
     result["pictures"] = sizes
-    result["timings"] = {key: summarise([value for _, value in values]) for key, values in sorted(writes.items())}
+    result["timings"] = {key: summarise(values) for key, values in sorted(writes.items())}
     text = json.dumps(result, indent=2)
     print(text)
     if args.out:

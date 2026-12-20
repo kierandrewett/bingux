@@ -423,6 +423,10 @@ class Session:
             for service in self.services:
                 self._start_service(service)
         self._start_input(pointer_program)
+        self._tree = descendants(self._bwrap.pid)
+        self.namespaces = {
+            kind: os.readlink(f"/proc/{self._inner_pid}/ns/{kind}") for kind in ("pid", "mnt", "net", "user")
+        }
 
     def _wait_for(self, check, timeout: float, what: str) -> None:
         deadline = time.monotonic() + timeout
@@ -469,9 +473,9 @@ class Session:
         self.spawn([str(binary)], name=program).service = True
 
     def _start_input(self, pointer_program: Path) -> None:
-        _, _, width, height = self.size
 
         def start() -> subprocess.Popen:
+            _, _, width, height = self.size  # read when the pointer starts, so a changed layout is followed
             return subprocess.Popen(
                 self._nsenter(["/tmp/" + pointer_program.name, str(width), str(height)]),
                 stdin=subprocess.PIPE,
@@ -484,6 +488,12 @@ class Session:
         self._pointer = wlinput.VirtualPointer(start)
         # The virtual keyboard of the first wtype is new to the seat; a first Shift tap makes it known without a visible effect.
         self.run(["wtype", "-k", "Shift_L"], check=False)
+
+    def relayout(self) -> None:
+        """Read the outputs again after a mode or scale change, and make the virtual pointer measure against the new layout."""
+        self.size = self._layout()
+        if self._pointer is not None:
+            self._pointer.close()
 
     def stop(self) -> None:
         """Stop everything in the session, collect its logs, remove its root. Safe to call twice."""

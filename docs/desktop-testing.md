@@ -118,27 +118,56 @@ changes, and that an idle shell sends no transaction at all.
 ### Where it stands
 
 Tier 1 (36 tests) and tier 2 (29 tests) pass, and `cargo clippy --all-targets` and `cargo fmt --check` are clean, on a
-Debian trixie box with Rust 1.99.1. Tier 3 has **not been run**: the Gnoblin build it needs (release, revision
-`05f620cdd`) had not finished on the shared box when this was written, so there are no screenshots, no answer on whether
-GLES on llvmpipe draws the `program` effects, and no measurements. `shell/plugins/hello` has a `probe true` setting that
-logs the time to render each picture and the time from a write to the next frame the compositor reports presented
-(`hello-probe:` lines in Gnoblin's log); until a session has run, this page makes no claim about memory use or frame cost.
+Debian trixie box with Rust 1.99.1. Tier 3 passes (8 tests) with `--renderer software` and with `--renderer gles` on
+Mesa's llvmpipe 25.0.7 (OpenGL ES 3.2), against Gnoblin `05f620cdd` built in release.
 
-The session harness was moved from Mutter's devkit, `init.lua` and RemoteDesktop to the start-up above, but only
-`bxdesktop/fast/` (without `test_legacy_map`, which needs a git checkout) was run after the move. The Quickshell scenarios
-(`session/test_*.py` other than `test_host_hello.py`) have not run: there is no Quickshell build or Bingux prefix on the box.
-They skip, naming what is missing, when Quickshell is not found. Known work before they can pass:
+What the GLES run showed: the renderer starts and draws everything the host writes except the blur. The popup's blur
+is a `program` effect of 8 passes; on llvmpipe the compositor logged `a shader pass took a strike and is switched off ...
+88 ms in a frame, over the 50 ms budget for 3 frames in a row`, so the popup is drawn flat there (a screenshot of the popup
+over a window shows the window's text unblurred in both renderers). The software renderer lists no `program` kind, so the
+host never writes one there. The blur therefore needs a GPU to be seen; this sandbox cannot show it.
+
+### Measurements
+
+`tests/desktop/shell-measure.py` runs `hello` with `probe true`, opens and closes the 400x600 popup 20 times, and prints
+the plugin's `VmRSS` and per-picture times. The commands, on the box, in `tests/desktop`
+(`GNOBLIN_PREFIX` and `BINGUX_SHELL_TARGET` set as for `shell-session.sh`):
+
+```sh
+shell-measure.py --renderer R --mode 2560x1440 --scale 1 --bar-height 64 --rounds 20   # bar 2560x64, popup 400x600 pixels
+shell-measure.py --renderer R --mode 2560x1440 --scale 2 --rounds 20                    # bar 2560x64, popup 800x1200 pixels
+```
+
+What the numbers are: `VmRSS` of the plugin process; `render_us` is the time `Content::render` took for the picture
+written; `after_write` is the time from the end of that render to the next frame the compositor reported presented
+(`frame_sequence`), and `compositor_draw_ms` is the compositor's `frame_last_draw_ms` for that frame. The content is the
+host's `Placeholder` (a fill and rectangles), so `render_us` is the cost of the host's own paint, not of a bingux-ui frame.
+Each row is the median and the largest of the picture writes of one run, on a box at a load average near 80, so the
+largest values include other jobs' interference. One run of 20 rounds each; no repeats.
+
+| Run (renderer, scale)     | RSS idle / popup open / after close (KiB) | bar render median (µs) | popup render median (µs) | bar after-write median (ms) | popup after-write median (ms) | popup compositor draw median (ms) |
+| ------------------------- | ----------------------------------------- | ---------------------- | ------------------------ | --------------------------- | ----------------------------- | --------------------------------- |
+| software, 1 (2560x64)     | 3952 / 7720 / 8112                        | 6                      | 168                      | 49.9                        | 13.7                          | 1.0                               |
+| software, 2 (2560x64)     | 3936 / 10268 / 15336                      | 14                     | 691                      | 81.4                        | 60.5                          | 1.0                               |
+| gles (llvmpipe), 1        | 3936 / 8104 / 8128                        | 5                      | 167                      | 31.6                        | 42.8                          | 46.3                              |
+| gles (llvmpipe), 2        | 4004 / 8556 / 15436                       | 14                     | 676                      | 61.1                        | 101.8                         | 95.8                              |
+
+The first, full paint of the 2560x64 bar took 0.27 ms. The bar rows count every write of the run, most of which are the
+small hover repaint of the button, so their median render is far below a full paint. `--out FILE` writes the raw JSON of a run.
+
+The session harness was moved from Mutter's devkit, `init.lua` and RemoteDesktop to the start-up above. The Quickshell
+scenarios (`session/test_*.py` other than `test_host_hello.py`) have not run: there is no Quickshell build or Bingux prefix
+on the box. They skip, naming what is missing, when Quickshell is not found. Known work before they can pass:
 
 - `test_boot`, `test_dock` and `test_fullscreen_chrome` call `Session.layers()` or `gnoblinctl monitor list`. This
   Gnoblin has neither; `layers()` raises, and boot readiness is the shell's own IPC.
-- `test_isolation` still expects `org.gnome.Mutter.RemoteDesktop` on the bus, and `logs.py` and `hostguard.py` still
-  list `mutter-devkit`.
-- The key and pointer names of `gnoblinctl window list --json` (`id`, `title`, `focused`, `y`) are the old ones; they are
-  read through `Session._objects`, which flattens `properties`, but were not checked against this Gnoblin's output.
+- `test_input` moves and resizes windows with the old `gnoblinctl window move ID X Y` verbs; this Gnoblin has
+  `window call ID move ...`, whose parameters were not checked, and (below) serves no window method at all.
+- `logs.py` and `hostguard.py` still list `mutter-devkit`.
 
 ### Gnoblin gaps found
 
-Found by reading Gnoblin at `05f620cdd`; none is worked around except where said.
+Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 12); none is worked around except where said.
 
 1. A plugin crate cannot run its plugin in-process against `FakeCompositor`: `gnoblin-core-impl` says nothing outside its
    own tests may depend on it (`src/lib.rs`, `impl-sealed`), and the `gnoblin-fixture-launcher` scenarios are fixed. The
@@ -158,6 +187,14 @@ Found by reading Gnoblin at `05f620cdd`; none is worked around except where said
    touches the windows' order.
 9. Touch reaches a node only through a `Seat.grab` with touch scope according to the schema; a plain tap on a `buffer`
    node was not checked, and the host maps `touch_*` events but has not seen one.
+10. `gnoblinctl window call ID close` (and `kill`) exits 1 with `unknown-member: this object is not a window, workspace or
+    output, and this build serves no method on it`, although `--help` lists them. The harness closes a window by sending
+    its process SIGTERM (`Session.close_window`).
+11. The session's Wayland socket is `gnoblin-wayland.sock` and its IPC socket `gnoblin/ipc.sock`, both in the runtime
+    directory; the docs name `WAYLAND_DISPLAY` but not the socket's name. Xwayland needs `/tmp/.X11-unix` to exist.
+12. On llvmpipe the 8-pass blur program costs 88 ms a frame for a 400x600 node, and the compositor switches it off for that
+    node after three frames over its 50 ms budget. The effect is correct and the renderer cannot afford it, so the blur is
+    untestable without a GPU.
 
 ## What it needs
 

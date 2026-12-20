@@ -214,6 +214,7 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
         pixels(&block, "popup-width", 320.0),
         pixels(&block, "popup-height", 240.0),
     );
+    let bar_height = pixels(&block, "bar-height", f64::from(BAR_HEIGHT)) as u32;
     let probe = block
         .get("probe")
         .ok()
@@ -250,7 +251,7 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
             Anchor::TOP_BAR,
             Size {
                 width: 0,
-                height: BAR_HEIGHT,
+                height: bar_height,
             },
         );
         spec.exclusive = Some(Edge::Top);
