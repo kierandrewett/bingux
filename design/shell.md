@@ -74,8 +74,9 @@ The table is the starting map; each surface's agent reads its QML in full and co
 
 ## Decisions
 
-- Plugin boundaries follow surfaces: each surface in the table is its own Gnoblin plugin with its own `config.kdl`
-  block. A plugin's surface code is a library, so a plugin crate is a thin entry point.
+- Plugin boundaries follow surfaces: each surface in the table that runs in the desktop session is its own Gnoblin
+  plugin with its own `config.kdl` block. A plugin's surface code is a library, so a plugin crate is a thin entry
+  point. `greeter` and `installer` are the exception: they are bingux-ui Wayland clients, not plugins (see below).
 - Plugins are program plugins (their own process), so a slow paint or a crash in a surface never stalls or ends the
   compositor. A surface that needs a compositor-thread hook (the switcher's input filter for the Alt release, a
   dialog provider) gets a small native plugin for that hook alone, which forwards to its program plugin.
