@@ -688,6 +688,65 @@ pub const TOOLTIP: &[Spec] = &[
     }),
 ];
 
+pub const STATUS_INDICATOR: &[Spec] = &[Spec::live("Shown and hidden", || {
+    let mut shown = use_state(|| true);
+    on_stage(card(vec![
+        hstack(S3)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(status_indicator("network-wireless-signal-excellent-symbolic", "Wi-Fi"))
+            .child(status_indicator("audio-volume-high-symbolic", "Volume").shown(shown()))
+            .child(status_indicator("bluetooth-active-symbolic", "Bluetooth").available(false))
+            .child(desk_button("Toggle", move |_: ()| shown.set(!shown())))
+            .into_element(),
+    ]))
+})];
+
+pub const NOTIFICATION_BADGE: &[Spec] = &[Spec::live("Counts and the archive pulse", || {
+    let mut count = use_state(|| 4_i64);
+    let mut pulse = use_state(|| 0_u64);
+    on_stage(card(vec![
+        hstack(S3)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(notification_badge(count()).pulse(pulse()))
+            .child(desk_button("+1", move |_: ()| count.set(count() + 1)))
+            .child(desk_button("Pulse", move |_: ()| pulse.set(pulse() + 1)))
+            .child(desk_button("+100", move |_: ()| count.set(count() + 100)))
+            .into_element(),
+    ]))
+})];
+
+pub const ACTIVITY_INDICATOR: &[Spec] = &[Spec::forced("Recording, saving, sharing and the unfilled marks", || {
+    on_stage(card(vec![
+        hstack(S2)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(
+                activity_indicator("0:12  Stop")
+                    .filled(true)
+                    .colour(DeskPaint::RecordingIndicator)
+                    .trailing_icon("media-playback-stop-symbolic")
+                    .on_press(|_: ()| {}),
+            )
+            .child(
+                activity_indicator("Saving\u{2026}")
+                    .filled(true)
+                    .colour(DeskPaint::SavingIndicator)
+                    .trailing_icon("document-save-symbolic"),
+            )
+            .child(
+                activity_indicator("")
+                    .filled(true)
+                    .colour(DeskPaint::PrivacyIndicator)
+                    .icon("screen-shared-symbolic")
+                    .trailing_icon("media-playback-stop-symbolic")
+                    .on_press(|_: ()| {}),
+            )
+            .child(activity_indicator("").icon("camera-web-symbolic"))
+            .child(activity_indicator("").icon("audio-input-microphone-symbolic"))
+            .child(activity_indicator("").icon("find-location-symbolic"))
+            .into_element(),
+    ]))
+})];
+
 pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", || {
     let tokens = use_tokens();
     on_stage(DESK_TEXT.label(

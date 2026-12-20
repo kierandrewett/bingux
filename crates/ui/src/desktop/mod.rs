@@ -24,11 +24,13 @@
 mod bar;
 mod control;
 mod count;
+mod graph;
 mod marquee;
 mod popup;
 mod scope;
 mod slider;
 mod symbolic;
+mod status;
 mod symbolic_set;
 mod tooltip;
 
@@ -43,11 +45,19 @@ pub use control::{
     segment_rail, state_fill,
 };
 pub use count::{AnimatedCount, animated_count};
+pub use graph::{
+    GraphSeries, MetricGraph, metric_graph, nearest as graph_nearest, peak as graph_peak,
+    rate_maximum, segments as graph_segments, window as graph_window,
+};
 pub use marquee::{MarqueeText, marquee_text};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
+pub use status::{
+    ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,
+    activity_indicator_width, notification_badge, status_indicator,
+};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 
 /// A desktop colour as a [`crate::style::Paint`], for the `bg(..)` and `ink(..)` utilities.

@@ -55,6 +55,8 @@ pub mod space {
     pub const PAD_LARGE: Space = Space::new(20.0, 20.0);
     /// `Theme.barControlPadding`, the side padding of a bar control: 6 px.
     pub const BAR_PAD: Space = Space::new(6.0, 6.0);
+    /// `Theme.barPrimaryPadding`, the side padding of the clock, the metrics and the controls pill: 16 px.
+    pub const BAR_PRIMARY_PAD: Space = Space::new(16.0, 16.0);
     /// `Theme.activityIndicatorPadding`: 12 px.
     pub const ACTIVITY_PAD: Space = Space::new(12.0, 12.0);
     /// `Theme.barControlInset`, how far a control's face is inset from its 32 px target: 3 px.
