@@ -96,6 +96,10 @@ The table is the starting map; each surface's agent reads its QML in full and co
   each its own `buffer` node, when one picture would pass Gnoblin's limits (32 MiB of pixels or 8192 pixels on a
   side): a 5K output at scale 1, or 4K at scale 2, needs several tiles. Tiles are drawn at full resolution; nothing
   is downscaled. Parity is checked at scale 1, 1.25, 1.5 and 2.
+- Outputs follow the QML: the wallpaper (and its desktop menu) is on every output; the top bar, the dock and the
+  surfaces anchored to them (control centre, calendar, notifications, OSD) are on one output only, the one the QML
+  bar picks. The host supports both, and each plugin's surface spec says which it uses. Showing the bar and dock on
+  every output is a separate feature, not part of the port.
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
