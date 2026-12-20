@@ -60,12 +60,12 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - Plugin contract: each plugin runs in-process against Gnoblin's test compositor (`gnoblin-testkit`), with fake
   services, and its tests assert what pixels cannot show: reserved space, bands, effects, keyboard focus and grabs
   released when a popup closes, accessible labels, and no `pixels` writes while idle.
-- Sessions: `make test-desktop` starts Gnoblin on its headless backend with the Bingux plugins enabled in
-  `config.kdl`, a private D-Bus bus with fake system services, the virtual keyboard and pointer for input, and
-  screencopy for frames. Each plugin has scenarios in `tests/desktop/session/`, including output hot-plug,
-  fractional scale and a plugin crash and restart. The harness in `tests/desktop` still starts an older Gnoblin
-  through `init.lua` and the Quickshell shell; moving it to this start-up is part of the foundation work, and until
-  then it tests only the Quickshell shell.
+- Sessions (target): `make test-desktop` will start Gnoblin on its headless backend with the Bingux plugins enabled
+  in `config.kdl`, a private D-Bus bus with fake system services, the virtual keyboard and pointer for input, and
+  screencopy for frames. Each plugin gets scenarios in `tests/desktop/session/`, including output hot-plug,
+  fractional scale and a plugin crash and restart. Today the harness in `tests/desktop` starts an older Gnoblin
+  through `init.lua` and the Quickshell shell, so it tests only the Quickshell shell; moving it to the plugin
+  start-up is part of the foundation work.
 - Parity: for each surface, the same scenario runs against the Quickshell shell and against the plugin, and the
   screenshots are compared side by side with a tolerance. A surface passes parity when the differences left are
   listed and accepted in the surface's test file.
