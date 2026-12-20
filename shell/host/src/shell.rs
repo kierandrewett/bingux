@@ -137,6 +137,24 @@ pub struct PopupMotion {
     pub slide: f64,
 }
 
+/// What a popup tells its opener, when the opener is not the plugin's own code (a toolkit root that asked for it).
+#[derive(Clone, Default)]
+pub struct Hooks {
+    /// Called when the popup is up.
+    pub on_open: Option<Rc<dyn Fn()>>,
+    /// Called when the user dismissed it (an outside click), so the opener can close its menu. The popup is closed too.
+    pub on_dismiss: Option<Rc<dyn Fn()>>,
+}
+
+impl std::fmt::Debug for Hooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hooks")
+            .field("on_open", &self.on_open.is_some())
+            .field("on_dismiss", &self.on_dismiss.is_some())
+            .finish()
+    }
+}
+
 /// A popup: a card over the shell, opened from a rectangle.
 #[derive(Clone, Debug)]
 pub struct PopupSpec {
@@ -164,6 +182,13 @@ pub struct PopupSpec {
     pub grab: bool,
     /// The popup it opened from: closing that closes this.
     pub parent: Option<PopupId>,
+    /// Exactly where it goes, in global logical pixels, when the opener has already placed it. `side`, `align` and
+    /// `gap` are then not used.
+    pub rect: Option<Rect>,
+    /// The node whose content hears the keys this popup's node gets: the opener keeps the keyboard.
+    pub key_target: Option<Nid>,
+    /// Calls back into the opener.
+    pub hooks: Hooks,
 }
 
 impl PopupSpec {
@@ -182,6 +207,9 @@ impl PopupSpec {
             keyboard: true,
             grab: false,
             parent: None,
+            rect: None,
+            key_target: None,
+            hooks: Hooks::default(),
         }
     }
 }
@@ -226,6 +254,16 @@ enum Request {
     },
     ClosePopup(PopupId),
     CloseAllPopups,
+    /// A popup whose surface and content `build` makes, in the host's turn: for an opener (a toolkit's popup backend)
+    /// that must not build the popup's root inside the call that asked for it.
+    OpenPopupWith {
+        id: PopupId,
+        build: Box<dyn FnOnce() -> Option<(PopupSpec, Box<dyn Content>)>>,
+    },
+    ResizePopup {
+        id: PopupId,
+        size: (f64, f64),
+    },
     Animate {
         node: Nid,
         motion: Motion,
@@ -286,6 +324,30 @@ impl Handle {
             content,
         });
         id
+    }
+
+    /// As [`open_popup`](Self::open_popup), but `build` makes the spec and the content in the host's next turn, not now.
+    /// `build` returns `None` when the popup is not to be opened.
+    pub fn open_popup_with(
+        &self,
+        build: impl FnOnce() -> Option<(PopupSpec, Box<dyn Content>)> + 'static,
+    ) -> PopupId {
+        let id = {
+            let mut queue = self.queue.borrow_mut();
+            let id = PopupId(queue.next_popup);
+            queue.next_popup += 1;
+            id
+        };
+        self.push(Request::OpenPopupWith {
+            id,
+            build: Box::new(build),
+        });
+        id
+    }
+
+    /// Gives a popup's card a new size, in logical pixels.
+    pub fn resize_popup(&self, id: PopupId, size: (f64, f64)) {
+        self.push(Request::ResizePopup { id, size });
     }
 
     /// Closes a popup and the popups opened from it.
@@ -648,14 +710,23 @@ impl<S: Stage> Shell<S> {
                     .any(|layer| layer.catcher == event.node)
                 {
                     if event.kind == "release" {
-                        self.close_all_popups(now);
+                        self.dismiss_all(now);
                     }
                     return;
                 }
                 let Some(input) = self.input.map(&event, now) else {
                     return;
                 };
-                self.deliver(event.node, &input);
+                // The opener keeps the keyboard: a popup's keys go to the content it names.
+                let target = match input {
+                    Input::Key { .. } => self
+                        .popups
+                        .iter()
+                        .find(|p| p.node == event.node)
+                        .and_then(|p| p.spec.key_target),
+                    _ => None,
+                };
+                self.deliver(target.unwrap_or(event.node), &input);
                 if let Input::Key {
                     key,
                     pressed: true,
@@ -680,6 +751,42 @@ impl<S: Stage> Shell<S> {
         if let Some(popup) = target {
             let id = popup.id;
             self.close_popup(id, now);
+        }
+    }
+
+    /// The user dismissed the popups (a click outside them): tells each opener, then closes them.
+    fn dismiss_all(&mut self, now: Instant) {
+        let hooks: Vec<Rc<dyn Fn()>> = self
+            .popups
+            .iter()
+            .filter(|p| p.is_open())
+            .filter_map(|p| p.spec.hooks.on_dismiss.clone())
+            .collect();
+        for hook in hooks {
+            hook();
+        }
+        self.close_all_popups(now);
+    }
+
+    /// Gives a popup's card a new size: its node, its picture and its content follow.
+    fn resize_popup(&mut self, id: PopupId, size: (f64, f64)) {
+        let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
+            return;
+        };
+        popup.rect.width = size.0.round();
+        popup.rect.height = size.1.round();
+        let (node, rect) = (popup.node, popup.rect);
+        for (property, value) in [("width", rect.width), ("height", rect.height)] {
+            if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: a popup could not be resized: {error}"),
+                );
+            }
+        }
+        if let Some(pane) = self.panes.get_mut(&node) {
+            let scale = pane.requested;
+            configure(pane, (rect.width, rect.height), scale, &self.caps);
         }
     }
 
@@ -713,6 +820,13 @@ impl<S: Stage> Shell<S> {
                     self.show_cursor(wanted);
                 }
             }
+        }
+        if matches!(
+            input,
+            Input::PointerButton { .. } | Input::Key { .. } | Input::Touch { .. }
+        ) {
+            // A click may have focused a text field, or closed what had the keyboard.
+            self.refocus();
         }
     }
 
@@ -861,9 +975,11 @@ impl<S: Stage> Shell<S> {
         let attach = Attach {
             node,
             output: output.clone(),
+            origin: (rect.x, rect.y),
             handle: self.handle.clone(),
         };
-        let content = (self.surfaces[index].factory)(&attach);
+        let mut content = (self.surfaces[index].factory)(&attach);
+        content.set_waker(self.waker());
         let scale = self.scale_of(node, output.scale);
         let mut pane = Pane {
             content,
@@ -974,6 +1090,12 @@ impl<S: Stage> Shell<S> {
                 Request::OpenPopup { id, spec, content } => self.open_popup(id, spec, content),
                 Request::ClosePopup(id) => self.close_popup(id, now),
                 Request::CloseAllPopups => self.close_all_popups(now),
+                Request::OpenPopupWith { id, build } => {
+                    if let Some((spec, content)) = build() {
+                        self.open_popup(id, Box::new(spec), content);
+                    }
+                }
+                Request::ResizePopup { id, size } => self.resize_popup(id, size),
                 Request::Animate { node, motion } => self.animate(node, &motion),
                 Request::SetLook { node, look } => {
                     if let Err(error) = look.apply(&mut self.stage, node, &self.caps) {
@@ -1045,14 +1167,16 @@ impl<S: Stage> Shell<S> {
             return;
         };
         let bounds = Rect::new(output.x, output.y, output.width, output.height);
-        let rect = place::place_popup(
-            spec.anchor,
-            spec.size,
-            spec.side,
-            spec.align,
-            spec.gap,
-            bounds,
-        );
+        let rect = spec.rect.unwrap_or_else(|| {
+            place::place_popup(
+                spec.anchor,
+                spec.size,
+                spec.side,
+                spec.align,
+                spec.gap,
+                bounds,
+            )
+        });
         let Some(layer) = self.ensure_layer(&output) else {
             return;
         };
@@ -1099,6 +1223,8 @@ impl<S: Stage> Shell<S> {
             return;
         }
         let scale = self.scale_of(node, output.scale);
+        let mut content = content;
+        content.set_waker(self.waker());
         let mut pane = Pane {
             content,
             requested: scale,
@@ -1133,6 +1259,13 @@ impl<S: Stage> Shell<S> {
             }
         }
         self.refocus();
+        if let Some(on_open) = self
+            .popups
+            .last()
+            .and_then(|p| p.spec.hooks.on_open.clone())
+        {
+            on_open();
+        }
     }
 
     /// The catcher layer of `output`, made if there is none. Returns the group the popups go in.
@@ -1329,12 +1462,21 @@ impl<S: Stage> Shell<S> {
     /// Gives the keyboard and the grab to the topmost popup that wants them, and gives them back when none does. The focus
     /// goes back only if it is still the popup's: a user who clicked a window meanwhile keeps that window.
     fn refocus(&mut self) {
-        let top = self
+        let popup_top = self
             .popups
             .iter()
             .rev()
             .find(|p| p.is_open() && p.spec.keyboard)
             .map(|p| p.node);
+        // A surface whose content wants the keyboard (a text field has the focus) has it when no popup does.
+        let top = popup_top.or_else(|| {
+            self.panes
+                .iter()
+                .find(|(node, pane)| {
+                    pane.content.wants_keyboard() && !self.popups.iter().any(|p| p.node == **node)
+                })
+                .map(|(node, _)| *node)
+        });
         match (top, self.focus.keyboard) {
             (Some(node), Keyboard::Free) => {
                 let before = self.stage.focus();

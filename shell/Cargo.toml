@@ -34,3 +34,22 @@ panic = "unwind"
 
 [profile.release]
 panic = "unwind"
+
+# The design system the surfaces are drawn with, without its windowing (`embed`: no winit, glutin or ash).
+[workspace.dependencies.bingux-ui]
+path = "../crates/ui"
+default-features = false
+features = ["embed"]
+
+# The desktop scroll feel and the embed root's components: the same patches as `crates/ui/Cargo.toml`.
+[patch.crates-io]
+freya-winit = { path = "../vendor/freya-winit" }
+freya-core = { path = "../vendor/freya-core" }
+freya-animation = { path = "../vendor/freya-animation" }
+freya-components = { path = "../vendor/freya-components" }
+torin = { path = "../vendor/torin" }
+winit = { path = "../vendor/winit" }
+# The engine of the web view (`bingux-ui` lists it as an optional dependency, which the lockfile still resolves), from the
+# repository next to this one.
+vivarium = { path = "../../vivarium/crates/vivarium" }
+vivarium-sys = { path = "../../vivarium/crates/vivarium-sys" }

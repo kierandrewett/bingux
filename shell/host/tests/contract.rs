@@ -1335,3 +1335,168 @@ fn an_output_with_no_size_gets_no_node_and_no_warning() {
             .all(|(level, _)| *level != Level::Warn)
     );
 }
+
+// ---- popups made by a toolkit's popup backend ---------------------------------------------------------------------------
+
+/// A popup whose opener places it, builds it in the host's turn, hears about it and keeps the keyboard.
+struct Backed {
+    rig: Rig,
+    bar: Nid,
+    bar_seen: Rc<RefCell<Seen>>,
+    popup_seen: Rc<RefCell<Seen>>,
+    events: Rc<RefCell<Vec<&'static str>>>,
+    handle: Handle,
+    opened: Rc<RefCell<Option<bingux_shell_host::PopupId>>>,
+}
+
+fn backed() -> Backed {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let bar_seen = Rc::new(RefCell::new(Seen::default()));
+    let popup_seen = Rc::new(RefCell::new(Seen::default()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let opened = Rc::new(RefCell::new(None));
+    let handle_slot: Rc<RefCell<Option<Handle>>> = Rc::default();
+    let (bar_for_factory, popup_for_factory, events_for_factory) = (
+        Rc::clone(&bar_seen),
+        Rc::clone(&popup_seen),
+        Rc::clone(&events),
+    );
+    let (opened_slot, handle_for_factory) = (Rc::clone(&opened), Rc::clone(&handle_slot));
+    rig.shell.add_surface(
+        bar_spec(),
+        Box::new(move |attach: &Attach| {
+            let mut probe = Probe::new(&bar_for_factory);
+            let handle: Handle = attach.handle.clone();
+            *handle_for_factory.borrow_mut() = Some(handle.clone());
+            let (node, popup_seen, events, opened) = (
+                attach.node,
+                Rc::clone(&popup_for_factory),
+                Rc::clone(&events_for_factory),
+                Rc::clone(&opened_slot),
+            );
+            probe.on_input = Some(Box::new(move |input| {
+                if !matches!(input, Input::PointerButton { pressed: true, .. }) {
+                    return;
+                }
+                let (popup_seen, events) = (Rc::clone(&popup_seen), Rc::clone(&events));
+                let id = handle.open_popup_with(move || {
+                    events.borrow_mut().push("built");
+                    let mut spec = PopupSpec::new("menu", Rect::default(), (200.0, 150.0));
+                    spec.rect = Some(Rect::new(500.0, 100.0, 200.0, 150.0));
+                    spec.close_on_escape = false;
+                    spec.key_target = Some(node);
+                    let (on_open, on_dismiss) = (Rc::clone(&events), Rc::clone(&events));
+                    spec.hooks = bingux_shell_host::Hooks {
+                        on_open: Some(Rc::new(move || on_open.borrow_mut().push("open"))),
+                        on_dismiss: Some(Rc::new(move || on_dismiss.borrow_mut().push("dismiss"))),
+                    };
+                    Some((spec, Box::new(Probe::new(&popup_seen)) as Box<dyn Content>))
+                });
+                *opened.borrow_mut() = Some(id);
+            }));
+            Box::new(probe)
+        }),
+    );
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    let handle = handle_slot.borrow().clone().expect("the factory ran");
+    Backed {
+        rig,
+        bar,
+        bar_seen,
+        popup_seen,
+        events,
+        handle,
+        opened,
+    }
+}
+
+impl Backed {
+    fn open(&mut self) -> Nid {
+        pointer(&self.rig, self.bar, "press", 5.0, 5.0, 0x110);
+        self.rig.turn();
+        let id = self.opened.borrow().expect("a popup id");
+        self.rig.shell.popup_node(id).expect("the popup's node")
+    }
+}
+
+#[test]
+fn a_popup_made_by_its_opener_is_built_in_the_hosts_turn_and_goes_where_the_opener_put_it() {
+    let mut backed = backed();
+    assert!(backed.events.borrow().is_empty());
+    let node = backed.open();
+    assert_eq!(*backed.events.borrow(), ["built", "open"]);
+    assert_eq!(
+        rect_of(&backed.rig, node),
+        (500.0, 100.0, 200.0, 150.0),
+        "exactly the rectangle the opener gave, in the layer's coordinates"
+    );
+    assert_eq!(backed.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn the_keys_a_popup_hears_go_to_the_content_that_opened_it() {
+    let mut backed = backed();
+    let node = backed.open();
+    assert_eq!(
+        backed.rig.stage().focus(),
+        Some(node),
+        "the popup holds the seat's keyboard"
+    );
+    backed.rig.comp.key(node.0, "a", "a", true);
+    backed.rig.comp.key(node.0, "a", "a", false);
+    backed.rig.turn();
+    let heard = |seen: &Rc<RefCell<Seen>>| {
+        seen.borrow()
+            .inputs
+            .iter()
+            .filter(|input| matches!(input, Input::Key { key, .. } if key == "a"))
+            .count()
+    };
+    assert_eq!(heard(&backed.bar_seen), 2, "the opener heard both events");
+    assert_eq!(heard(&backed.popup_seen), 0, "the popup heard neither");
+
+    backed.rig.comp.key(node.0, "Escape", "", true);
+    backed.rig.turn();
+    assert!(
+        backed.rig.comp.exists(node.0),
+        "the opener closes the popup, not the host, when it says so"
+    );
+}
+
+#[test]
+fn an_outside_click_tells_the_opener_before_the_popup_is_closed() {
+    let mut backed = backed();
+    let node = backed.open();
+    let catcher = Nid(backed
+        .rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    pointer(&backed.rig, catcher, "press", 900.0, 500.0, 0x110);
+    pointer(&backed.rig, catcher, "release", 900.0, 500.0, 0x110);
+    backed.rig.turn();
+    assert_eq!(*backed.events.borrow(), ["built", "open", "dismiss"]);
+    assert!(!backed.rig.comp.exists(node.0));
+}
+
+#[test]
+fn a_popup_can_be_given_a_new_size_while_it_is_open() {
+    let mut backed = backed();
+    let node = backed.open();
+    let id = backed.opened.borrow().expect("a popup id");
+    backed.handle.resize_popup(id, (260.0, 180.0));
+    backed.rig.turn();
+    assert_eq!(
+        rect_of(&backed.rig, node),
+        (500.0, 100.0, 260.0, 180.0),
+        "the node follows"
+    );
+    let seen = backed.popup_seen.borrow();
+    let last = seen.resizes.last().expect("the content was told");
+    assert_eq!((last.0, last.1), (260.0, 180.0));
+    drop(seen);
+    let written = picture(&mut backed.rig, node);
+    assert_eq!((written.width, written.height), (260, 180));
+}

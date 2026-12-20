@@ -19,6 +19,8 @@
 pub mod blur;
 pub mod content;
 pub mod curve;
+#[cfg(feature = "embed")]
+pub mod embed;
 mod gnoblin_stage;
 pub mod input;
 pub mod look;
@@ -37,7 +39,7 @@ pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
 pub use run::start;
 pub use shell::{
-    Band, Factory, Handle, Motion, Outputs, PopupId, PopupMotion, PopupSpec, Shell, SurfaceId,
-    SurfaceSpec, Waker,
+    Band, Factory, Handle, Hooks, Motion, Outputs, PopupId, PopupMotion, PopupSpec, Shell,
+    SurfaceId, SurfaceSpec, Waker,
 };
 pub use stage::{Nid, OutputInfo, Rgba, Stage};

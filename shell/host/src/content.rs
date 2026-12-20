@@ -211,6 +211,8 @@ pub enum Cursor {
     EwResize,
     /// Resize up and down.
     NsResize,
+    /// Any other CSS cursor name the content's toolkit asks for.
+    Other(&'static str),
 }
 
 impl Cursor {
@@ -227,6 +229,7 @@ impl Cursor {
             Self::Move => "move",
             Self::EwResize => "ew-resize",
             Self::NsResize => "ns-resize",
+            Self::Other(name) => name,
         }
     }
 }
@@ -238,6 +241,8 @@ pub struct Attach {
     pub node: Nid,
     /// The output it is on.
     pub output: crate::stage::OutputInfo,
+    /// Where its node's top left is, in global logical pixels.
+    pub origin: (f64, f64),
     /// The way back to the host.
     pub handle: crate::Handle,
 }
@@ -278,5 +283,16 @@ pub trait Content {
     /// A timed write the host made on this content's node ended.
     fn motion_ended(&mut self, property: &str, completed: bool) {
         let _ = (property, completed);
+    }
+
+    /// Gives the content a way to ask the host for a turn from another thread (a finished task has something to paint).
+    fn set_waker(&mut self, waker: crate::Waker) {
+        let _ = waker;
+    }
+
+    /// Whether the content wants the keyboard now (a text field has the focus). A surface is given the seat's keyboard
+    /// while this is true and no popup holds it.
+    fn wants_keyboard(&self) -> bool {
+        false
     }
 }

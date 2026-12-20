@@ -1,20 +1,17 @@
 //! `hello`: a program plugin that exists to test `bingux-shell-host` in real sessions.
 //!
-//! It shows a bar along the top of every output with one button. Clicking the button opens a popup below it: a card with
-//! rounded corners, a shadow, a border and the blur behind it, and three rows, the last of which closes it. Clicking outside
-//! the popup or pressing Escape closes it too.
+//! It shows a bar along the top of every output with one menu button, drawn by bingux-ui. Clicking the button opens its
+//! menu below it as a popup of the host: a card with rounded corners, a shadow, a border and the blur behind it. A click
+//! outside the menu or Escape closes it, and so does choosing an item.
 //!
 //! ```kdl
 //! hello {
 //!     path "/path/to/bingux-shell-hello"
-//!     popup-width 400    // logical pixels, default 320
-//!     popup-height 600   // default 240
+//!     bar-height 32      // logical pixels, default 32
+//!     menu-items 8       // rows in the menu, default 8
 //!     probe true         // log the time of each frame and of its writing, for docs/desktop-testing.md
 //! }
 //! ```
-//!
-//! The colours are test colours, not the shell's: this plugin draws with the host's placeholder content until a bingux-ui
-//! component can stand in its place.
 //!
 //! With `probe`, each picture is timed from the start of its render to the end of it and logged as
 //! `hello-probe: write ...`; and each presented frame the compositor reports for an output (`frame_sequence`, switched on
@@ -26,33 +23,49 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
 use bingux_shell_host::{
-    Align, Anchor, Attach, Band, Block, Blur, Border, Caps, Content, Cursor, Curve, Damage, Edge,
-    Frame, Handle, Input, Look, Placeholder, PopupId, PopupMotion, PopupSpec, Rect, Rgba, Shadow,
-    Side, Size, SurfaceSpec,
+    Anchor, Attach, Band, Blur, Border, Caps, Content, Cursor, Curve, Damage, Edge, Frame, Input,
+    Look, PopupMotion, Rgba, Shadow, Size, SurfaceSpec, Waker,
 };
+use bingux_ui::embed::Appearance;
 use gnoblin::{Gnoblin, LogLevel, Poster};
 
 /// The bar's height in logical pixels.
 const BAR_HEIGHT: u32 = 32;
 
-/// The bar's one button, in the bar's own logical pixels.
-const BUTTON: Rect = Rect::new(8.0, 4.0, 96.0, 24.0);
-
-const BAR: Rgba = Rgba::new(28, 28, 32, 255);
-const BUTTON_IDLE: Rgba = Rgba::new(70, 120, 200, 255);
-const BUTTON_HOVER: Rgba = Rgba::new(100, 150, 230, 255);
-const BUTTON_PRESSED: Rgba = Rgba::new(40, 90, 170, 255);
-const CARD: Rgba = Rgba::new(34, 34, 40, 190);
-const ROW_IDLE: Rgba = Rgba::new(255, 255, 255, 24);
-const ROW_HOVER: Rgba = Rgba::new(255, 255, 255, 70);
-const ROW_PRESSED: Rgba = Rgba::new(255, 255, 255, 110);
 const EDGE: Rgba = Rgba::new(255, 255, 255, 40);
 const SHADOW: Rgba = Rgba::new(0, 0, 0, 110);
 
-/// The popup rows' height and the gap around them, in logical pixels.
-const ROW: f64 = 40.0;
-const GAP: f64 = 8.0;
+/// What the bar is drawn with.
+mod bar {
+    use bingux_ui::embed::view::{ChildrenExt, Component, ContainerSizeExt, IntoElement, rect};
+    use bingux_ui::prelude::{hstack, menu_button, menu_item, menu_separator, use_tokens};
+    use bingux_ui::style::{Paint, S1, S2, Tw, bg, p};
+
+    /// The bar: one menu button on the theme's background.
+    #[derive(Clone, PartialEq)]
+    pub struct Bar {
+        pub items: usize,
+    }
+
+    impl Component for Bar {
+        fn render(&self) -> impl IntoElement {
+            let tokens = use_tokens();
+            let mut items = Vec::new();
+            for number in 1..=self.items {
+                if number == self.items.div_ceil(2) + 1 {
+                    items.push(menu_separator());
+                }
+                items.push(menu_item(format!("Menu item {number}"), |_| {}));
+            }
+            hstack(S2)
+                .expanded()
+                .tw(&tokens, &[bg(Paint::Bg), p(S1)])
+                .child(rect().child(menu_button("Hello", items)))
+        }
+    }
+}
 
 /// The last picture written, until the compositor presents a frame.
 struct Written {
@@ -127,6 +140,14 @@ impl Content for Probed {
     fn motion_ended(&mut self, property: &str, completed: bool) {
         self.inner.motion_ended(property, completed);
     }
+
+    fn set_waker(&mut self, waker: Waker) {
+        self.inner.set_waker(waker);
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        self.inner.wants_keyboard()
+    }
 }
 
 fn probed(inner: Box<dyn Content>, label: &'static str, poster: Poster) -> Box<dyn Content> {
@@ -138,15 +159,16 @@ fn probed(inner: Box<dyn Content>, label: &'static str, poster: Poster) -> Box<d
     })
 }
 
-/// A config setting that is a whole number of pixels.
-fn pixels(block: &gnoblin::config::Block, name: &str, default: f64) -> f64 {
+/// A config setting that is a whole number.
+fn whole(block: &gnoblin::config::Block, name: &str, default: u32) -> u32 {
     block
         .get(name)
         .ok()
         .flatten()
         .and_then(|node| node.int().ok())
-        .filter(|pixels| *pixels > 0)
-        .map_or(default, |pixels| pixels as f64)
+        .and_then(|number| u32::try_from(number).ok())
+        .filter(|number| *number > 0)
+        .unwrap_or(default)
 }
 
 fn popup_look() -> Look {
@@ -171,50 +193,11 @@ fn popup_look() -> Look {
     }
 }
 
-/// The popup: a card of three rows. The last row closes it.
-fn popup_content(
-    handle: Handle,
-    size: (f64, f64),
-    id: Rc<Cell<Option<PopupId>>>,
-    poster: Poster,
-) -> Box<dyn Content> {
-    let blocks = (0..3)
-        .map(|row| Block {
-            rect: Rect::new(
-                GAP,
-                GAP + f64::from(row) * (ROW + GAP),
-                size.0 - 2.0 * GAP,
-                ROW,
-            ),
-            idle: ROW_IDLE,
-            hover: ROW_HOVER,
-            pressed: ROW_PRESSED,
-        })
-        .collect();
-    let card = Placeholder::new(
-        CARD,
-        blocks,
-        "Hello popup",
-        move |row| {
-            if row == 2
-                && let Some(id) = id.get()
-            {
-                handle.close_popup(id);
-            }
-        },
-        |_| {},
-    );
-    probed(Box::new(card), "popup", poster)
-}
-
 #[gnoblin::main]
 fn main(g: &Gnoblin) -> gnoblin::Result<()> {
     let block = g.config()?;
-    let popup_size = (
-        pixels(&block, "popup-width", 320.0),
-        pixels(&block, "popup-height", 240.0),
-    );
-    let bar_height = pixels(&block, "bar-height", f64::from(BAR_HEIGHT)) as u32;
+    let items = whole(&block, "menu-items", 8) as usize;
+    let bar_height = whole(&block, "bar-height", BAR_HEIGHT);
     let probe = block
         .get("probe")
         .ok()
@@ -256,43 +239,27 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
         );
         spec.exclusive = Some(Edge::Top);
         let factory = Box::new(move |attach: &Attach| -> Box<dyn Content> {
-            let handle = attach.handle.clone();
-            let (origin_x, origin_y) = (attach.output.x, attach.output.y);
-            let block = Block {
-                rect: BUTTON,
-                idle: BUTTON_IDLE,
-                hover: BUTTON_HOVER,
-                pressed: BUTTON_PRESSED,
-            };
-            let bar = Placeholder::new(
-                BAR,
-                vec![block],
-                "Hello bar",
-                move |_| {
-                    let anchor = Rect::new(
-                        origin_x + BUTTON.x,
-                        origin_y + BUTTON.y,
-                        BUTTON.width,
-                        BUTTON.height,
-                    );
-                    let mut popup = PopupSpec::new("hello-popup", anchor, popup_size);
-                    popup.side = Side::Below;
-                    popup.align = Align::Start;
-                    popup.gap = 6.0;
-                    popup.look = popup_look();
-                    popup.grab = true;
-                    popup.motion = Some(PopupMotion {
-                        seconds: 0.18,
-                        curve: Curve::OutCubic,
-                        slide: 8.0,
-                    });
-                    let id = Rc::new(Cell::new(None));
-                    let content = popup_content(handle.clone(), popup_size, Rc::clone(&id), poster);
-                    id.set(Some(handle.open_popup(popup, content)));
-                },
-                |_| {},
+            let popups = EmbedPopups::new(
+                attach.handle.clone(),
+                popup_look(),
+                Some(PopupMotion {
+                    seconds: 0.18,
+                    curve: Curve::OutCubic,
+                    slide: 8.0,
+                }),
             );
-            probed(Box::new(bar), "bar", poster)
+            popups.set_wrap(move |content| probed(content, "popup", poster));
+            let mut content = EmbedContent::new(
+                move || bar::Bar { items },
+                (attach.output.width as f32, bar_height as f32),
+                attach.output.scale,
+                Appearance::default(),
+            );
+            popups.bind(content.id(), attach);
+            content
+                .root_mut()
+                .set_popup_backend(Rc::new(popups.clone()));
+            probed(Box::new(content), "bar", poster)
         });
         shell.add_surface(spec, factory);
     })

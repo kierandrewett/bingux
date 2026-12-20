@@ -12,7 +12,8 @@ name = "bingux-shell-hello"
 path = "src/main.rs"
 
 [dependencies]
-bingux-shell-host = { path = "../../host" }
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-ui.workspace = true
 gnoblin.workspace = true
 
 [lints]
