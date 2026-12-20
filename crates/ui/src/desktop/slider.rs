@@ -18,7 +18,7 @@ use crate::component::ComponentName;
 use super::paint;
 use crate::controls::capture::{CaptureEvent, Phase, use_capture};
 use crate::controls::direction::use_direction;
-use crate::motion::use_tween_curve;
+use crate::motion::{Focusable, use_tween_curve};
 use crate::style::*;
 use crate::surface::{over, use_enabled, use_tokens};
 use crate::typography::TextStyle;
@@ -392,30 +392,10 @@ impl Component for SeekSlider {
                 } else {
                     track_width * position
                 };
-                let ring = handle + S1.px();
-                rect()
-                    .position(
-                        Position::new_absolute()
-                            .top(centre - handle / 2.0)
-                            .left(handle_left),
-                    )
+                let inner = rect()
                     .width(Size::px(handle))
                     .height(Size::px(handle))
-                    .tw(&tokens, &[center()])
-                    .maybe_child(keyboard.then(|| {
-                        rect()
-                            .position(
-                                Position::new_absolute()
-                                    .top((handle - ring) / 2.0)
-                                    .left((handle - ring) / 2.0),
-                            )
-                            .width(Size::px(ring))
-                            .height(Size::px(ring))
-                            .tw(
-                                &tokens,
-                                &[rounded(Radius::Pill), border(Line::Edge(self.accent))],
-                            )
-                    }))
+                    .tw(&tokens, &[center(), rounded(Radius::Pill)])
                     .child(
                         rect()
                             .tw(&tokens, &[w(Dim::SliderThumb), h(Dim::SliderThumb)])
@@ -429,7 +409,13 @@ impl Component for SeekSlider {
                                     border(Line::Edge(paint(DeskPaint::Elevated))),
                                 ],
                             ),
-                    )
+                    );
+                // The ring is the app's, outside the 20 px handle: the row is 36 px tall.
+                inner.focusable(focus()).position(
+                    Position::new_absolute()
+                        .top(centre - handle / 2.0)
+                        .left(handle_left),
+                )
             });
         row
     }
@@ -518,7 +504,8 @@ impl Component for SessionSlider {
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
         let enabled = use_enabled(self.enabled);
-        let focused = enabled && focus() == Focus::Keyboard;
+        let mut hovering = use_state(|| false);
+        let mut pressing = use_state(|| false);
         let handle = Dim::SliderThumb.px();
         let measured = size.read().width();
         let width = if measured > handle {
@@ -542,8 +529,13 @@ impl Component for SessionSlider {
         let capture = use_capture({
             let on_moved = on_moved.clone();
             move |event: CaptureEvent| {
-                if matches!(event.phase, Phase::Start) {
-                    a11y_id.request_focus();
+                match event.phase {
+                    Phase::Start => {
+                        a11y_id.request_focus();
+                        pressing.set(true);
+                    }
+                    Phase::End | Phase::Cancel => pressing.set_if_modified(false),
+                    Phase::Move => {}
                 }
                 if !matches!(event.phase, Phase::Cancel) {
                     on_moved.call(percent_at(event.local.0));
@@ -559,6 +551,19 @@ impl Component for SessionSlider {
             paint(DeskPaint::Muted)
         };
         let handle_x = (fraction * travel).round();
+        // `SessionSlider.qml` has no hover state of its own; the handle swells 10 % under the
+        // pointer and 20 % while held so a hovered and a pressed slider read as such (ST-06).
+        let handle_scale = use_tween_curve(
+            if enabled && pressing() {
+                1.2
+            } else if enabled && hovering() {
+                1.1
+            } else {
+                1.0
+            },
+            DeskMotion::Quick.duration(&tokens),
+            Curve::OutCubic,
+        );
         let labels = rect()
             .tw(
                 &tokens,
@@ -644,24 +649,15 @@ impl Component for SessionSlider {
                     )
                     .child(
                         rect()
+                            .width(Size::px(handle))
+                            .height(Size::px(handle))
+                            .scale(handle_scale)
+                            .tw(&tokens, &[rounded(Radius::Pill), bg(fill_paint), border(Line::Hairline)])
+                            .focusable(focus())
                             .position(
                                 Position::new_absolute()
                                     .top((Dim::Box5.px() - handle) / 2.0)
                                     .left(handle_x),
-                            )
-                            .width(Size::px(handle))
-                            .height(Size::px(handle))
-                            .tw(
-                                &tokens,
-                                &[
-                                    rounded(Radius::Pill),
-                                    bg(fill_paint),
-                                    border(if focused {
-                                        Line::Ring(paint(DeskPaint::Text))
-                                    } else {
-                                        Line::Hairline
-                                    }),
-                                ],
                             ),
                     ),
             )

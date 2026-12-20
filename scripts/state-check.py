@@ -85,6 +85,18 @@ PHONE = lint.PHONE
 # rot. A control that is the same everywhere belongs in `ALLOW` (state_checks/mod.rs).
 ALLOWED: list[dict] = [
     {
+        "rule": "cursor-map",
+        "capture": r"^taxonomy-controls-desktop-controls",
+        "where": r"SeekSlider|SessionSlider",
+        "why": "The shell's sliders show the pointing hand over the track (`SeekSlider.qml`'s HoverHandler and `SessionSlider.qml`'s MouseArea set Qt.PointingHandCursor): parity with the QML shell, which the arrow rule of ST-03 does not know about for a desktop surface.",
+    },
+    {
+        "rule": "touch-target",
+        "capture": r"^taxonomy-(controls-desktop-bar|containers-desktop-surfaces):.*\.phone$",
+        "where": r"Pill|Switch",
+        "why": "The desktop components are laid out at the regular density inside desktop_scope on every window, a phone included (a touch must not grow the bar): the 390 px capture only shows that they fit.",
+    },
+    {
         "rule": "ring-clipped",
         "capture": r"^taxonomy-files",
         "where": r"FileView \(List\)",
