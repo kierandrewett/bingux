@@ -534,7 +534,12 @@ fn a_menu_goes_to_the_hosts_popup_backend_and_is_drawn_in_a_second_root() {
     // The opener hears the host: a dismissal closes the menu, and the next one asks again.
     request.notify(PopupEvent::Dismissed);
     drop(asked);
-    settle(&mut root, &mut pixels);
+    // The menu fades out before it is gone: wait for it, as long as a loaded machine needs.
+    let end = Instant::now() + Duration::from_secs(10);
+    while root.wants_keyboard() && Instant::now() < end {
+        frame(&mut root, &mut pixels);
+        std::thread::sleep(FRAME);
+    }
     assert!(!root.wants_keyboard(), "a dismissed popup is not open");
 }
 
