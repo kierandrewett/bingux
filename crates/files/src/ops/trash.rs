@@ -523,7 +523,9 @@ fn make_trash_dirs(dir: &Path) -> io::Result<()> {
 
 /// Does the tree at `path` weigh more than `limit` bytes? Stops as soon as it
 /// is sure; every entry counts for at least a kibibyte, so a tree of a million
-/// empty files is big too.
+/// empty files is big too. A folder's own size is what its file system says
+/// (a few bytes on tmpfs, a whole block on ext4), not what it holds, so only
+/// a file's length is used.
 fn weighs_more_than(path: &Path, limit: u64) -> bool {
     let mut total = 0u64;
     let mut pending = vec![path.to_path_buf()];
@@ -531,7 +533,8 @@ fn weighs_more_than(path: &Path, limit: u64) -> bool {
         let Ok(meta) = next.symlink_metadata() else {
             continue;
         };
-        total += meta.len().max(1024);
+        let own = if meta.is_file() { meta.len() } else { 0 };
+        total += own.max(1024);
         if total > limit {
             return true;
         }
