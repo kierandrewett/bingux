@@ -1,6 +1,6 @@
 # GTK frame helper
 
-Build only the helper with `bash native/frame/build.sh OUTPUT_DIR`.
+Build only the helper with `bash helpers/frame/build.sh OUTPUT_DIR`.
 Its transport uses the vendored Gnoblin frame SDK and protocol. See
 [window frames](../../docs/window-frames.md) for renderer registration.
 
@@ -9,7 +9,7 @@ Its transport uses the vendored Gnoblin frame SDK and protocol. See
 Run this from the Bingux checkout, with a neighbouring Gnoblin checkout:
 
 ```sh
-GSK_RENDERER=gl bash native/frame/test-strip-readback.sh /tmp/frame-readback --require-strips
+GSK_RENDERER=gl bash helpers/frame/test-strip-readback.sh /tmp/frame-readback --require-strips
 ```
 
 For a different checkout layout, set `GNOBLIN_FRAME_MASK_SOURCE` to Gnoblin's
@@ -47,7 +47,7 @@ does not establish compositor frame pacing or session memory lifetime.
 ## Check title-button layouts
 
 ```sh
-bash native/frame/test-button-layout.sh /tmp/frame-button-layout
+bash helpers/frame/test-button-layout.sh /tmp/frame-button-layout
 ```
 
 This starts a private headless Weston display and an isolated settings bus.

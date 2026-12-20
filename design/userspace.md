@@ -94,7 +94,7 @@ the changes the image needs after it.
 
 ### 2.1 Packages
 
-`bingux-ui` and the other crates (under `apps/`, `crates/`, `services/`, `bsm/` and `native/`) that are not listed below are
+`bingux-ui` and the other crates (under `apps/`, `crates/`, `services/`, `bsm/`, `native/` and `helpers/`) that are not listed below are
 **libraries**: they are linked into the programs and are never installed.
 Confirmed from the manifests: `bingux-ui`, `bingux-files` (the filesystem model
 shared by the file chooser and Files), `bingux-search`, `bingux-data-usage`
@@ -258,7 +258,7 @@ the install exactly.
 
 ## 3. What is in the worktree
 
-The `apps/`, `crates/`, `services/`, `bsm/`, `native/` and `tools/` directories hold every crate and native helper. This table names each one,
+The `apps/`, `crates/`, `services/`, `bsm/`, `native/`, `helpers/` and `tools/` directories hold every crate and native helper. This table names each one,
 what it installs and whether it runs without being opened.
 
 | Crate or file                                                                            | Program                                            | Package                  | Desktop id                                                                  | Installs                                                                                                        | Runtime dependencies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Runs by itself                                                                            |

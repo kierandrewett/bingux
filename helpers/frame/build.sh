@@ -2,8 +2,8 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 output="${1:-$root/build}"
-sdk="${GNOBLIN_FRAME_SDK:-$root/native/frame/vendor}"
-protocol="${GNOBLIN_FRAME_PROTOCOL:-$root/native/frame/vendor/gnoblin-window-frame-v1.xml}"
+sdk="${GNOBLIN_FRAME_SDK:-$root/helpers/frame/vendor}"
+protocol="${GNOBLIN_FRAME_PROTOCOL:-$root/helpers/frame/vendor/gnoblin-window-frame-v1.xml}"
 mkdir -p "$output/frame"
 wayland-scanner client-header "$protocol" "$output/frame/gnoblin-window-frame-v1-client-protocol.h"
 wayland-scanner private-code "$protocol" "$output/frame/protocol.c"
@@ -11,5 +11,5 @@ compiler_flags="$(pkg-config --cflags --libs gtk4 libadwaita-1 wayland-client)" 
 read -r -a compiler_args <<<"$compiler_flags"
 cc -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations \
     -I"$sdk" -I"$output/frame" "$sdk/client.c" "$output/frame/protocol.c" \
-    "$root/native/frame/paint-gtk.c" -o "$output/bingux-frame" \
+    "$root/helpers/frame/paint-gtk.c" -o "$output/bingux-frame" \
     "${compiler_args[@]}" -lm
