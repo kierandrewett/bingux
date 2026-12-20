@@ -146,6 +146,15 @@ pub struct PopupMotion {
     pub curve: Curve,
     /// How far, in logical pixels, the popup slides: it starts this far toward its anchor and ends in place.
     pub slide: f64,
+    /// How long and along which curve it fades out when it closes, when that is not how it opened.
+    pub close: Option<(f64, Curve)>,
+}
+
+impl PopupMotion {
+    /// The duration and curve of the fade out.
+    pub fn closing(&self) -> (f64, Curve) {
+        self.close.unwrap_or((self.seconds, self.curve))
+    }
 }
 
 /// What a popup tells its opener, when the opener is not the plugin's own code (a toolkit root that asked for it).
@@ -1769,17 +1778,18 @@ impl<S: Stage> Shell<S> {
         self.refocus();
         match motion {
             Some(motion) => {
+                let (seconds, curve) = motion.closing();
                 self.animate(
                     node,
                     &Motion {
                         property: "opacity",
                         to: 0.0,
-                        seconds: motion.seconds,
+                        seconds,
                         delay: 0.0,
-                        curve: motion.curve,
+                        curve,
                     },
                 );
-                let grace = Duration::from_secs_f64(motion.seconds) + CLOSE_GRACE;
+                let grace = Duration::from_secs_f64(seconds) + CLOSE_GRACE;
                 self.deadlines.push((now + grace, Deadline::Remove(id)));
             }
             None => self.finish_close(id),
@@ -2011,6 +2021,19 @@ fn clean_damage(damage: &Damage, frame: &Frame) -> Vec<[u32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_popup_closes_as_it_opened_unless_it_says_otherwise() {
+        let mut motion = PopupMotion {
+            seconds: 0.16,
+            curve: Curve::OutCubic,
+            slide: 0.0,
+            close: None,
+        };
+        assert_eq!(motion.closing(), (0.16, Curve::OutCubic));
+        motion.close = Some((0.12, Curve::Linear));
+        assert_eq!(motion.closing(), (0.12, Curve::Linear));
+    }
 
     #[test]
     fn damage_is_clipped_merged_and_dropped_when_it_covers_everything() {

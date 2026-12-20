@@ -62,12 +62,14 @@ pub fn card_look() -> Look {
     }
 }
 
-/// How the card appears and goes: it fades in over 160 ms along out cubic (`Theme.popupOpenMotion`).
+/// How the card appears and goes: it fades in over 160 ms and out over 120 ms, both along out cubic (`Theme.popupOpenMotion`,
+/// `Theme.popupCloseMotion`).
 pub fn card_motion() -> PopupMotion {
     PopupMotion {
         seconds: 0.16,
         curve: Curve::OutCubic,
         slide: 0.0,
+        close: Some((0.12, Curve::OutCubic)),
     }
 }
 

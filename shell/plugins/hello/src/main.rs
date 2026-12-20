@@ -266,6 +266,7 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
                     seconds: 0.18,
                     curve: Curve::OutCubic,
                     slide: 8.0,
+                    close: None,
                 }),
             );
             popups.set_wrap(move |content| probed(content, "popup", poster));

@@ -1016,6 +1016,7 @@ fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_
         seconds: 0.18,
         curve: Curve::OutCubic,
         slide: 8.0,
+        close: None,
     };
     let mut popups = with_popup(move || PopupSpec {
         motion: Some(motion),
@@ -1072,6 +1073,7 @@ fn a_closing_popup_is_removed_at_its_deadline_if_the_compositor_never_says_it_en
         seconds: 0.1,
         curve: Curve::Linear,
         slide: 0.0,
+        close: None,
     };
     let mut popups = with_popup(move || PopupSpec {
         motion: Some(motion),
@@ -1095,6 +1097,7 @@ fn a_cancelled_open_does_not_remove_a_popup_that_is_closing() {
         seconds: 0.2,
         curve: Curve::Linear,
         slide: 0.0,
+        close: None,
     };
     let mut popups = with_popup(move || PopupSpec {
         motion: Some(motion),
