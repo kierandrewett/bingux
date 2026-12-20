@@ -553,3 +553,42 @@ fn the_menu_keeps_off_the_bar_the_dock_and_the_edges_and_never_flips() {
         }
     }
 }
+
+#[test]
+fn an_output_that_changes_mode_still_shows_the_picture() {
+    let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 1024.0, 768.0), 1.0)], true);
+    setup
+        .rig
+        .comp
+        .external_set(ONE, "width", MirrorValue::Double(1920.0));
+    setup
+        .rig
+        .comp
+        .external_set(ONE, "height", MirrorValue::Double(1080.0));
+    setup.rig.turn();
+    setup.rig.advance(Duration::from_millis(40));
+    setup.show("/pictures/1.png");
+    let sizes: Vec<(u32, u32)> = setup
+        .decodes
+        .asked
+        .borrow()
+        .iter()
+        .map(|(ticket, _)| ticket.pixels)
+        .collect();
+    assert_eq!(sizes, [(1920, 1080)], "decoded for the new mode");
+    setup.answer();
+    // A surface made again is named for the time it is made, because the compositor gives a name just freed its old node.
+    let made = |what: &str| {
+        (2..8)
+            .find_map(|n| setup.rig.comp.named(&format!("bingux-wallpaper b DP-1 ({n}) {what}")))
+            .map(Nid)
+            .expect("the surface was made again")
+    };
+    let tile = made("tile 0");
+    let held = rows(&setup.rig, tile);
+    assert_eq!((held.0, held.1), (1920, 1080));
+    assert_eq!(pixel(&held, 5, 5), [5, 5, 1, 255], "the picture is drawn, not clear");
+    let layer = made("layer");
+    assert_eq!(setup.rig.comp.number(layer.0, "opacity"), 1.0);
+    assert_eq!(setup.rig.warnings(), Vec::<String>::new());
+}

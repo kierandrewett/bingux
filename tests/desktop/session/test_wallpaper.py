@@ -297,7 +297,7 @@ def test_a_change_crossfades_and_never_shows_the_background(request, start, rend
 
 def popup_box(session: Session, shot_before, shot_after) -> tuple[int, int, int, int] | None:
     """The bounding box of what changed between two screenshots: the menu card."""
-    changed = np.abs(shot_after.pixels[..., :3].astype(np.int16) - shot_before.pixels[..., :3].astype(np.int16)).max(axis=-1) > 12
+    changed = np.abs(shot_after.pixels[..., :3].astype(np.int16) - shot_before.pixels[..., :3].astype(np.int16)).max(axis=-1) > 5
     rows, columns = np.where(changed)
     if rows.size == 0:
         return None

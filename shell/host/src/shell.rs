@@ -592,6 +592,8 @@ pub struct Shell<S: Stage> {
     cursor: Option<Cursor>,
     focus: Focus,
     deadlines: Vec<(Instant, Deadline)>,
+    /// How many times each cover surface has been made on each output: a node made again must not be named as the last one was.
+    incarnations: BTreeMap<(SurfaceId, Nid), u32>,
     woken: Arc<AtomicBool>,
     notify: Arc<dyn Fn() + Send + Sync>,
 }
@@ -620,6 +622,7 @@ impl<S: Stage> Shell<S> {
                 grab: None,
             },
             deadlines: Vec::new(),
+            incarnations: BTreeMap::new(),
             woken: Arc::new(AtomicBool::new(false)),
             notify: Arc::new(|| {}),
         }
@@ -1259,7 +1262,19 @@ impl<S: Stage> Shell<S> {
         } else {
             output.connector.clone()
         };
-        let name = format!("{} {tag}", self.surfaces[index].spec.name);
+        // The compositor hands a node made under the name of one just destroyed the destroyed one's id, so a node made again is
+        // named for the time it is.
+        let made = {
+            let key = (self.surfaces[index].id, output.id);
+            let count = self.incarnations.entry(key).or_insert(0);
+            *count += 1;
+            *count
+        };
+        let name = if made == 1 {
+            format!("{} {tag}", self.surfaces[index].spec.name)
+        } else {
+            format!("{} {tag} ({made})", self.surfaces[index].spec.name)
+        };
         let (band, accepts, draws) = {
             let spec = &self.surfaces[index].spec;
             (spec.band, spec.input, spec.draws)
@@ -1443,6 +1458,11 @@ impl<S: Stage> Shell<S> {
                         pane.ask();
                     }
                 }
+                Request::Set { node, .. }
+                | Request::SetScale { node, .. }
+                | Request::Zoom { node, .. }
+                | Request::Raise(node)
+                    if !self.is_ours(node) => {}
                 Request::Set {
                     node,
                     property,
@@ -1478,6 +1498,19 @@ impl<S: Stage> Shell<S> {
             }
         }
         any
+    }
+
+    /// Whether `node` is one the shell has made and not taken away: a request that names another (a surface that was made again
+    /// between the request and the turn that serves it) is dropped.
+    fn is_ours(&self, node: Nid) -> bool {
+        self.panes.contains_key(&node)
+            || self.popups.iter().any(|popup| popup.node == node)
+            || self.surfaces.iter().any(|surface| {
+                surface
+                    .slots
+                    .values()
+                    .any(|slot| slot.node == node || slot.layer == Some(node))
+            })
     }
 
     /// Plays `motion` on `node`.
