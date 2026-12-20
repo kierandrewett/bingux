@@ -26,7 +26,7 @@ fn on_flat_stage(child: impl IntoElement) -> Element {
 
 /// A popup card that holds `rows`, drawn in the tree.
 fn card(rows: Vec<Element>) -> Element {
-    popup_card(vstack(S2).children(rows)).into_element()
+    popup_card(vstack(S2).children(rows)).width(Dim::Menu).into_element()
 }
 
 // ---- Tokens ---------------------------------------------------------------
@@ -248,8 +248,9 @@ pub const PILL: &[Spec] = &[
 
 pub const BAR_CONTROL: &[Spec] = &[Spec::forced("Every state of the face", || {
     let tokens = use_tokens();
-    let mut row = hstack(S2);
-    for (name, state) in [
+    let mut first = hstack(S2);
+    let mut second = hstack(S2);
+    for (index, (name, state)) in [
         ("Rest", BarState::default()),
         (
             "Hover",
@@ -279,18 +280,28 @@ pub const BAR_CONTROL: &[Spec] = &[Spec::forced("Every state of the face", || {
                 ..BarState::default()
             },
         ),
-    ] {
-        row = row.child(
-            bar_control_surface(
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let face = bar_control_surface(
                 state,
                 DESK_CAPTION
                     .in_ink(Ink::Desk(DeskPaint::Text))
                     .label(&tokens, name),
             )
-            .face_padding(space::BAR_INSET),
-        );
+        .face_padding(space::BAR_INSET);
+        if index < 3 {
+            first = first.child(face);
+        } else {
+            second = second.child(face);
+        }
     }
-    on_stage(bar(vec![row.into_element()]))
+    on_stage(
+        vstack(S2)
+            .child(bar(vec![first.into_element()]))
+            .child(bar(vec![second.into_element()])),
+    )
 })];
 
 pub const ICON_BUTTON: &[Spec] = &[
