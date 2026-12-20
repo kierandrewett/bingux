@@ -110,7 +110,7 @@ pub const SIZES: &[Spec] = &[
                     .tw(&tokens, &[items(Align::Center)])
                     .child(
                         rect()
-                            .tw(&tokens, &[w(Dim::Box24), h(Dim::Box1)])
+                            .tw(&tokens, &[w(Dim::Box24)])
                             .child(typography::CODE.label(&tokens, name)),
                     )
                     .child(
