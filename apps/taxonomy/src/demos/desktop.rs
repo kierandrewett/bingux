@@ -62,23 +62,25 @@ pub const COLOURS: &[Spec] = &[Spec::forced(
         let mut column = vstack(S2);
         for (name, paint) in PAINTS.iter().filter(|(name, _)| name.starts_with("Desk(")) {
             column = column.child(
-                hstack(S3)
-                    .tw(&tokens, &[w_full(), items(Align::Center)])
+                vstack(S1)
                     .child(
-                        rect().tw(&tokens, &[w_flex(), max_w(Dim::Field)]).child(
-                            typography::BODY
-                                .label(&tokens, name.to_string())
-                                .max_lines(1)
-                                .text_overflow(TextOverflow::Ellipsis),
-                        ),
+                        typography::BODY
+                            .label(&tokens, name.to_string())
+                            .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis),
                     )
-                    .child(chip(paint.color(&dark)))
-                    .child(chip(paint.color(&light)))
-                    .child(chip(paint.color(&flat)))
                     .child(
-                        typography::CODE
-                            .in_ink(Ink::Muted)
-                            .label(&tokens, colour_to_hex(paint.color(&dark))),
+                        hstack(S3)
+                            .tw(&tokens, &[items(Align::Center)])
+                            .child(chip(paint.color(&dark)))
+                            .child(chip(paint.color(&light)))
+                            .child(chip(paint.color(&flat)))
+                            .child(
+                                typography::CODE
+                                    .in_ink(Ink::Muted)
+                                    .label(&tokens, colour_to_hex(paint.color(&dark)))
+                                    .max_lines(1),
+                            ),
                     ),
             );
         }
