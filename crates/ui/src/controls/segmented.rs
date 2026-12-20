@@ -427,9 +427,6 @@ impl Component for Segment {
             .maybe(self.desktop, |element| {
                 element.tw(&tokens, &[min_w(Dim::SegmentMin)])
             })
-            .maybe(self.desktop && focus() == Focus::Keyboard, |element| {
-                element.tw(&tokens, &[border(Line::Edge(Paint::Accent))])
-            })
             .maybe(enabled, |element| {
                 element
                     .on_pointer_enter(move |_| hovering.set(true))
@@ -474,9 +471,9 @@ impl Component for Segment {
                 .label(&tokens, self.text.clone())
                 .max_lines(1),
             );
-        // The shell's segment draws its own 1 px focus line; the app's has the ring.
+        // The shell's segment has the ring inside its face, so the 32 px rail never clips it.
         let segment = if self.desktop {
-            segment
+            segment.focusable_inside(focus())
         } else {
             segment.focusable(focus())
         };
