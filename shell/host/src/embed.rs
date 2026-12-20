@@ -75,13 +75,17 @@ impl Deref for Held {
     type Target = EmbedRoot;
 
     fn deref(&self) -> &EmbedRoot {
-        self.0.as_ref().expect("a content holds its root until it is dropped")
+        self.0
+            .as_ref()
+            .expect("a content holds its root until it is dropped")
     }
 }
 
 impl DerefMut for Held {
     fn deref_mut(&mut self) -> &mut EmbedRoot {
-        self.0.as_mut().expect("a content holds its root until it is dropped")
+        self.0
+            .as_mut()
+            .expect("a content holds its root until it is dropped")
     }
 }
 
@@ -226,7 +230,10 @@ impl Content for EmbedContent {
 
     fn next_frame_due(&self) -> Option<Instant> {
         let root = self.root.next_frame_due();
-        let prune = self.popups.as_ref().and_then(|popups| popups.inner.next_prune());
+        let prune = self
+            .popups
+            .as_ref()
+            .and_then(|popups| popups.inner.next_prune());
         match (root, prune) {
             (Some(root), Some(prune)) => Some(root.min(prune)),
             (root, prune) => root.or(prune),
@@ -313,7 +320,9 @@ fn memory_pressure() -> bool {
         .ok()
         .and_then(|text| {
             let some = text.lines().find(|line| line.starts_with("some "))?;
-            let avg10 = some.split_whitespace().find_map(|field| field.strip_prefix("avg10="))?;
+            let avg10 = some
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix("avg10="))?;
             avg10.parse::<f64>().ok()
         })
         .is_some_and(|avg10| avg10 >= 5.0)
@@ -428,11 +437,19 @@ impl Inner {
 
     /// When the oldest kept root is due to go.
     fn next_prune(&self) -> Option<Instant> {
-        self.pool.borrow().iter().map(|kept| kept.since + KEEP).min()
+        self.pool
+            .borrow()
+            .iter()
+            .map(|kept| kept.since + KEEP)
+            .min()
     }
 
     /// Makes the spec and the content of the popup `token` asked for, in the host's turn.
-    fn build(self: &Rc<Self>, token: Token, request: OpenRequest) -> Option<(PopupSpec, Box<dyn Content>)> {
+    fn build(
+        self: &Rc<Self>,
+        token: Token,
+        request: OpenRequest,
+    ) -> Option<(PopupSpec, Box<dyn Content>)> {
         let notify = request.notifier();
         let parent = request.parent();
         let (root_id, origin, parent_popup) = match parent {

@@ -791,6 +791,170 @@ fn a_popup_root_that_was_kept_shows_the_next_open_of_its_menu_as_a_new_one_does(
     );
 }
 
+/// A bar with a spot at the left that adds one to a counter, and a menu button whose first row reads the counter.
+#[derive(PartialEq, Clone)]
+struct CountingBar;
+
+impl Component for CountingBar {
+    fn render(&self) -> impl IntoElement {
+        let _ = use_tokens();
+        let mut count = use_state(|| 0_u32);
+        rect()
+            .expanded()
+            .horizontal()
+            .child(
+                rect()
+                    .width(Size::px(60.0))
+                    .height(Size::px(40.0))
+                    .background(Color::from_rgb(200, 40, 40))
+                    .on_pointer_down(move |_: Event<PointerEventData>| *count.write() += 1),
+            )
+            .child(crate::shell::menu::menu_button(
+                "Hello",
+                vec![
+                    menu_item(format!("Row number {}", count.read()), |_| {}),
+                    menu_item("Two", |_| {}),
+                    menu_item("Three", |_| {}),
+                ],
+            ))
+    }
+}
+
+fn click_at(root: &mut EmbedRoot, pixels: &mut Vec<u8>, x: f32, y: f32) {
+    root.pointer_move(x, y);
+    root.pointer_down(x, y, PointerButton::Left);
+    root.pointer_up(x, y, PointerButton::Left);
+    settle(root, pixels);
+}
+
+fn wait_until_closed(root: &mut EmbedRoot, pixels: &mut Vec<u8>) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while root.wants_keyboard() && Instant::now() < end {
+        frame(root, pixels);
+        std::thread::sleep(FRAME);
+    }
+    assert!(!root.wants_keyboard(), "the menu closed");
+}
+
+/// The popup root of the `at`th popup `host` was asked for, as a host mounts it.
+fn popup_root_of(host: &TestHost, at: usize) -> EmbedRoot {
+    let asked = host.asked.borrow();
+    let (token, request) = asked.get(at).expect("the popup was asked for");
+    EmbedRoot::popup(request, *token, 1.0)
+}
+
+/// Shows the newest popup `host` was asked for in `kept`, the root of an earlier one, the way the host does: the saved
+/// frame if the tree shows what it showed, a paint if it does not. Returns what a new root of the request settles to
+/// and whether the saved frame was used; asserts the kept root ends in the same pixels.
+fn reopen_and_compare(host: &TestHost, kept: &mut EmbedRoot, saved: &[u8]) -> (Vec<u8>, bool) {
+    let asked = host.asked.borrow();
+    let (token, request) = asked.last().expect("the menu was asked for again");
+    assert!(
+        kept.reopen_popup(request, *token),
+        "the root can show the next open"
+    );
+    let mut fresh = EmbedRoot::popup(request, *token, 1.0);
+    let mut fresh_pixels = Vec::new();
+    settle(&mut fresh, &mut fresh_pixels);
+
+    kept.tick(Instant::now());
+    let mut shown = vec![0_u8; kept.pixel_buffer_len()];
+    let restored = kept.restore_frame(&mut shown, saved).is_some();
+    if restored {
+        assert_eq!(
+            shown, fresh_pixels,
+            "the saved frame was put back, and it is not what a new root draws"
+        );
+    } else {
+        kept.render(&mut shown);
+    }
+    settle(kept, &mut shown);
+    assert_eq!(
+        shown, fresh_pixels,
+        "the kept root (saved frame used: {restored}) ends in other pixels than a new root"
+    );
+    (fresh_pixels, restored)
+}
+
+#[test]
+fn a_kept_root_shows_a_menu_whose_rows_changed_between_opens_as_a_new_root_does() {
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| CountingBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    root.set_popup_backend(host.clone());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    click_at(&mut root, &mut pixels, 100.0, 20.0);
+    let mut kept = popup_root_of(&host, 0);
+    let mut kept_pixels = Vec::new();
+    settle(&mut kept, &mut kept_pixels);
+    let saved = kept_pixels.clone();
+
+    host.asked.borrow()[0].1.notify(PopupEvent::Dismissed);
+    wait_until_closed(&mut root, &mut pixels);
+    // A state of the bar changes what its menu's first row says.
+    click_at(&mut root, &mut pixels, 30.0, 20.0);
+    click_at(&mut root, &mut pixels, 100.0, 20.0);
+    assert_eq!(host.asked.borrow().len(), 2, "the menu opened again");
+
+    let (fresh, _) = reopen_and_compare(&host, &mut kept, &saved);
+    assert_ne!(saved, fresh, "the new menu is not the saved one: the test changed a row");
+}
+
+#[test]
+fn a_kept_root_whose_last_frame_had_a_lit_row_shows_no_lit_row_when_it_opens_again() {
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| ButtonBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    root.set_popup_backend(host.clone());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    click_at(&mut root, &mut pixels, 30.0, 20.0);
+    let mut kept = popup_root_of(&host, 0);
+    let mut kept_pixels = Vec::new();
+    settle(&mut kept, &mut kept_pixels);
+    let at_rest = kept_pixels.clone();
+
+    press_key(&mut root, &mut pixels, &mut kept, &mut kept_pixels, "Down");
+    assert_ne!(at_rest, kept_pixels, "Down lights a row");
+    let saved = kept_pixels.clone();
+
+    host.asked.borrow()[0].1.notify(PopupEvent::Dismissed);
+    wait_until_closed(&mut root, &mut pixels);
+    click_at(&mut root, &mut pixels, 30.0, 20.0);
+    let (fresh, _) = reopen_and_compare(&host, &mut kept, &saved);
+    assert_eq!(fresh, at_rest, "a new root of the menu has no row lit");
+}
+
+#[test]
+fn a_kept_root_of_a_menu_closed_by_choosing_a_row_shows_it_at_rest_when_it_opens_again() {
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| ButtonBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    root.set_popup_backend(host.clone());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    click_at(&mut root, &mut pixels, 30.0, 20.0);
+    let mut kept = popup_root_of(&host, 0);
+    let mut kept_pixels = Vec::new();
+    settle(&mut kept, &mut kept_pixels);
+    let at_rest = kept_pixels.clone();
+
+    // The press is in the card, the choice closes the menu, and the card is repainted on its way out.
+    kept.pointer_move(60.0, 30.0);
+    kept.pointer_down(60.0, 30.0, PointerButton::Left);
+    settle(&mut root, &mut pixels);
+    settle(&mut kept, &mut kept_pixels);
+    kept.pointer_up(60.0, 30.0, PointerButton::Left);
+    settle(&mut root, &mut pixels);
+    settle(&mut kept, &mut kept_pixels);
+    wait_until_closed(&mut root, &mut pixels);
+    frame(&mut kept, &mut kept_pixels);
+    let saved = kept_pixels.clone();
+
+    click_at(&mut root, &mut pixels, 30.0, 20.0);
+    assert_eq!(host.asked.borrow().len(), 2, "the menu opened again");
+    let (fresh, _) = reopen_and_compare(&host, &mut kept, &saved);
+    assert_eq!(fresh, at_rest, "a new root of the menu is at rest");
+}
+
 #[test]
 fn a_resize_and_a_new_scale_are_a_whole_new_frame() {
     let mut root = EmbedRoot::new(|| Rows.into_element(), (200.0, 100.0), 1.0, appearance());
