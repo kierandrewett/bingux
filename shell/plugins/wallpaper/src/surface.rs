@@ -1,0 +1,220 @@
+//! The wallpaper's surfaces on the host: one tile content per piece of an output's layer, all sharing the output's [`Stage`].
+//!
+//! A layer is a cover surface of the host: a frame that clips, a layer node that the motion is played on, and a buffer node per
+//! tile (one, unless the picture passes Gnoblin's limits on a buffer). Each tile content copies its piece out of the decoded
+//! picture into the host's frame, and only when the picture of its layer changed. The fades and the zoom are not drawn: the
+//! stage's ops become timed writes on the layer node, which the compositor plays.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Instant;
+
+use bingux_shell_host::{
+    Attach, Caps, Content, Curve, Damage, Frame, Handle, Input, Motion, Rect, Waker, Zoom,
+};
+
+use crate::stage::{Nodes, Op, Settings, Stage, Ticket};
+
+/// Where a picture is decoded: off the plugin's thread, with the answer given back to [`Stage::decoded`].
+pub trait Backend {
+    /// Decodes `path` covering `ticket.pixels`, and delivers the result for `ticket`.
+    fn decode(&self, ticket: Ticket, path: PathBuf);
+}
+
+/// What an output's layers and tiles share.
+pub struct Shared {
+    /// The two layers.
+    pub stage: Stage,
+    handle: Option<Handle>,
+    waker: Option<Waker>,
+    backend: Rc<dyn Backend>,
+    /// What the environment says about motion; the compositor's own setting is added when a tile is sized.
+    base: Settings,
+    /// The output's size in logical pixels.
+    size: (f64, f64),
+    /// The host's last time.
+    now: Instant,
+}
+
+/// The shared state of one output.
+pub type Output = Rc<RefCell<Shared>>;
+
+impl Shared {
+    /// The state of an output of `size` logical pixels.
+    pub fn new(
+        output: bingux_shell_host::Nid,
+        size: (f64, f64),
+        base: Settings,
+        backend: Rc<dyn Backend>,
+    ) -> Self {
+        Self {
+            stage: Stage::new(output, base),
+            handle: None,
+            waker: None,
+            backend,
+            base,
+            size,
+            now: Instant::now(),
+        }
+    }
+
+    /// Does what the stage asked for since the last call.
+    pub fn apply(&mut self) {
+        for op in self.stage.take_ops() {
+            match op {
+                Op::Decode(ticket, path) => self.backend.decode(ticket, path),
+                op => {
+                    let Some(handle) = &self.handle else {
+                        continue;
+                    };
+                    match op {
+                        Op::Raise(node) => handle.raise(node),
+                        Op::Opacity(node, value) => handle.set_number(node, "opacity", value),
+                        Op::Scale(node, value) => handle.set_scale(node, value),
+                        Op::Fade(node, seconds) => handle.animate(
+                            node,
+                            Motion {
+                                property: "opacity",
+                                to: 1.0,
+                                seconds,
+                                delay: 0.0,
+                                curve: Curve::OutCubic,
+                            },
+                        ),
+                        Op::Zoom(node, from, seconds) => handle.zoom(
+                            node,
+                            Zoom {
+                                from,
+                                to: 1.0,
+                                seconds,
+                                delay: 0.0,
+                                curve: Curve::OutCubic,
+                            },
+                        ),
+                        Op::Decode(..) => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Asks the shell for a turn, so the contents see what changed.
+    pub fn wake(&self) {
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
+    }
+
+    /// A tile of `layer` was made on this output.
+    pub fn attach(&mut self, layer: usize, attach: &Attach) {
+        self.handle = Some(attach.handle.clone());
+        self.size = (attach.output.width, attach.output.height);
+        self.stage.set_nodes(
+            layer,
+            Nodes {
+                layer: attach.node,
+                frame: attach.stack,
+            },
+        );
+        self.apply();
+    }
+
+    /// The pixels of the output at `scale`: what every picture is decoded at.
+    fn pixels(&self, scale: f64) -> (u32, u32) {
+        let side = |logical: f64| (logical * scale).ceil().max(1.0) as u32;
+        (side(self.size.0), side(self.size.1))
+    }
+
+    /// The motion setting is the environment's, the compositor's, and the renderer's: without programs it is the software
+    /// renderer, which the QML treats as reduced motion too.
+    fn sized(&mut self, scale: f64, caps: &Caps) {
+        let reduced = self.base.reduced || caps.reduced_motion || !caps.program;
+        self.stage.set_settings(Settings {
+            reduced,
+            ..self.base
+        });
+        let pixels = self.pixels(scale);
+        self.stage.set_pixels(pixels, self.now);
+        self.apply();
+    }
+}
+
+/// One tile of one layer of an output.
+pub struct TileContent {
+    shared: Output,
+    layer: usize,
+    /// Its piece of the output, in the output's logical pixels.
+    tile: Rect,
+    scale: f64,
+    /// What was last drawn: the picture's version and the frame's size.
+    drawn: Option<(u64, (u32, u32))>,
+}
+
+impl TileContent {
+    /// The content of the tile `attach` describes, on `layer` of the output `shared`.
+    pub fn new(shared: Output, layer: usize, attach: &Attach) -> Self {
+        shared.borrow_mut().attach(layer, attach);
+        Self {
+            shared,
+            layer,
+            tile: attach.tile,
+            scale: attach.output.scale,
+            drawn: None,
+        }
+    }
+}
+
+impl Content for TileContent {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.tile.width = width;
+        self.tile.height = height;
+        self.scale = scale;
+        self.drawn = None;
+        self.shared.borrow_mut().sized(scale, caps);
+    }
+
+    fn input(&mut self, _input: &Input) {}
+
+    fn tick(&mut self, now: Instant) {
+        let mut shared = self.shared.borrow_mut();
+        shared.now = now;
+        shared.stage.advance(now);
+        shared.apply();
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        self.shared.borrow().stage.next_due()
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        let shared = self.shared.borrow();
+        let layer = shared.stage.layer(self.layer);
+        let key = (layer.version, (frame.width(), frame.height()));
+        if self.drawn == Some(key) {
+            return Damage::none();
+        }
+        self.drawn = Some(key);
+        let (frame_width, frame_height) = (frame.width() as usize, frame.height() as usize);
+        let rows = frame.rows_mut();
+        rows.fill(0);
+        if let Some(picture) = &layer.picture {
+            let left = (self.tile.x * self.scale).round().max(0.0) as usize;
+            let top = (self.tile.y * self.scale).round().max(0.0) as usize;
+            let (width, height) = (picture.width as usize, picture.height as usize);
+            if left < width && top < height {
+                let columns = frame_width.min(width - left) * 4;
+                for row in 0..frame_height.min(height - top) {
+                    let from = ((top + row) * width + left) * 4;
+                    let to = row * frame_width * 4;
+                    rows[to..to + columns].copy_from_slice(&picture.rows[from..from + columns]);
+                }
+            }
+        }
+        Damage::full(frame)
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        self.shared.borrow_mut().waker = Some(waker);
+    }
+}

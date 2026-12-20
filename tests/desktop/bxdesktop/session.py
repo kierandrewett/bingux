@@ -180,6 +180,8 @@ class Session:
     config: SessionConfig = field(default_factory=SessionConfig)
     services: tuple[str, ...] = ("bingux-statusd",)
     env: dict[str, str] = field(default_factory=dict)  # extra variables for everything in the session
+    # Files to put in the session's home before anything starts, by path relative to it (`.config/bingux/bingux.toml`).
+    home_files: dict[str, bytes | str] = field(default_factory=dict)
 
     root: Path = field(init=False)
     display: str = field(init=False, default="")  # the Wayland socket Gnoblin made, once it exists
@@ -328,6 +330,10 @@ class Session:
         config = home / ".config" / "gnoblin"
         config.mkdir(parents=True)
         (config / "config.kdl").write_text(self._config().render())
+        for relative, content in self.home_files.items():
+            target = home / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content if isinstance(content, bytes) else content.encode())
         # The commands the autostart names, as the packaged launchers run them.
         for command, entry in (
             ("bingux", ""),
@@ -717,15 +723,15 @@ class Session:
     def click(
         self, x: int | None = None, y: int | None = None, button: str = "left", settle: float = 0.3, hold: float = 0.08
     ) -> None:
-        """Press and release the left button, at (x, y) when given. The virtual pointer has only that button."""
+        """Press and release a button (`left`, `right` or `middle`), at (x, y) when given."""
         assert self._pointer is not None, "the session has no pointer"
-        if button != "left":
-            raise SessionError("the virtual pointer (tests/lib/virtual-pointer.c) has only the left button")
+        if button not in ("left", "right", "middle"):
+            raise SessionError(f"the virtual pointer has no {button!r} button")
         if x is not None and y is not None:
             self.move(x, y)
-        self._pointer.send("press")
+        self._pointer.send(f"press {button}")
         time.sleep(hold)  # toolkits that handle press and release on separate frames drop a zero-length click
-        self._pointer.send("release")
+        self._pointer.send(f"release {button}")
         time.sleep(settle)
 
     def settled(
