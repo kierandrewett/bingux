@@ -14,6 +14,7 @@ use super::control::{ControlState, control_surface};
 use super::symbolic::symbolic_icon;
 use super::tooltip::AnchorRect;
 use crate::controls::press::use_press;
+use crate::motion::Focusable;
 use crate::motion::use_tween_curve;
 use crate::style::desktop::space;
 use crate::style::*;
@@ -54,6 +55,7 @@ pub fn bar_control_surface(state: BarState, content: impl Into<Element>) -> BarC
         padding: Space::new(0.0, 0.0),
         width: None,
         fill_width: false,
+        focus: None,
     }
 }
 
@@ -65,9 +67,18 @@ pub struct BarControlSurface {
     padding: Space,
     width: Option<Dim>,
     fill_width: bool,
+    focus: Option<Focus>,
 }
 
 impl BarControlSurface {
+    /// Draw the keyboard focus ring inside the face while `focus` is keyboard focus. The QML
+    /// shows focus as the hover layer alone; the ring is added so a keyboard user sees it on
+    /// any wallpaper, and it is drawn inside the face so a tight buffer never clips it.
+    pub fn focus(mut self, focus: Focus) -> Self {
+        self.focus = Some(focus);
+        self
+    }
+
     /// Room beside the content inside the face. The QML pill's `horizontalPadding` (6 px) is
     /// this and the 3 px inset together: pass the difference, [`space::BAR_PAD`] less
     /// [`space::BAR_INSET`] (3 px).
@@ -99,8 +110,8 @@ impl Component for BarControlSurface {
                 outer.tw(&tokens, &[w(self.width.unwrap_or(Dim::Box8))])
             })
             .maybe(self.fill_width, |outer| outer.tw(&tokens, &[w_full()]))
-            .child(
-                rect()
+            .child({
+                let face = rect()
                     .tw(
                         &tokens,
                         &[
@@ -114,8 +125,12 @@ impl Component for BarControlSurface {
                     .maybe(self.fill_width || self.width.is_some(), |face| {
                         face.tw(&tokens, &[w_full()])
                     })
-                    .child(self.content.clone()),
-            )
+                    .child(self.content.clone());
+                match self.focus {
+                    Some(focus) => face.focusable_inside(focus),
+                    None => face,
+                }
+            })
     }
 }
 
@@ -237,6 +252,11 @@ impl Component for Pill {
             (self.horizontal_padding.fixed_px() - space::BAR_INSET.fixed_px()).max(0.0),
             0.0,
         ));
+        let surface = if self.on_press.is_some() {
+            surface.focus(focus())
+        } else {
+            surface
+        };
         let surface = if self.panel_layout {
             surface.fill_width()
         } else {
@@ -384,11 +404,9 @@ impl Component for DeskIconButton {
                 on_hover.call(Some(AnchorRect::of(&area.peek())));
             }
         });
-        let ink = if enabled {
-            DeskPaint::Text
-        } else {
-            DeskPaint::Muted
-        };
+        // Disabled is dimmed to the app's 45 % (ST-04), not recoloured: the QML's muted glyph is
+        // 69 % of the text colour, which a screen full of controls does not read as unavailable.
+        let ink = DeskPaint::Text;
         let glyph = rect().scale(scale).child(
             symbolic_icon(self.icon.clone())
                 .size(IconSize::Control)
@@ -405,6 +423,7 @@ impl Component for DeskIconButton {
                 glyph,
             )
             .width(Dim::Box8)
+            .focus(focus())
             .into_element()
         } else {
             control_surface(
@@ -415,16 +434,18 @@ impl Component for DeskIconButton {
                     pressed: pressing(),
                     selected: self.highlighted,
                     enabled,
-                    focused,
+                    focused: false,
                 },
                 Radius::Inner,
             )
             .tw(&tokens, &[center()])
             .child(glyph)
+            .focusable_inside(focus())
             .into_element()
         };
         rect()
             .component("DeskIconButton")
+            .maybe(!enabled, |button| button.opacity(DISABLED_OPACITY))
             .a11y_id(a11y_id)
             .a11y_focusable(enabled)
             .a11y_enabled(enabled)

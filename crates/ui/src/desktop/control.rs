@@ -7,6 +7,7 @@ use crate::component::ComponentName;
 
 use super::symbolic::symbolic_icon;
 use crate::controls::press::use_press;
+use crate::motion::Focusable;
 use crate::controls::{Segmented, Switch};
 use crate::style::desktop::space;
 use crate::style::*;
@@ -98,7 +99,7 @@ pub enum ButtonTone {
 
 /// The desktop's action button (`ActionButton.qml`): 36 px high, 12 px of padding, an 8 px
 /// corner (the card radius less its padding), a 16 px icon before and after a 14 px label, and
-/// a 2 px accent ring while it has keyboard focus. It is [`ButtonTone::Quiet`] on the
+/// the keyboard focus ring inside its face. It is [`ButtonTone::Quiet`] on the
 /// elevated surface (`flat` leaves the surface out until it is hovered).
 #[derive(PartialEq)]
 pub struct DeskButton {
@@ -218,11 +219,6 @@ impl Component for DeskButton {
                 ButtonTone::Quiet => DeskPaint::Text.color(&tokens),
             }
         };
-        let ring = if self.tone == ButtonTone::Primary {
-            Paint::Desk(DeskPaint::Text)
-        } else {
-            Paint::Accent
-        };
         let glyph = |name: &String| {
             symbolic_icon(name.clone())
                 .size(IconSize::Control)
@@ -266,9 +262,6 @@ impl Component for DeskButton {
             .maybe(!self.align_left, |button| {
                 button.tw(&tokens, &[justify(Align::Center)])
             })
-            .maybe(focus() == Focus::Keyboard && enabled, |button| {
-                button.tw(&tokens, &[border(Line::Ring(ring))])
-            })
             .maybe(enabled, |button| {
                 button
                     .on_pointer_enter(move |_| hovering.set(true))
@@ -303,6 +296,7 @@ impl Component for DeskButton {
                     })
             })
             .child(content)
+            .focusable_inside(focus())
     }
 }
 
