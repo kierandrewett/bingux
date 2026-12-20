@@ -37,7 +37,10 @@ const STEP_LIMIT: i64 = 5;
 pub fn animated_count(value: i64) -> AnimatedCount {
     AnimatedCount {
         value,
-        style: TextStyle { size: TextSize::Dense, ..DESK_TEXT_STRONG },
+        style: TextStyle {
+            size: TextSize::Dense,
+            ..DESK_TEXT_STRONG
+        },
         format: label,
         step_values: true,
     }
@@ -45,7 +48,11 @@ pub fn animated_count(value: i64) -> AnimatedCount {
 
 /// `AnimatedCount.label`: the count, `99+` past 99.
 fn label(value: i64) -> String {
-    if value > CAP { format!("{CAP}+") } else { value.to_string() }
+    if value > CAP {
+        format!("{CAP}+")
+    } else {
+        value.to_string()
+    }
 }
 
 /// See [`animated_count`].
@@ -92,7 +99,13 @@ struct Run {
 
 impl Run {
     fn at_rest(value: i64) -> Self {
-        Self { from: value, to: value, steps: 0, step_ms: 0, anchor: 0.0 }
+        Self {
+            from: value,
+            to: value,
+            steps: 0,
+            step_ms: 0,
+            anchor: 0.0,
+        }
     }
 
     /// The value shown after `k` whole rolls of this run.
@@ -144,7 +157,10 @@ impl Component for AnimatedCount {
             }
             // A change that draws the same text, or any change under reduced motion, is at once.
             if reduced || format(on_show) == format(value) {
-                run.set(Run { anchor: now, ..Run::at_rest(value) });
+                run.set(Run {
+                    anchor: now,
+                    ..Run::at_rest(value)
+                });
                 return;
             }
             let difference = value - on_show;
@@ -153,15 +169,25 @@ impl Component for AnimatedCount {
             } else {
                 difference.unsigned_abs() as u32
             };
-            let step_ms = (TOTAL_MS / difference.abs().max(1) as f32).max(SHORTEST_MS).round() as u64;
-            run.set(Run { from: on_show, to: value, steps, step_ms, anchor: now.floor() });
+            let step_ms = (TOTAL_MS / difference.abs().max(1) as f32)
+                .max(SHORTEST_MS)
+                .round() as u64;
+            run.set(Run {
+                from: on_show,
+                to: value,
+                steps,
+                step_ms,
+                anchor: now.floor(),
+            });
         });
 
         let (shown, coming, progress) = current.at(clock);
         let direction = if coming >= shown { 1.0 } else { -1.0 };
         let (shown_text, coming_text) = ((self.format)(shown), (self.format)(coming));
         let width = text_width(&shown_text, self.style).max(text_width(&coming_text, self.style));
-        let height = IconSize::Control.px().max(self.style.size.px() * self.style.leading);
+        let height = IconSize::Control
+            .px()
+            .max(self.style.size.px() * self.style.leading);
         let line = |text: String, offset: f32, opacity: f32| {
             rect()
                 .position(Position::new_absolute().top(offset).left(0.0))
@@ -176,10 +202,15 @@ impl Component for AnimatedCount {
             .width(Size::px(width))
             .height(Size::px(height))
             .tw(&tokens, &[clip()])
-            .child(line(shown_text, -direction * progress * height, 1.0 - progress))
-            .maybe_child((progress > 0.0).then(|| {
-                line(coming_text, direction * (1.0 - progress) * height, progress)
-            }))
+            .child(line(
+                shown_text,
+                -direction * progress * height,
+                1.0 - progress,
+            ))
+            .maybe_child(
+                (progress > 0.0)
+                    .then(|| line(coming_text, direction * (1.0 - progress) * height, progress)),
+            )
     }
 }
 
@@ -197,20 +228,38 @@ mod tests {
 
     #[test]
     fn a_small_change_steps_through_every_value() {
-        let run = Run { from: 3, to: 6, steps: 3, step_ms: 70, anchor: 0.0 };
+        let run = Run {
+            from: 3,
+            to: 6,
+            steps: 3,
+            step_ms: 70,
+            anchor: 0.0,
+        };
         assert_eq!(run.at(0.0), (3, 4, 0.0));
         assert_eq!(run.at(1.0), (4, 5, 0.0));
         assert_eq!(run.at(2.5).0, 5);
         assert_eq!(run.at(3.0), (6, 6, 0.0));
         // Falling counts go down one at a time.
-        let down = Run { from: 5, to: 3, steps: 2, step_ms: 90, anchor: 0.0 };
+        let down = Run {
+            from: 5,
+            to: 3,
+            steps: 2,
+            step_ms: 90,
+            anchor: 0.0,
+        };
         assert_eq!(down.at(1.0).0, 4);
         assert_eq!(down.at(2.0).0, 3);
     }
 
     #[test]
     fn a_big_change_is_one_roll_straight_to_the_new_value() {
-        let run = Run { from: 3, to: 40, steps: 1, step_ms: 180, anchor: 0.0 };
+        let run = Run {
+            from: 3,
+            to: 40,
+            steps: 1,
+            step_ms: 180,
+            anchor: 0.0,
+        };
         assert_eq!(run.at(0.0), (3, 40, 0.0));
         assert_eq!(run.at(1.0).0, 40);
     }
@@ -218,7 +267,13 @@ mod tests {
     /// Each roll follows out cubic: three quarters of the way by the half.
     #[test]
     fn a_roll_runs_along_out_cubic() {
-        let run = Run { from: 0, to: 1, steps: 1, step_ms: 180, anchor: 0.0 };
+        let run = Run {
+            from: 0,
+            to: 1,
+            steps: 1,
+            step_ms: 180,
+            anchor: 0.0,
+        };
         let (_, _, progress) = run.at(0.5);
         assert!((progress - 0.875).abs() < 1e-6);
     }

@@ -15,7 +15,6 @@ use freya::prelude::*;
 
 use crate::component::ComponentName;
 
-
 use super::paint;
 use crate::controls::capture::{CaptureEvent, Phase, use_capture};
 use crate::controls::direction::use_direction;
@@ -162,7 +161,10 @@ impl Component for SeekSlider {
         // row's left edge, mirrored in a right-to-left interface.
         let span = move |a: f32, b: f32| {
             let (a, b) = if rtl { (1.0 - b, 1.0 - a) } else { (a, b) };
-            (handle / 2.0 + track_width * a, track_width * (b - a).max(0.0))
+            (
+                handle / 2.0 + track_width * a,
+                track_width * (b - a).max(0.0),
+            )
         };
 
         let (from, to) = (self.from, self.to);
@@ -201,13 +203,21 @@ impl Component for SeekSlider {
         // opacity name no easing, so they run linear.
         let quick = DeskMotion::Quick.duration(&tokens);
         let track_height = use_tween_curve(
-            if interacting { Dim::SliderTrackActive.px() } else { Dim::SliderTrack.px() },
+            if interacting {
+                Dim::SliderTrackActive.px()
+            } else {
+                Dim::SliderTrack.px()
+            },
             quick,
             Curve::OutCubic,
         );
         let preview_shown = enabled && (hovering() || pressing());
         let preview_opacity = use_tween_curve(
-            if preview_shown && !pressing() { PREVIEW_OPACITY } else { 0.0 },
+            if preview_shown && !pressing() {
+                PREVIEW_OPACITY
+            } else {
+                0.0
+            },
             quick,
             Curve::Linear,
         );
@@ -229,7 +239,11 @@ impl Component for SeekSlider {
         } else {
             ((hover_x() - handle / 2.0) / track_width).clamp(0.0, 1.0)
         };
-        let preview = if rtl && !pressing() { 1.0 - preview } else { preview };
+        let preview = if rtl && !pressing() {
+            1.0 - preview
+        } else {
+            preview
+        };
 
         let accent = self.accent.color(&tokens);
         let text = DeskPaint::Text.color(&tokens);
@@ -240,10 +254,13 @@ impl Component for SeekSlider {
         };
         let warning_colour = DeskPaint::SliderWarning.color(&tokens);
 
-
         let at = |left: f32, bar_width: f32, height: f32| {
             rect()
-                .position(Position::new_absolute().top(centre - height / 2.0).left(left))
+                .position(
+                    Position::new_absolute()
+                        .top(centre - height / 2.0)
+                        .left(left),
+                )
                 .width(Size::px(bar_width))
                 .height(Size::px(height))
         };
@@ -271,7 +288,9 @@ impl Component for SeekSlider {
             .maybe(self.width.is_some(), |element| {
                 element.tw(&tokens, &[w(self.width.unwrap_or(Dim::Field))])
             })
-            .maybe(self.width.is_none(), |element| element.tw(&tokens, &[w_full()]))
+            .maybe(self.width.is_none(), |element| {
+                element.tw(&tokens, &[w_full()])
+            })
             .on_sized(move |event: Event<SizedEventData>| {
                 if size.peek().size != event.area.size {
                     size.set(event.area);
@@ -308,18 +327,28 @@ impl Component for SeekSlider {
             .child(
                 at(track_left, track_span, track_height)
                     .opacity(if enabled { 1.0 } else { DISABLED })
-                    .tw(&tokens, &[rounded(Radius::Pill), bg(paint(DeskPaint::Outline))]),
+                    .tw(
+                        &tokens,
+                        &[rounded(Radius::Pill), bg(paint(DeskPaint::Outline))],
+                    ),
             )
             .child(
                 at(preview_left, preview_span, track_height)
                     .opacity(preview_opacity)
-                    .tw(&tokens, &[rounded(Radius::Pill), bg(paint(DeskPaint::Muted))]),
+                    .tw(
+                        &tokens,
+                        &[rounded(Radius::Pill), bg(paint(DeskPaint::Muted))],
+                    ),
             )
             .maybe_child(boost_limit.map(|limit| {
                 let (left, boost) = span(limit, preview.max(limit));
-                at(left, boost, track_height)
-                    .opacity(preview_opacity)
-                    .tw(&tokens, &[rounded_on(Radius::Pill, ends, 0.0), bg(paint(DeskPaint::SliderWarning))])
+                at(left, boost, track_height).opacity(preview_opacity).tw(
+                    &tokens,
+                    &[
+                        rounded_on(Radius::Pill, ends, 0.0),
+                        bg(paint(DeskPaint::SliderWarning)),
+                    ],
+                )
             }))
             // The fill, the boost past the limit and the limit's marker.
             .child(
@@ -327,40 +356,69 @@ impl Component for SeekSlider {
                     .opacity(if enabled { 1.0 } else { DISABLED })
                     .tw(&tokens, &[rounded(Radius::Pill), fill(fill_colour)]),
             )
-            .maybe_child(boost_limit.filter(|limit| enabled && !self.muted && position > *limit).map(
-                |limit| {
-                    let (left, boost) = span(limit, position);
-                    at(left, boost, track_height)
-                        .tw(&tokens, &[rounded_on(Radius::Pill, ends, 0.0), fill(warning_colour)])
-                },
-            ))
-            .maybe_child(warning.filter(|limit| *limit > 0.0 && *limit < 1.0).map(|limit| {
-                let (left, _) = span(limit, limit);
-                at(left - MARKER_WIDTH / 2.0, MARKER_WIDTH, (track_height - 2.0).max(2.0))
-                    .opacity(MARKER_OPACITY)
-                    .tw(&tokens, &[rounded(Radius::Pill), bg(paint(DeskPaint::Background))])
-            }))
+            .maybe_child(
+                boost_limit
+                    .filter(|limit| enabled && !self.muted && position > *limit)
+                    .map(|limit| {
+                        let (left, boost) = span(limit, position);
+                        at(left, boost, track_height).tw(
+                            &tokens,
+                            &[rounded_on(Radius::Pill, ends, 0.0), fill(warning_colour)],
+                        )
+                    }),
+            )
+            .maybe_child(
+                warning
+                    .filter(|limit| *limit > 0.0 && *limit < 1.0)
+                    .map(|limit| {
+                        let (left, _) = span(limit, limit);
+                        at(
+                            left - MARKER_WIDTH / 2.0,
+                            MARKER_WIDTH,
+                            (track_height - 2.0).max(2.0),
+                        )
+                        .opacity(MARKER_OPACITY)
+                        .tw(
+                            &tokens,
+                            &[rounded(Radius::Pill), bg(paint(DeskPaint::Background))],
+                        )
+                    }),
+            )
             // The handle: a 20 px box whose position never changes with the pointer, holding
             // the focus line and the thumb, which alone scales (`SeekSlider.qml:131-165`).
             .child({
-                let handle_left = if rtl { track_width * (1.0 - position) } else { track_width * position };
+                let handle_left = if rtl {
+                    track_width * (1.0 - position)
+                } else {
+                    track_width * position
+                };
                 let ring = handle + S1.px();
                 rect()
-                    .position(Position::new_absolute().top(centre - handle / 2.0).left(handle_left))
+                    .position(
+                        Position::new_absolute()
+                            .top(centre - handle / 2.0)
+                            .left(handle_left),
+                    )
                     .width(Size::px(handle))
                     .height(Size::px(handle))
                     .tw(&tokens, &[center()])
                     .maybe_child(keyboard.then(|| {
                         rect()
-                            .position(Position::new_absolute().top((handle - ring) / 2.0).left((handle - ring) / 2.0))
+                            .position(
+                                Position::new_absolute()
+                                    .top((handle - ring) / 2.0)
+                                    .left((handle - ring) / 2.0),
+                            )
                             .width(Size::px(ring))
                             .height(Size::px(ring))
-                            .tw(&tokens, &[rounded(Radius::Pill), border(Line::Edge(self.accent))])
+                            .tw(
+                                &tokens,
+                                &[rounded(Radius::Pill), border(Line::Edge(self.accent))],
+                            )
                     }))
                     .child(
                         rect()
-                            .width(Size::px(Dim::SliderThumb.px()))
-                            .height(Size::px(Dim::SliderThumb.px()))
+                            .tw(&tokens, &[w(Dim::SliderThumb), h(Dim::SliderThumb)])
                             .scale(thumb_scale)
                             .opacity(if enabled { 1.0 } else { DISABLED })
                             .tw(
@@ -463,11 +521,19 @@ impl Component for SessionSlider {
         let focused = enabled && focus() == Focus::Keyboard;
         let handle = Dim::SliderThumb.px();
         let measured = size.read().width();
-        let width = if measured > handle { measured } else { Dim::Field.px() };
+        let width = if measured > handle {
+            measured
+        } else {
+            Dim::Field.px()
+        };
         let travel = (width - handle).max(1.0);
         let (from, to) = (self.from, self.to);
         let value = self.value.clamp(from, to);
-        let fraction = if to > from { ((value - from) / (to - from)) as f32 } else { 0.0 };
+        let fraction = if to > from {
+            ((value - from) / (to - from)) as f32
+        } else {
+            0.0
+        };
         let step = self.step.unwrap_or((to - from) / 20.0);
         let on_moved = self.on_moved.clone();
         let percent_at = move |x: f32| -> f64 {
@@ -487,17 +553,31 @@ impl Component for SessionSlider {
         let tracker = capture.clone();
         let has_labels = !self.caption.is_empty() || !self.value_text.is_empty();
         let scale = self.unit * SESSION_LABEL_SCALE;
-        let fill_paint = if enabled { self.fill } else { paint(DeskPaint::Muted) };
+        let fill_paint = if enabled {
+            self.fill
+        } else {
+            paint(DeskPaint::Muted)
+        };
         let handle_x = (fraction * travel).round();
         let labels = rect()
-            .tw(&tokens, &[w_full(), flex_row(), justify(Align::Between), pb(S1)])
-            .child(
-                TextStyle { ink: crate::typography::Ink::Desk(DeskPaint::Muted), ..DESK_TEXT }
-                    .label_scaled(&tokens, self.caption.clone(), scale)
-                    .max_lines(1)
-                    .text_overflow(TextOverflow::Ellipsis),
+            .tw(
+                &tokens,
+                &[w_full(), flex_row(), justify(Align::Between), pb(S1)],
             )
-            .child(DESK_TEXT.label_scaled(&tokens, self.value_text.clone(), scale).max_lines(1));
+            .child(
+                TextStyle {
+                    ink: crate::typography::Ink::Desk(DeskPaint::Muted),
+                    ..DESK_TEXT
+                }
+                .label_scaled(&tokens, self.caption.clone(), scale)
+                .max_lines(1)
+                .text_overflow(TextOverflow::Ellipsis),
+            )
+            .child(
+                DESK_TEXT
+                    .label_scaled(&tokens, self.value_text.clone(), scale)
+                    .max_lines(1),
+            );
         rect()
             .component("SessionSlider")
             .a11y_id(a11y_id)
@@ -518,8 +598,10 @@ impl Component for SessionSlider {
                 tracker.sized(&event);
             })
             .maybe(enabled, |element| {
-                capture.handlers(element).cursor(CursorIcon::Pointer).on_key_down(
-                    move |event: Event<KeyboardEventData>| {
+                capture
+                    .handlers(element)
+                    .cursor(CursorIcon::Pointer)
+                    .on_key_down(move |event: Event<KeyboardEventData>| {
                         let big = step.max((to - from) / 10.0);
                         let target = match event.key {
                             Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowDown) => value - step,
@@ -532,8 +614,7 @@ impl Component for SessionSlider {
                         };
                         event.stop_propagation();
                         on_moved.call(target.clamp(from, to));
-                    },
-                )
+                    })
             })
             .maybe_child(has_labels.then_some(labels))
             .child(
@@ -542,11 +623,23 @@ impl Component for SessionSlider {
                     // The track, 4 px, white at 22 %: `Qt.rgba(1, 1, 1, 0.22)`.
                     .child(
                         rect()
-                            .tw(&tokens, &[w_full(), h(Dim::Box1), rounded(Radius::Pill), bg(Paint::Track)])
+                            .tw(
+                                &tokens,
+                                &[
+                                    w_full(),
+                                    h(Dim::Box1),
+                                    rounded(Radius::Pill),
+                                    bg(Paint::Track),
+                                ],
+                            )
                             .child(
                                 rect()
+                                    // ui-lint: allow(a fill measured at run time from the value)
                                     .width(Size::px(handle_x + handle / 2.0))
-                                    .tw(&tokens, &[h_full(), rounded(Radius::Pill), bg(fill_paint)]),
+                                    .tw(
+                                        &tokens,
+                                        &[h_full(), rounded(Radius::Pill), bg(fill_paint)],
+                                    ),
                             ),
                     )
                     .child(

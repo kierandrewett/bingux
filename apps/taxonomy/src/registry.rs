@@ -8,8 +8,8 @@
 
 use crate::demos::transfer;
 use crate::demos::{
-    accessibility, buttons, calendar, commands, containers, data, documents, feedback, files,
-    desktop, formats, foundations, frames, icon_set, inputs, inspector, localisation, media,
+    accessibility, buttons, calendar, commands, containers, data, desktop, documents, feedback,
+    files, formats, foundations, frames, icon_set, inputs, inspector, localisation, media,
     navigation, platform, table, text,
 };
 use crate::model::{Body, Category, Entry};
@@ -2561,7 +2561,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Pill",
         category: Category::Controls,
         page: "Desktop bar",
-        api: "pill([children]).interactive().selected(bool).pressed(bool).spacing(S2).panel_layout().horizontal_padding(space::BAR_PAD).on_press(label, f): Pill.qml, a 32 px bar control",
+        api: "pill([children]).interactive().selected(bool).pressed(bool).item_gap(S2).panel_layout().horizontal_padding(space::BAR_PAD).on_press(label, f): Pill.qml, a 32 px bar control",
         doc: "desktop-components",
         covers: &["Pill", "pill"],
         body: Body::States(desktop::PILL),
@@ -2570,7 +2570,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Bar control surface",
         category: Category::Controls,
         page: "Desktop bar",
-        api: "bar_control_surface(BarState { hovered, pressed, selected, focused }, content).padding(space).width(Dim).fill_width(): BarControlSurface.qml, the face inset 3 px and rounded by 5",
+        api: "bar_control_surface(BarState { hovered, pressed, selected, focused }, content).face_padding(space).width(Dim).fill_width(): BarControlSurface.qml, the face inset 3 px and rounded by 5",
         doc: "desktop-components",
         covers: &["BarControlSurface", "BarState", "bar_control_surface"],
         body: Body::States(desktop::BAR_CONTROL),
@@ -2663,7 +2663,12 @@ pub static ENTRIES: &[Entry] = &[
         page: "Desktop controls",
         api: "symbolic_icon(\"battery-level-50-charging-symbolic\").size(IconSize).paint(Paint).colour(Color); symbolic_bytes(name); symbolic_names(): every file of the icon set by name, with the aliases other programs send",
         doc: "desktop-components",
-        covers: &["SymbolicIcon", "symbolic_icon", "symbolic_bytes", "symbolic_names"],
+        covers: &[
+            "SymbolicIcon",
+            "symbolic_icon",
+            "symbolic_bytes",
+            "symbolic_names",
+        ],
         body: Body::States(desktop::SYMBOLIC),
     },
     // ---- Containers: Desktop surfaces --------------------------------------
@@ -2671,9 +2676,15 @@ pub static ENTRIES: &[Entry] = &[
         name: "Popup card",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "popup_card(content).draw(ChromeDraw::Tree | Host).width(Dim).surface(DeskPaint).padding(Space); PopupChrome::of(&tokens) { radius, surface, outline, outer_outline, shadows, blur, .. }.open_at(ms) / close_at(ms) -> Reveal",
+        api: "popup_card(content).draw(ChromeDraw::Tree | Host).width(Dim).surface(DeskPaint).inset(Space); PopupChrome::of(&tokens) { radius, surface, outline, outer_outline, shadows, blur, .. }.open_at(ms) / close_at(ms) -> Reveal",
         doc: "desktop-components",
-        covers: &["PopupCard", "PopupChrome", "ChromeDraw", "Reveal", "popup_card"],
+        covers: &[
+            "PopupCard",
+            "PopupChrome",
+            "ChromeDraw",
+            "Reveal",
+            "popup_card",
+        ],
         body: Body::States(desktop::POPUP),
     },
     Entry {
@@ -2682,14 +2693,19 @@ pub static ENTRIES: &[Entry] = &[
         page: "Desktop surfaces",
         api: "tooltip_bubble(text).supporting(hint).details([TooltipDetail { icon, label, value }]).single_line().max_width(Dim).shown(bool); AnchorRect::tooltip_position(bubble, surface)",
         doc: "desktop-components",
-        covers: &["TooltipBubble", "TooltipDetail", "AnchorRect", "tooltip_bubble"],
+        covers: &[
+            "TooltipBubble",
+            "TooltipDetail",
+            "AnchorRect",
+            "tooltip_bubble",
+        ],
         body: Body::States(desktop::TOOLTIP),
     },
     Entry {
         name: "Desktop scope",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "desktop_scope(child) pins the regular density; flat_desktop_scope(child) draws the flat palette; stage(child).margin(Space) is a wallpaper stand-in for specimens",
+        api: "desktop_scope(child) pins the regular density; flat_desktop_scope(child) draws the flat palette; stage(child).room(Space) is a wallpaper stand-in for specimens",
         doc: "desktop-components",
         covers: &[
             "DesktopScope",

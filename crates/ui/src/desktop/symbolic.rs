@@ -24,13 +24,31 @@ use crate::surface::use_tokens;
 /// The icon names other programs send, and the file that stands for each
 /// (`BinguxIconAliases.js`).
 const ALIASES: &[(&str, &str)] = &[
-    ("audio-volume-overamplified-symbolic", "audio-volume-high-symbolic"),
-    ("microphone-sensitivity-high-symbolic", "audio-input-microphone-symbolic"),
-    ("microphone-sensitivity-medium-symbolic", "audio-input-microphone-symbolic"),
-    ("microphone-sensitivity-low-symbolic", "audio-input-microphone-symbolic"),
-    ("microphone-sensitivity-muted-symbolic", "audio-input-microphone-muted-symbolic"),
+    (
+        "audio-volume-overamplified-symbolic",
+        "audio-volume-high-symbolic",
+    ),
+    (
+        "microphone-sensitivity-high-symbolic",
+        "audio-input-microphone-symbolic",
+    ),
+    (
+        "microphone-sensitivity-medium-symbolic",
+        "audio-input-microphone-symbolic",
+    ),
+    (
+        "microphone-sensitivity-low-symbolic",
+        "audio-input-microphone-symbolic",
+    ),
+    (
+        "microphone-sensitivity-muted-symbolic",
+        "audio-input-microphone-muted-symbolic",
+    ),
     ("keyboard-brightness-symbolic", "input-keyboard-symbolic"),
-    ("microphone-disabled-symbolic", "audio-input-microphone-muted-symbolic"),
+    (
+        "microphone-disabled-symbolic",
+        "audio-input-microphone-muted-symbolic",
+    ),
     ("touchpad-enabled-symbolic", "input-touchpad-symbolic"),
     ("touchpad-disabled-symbolic", "input-touchpad-symbolic"),
     ("audio-headset-symbolic", "audio-headphones-symbolic"),
@@ -149,7 +167,10 @@ mod tests {
         let index = include_str!("../../../../shell/bingux/BinguxIconIndex.js");
         let mut missing = Vec::new();
         for line in index.lines() {
-            let Some(name) = line.trim().strip_prefix('"').and_then(|rest| rest.split('"').next())
+            let Some(name) = line
+                .trim()
+                .strip_prefix('"')
+                .and_then(|rest| rest.split('"').next())
             else {
                 continue;
             };
@@ -157,13 +178,19 @@ mod tests {
                 missing.push(name.to_owned());
             }
         }
-        assert!(missing.is_empty(), "the shell serves icons the set lacks: {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "the shell serves icons the set lacks: {missing:?}"
+        );
     }
 
     #[test]
     fn every_alias_points_at_a_file() {
         for (alias, target) in ALIASES {
-            assert!(index().contains_key(target), "{alias} points at {target}, which is not a file");
+            assert!(
+                index().contains_key(target),
+                "{alias} points at {target}, which is not a file"
+            );
         }
         assert!(symbolic_bytes(FALLBACK).is_some());
     }

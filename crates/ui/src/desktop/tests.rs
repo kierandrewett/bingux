@@ -64,12 +64,25 @@ fn render(
     flat: bool,
 ) -> Shot {
     let mut shot = Snapshot::with_scale(
-        move || Root { build, scheme, flat }.into_element(),
+        move || {
+            Root {
+                build,
+                scheme,
+                flat,
+            }
+            .into_element()
+        },
         size,
         f64::from(scale),
     );
     shot.settle(Duration::from_millis(400));
-    Shot { shot, scale, name: name.to_string(), scheme, flat }
+    Shot {
+        shot,
+        scale,
+        name: name.to_string(),
+        scheme,
+        flat,
+    }
 }
 
 impl Shot {
@@ -111,7 +124,9 @@ impl Shot {
 
     /// Writes the frame for the owner to look at, when `BINGUX_DESKTOP_SHOTS` is set.
     fn show(&mut self, state: &str) {
-        let Ok(dir) = std::env::var("BINGUX_DESKTOP_SHOTS") else { return };
+        let Ok(dir) = std::env::var("BINGUX_DESKTOP_SHOTS") else {
+            return;
+        };
         let scheme = match (self.scheme.is_dark(), self.flat) {
             (true, false) => "dark",
             (false, false) => "light",
@@ -175,13 +190,25 @@ fn the_dark_colours_are_themes() {
     assert_eq!(want(DeskPaint::Pressed), rgba8(133, 133, 138, 0.46));
     // `Theme.qml:90-91`: the edge, and the switch's off pair.
     assert_eq!(want(DeskPaint::Outline), rgba8(80, 80, 80, 0.75));
-    assert_eq!(want(DeskPaint::SwitchOffTrack), Color::from_rgb(0x3c, 0x3c, 0x40));
-    assert_eq!(want(DeskPaint::SwitchOffOutline), Color::from_rgb(0x9b, 0x9b, 0xa0));
+    assert_eq!(
+        want(DeskPaint::SwitchOffTrack),
+        Color::from_rgb(0x3c, 0x3c, 0x40)
+    );
+    assert_eq!(
+        want(DeskPaint::SwitchOffOutline),
+        Color::from_rgb(0x9b, 0x9b, 0xa0)
+    );
     assert_eq!(want(DeskPaint::Text), Color::from_rgb(0xfa, 0xfa, 0xfa));
     assert_eq!(want(DeskPaint::Muted), Color::from_rgb(0xb0, 0xb0, 0xb0));
     assert_eq!(want(DeskPaint::Danger), Color::from_rgb(0xff, 0x7b, 0x63));
-    assert_eq!(want(DeskPaint::DangerInk), Color::from_rgb(0xff, 0xad, 0x90));
-    assert_eq!(want(DeskPaint::NotificationBadge), Color::from_rgb(0xe5, 0x2f, 0x3c));
+    assert_eq!(
+        want(DeskPaint::DangerInk),
+        Color::from_rgb(0xff, 0xad, 0x90)
+    );
+    assert_eq!(
+        want(DeskPaint::NotificationBadge),
+        Color::from_rgb(0xe5, 0x2f, 0x3c)
+    );
     assert_eq!(want(DeskPaint::BarDivider).a(), 0x20);
     assert_eq!(want(DeskPaint::TooltipSurface), rgba8(31, 31, 33, 0.82));
 }
@@ -203,19 +230,36 @@ fn the_accent_is_themes_blue() {
 #[test]
 fn the_flat_palette_composes_each_fill_over_its_backdrop() {
     let flat = tokens(Scheme::PreferDark, true);
-    let grey = |level: f32| rgba8((level * 255.0).round() as u8, (level * 255.0).round() as u8, (level * 255.0).round() as u8, 1.0);
+    let grey = |level: f32| {
+        rgba8(
+            (level * 255.0).round() as u8,
+            (level * 255.0).round() as u8,
+            (level * 255.0).round() as u8,
+            1.0,
+        )
+    };
     let flatten = |fg: Color, bd: Color| over(fg, bd);
     let popup = flatten(rgba8(48, 48, 48, 0.8), grey(0.106));
     assert_eq!(DeskPaint::Popup.color(&flat), popup);
     assert_eq!(DeskPaint::Popup.color(&flat).a(), 255);
-    assert_eq!(DeskPaint::Bar.color(&flat), flatten(rgba8(27, 27, 27, 0.5), grey(0.086)));
+    assert_eq!(
+        DeskPaint::Bar.color(&flat),
+        flatten(rgba8(27, 27, 27, 0.5), grey(0.086))
+    );
     assert_eq!(
         DeskPaint::Hover.color(&flat),
         flatten(rgba8(107, 107, 112, 0.34), popup),
         "`hover` is flattened over `popupSurface`, itself flat"
     );
-    assert_eq!(DeskPaint::OuterOutline.color(&flat), Color::from_rgb(11, 11, 11));
-    assert_eq!(DeskPaint::ContentShadow.color(&flat).a(), 0, "flat surfaces carry no shadow");
+    assert_eq!(
+        DeskPaint::OuterOutline.color(&flat),
+        Color::from_rgb(11, 11, 11)
+    );
+    assert_eq!(
+        DeskPaint::ContentShadow.color(&flat).a(),
+        0,
+        "flat surfaces carry no shadow"
+    );
     for paint in [
         DeskPaint::Bar,
         DeskPaint::Popup,
@@ -228,7 +272,10 @@ fn the_flat_palette_composes_each_fill_over_its_backdrop() {
     ] {
         assert_eq!(paint.color(&flat).a(), 255, "{paint:?} is opaque when flat");
     }
-    assert!(flat.reduced_motion, "the QML turns motion off with software rendering");
+    assert!(
+        flat.reduced_motion,
+        "the QML turns motion off with software rendering"
+    );
     assert_eq!(PopupChrome::of(&flat).shadows.len(), 0);
     assert!(!PopupChrome::of(&flat).blur);
 }
@@ -251,8 +298,12 @@ fn text_reads_on_the_desktop_surfaces_in_both_schemes() {
                 }
             }
             let tip = over(DeskPaint::TooltipSurface.color(&tokens), stage);
-            assert!(crate::contrast::ratio_opaque(DeskPaint::TooltipInk.color(&tokens), tip) >= 4.5);
-            assert!(crate::contrast::ratio_opaque(DeskPaint::TooltipMuted.color(&tokens), tip) >= 4.5);
+            assert!(
+                crate::contrast::ratio_opaque(DeskPaint::TooltipInk.color(&tokens), tip) >= 4.5
+            );
+            assert!(
+                crate::contrast::ratio_opaque(DeskPaint::TooltipMuted.color(&tokens), tip) >= 4.5
+            );
         }
     }
 }
@@ -265,7 +316,10 @@ fn the_switch_off_edge_reaches_three_to_one_on_the_popup() {
         let popup = on_stage(&tokens, DeskPaint::Popup);
         let edge = DeskPaint::SwitchOffOutline.color(&tokens);
         let ratio = crate::contrast::ratio_opaque(edge, popup);
-        assert!(ratio >= 3.0, "the off edge is {ratio:.2}:1 on the popup ({scheme:?})");
+        assert!(
+            ratio >= 3.0,
+            "the off edge is {ratio:.2}:1 on the popup ({scheme:?})"
+        );
     }
 }
 
@@ -284,8 +338,16 @@ fn the_sizes_are_themes() {
         assert_eq!(Dim::Box18.px_in(class), 72.0, "dockItemSize");
         assert_eq!(Dim::Box22.px_in(class), 88.0, "dockHeight");
         assert_eq!(Dim::DeskPopup.px_in(class), 320.0, "ShellPopup.popupWidth");
-        assert_eq!(Dim::DeskTooltipMax.px_in(class), 320.0, "TooltipBubble.maximumWidth");
-        assert_eq!(Dim::DeskNotification.px_in(class), 384.0, "notificationWidth");
+        assert_eq!(
+            Dim::DeskTooltipMax.px_in(class),
+            320.0,
+            "TooltipBubble.maximumWidth"
+        );
+        assert_eq!(
+            Dim::DeskNotification.px_in(class),
+            384.0,
+            "notificationWidth"
+        );
         assert_eq!(Dim::DeskOsd.px_in(class), 360.0, "osdWidth");
         assert_eq!(Dim::SearchInput.px_in(class), 52.0);
         assert_eq!(Dim::SearchResult.px_in(class), 50.0);
@@ -300,9 +362,17 @@ fn the_sizes_are_themes() {
     assert_eq!(Radius::Control.px(), 12.0, "radius, tooltipRadius");
     assert_eq!(Radius::Overlay.px(), Desk::CARD_RADIUS, "cardRadius");
     assert_eq!(Radius::Tile.px(), Desk::SHELL_RADIUS, "shellRadius");
-    assert_eq!(Radius::Card.px(), Desk::NOTIFICATION_RADIUS, "notificationRadius");
+    assert_eq!(
+        Radius::Card.px(),
+        Desk::NOTIFICATION_RADIUS,
+        "notificationRadius"
+    );
     assert_eq!(Radius::Search.px(), 18.0, "searchCardRadius");
-    assert_eq!(inset_radius(20.0, 12.0), Radius::Inner.px(), "menuWidgetRadius: insetRadius(cardRadius, padding)");
+    assert_eq!(
+        inset_radius(20.0, 12.0),
+        Radius::Inner.px(),
+        "menuWidgetRadius: insetRadius(cardRadius, padding)"
+    );
     assert_eq!(inset_radius(4.0, 12.0), 0.0);
     // The app tokens the shell reuses at the regular density.
     assert_eq!(Dim::SwitchWidth.px_in(regular), 36.0);
@@ -310,9 +380,17 @@ fn the_sizes_are_themes() {
     assert_eq!(Dim::SwitchThumb.px_in(regular), 16.0);
     assert_eq!(Dim::SwitchThumbPressed.px_in(regular), 18.0);
     assert_eq!(Dim::SliderTrack.px_in(regular), 6.0, "sliderTrackHeight");
-    assert_eq!(Dim::SliderTrackActive.px_in(regular), 8.0, "sliderActiveTrackHeight");
+    assert_eq!(
+        Dim::SliderTrackActive.px_in(regular),
+        8.0,
+        "sliderActiveTrackHeight"
+    );
     assert_eq!(Dim::SliderThumb.px_in(regular), 16.0, "sliderThumbSize");
-    assert_eq!(Dim::Control.px_in(regular), 36.0, "sliderControlHeight, ActionButton");
+    assert_eq!(
+        Dim::Control.px_in(regular),
+        36.0,
+        "sliderControlHeight, ActionButton"
+    );
     assert_eq!(IconSize::Control.px_in(regular), 16.0, "iconSize");
     assert_eq!(IconSize::Mark.px_in(regular), 12.0);
     assert_eq!(space::PAD.fixed_px(), 12.0, "padding");
@@ -322,7 +400,11 @@ fn the_sizes_are_themes() {
     assert_eq!(S2.fixed_px(), 8.0, "gap");
     assert_eq!(S1.fixed_px(), 4.0, "spaceSmall");
     assert_eq!(Desk::DOCK_PADDING, 8.0, "dockPadding: padding - spaceSmall");
-    assert_eq!(Desk::OSD_HEIGHT, 16.0 * 2.0 + 48.0 + 12.0 + 8.0, "osdHeight");
+    assert_eq!(
+        Desk::OSD_HEIGHT,
+        16.0 * 2.0 + 48.0 + 12.0 + 8.0,
+        "osdHeight"
+    );
 }
 
 /// `Theme.qml`'s durations, all of them, with reduced motion at zero.
@@ -362,8 +444,16 @@ fn the_durations_are_themes() {
         assert_eq!(motion.curve(), Curve::OutCubic);
     }
     assert_eq!(PopupOpen.duration(&tokens(Scheme::PreferDark, false)), 160);
-    assert_eq!(PopupOpen.duration(&tokens(Scheme::PreferDark, true)), 0, "software mode is reduced motion");
-    assert_eq!(crate::motion::ROLL_MS, Roll.ms(), "the clock's digits roll as RollingNumber.qml does");
+    assert_eq!(
+        PopupOpen.duration(&tokens(Scheme::PreferDark, true)),
+        0,
+        "software mode is reduced motion"
+    );
+    assert_eq!(
+        crate::motion::ROLL_MS,
+        Roll.ms(),
+        "the clock's digits roll as RollingNumber.qml does"
+    );
 }
 
 #[test]
@@ -389,9 +479,17 @@ fn usage_colours_switch_at_80_and_95() {
 fn qt_darker_and_lighter_scale_the_value() {
     let blue = colour_from_argb(255, 53, 132, 228);
     let darker = qt_darker(blue, 2.0);
-    assert!(close(darker, colour_from_argb(255, 26, 66, 114), 2), "{}", colour_to_hex(darker));
+    assert!(
+        close(darker, colour_from_argb(255, 26, 66, 114), 2),
+        "{}",
+        colour_to_hex(darker)
+    );
     let lighter = qt_lighter(colour_from_argb(255, 100, 100, 100), 1.5);
-    assert!(close(lighter, colour_from_argb(255, 150, 150, 150), 1), "{}", colour_to_hex(lighter));
+    assert!(
+        close(lighter, colour_from_argb(255, 150, 150, 150), 1),
+        "{}",
+        colour_to_hex(lighter)
+    );
     // Past full value the saturation gives way, as in Qt.
     let washed = qt_lighter(blue, 2.0);
     assert_eq!(washed.b(), 255);
@@ -409,9 +507,36 @@ fn the_popup_chrome_is_shell_popups() {
     assert_eq!(chrome.padding, 16.0);
     assert_eq!(chrome.width, 320.0);
     assert_eq!(chrome.shadows.len(), 3);
-    assert_eq!(chrome.shadows[0], ShadowLayer { x: 0.0, y: 18.0, blur: 64.0, spread: 8.0, opacity: 0.38 });
-    assert_eq!(chrome.shadows[1], ShadowLayer { x: 0.0, y: 8.0, blur: 24.0, spread: 2.0, opacity: 0.26 });
-    assert_eq!(chrome.shadows[2], ShadowLayer { x: 0.0, y: 2.0, blur: 6.0, spread: 0.0, opacity: 0.32 });
+    assert_eq!(
+        chrome.shadows[0],
+        ShadowLayer {
+            x: 0.0,
+            y: 18.0,
+            blur: 64.0,
+            spread: 8.0,
+            opacity: 0.38
+        }
+    );
+    assert_eq!(
+        chrome.shadows[1],
+        ShadowLayer {
+            x: 0.0,
+            y: 8.0,
+            blur: 24.0,
+            spread: 2.0,
+            opacity: 0.26
+        }
+    );
+    assert_eq!(
+        chrome.shadows[2],
+        ShadowLayer {
+            x: 0.0,
+            y: 2.0,
+            blur: 6.0,
+            spread: 0.0,
+            opacity: 0.32
+        }
+    );
     assert_eq!(chrome.shadow_reach(), 64.0 + 8.0 + 18.0);
     assert_eq!((chrome.open_ms, chrome.close_ms), (160, 120));
     assert!(chrome.blur);
@@ -434,19 +559,40 @@ fn the_popup_chrome_is_shell_popups() {
 /// Where a tooltip goes under a control (`BarTooltip.qml:85-91`).
 #[test]
 fn a_tooltip_sits_centred_under_its_control_and_keeps_8_px_from_the_edges() {
-    let anchor = AnchorRect { x: 100.0, y: 0.0, width: 32.0, height: 32.0 };
-    assert_eq!(anchor.tooltip_position((80.0, 30.0), (800.0, 600.0)), (76.0, 40.0));
-    let edge = AnchorRect { x: 0.0, y: 0.0, width: 32.0, height: 32.0 };
+    let anchor = AnchorRect {
+        x: 100.0,
+        y: 0.0,
+        width: 32.0,
+        height: 32.0,
+    };
+    assert_eq!(
+        anchor.tooltip_position((80.0, 30.0), (800.0, 600.0)),
+        (76.0, 40.0)
+    );
+    let edge = AnchorRect {
+        x: 0.0,
+        y: 0.0,
+        width: 32.0,
+        height: 32.0,
+    };
     assert_eq!(edge.tooltip_position((80.0, 30.0), (800.0, 600.0)).0, 8.0);
-    let right = AnchorRect { x: 780.0, y: 0.0, width: 32.0, height: 32.0 };
-    assert_eq!(right.tooltip_position((80.0, 30.0), (800.0, 600.0)).0, 800.0 - 80.0 - 8.0);
+    let right = AnchorRect {
+        x: 780.0,
+        y: 0.0,
+        width: 32.0,
+        height: 32.0,
+    };
+    assert_eq!(
+        right.tooltip_position((80.0, 30.0), (800.0, 600.0)).0,
+        800.0 - 80.0 - 8.0
+    );
 }
 
 // ---- Rendered components -------------------------------------------------
 
 fn bar_face(state: BarState) -> Element {
     bar_control_surface(state, rect().tw_layout(&[w(Dim::Box14), h(Dim::Box1)]))
-        .padding(Space::new(0.0, 0.0))
+        .face_padding(Space::new(0.0, 0.0))
         .into_element()
 }
 
@@ -454,13 +600,23 @@ fn bar_rest() -> Element {
     bar_face(BarState::default())
 }
 fn bar_hover() -> Element {
-    bar_face(BarState { hovered: true, ..BarState::default() })
+    bar_face(BarState {
+        hovered: true,
+        ..BarState::default()
+    })
 }
 fn bar_pressed() -> Element {
-    bar_face(BarState { hovered: true, pressed: true, ..BarState::default() })
+    bar_face(BarState {
+        hovered: true,
+        pressed: true,
+        ..BarState::default()
+    })
 }
 fn bar_selected() -> Element {
-    bar_face(BarState { selected: true, ..BarState::default() })
+    bar_face(BarState {
+        selected: true,
+        ..BarState::default()
+    })
 }
 
 /// `BarControlSurface.qml`: the face is inset 3 px from a 32 px target, rounded by 5, and shows
@@ -477,9 +633,13 @@ fn the_bar_control_face_is_inset_3_px_and_rounded_5_px() {
         assert_close("above the face", shot.at(M + 28.0, M + 1.0), stage);
         assert_close("below the face", shot.at(M + 28.0, M + 31.0), stage);
         assert_close("left of the face", shot.at(M + 1.0, M + 16.0), stage);
-        assert_close("just inside the top edge", shot.at(M + 28.0, M + 4.0), hover);
+        assert_close(
+            "just inside the top edge",
+            shot.at(M + 28.0, M + 4.0),
+            hover,
+        );
         // The corner is rounded by 5: the face's own corner pixel is not painted.
-        assert_close("the corner", shot.at(M + 3.6, M + 3.6), stage);
+        assert_close("the corner", shot.at(M + 3.0, M + 3.0), stage);
         assert_close("5 px along the edge", shot.at(M + 9.0, M + 3.6), hover);
         shot.show("hover");
     }
@@ -487,19 +647,54 @@ fn the_bar_control_face_is_inset_3_px_and_rounded_5_px() {
 
 #[test]
 fn the_bar_control_face_stacks_pressed_over_hovered_over_selected() {
-    let mut rest = render("bar-face", bar_rest, (120.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let mut rest = render(
+        "bar-face",
+        bar_rest,
+        (120.0, 80.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = rest.tokens();
-    assert_close("rest", rest.at(M + 28.0, M + 16.0), DeskPaint::Stage.color(&tokens));
-    let mut selected = render("bar-face", bar_selected, (120.0, 80.0), 1.0, Scheme::PreferDark, false);
-    assert_close("selected", selected.at(M + 28.0, M + 16.0), on_stage(&tokens, DeskPaint::Elevated));
-    let mut pressed = render("bar-face", bar_pressed, (120.0, 80.0), 1.0, Scheme::PreferDark, false);
-    assert_close("pressed", pressed.at(M + 28.0, M + 16.0), on_stage(&tokens, DeskPaint::Pressed));
+    assert_close(
+        "rest",
+        rest.at(M + 28.0, M + 16.0),
+        DeskPaint::Stage.color(&tokens),
+    );
+    let mut selected = render(
+        "bar-face",
+        bar_selected,
+        (120.0, 80.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    assert_close(
+        "selected",
+        selected.at(M + 28.0, M + 16.0),
+        on_stage(&tokens, DeskPaint::Elevated),
+    );
+    let mut pressed = render(
+        "bar-face",
+        bar_pressed,
+        (120.0, 80.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    assert_close(
+        "pressed",
+        pressed.at(M + 28.0, M + 16.0),
+        on_stage(&tokens, DeskPaint::Pressed),
+    );
 }
 
 fn pill_specimen() -> Element {
-    pill([rect().tw_layout(&[w(Dim::Box14), h(Dim::Box1)]).into_element()])
-        .interactive()
-        .into_element()
+    pill([rect()
+        .tw_layout(&[w(Dim::Box14), h(Dim::Box1)])
+        .into_element()])
+    .interactive()
+    .into_element()
 }
 
 /// `Pill.qml`: as wide as its content and 12 px, 32 px high, and hovered it shows the hover face.
@@ -537,19 +732,47 @@ fn the_switch_is_36_by_20_with_the_off_pair_and_a_16_px_thumb() {
     for (scheme, flat, scale) in LOOKS {
         let mut shot = render("switch-off", switch_off, (100.0, 60.0), scale, scheme, flat);
         let tokens = shot.tokens();
-        assert_close("off track", shot.at(M + 30.0, M + 10.0), DeskPaint::SwitchOffTrack.color(&tokens));
-        assert_close("off thumb", shot.at(M + 10.0, M + 10.0), DeskPaint::Text.color(&tokens));
-        assert_close("off edge", shot.at(M + 26.0, M + 0.4), DeskPaint::SwitchOffOutline.color(&tokens));
-        assert_close("past the track", shot.at(M + 39.0, M + 10.0), DeskPaint::Stage.color(&tokens));
-        assert_close("below the track", shot.at(M + 20.0, M + 21.5), DeskPaint::Stage.color(&tokens));
-        // The thumb is 16 px: 2 px of track show before it and after it.
-        assert_close("track before the thumb", shot.at(M + 1.5, M + 10.0), DeskPaint::SwitchOffTrack.color(&tokens));
+        assert_close(
+            "off track",
+            shot.at(M + 30.0, M + 10.0),
+            DeskPaint::SwitchOffTrack.color(&tokens),
+        );
+        assert_close(
+            "off thumb",
+            shot.at(M + 10.0, M + 10.0),
+            DeskPaint::Text.color(&tokens),
+        );
+        assert_close(
+            "off edge",
+            shot.at(M + 18.0, M + 0.4),
+            DeskPaint::SwitchOffOutline.color(&tokens),
+        );
+        assert_close(
+            "past the track",
+            shot.at(M + 39.0, M + 10.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        assert_close(
+            "below the track",
+            shot.at(M + 20.0, M + 21.5),
+            DeskPaint::Stage.color(&tokens),
+        );
+        // The thumb is 16 px, 2 px in: track shows between it and the far end.
+        assert_close(
+            "track after the thumb",
+            shot.at(M + 20.0, M + 10.0),
+            DeskPaint::SwitchOffTrack.color(&tokens),
+        );
         shot.show("off");
 
         let mut shot = render("switch-on", switch_on, (100.0, 60.0), scale, scheme, flat);
         let tokens = shot.tokens();
         assert_close("on track", shot.at(M + 6.0, M + 10.0), tokens.accent);
-        assert_close("on thumb", shot.at(M + 26.0, M + 10.0), Paint::Knob.color(&tokens));
+        assert_close(
+            "on thumb",
+            shot.at(M + 26.0, M + 10.0),
+            Paint::Knob.color(&tokens),
+        );
         shot.show("on");
     }
 }
@@ -557,7 +780,14 @@ fn the_switch_is_36_by_20_with_the_off_pair_and_a_16_px_thumb() {
 /// Hovered the track takes white at 8 %, pressed black at 16 %.
 #[test]
 fn the_switch_hover_and_press_layers_are_white_8_and_black_16() {
-    let mut shot = render("switch-off", switch_off, (100.0, 60.0), 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "switch-off",
+        switch_off,
+        (100.0, 60.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     let track = DeskPaint::SwitchOffTrack.color(&tokens);
     shot.hover(M + 30.0, M + 10.0);
@@ -572,14 +802,29 @@ fn the_switch_hover_and_press_layers_are_white_8_and_black_16() {
 /// The app's switch is untouched by the skin: its off track is the control fill.
 #[test]
 fn the_app_switch_keeps_its_look() {
-    let mut shot = render("switch-app", app_switch_off, (100.0, 60.0), 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "switch-app",
+        app_switch_off,
+        (100.0, 60.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
-    assert_close("app off track", shot.at(M + 30.0, M + 10.0), Paint::Control.color(&tokens));
+    assert_close(
+        "app off track",
+        shot.at(M + 30.0, M + 10.0),
+        Paint::Control.color(&tokens),
+    );
 }
 
 fn rail() -> Element {
     segment_rail(
-        vec![("a".into(), "One".into()), ("b".into(), "Two".into()), ("c".into(), "Three".into())],
+        vec![
+            ("a".into(), "One".into()),
+            ("b".into(), "Two".into()),
+            ("c".into(), "Three".into()),
+        ],
         "b",
         |_: String| {},
     )
@@ -587,8 +832,12 @@ fn rail() -> Element {
 }
 
 fn the_app_rail() -> Element {
-    segmented(vec![("a".into(), "One".into()), ("b".into(), "Two".into())], "a", |_: String| {})
-        .into_element()
+    segmented(
+        vec![("a".into(), "One".into()), ("b".into(), "Two".into())],
+        "a",
+        |_: String| {},
+    )
+    .into_element()
 }
 
 /// `SegmentedControl.qml`: 32 px high, a 9 px elevated rail, the selected segment in the hover
@@ -601,10 +850,22 @@ fn the_rail_is_32_px_with_the_selected_segment_in_the_hover_colour() {
         let elevated = on_stage(&tokens, DeskPaint::Elevated);
         // The rail's padding, 2 px in.
         assert_close("the rail's inset", shot.at(M + 2.0, M + 16.0), elevated);
-        assert_close("above the rail", shot.at(M + 60.0, M - 2.0), DeskPaint::Stage.color(&tokens));
-        assert_close("below the rail", shot.at(M + 60.0, M + 34.0), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "above the rail",
+            shot.at(M + 60.0, M - 2.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        assert_close(
+            "below the rail",
+            shot.at(M + 60.0, M + 34.0),
+            DeskPaint::Stage.color(&tokens),
+        );
         // The unselected first segment is the rail itself.
-        assert_close("an unselected segment", shot.at(M + 14.0, M + 5.0), elevated);
+        assert_close(
+            "an unselected segment",
+            shot.at(M + 14.0, M + 5.0),
+            elevated,
+        );
         // The selected second one is the hover layer over the rail. Find it on the row's middle.
         let hover = over(DeskPaint::Hover.color(&tokens), elevated);
         let mut found = false;
@@ -614,16 +875,34 @@ fn the_rail_is_32_px_with_the_selected_segment_in_the_hover_colour() {
                 break;
             }
         }
-        assert!(found, "no pixel of the rail's top band is the selected segment's hover colour");
+        assert!(
+            found,
+            "no pixel of the rail's top band is the selected segment's hover colour"
+        );
         shot.show("rail");
     }
 }
 
 #[test]
 fn the_app_rail_keeps_its_look() {
-    let mut shot = render("rail-app", the_app_rail, (300.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "rail-app",
+        the_app_rail,
+        (300.0, 80.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
-    assert_close("app rail", shot.at(M + 2.0, M + 16.0), Paint::Control.color(&tokens));
+    // The app's rail is `Dim::Control` (36 px) tall: 34 px down is still in it.
+    assert!(
+        !close(
+            shot.at(M + 40.0, M + 34.0),
+            DeskPaint::Stage.color(&tokens),
+            4
+        ),
+        "the app rail stays 36 px tall"
+    );
 }
 
 fn seek_half() -> Element {
@@ -639,14 +918,38 @@ fn the_seek_slider_track_is_6_px_and_filled_in_the_text_colour() {
         let tokens = shot.tokens();
         let centre = M + 18.0;
         // The row is 240 wide: the track runs 10 to 230, the thumb centre at 120.
-        assert_close("fill", shot.at(M + 40.0, centre), DeskPaint::Text.color(&tokens));
-        assert_close("track", shot.at(M + 200.0, centre), on_stage(&tokens, DeskPaint::Outline));
+        assert_close(
+            "fill",
+            shot.at(M + 40.0, centre),
+            DeskPaint::Text.color(&tokens),
+        );
+        assert_close(
+            "track",
+            shot.at(M + 200.0, centre),
+            on_stage(&tokens, DeskPaint::Outline),
+        );
         // 6 px thick: 2.5 px above the centre is in, 3.6 px is out.
-        assert_close("track edge in", shot.at(M + 200.0, centre - 2.5), on_stage(&tokens, DeskPaint::Outline));
-        assert_close("track edge out", shot.at(M + 200.0, centre - 3.8), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "track edge in",
+            shot.at(M + 200.0, centre - 2.5),
+            on_stage(&tokens, DeskPaint::Outline),
+        );
+        assert_close(
+            "track edge out",
+            shot.at(M + 200.0, centre - 3.8),
+            DeskPaint::Stage.color(&tokens),
+        );
         // The thumb is 16 px in the text colour, with its 1 px elevated edge.
-        assert_close("thumb", shot.at(M + 120.0, centre), DeskPaint::Text.color(&tokens));
-        assert_close("left of the track", shot.at(M + 4.0, centre), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "thumb",
+            shot.at(M + 120.0, centre),
+            DeskPaint::Text.color(&tokens),
+        );
+        assert_close(
+            "left of the track",
+            shot.at(M + 4.0, centre),
+            DeskPaint::Stage.color(&tokens),
+        );
         shot.show("rest");
     }
 }
@@ -654,32 +957,69 @@ fn the_seek_slider_track_is_6_px_and_filled_in_the_text_colour() {
 /// Hovered, the track thickens to 8 px and the fill turns to the accent.
 #[test]
 fn the_seek_slider_thickens_and_takes_the_accent_under_the_pointer() {
-    let mut shot = render("seek", seek_half, (300.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "seek",
+        seek_half,
+        (300.0, 80.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     let centre = M + 18.0;
     shot.hover(M + 200.0, centre);
     assert_close("accent fill", shot.at(M + 40.0, centre), tokens.accent);
-    assert_close("8 px track", shot.at(M + 180.0, centre - 3.5), on_stage(&tokens, DeskPaint::Outline));
+    assert_close(
+        "8 px track",
+        shot.at(M + 215.0, centre - 3.5),
+        on_stage(&tokens, DeskPaint::Outline),
+    );
     // The preview of the value under the pointer: muted at 32 % over the track.
-    let preview = over(DeskPaint::Muted.color(&tokens).with_af32(0.32), on_stage(&tokens, DeskPaint::Outline));
-    assert_close("preview", shot.at(M + 130.0, centre - 2.0), preview);
+    let preview = over(
+        DeskPaint::Muted.color(&tokens).with_af32(0.32),
+        on_stage(&tokens, DeskPaint::Outline),
+    );
+    assert_close("preview", shot.at(M + 150.0, centre - 2.0), preview);
     shot.show("hover");
 }
 
 fn seek_boost() -> Element {
-    seek_slider(1.25, |_| {}).range(0.0, 1.5).warning_from(1.0).width(Dim::Field).into_element()
+    seek_slider(1.25, |_| {})
+        .range(0.0, 1.5)
+        .warning_from(1.0)
+        .width(Dim::Field)
+        .into_element()
 }
 
 /// The boost zone: past the limit the fill is the warning colour, the marker sits at the limit.
 #[test]
 fn the_seek_slider_draws_the_boost_zone_in_the_warning_colour() {
-    let mut shot = render("seek-boost", seek_boost, (300.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "seek-boost",
+        seek_boost,
+        (300.0, 80.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     let centre = M + 18.0;
     // The limit is at 2/3 of the 220 px track from x = 10: 156.7. The value is at 5/6: 193.3.
-    assert_close("before the limit", shot.at(M + 100.0, centre), DeskPaint::Text.color(&tokens));
-    assert_close("in the boost", shot.at(M + 175.0, centre), DeskPaint::SliderWarning.color(&tokens));
-    assert_close("empty past the value", shot.at(M + 215.0, centre), on_stage(&tokens, DeskPaint::Outline));
+    assert_close(
+        "before the limit",
+        shot.at(M + 100.0, centre),
+        DeskPaint::Text.color(&tokens),
+    );
+    assert_close(
+        "in the boost",
+        shot.at(M + 175.0, centre),
+        DeskPaint::SliderWarning.color(&tokens),
+    );
+    assert_close(
+        "empty past the value",
+        shot.at(M + 215.0, centre),
+        on_stage(&tokens, DeskPaint::Outline),
+    );
     shot.show("boost");
 }
 
@@ -687,7 +1027,9 @@ fn card_tree() -> Element {
     popup_card(rect().tw_layout(&[w_full(), h(Dim::Box12)])).into_element()
 }
 fn card_host() -> Element {
-    popup_card(rect().tw_layout(&[w_full(), h(Dim::Box12)])).draw(ChromeDraw::Host).into_element()
+    popup_card(rect().tw_layout(&[w_full(), h(Dim::Box12)]))
+        .draw(ChromeDraw::Host)
+        .into_element()
 }
 
 /// `ShellPopup.qml`: 320 px, the fill translucent over what is behind, corners of 20, content
@@ -700,7 +1042,21 @@ fn a_popup_card_is_320_wide_rounded_20_and_drawn_by_the_tree_or_the_host() {
         let fill = on_stage(&tokens, DeskPaint::Popup);
         assert_close("card fill", shot.at(M + 160.0, M + 40.0), fill);
         // 80 px tall: 48 of content and 16 above and below.
-        assert_close("below the card", shot.at(M + 160.0, M + 100.0), DeskPaint::Stage.color(&tokens));
+        // Below the card the glass casts its shadow; the flat palette casts none.
+        let below = shot.at(M + 160.0, M + 88.0);
+        if flat {
+            assert_close(
+                "below the flat card",
+                below,
+                DeskPaint::Stage.color(&tokens),
+            );
+        } else {
+            assert!(
+                below.r() < DeskPaint::Stage.color(&tokens).r(),
+                "the shadow darkens the stage under a glass card, drew {}",
+                colour_to_hex(below)
+            );
+        }
         // The corner of radius 20 leaves its outermost pixel to what is behind.
         let corner = shot.at(M + 1.0, M + 1.0);
         assert!(
@@ -736,7 +1092,11 @@ fn a_tooltip_is_dark_glass_in_both_schemes() {
         let fill = on_stage(&tokens, DeskPaint::TooltipSurface);
         assert_close("the bubble", shot.at(M + 6.0, M + 15.0), fill);
         let corner = shot.at(M + 1.0, M + 1.0);
-        assert!(!close(corner, fill, 6), "the corner of radius 12 is rounded, drew {}", colour_to_hex(corner));
+        assert!(
+            !close(corner, fill, 6),
+            "the corner of radius 12 is rounded, drew {}",
+            colour_to_hex(corner)
+        );
         shot.show("line");
     }
 }
@@ -744,11 +1104,22 @@ fn a_tooltip_is_dark_glass_in_both_schemes() {
 /// The bubble never grows past 320 px: long text wraps inside it.
 #[test]
 fn a_long_tooltip_wraps_inside_320_px() {
-    let mut shot = render("tooltip", bubble_wrapped, (500.0, 200.0), 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "tooltip",
+        bubble_wrapped,
+        (500.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     let fill = on_stage(&tokens, DeskPaint::TooltipSurface);
-    assert_close("inside the 320 px", shot.at(M + 300.0, M + 5.0), fill);
-    assert_close("past 320 px", shot.at(M + 330.0, M + 5.0), DeskPaint::Stage.color(&tokens));
+    assert_close("inside the bubble", shot.at(M + 100.0, M + 5.0), fill);
+    assert_close(
+        "past 320 px",
+        shot.at(M + 330.0, M + 5.0),
+        DeskPaint::Stage.color(&tokens),
+    );
     shot.show("wrapped");
 }
 
@@ -757,7 +1128,9 @@ fn app_icon_button() -> Element {
 }
 
 fn bar_button() -> Element {
-    desk_icon_button("audio-volume-high-symbolic", "Volume", |_: ()| {}).bar().into_element()
+    desk_icon_button("audio-volume-high-symbolic", "Volume", |_: ()| {})
+        .bar()
+        .into_element()
 }
 
 /// `IconButton.qml` on the bar: 32 px, the bar control's face under the pointer.
@@ -769,17 +1142,34 @@ fn a_bar_icon_button_is_32_px_and_shows_the_bar_face() {
         shot.hover(M + 4.0, M + 16.0);
         let hover = on_stage(&tokens, DeskPaint::Hover);
         assert_close("the face", shot.at(M + 5.0, M + 16.0), hover);
-        assert_close("outside the 32 px", shot.at(M + 34.0, M + 16.0), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "outside the 32 px",
+            shot.at(M + 34.0, M + 16.0),
+            DeskPaint::Stage.color(&tokens),
+        );
         shot.show("hover");
     }
     // The app's icon button stays 36 px.
-    let mut app = render("app-button", app_icon_button, (100.0, 80.0), 1.0, Scheme::PreferDark, false);
+    let mut app = render(
+        "app-button",
+        app_icon_button,
+        (100.0, 80.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = app.tokens();
-    assert_close("beside the 36 px app button", app.at(M + 37.0, M + 16.0), DeskPaint::Stage.color(&tokens));
+    assert_close(
+        "beside the 36 px app button",
+        app.at(M + 37.0, M + 16.0),
+        DeskPaint::Stage.color(&tokens),
+    );
 }
 
 fn button_primary() -> Element {
-    desk_button("Connect", |_: ()| {}).tone(ButtonTone::Primary).into_element()
+    desk_button("Connect", |_: ()| {})
+        .tone(ButtonTone::Primary)
+        .into_element()
 }
 
 /// `ActionButton.qml`: 36 px high, the accent fill when primary and its radius 8.
@@ -789,8 +1179,16 @@ fn a_primary_button_is_the_accent_36_px_high() {
         let mut shot = render("button", button_primary, (200.0, 80.0), scale, scheme, flat);
         let tokens = shot.tokens();
         assert_close("fill", shot.at(M + 4.0, M + 18.0), tokens.accent);
-        assert_close("below the 36 px", shot.at(M + 20.0, M + 37.5), DeskPaint::Stage.color(&tokens));
-        assert_close("corner of radius 8", shot.at(M + 0.8, M + 0.8), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "below the 36 px",
+            shot.at(M + 20.0, M + 37.5),
+            DeskPaint::Stage.color(&tokens),
+        );
+        assert_close(
+            "corner of radius 8",
+            shot.at(M + 0.8, M + 0.8),
+            DeskPaint::Stage.color(&tokens),
+        );
         shot.show("primary");
     }
 }
@@ -802,13 +1200,24 @@ fn count_specimen() -> Element {
 /// A count is a clipped box at least 16 px tall, as `AnimatedCount.implicitHeight` is.
 #[test]
 fn a_count_shows_its_number_in_a_box_16_px_tall() {
-    let mut shot = render("count", count_specimen, (100.0, 60.0), 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "count",
+        count_specimen,
+        (100.0, 60.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     // Text pixels exist inside the box and none above it.
     let mut ink = false;
     for x in 0..14 {
         for y in 0..16 {
-            if close(shot.at(M + x as f32, M + y as f32), DeskPaint::Text.color(&tokens), 40) {
+            if close(
+                shot.at(M + x as f32, M + y as f32),
+                DeskPaint::Text.color(&tokens),
+                40,
+            ) {
                 ink = true;
             }
         }

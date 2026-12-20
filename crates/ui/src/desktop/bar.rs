@@ -71,7 +71,7 @@ impl BarControlSurface {
     /// Room beside the content inside the face. The QML pill's `horizontalPadding` (6 px) is
     /// this and the 3 px inset together: pass the difference, [`space::BAR_PAD`] less
     /// [`space::BAR_INSET`] (3 px).
-    pub fn padding(mut self, padding: Space) -> Self {
+    pub fn face_padding(mut self, padding: Space) -> Self {
         self.padding = padding;
         self
     }
@@ -111,7 +111,9 @@ impl Component for BarControlSurface {
                             bg(self.state.paint()),
                         ],
                     )
-                    .maybe(self.fill_width || self.width.is_some(), |face| face.tw(&tokens, &[w_full()]))
+                    .maybe(self.fill_width || self.width.is_some(), |face| {
+                        face.tw(&tokens, &[w_full()])
+                    })
                     .child(self.content.clone()),
             )
     }
@@ -150,7 +152,7 @@ pub struct Pill {
 
 impl Pill {
     /// The gap between children, 8 px by default (`Pill.spacing` is the row's).
-    pub fn spacing(mut self, spacing: Space) -> Self {
+    pub fn item_gap(mut self, spacing: Space) -> Self {
         self.spacing = spacing;
         self
     }
@@ -187,7 +189,11 @@ impl Pill {
 
     /// Run `on_press` when the pill is clicked or activated from the keyboard. The pill is
     /// then a button named `label` for assistive technology, and it is interactive.
-    pub fn on_press(mut self, label: impl Into<String>, on_press: impl Into<EventHandler<()>>) -> Self {
+    pub fn on_press(
+        mut self,
+        label: impl Into<String>,
+        on_press: impl Into<EventHandler<()>>,
+    ) -> Self {
         self.label = Some(label.into());
         self.on_press = Some(on_press.into());
         self.interactive = true;
@@ -215,7 +221,10 @@ impl Component for Pill {
         // `Pill.qml:39-46`: a soft shadow under the content, none in the flat palette.
         let shadow_colour = DeskPaint::ContentShadow.color(&tokens);
         let row = rect()
-            .tw(&tokens, &[flex_row(), items(Align::Center), gap(self.spacing)])
+            .tw(
+                &tokens,
+                &[flex_row(), items(Align::Center), gap(self.spacing)],
+            )
             .maybe(shadow_colour.a() > 0, |row| {
                 row.text_shadow(TextShadow::new(
                     shadow_colour,
@@ -224,15 +233,20 @@ impl Component for Pill {
                 ))
             })
             .children(self.children.iter().cloned());
-        let surface = bar_control_surface(state, row)
-            .padding(Space::new(
-                (self.horizontal_padding.fixed_px() - space::BAR_INSET.fixed_px()).max(0.0),
-                0.0,
-            ));
-        let surface = if self.panel_layout { surface.fill_width() } else { surface };
+        let surface = bar_control_surface(state, row).face_padding(Space::new(
+            (self.horizontal_padding.fixed_px() - space::BAR_INSET.fixed_px()).max(0.0),
+            0.0,
+        ));
+        let surface = if self.panel_layout {
+            surface.fill_width()
+        } else {
+            surface
+        };
         rect()
             .component("Pill")
-            .maybe(self.panel_layout, |pill| pill.tw(&tokens, &[w_full(), min_h(Dim::Box8)]))
+            .maybe(self.panel_layout, |pill| {
+                pill.tw(&tokens, &[w_full(), min_h(Dim::Box8)])
+            })
             .maybe(self.on_press.is_some(), |pill| {
                 pill.a11y_id(a11y_id)
                     .a11y_focusable(enabled)
@@ -370,7 +384,11 @@ impl Component for DeskIconButton {
                 on_hover.call(Some(AnchorRect::of(&area.peek())));
             }
         });
-        let ink = if enabled { DeskPaint::Text } else { DeskPaint::Muted };
+        let ink = if enabled {
+            DeskPaint::Text
+        } else {
+            DeskPaint::Muted
+        };
         let glyph = rect().scale(scale).child(
             symbolic_icon(self.icon.clone())
                 .size(IconSize::Control)

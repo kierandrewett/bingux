@@ -153,7 +153,10 @@ impl Component for MarqueeText {
                 .text_overflow(TextOverflow::Ellipsis)
                 .into_element(),
             Mode::Held(offset) => scroller(Some(offset)).into_element(),
-            Mode::Running => MarqueeCycle { line: scroller(None) }.into_element(),
+            Mode::Running => MarqueeCycle {
+                line: scroller(None),
+            }
+            .into_element(),
         };
         rect()
             .component("MarqueeText")
@@ -216,7 +219,11 @@ impl MarqueeLine {
                 .stop(GradientStop::new(ink.with_a(0), 100.0));
             rect()
                 .position(Position::new_absolute().top(0.0).left(x))
-                .child(self.style.label_filled(tokens, self.text.clone(), gradient).max_lines(1))
+                .child(
+                    self.style
+                        .label_filled(tokens, self.text.clone(), gradient)
+                        .max_lines(1),
+                )
         };
         rect()
             .width(Size::px(visible))
@@ -248,7 +255,8 @@ impl Component for MarqueeCycle {
         let rest = DeskMotion::MarqueeRest.ms() as f32;
         let cycle = pass_ms(travel) + rest;
         let phase = use_cycle(cycle.round() as u64);
-        self.line.draw(&tokens, offset_at(phase, travel, rest), true)
+        self.line
+            .draw(&tokens, offset_at(phase, travel, rest), true)
     }
 }
 

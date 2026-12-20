@@ -65,7 +65,11 @@ impl PopupChrome {
             surface: bytes(DeskPaint::Popup.color(tokens)),
             outline: bytes(DeskPaint::Outline.color(tokens)),
             outer_outline: bytes(DeskPaint::OuterOutline.color(tokens)),
-            shadows: if flat { Vec::new() } else { POPUP_SHADOW.to_vec() },
+            shadows: if flat {
+                Vec::new()
+            } else {
+                POPUP_SHADOW.to_vec()
+            },
             blur: !flat,
             padding: space::POPUP_PAD.fixed_px(),
             width: Dim::DeskPopup.px_in(SizeClass::Regular),
@@ -88,9 +92,14 @@ impl PopupChrome {
     /// motion it is whole at once.
     pub fn open_at(&self, elapsed_ms: f32) -> Reveal {
         if self.open_ms == 0 {
-            return Reveal { scale: 1.0, opacity: 1.0 };
+            return Reveal {
+                scale: 1.0,
+                opacity: 1.0,
+            };
         }
-        let progress = DeskMotion::PopupOpen.curve().at(elapsed_ms / self.open_ms as f32);
+        let progress = DeskMotion::PopupOpen
+            .curve()
+            .at(elapsed_ms / self.open_ms as f32);
         Reveal {
             scale: Desk::POPUP_INITIAL_SCALE + (1.0 - Desk::POPUP_INITIAL_SCALE) * progress,
             opacity: progress,
@@ -101,10 +110,18 @@ impl PopupChrome {
     /// fades out along out cubic.
     pub fn close_at(&self, elapsed_ms: f32) -> Reveal {
         if self.close_ms == 0 {
-            return Reveal { scale: 1.0, opacity: 0.0 };
+            return Reveal {
+                scale: 1.0,
+                opacity: 0.0,
+            };
         }
-        let progress = DeskMotion::PopupClose.curve().at(elapsed_ms / self.close_ms as f32);
-        Reveal { scale: 1.0, opacity: 1.0 - progress }
+        let progress = DeskMotion::PopupClose
+            .curve()
+            .at(elapsed_ms / self.close_ms as f32);
+        Reveal {
+            scale: 1.0,
+            opacity: 1.0 - progress,
+        }
     }
 }
 
@@ -161,7 +178,7 @@ impl PopupCard {
     }
 
     /// The inset of the content: 16 px by default.
-    pub fn padding(mut self, padding: Space) -> Self {
+    pub fn inset(mut self, padding: Space) -> Self {
         self.padding = padding;
         self
     }

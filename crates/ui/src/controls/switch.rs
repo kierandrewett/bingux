@@ -241,16 +241,20 @@ impl Component for Switch {
                             .left(thumb_x),
                     )
                     .width(Size::px(thumb_w))
-                    .tw(&tokens, &[h(Dim::SwitchThumb), rounded(Radius::Pill), bg(thumb)])
-                    .maybe(!desktop, |thumb| thumb.tw(&tokens, &[shadow(Elevation::Knob)])),
+                    .tw(
+                        &tokens,
+                        &[h(Dim::SwitchThumb), rounded(Radius::Pill), bg(thumb)],
+                    )
+                    .maybe(!desktop, |thumb| {
+                        thumb.tw(&tokens, &[shadow(Elevation::Knob)])
+                    }),
             )
             // At compact density the painted switch is 28 px tall and a finger
             // needs 44: the hit area is widened, the drawing is not.
             .maybe_child(is_compact().then(|| {
                 let face = (Dim::SwitchWidth.px(), Dim::SwitchHeight.px());
                 hit_area(face, (face.0.max(TOUCH_MIN), TOUCH_MIN), hovering, pressing)
-            }))
-            ;
+            }));
         if desktop {
             face.into_element()
         } else {

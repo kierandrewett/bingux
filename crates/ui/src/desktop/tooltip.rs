@@ -34,7 +34,12 @@ pub struct AnchorRect {
 
 impl AnchorRect {
     pub(crate) fn of(area: &Area) -> Self {
-        Self { x: area.min_x(), y: area.min_y(), width: area.width(), height: area.height() }
+        Self {
+            x: area.min_x(),
+            y: area.min_y(),
+            width: area.width(),
+            height: area.height(),
+        }
     }
 
     /// Where the top left corner of a bubble `bubble` big goes under this anchor, on a surface
@@ -43,8 +48,12 @@ impl AnchorRect {
     pub fn tooltip_position(&self, bubble: (f32, f32), surface: (f32, f32)) -> (f32, f32) {
         let gap = S2.fixed_px();
         let centre = self.x + self.width / 2.0;
-        let x = (centre - bubble.0 / 2.0).min(surface.0 - bubble.0 - gap).max(gap);
-        let y = (self.y + self.height + gap).min(surface.1 - bubble.1 - gap).max(gap);
+        let x = (centre - bubble.0 / 2.0)
+            .min(surface.0 - bubble.0 - gap)
+            .max(gap);
+        let y = (self.y + self.height + gap)
+            .min(surface.1 - bubble.1 - gap)
+            .max(gap);
         (x, y)
     }
 }
@@ -130,8 +139,15 @@ impl Component for TooltipBubble {
         );
         let scale = Desk::TOOLTIP_HIDDEN_SCALE + (1.0 - Desk::TOOLTIP_HIDDEN_SCALE) * progress;
         let ink = Ink::Desk(DeskPaint::TooltipInk);
-        let body = TextStyle { leading: LEADING, ink, ..DESK_TEXT };
-        let hint = TextStyle { ink: Ink::Desk(DeskPaint::TooltipMuted), ..DESK_CAPTION };
+        let body = TextStyle {
+            leading: LEADING,
+            ink,
+            ..DESK_TEXT
+        };
+        let hint = TextStyle {
+            ink: Ink::Desk(DeskPaint::TooltipMuted),
+            ..DESK_CAPTION
+        };
 
         let text: Element = if self.wrap {
             body.paragraph(&tokens, self.text.clone()).into_element()
@@ -143,18 +159,32 @@ impl Component for TooltipBubble {
         };
         let rows = self.details.iter().map(|detail| {
             rect()
-                .tw(&tokens, &[flex_row(), items(Align::Start), gap(space::TIP_GAP), w_full()])
-                .maybe_child(detail.icon.clone().map(|name| {
-                    app_icon(name, IconSize::AppSmall).into_element()
-                }))
+                .tw(
+                    &tokens,
+                    &[
+                        flex_row(),
+                        items(Align::Start),
+                        gap(space::TIP_GAP),
+                        w_full(),
+                    ],
+                )
+                .maybe_child(
+                    detail
+                        .icon
+                        .clone()
+                        .map(|name| app_icon(name, IconSize::AppSmall).into_element()),
+                )
                 .child(
                     rect()
                         .tw(&tokens, &[flex_col(), gap(S0_5), w_flex()])
                         .child(
-                            TextStyle { ink, ..DESK_TEXT_STRONG }
-                                .label(&tokens, detail.label.clone())
-                                .max_lines(1)
-                                .text_overflow(TextOverflow::Ellipsis),
+                            TextStyle {
+                                ink,
+                                ..DESK_TEXT_STRONG
+                            }
+                            .label(&tokens, detail.label.clone())
+                            .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis),
                         )
                         .child(
                             hint.label(&tokens, detail.value.clone())
@@ -184,7 +214,8 @@ impl Component for TooltipBubble {
             .child(text)
             .children(rows)
             .maybe_child((!self.supporting.is_empty()).then(|| {
-                hint.paragraph(&tokens, self.supporting.clone()).into_element()
+                hint.paragraph(&tokens, self.supporting.clone())
+                    .into_element()
             }))
     }
 }

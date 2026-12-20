@@ -26,7 +26,13 @@ pub struct ControlState {
 
 impl Default for ControlState {
     fn default() -> Self {
-        Self { hovered: false, pressed: false, selected: false, enabled: true, focused: false }
+        Self {
+            hovered: false,
+            pressed: false,
+            selected: false,
+            enabled: true,
+            focused: false,
+        }
     }
 }
 
@@ -63,9 +69,13 @@ pub fn state_fill(tokens: &Tokens, base: Color, state: ControlState) -> Color {
 /// the 1 px accent line inside it while it has keyboard focus. Fill its parent; it paints
 /// nothing else. A row passes [`Radius::Control`] for a tile and [`Radius::Tab`] for a badge.
 pub fn control_surface(tokens: &Tokens, base: Paint, state: ControlState, radius: Radius) -> Rect {
-    let face = rect()
-        .expanded()
-        .tw(tokens, &[rounded(radius), fill(state_fill(tokens, base.color(tokens), state))]);
+    let face = rect().expanded().tw(
+        tokens,
+        &[
+            rounded(radius),
+            fill(state_fill(tokens, base.color(tokens), state)),
+        ],
+    );
     if state.enabled && state.focused {
         face.tw(tokens, &[border(Line::Edge(Paint::Accent))])
     } else {
@@ -180,7 +190,13 @@ impl Component for DeskButton {
                 }
             }
             (ButtonTone::Danger, true) => {
-                let alpha = if down { 0.3 } else if over_it { 0.26 } else { 0.2 };
+                let alpha = if down {
+                    0.3
+                } else if over_it {
+                    0.26
+                } else {
+                    0.2
+                };
                 danger.with_af32(alpha)
             }
             _ if down => DeskPaint::Pressed.color(&tokens),
@@ -203,13 +219,20 @@ impl Component for DeskButton {
             Paint::Accent
         };
         let glyph = |name: &String| {
-            symbolic_icon(name.clone()).size(IconSize::Control).colour(ink).into_element()
+            symbolic_icon(name.clone())
+                .size(IconSize::Control)
+                .colour(ink)
+                .into_element()
         };
 
         let content = rect()
             .tw(&tokens, &[flex_row(), items(Align::Center), gap(S2)])
             .maybe_child(self.icon.as_ref().map(glyph))
-            .child(DESK_TEXT.label_filled(&tokens, self.text.clone(), ink).max_lines(1))
+            .child(
+                DESK_TEXT
+                    .label_filled(&tokens, self.text.clone(), ink)
+                    .max_lines(1),
+            )
             .maybe_child(self.trailing_icon.as_ref().map(glyph));
 
         rect()
@@ -232,8 +255,12 @@ impl Component for DeskButton {
                     fill(fill_colour),
                 ],
             )
-            .maybe(self.align_left, |button| button.tw(&tokens, &[justify(Align::Start)]))
-            .maybe(!self.align_left, |button| button.tw(&tokens, &[justify(Align::Center)]))
+            .maybe(self.align_left, |button| {
+                button.tw(&tokens, &[justify(Align::Start)])
+            })
+            .maybe(!self.align_left, |button| {
+                button.tw(&tokens, &[justify(Align::Center)])
+            })
             .maybe(focus() == Focus::Keyboard && enabled, |button| {
                 button.tw(&tokens, &[border(Line::Ring(ring))])
             })

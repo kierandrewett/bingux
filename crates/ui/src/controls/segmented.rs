@@ -245,7 +245,11 @@ impl Component for SegmentRail {
         } else {
             (
                 if fitted { Dim::RowButton } else { Dim::Control },
-                if fitted { Radius::Inner } else { Radius::Control },
+                if fitted {
+                    Radius::Inner
+                } else {
+                    Radius::Control
+                },
                 Paint::Control,
             )
         };
@@ -391,7 +395,11 @@ impl Component for Segment {
                     if self.desktop {
                         fill(desktop_fill)
                     } else {
-                        bg(if self.selected { Paint::Raised } else { Paint::Transparent })
+                        bg(if self.selected {
+                            Paint::Raised
+                        } else {
+                            Paint::Transparent
+                        })
                     },
                 ],
             )
@@ -416,7 +424,9 @@ impl Component for Segment {
             .maybe(self.selected && !self.desktop, |element| {
                 element.tw(&tokens, &[shadow(Elevation::Knob)])
             })
-            .maybe(self.desktop, |element| element.tw(&tokens, &[min_w(Dim::SegmentMin)]))
+            .maybe(self.desktop, |element| {
+                element.tw(&tokens, &[min_w(Dim::SegmentMin)])
+            })
             .maybe(self.desktop && focus() == Focus::Keyboard, |element| {
                 element.tw(&tokens, &[border(Line::Edge(Paint::Accent))])
             })
@@ -455,13 +465,21 @@ impl Component for Segment {
                         DeskPaint::Muted
                     }))
                 } else {
-                    BODY.in_ink(if self.selected || hovering() { Ink::Text } else { Ink::Muted })
+                    BODY.in_ink(if self.selected || hovering() {
+                        Ink::Text
+                    } else {
+                        Ink::Muted
+                    })
                 }
                 .label(&tokens, self.text.clone())
                 .max_lines(1),
             );
         // The shell's segment draws its own 1 px focus line; the app's has the ring.
-        let segment = if self.desktop { segment } else { segment.focusable(focus()) };
+        let segment = if self.desktop {
+            segment
+        } else {
+            segment.focusable(focus())
+        };
         segment
             .maybe(self.fill, |wrapper| wrapper.tw(&tokens, &[w_flex()]))
             .tw(&tokens, &[h_full()])

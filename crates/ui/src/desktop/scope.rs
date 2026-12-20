@@ -12,7 +12,9 @@ use crate::theme::SharedTokens;
 /// laptop's screen would otherwise make the bar and every popup taller. Everything below this
 /// scope reads the regular class and a mouse, whatever the window did.
 pub fn desktop_scope(child: impl Into<Element>) -> DesktopScope {
-    DesktopScope { child: child.into() }
+    DesktopScope {
+        child: child.into(),
+    }
 }
 
 /// See [`desktop_scope`].
@@ -32,7 +34,10 @@ impl Component for DesktopScope {
 /// card or a tooltip is shown on it, so its translucent fill reads as it does in the shell
 /// and not against a white page. It holds `child` with `margin` of room all round.
 pub fn stage(child: impl Into<Element>) -> Stage {
-    Stage { child: child.into(), margin: S4 }
+    Stage {
+        child: child.into(),
+        margin: S4,
+    }
 }
 
 /// See [`stage`].
@@ -44,7 +49,7 @@ pub struct Stage {
 
 impl Stage {
     /// The room round the child.
-    pub fn margin(mut self, margin: Space) -> Self {
+    pub fn room(mut self, margin: Space) -> Self {
         self.margin = margin;
         self
     }
@@ -54,7 +59,15 @@ impl Component for Stage {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         rect()
-            .tw(&tokens, &[w_full(), p(self.margin), bg(paint(DeskPaint::Stage)), rounded(Radius::Card)])
+            .tw(
+                &tokens,
+                &[
+                    w_full(),
+                    p(self.margin),
+                    bg(paint(DeskPaint::Stage)),
+                    rounded(Radius::Card),
+                ],
+            )
             .child(self.child.clone())
     }
 }
@@ -66,7 +79,9 @@ impl Component for Stage {
 ///
 /// [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
 pub fn flat_desktop_scope(child: impl Into<Element>) -> FlatDesktopScope {
-    FlatDesktopScope { child: child.into() }
+    FlatDesktopScope {
+        child: child.into(),
+    }
 }
 
 /// See [`flat_desktop_scope`].

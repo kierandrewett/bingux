@@ -589,6 +589,8 @@ RAW_PRESS_ALLOWED = {
     "crates/ui/src/controls/split_button.rs": "the split button's two parts",
     "crates/ui/src/controls/dropdown.rs": "the dropdown's trigger",
     "crates/ui/src/controls/segmented.rs": "the segmented control's segments",
+    "crates/ui/src/desktop/bar.rs": "the bar's own controls: a pill and an icon button with the bar face's hover, pressed and selected layers, which no library button draws",
+    "crates/ui/src/desktop/control.rs": "the desktop's action button: the shell's tone fills and ring, which no library button draws",
     "crates/ui/src/controls/checkbox.rs": "the checkbox",
     "crates/ui/src/controls/stepper.rs": "the stepper's halves",
     "crates/ui/src/controls/keypad.rs": "a key of a keypad: a tone fill, hover and pressed layers, and one Tab stop per key, which no library button draws",

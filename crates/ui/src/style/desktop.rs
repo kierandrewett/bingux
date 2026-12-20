@@ -137,16 +137,39 @@ pub struct ShadowLayer {
 
 /// The three layers of a popup card's shadow, `PopupShadow.qml:11-34`. Flat surfaces have none.
 pub const POPUP_SHADOW: [ShadowLayer; 3] = [
-    ShadowLayer { x: 0.0, y: 18.0, blur: 64.0, spread: 8.0, opacity: 0.38 },
-    ShadowLayer { x: 0.0, y: 8.0, blur: 24.0, spread: 2.0, opacity: 0.26 },
-    ShadowLayer { x: 0.0, y: 2.0, blur: 6.0, spread: 0.0, opacity: 0.32 },
+    ShadowLayer {
+        x: 0.0,
+        y: 18.0,
+        blur: 64.0,
+        spread: 8.0,
+        opacity: 0.38,
+    },
+    ShadowLayer {
+        x: 0.0,
+        y: 8.0,
+        blur: 24.0,
+        spread: 2.0,
+        opacity: 0.26,
+    },
+    ShadowLayer {
+        x: 0.0,
+        y: 2.0,
+        blur: 6.0,
+        spread: 0.0,
+        opacity: 0.32,
+    },
 ];
 
 /// The soft drop shadow under the content of a bar control (`Pill.qml:39-46`): a
 /// `MultiEffect` of `shadowBlur: 0.28` (of its 32 px maximum) and `shadowVerticalOffset: 1.2`,
 /// in [`DeskPaint::ContentShadow`]. Flat surfaces have none.
-pub const CONTENT_SHADOW: ShadowLayer =
-    ShadowLayer { x: 0.0, y: 1.2, blur: 0.28 * 32.0, spread: 0.0, opacity: 1.0 };
+pub const CONTENT_SHADOW: ShadowLayer = ShadowLayer {
+    x: 0.0,
+    y: 1.2,
+    blur: 0.28 * 32.0,
+    spread: 0.0,
+    opacity: 1.0,
+};
 
 /// A curve a motion runs along. `Theme.qml`'s are `Easing.OutCubic`, and `Easing.Linear` for
 /// a `NumberAnimation` that names none (Qt's default).
@@ -245,9 +268,7 @@ impl DeskMotion {
     pub const fn ms(self) -> u64 {
         match self {
             DeskMotion::PopupOpen | DeskMotion::Tooltip => 160,
-            DeskMotion::PopupClose
-            | DeskMotion::Quick
-            | DeskMotion::OsdLevel => 120,
+            DeskMotion::PopupClose | DeskMotion::Quick | DeskMotion::OsdLevel => 120,
             DeskMotion::StatusIndicator
             | DeskMotion::MediaAction
             | DeskMotion::OsdClose
@@ -374,7 +395,11 @@ impl DeskPaint {
         // `Theme.surfaceColor(foreground, backdrop)`: the flat palette composes over an
         // opaque backdrop, glass keeps its alpha.
         let glass = |foreground: Color, backdrop: Color| {
-            if flat { over(foreground, backdrop) } else { foreground }
+            if flat {
+                over(foreground, backdrop)
+            } else {
+                foreground
+            }
         };
         let grey = |level: f32| rgba(level, level, level, 1.0);
         // The backdrops `Theme.qml` composes the flat palette over.
@@ -402,22 +427,36 @@ impl DeskPaint {
         let accent = tokens.accent;
         match self {
             DeskPaint::Background => {
-                if dark { glass(rgba(0.086, 0.086, 0.086, 0.96), grey(0.086)) } else { rgba(0.96, 0.96, 0.96, 0.96) }
+                if dark {
+                    glass(rgba(0.086, 0.086, 0.086, 0.96), grey(0.086))
+                } else {
+                    rgba(0.96, 0.96, 0.96, 0.96)
+                }
             }
             DeskPaint::Panel => {
-                if dark { glass(rgba(0.188, 0.188, 0.188, 0.94), grey(0.188)) } else { rgba(0.94, 0.94, 0.94, 0.94) }
+                if dark {
+                    glass(rgba(0.188, 0.188, 0.188, 0.94), grey(0.188))
+                } else {
+                    rgba(0.94, 0.94, 0.94, 0.94)
+                }
             }
             DeskPaint::Bar => bar,
             DeskPaint::Popup => popup,
             DeskPaint::Overlay => overlay,
             DeskPaint::Elevated => glass(
-                if dark { rgba(0.25, 0.25, 0.27, 0.28) } else { rgba(0.0, 0.0, 0.0, 0.05) },
+                if dark {
+                    rgba(0.25, 0.25, 0.27, 0.28)
+                } else {
+                    rgba(0.0, 0.0, 0.0, 0.05)
+                },
                 if dark { grey(0.188) } else { grey(0.98) },
             ),
             DeskPaint::Hover => layer(rgba(0.42, 0.42, 0.44, 0.34), rgba(0.0, 0.0, 0.0, 0.08)),
             DeskPaint::Pressed => layer(rgba(0.52, 0.52, 0.54, 0.46), rgba(0.0, 0.0, 0.0, 0.16)),
             DeskPaint::Selection => glass(accent.with_af32(0.28), popup),
-            DeskPaint::SwitcherSelection => layer(rgba(0.72, 0.74, 0.78, 0.20), rgba(0.0, 0.0, 0.0, 0.10)),
+            DeskPaint::SwitcherSelection => {
+                layer(rgba(0.72, 0.74, 0.78, 0.20), rgba(0.0, 0.0, 0.0, 0.10))
+            }
             DeskPaint::Outline if tokens.high_contrast => tokens.outline,
             DeskPaint::Outline => layer(rgba(0.314, 0.314, 0.314, 0.75), rgba(0.0, 0.0, 0.0, 0.14)),
             DeskPaint::OuterOutline => match (flat, dark) {
@@ -427,10 +466,26 @@ impl DeskPaint {
                 (false, false) => rgba(0.0, 0.0, 0.0, 0.20),
             },
             DeskPaint::BarDivider => {
-                if dark { glass(rgba(1.0, 1.0, 1.0, 0.125), bar) } else { glass(rgba(0.0, 0.0, 0.0, 0.125), bar) }
+                if dark {
+                    glass(rgba(1.0, 1.0, 1.0, 0.125), bar)
+                } else {
+                    glass(rgba(0.0, 0.0, 0.0, 0.125), bar)
+                }
             }
-            DeskPaint::SwitchOffTrack => if dark { Color::from_rgb(0x3c, 0x3c, 0x40) } else { Color::from_rgb(0xd6, 0xd6, 0xda) },
-            DeskPaint::SwitchOffOutline => if dark { Color::from_rgb(0x9b, 0x9b, 0xa0) } else { Color::from_rgb(0x75, 0x75, 0x7b) },
+            DeskPaint::SwitchOffTrack => {
+                if dark {
+                    Color::from_rgb(0x3c, 0x3c, 0x40)
+                } else {
+                    Color::from_rgb(0xd6, 0xd6, 0xda)
+                }
+            }
+            DeskPaint::SwitchOffOutline => {
+                if dark {
+                    Color::from_rgb(0x9b, 0x9b, 0xa0)
+                } else {
+                    Color::from_rgb(0x75, 0x75, 0x7b)
+                }
+            }
             DeskPaint::ContentShadow if flat => Color::TRANSPARENT,
             DeskPaint::ContentShadow => rgba(0.0, 0.0, 0.0, if dark { 0.34 } else { 0.20 }),
             DeskPaint::Text if dark && !tokens.high_contrast => Color::from_rgb(0xfa, 0xfa, 0xfa),
@@ -450,20 +505,31 @@ impl DeskPaint {
                 let base = rgba(0.12, 0.12, 0.13, 0.82);
                 glass(base, grey(0.106))
             }
-            DeskPaint::TooltipOutline => glass(rgba(1.0, 1.0, 1.0, 0.16), if dark { popup } else { grey(0.106) }),
+            DeskPaint::TooltipOutline => glass(
+                rgba(1.0, 1.0, 1.0, 0.16),
+                if dark { popup } else { grey(0.106) },
+            ),
             DeskPaint::TooltipInk => Color::from_rgb(0xfa, 0xfa, 0xfa),
             DeskPaint::TooltipMuted => Color::from_rgb(0xb0, 0xb0, 0xb0),
             DeskPaint::RecordingIndicator => Color::from_rgb(0xc0, 0x1c, 0x28),
             DeskPaint::PrivacyIndicator => Color::from_rgb(0xff, 0x78, 0x00),
             DeskPaint::SavingIndicator => Color::from_rgb(0x5a, 0x5a, 0x60),
             DeskPaint::NotificationBadge => Color::from_rgb(0xe5, 0x2f, 0x3c),
-            DeskPaint::SearchRowSeparator => glass(DeskPaint::Text.color(tokens).with_af32(0.08), overlay),
+            DeskPaint::SearchRowSeparator => {
+                glass(DeskPaint::Text.color(tokens).with_af32(0.08), overlay)
+            }
             DeskPaint::SearchSelectionOutline => glass(Color::from_argb(56, 126, 159, 200), popup),
             DeskPaint::CaptureWindowShade => glass(Color::from_argb(153, 0, 0, 0), grey(0.20)),
             DeskPaint::CaptureRegionShade => glass(Color::from_argb(136, 0, 0, 0), grey(0.20)),
             DeskPaint::RecordingShade => glass(Color::from_argb(51, 0, 0, 0), grey(0.20)),
             DeskPaint::CaptureHighlight => glass(accent.with_af32(0.30), popup),
-            DeskPaint::Stage => if dark { Color::from_rgb(0x2a, 0x36, 0x46) } else { Color::from_rgb(0xc5, 0xcf, 0xdb) },
+            DeskPaint::Stage => {
+                if dark {
+                    Color::from_rgb(0x2a, 0x36, 0x46)
+                } else {
+                    Color::from_rgb(0xc5, 0xcf, 0xdb)
+                }
+            }
         }
     }
 }
@@ -473,7 +539,11 @@ impl Tokens {
     /// the flat palette (opaque surfaces, no shadow or blur) and no motion
     /// (`reducedMotion: env || softwareRendering`).
     pub fn flat_desktop(self) -> Self {
-        Self { reduce_transparency: true, reduced_motion: true, ..self }
+        Self {
+            reduce_transparency: true,
+            reduced_motion: true,
+            ..self
+        }
     }
 }
 
@@ -511,16 +581,25 @@ pub const DESK_TEXT: TextStyle = TextStyle {
 };
 
 /// [`DESK_TEXT`] at the semibold weight (`Font.DemiBold`, 600): a tooltip row's label, a count.
-pub const DESK_TEXT_STRONG: TextStyle = TextStyle { weight: FontWeight::SEMI_BOLD, ..DESK_TEXT };
+pub const DESK_TEXT_STRONG: TextStyle = TextStyle {
+    weight: FontWeight::SEMI_BOLD,
+    ..DESK_TEXT
+};
 
 /// The desktop's small text: 12 px in the muted colour (`Theme.fontSmall`), for a subtitle,
 /// a hint, a value.
-pub const DESK_CAPTION: TextStyle =
-    TextStyle { size: TextSize::Dense, ink: Ink::Desk(DeskPaint::Muted), ..DESK_TEXT };
+pub const DESK_CAPTION: TextStyle = TextStyle {
+    size: TextSize::Dense,
+    ink: Ink::Desk(DeskPaint::Muted),
+    ..DESK_TEXT
+};
 
 /// A card's heading: 16 px, semibold (`Theme.fontHeading`).
-pub const DESK_HEADING: TextStyle =
-    TextStyle { size: TextSize::Lg, weight: FontWeight::SEMI_BOLD, ..DESK_TEXT };
+pub const DESK_HEADING: TextStyle = TextStyle {
+    size: TextSize::Lg,
+    weight: FontWeight::SEMI_BOLD,
+    ..DESK_TEXT
+};
 
 /// `Qt.darker(colour, factor)`: the colour's value in HSV divided by `factor`.
 pub(crate) fn qt_darker(colour: Color, factor: f32) -> Color {
@@ -585,15 +664,26 @@ fn from_hsv(hue: f32, saturation: f32, value: f32, alpha: u8) -> Color {
 pub(crate) fn card_chrome(rect: Rect, tokens: &Tokens, surface: DeskPaint, radius: f32) -> Rect {
     let stroke = |alignment: BorderAlignment, colour: Color| {
         Border::new()
-            .width(BorderWidth { top: 1.0, right: 1.0, bottom: 1.0, left: 1.0 })
+            .width(BorderWidth {
+                top: 1.0,
+                right: 1.0,
+                bottom: 1.0,
+                left: 1.0,
+            })
             .alignment(alignment)
             .fill(colour)
     };
     let mut rect = rect
         .corner_radius(radius)
         .background(surface.color(tokens))
-        .border(stroke(BorderAlignment::Inner, DeskPaint::Outline.color(tokens)))
-        .border(stroke(BorderAlignment::Outer, DeskPaint::OuterOutline.color(tokens)));
+        .border(stroke(
+            BorderAlignment::Inner,
+            DeskPaint::Outline.color(tokens),
+        ))
+        .border(stroke(
+            BorderAlignment::Outer,
+            DeskPaint::OuterOutline.color(tokens),
+        ));
     if !tokens.reduce_transparency {
         for layer in POPUP_SHADOW {
             rect = rect.shadow(

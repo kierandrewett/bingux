@@ -35,53 +35,56 @@ fn tokens_in(scheme: Scheme) -> Tokens {
     Tokens::new(use_tokens().accent_name, scheme, false)
 }
 
-pub const COLOURS: &[Spec] = &[Spec::forced("Every desktop colour: dark, light, flat", || {
-    let tokens = use_tokens();
-    let dark = tokens_in(Scheme::PreferDark);
-    let light = tokens_in(Scheme::PreferLight);
-    let flat = dark.flat_desktop();
-    let chip = |colour: Color| {
-        rect()
-            .tw(
-                &tokens,
-                &[
-                    w(Dim::Box7),
-                    h(Dim::Box7),
-                    rounded(Radius::Mark),
-                    fill(DeskPaint::Stage.color(&dark)),
-                ],
-            )
-            .child(
-                rect()
-                    .tw(&tokens, &[w_full(), h_full(), rounded(Radius::Mark), fill(colour)]),
-            )
-            .into_element()
-    };
-    let mut column = vstack(S2);
-    for (name, paint) in PAINTS.iter().filter(|(name, _)| name.starts_with("Desk(")) {
-        column = column.child(
-            hstack(S3)
-                .tw(&tokens, &[w_full(), items(Align::Center)])
-                .child(
-                    rect().tw(&tokens, &[w_flex(), max_w(Dim::Field)]).child(
-                        typography::BODY
-                            .label(&tokens, name.to_string())
-                            .max_lines(1)
-                            .text_overflow(TextOverflow::Ellipsis),
-                    ),
+pub const COLOURS: &[Spec] = &[Spec::forced(
+    "Every desktop colour: dark, light, flat",
+    || {
+        let tokens = use_tokens();
+        let dark = tokens_in(Scheme::PreferDark);
+        let light = tokens_in(Scheme::PreferLight);
+        let flat = dark.flat_desktop();
+        let chip = |colour: Color| {
+            rect()
+                .tw(
+                    &tokens,
+                    &[
+                        w(Dim::Box7),
+                        h(Dim::Box7),
+                        rounded(Radius::Mark),
+                        fill(DeskPaint::Stage.color(&dark)),
+                    ],
                 )
-                .child(chip(paint.color(&dark)))
-                .child(chip(paint.color(&light)))
-                .child(chip(paint.color(&flat)))
-                .child(
-                    typography::CODE
-                        .in_ink(Ink::Muted)
-                        .label(&tokens, colour_to_hex(paint.color(&dark))),
-                ),
-        );
-    }
-    column.into_element()
-})];
+                .child(rect().tw(
+                    &tokens,
+                    &[w_full(), h_full(), rounded(Radius::Mark), fill(colour)],
+                ))
+                .into_element()
+        };
+        let mut column = vstack(S2);
+        for (name, paint) in PAINTS.iter().filter(|(name, _)| name.starts_with("Desk(")) {
+            column = column.child(
+                hstack(S3)
+                    .tw(&tokens, &[w_full(), items(Align::Center)])
+                    .child(
+                        rect().tw(&tokens, &[w_flex(), max_w(Dim::Field)]).child(
+                            typography::BODY
+                                .label(&tokens, name.to_string())
+                                .max_lines(1)
+                                .text_overflow(TextOverflow::Ellipsis),
+                        ),
+                    )
+                    .child(chip(paint.color(&dark)))
+                    .child(chip(paint.color(&light)))
+                    .child(chip(paint.color(&flat)))
+                    .child(
+                        typography::CODE
+                            .in_ink(Ink::Muted)
+                            .label(&tokens, colour_to_hex(paint.color(&dark))),
+                    ),
+            );
+        }
+        column.into_element()
+    },
+)];
 
 pub const SIZES: &[Spec] = &[
     Spec::forced("Desktop spaces", || {
@@ -108,10 +111,11 @@ pub const SIZES: &[Spec] = &[
                             .tw(&tokens, &[w(Dim::Box24), h(Dim::Box1)])
                             .child(typography::CODE.label(&tokens, name)),
                     )
-                    .child(typography::CODE.in_ink(Ink::Muted).label(
-                        &tokens,
-                        format!("{} px", value.fixed_px()),
-                    )),
+                    .child(
+                        typography::CODE
+                            .in_ink(Ink::Muted)
+                            .label(&tokens, format!("{} px", value.fixed_px())),
+                    ),
             );
         }
         column.into_element()
@@ -165,8 +169,7 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
             Curve::Linear => "linear",
         };
         column = column.child(
-            typography::CODE
-                .label(&tokens, format!("{motion:?}: {} ms, {curve}", motion.ms())),
+            typography::CODE.label(&tokens, format!("{motion:?}: {} ms, {curve}", motion.ms())),
         );
     }
     column
@@ -248,15 +251,44 @@ pub const BAR_CONTROL: &[Spec] = &[Spec::forced("Every state of the face", || {
     let mut row = hstack(S2);
     for (name, state) in [
         ("Rest", BarState::default()),
-        ("Hover", BarState { hovered: true, ..BarState::default() }),
-        ("Pressed", BarState { pressed: true, ..BarState::default() }),
-        ("Selected", BarState { selected: true, ..BarState::default() }),
-        ("Focused", BarState { focused: true, ..BarState::default() }),
+        (
+            "Hover",
+            BarState {
+                hovered: true,
+                ..BarState::default()
+            },
+        ),
+        (
+            "Pressed",
+            BarState {
+                pressed: true,
+                ..BarState::default()
+            },
+        ),
+        (
+            "Selected",
+            BarState {
+                selected: true,
+                ..BarState::default()
+            },
+        ),
+        (
+            "Focused",
+            BarState {
+                focused: true,
+                ..BarState::default()
+            },
+        ),
     ] {
-        row = row.child(bar_control_surface(
-            state,
-            DESK_CAPTION.in_ink(Ink::Desk(DeskPaint::Text)).label(&tokens, name),
-        ).padding(space::BAR_INSET));
+        row = row.child(
+            bar_control_surface(
+                state,
+                DESK_CAPTION
+                    .in_ink(Ink::Desk(DeskPaint::Text))
+                    .label(&tokens, name),
+            )
+            .face_padding(space::BAR_INSET),
+        );
     }
     on_stage(bar(vec![row.into_element()]))
 })];
@@ -267,10 +299,14 @@ pub const ICON_BUTTON: &[Spec] = &[
             desk_icon_button("audio-volume-high-symbolic", "Volume", |_: ()| {})
                 .bar()
                 .into_element(),
-            desk_icon_button("network-wireless-signal-good-symbolic", "Network", |_: ()| {})
-                .bar()
-                .highlighted(true)
-                .into_element(),
+            desk_icon_button(
+                "network-wireless-signal-good-symbolic",
+                "Network",
+                |_: ()| {},
+            )
+            .bar()
+            .highlighted(true)
+            .into_element(),
             desk_icon_button("bluetooth-active-symbolic", "Bluetooth", |_: ()| {})
                 .bar()
                 .enabled(false)
@@ -280,7 +316,11 @@ pub const ICON_BUTTON: &[Spec] = &[
     Spec::live("In a panel", || {
         on_stage(card(vec![
             hstack(S1)
-                .child(desk_icon_button("emblem-system-symbolic", "Settings", |_: ()| {}))
+                .child(desk_icon_button(
+                    "emblem-system-symbolic",
+                    "Settings",
+                    |_: ()| {},
+                ))
                 .child(
                     desk_icon_button("system-lock-screen-symbolic", "Lock", |_: ()| {})
                         .highlighted(true),
@@ -296,35 +336,73 @@ pub const ICON_BUTTON: &[Spec] = &[
 
 // ---- Controls -------------------------------------------------------------
 
-pub const CONTROL_SURFACE: &[Spec] = &[Spec::forced("Rest, hover, pressed, selected, focused", || {
-    let tokens = use_tokens();
-    let tile = |name: &str, state: ControlState| {
-        rect()
-            .tw(&tokens, &[w(Dim::Box14), h(Dim::Box9)])
-            .child(
-                control_surface(&tokens, Paint::Desk(DeskPaint::Elevated), state, Radius::Control)
+pub const CONTROL_SURFACE: &[Spec] = &[Spec::forced(
+    "Rest, hover, pressed, selected, focused",
+    || {
+        let tokens = use_tokens();
+        let tile = |name: &str, state: ControlState| {
+            rect()
+                .tw(&tokens, &[w(Dim::Box14), h(Dim::Box9)])
+                .child(
+                    control_surface(
+                        &tokens,
+                        Paint::Desk(DeskPaint::Elevated),
+                        state,
+                        Radius::Control,
+                    )
                     .tw(&tokens, &[center()])
                     .child(DESK_CAPTION.label(&tokens, name.to_string())),
-            )
-            .into_element()
-    };
-    on_stage(card(vec![
-        hstack(S2)
-            .children([
-                tile("Rest", ControlState::default()),
-                tile("Hover", ControlState { hovered: true, ..ControlState::default() }),
-                tile("Pressed", ControlState { pressed: true, ..ControlState::default() }),
-            ])
-            .into_element(),
-        hstack(S2)
-            .children([
-                tile("Selected", ControlState { selected: true, ..ControlState::default() }),
-                tile("Focused", ControlState { focused: true, ..ControlState::default() }),
-                tile("Disabled", ControlState { enabled: false, ..ControlState::default() }),
-            ])
-            .into_element(),
-    ]))
-})];
+                )
+                .into_element()
+        };
+        on_stage(card(vec![
+            hstack(S2)
+                .children([
+                    tile("Rest", ControlState::default()),
+                    tile(
+                        "Hover",
+                        ControlState {
+                            hovered: true,
+                            ..ControlState::default()
+                        },
+                    ),
+                    tile(
+                        "Pressed",
+                        ControlState {
+                            pressed: true,
+                            ..ControlState::default()
+                        },
+                    ),
+                ])
+                .into_element(),
+            hstack(S2)
+                .children([
+                    tile(
+                        "Selected",
+                        ControlState {
+                            selected: true,
+                            ..ControlState::default()
+                        },
+                    ),
+                    tile(
+                        "Focused",
+                        ControlState {
+                            focused: true,
+                            ..ControlState::default()
+                        },
+                    ),
+                    tile(
+                        "Disabled",
+                        ControlState {
+                            enabled: false,
+                            ..ControlState::default()
+                        },
+                    ),
+                ])
+                .into_element(),
+        ]))
+    },
+)];
 
 pub const DESK_BUTTON: &[Spec] = &[
     Spec::live("Quiet, primary and danger", || {
@@ -338,7 +416,9 @@ pub const DESK_BUTTON: &[Spec] = &[
                 .child(desk_button("Flat", |_: ()| {}).flat())
                 .child(desk_button("Refresh", |_: ()| {}).icon("view-refresh-symbolic"))
                 .child(
-                    desk_button("More", |_: ()| {}).trailing_icon("go-next-symbolic").flat(),
+                    desk_button("More", |_: ()| {})
+                        .trailing_icon("go-next-symbolic")
+                        .flat(),
                 )
                 .child(desk_button("Disabled", |_: ()| {}).enabled(false))
                 .into_element(),
@@ -414,7 +494,10 @@ pub const SESSION_SLIDER: &[Spec] = &[Spec::live("On glass", || {
     let mut level = use_state(|| 0.5_f64);
     on_stage(card(vec![
         session_slider(level(), move |next| level.set(next))
-            .labels("Brightness", format!("{}%", (level() * 100.0).round() as i64))
+            .labels(
+                "Brightness",
+                format!("{}%", (level() * 100.0).round() as i64),
+            )
             .into_element(),
     ]))
 })];
@@ -426,7 +509,9 @@ pub const COUNT: &[Spec] = &[Spec::live("Up and down", || {
             .tw(&use_tokens(), &[items(Align::Center)])
             .child(animated_count(count()))
             .child(desk_button("+1", move |_: ()| count.set(count() + 1)))
-            .child(desk_button("-1", move |_: ()| count.set((count() - 1).max(0))))
+            .child(desk_button("-1", move |_: ()| {
+                count.set((count() - 1).max(0))
+            }))
             .child(desk_button("+40", move |_: ()| count.set(count() + 40)))
             .into_element(),
     ]))
@@ -448,22 +533,25 @@ pub const MARQUEE: &[Spec] = &[Spec::live("Hover the row", || {
     ]))
 })];
 
-pub const SYMBOLIC: &[Spec] = &[Spec::forced("By name, with an alias and a fallback", || {
-    let tokens = use_tokens();
-    let mut row = hstack(S3).tw(&tokens, &[wrap(S3)]);
-    for name in [
-        "battery-level-10-symbolic",
-        "battery-level-50-charging-symbolic",
-        "battery-level-100-charged-symbolic",
-        "network-wireless-signal-weak-symbolic",
-        "audio-volume-muted-symbolic",
-        "audio-headset-symbolic",
-        "no-such-icon-symbolic",
-    ] {
-        row = row.child(symbolic_icon(name).size(IconSize::Large));
-    }
-    on_stage(row)
-})];
+pub const SYMBOLIC: &[Spec] = &[Spec::forced(
+    "By name, with an alias and a fallback",
+    || {
+        let tokens = use_tokens();
+        let mut row = hstack(S3).tw(&tokens, &[wrap(S3)]);
+        for name in [
+            "battery-level-10-symbolic",
+            "battery-level-50-charging-symbolic",
+            "battery-level-100-charged-symbolic",
+            "network-wireless-signal-weak-symbolic",
+            "audio-volume-muted-symbolic",
+            "audio-headset-symbolic",
+            "no-such-icon-symbolic",
+        ] {
+            row = row.child(symbolic_icon(name).size(IconSize::Large));
+        }
+        on_stage(row)
+    },
+)];
 
 // ---- Popups ---------------------------------------------------------------
 
@@ -492,14 +580,26 @@ pub const POPUP: &[Spec] = &[
         let tokens = use_tokens();
         let chrome = PopupChrome::of(&tokens);
         let hex = |bytes: [u8; 4]| {
-            colour_to_hex(bingux_ui::style::colour_from_argb(bytes[3], bytes[0], bytes[1], bytes[2]))
+            colour_to_hex(bingux_ui::style::colour_from_argb(
+                bytes[3], bytes[0], bytes[1], bytes[2],
+            ))
         };
         let mut lines = vec![
-            format!("radius {} px, padding {} px, width {} px", chrome.radius, chrome.padding, chrome.width),
+            format!(
+                "radius {} px, padding {} px, width {} px",
+                chrome.radius, chrome.padding, chrome.width
+            ),
             format!("surface {}", hex(chrome.surface)),
-            format!("outline {}, outside {}", hex(chrome.outline), hex(chrome.outer_outline)),
+            format!(
+                "outline {}, outside {}",
+                hex(chrome.outline),
+                hex(chrome.outer_outline)
+            ),
             format!("blur under the card: {}", chrome.blur),
-            format!("opens in {} ms, closes in {} ms", chrome.open_ms, chrome.close_ms),
+            format!(
+                "opens in {} ms, closes in {} ms",
+                chrome.open_ms, chrome.close_ms
+            ),
             format!("shadow reaches {} px", chrome.shadow_reach()),
         ];
         for layer in &chrome.shadows {
@@ -509,8 +609,14 @@ pub const POPUP: &[Spec] = &[
             ));
         }
         let open = chrome.open_at(chrome.open_ms as f32 / 2.0);
-        lines.push(format!("half open: scale {:.3}, opacity {:.3}", open.scale, open.opacity));
-        lines.push(format!("{} shadow layers in POPUP_SHADOW", POPUP_SHADOW.len()));
+        lines.push(format!(
+            "half open: scale {:.3}, opacity {:.3}",
+            open.scale, open.opacity
+        ));
+        lines.push(format!(
+            "{} shadow layers in POPUP_SHADOW",
+            POPUP_SHADOW.len()
+        ));
         let mut column = vstack(S1);
         for line in lines {
             column = column.child(typography::CODE.label(&tokens, line));
@@ -571,10 +677,8 @@ pub const TOOLTIP: &[Spec] = &[
 
 pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", || {
     let tokens = use_tokens();
-    on_stage(
-        DESK_TEXT.label(
-            &tokens,
-            "Everything inside is laid out at the regular size class and a mouse",
-        ),
-    )
+    on_stage(DESK_TEXT.label(
+        &tokens,
+        "Everything inside is laid out at the regular size class and a mouse",
+    ))
 })];
