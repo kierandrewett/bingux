@@ -18,7 +18,9 @@ shell's built-in layout model.
 | Shell              | `shell/bingux/`              | Draws the top bar, dock, sidebar, popouts and control centre.            |
 | Shell runtime      | `shell/runtime/`             | Quickshell built into `bingux-shell`; runs the packed shell archive.     |
 | Python helpers     | `shell/bingux/*.py`          | Desktop glue the shell spawns; installed under `libexec/bingux/shell`.   |
-| Native helpers     | `native/`, `services/`       | Builds the audio, clipboard and QML plugin helpers and the daemons.      |
+| Native plugins     | `native/`                    | Builds the QML plugins (effects, text layout, Wayland sync).             |
+| Native helpers     | `helpers/`                   | Builds the audio meter, image clipboard and GTK frame helpers.           |
+| Services           | `services/`                  | Daemons.                                                                 |
 | User state         | `$XDG_CONFIG_HOME/bingux/`   | Stores layout, settings, search, notes and extension enable state.       |
 | Extension registry | `shell/bingux/extensions.py` | Discovers trusted extension manifests and preserves disabled placements. |
 | Packaging          | `pkgsmith/`, `data/`         | pkgsmith scripts that write the packages from a prefix; installed files. |

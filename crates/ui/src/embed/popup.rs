@@ -11,23 +11,65 @@ use super::{EmbedRoot, core::Core};
 use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
 use crate::popup_windows::{PopupOrigin, portal};
 
+/// What a popup root was mounted with, to tell whether the root can show the next open of a menu.
+pub(super) struct PopupMount {
+    /// What the root draws now; a kept root is given the content of the menu that opens next.
+    content: Rc<RefCell<crate::popup_windows::PopupContent>>,
+    slot: portal::ParentSlot,
+    parent: Parent,
+    origin: PopupOrigin,
+    gutter: f32,
+}
+
 /// The root of the popup `request` asked for: its card in a surface of the card's size plus the
 /// gutter on each side. It reads the contexts of the root the popup grew from.
 pub(super) fn mount(request: &OpenRequest, token: Token, scale: f64) -> EmbedRoot {
     let (width, height) = request.placement.size;
     let gutter = request.gutter;
     let size = (width + 2.0 * gutter, height + 2.0 * gutter);
-    let content = request.content.clone();
+    let content = Rc::new(RefCell::new(request.content.clone()));
     let contexts = request.contexts.clone();
     let origin = PopupOrigin(request.origin);
-    let root: Rc<dyn Fn() -> Element> =
-        Rc::new(move || portal::popup_root(&content, &contexts, origin, token, gutter));
+    let slot = portal::ParentSlot::new();
+    slot.set(Some(token), (gutter, gutter));
+    let root: Rc<dyn Fn() -> Element> = {
+        let (content, slot) = (content.clone(), slot.clone());
+        Rc::new(move || {
+            let current = content.borrow().clone();
+            portal::popup_root_in(&current, &contexts, origin, &slot)
+        })
+    };
     EmbedRoot {
         core: Core::new(root, size, scale, |_| {}),
         tokens: None,
         open_popups: Rc::default(),
         overlay_open: Rc::default(),
+        popup: Some(PopupMount {
+            content,
+            slot,
+            parent: request.parent,
+            origin,
+            gutter,
+        }),
     }
+}
+
+/// Points a mounted popup root at the next open of a menu. A root can show any menu of the window it was made for, at
+/// the place it was made for: the contexts it reads are that window's. False for a popup of another window or popup, or
+/// at another place; the root is then left as it was.
+pub(super) fn reopen(mount: &PopupMount, request: &OpenRequest, token: Token) -> bool {
+    let same_window = matches!((mount.parent, request.parent), (Parent::Window(a), Parent::Window(b)) if a == b);
+    if !same_window
+        || mount.origin != PopupOrigin(request.origin)
+        || mount.gutter != request.gutter
+    {
+        return false;
+    }
+    mount.slot.set(Some(token), (mount.gutter, mount.gutter));
+    let previous = mount.content.replace(request.content.clone());
+    request.content.take_over(&previous);
+    request.content.redraw();
+    true
 }
 
 /// A host's backend, with a note of which popups of the root are open, for

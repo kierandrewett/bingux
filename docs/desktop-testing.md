@@ -168,20 +168,50 @@ full paint of a new root; the bar's writes are every hover repaint of the button
 | gles (llvmpipe), 2 | 30.1 → 47.5 | menu 440x1200 | 15.8 / 48.2 / 177.7 / 177.7 | 1.7 / 15.1 / 0.15 | 48.0 |
 | gles (llvmpipe), 2 | same | bar 2560x128 | 0.9 / 4.0 / 14.5 / 64.5 | 0.03 / 0.7 / 0.17 | 2.8 |
 
-Where the time goes at scale 2 (software, p90 21.7 ms against a 16.7 ms frame): painting the 440x1200 card is 13.9 ms of
-the 15.3 ms median (91%, and 20.6 of 21.7 at p90); layout is 4.1 ms; the tile compare is 0.3 ms, about 2% of the median. The
-menu is painted once per open, so each of these is a cold first frame of a new root. The renderer is Skia's CPU raster
-(the compositor-side blur is not part of it). Three things follow from the code, none tried yet, so they are inferences
-and not results: (1) every popup root builds its own `FontCollection` with the paragraph cache off, so each open shapes
-every label from scratch: sharing one collection per thread and turning the cache on would warm text across opens;
-(2) keeping the popup root of a menu alive between opens (a pool in `EmbedPopups`) would make an open a blit of a warm
-frame; (3) the first frame cannot be spread over several frames, so on a slow CPU it is one long frame whatever else is
-done. The menu's 16 rows were painted at about 0.5 megapixels; at scale 1 the same menu is 0.13 megapixels and its p90 is
-10 ms on the same loaded box.
+Where the time goes at scale 2 (software, before keeping popup roots, p90 21.7 ms against a 16.7 ms frame): painting the
+440x1200 card is 13.9 ms of the 15.3 ms median (91%, and 20.6 of 21.7 at p90); layout is 4.1 ms; the tile compare is
+0.3 ms, about 2% of the median. The menu is painted once per open, so each of these is a cold first frame of a new root.
+The renderer is Skia's CPU raster (the compositor-side blur is not part of it).
 
-Memory is flat across menus now: RSS after the last close with 5, 20 and 60 rounds is 30.9, 30.9 and 30.8 MiB (idle 27.2
-MiB), where it grew by about 1 MiB per open and close before. A typeface keeps a copy of its font file (0.9 MB for the
-interface font) and every popup root made its own typefaces, so the copies of dropped roots stayed; the typefaces of the
+**Keeping a popup's root between opens.** Two changes to that first frame: the interface typefaces were already shared
+(below), and now one `FontCollection` per thread serves every root with its paragraph cache on, and `EmbedPopups` keeps
+the root of a popup that closed (and the frame it painted) for the next open of any menu of the same window at the same
+place. The kept root is pointed at the new menu's content and token (`EmbedRoot::reopen_popup`) and, when the tree
+shows what it showed, its first frame is the saved pixels copied back (`EmbedRoot::restore_frame`), not a paint. Roots
+are dropped after 60 s unused, at most 4 are kept, and none are kept (and the kept ones dropped) while
+`/proc/pressure/memory` reports `some avg10` of 5 or more; the memory-pressure path has not been exercised.
+
+Measured in one sitting, 100 rounds each, alternating the old binary (`base`, the build before this change) and the new
+one on the same box, software renderer, 2560x1440; each run's load average (`uptime`) at its start and end is beside
+it. The box is shared and the load average was 8 to 36 during these runs on 8 cores, so the runs of one kind differ by
+more than a few ms from each other (compare the two `base` rows of a scale); only the size of the change is a result.
+The runs were made in this order: base 1, new 1, base 2, new 2, new 2, base 2, new 1, base 1 (`a` first, `b` second).
+
+| Run | load average, start → end | menu render ms: median / p90 / p99 / max | layout / paint median ms |
+| --- | ------------------------- | ---------------------------------------- | ------------------------ |
+| base, scale 1, a | 23.5 → 27.7 | 2.38 / 5.86 / 15.48 / 15.48 | 1.56 / 2.35 |
+| new, scale 1, a | 27.7 → 21.3 | 0.04 / 0.06 / 5.38 / 5.38 | 0.01 / 0.00 |
+| new, scale 1, b | 34.8 → 16.3 | 0.04 / 0.06 / 0.16 / 0.16 | 0.01 / 0.00 |
+| base, scale 1, b | 15.5 → 12.5 | 2.36 / 4.17 / 10.14 / 10.14 | 1.66 / 2.33 |
+| base, scale 2, a | 21.1 → 21.0 | 7.86 / 15.82 / 57.82 / 57.82 | 3.35 / 7.49 |
+| new, scale 2, a | 20.9 → 8.6 | 0.16 / 0.29 / 28.35 / 28.35 | 0.01 / 0.00 |
+| new, scale 2, b | 8.5 → 22.2 | 0.15 / 0.27 / 6.61 / 6.61 | 0.01 / 0.00 |
+| base, scale 2, b | 21.9 → 35.9 | 23.51 / 43.35 / 62.49 / 62.49 | 4.69 / 22.89 |
+
+What the table says: with the root kept, the median open costs 0.04 ms at scale 1 and 0.15 ms at scale 2 (the saved
+frame is copied back; nothing is laid out or painted), and the p90 is 0.06 and 0.28 ms where it was 4 to 6 and 16 to 43
+ms. The p99 and the max of the `new` rows are one sample each. Where they are large (5.4 and 28.4 ms, in the runs whose
+first open was counted) they are most likely the run's first open, which still builds and paints a root; where they are
+small the first open fell outside the writes the script counts. I did not separate the two. So the first open of a menu
+is as slow as it was, and over a 60 Hz frame at scale 2 under this load; every later open is far under it.
+The change costs memory: the process is 5 to 7 MiB larger idle (25 to 27 against 31 to 33 MiB; the shared font
+collection's paragraph cache is the likely part, not separated) and 5 MiB (scale 1) to 8 to 12 MiB (scale 2) larger after
+the first close, which is the kept root and its two frames.
+
+Memory is flat across menus: with roots kept, RSS after the last close with 5, 20, 60 and 150 rounds (software, scale 1)
+is 32.0, 32.3, 32.2 and 32.0 MiB (idle 29.5 to 29.7 MiB). Before the typefaces were shared it grew by about 1 MiB per
+open and close (37.9, 51.9 and 90.7 MiB after 5, 20 and 60 rounds): a typeface keeps a copy of its font file (0.9 MB for
+the interface font) and every popup root made its own, so the copies of dropped roots stayed. The typefaces of the
 interface font are now made once per thread (`SharedFonts` in `crates/ui/src/embed/core.rs`). The test
 `making_and_dropping_roots_does_not_grow_the_process` fails above 4 MiB for 40 roots; the leak was 35 MiB, it is now 0 KiB.
 

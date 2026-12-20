@@ -280,6 +280,7 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
             content
                 .root_mut()
                 .set_popup_backend(Rc::new(popups.clone()));
+            content.tidy(&popups);
             probed(Box::new(content), "bar", poster)
         });
         shell.add_surface(spec, factory);
