@@ -4,6 +4,8 @@
 #
 #   GNOBLIN_PREFIX=/opt/gnoblin tests/desktop/shell-session.sh [--renderer software|gles] [pytest arguments]
 #
+# `BINGUX_SHELL_TESTS` names the test files to run (default: the host's `hello` and the wallpaper).
+#
 # Needs: a Gnoblin install (bin/gnoblin, bin/gnoblinctl and its bundled plugins), Rust, bubblewrap, nsenter, dbus-daemon,
 # grim, wtype, foot, a C compiler with wayland-scanner, and python3 with pytest, Pillow and numpy.
 # Writes screenshots, logs and the exact commands under $BINGUX_TEST_ARTIFACTS (default build/desktop-test/shell-session).
@@ -24,7 +26,7 @@ export BINGUX_TEST_ARTIFACTS=${BINGUX_TEST_ARTIFACTS:-$repo/build/desktop-test/s
 
 profile_flag=()
 [ "$profile" = release ] && profile_flag=(--release)
-CARGO_TARGET_DIR=$target cargo build --locked --manifest-path "$repo/shell/Cargo.toml" "${profile_flag[@]}" -p bingux-shell-hello
+CARGO_TARGET_DIR=$target cargo build --locked --manifest-path "$repo/shell/Cargo.toml" "${profile_flag[@]}" -p bingux-shell-hello -p bingux-shell-wallpaper -p bingux-test-output
 
 mkdir -p "$BINGUX_TEST_ARTIFACTS"
 {
@@ -36,4 +38,4 @@ mkdir -p "$BINGUX_TEST_ARTIFACTS"
 } >"$BINGUX_TEST_ARTIFACTS/environment.txt"
 
 cd "$repo/tests/desktop"
-exec python3 -m pytest session/test_host_hello.py --renderer "$renderer" --require-desktop "$@"
+exec python3 -m pytest ${BINGUX_SHELL_TESTS:-session/test_host_hello.py session/test_wallpaper.py} --renderer "$renderer" --require-desktop "$@"

@@ -237,12 +237,19 @@ impl Cursor {
 /// Where a content is attached: what it needs to ask the host for things later.
 #[derive(Clone, Debug)]
 pub struct Attach {
-    /// The content's own node, for [`Handle::animate`](crate::Handle::animate).
+    /// The node a motion is played on ([`Handle::animate`](crate::Handle::animate)): the content's own buffer node, or, for
+    /// a cover surface, the layer that holds its tiles.
     pub node: Nid,
+    /// The node that sits in the band, which [`Handle::raise`](crate::Handle::raise) brings over the band's other nodes: the
+    /// buffer node itself, or a cover surface's frame.
+    pub stack: Nid,
     /// The output it is on.
     pub output: crate::stage::OutputInfo,
     /// Where its node's top left is, in global logical pixels.
     pub origin: (f64, f64),
+    /// The content's rectangle in the output's own logical pixels: where its node is on the output. For a tile of a cover
+    /// surface it is the piece of the output the tile draws.
+    pub tile: crate::Rect,
     /// The way back to the host.
     pub handle: crate::Handle,
 }

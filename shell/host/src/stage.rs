@@ -292,6 +292,19 @@ pub trait Stage {
     fn get_num(&mut self, node: Nid, property: &str) -> Option<f64>;
     /// Writes a number as a timed write.
     fn set_timed(&mut self, node: Nid, property: &str, value: f64, timing: &Timed) -> Result<()>;
+    /// Writes a list of numbers (`scale`, `rotation`) as a timed write. A stage that cannot says so, and the host logs it.
+    fn set_timed_list(
+        &mut self,
+        node: Nid,
+        property: &str,
+        value: &[f64],
+        timing: &Timed,
+    ) -> Result<()> {
+        let _ = (node, value, timing);
+        Err(StageError(format!(
+            "{property}: this stage has no timed writes of lists"
+        )))
+    }
     /// Replaces the node's effects.
     fn set_effects(&mut self, node: Nid, effects: &[Fx]) -> Result<()>;
     /// Hands a `buffer` node its picture.

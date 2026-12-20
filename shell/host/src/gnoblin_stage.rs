@@ -303,6 +303,24 @@ impl Stage for GnoblinStage {
             .map_err(|e| fail(property, e))
     }
 
+    fn set_timed_list(
+        &mut self,
+        node: Nid,
+        property: &str,
+        value: &[f64],
+        timing: &Timed,
+    ) -> Result<()> {
+        let node = self.node(node)?;
+        let timing = Timing {
+            seconds: timing.seconds,
+            delay: timing.delay,
+            tween: None,
+            samples: timing.samples.clone(),
+        };
+        node.set_timed(property, value.to_vec(), &timing)
+            .map_err(|e| fail(property, e))
+    }
+
     fn set_effects(&mut self, node: Nid, effects: &[Fx]) -> Result<()> {
         let effects: Vec<Effect> = effects.iter().map(effect).collect();
         self.node(node)?
