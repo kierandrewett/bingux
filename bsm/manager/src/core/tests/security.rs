@@ -1036,7 +1036,7 @@ fn a_stale_begin_auth_cannot_undo_a_newer_selection() {
     assert!(sim.m.operation().is_some());
 }
 
-// ----- review findings (docs/bsm/review-manager.md) -----
+// ----- review findings (docs/archive/review-manager.md) -----
 
 /// F1: a hosted session cannot cancel another user's login by asking for power or logout.
 #[test]

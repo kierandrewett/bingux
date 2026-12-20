@@ -9,7 +9,7 @@ bingux-ui enforces this with its types, a source scan and a debug check, so
 the rule is not a matter of taste per screen.
 
 The audit of the apps against this guideline is in
-[the boundaries audit](boundaries-audit.md).
+[the boundaries audit](../docs/archive/boundaries-audit.md).
 
 ## The rule in one line
 
