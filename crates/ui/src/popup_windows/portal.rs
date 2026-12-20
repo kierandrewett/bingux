@@ -245,13 +245,23 @@ pub(crate) fn popup_root(
     token: Token,
     gutter: f32,
 ) -> Element {
+    let slot = ParentSlot::new();
+    slot.set(Some(token), (gutter, gutter));
+    popup_root_in(content, contexts, origin, &slot)
+}
+
+/// [`popup_root`] with the slot made by the caller, which can then give the root another token (a popup root kept for
+/// the next time its menu opens) without mounting it again.
+pub(crate) fn popup_root_in(
+    content: &PopupContent,
+    contexts: &ContextSnapshot,
+    origin: PopupOrigin,
+    slot: &ParentSlot,
+) -> Element {
     use_hook(|| provide_context_snapshot(contexts));
     use_provide_context(move || origin);
-    use_provide_context(move || {
-        let slot = ParentSlot::new();
-        slot.set(Some(token), (gutter, gutter));
-        slot
-    });
+    let slot = slot.clone();
+    use_provide_context(move || slot);
     let wake = use_state(|| 0_u64);
     use_hook(move || content.bind(wake));
     // Reading it is what subscribes the root: a write redraws the popup.

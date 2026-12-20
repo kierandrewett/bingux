@@ -140,12 +140,15 @@ fn interface_fonts() -> &'static [Arc<[u8]>] {
     })
 }
 
-/// What every core of a thread shares: the typefaces of the interface font and of the fonts tasks loaded. A typeface keeps
-/// its own copy of the font file (about 0.9 MB for the interface font), and a popup is a core of its own, so making them
-/// for each core cost that much again with every menu and kept it after the menu was gone.
+/// What every core of a thread shares: the typefaces of the interface font and of the fonts tasks loaded, and the font
+/// collection that lays text out with them. A typeface keeps its own copy of the font file (about 0.9 MB for the
+/// interface font), and a popup is a core of its own, so making them for each core cost that much again with every menu
+/// and kept it after the menu was gone. The collection's paragraph cache is on, so a label one core laid out is not laid
+/// out again by the next (a menu opened a second time shapes none of its rows).
 struct SharedFonts {
     provider: TypefaceFontProvider,
     manager: FontMgr,
+    collection: FontCollection,
     default: Vec<Cow<'static, str>>,
     /// How many of `LOADED_FONTS` the provider has.
     loaded: usize,
@@ -159,9 +162,14 @@ impl SharedFonts {
     fn new() -> Self {
         let provider = TypefaceFontProvider::new();
         let manager: FontMgr = provider.clone().into();
+        let mut collection = FontCollection::new();
+        collection.set_default_font_manager(FontMgr::default(), None);
+        collection.set_dynamic_font_manager(manager.clone());
+        collection.paragraph_cache_mut().turn_on(true);
         let mut shared = Self {
             provider,
             manager,
+            collection,
             default: freya_core::style::default_fonts::default_fonts(),
             loaded: 0,
         };
@@ -213,15 +221,15 @@ struct Fonts {
 
 impl Fonts {
     fn new() -> Self {
-        let (manager, default) = SHARED_FONTS.with_borrow_mut(|slot| {
+        let (manager, collection, default) = SHARED_FONTS.with_borrow_mut(|slot| {
             let shared = slot.get_or_insert_with(SharedFonts::new);
             shared.catch_up();
-            (shared.manager.clone(), shared.default.clone())
+            (
+                shared.manager.clone(),
+                shared.collection.clone(),
+                shared.default.clone(),
+            )
         });
-        let mut collection = FontCollection::new();
-        collection.set_default_font_manager(FontMgr::default(), None);
-        collection.set_dynamic_font_manager(manager.clone());
-        collection.paragraph_cache_mut().turn_on(false);
         Self {
             collection,
             manager,
@@ -440,6 +448,28 @@ impl Core {
     pub(crate) fn invalidate(&mut self) {
         self.render_needed = true;
         self.full_damage = true;
+    }
+
+    /// The next frame reports the whole buffer, without a repaint being due: the host has a new buffer for a core that is
+    /// kept, and may fill it with [`restore`](Self::restore).
+    pub(crate) fn damage_all(&mut self) {
+        self.full_damage = true;
+    }
+
+    /// Puts `saved`, the pixels this core painted last, into `pixels` instead of painting them again, when nothing the
+    /// tree shows has changed since. `None` when something has (or `saved` is not a frame of this size): paint then.
+    pub(crate) fn restore(&mut self, pixels: &mut [u8], saved: &[u8]) -> Option<Vec<[u32; 4]>> {
+        if self.input_pending {
+            self.pump();
+        }
+        let (width, height) = self.pixel_size();
+        let len = width as usize * height as usize * 4;
+        if self.render_needed || saved.len() != len || pixels.len() < len {
+            return None;
+        }
+        pixels[..len].copy_from_slice(saved);
+        self.full_damage = false;
+        Some(vec![[0, 0, width, height]])
     }
 
     pub(crate) fn resize(&mut self, size: (f32, f32)) {

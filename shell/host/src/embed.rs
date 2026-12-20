@@ -11,8 +11,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
-use std::time::Instant;
+use std::ops::{Deref, DerefMut};
+use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 use bingux_ui::embed::{
     Appearance, EmbedRoot, KeyEvent, Modifiers as UiModifiers, OpenRequest, Parent, PointerButton,
@@ -33,6 +34,11 @@ const SCROLL_PER_NOTCH: f64 = 15.0;
 /// How long a new root is given to get its icons and fonts into frame one.
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// How long a popup root is kept after its menu closed, for the next time the menu opens.
+const KEEP: Duration = Duration::from_secs(60);
+
+/// How many popup roots are kept at most (one per menu that was opened lately).
+const KEEP_AT_MOST: usize = 4;
 /// The root hears the primary button only.
 fn ui_button(button: Button) -> Option<PointerButton> {
     matches!(button, Button::Left).then_some(PointerButton::Left)
@@ -62,11 +68,40 @@ fn host_cursor(name: &'static str) -> Cursor {
     }
 }
 
+/// The root of an [`EmbedContent`], which gives it up when the content is dropped (to the pool of popup roots).
+struct Held(Option<EmbedRoot>);
+
+impl Deref for Held {
+    type Target = EmbedRoot;
+
+    fn deref(&self) -> &EmbedRoot {
+        self.0
+            .as_ref()
+            .expect("a content holds its root until it is dropped")
+    }
+}
+
+impl DerefMut for Held {
+    fn deref_mut(&mut self) -> &mut EmbedRoot {
+        self.0
+            .as_mut()
+            .expect("a content holds its root until it is dropped")
+    }
+}
+
 /// A bingux-ui root drawn into a surface's picture.
 pub struct EmbedContent {
-    root: EmbedRoot,
+    root: Held,
     /// What the root renders into when the host's picture is not exactly its buffer (a picture cut down to the tree's limits).
     scratch: Vec<u8>,
+    /// Where a popup's root goes when the popup is closed, to be shown again at the next open of its menu.
+    pool: Weak<Inner>,
+    /// What the root painted last, kept with a popup root that is kept (a popup content only).
+    painted: Vec<u8>,
+    /// What a kept root painted when it was kept: its first frame is this again if the tree shows the same.
+    restore: Option<Vec<u8>>,
+    /// The backend whose pool this content keeps tidy (a surface's content: it is ticked when a kept root has idled too long).
+    popups: Option<EmbedPopups>,
 }
 
 impl EmbedContent {
@@ -86,8 +121,12 @@ impl EmbedContent {
     /// A root that was made elsewhere (a popup's).
     pub fn from_root(root: EmbedRoot) -> Self {
         Self {
-            root,
+            root: Held(Some(root)),
             scratch: Vec::new(),
+            pool: Weak::new(),
+            painted: Vec::new(),
+            restore: None,
+            popups: None,
         }
     }
 
@@ -99,6 +138,20 @@ impl EmbedContent {
     /// The root, to install a popup backend on it.
     pub fn root_mut(&mut self) -> &mut EmbedRoot {
         &mut self.root
+    }
+
+    /// Makes this content drop the roots `popups` kept for menus that have not opened in a while: it asks to be ticked
+    /// when the oldest has idled that long, and drops it then.
+    pub fn tidy(&mut self, popups: &EmbedPopups) {
+        self.popups = Some(popups.clone());
+    }
+}
+
+impl Drop for EmbedContent {
+    fn drop(&mut self) {
+        if let (Some(root), Some(inner)) = (self.root.0.take(), self.pool.upgrade()) {
+            inner.keep(root, std::mem::take(&mut self.painted), Instant::now());
+        }
     }
 }
 
@@ -170,15 +223,34 @@ impl Content for EmbedContent {
 
     fn tick(&mut self, now: Instant) {
         self.root.tick(now);
+        if let Some(popups) = &self.popups {
+            popups.inner.prune(now);
+        }
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
-        self.root.next_frame_due()
+        let root = self.root.next_frame_due();
+        let prune = self
+            .popups
+            .as_ref()
+            .and_then(|popups| popups.inner.next_prune());
+        match (root, prune) {
+            (Some(root), Some(prune)) => Some(root.min(prune)),
+            (root, prune) => root.or(prune),
+        }
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
         let (width, height) = self.root.pixel_size();
-        let damage = if (width, height) == (frame.width(), frame.height()) {
+        let fits = (width, height) == (frame.width(), frame.height());
+        if let Some(saved) = self.restore.take()
+            && fits
+            && let Some(damage) = self.root.restore_frame(frame.rows_mut(), &saved)
+        {
+            self.painted = saved;
+            return Damage(damage.rects().to_vec());
+        }
+        let damage = if fits {
             self.root.render(frame.rows_mut())
         } else {
             // The host cut the picture down to the tree's limits, or rounds a fractional size another way: paint the root's
@@ -194,6 +266,10 @@ impl Content for EmbedContent {
             }
             damage
         };
+        if fits && self.pool.strong_count() > 0 && !damage.is_empty() {
+            self.painted.clear();
+            self.painted.extend_from_slice(frame.rows());
+        }
         Damage(damage.rects().to_vec())
     }
 
@@ -229,6 +305,29 @@ struct PopupInfo {
 /// Decorates the content of a popup before the host takes it.
 type Wrap = Box<dyn Fn(Box<dyn Content>) -> Box<dyn Content>>;
 
+/// The root of a popup that closed, with when it did.
+struct Kept {
+    root: EmbedRoot,
+    /// What it painted last.
+    pixels: Vec<u8>,
+    since: Instant,
+}
+
+/// Whether the machine is short of memory: the kernel's pressure stall information says tasks wait for it. A kept root
+/// is a luxury then.
+fn memory_pressure() -> bool {
+    std::fs::read_to_string("/proc/pressure/memory")
+        .ok()
+        .and_then(|text| {
+            let some = text.lines().find(|line| line.starts_with("some "))?;
+            let avg10 = some
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix("avg10="))?;
+            avg10.parse::<f64>().ok()
+        })
+        .is_some_and(|avg10| avg10 >= 5.0)
+}
+
 struct Inner {
     handle: Handle,
     look: Look,
@@ -238,6 +337,8 @@ struct Inner {
     next: Cell<Token>,
     /// Decorates the content of each popup the backend makes (a probe, for example).
     wrap: RefCell<Option<Wrap>>,
+    /// The roots of popups that closed, in the order they closed: a menu that opens again takes its own back.
+    pool: RefCell<Vec<Kept>>,
 }
 
 /// bingux-ui's [`PopupBackend`] over the host's popups. Install one `Rc<EmbedPopups>` on every root of a surface
@@ -260,6 +361,7 @@ impl EmbedPopups {
                 popups: RefCell::default(),
                 next: Cell::new(1),
                 wrap: RefCell::new(None),
+                pool: RefCell::default(),
             }),
         }
     }
@@ -293,8 +395,61 @@ impl EmbedPopups {
 }
 
 impl Inner {
+    /// Keeps the root of a popup that closed, unless the machine is short of memory.
+    fn keep(&self, root: EmbedRoot, pixels: Vec<u8>, now: Instant) {
+        if memory_pressure() {
+            self.pool.borrow_mut().clear();
+            return;
+        }
+        let mut pool = self.pool.borrow_mut();
+        pool.push(Kept {
+            root,
+            pixels,
+            since: now,
+        });
+        if pool.len() > KEEP_AT_MOST {
+            pool.remove(0);
+        }
+    }
+
+    /// A kept root that can show `request`, pointed at it.
+    fn take_kept(&self, request: &OpenRequest, token: Token) -> Option<(EmbedRoot, Vec<u8>)> {
+        let mut pool = self.pool.borrow_mut();
+        let at = pool
+            .iter_mut()
+            .position(|kept| kept.root.reopen_popup(request, token))?;
+        let kept = pool.remove(at);
+        Some((kept.root, kept.pixels))
+    }
+
+    /// Drops the roots that were kept longer than [`KEEP`], and all of them when memory is short.
+    fn prune(&self, now: Instant) {
+        let mut pool = self.pool.borrow_mut();
+        if pool.is_empty() {
+            return;
+        }
+        if memory_pressure() {
+            pool.clear();
+            return;
+        }
+        pool.retain(|kept| now.duration_since(kept.since) < KEEP);
+    }
+
+    /// When the oldest kept root is due to go.
+    fn next_prune(&self) -> Option<Instant> {
+        self.pool
+            .borrow()
+            .iter()
+            .map(|kept| kept.since + KEEP)
+            .min()
+    }
+
     /// Makes the spec and the content of the popup `token` asked for, in the host's turn.
-    fn build(&self, token: Token, request: OpenRequest) -> Option<(PopupSpec, Box<dyn Content>)> {
+    fn build(
+        self: &Rc<Self>,
+        token: Token,
+        request: OpenRequest,
+    ) -> Option<(PopupSpec, Box<dyn Content>)> {
         let notify = request.notifier();
         let parent = request.parent();
         let (root_id, origin, parent_popup) = match parent {
@@ -334,7 +489,10 @@ impl Inner {
         if let Some(info) = self.popups.borrow_mut().get_mut(&token) {
             info.rect = rect;
         }
-        let root = EmbedRoot::popup(&request, token, output.scale);
+        let (root, restore) = match self.take_kept(&request, token) {
+            Some((root, pixels)) => (root, Some(pixels)),
+            None => (EmbedRoot::popup(&request, token, output.scale), None),
+        };
         let mut spec = PopupSpec::new("bingux-popup", Rect::default(), (rect.width, rect.height));
         spec.rect = Some(rect);
         spec.look = self.look.clone();
@@ -351,7 +509,10 @@ impl Inner {
             })),
             on_dismiss: Some(Rc::new(move || notify(PopupEvent::Dismissed))),
         };
-        let mut content: Box<dyn Content> = Box::new(EmbedContent::from_root(root));
+        let mut popup = EmbedContent::from_root(root);
+        popup.restore = restore;
+        popup.pool = Rc::downgrade(self);
+        let mut content: Box<dyn Content> = Box::new(popup);
         if let Some(wrap) = self.wrap.borrow().as_ref() {
             content = wrap(content);
         }

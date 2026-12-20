@@ -336,6 +336,8 @@ pub struct EmbedRoot {
     tokens: Option<SharedTokens>,
     open_popups: Rc<RefCell<HashSet<Token>>>,
     overlay_open: Rc<Cell<bool>>,
+    /// What a popup root was mounted for, so it can be kept and shown again ([`reopen_popup`](Self::reopen_popup)).
+    popup: Option<popup::PopupMount>,
 }
 
 impl EmbedRoot {
@@ -368,6 +370,7 @@ impl EmbedRoot {
             tokens,
             open_popups: Rc::default(),
             overlay_open,
+            popup: None,
         }
     }
 
@@ -377,6 +380,31 @@ impl EmbedRoot {
     /// the root is the card's size plus [`PopupBackend::gutter`] on each side.
     pub fn popup(request: &OpenRequest, token: Token, scale: f64) -> Self {
         popup::mount(request, token, scale)
+    }
+
+    /// Points a popup root that was kept at the next open of a menu: `request` is what [`PopupBackend::open`] was given
+    /// and `token` what it returned. True when the root can show it, which it can when the request is for a popup of the
+    /// same window, at the same place with the same gutter; it is then a root of that popup as [`popup`](Self::popup)
+    /// makes one (it reads the same window's contexts and the new menu's content), and the next frame is the whole
+    /// buffer. False leaves the root as it was. A root that is kept costs a frame buffer and a runner, and gives a
+    /// menu's second open a tree that is laid out and a text engine that has shaped its labels.
+    pub fn reopen_popup(&mut self, request: &OpenRequest, token: Token) -> bool {
+        let Some(mount) = &self.popup else {
+            return false;
+        };
+        if !popup::reopen(mount, request, token) {
+            return false;
+        }
+        self.core.pointer_left();
+        self.core.damage_all();
+        true
+    }
+
+    /// For a popup root that was kept ([`reopen_popup`](Self::reopen_popup)) and the buffer `saved` it painted last: puts
+    /// `saved` into `pixels` instead of painting again, and reports the whole buffer as damaged. `None` when the tree
+    /// shows something other than it did (or `saved` is of another size): [`render`](Self::render) then.
+    pub fn restore_frame(&mut self, pixels: &mut [u8], saved: &[u8]) -> Option<Damage> {
+        self.core.restore(pixels, saved).map(|rects| Damage { rects })
     }
 
     /// The id the host knows this root by: `Parent::Window(id)` of the popups it opens.
