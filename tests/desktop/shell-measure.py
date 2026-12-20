@@ -15,8 +15,8 @@ What it reports, for one renderer and one output scale:
 
 `after_write_us` is the time to the first presented frame after the write, as the plugin's `frame_sequence` listener hears
 it. It includes the compositor's draw, its present and the message back, and is the picture's own only if nothing else
-changed meanwhile. The renders are of the host's `Placeholder` content, a fill and rectangles: they say what the host and
-the transport cost, not what a bingux-ui frame costs.
+changed meanwhile. The bar is a bingux-ui menu button on a bingux-ui root, and the popup is the menu it opens (16 rows with
+long labels, so about 400x600 logical pixels): the renders are bingux-ui frames, not placeholders.
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ def main() -> int:
         plugins=(
             Block("safe-areas", switch=True),
             program_plugin(
-                "hello", hello, popup_width=400, popup_height=600, probe=True, bar_height=args.bar_height
+                "hello", hello, menu_items=16, menu_wide=True, probe=True, bar_height=args.bar_height
             ),
         ),
     )
@@ -109,6 +109,8 @@ def main() -> int:
             desktop.key("Escape")
             time.sleep(0.6)
         result["rss_kib"]["after_close"] = rss_kib(pid)
+        time.sleep(5.0)
+        result["rss_kib"]["after_close_5s"] = rss_kib(pid)
         log = desktop.gnoblinctl("log", "--plugin", "hello", "--limit", "5000", check=False)
         if "hello-probe" not in log:
             log = desktop.tail("gnoblin.log", 5000)

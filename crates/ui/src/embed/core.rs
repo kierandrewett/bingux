@@ -272,7 +272,8 @@ impl Core {
         scale: f64,
         setup: impl FnOnce(&mut Runner),
     ) -> Self {
-        crate::runtime::mark_ui_thread();
+        // Not marked yet: the first root of a process reads the configuration, the fonts and the icon directories while it
+        // mounts, which is what a start-up is for. The thread is the UI thread from the end of this function on.
         crate::resilience::install();
         ensure_globals();
 
@@ -362,6 +363,7 @@ impl Core {
         };
         core.tree.borrow_mut().set_scale_factor(scale as f32);
         core.pump();
+        crate::runtime::mark_ui_thread();
         core
     }
 

@@ -9,6 +9,7 @@
 //!     path "/path/to/bingux-shell-hello"
 //!     bar-height 32      // logical pixels, default 32
 //!     menu-items 8       // rows in the menu, default 8
+//!     menu-wide true     // long labels, so the card is wide (for measuring big popups)
 //!     probe true         // log the time of each frame and of its writing, for docs/desktop-testing.md
 //! }
 //! ```
@@ -47,6 +48,7 @@ mod bar {
     #[derive(Clone, PartialEq)]
     pub struct Bar {
         pub items: usize,
+        pub wide: bool,
     }
 
     impl Component for Bar {
@@ -57,7 +59,12 @@ mod bar {
                 if number == self.items.div_ceil(2) + 1 {
                     items.push(menu_separator());
                 }
-                items.push(menu_item(format!("Menu item {number}"), |_| {}));
+                let label = if self.wide {
+                    format!("Menu item {number}, with a label long enough to make the card wide")
+                } else {
+                    format!("Menu item {number}")
+                };
+                items.push(menu_item(label, |_| {}));
             }
             hstack(S2)
                 .expanded()
@@ -197,6 +204,12 @@ fn popup_look() -> Look {
 fn main(g: &Gnoblin) -> gnoblin::Result<()> {
     let block = g.config()?;
     let items = whole(&block, "menu-items", 8) as usize;
+    let wide = block
+        .get("menu-wide")
+        .ok()
+        .flatten()
+        .and_then(|node| node.bool().ok())
+        .unwrap_or(false);
     let bar_height = whole(&block, "bar-height", BAR_HEIGHT);
     let probe = block
         .get("probe")
@@ -250,7 +263,7 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
             );
             popups.set_wrap(move |content| probed(content, "popup", poster));
             let mut content = EmbedContent::new(
-                move || bar::Bar { items },
+                move || bar::Bar { items, wide },
                 (attach.output.width as f32, bar_height as f32),
                 attach.output.scale,
                 Appearance::default(),

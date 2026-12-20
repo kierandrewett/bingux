@@ -1,11 +1,11 @@
 """Tier 3 of the shell host (design/shell.md, "Testing"): the `hello` plugin in a real Gnoblin session.
 
-The plugin shows a bar along the top of the output with one button; the button opens a 400x600 popup below it. The test
-starts Gnoblin on its headless backend with `hello`, `safe-areas` and the bundled `blur` plugin, and drives it as a person
-would: it moves the virtual pointer, clicks, and types Escape, and it reads the result from screenshots.
+The plugin shows a bar along the top of the output with one bingux-ui menu button; the menu opens below it as a popup of the
+host. The test starts Gnoblin on its headless backend with `hello`, `safe-areas` and the bundled `blur` plugin, and drives it
+as a person would: it moves the virtual pointer, clicks, and types Escape, and it reads the result from screenshots.
 
 The contract tests (`shell/host/tests/contract.rs`) say what the host writes to the tree; this says what the compositor
-does with it.
+does with it. The colours are the theme's, so the checks compare screenshots with each other and not with fixed colours.
 """
 
 import pytest
@@ -13,13 +13,12 @@ import pytest
 pytestmark = pytest.mark.needs_gnoblin
 
 BAR_HEIGHT = 32
-# The colours of the plugin (shell/plugins/hello/src/main.rs).
-BAR = (28, 28, 32)
-BUTTON = (70, 120, 200)
-BUTTON_HOVER = (100, 150, 230)
-# The button, and the popup that opens 6 px below it, in the output's logical pixels.
-BUTTON_BOX = (8, 4, 104, 28)
-POPUP_BOX = (8, 34, 408, 634)
+# The menu button, and the menu that opens below it with the plugin's default eight rows, in the output's logical pixels.
+BUTTON_BOX = (0, 0, 110, BAR_HEIGHT)
+BUTTON_CENTRE = (48, 16)
+MENU_BOX = (12, 46, 216, 342)
+# Where the first row of the menu is.
+FIRST_ROW = (60, 64)
 
 
 def near(colour, expected, tolerance=8):
@@ -31,33 +30,39 @@ def test_gnoblin_runs_the_plugin(plugin_desktop):
         rows = plugin_desktop._gnoblin_json("plugin", "list")
         return next((row for row in rows if row["name"] == "hello"), {}).get("state")
 
-    state = plugin_desktop.wait_until(hello_state, 20, "the hello plugin to be listed")
+    plugin_desktop.wait_until(lambda: hello_state() == "running", 30, "the hello plugin to be running")
+    state = hello_state()
     assert state == "running", f"hello is {state}:\n{plugin_desktop.tail('gnoblin.log')}"
+
+
+def spread(region):
+    """The largest difference between the lightest and the darkest pixel of a region, per channel."""
+    pixels = region.reshape(-1, 3)
+    return int((pixels.max(axis=0).astype(int) - pixels.min(axis=0).astype(int)).max())
 
 
 def test_the_bar_is_drawn_along_the_top_of_the_output(plugin_desktop):
     desktop = plugin_desktop
     left, top, width, height = desktop.size
     middle = ((left + width) // 2, top + 2, (left + width) // 2 + 200, top + BAR_HEIGHT - 2)
-    desktop.wait_until(lambda: near(desktop.capture().mean_colour(middle), BAR), 20, "the bar to be drawn")
+    below = (middle[0], top + BAR_HEIGHT + 8, middle[2], top + BAR_HEIGHT + 60)
+    desktop.wait_until(lambda: spread(desktop.capture().region(BUTTON_BOX)) > 20, 20, "the button to be drawn")
     shot = desktop.screenshot("bar")
     assert shot.size == (width, height)
-    assert near(shot.mean_colour(middle), BAR), shot.mean_colour(middle)
-    assert near(shot.mean_colour((12, 8, 100, 24)), BUTTON), shot.mean_colour((12, 8, 100, 24))
-    below = (middle[0], top + BAR_HEIGHT + 8, middle[2], top + BAR_HEIGHT + 60)
-    assert not near(shot.mean_colour(below), BAR), "the bar ends where it says it does"
+    assert spread(shot.region(middle)) <= 4, "the bar is one flat colour across the output"
+    assert not near(shot.mean_colour(middle), shot.mean_colour(below), 4), "and ends where it says it does"
+    assert spread(shot.region(BUTTON_BOX)) > 20, "the button and its label are drawn on it"
 
 
 def test_the_pointer_lights_the_button_and_leaves_it(plugin_desktop):
     desktop = plugin_desktop
     desktop.move(400, 300)
     idle = desktop.settled(BUTTON_BOX)
-    desktop.move(56, 16)
+    desktop.move(*BUTTON_CENTRE)
     lit = desktop.settled(BUTTON_BOX)
-    assert near(lit.mean_colour((12, 8, 100, 24)), BUTTON_HOVER), lit.mean_colour((12, 8, 100, 24))
-    assert idle.changed_fraction(lit, BUTTON_BOX) > 0.5
+    assert idle.changed_fraction(lit, BUTTON_BOX, tolerance=3) > 0.2, "the button's fill changes under the pointer"
     desktop.move(400, 300)
-    assert near(desktop.settled(BUTTON_BOX).mean_colour((12, 8, 100, 24)), BUTTON)
+    assert desktop.settled(BUTTON_BOX).changed_fraction(idle, BUTTON_BOX, tolerance=3) < 0.02, "and goes back"
 
 
 def test_a_window_keeps_clear_of_the_room_the_bar_reserves(plugin_desktop):
@@ -75,43 +80,57 @@ def test_a_window_keeps_clear_of_the_room_the_bar_reserves(plugin_desktop):
         desktop.wait_until(lambda: not desktop.windows(), 10, "the window to close")
 
 
-def test_clicking_the_button_opens_the_popup_and_escape_closes_it(plugin_desktop):
+def test_clicking_the_button_opens_the_menu_and_escape_closes_it(plugin_desktop):
     desktop = plugin_desktop
     desktop.move(400, 300)
-    before = desktop.settled(POPUP_BOX)
+    before = desktop.settled(MENU_BOX)
 
-    desktop.click(56, 16)
-    opened = desktop.settled(POPUP_BOX)
-    desktop.screenshot("popup-open")
-    assert opened.changed_fraction(before, POPUP_BOX) > 0.5, "the popup card covers its rectangle"
-    assert opened.changed_fraction(before, (500, 700, 900, 710)) < 0.01, "and not what is far from it"
+    desktop.click(*BUTTON_CENTRE)
+    opened = desktop.settled(MENU_BOX)
+    desktop.screenshot("menu-open")
+    assert opened.changed_fraction(before, MENU_BOX) > 0.5, "the card covers its rectangle"
+    assert opened.changed_fraction(before, (500, 400, 900, 700)) < 0.01, "and not what is far from it"
 
     desktop.key("Escape")
-    closed = desktop.settled(POPUP_BOX)
-    desktop.screenshot("popup-closed")
-    assert closed.changed_fraction(before, POPUP_BOX) < 0.01, "Escape closes it: the output looks as before"
+    closed = desktop.settled(MENU_BOX)
+    desktop.screenshot("menu-closed")
+    assert closed.changed_fraction(before, MENU_BOX) < 0.01, "Escape closes it: the output looks as before"
 
 
-def test_clicking_outside_closes_the_popup_without_clicking_through(plugin_desktop):
+def test_clicking_outside_closes_the_menu_without_clicking_through(plugin_desktop):
     desktop = plugin_desktop
     desktop.move(400, 300)
-    before = desktop.settled(POPUP_BOX)
-    desktop.click(56, 16)
-    assert desktop.settled(POPUP_BOX).changed_fraction(before, POPUP_BOX) > 0.5
+    before = desktop.settled(MENU_BOX)
+    desktop.click(*BUTTON_CENTRE)
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) > 0.5
 
     desktop.click(900, 400)
-    assert desktop.settled(POPUP_BOX).changed_fraction(before, POPUP_BOX) < 0.01
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) < 0.01
 
 
-def test_the_popup_row_that_says_close_closes_it(plugin_desktop):
+def test_choosing_a_menu_item_closes_the_menu(plugin_desktop):
     desktop = plugin_desktop
     desktop.move(400, 300)
-    before = desktop.settled(POPUP_BOX)
-    desktop.click(56, 16)
-    assert desktop.settled(POPUP_BOX).changed_fraction(before, POPUP_BOX) > 0.5
-    # Rows are 40 px tall at 8 px gaps inside the card; the third is the one that closes it.
-    desktop.click(POPUP_BOX[0] + 200, POPUP_BOX[1] + 8 + 2 * 48 + 20)
-    assert desktop.settled(POPUP_BOX).changed_fraction(before, POPUP_BOX) < 0.01
+    before = desktop.settled(MENU_BOX)
+    desktop.click(*BUTTON_CENTRE)
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) > 0.5
+    desktop.click(*FIRST_ROW)
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) < 0.01
+
+
+def test_the_keyboard_reaches_the_menu_through_the_button_that_opened_it(plugin_desktop):
+    desktop = plugin_desktop
+    desktop.move(400, 300)
+    before = desktop.settled(MENU_BOX)
+    desktop.click(*BUTTON_CENTRE)
+    open_idle = desktop.settled(MENU_BOX)
+    assert open_idle.changed_fraction(before, MENU_BOX) > 0.5
+    desktop.key("Tab")
+    focused = desktop.settled(MENU_BOX)
+    desktop.screenshot("menu-keyboard")
+    assert focused.changed_fraction(open_idle, MENU_BOX, tolerance=3) > 0.002, "Tab puts the focus ring on a row of the menu"
+    desktop.key("Escape")
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) < 0.01, "and Escape closes it"
 
 
 def test_the_session_logged_no_error_about_the_plugin(plugin_desktop):

@@ -133,7 +133,7 @@ def plugin_stack(request) -> Stack:
 def plugin_desktop(request, plugin_stack, artifact_root, host_before):
     """One isolated Gnoblin session running the `hello` plugin of `shell/plugins/hello`, `safe-areas` and `blur`.
 
-    Its popup is 400x600 logical pixels, the size the host's measurements use. `blur` is a bundled plugin that is on without
+    Its menu has the plugin's default eight rows (about 220x310 logical pixels). `blur` is a bundled plugin that is on without
     a block; `safe-areas` is opt-in and makes windows keep clear of the room the bar reserves.
     """
     hello = plugin_stack.shell_binary("bingux-shell-hello")
@@ -141,7 +141,7 @@ def plugin_desktop(request, plugin_stack, artifact_root, host_before):
         pytest.skip("bingux-shell-hello is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
     config = SessionConfig(
         renderer=request.config.getoption("--renderer"),
-        plugins=(Block("safe-areas", switch=True), program_plugin("hello", hello, popup_width=400, popup_height=600)),
+        plugins=(Block("safe-areas", switch=True), program_plugin("hello", hello)),
     )
     session = Session(
         plugin_stack, artifact_root / "plugins", name="plugins", gpu=request.config.getoption("--gpu"),
