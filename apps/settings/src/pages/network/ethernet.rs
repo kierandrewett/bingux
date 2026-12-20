@@ -144,12 +144,11 @@ fn with_address(device: &Device, state: String) -> String {
 /// Connect or disconnect the device now; the switch shows the new state before the command ends.
 fn set_link(ctx: NetCtx, device: String, on: bool) {
     toggle_link(ctx, link_key(&device), on, move || {
-        let action = if on { "connect" } else { "disconnect" };
-        nmcli(&["device", action, &device], CONNECT)
-            .map(|_| ())
+        crate::backends::network()
+            .and_then(|network| network.set_device_connected(&device, on))
             .map_err(|error| {
                 CommandError(plain(
-                    &error.0,
+                    &error.message,
                     &if on {
                         tr!("network-ethernet-error-connect")
                     } else {

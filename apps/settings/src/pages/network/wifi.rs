@@ -35,7 +35,7 @@ use bingux_ui::prelude::tr;
 use bingux_ui::shell::{MenuItem, menu_item, menu_separator};
 use bingux_ui::style::*;
 
-use nm::{Model, Network, Saved, Security};
+use nm::{Model, Network, Saved, Security, SecurityLabel};
 
 pub use hotspot::HotspotPage;
 pub use share::secret_row;

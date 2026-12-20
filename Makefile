@@ -223,6 +223,8 @@ check: doctor-build native daemons
 	$(CARGO) test --locked --manifest-path apps/preview/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) test --locked --manifest-path crates/search/Cargo.toml
 	$(CARGO) test --locked --manifest-path crates/data-usage/Cargo.toml
+	$(CARGO) test --locked --manifest-path crates/system/Cargo.toml
+	$(CARGO) test --locked --manifest-path crates/sni/Cargo.toml
 	$(CARGO) test --locked --manifest-path crates/text/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) test --locked --manifest-path apps/text-editor/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) test --locked --manifest-path apps/taxonomy/Cargo.toml --target-dir $(CARGO_TARGET)

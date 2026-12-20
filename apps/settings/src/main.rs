@@ -7,6 +7,7 @@
 
 mod app;
 mod apps;
+mod backends;
 #[cfg(all(test, feature = "snapshot"))]
 mod header_rest_tests;
 mod pages;
