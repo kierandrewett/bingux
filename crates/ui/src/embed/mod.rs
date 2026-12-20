@@ -412,8 +412,8 @@ impl EmbedRoot {
     /// to white.
     pub fn set_clear_color(&mut self, rgba: [u8; 4]) {
         // ui-lint: allow(the buffer's clear colour, not a box)
-        self.core
-            .set_clear(Color::from_argb(rgba[3], rgba[0], rgba[1], rgba[2]));
+        let colour = Color::from_argb(rgba[3], rgba[0], rgba[1], rgba[2]);
+        self.core.set_clear(colour);
     }
 
     /// Installs the backend that opens popups of this root and of the popups it opens. Install it

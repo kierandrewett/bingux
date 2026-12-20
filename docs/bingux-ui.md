@@ -6042,7 +6042,9 @@ That build links no winit, glutin or ash (`cargo tree -e normal -i winit` finds 
 `winit`, what a window owns has a real alternative and not a stub:
 
 - The clipboard is Freya's own, in the process: text copied in one root pastes in another, and
-  nowhere else. Other formats stay in the process, as they do on X11.
+  nowhere else. Other formats stay in the process, as they do on X11. **Known limit:** a host
+  has no way yet to connect it to the system clipboard, so nothing copied in a root reaches another
+  program and nothing from another program can be pasted into it.
 - A tree's requests to its window (`Title`, `Minimize`, `ToggleMaximize`, `Resize`, `DragMove`,
   `Close`) are collected for the host (`EmbedRoot::take_requests`); an input method's area
   (a view that draws its own caret) is `EmbedRoot::ime_area`.
