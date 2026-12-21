@@ -1,4 +1,4 @@
-//! [`Stage`] over the Gnoblin plugin SDK, for a program plugin.
+//! [`Stage`] over the Gnoblin plugin SDK, for a native plugin.
 //!
 //! Callbacks the compositor makes (an output came, a node got input, a timed write ended) only queue an [`Event`] and call
 //! the `wake` closure the plugin entry gives, which takes a turn of the shell. Nothing else in the host runs inside a
@@ -300,100 +300,135 @@ fn effect(fx: &Fx) -> Effect {
     }
 }
 
+thread_local! {
+    /// The time and number of the calls this plugin thread has made into the compositor through the stage, since the shell
+    /// last read them ([`take_calls`]): what a turn spends waiting on the compositor and the tree.
+    static CALLS: std::cell::Cell<(std::time::Duration, u32)> = const { std::cell::Cell::new((std::time::Duration::ZERO, 0)) };
+}
+
+/// Runs one call into the compositor and adds its wall time to the turn's tally.
+fn timed<R>(call: impl FnOnce() -> R) -> R {
+    let started = std::time::Instant::now();
+    let answer = call();
+    let spent = started.elapsed();
+    CALLS.with(|calls| {
+        let (time, count) = calls.get();
+        calls.set((time + spent, count + 1));
+    });
+    answer
+}
+
+/// The wall time and the number of the stage calls made since the last call of this function.
+pub(crate) fn take_calls() -> (std::time::Duration, u32) {
+    CALLS.with(|calls| calls.replace((std::time::Duration::ZERO, 0)))
+}
+
 impl Stage for GnoblinStage {
     fn outputs(&mut self) -> Result<Vec<OutputInfo>> {
-        let screens = self.host.outputs().map_err(|e| fail("the outputs", e))?;
-        Ok(screens
-            .iter()
-            .map(|screen| OutputInfo {
-                id: nid(screen.id()),
-                connector: screen.get_text("connector").unwrap_or_default(),
-                x: screen.get_f64("x").unwrap_or(0.0),
-                y: screen.get_f64("y").unwrap_or(0.0),
-                width: screen.get_f64("width").unwrap_or(0.0),
-                height: screen.get_f64("height").unwrap_or(0.0),
-                scale: screen.get_f64("output_scale").unwrap_or(1.0),
-                enabled: screen.get_bool("enabled").unwrap_or(true),
-                primary: screen.get_bool("primary").unwrap_or(false),
-            })
-            .collect())
+        timed(|| {
+            let screens = self.host.outputs().map_err(|e| fail("the outputs", e))?;
+            Ok(screens
+                .iter()
+                .map(|screen| OutputInfo {
+                    id: nid(screen.id()),
+                    connector: screen.get_text("connector").unwrap_or_default(),
+                    x: screen.get_f64("x").unwrap_or(0.0),
+                    y: screen.get_f64("y").unwrap_or(0.0),
+                    width: screen.get_f64("width").unwrap_or(0.0),
+                    height: screen.get_f64("height").unwrap_or(0.0),
+                    scale: screen.get_f64("output_scale").unwrap_or(1.0),
+                    enabled: screen.get_bool("enabled").unwrap_or(true),
+                    primary: screen.get_bool("primary").unwrap_or(false),
+                })
+                .collect())
+        })
     }
 
     fn create_buffer(&mut self, name: &str) -> Result<Nid> {
-        self.make("buffer", name, true)
+        timed(|| self.make("buffer", name, true))
     }
 
     fn create_group(&mut self, name: &str) -> Result<Nid> {
-        self.make("node", name, false)
+        timed(|| self.make("node", name, false))
     }
 
     fn create_view(&mut self, name: &str) -> Result<Nid> {
-        self.make("view", name, false)
+        timed(|| self.make("view", name, false))
     }
 
     fn insert_top(&mut self, node: Nid) -> Result<()> {
-        let result = self.node(node).and_then(|held| {
-            self.host
-                .insert_on_top(held)
-                .map_err(|e| fail_on_nodes("insert", &e))
-        });
-        self.checked(&[node], result)
+        timed(|| {
+            let result = self.node(node).and_then(|held| {
+                self.host
+                    .insert_on_top(held)
+                    .map_err(|e| fail_on_nodes("insert", &e))
+            });
+            self.checked(&[node], result)
+        })
     }
 
     fn insert_into(&mut self, node: Nid, parent: Nid) -> Result<()> {
-        let result = self.node(node).and_then(|held| {
-            let parent = self.node(parent)?;
-            held.insert_into(parent, None)
-                .map_err(|e| fail_on_nodes("insert", &e))
-        });
-        self.checked(&[node, parent], result)
+        timed(|| {
+            let result = self.node(node).and_then(|held| {
+                let parent = self.node(parent)?;
+                held.insert_into(parent, None)
+                    .map_err(|e| fail_on_nodes("insert", &e))
+            });
+            self.checked(&[node, parent], result)
+        })
     }
 
     fn destroy(&mut self, node: Nid) -> Result<()> {
-        // Whoever destroys a node no longer wants to hear that it left.
-        self.ours.borrow_mut().remove(&node.0);
-        let Some((node, subscription)) = self.nodes.remove(&node) else {
-            return Ok(());
-        };
-        if let Some(subscription) = subscription {
-            let _ = subscription.unsubscribe();
-        }
-        match node.destroy() {
-            Err(error) if error.kind() == ErrorKind::NoSuchNode => Ok(()),
-            other => other.map_err(|e| fail("destroy", e)),
-        }
+        timed(|| {
+            // Whoever destroys a node no longer wants to hear that it left.
+            self.ours.borrow_mut().remove(&node.0);
+            let Some((node, subscription)) = self.nodes.remove(&node) else {
+                return Ok(());
+            };
+            if let Some(subscription) = subscription {
+                let _ = subscription.unsubscribe();
+            }
+            match node.destroy() {
+                Err(error) if error.kind() == ErrorKind::NoSuchNode => Ok(()),
+                other => other.map_err(|e| fail("destroy", e)),
+            }
+        })
     }
 
     fn set(&mut self, node: Nid, property: &str, value: Val) -> Result<()> {
-        let result = self.node(node).and_then(|held| {
-            let written = match value {
-                Val::Bool(value) => held.set(property, value),
-                Val::Num(value) => held.set(property, value),
-                Val::Text(value) => held.set(property, value),
-                Val::Node(value) => held.set(property, NodeId(value.0)),
-                Val::List(value) => held.set(property, value),
-            };
-            written.map_err(|e| fail_on_nodes(property, &e))
-        });
-        self.checked(&[node], result)
+        timed(|| {
+            let result = self.node(node).and_then(|held| {
+                let written = match value {
+                    Val::Bool(value) => held.set(property, value),
+                    Val::Num(value) => held.set(property, value),
+                    Val::Text(value) => held.set(property, value),
+                    Val::Node(value) => held.set(property, NodeId(value.0)),
+                    Val::List(value) => held.set(property, value),
+                };
+                written.map_err(|e| fail_on_nodes(property, &e))
+            });
+            self.checked(&[node], result)
+        })
     }
 
     fn get_num(&mut self, node: Nid, property: &str) -> Option<f64> {
-        self.node(node).ok()?.get_f64(property).ok()
+        timed(|| self.node(node).ok()?.get_f64(property).ok())
     }
 
     fn set_timed(&mut self, node: Nid, property: &str, value: f64, timing: &Timed) -> Result<()> {
-        let timing = Timing {
-            seconds: timing.seconds,
-            delay: timing.delay,
-            tween: None,
-            samples: timing.samples.clone(),
-        };
-        let result = self.node(node).and_then(|held| {
-            held.set_timed(property, value, &timing)
-                .map_err(|e| fail_on_nodes(property, &e))
-        });
-        self.checked(&[node], result)
+        timed(|| {
+            let timing = Timing {
+                seconds: timing.seconds,
+                delay: timing.delay,
+                tween: None,
+                samples: timing.samples.clone(),
+            };
+            let result = self.node(node).and_then(|held| {
+                held.set_timed(property, value, &timing)
+                    .map_err(|e| fail_on_nodes(property, &e))
+            });
+            self.checked(&[node], result)
+        })
     }
 
     fn set_timed_list(
@@ -403,117 +438,139 @@ impl Stage for GnoblinStage {
         value: &[f64],
         timing: &Timed,
     ) -> Result<()> {
-        let timing = Timing {
-            seconds: timing.seconds,
-            delay: timing.delay,
-            tween: None,
-            samples: timing.samples.clone(),
-        };
-        let result = self.node(node).and_then(|held| {
-            held.set_timed(property, value.to_vec(), &timing)
-                .map_err(|e| fail_on_nodes(property, &e))
-        });
-        self.checked(&[node], result)
+        timed(|| {
+            let timing = Timing {
+                seconds: timing.seconds,
+                delay: timing.delay,
+                tween: None,
+                samples: timing.samples.clone(),
+            };
+            let result = self.node(node).and_then(|held| {
+                held.set_timed(property, value.to_vec(), &timing)
+                    .map_err(|e| fail_on_nodes(property, &e))
+            });
+            self.checked(&[node], result)
+        })
     }
 
     fn set_effects(&mut self, node: Nid, effects: &[Fx]) -> Result<()> {
-        let effects: Vec<Effect> = effects.iter().map(effect).collect();
-        let result = self.node(node).and_then(|held| {
-            held.set_effects(&effects)
-                .map_err(|e| fail_on_nodes("effects", &e))
-        });
-        self.checked(&[node], result)
+        timed(|| {
+            let effects: Vec<Effect> = effects.iter().map(effect).collect();
+            let result = self.node(node).and_then(|held| {
+                held.set_effects(&effects)
+                    .map_err(|e| fail_on_nodes("effects", &e))
+            });
+            self.checked(&[node], result)
+        })
     }
 
     fn set_pixels(&mut self, node: Nid, picture: &Picture<'_>) -> Result<()> {
-        let pixels = Pixels {
-            width: picture.width,
-            height: picture.height,
-            rows: picture.rows,
-            damage: picture.damage,
-        };
-        let result = self.node(node).and_then(|held| {
-            held.set_pixels(&pixels)
-                .map_err(|e| fail_on_nodes("pixels", &e))
-        });
-        self.checked(&[node], result)
+        timed(|| {
+            let pixels = Pixels {
+                width: picture.width,
+                height: picture.height,
+                rows: picture.rows,
+                damage: picture.damage,
+            };
+            let result = self.node(node).and_then(|held| {
+                held.set_pixels(&pixels)
+                    .map_err(|e| fail_on_nodes("pixels", &e))
+            });
+            self.checked(&[node], result)
+        })
     }
 
     fn effect_kinds(&mut self) -> Vec<String> {
-        match self.seat().and_then(|seat| {
-            seat.get("effect_kinds")
-                .map_err(|e| fail("effect_kinds", e))
-        }) {
-            Ok(Value::Texts(kinds)) => kinds,
-            _ => Vec::new(),
-        }
+        timed(|| {
+            match self.seat().and_then(|seat| {
+                seat.get("effect_kinds")
+                    .map_err(|e| fail("effect_kinds", e))
+            }) {
+                Ok(Value::Texts(kinds)) => kinds,
+                _ => Vec::new(),
+            }
+        })
     }
 
     fn reduced_motion(&mut self) -> bool {
-        self.seat()
-            .ok()
-            .and_then(|seat| seat.get_bool("reduced_motion").ok())
-            .unwrap_or(false)
+        timed(|| {
+            self.seat()
+                .ok()
+                .and_then(|seat| seat.get_bool("reduced_motion").ok())
+                .unwrap_or(false)
+        })
     }
 
     fn focus(&mut self) -> Option<Nid> {
-        self.seat()
-            .ok()?
-            .get_node("focus")
-            .ok()
-            .flatten()
-            .map(|node| nid(node.id()))
+        timed(|| {
+            self.seat()
+                .ok()?
+                .get_node("focus")
+                .ok()
+                .flatten()
+                .map(|node| nid(node.id()))
+        })
     }
 
     fn set_focus(&mut self, node: Option<Nid>) -> Result<()> {
-        let id = node.map_or(NodeId::NIL, |node| NodeId(node.0));
-        self.seat()?.set("focus", id).map_err(|e| fail("focus", e))
+        timed(|| {
+            let id = node.map_or(NodeId::NIL, |node| NodeId(node.0));
+            self.seat()?.set("focus", id).map_err(|e| fail("focus", e))
+        })
     }
 
     fn grab(&mut self, node: Nid, scope: GrabScope) -> Result<GrabId> {
-        let scope = match scope {
-            GrabScope::Keyboard => gnoblin::input::GrabScope::Keyboard,
-            GrabScope::Pointer => gnoblin::input::GrabScope::Pointer,
-            GrabScope::Both => gnoblin::input::GrabScope::Both,
-        };
-        let held = self.node(node)?;
-        let granted = self
-            .host
-            .grab_input(held, scope)
-            .map_err(|e| fail_on_nodes("grab", &e));
-        let subscription = self.checked(&[node], granted)?;
-        let id = self.next_grab;
-        self.next_grab += 1;
-        self.grabs.insert(id, subscription);
-        Ok(GrabId(id))
+        timed(|| {
+            let scope = match scope {
+                GrabScope::Keyboard => gnoblin::input::GrabScope::Keyboard,
+                GrabScope::Pointer => gnoblin::input::GrabScope::Pointer,
+                GrabScope::Both => gnoblin::input::GrabScope::Both,
+            };
+            let held = self.node(node)?;
+            let granted = self
+                .host
+                .grab_input(held, scope)
+                .map_err(|e| fail_on_nodes("grab", &e));
+            let subscription = self.checked(&[node], granted)?;
+            let id = self.next_grab;
+            self.next_grab += 1;
+            self.grabs.insert(id, subscription);
+            Ok(GrabId(id))
+        })
     }
 
     fn release(&mut self, grab: GrabId) {
-        if let Some(subscription) = self.grabs.remove(&grab.0) {
-            let _ = subscription.unsubscribe();
-        }
+        timed(|| {
+            if let Some(subscription) = self.grabs.remove(&grab.0) {
+                let _ = subscription.unsubscribe();
+            }
+        })
     }
 
     fn set_cursor(&mut self, shape: &str) -> Result<()> {
-        self.seat()?
-            .set("cursor_shape", shape)
-            .map_err(|e| fail("cursor", e))
+        timed(|| {
+            self.seat()?
+                .set("cursor_shape", shape)
+                .map_err(|e| fail("cursor", e))
+        })
     }
 
     fn reserve(&mut self, output: Nid, insets: [u32; 4]) -> Result<()> {
-        if self.desks.is_none() {
-            let objects = self.g.objects().map_err(|e| fail("objects", e))?;
-            let std = objects.std().map_err(|e| fail("std", e))?;
-            self.desks = Some(Desks::get(&std).map_err(|e| fail("desks", e))?);
-        }
-        let desks = self
-            .desks
-            .as_ref()
-            .ok_or_else(|| StageError::new("desks is not there"))?;
-        let [top, right, bottom, left] = insets.map(u64::from);
-        desks
-            .reserve(output.0, top, right, bottom, left)
-            .map_err(|e| fail("reserve", e))
+        timed(|| {
+            if self.desks.is_none() {
+                let objects = self.g.objects().map_err(|e| fail("objects", e))?;
+                let std = objects.std().map_err(|e| fail("std", e))?;
+                self.desks = Some(Desks::get(&std).map_err(|e| fail("desks", e))?);
+            }
+            let desks = self
+                .desks
+                .as_ref()
+                .ok_or_else(|| StageError::new("desks is not there"))?;
+            let [top, right, bottom, left] = insets.map(u64::from);
+            desks
+                .reserve(output.0, top, right, bottom, left)
+                .map_err(|e| fail("reserve", e))
+        })
     }
 
     fn take_events(&mut self) -> Vec<Event> {

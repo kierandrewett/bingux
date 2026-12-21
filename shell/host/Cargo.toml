@@ -13,6 +13,7 @@ embed = ["dep:bingux-ui"]
 
 [dependencies]
 gnoblin.workspace = true
+rustix = { version = "1", default-features = false, features = ["time"] }
 bingux-ui = { workspace = true, optional = true }
 
 [dev-dependencies]

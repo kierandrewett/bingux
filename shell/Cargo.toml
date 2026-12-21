@@ -1,11 +1,11 @@
 # The Gnoblin plugins of the Bingux shell and the host they share (design/shell.md). One workspace, one lockfile.
 #
-# Every member is a program plugin: `gnoblin` is built with `program`, so no member links a Gnoblin library, and Cargo's
-# feature unification cannot turn `program` on for a native plugin because there is none here. A native plugin (the switcher's
-# input filter) gets a workspace of its own.
+# Every plugin is a native plugin: a library the compositor loads, built as a `cdylib` with its entry in `lib.rs` (design/shell.md,
+# "Native plugins"). `gnoblin` is built without `program`, so each library records `NEEDED libgnoblin-core.so.1` and
+# `libgnoblin-std.so.1`, and the box builds link them from the Gnoblin prefix (`GNOBLIN_CORE_LIB_DIR`, `GNOBLIN_STD_LIB_DIR`).
 [workspace]
 resolver = "3"
-members = ["host", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/switcher", "plugins/switcher-wire", "plugins/wallpaper", "plugins/window-tools", "tools/output", "../tests/desktop/plugins/panel-emitter"]
+members = ["host", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/switcher", "plugins/wallpaper", "plugins/window-tools", "tools/output", "../tests/desktop/plugins/panel-emitter"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,7 +15,7 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 # The plugin SDK, pinned to the revision the box and the session tests run (docs/desktop-testing.md).
-gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee", default-features = false, features = ["program", "stdlib"] }
+gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee", default-features = false, features = ["stdlib"] }
 # Gnoblin's test compositor and the tree client it speaks, for the contract tests.
 gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee" }
 gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee" }
