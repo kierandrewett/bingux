@@ -28,11 +28,14 @@
 //! | `bingux.panel.opened/closed`  | event out | `"notifications"` when the history opened or closed          |
 //! | `bingux.notifications.count`  | event out | the number of notifications held, for the bell's badge       |
 //! | `bingux.notifications.archived` | event out | a toast went to the history, for the badge's echo          |
+//! | `bingux.notifications.apps`   | export | none; the senders of the history as JSON (the dock's badges and menu cards, [`senders`]) |
+//! | `bingux.notifications.changed` | event out | none; what `bingux.notifications.apps` would answer changed   |
 
 pub mod apps;
 pub mod clock;
 pub mod hub;
 pub mod model;
+pub mod senders;
 pub mod service;
 pub mod view;
 
@@ -157,6 +160,20 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
         }
         Ok(Val::Text(status(&hub)))
     })?;
+    g.host().export(senders::EXPORT, move |_| {
+        Ok(Val::Text(
+            active().map_or_else(|| senders::answer(&[]), |hub| hub.senders()),
+        ))
+    })?;
+    // A dock that asked before the export existed got no answer and waits for this.
+    if let Err(error) = g.host().emit_event(senders::CHANGED, &[]) {
+        g.host().log_at(
+            LogLevel::Warn,
+            &format!(
+                "notifications: the first change of the senders could not be announced: {error}"
+            ),
+        );
+    }
     g.host().on_event("bingux.panel.request", move |args| {
         if arg_text(args, 0) != "notifications" {
             return Ok(());
@@ -215,6 +232,7 @@ pub fn emit(g: &gnoblin::Host, out: &Out) {
             &[Val::Text("notifications".to_owned())],
         ),
         Out::DoNotDisturb(_) => Ok(()),
+        Out::SendersChanged => g.emit_event(senders::CHANGED, &[]),
     };
     if let Err(error) = result {
         g.log_at(

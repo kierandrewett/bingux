@@ -538,6 +538,35 @@ def test_the_bars_request_event_opens_closes_and_toggles_the_history(start):
     session.wait_until(lambda: not history(session)["open"], 20, "the event to close it")
 
 
+def apps(session: Session) -> list[dict]:
+    answer = json.loads(call(session, "bingux.notifications.apps"))
+    assert answer["version"] == 1
+    return answer["groups"]
+
+
+def test_the_per_app_export_lists_each_sender_with_its_count_and_newest_cards(start):
+    session = start()
+    assert apps(session) == []
+    notify(session, "Lunch", "1pm?", app="Mail", desktop_entry="org.example.Mail")
+    time.sleep(0.05)
+    second = notify(session, "Re: lunch", "Sure", app="Mail", desktop_entry="org.example.Mail")
+    time.sleep(0.05)
+    notify(session, "Hi", "there", app="Chat")
+    wait_count(session, 3)
+    groups = apps(session)
+    assert [(g["desktop_entry"], g["app_name"], g["unread"]) for g in groups] == [
+        ("", "Chat", 1),
+        ("org.example.Mail", "Mail", 2),
+    ]
+    assert [card["summary"] for card in groups[1]["latest"]] == ["Re: lunch", "Lunch"]
+    assert groups[1]["latest"][0]["body"] == "Sure"
+    assert groups[1]["latest"][0]["id"] == second
+    assert groups[1]["latest"][0]["time_ms"] > 1_000_000_000_000
+    close_notification(session, second)
+    session.wait_until(lambda: apps(session)[1]["unread"] == 1, 20, "the closed notification to leave the export")
+    assert [card["summary"] for card in apps(session)[1]["latest"]] == ["Lunch"]
+
+
 def test_an_empty_history_says_so(start):
     session = start()
     base = baseline(session)

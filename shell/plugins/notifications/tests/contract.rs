@@ -281,6 +281,100 @@ fn clear_all_removes_the_cards_and_tells_the_senders() {
     assert_eq!(told, [1, 2]);
 }
 
+fn from(app: &str, entry: &str, id: u32, summary: &str) -> Incoming {
+    Incoming {
+        app_name: app.to_owned(),
+        desktop_entry: entry.to_owned(),
+        ..message(id, summary)
+    }
+}
+
+fn senders_changed(s: &Setup) -> usize {
+    s.backend
+        .outs
+        .borrow()
+        .iter()
+        .filter(|out| **out == Out::SendersChanged)
+        .count()
+}
+
+fn senders(s: &Setup) -> serde_json::Value {
+    serde_json::from_str(&s.hub.senders()).expect("the senders are JSON")
+}
+
+#[test]
+fn the_per_app_export_follows_the_history_and_is_announced_exactly_when_it_changes() {
+    let mut s = setup();
+    assert_eq!(s.hub.senders(), r#"{"version":1,"groups":[]}"#);
+    assert_eq!(senders_changed(&s), 0, "nothing has changed yet");
+
+    s.hub
+        .received(from("Mail", "org.example.Mail", 1, "Lunch"), 100, s.rig.now);
+    assert_eq!(senders_changed(&s), 1);
+    s.hub.received(from("Chat", "", 2, "Hi"), 200, s.rig.now);
+    s.hub.received(
+        from("Mail", "org.example.Mail", 3, "Re: lunch"),
+        300,
+        s.rig.now,
+    );
+    assert_eq!(senders_changed(&s), 3);
+    let groups = senders(&s)["groups"].clone();
+    assert_eq!(groups.as_array().map(Vec::len), Some(2));
+    assert_eq!(groups[0]["desktop_entry"], "org.example.Mail");
+    assert_eq!(groups[0]["app_name"], "Mail");
+    assert_eq!(groups[0]["unread"], 2);
+    assert_eq!(groups[0]["latest"][0]["id"], 3, "the newest first");
+    assert_eq!(groups[0]["latest"][0]["summary"], "Re: lunch");
+    assert_eq!(groups[0]["latest"][0]["time_ms"], 300);
+    assert_eq!(groups[0]["latest"][1]["id"], 1);
+    assert_eq!(groups[1]["desktop_entry"], "");
+    assert_eq!(groups[1]["app_name"], "Chat");
+    assert_eq!(groups[1]["unread"], 1);
+
+    // Opening the history takes the toasts off the screen and changes nothing the answer holds, and neither does an expiry.
+    s.hub.open_history(s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    s.hub.closed(2, true, s.rig.now);
+    assert_eq!(
+        senders_changed(&s),
+        3,
+        "the same answer is not announced again"
+    );
+
+    // A sender that replaces its notification changes what the answer says.
+    s.hub
+        .received(from("Chat", "", 2, "Hi again"), 400, s.rig.now);
+    assert_eq!(senders_changed(&s), 4);
+    assert_eq!(senders(&s)["groups"][1]["latest"][0]["summary"], "Hi again");
+
+    // One that is closed goes from the answer.
+    s.hub.closed(1, false, s.rig.now);
+    assert_eq!(senders_changed(&s), 5);
+    assert_eq!(senders(&s)["groups"][0]["unread"], 1);
+
+    s.hub.dismiss_all(s.rig.now);
+    assert_eq!(senders_changed(&s), 6);
+    assert_eq!(s.hub.senders(), r#"{"version":1,"groups":[]}"#);
+}
+
+#[test]
+fn a_history_restored_from_the_disk_is_in_the_per_app_export() {
+    let s = setup();
+    let saved = r#"{"version":1,"entries":[
+        {"key":"old:4","session":"old","sourceId":4,"receivedAt":50,"appName":"Mail","desktopEntry":"org.example.Mail",
+         "appIcon":"mail-unread","summary":"Kept","body":"from before","image":null}]}"#;
+    s.hub.restore(saved);
+    assert_eq!(senders_changed(&s), 1);
+    let groups = senders(&s)["groups"].clone();
+    assert_eq!(groups[0]["unread"], 1);
+    assert_eq!(groups[0]["latest"][0]["summary"], "Kept");
+    assert_eq!(groups[0]["latest"][0]["icon"], "mail-unread");
+    let id = groups[0]["latest"][0]["id"]
+        .as_i64()
+        .expect("an integer id");
+    assert!(id >= 1 << 32, "a restored card has no service id: {id}");
+}
+
 /// The rectangle of each toast, newest first.
 fn toast_rects(s: &Setup) -> Vec<Rect> {
     s.hub

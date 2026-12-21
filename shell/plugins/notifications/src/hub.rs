@@ -67,6 +67,8 @@ pub enum Out {
     History(bool),
     /// Do Not Disturb changed.
     DoNotDisturb(bool),
+    /// What [`Hub::senders`] would answer changed: the dock's badges and menus.
+    SendersChanged,
 }
 
 /// What the hub asks of the world.
@@ -141,6 +143,8 @@ struct Core {
     clip: Option<Rect>,
     /// "Clear all" was pressed: when the cards have slid out and are removed.
     clearing_until: Option<Instant>,
+    /// What [`Hub::senders`] answered when the senders last heard of a change.
+    senders_told: String,
     me: std::rc::Weak<Hub>,
 }
 
@@ -224,6 +228,7 @@ impl Hub {
                 scroll: 0.0,
                 clip: None,
                 clearing_until: None,
+                senders_told: crate::senders::answer(&[]),
                 me: me.clone(),
             }),
         })
@@ -262,6 +267,26 @@ impl Hub {
         core.model.restore(crate::model::decode(text));
         let count = core.model.entries.len();
         core.backend.out(Out::Count(count));
+        drop(core);
+        self.tell_senders();
+    }
+
+    /// What the history holds, by sender: the answer of the per-app export (`senders`).
+    pub fn senders(&self) -> String {
+        crate::senders::answer(&self.core.borrow().model.entries)
+    }
+
+    /// Tells the rest of the shell when [`Hub::senders`] answers something other than it did the last time it was told.
+    fn tell_senders(&self) {
+        let now = self.senders();
+        let mut core = self.core.borrow_mut();
+        if core.senders_told == now {
+            return;
+        }
+        core.senders_told = now;
+        let backend = core.backend.clone();
+        drop(core);
+        backend.out(Out::SendersChanged);
     }
 
     pub fn count(&self) -> usize {
@@ -425,6 +450,7 @@ impl Hub {
         };
         let backend = self.core.borrow().backend.clone();
         backend.out(Out::Count(count));
+        self.tell_senders();
         backend.persist(text);
         self.schedule(now);
     }
