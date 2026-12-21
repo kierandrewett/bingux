@@ -71,6 +71,16 @@ does not ignore a press in its first half second, as the bundled alert does; the
 Maximize and Restore, Hide, Close, Always on Top, `Alt+space`, the move and resize hints, the dialog with Wait, Force Quit and Escape,
 the labels (valid, invalid, unknown connector, the hold), the first-login card (new person, existing person).
 
+What is read from the screen is read from the card alone. A card is what differs from a screenshot taken before it came up
+(`Card` and `appear` in the test file); its words are read with Tesseract from a crop of it, because Tesseract reads nothing from a
+whole output that is mostly flat black, however large the words on it are. A button's words are read from the button's own box,
+stretched to dark on light, and the button is found by its fill. Where a card is, how big it is and that it has gone are read from
+pixels: the menu is 220 by 276 px and 1 px from the point of its request, slid under the bar's 40 px; the hint is 20 px from the
+output's corner; the dialog is 420 px wide and in the middle; the label and the introduction are in the middle too.
+
+The window list of `gnoblinctl` carries no maximised or minimised flag, so Maximize and Restore are read from the window's width and
+Hide from the output going flat black.
+
 ## Status
 
 Written; see the session test results in the commit that added them. Not done: parity shots, removing the QML, the 12 px margin the

@@ -22,8 +22,9 @@ session. The top bar includes a clock, tray, metrics, privacy, input, network,
 audio, and power indicators. Run `bingux-config set desktop.clock_seconds true`
 to show seconds; the clock then redraws
 every second. Bingux is not a compositor and does not modify GNOME Shell UI.
-The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)).
-Windows, panels and the dock keep their own pointer menus.
+The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)). Alt+Tab is the `switcher`
+plugin ([Window switcher](#window-switcher)), and the window menu, the Not Responding dialog, the display labels and the
+first-login card are the `window-tools` plugin ([Window tools](#window-tools)). Panels and the dock keep their own pointer menus.
 
 The tray uses `QsMenuAnchor` for left and right menu actions. Pixmap-only tray items, including the disconnected Tailscale item in the validation VM, use a visible local glyph fallback when the layer-shell icon provider cannot render the image URL.
 The reference implementation uses Quickshell 0.2.1 for layer-shell surfaces. Quickshell supplies `zwlr_layer_shell_v1`, `zwlr_foreign_toplevel_manager_v1`, StatusNotifierItem menus, desktop-entry actions, and the desktop-notification service used by this shell. Bingux pins the exact Quickshell package through its flake lock.
@@ -639,7 +640,73 @@ wallpaper {
   gives a notification such as "Could not open Terminal". Escape and an outside click close the menu, and it opens on the output
   that was clicked.
 
+## Window switcher
+
+Alt+Tab is two Gnoblin plugins (facts in `design/surfaces/switcher.md`): `switcher-keys`, a native plugin that binds the chords
+and watches the modifier keys on the compositor's thread, and `switcher`, a program that draws the strip and focuses the window.
+Turn Gnoblin's bundled `window-switcher`, `window-menu` and `alerts` off, or two of each answer one chord:
+
+```kdl
+window-switcher false
+window-menu false
+alerts false
+switcher-keys {
+    path "/path/to/libbingux_switcher_keys.so"
+}
+switcher {
+    path "/path/to/bingux-shell-switcher"
+}
+```
+
+- Chords: `Alt+Tab` and `Alt+Shift+Tab`, `Super+Tab` and `Super+Shift+Tab`. The session lasts while the modifier is held.
+- The strip: one card for each window, in Gnoblin's focus history with the focused window first, centred on the focused window's
+  output, each with a live picture of its window and the application's icon and the window's title. The first step chooses the
+  second window (the last one going backwards, the only one if there is one). Tab or Right steps on, Shift+Tab or Left back, and
+  both wrap. The chosen card is on a plate.
+- Using the choice: let go of the modifier, Return or Enter, or press a card with the primary button. Changing nothing: Escape, or
+  a press outside the strip. Every other key is taken while the strip is open.
+- `bingux/switcher.json` in the config directory has two keys: `enabled` (false leaves the chords alone) and `showDelay` (0 to
+  500 ms): a tap shorter than the delay switches windows with no strip. A file with another key or a value of the wrong kind
+  is refused whole and the preferences in use stay.
+- The strip appears whole and fades out over 100 ms; with reduced motion (`BINGUX_REDUCED_MOTION=1`, Gnoblin's `reduced-motion`,
+  or a renderer with no `program` effects) it goes at once. A card's icon has a sound badge while its application plays sound and
+  the count of its notifications in the history.
+
+## Window tools
+
+The `window-tools` plugin (`shell/plugins/window-tools`, facts in `design/surfaces/window-tools.md`) is the window menu, the
+not-responding dialog, the display labels, the hint of a move or a resize and the first-login card. Turn Gnoblin's `window-menu`
+and `alerts` off, or two of each answer:
+
+```kdl
+window-menu false
+alerts false
+window-tools {
+    path "/path/to/bingux-shell-window-tools"
+}
+```
+
+- Window menu: a right click on a window's title bar, or Alt+Space for the focused window. The card is 1 px from the point, slid in
+  under the bar's 40 px, over the dock's 112 px and 8 px from the sides, and it goes to the other side of the point when it has no
+  room. Rows: Hide (not on a hidden window), Maximize or Restore, Move, Resize (not on a maximised window), Always on Top (ticked
+  while on), Move to Workspace Left and Right where there are several workspaces, Move to Monitor Up, Down, Left and Right towards
+  the nearest output that way, and Close. "Always on Visible Workspace" is not offered: the compositor has no sticky windows.
+  Escape and a press outside close the menu.
+- Move and Resize, from the menu or Alt+F7 and Alt+F8, are the keyboard mode: the arrow keys change the window, Return keeps it and
+  Escape puts it back. A hint card in the output's top left, 20 px in, says so until the mode ends.
+- Not responding: a window that stops answering gets one dialog at a time, in the middle of the output. Wait, or Escape, hides it until
+  the window answers again; Force Quit ends the program.
+- Display labels: `gnoblinctl plugin call window-tools::identify '["DP-1","HDMI-A-1"]'` puts a large number over each connector's
+  name in the middle of its output, numbered in the request's order, for five seconds. `window-tools::identify-hide` clears them. A
+  request holds 1 to 16 distinct connector names, and a name that is not an output labels nothing.
+- First login: a card of the shortcuts this desktop sets up, shown a second after the plugin starts to a person who has no
+  Bingux files. A person who has some is recorded as done and never sees it. `window-tools::intro` takes `show`, `dismiss` and
+  `status`. The record is `$XDG_STATE_HOME/bingux/first-login/intro.json`.
+
 ## Not Responding dialog
+
+With the `window-tools` plugin on ([Window tools](#window-tools)) the plugin draws this dialog and the text below is what the
+Quickshell shell does.
 
 Gnoblin reports a client that stops answering liveness pings as `unresponsive` on its window record and
 sends `gnoblin.window.changed`. Bingux listens for that change and shows one dialog at a time with
@@ -650,6 +717,9 @@ Wait. If the kill command fails, the dialog stays open and the shell logs the ex
 `window_management.check_alive_timeout`.
 
 ## First-login introduction
+
+With the `window-tools` plugin on ([Window tools](#window-tools)) the plugin draws this card and keeps its record, and the text
+below is what the Quickshell shell does.
 
 `FirstLoginIntro.qml` shows a card of the shortcuts this desktop configures:
 Super for search, Super+period for emoji, Alt+S for capture, Alt+Tab and Super+Tab
@@ -713,6 +783,9 @@ asserts `WAYLAND_DISPLAY` starts with `gnoblin-gs-`. It is not part of `make che
 that session with `QS_TEST_BIN=build/bingux-shell/quickshell/src/bingux-shell QML_IMPORT_PATH=build/qml python3 tests/workspace-change.py`.
 
 ## Display identification
+
+With the `window-tools` plugin on ([Window tools](#window-tools)) the labels are asked for with its `window-tools::identify`
+export, and the text below is what the Quickshell shell does.
 
 `binguxctl identify show CONNECTOR...`, and the Identify action on Settings' Displays page, ask the shell to label each output with its number and connector name. The number is large and centred on its output, with the connector name beneath it. Labels show for five seconds. A repeated request replaces them and restarts that hold, so they never stack. `binguxctl identify hide` clears them at once. Labels are click-through and never take keyboard focus. They fade in and out using the shell's motion tokens; with reduced motion enabled (`BINGUX_REDUCED_MOTION=1`) they appear and hide without fading.
 
