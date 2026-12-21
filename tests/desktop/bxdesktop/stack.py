@@ -187,6 +187,17 @@ class Stack:
                 return candidate
         return None
 
+    def shell_library(self, name: str) -> Path | None:
+        """A built native Gnoblin plugin of `shell/native` (`bingux_switcher_keys` is `libbingux_switcher_keys.so`) in the Cargo
+        target of the shell workspace, release first, or None."""
+        if self.shell_target is None:
+            return None
+        for profile in ("release", "debug"):
+            candidate = self.shell_target / profile / f"lib{name}.so"
+            if candidate.is_file():
+                return candidate
+        return None
+
     def snapshot_binary(self, name: str, workdir: Path) -> Path | None:
         """The first build of `name` made with `--features snapshot`, or None.
 
