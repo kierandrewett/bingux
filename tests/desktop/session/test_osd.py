@@ -35,7 +35,7 @@ import time
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import SessionConfig, program_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -46,7 +46,7 @@ BOTTOM_GAP = 120
 
 @pytest.fixture
 def osd_binary(plugin_stack):
-    binary = plugin_stack.shell_binary("bingux-shell-osd")
+    binary = plugin_stack.shell_plugin("bingux-shell-osd")
     if binary is None:
         pytest.skip(
             "bingux-shell-osd is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
@@ -61,7 +61,7 @@ def start(request, plugin_stack, artifact_root, osd_binary):
     def start(env: dict[str, str] | None = None, name: str = "", **settings) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(program_plugin("osd", osd_binary, **settings),),
+            plugins=(native_plugin("osd", osd_binary, **settings),),
         )
         label = f"osd-{request.node.name}{name}"
         session = Session(
@@ -318,23 +318,41 @@ def test_reduced_motion_shows_the_card_whole_at_once(start):
     assert changed_box(first, second) is None, "no fade or scale in progress"
 
 
-def test_the_plugin_crashing_and_restarting_leaves_a_working_osd(start):
+def test_a_reload_of_the_plugin_leaves_one_working_osd_with_the_new_setting(start):
+    """A native plugin has no process to kill: its restart is a reload. Changing its block in `config.kdl` and reloading the
+    configuration starts a new generation; the old one retires and takes its nodes, so exactly one card shows, and where the new
+    setting puts it."""
     session = start()
-    pid = session.run(["pgrep", "-f", "bingux-shell-osd"]).stdout.split()[0]
-    session.run(["kill", "-9", pid])
-    # The state still reads "running" for a moment after the kill: the new process is up when its export answers.
+    blank = session.settled().pixels.copy()
+    _, before = card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
+    assert before is not None
+    config = session.root / "home" / ".config" / "gnoblin" / "config.kdl"
+    config.write_text(config.read_text().replace("osd {", "osd {\n    dock-clearance 304", 1))
+    session.gnoblinctl("config", "reload")
+    # The new generation exports `osd::show` again once its `main` has run.
     session.wait_until(
         lambda: (
-            session.run(
+            plugin_state(session) == "running"
+            and session.run(
                 ["gnoblinctl", "plugin", "call", "osd::show", "dialog-information-symbolic", ""], check=False
             ).returncode
             == 0
         ),
         60,
-        "the osd plugin to export osd::show again",
-        interval=1.0,
+        "the osd plugin to run again",
+        interval=0.5,
     )
     time.sleep(2.5)
     blank = session.settled().pixels.copy()
-    _, box = card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
-    assert box is not None
+    _, after = card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
+    assert after is not None
+    assert before[3] - after[3] in range(190, 210), (
+        before,
+        after,
+        "the card sits 200 px higher with the new clearance",
+    )
+    assert after[3] - after[1] == before[3] - before[1], (
+        before,
+        after,
+        "the same card, not two stacked by two generations",
+    )

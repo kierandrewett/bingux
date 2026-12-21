@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import SessionConfig, program_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 CARDS = {
@@ -45,8 +45,8 @@ CARDS = {
 
 
 def start(stack, out: Path, renderer: str, scale: float, name: str, scheme: str | None = None) -> Session:
-    binary = stack.shell_binary("bingux-shell-osd")
-    config = SessionConfig(renderer=renderer, plugins=(program_plugin("osd", binary),))
+    binary = stack.shell_plugin("bingux-shell-osd")
+    config = SessionConfig(renderer=renderer, plugins=(native_plugin("osd", binary),))
     env = {"BINGUX_COLOR_SCHEME": scheme} if scheme else {}
     session = Session(
         stack, out / f"session-{name}", name=name, desktop="plugins", config=config, services=(), home_files={}, env=env
