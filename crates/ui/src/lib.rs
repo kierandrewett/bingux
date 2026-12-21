@@ -59,6 +59,8 @@ pub mod locale;
 #[cfg(feature = "location")]
 pub mod location;
 pub mod media;
+#[cfg(all(test, feature = "testing"))]
+mod min_width_tests;
 pub mod motion;
 #[cfg(all(test, feature = "testing"))]
 mod motion_stress;
