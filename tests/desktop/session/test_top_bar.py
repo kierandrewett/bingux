@@ -656,16 +656,20 @@ def crop(shot: Screenshot, box: tuple[int, int, int, int]) -> Screenshot:
     return Screenshot(shot.path, shot.region(box))
 
 
-def slide_frames(session: Session, key: str, count: int = 24) -> list[Screenshot]:
-    """`count` pictures of the card taken back to back, the first ones before `key` is pressed (so one falls in the slide).
+def slide_frames(session: Session, key: str, presses: int = 8, count: int = 30) -> list[Screenshot]:
+    """`count` pictures of the card taken back to back while `key` is pressed `presses` times, 100 ms apart.
 
-    The pictures and the key run in one process in the session, because one screenshot from outside takes about as long as the
-    slide (240 ms). Each picture is a bare PPM of the card's box, which takes about 60 ms under load.
+    A press while the grid slides starts the next slide from the start, so from the first press to 240 ms after the last the grid
+    is never at rest: every picture taken in that second shows it between two months, and a loaded machine that takes a picture
+    in 200 ms still takes five in it. (One press and one picture in the 240 ms of its slide could miss.) The pictures and the
+    presses run in one process in the session, since one screenshot from outside takes a good part of a second. Each picture is
+    a bare PPM of the card's box.
     """
     left, top, right, bottom = calendar_box(session)
     region = f"{left},{top} {right - left}x{bottom - top}"
     frames = f"n=1; while [ $n -le {count} ]; do grim -t ppm -g '{region}' /tmp/slide-$n.ppm; n=$((n+1)); done"
-    session.run(["sh", "-c", f"({frames}) & sleep 0.25; wtype -k {key}; wait"], display=True)
+    presses = f"p=0; while [ $p -lt {presses} ]; do wtype -k {key}; p=$((p+1)); sleep 0.1; done"
+    session.run(["sh", "-c", f"({frames}) & sleep 0.25; {presses}; wait"], display=True)
     return [Screenshot.open(session.root / "tmp" / f"slide-{n}.ppm") for n in range(1, count + 1)]
 
 
@@ -679,7 +683,8 @@ def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(start
     # The QML marks no cell for a day chosen by the keys (the ring is for the Tab key): the heading under the grid names the day
     # and the Today button lights, which is all that changes. Measured on gles: 0.0016 of the card's pixels differ.
     assert moved.changed_fraction(opened, card) > DAY_CHANGED, "the arrow moved the selected day"
-    # Page Down is the next month: the grid slides sideways and the new month's days are drawn.
+    # Page Down is the next month: the grid slides sideways and the new month's days are drawn. Pressed eight times in a row, the
+    # grid is between months for a second, which a picture cannot miss.
     frames = slide_frames(session, "Next")
     settled = session.settled(card, quiet=0.6)
     session.screenshot("popup-calendar-next-month")
@@ -694,7 +699,7 @@ def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(start
     )
     assert settled.changed_fraction(moved, card) > MONTH_CHANGED, "the month changed"
     sliding = [n for n, (a, b) in enumerate(zip(from_before, from_after)) if a > SLIDING and b > SLIDING]
-    assert sliding, "a picture was taken while the grid was between the two months"
+    assert len(sliding) >= 2, f"two pictures were taken while the grid was between the months, {len(sliding)} were"
     session.key("Escape")
     gone(session, before)
     session.log_report().assert_clean()
