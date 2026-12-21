@@ -36,8 +36,6 @@ use crate::windows::{Act, WindowId};
 
 /// How long the opener root outlives its menu: the card fades out while it still reads the root's state.
 const LINGER: Duration = Duration::from_millis(500);
-/// How often the root is looked at while its menu is open.
-const POLL: Duration = Duration::from_millis(100);
 /// How long a root is given to open a menu before it is dropped as one that never will.
 const GIVE_UP: Duration = Duration::from_secs(3);
 /// The opener root's size: it only has to take one press.
@@ -185,6 +183,9 @@ impl Menus {
         let mut attach = attach.clone();
         attach.origin = (attach.output.x, attach.output.y);
         let popups = EmbedPopups::new(attach.handle.clone(), card_look(), Some(card_motion()));
+        if let Some(waker) = &waker {
+            popups.set_waker(waker.clone());
+        }
         let output = Place {
             x: attach.output.x,
             y: attach.output.y,
@@ -208,6 +209,7 @@ impl Menus {
     }
 
     pub fn set_waker(&mut self, waker: Waker) {
+        self.popups.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 
@@ -558,6 +560,19 @@ impl Menus {
         }
     }
 
+    /// Whether a menu is open and has not begun to close: the keys go to it.
+    pub fn takes_keys(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.closed.is_none())
+    }
+
+    /// A key the host sent to the dock's node while a menu is open. The menu's popup holds the seat's keyboard and names the
+    /// opener as the one to hear its keys, and the opener of a dock menu is this root, not the dock's own.
+    pub fn key(&mut self, input: &Input) {
+        if let Some(open) = &mut self.open {
+            open.root.input(input);
+        }
+    }
+
     /// Closes the menu the way Escape does: it fades out.
     pub fn close(&mut self) {
         if let Some(open) = &mut self.open {
@@ -574,6 +589,10 @@ impl Menus {
     fn retire(&mut self, now: Instant) {
         if let Some(mut open) = self.open.take() {
             Self::escape(&mut open);
+            // The root hears Escape when it runs: run it now, so its card starts to close at once and not at the next turn that
+            // happens to come (the root is let go only once its card has gone: the card reads the root's state).
+            open.root.tick(now);
+            let _ = open.root.render(&mut open.frame);
             self.retired.push((open, now));
         }
     }
@@ -594,7 +613,10 @@ impl Menus {
         }
         let (done, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.retired)
             .into_iter()
-            .partition(|(_, since)| now.duration_since(*since) >= LINGER);
+            .partition(|(open, since)| {
+                now.duration_since(*since) >= LINGER
+                    && self.popups.open_count_of(open.root.id()) == 0
+            });
         self.retired = kept;
         for (open, _) in done {
             self.popups.unbind(open.root.id());
@@ -626,14 +648,28 @@ impl Menus {
         None
     }
 
+    /// When a root next has to run without anything arriving: its own animation, or the end of the time its menu is given to
+    /// fade or to appear. A menu that opens, and a popup that goes, wake the plugin themselves (the root's waker, and
+    /// [`EmbedPopups::set_waker`]).
     pub fn next_frame_due(&self) -> Option<Instant> {
-        let poll = Instant::now() + POLL;
-        let due = |open: &Open| open.root.next_frame_due().map_or(poll, |due| due.min(poll));
-        self.open
-            .iter()
-            .map(due)
-            .chain(self.retired.iter().map(|(open, _)| due(open)))
-            .min()
+        let own = |open: &Open| open.root.next_frame_due();
+        let open = self.open.iter().flat_map(|open| {
+            let ends = match open.closed {
+                Some(at) => Some(at + LINGER),
+                None if !open.seen => Some(open.since + GIVE_UP),
+                None => None,
+            };
+            [own(open), ends]
+        });
+        // A retired root waits for its card too: while the card is up past the time, its going wakes the plugin.
+        let now = Instant::now();
+        let retired = self.retired.iter().flat_map(|(open, since)| {
+            let ends = *since + LINGER;
+            let ends =
+                (ends > now || self.popups.open_count_of(open.root.id()) == 0).then_some(ends);
+            [own(open), ends]
+        });
+        open.chain(retired).flatten().min()
     }
 }
 

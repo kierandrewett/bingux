@@ -15,7 +15,8 @@ use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::ready::Ready;
 use bingux_shell_host::{
     Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Damage, Edge, Frame, Handle,
-    Input, Look, Margin, Outputs, Rect, Rgba, Shell, Size, SurfaceId, SurfaceSpec, Waker,
+    Input, Look, Margin, OutputInfo, Outputs, Rect, Rgba, Shell, Size, SurfaceId, SurfaceSpec,
+    Waker,
 };
 use bingux_ui::desktop::{DockChrome, DockStrip, desktop_scope, dock_strip};
 use bingux_ui::embed::Appearance;
@@ -56,9 +57,6 @@ struct Applied {
     zone: u32,
 }
 
-/// How often an idle dock reads its output again.
-const OUTPUT_LOOK: Duration = Duration::from_millis(250);
-
 struct Surfaces {
     pill: Option<SurfaceId>,
     gap: Option<SurfaceId>,
@@ -66,8 +64,6 @@ struct Surfaces {
     handle: Option<Handle>,
     node: Option<bingux_shell_host::Nid>,
     applied: Applied,
-    /// The connector of the output the dock is on, to read it as it is now.
-    connector: String,
     /// Whether the pill's node is shown.
     shown: bool,
 }
@@ -178,7 +174,6 @@ impl Plugin {
                 handle: None,
                 node: None,
                 applied: Applied::default(),
-                connector: String::new(),
                 shown: false,
             }),
             menus: RefCell::new(None),
@@ -618,19 +613,9 @@ impl Plugin {
 
     // ---- the turn ----------------------------------------------------------------------------------------------------
 
-    /// Reads the output as it is now (a mode or scale change moves and resizes it after the dock attached) and hands it to everything
-    /// that holds it: the model, the tooltip, the menus and the folder card.
-    fn follow_output(&self, now: Instant) {
-        let (handle, connector) = {
-            let surfaces = self.surfaces.borrow();
-            let Some(handle) = surfaces.handle.clone() else {
-                return;
-            };
-            (handle, surfaces.connector.clone())
-        };
-        let Some(info) = handle.output(&connector) else {
-            return;
-        };
+    /// Hands the output as it is now to everything that holds it: the model, the tooltip, the menus and the folder card. The
+    /// host says so when a mode or scale change moves or resizes the output after the dock attached (`output_changed`).
+    fn follow_output(&self, info: &OutputInfo, now: Instant) {
         let output = Place {
             x: info.x,
             y: info.y,
@@ -656,7 +641,6 @@ impl Plugin {
     /// Runs the model's timers, carries out what it asked for, and puts the surfaces where it now says.
     pub fn settle(self: &Rc<Self>, now: Instant) {
         self.last_turn.set(now);
-        self.follow_output(now);
         let (effects, strip) = {
             let mut dock = self.dock.borrow_mut();
             dock.tick(now);
@@ -998,7 +982,6 @@ impl Plugin {
             let mut surfaces = self.surfaces.borrow_mut();
             surfaces.handle = Some(attach.handle.clone());
             surfaces.node = Some(attach.node);
-            surfaces.connector = attach.output.connector.clone();
         }
         {
             let mut menus = self.menus.borrow_mut();
@@ -1006,16 +989,7 @@ impl Plugin {
                 *menus = Some(Menus::new(attach, self.waker.borrow().clone()));
             }
         }
-        let output = Place {
-            x: attach.output.x,
-            y: attach.output.y,
-            width: attach.output.width,
-            height: attach.output.height,
-        };
-        self.dock.borrow_mut().set_output(output, Instant::now());
-        if let Some(tooltip) = self.tooltip.borrow().as_ref() {
-            tooltip.set_output(Rect::new(output.x, output.y, output.width, output.height));
-        }
+        self.follow_output(&attach.output, Instant::now());
         if let Some(ready) = &self.ready {
             ready.surface(&attach.output.connector, ROLE, true);
         }
@@ -1090,6 +1064,13 @@ impl Content for DockContent {
     }
 
     fn input(&mut self, input: &Input) {
+        if matches!(input, Input::Key { .. })
+            && let Some(menus) = self.plugin.menus.borrow_mut().as_mut()
+            && menus.takes_keys()
+        {
+            menus.key(input);
+            return;
+        }
         self.plugin.input(input, 0.0);
         self.inner.input(input);
     }
@@ -1109,10 +1090,7 @@ impl Content for DockContent {
             .as_ref()
             .and_then(Menus::next_frame_due);
         let playhead = self.plugin.playhead_due();
-        // The output can change size while nothing else happens (a mode or scale change), and nothing tells the dock: it looks
-        // again every `OUTPUT_LOOK` (`follow_output`).
-        let output = Some(self.plugin.last_turn.get() + OUTPUT_LOOK);
-        [model, self.inner.next_frame_due(), menus, playhead, output]
+        [model, self.inner.next_frame_due(), menus, playhead]
             .into_iter()
             .flatten()
             .min()
@@ -1128,6 +1106,10 @@ impl Content for DockContent {
 
     fn label(&self) -> String {
         "Dock".to_owned()
+    }
+
+    fn output_changed(&mut self, output: &OutputInfo) {
+        self.plugin.follow_output(output, Instant::now());
     }
 
     fn motion_ended(&mut self, property: &str, completed: bool) {
