@@ -96,8 +96,8 @@ impl Component for Stage {
 /// follows the window's accent and scheme as they change.
 ///
 /// It pins the same density as [`desktop_scope`], so a host chooses one of the two by its renderer
-/// and needs no other: without the density a popup narrower than a phone would read as compact and
-/// draw its 14 px text at 15.
+/// and needs no other. (An `EmbedRoot` pins the density for every root it
+/// makes and for the popups that grow from it, whatever scope the tree has.)
 ///
 /// [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
 pub fn flat_desktop_scope(child: impl Into<Element>) -> FlatDesktopScope {

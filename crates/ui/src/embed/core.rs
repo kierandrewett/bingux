@@ -1016,6 +1016,33 @@ impl Core {
         found
     }
 
+    /// Each label and paragraph of the tree with the font size it draws at, in logical pixels, as a
+    /// whole number the way the engine takes it (tests).
+    #[cfg(test)]
+    pub(crate) fn text_sizes(&self) -> Vec<(String, i32)> {
+        let tree = self.tree.borrow();
+        let mut found = Vec::new();
+        tree.traverse_depth(|id| {
+            let Some(element) = tree.elements.get(&id) else {
+                return;
+            };
+            if let Some(label) = Label::try_downcast(element.as_ref()) {
+                let size = label.text_style_data.font_size.map_or(0, |size| *size);
+                found.push((label.text.to_string(), size));
+            } else if let Some(paragraph) = Paragraph::try_downcast(element.as_ref()) {
+                for span in &paragraph.spans {
+                    let size = span
+                        .text_style_data
+                        .font_size
+                        .or(paragraph.text_style_data.font_size)
+                        .map_or(0, |size| *size);
+                    found.push((span.text.to_string(), size));
+                }
+            }
+        });
+        found
+    }
+
     // ----- state the host reads
 
     pub(crate) fn cursor(&self) -> (CursorIcon, bool) {

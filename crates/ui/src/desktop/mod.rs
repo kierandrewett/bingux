@@ -30,7 +30,9 @@
 mod bar;
 mod control;
 mod count;
+mod dialog;
 mod graph;
+mod label;
 mod marquee;
 pub(crate) mod menu;
 mod notification;
@@ -40,6 +42,7 @@ mod popup;
 mod scope;
 mod slider;
 mod status;
+mod switcher;
 mod symbolic;
 mod symbolic_set;
 mod table;
@@ -57,10 +60,12 @@ pub use control::{
     segment_rail, state_fill,
 };
 pub use count::{AnimatedCount, animated_count};
+pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
 pub use graph::{
     GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
     metric_graph, rate_maximum,
 };
+pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeText, marquee_text};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
@@ -79,6 +84,10 @@ pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use status::{
     ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,
     activity_indicator_width, notification_badge, status_indicator,
+};
+pub use switcher::{
+    CARD_MIN_WIDTH, CARD_PADDING, CardBox, GRID_GAP, HEADER_HEIGHT, SwitcherCard, SwitcherLayout,
+    SwitcherRect, WindowSwitcher, grid_max_width, switcher_layout, window_switcher,
 };
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use table::{

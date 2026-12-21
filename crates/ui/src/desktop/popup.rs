@@ -80,6 +80,45 @@ impl PopupChrome {
         }
     }
 
+    /// The chrome of the switcher's strip and the search card: the same card on
+    /// [`DeskPaint::Overlay`], the more transparent surface, with the content 8 px in
+    /// (`WindowSwitcher.qml:523-541`).
+    pub fn overlay(tokens: &Tokens) -> Self {
+        Self {
+            surface: bytes(DeskPaint::Overlay.color(tokens)),
+            padding: 8.0,
+            ..Self::of(tokens)
+        }
+    }
+
+    /// The chrome of a dialog (`ShellDialogCard.qml:415-423`): radius 24, [`DeskPaint::Bar`]'s
+    /// fill, the inner outline and nothing else (no outer stroke, no shadow, no blur), the content
+    /// 12 px in.
+    pub fn dialog(tokens: &Tokens) -> Self {
+        Self {
+            radius: Desk::SHELL_RADIUS,
+            surface: bytes(DeskPaint::Bar.color(tokens)),
+            outer_outline: [0, 0, 0, 0],
+            shadows: Vec::new(),
+            blur: false,
+            padding: 12.0,
+            width: 420.0,
+            ..Self::of(tokens)
+        }
+    }
+
+    /// The chrome of a display label (`IdentifySurface.qml:242-255`): radius 24 on the popup's
+    /// fill with both outlines, and neither shadow nor blur; the content 20 px in.
+    pub fn display_label(tokens: &Tokens) -> Self {
+        Self {
+            radius: Desk::SHELL_RADIUS,
+            shadows: Vec::new(),
+            blur: false,
+            padding: 20.0,
+            ..Self::of(tokens)
+        }
+    }
+
     /// How far out of the card's box its shadow reaches, in px: what a buffer drawn with the
     /// shadow must add on every side.
     pub fn shadow_reach(&self) -> f32 {

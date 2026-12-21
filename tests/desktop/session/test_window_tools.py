@@ -1,0 +1,653 @@
+"""The window tools in a real Gnoblin session (design/surfaces/window-tools.md): the window menu, the not-responding dialog, the
+display labels, the move and resize hint and the first-login card.
+
+Each test starts its own headless Gnoblin with only the `window-tools` plugin of the Bingux shell (Gnoblin's bundled `window-menu`
+and `alerts` are switched off in `config.kdl`: two of each would answer one request) and, unless it is about the introduction, a
+`bingux.toml` in the home, which makes the person an existing user for whom the first-login card never shows.
+
+What each test checks is read from screenshots and from the compositor. A card is found as what came up over a screenshot taken
+before it (`appear`), and its words are read with Tesseract from a crop of that card alone: Tesseract reads nothing from a whole
+screen that is mostly one flat colour, however large the words on it are. Where a card is placed or sized, or has gone, the pixels
+say it; where a word is wanted, the crop of the card says it.
+
+Differences from the QML shell that remain, each with its reason:
+
+* The card of the window menu has the shell's menu card (the rows 38 px, the fill the popover colour), as the other menus of the
+  shell port have; the QML's own `TrayMenu` is the reference for it and `design/surfaces/menu.md` lists what differs.
+* "Always on Visible Workspace" is not a row: the compositor has no sticky windows to set. Snap assist and pad help are not
+  ported either (design/surfaces/window-tools.md, "What the Gnoblin SDK cannot do yet").
+* The dialogs have no 12 px transparent margin round the card, which the QML's panel window had: the card is the surface.
+* A display label fades in and out only under `--renderer gles`: the software renderer has no program effects, which the plugin
+  takes (as the QML takes software rendering) for reduced motion.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+import pytest
+from bxdesktop import Session
+from bxdesktop.imaging import Box, Screenshot, Word, centre, ocr_available
+from bxdesktop.kdl import Block, SessionConfig, program_plugin
+
+pytestmark = [
+    pytest.mark.needs_gnoblin,
+    pytest.mark.skipif(
+        not ocr_available(), reason="tesseract is not installed: the cards' words are read from the screen"
+    ),
+]
+
+EXISTING_USER = {".config/bingux/bingux.toml": "[desktop]\n"}
+
+# The menu's card is 6 rows of 38 px, 2 separators of 9 and the gaps and padding between them, 220 px wide, when no label is
+# wider than 156 px (design/surfaces/menu.md, "Window menu").
+MENU_SIZE = (220, 276)
+# The room the bar keeps clear at the top of an output: a card never starts above it (`ShellPopup.qml`).
+BAR = 40
+# The room between the corner of an output and the move and resize hint (`HINT_AT` in the plugin).
+HINT_AT = 20
+# The dialog's card is 420 px wide (`NotRespondingDialog.qml`).
+DIALOG_WIDTH = 420
+
+
+@pytest.fixture
+def binary(plugin_stack):
+    program = plugin_stack.shell_binary("bingux-shell-window-tools")
+    if program is None:
+        pytest.skip(
+            "bingux-shell-window-tools is not built: `cargo build --manifest-path shell/Cargo.toml -p bingux-shell-window-tools`"
+            " and set BINGUX_SHELL_TARGET"
+        )
+    return program
+
+
+@pytest.fixture
+def start(request, plugin_stack, artifact_root, binary):
+    """A function that starts a session with the window tools; every session it made is stopped afterwards."""
+    sessions: list[Session] = []
+
+    def start(files: dict[str, bytes | str] | None = None, env: dict[str, str] | None = None) -> Session:
+        config = SessionConfig(
+            renderer=request.config.getoption("--renderer"),
+            plugins=(
+                Block("window-menu", switch=False),
+                Block("alerts", switch=False),
+                Block("window-management", (("check-alive-timeout", 1500),)),
+                program_plugin("window-tools", binary),
+            ),
+        )
+        label = f"window-tools-{request.node.name}"
+        session = Session(
+            plugin_stack,
+            artifact_root / label,
+            name=label,
+            gpu=request.config.getoption("--gpu"),
+            desktop="plugins",
+            config=config,
+            services=(),
+            env=env or {},
+            home_files=EXISTING_USER if files is None else files,
+        )
+        sessions.append(session)
+        session.start()
+        session.wait_until(lambda: plugin_state(session) == "running", 30, "the window-tools plugin to run")
+        return session
+
+    yield start
+    for session in sessions:
+        session.stop()
+        assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+def plugin_state(session: Session) -> str | None:
+    rows = session._gnoblin_json("plugin", "list")
+    return next((row for row in rows if row["name"] == "window-tools"), {}).get("state")
+
+
+def call(session: Session, name: str, *args: str) -> str:
+    """What the plugin's export answers (the JSON text it returns)."""
+    answer = session.gnoblinctl("--json", "plugin", "call", name, *args).strip()
+    try:
+        value = json.loads(answer)
+    except ValueError:
+        return answer
+    if isinstance(value, dict):
+        for inner in value.values():
+            if isinstance(inner, str):
+                return inner
+    return value if isinstance(value, str) else answer
+
+
+def open_terminal(session: Session, name: str = "files"):
+    client = session.launch(["foot", "-T", name, "-a", name, "-W", "50x14", "sleep", "600"], title=name)
+    session.wait_until(
+        lambda: next((w for w in session.windows() if w["id"] == client.window["id"] and w.get("focused")), None),
+        10,
+        f"{name} to take focus",
+    )
+    time.sleep(0.5)
+    return client
+
+
+def window_now(session: Session, client) -> dict:
+    return next(window for window in session.windows() if window["id"] == client.window["id"])
+
+
+def titlebar(session: Session, client) -> tuple[int, int]:
+    """A point on the window's title bar, away from its buttons."""
+    window = window_now(session, client)
+    top = int(window["y"])
+    return int(window["x"] + window["width"] / 3), (top - 14 if top >= 28 else top + 14)
+
+
+def screen(session: Session) -> Box:
+    return 0, 0, session.size[2], session.size[3]
+
+
+def below_titlebar(session: Session, client) -> Box:
+    """The screen under the window's title bar. The title bar repaints by itself when the window loses the keyboard to a card, or
+    stops answering, which is not the card."""
+    window = window_now(session, client)
+    width, height = session.size[2], session.size[3]
+    return 0, int(window["y"]), width, height
+
+
+def middle(session: Session, width: int = 560, height: int = 320) -> Box:
+    """A box in the middle of the output, where the cards that are centred come up and nothing else changes."""
+    out_width, out_height = session.size[2], session.size[3]
+    return (out_width - width) // 2, (out_height - height) // 2, (out_width + width) // 2, (out_height + height) // 2
+
+
+def blank(session: Session) -> Screenshot:
+    """What an output with nothing on it shows: the desktop is flat black, so a card that comes up over it is all that differs."""
+    width, height = session.size[2], session.size[3]
+    return Screenshot(path=session.artefacts, pixels=np.zeros((height, width, 3), dtype=np.uint8))
+
+
+def grown(box: Box, shot: Screenshot, by: int = 6) -> Box:
+    width, height = shot.size
+    left, top, right, bottom = box
+    return max(left - by, 0), max(top - by, 0), min(right + by, width), min(bottom + by, height)
+
+
+def squash(text: str) -> str:
+    """The letters, digits and signs of `text`: spacing, quotes and full stops are what Tesseract reads least alike."""
+    return "".join(ch for ch in text.lower() if ch.isalnum() or ch in "+-")
+
+
+def read_label(shot: Screenshot, box: Box) -> str:
+    """The words on a filled button: its inside is stretched to black text on white, which is how Tesseract reads dark text on an
+    accent fill, and read as one line."""
+    left, top, right, bottom = box
+    grey = shot.pixels[top + 4 : bottom - 4, left + 6 : right - 6].astype(float) @ np.array([0.299, 0.587, 0.114])
+    low, high = np.percentile(grey, 2), np.percentile(grey, 98)
+    stretched = np.clip((grey - low) / max(high - low, 1.0) * 255, 0, 255)
+    levels, counts = np.unique(stretched.astype(int), return_counts=True)
+    if levels[counts.argmax()] < 128:
+        stretched = 255 - stretched
+    line = Screenshot(path=shot.path, pixels=np.stack([stretched] * 3, axis=2).astype(np.uint8))
+    return " ".join(word.text for word in line.words(None, scale=3, psm=7))
+
+
+@dataclass
+class Card:
+    """A card that came up over the screenshot `before`: where it is, and the words read from a crop of it alone."""
+
+    shot: Screenshot
+    box: Box
+    before: Screenshot
+    region: Box
+    _words: list[Word] | None = field(default=None, repr=False)
+
+    @property
+    def words(self) -> list[Word]:
+        if self._words is None:
+            self._words = self.shot.words(grown(self.box, self.shot), scale=4)
+        return self._words
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return self.box[2] - self.box[0], self.box[3] - self.box[1]
+
+    def reads(self) -> str:
+        return " ".join(word.text for word in self.words)
+
+    def has(self, phrase: str) -> bool:
+        return squash(phrase) in squash(self.reads())
+
+    def find(self, phrase: str, last: bool = False) -> Box:
+        """The box of the first (or last) run of words that spells `phrase`. The last one is a button whose name the text above
+        it also uses."""
+        wanted = [squash(part) for part in phrase.split()]
+        runs = [
+            self.words[start : start + len(wanted)]
+            for start in range(len(self.words) - len(wanted) + 1)
+            if [squash(word.text) for word in self.words[start : start + len(wanted)]] == wanted
+        ]
+        assert runs, f"{phrase!r} is not on the card: {self.reads()!r}"
+        run = runs[-1] if last else runs[0]
+        return (
+            min(word.box[0] for word in run),
+            min(word.box[1] for word in run),
+            max(word.box[2] for word in run),
+            max(word.box[3] for word in run),
+        )
+
+    def click(self, session: Session, phrase: str, last: bool = False, **kwargs) -> None:
+        session.click(*centre(self.find(phrase, last)), **kwargs)
+
+    def gone(self, session: Session, strict: bool = True) -> bool:
+        """Whether the card is no longer drawn. Strict: the screen is as it was before the card, in the region it came up in.
+        Not strict (the screen moved on under it): the card's top edge, away from its rounded corners, is no longer there."""
+        shot = session.capture()
+        if strict:
+            return shot.changed_box(self.before, self.region) is None
+        left, top, right, bottom = self.box
+        return shot.changed_fraction(self.shot, (left + 16, top, right - 16, top + 3)) > 0.5
+
+    def buttons(self) -> list[Box]:
+        """The boxes of the buttons along the card's bottom edge, left to right: each a fill that differs from the card's own. The
+        band ends 12 px over the card's edge, the padding under a button, so the rounded corners and the outline are not in it."""
+        left, _, right, bottom = self.box
+        band = self.shot.pixels[bottom - 50 : bottom - 12, left + 6 : right - 6].astype(int)
+        fill = np.median(band.reshape(-1, 3), axis=0)
+        marked = np.abs(band - fill).max(axis=2) > 10
+        columns = np.nonzero(marked.any(axis=0))[0]
+        if not len(columns):
+            return []
+        boxes = []
+        for group in np.split(columns, np.nonzero(np.diff(columns) > 4)[0] + 1):
+            rows = np.nonzero(marked[:, group[0] : group[-1] + 1].any(axis=1))[0]
+            boxes.append(
+                (
+                    left + 6 + int(group[0]),
+                    bottom - 50 + int(rows[0]),
+                    left + 6 + int(group[-1]) + 1,
+                    bottom - 50 + int(rows[-1]) + 1,
+                )
+            )
+        return boxes
+
+    def button_labels(self) -> list[str]:
+        """What each button reads, left to right."""
+        return [read_label(self.shot, box) for box in self.buttons()]
+
+    def click_button(self, session: Session, label: str, **kwargs) -> None:
+        boxes, labels = self.buttons(), [squash(text) for text in self.button_labels()]
+        assert labels.count(squash(label)) == 1, f"one button reads {label!r}: {self.button_labels()}"
+        session.click(*centre(boxes[labels.index(squash(label))]), **kwargs)
+
+
+def appear(
+    session: Session, before: Screenshot, wanted: list[str], region: Box | None = None, timeout: float = 20.0
+) -> Card:
+    """The card that has come up over `before`, once it holds still and every phrase of `wanted` is read on it.
+
+    It is what differs from `before` in `region` (the part of the screen where the card can be, when something else repaints by
+    itself). A card that is still opening or fading in moves or changes between two looks, so it is read only on the second look
+    at the same box. On a timeout the screen is kept, with what was read from the crop of the card."""
+    region = region or screen(session)
+    seen: list[Box | None] = [None]
+
+    def ready() -> Card | None:
+        shot = session.capture()
+        box = shot.changed_box(before, region)
+        previous, seen[0] = seen[0], box
+        if box is None or box != previous:
+            return None
+        card = Card(shot, box, before, region)
+        return card if all(card.has(phrase) for phrase in wanted) else None
+
+    try:
+        return session.wait_until(ready, timeout, f"{wanted} to be on a card", interval=0.4)
+    except TimeoutError as error:
+        shot = session.screenshot("never-read")
+        box = shot.changed_box(before, region)
+        read = Card(shot, box, before, region).reads() if box else "no card at all"
+        raise AssertionError(f"{error}; the card at {box} read {read!r}") from error
+
+
+def open_menu(session: Session, client, wanted: tuple[str, ...] = ("Maximize", "Close")) -> Card:
+    """Right-click the title bar and read the menu that comes up."""
+    before = session.settled()
+    x, y = titlebar(session, client)
+    session.click(x, y, button="right", settle=0.6)
+    return appear(session, before, list(wanted), below_titlebar(session, client))
+
+
+# ---- the window menu ------------------------------------------------------------------------------------------------------------
+
+
+def test_a_right_click_on_the_title_bar_opens_the_window_menu_with_its_rows(start):
+    session = start()
+    client = open_terminal(session)
+    x, y = titlebar(session, client)
+    menu = open_menu(session, client)
+    session.screenshot("window-menu")
+    for row in ("Hide", "Maximize", "Move", "Resize", "Always on Top", "Close"):
+        assert menu.has(row), f"the menu has a {row} row: {menu.reads()!r}"
+    assert not menu.has("Restore"), "a window that is neither maximised nor hidden has no Restore row"
+    assert not menu.has("Monitor"), "one output has no monitor rows"
+    # The card is 1 px from the point of the request, and the title bar at the top of the output is under the bar's room, so the
+    # card is slid down to it.
+    left, top, _, _ = menu.box
+    assert abs(left - (x + 1)) <= 2 and abs(top - BAR) <= 2, (
+        f"the card is at the click ({x}, {y}), under the bar's room: {menu.box}"
+    )
+    width, height = menu.size
+    assert abs(width - MENU_SIZE[0]) <= 3 and abs(height - MENU_SIZE[1]) <= 3, (
+        f"a card of six rows and two rules: {menu.size}"
+    )
+    centres = [centre(menu.find(row))[1] for row in ("Hide", "Maximize", "Move", "Resize")]
+    pitch = {b - a for a, b in zip(centres, centres[1:])}
+    assert max(pitch) - min(pitch) <= 3 and abs(min(pitch) - 40) <= 3, f"rows 38 px high, 2 px apart: {centres}"
+
+
+def test_escape_and_a_press_outside_close_the_menu(start):
+    session = start()
+    client = open_terminal(session)
+    menu = open_menu(session, client)
+    session.key_tap("Escape", settle=0.8)
+    session.wait_until(lambda: menu.gone(session), 10, "Escape to close the menu")
+    menu = open_menu(session, client)
+    session.click(session.size[2] - 100, session.size[3] - 100, settle=0.8)
+    session.wait_until(lambda: menu.gone(session), 10, "a press outside to close the menu")
+    assert window_now(session, client), "the window is still there"
+
+
+def test_maximize_makes_the_window_fill_the_output_and_the_menu_then_offers_restore(start):
+    session = start()
+    client = open_terminal(session)
+    open_menu(session, client).click(session, "Maximize", settle=0.8)
+    # The window list does not carry a maximised or minimised flag: a maximised window is as wide as the output.
+    session.wait_until(
+        lambda: window_now(session, client)["width"] >= session.size[2] - 4, 10, "the window to fill the output"
+    )
+    width = window_now(session, client)["width"]
+    assert width >= session.size[2] - 4, f"the window is as wide as the output: {width}"
+    menu = open_menu(session, client, ("Restore", "Close"))
+    assert not menu.has("Resize") and not menu.has("Maximize"), "Restore replaces Maximize, and Resize goes"
+    session.screenshot("window-menu-maximised")
+    menu.click(session, "Restore", settle=0.8)
+    session.wait_until(
+        lambda: window_now(session, client)["width"] < session.size[2] - 4, 10, "the window to be restored"
+    )
+
+
+def test_hide_minimises_the_window(start):
+    session = start()
+    client = open_terminal(session)
+    open_menu(session, client).click(session, "Hide", settle=0.8)
+    # A hidden window is no longer drawn: the output, which holds nothing else, is flat black.
+    session.wait_until(lambda: session.capture().is_blank(), 10, "the window to be hidden")
+
+
+def test_close_closes_the_window(start):
+    session = start()
+    client = open_terminal(session)
+    open_menu(session, client).click(session, "Close", settle=0.8)
+    session.wait_until(lambda: not session.windows(), 15, "the window to close")
+
+
+def test_always_on_top_is_ticked_once_chosen(start):
+    session = start()
+    client = open_terminal(session)
+    first = open_menu(session, client)
+    row = first.find("Always on Top")
+    # The tick is a glyph after the label, on a row that is on: the room after the label is empty until the row is chosen.
+    tick = (row[2] + 4, row[1] - 2, first.box[2] - 8, row[3] + 2)
+    assert first.shot.is_blank(tick), "no tick on a row that is off"
+    first.click(session, "Always on Top", settle=0.8)
+    session.wait_until(lambda: first.gone(session), 10, "the menu to close")
+    second = open_menu(session, client)
+    session.screenshot("window-menu-above")
+    assert second.find("Always on Top")[1] == row[1], "the row is where it was"
+    assert not second.shot.is_blank(tick), "a tick follows the label of a row that is on"
+
+
+def test_alt_space_opens_the_menu_of_the_focused_window(start):
+    session = start()
+    client = open_terminal(session)
+    before = session.settled()
+    session.key("Alt_L", "space")
+    menu = appear(session, before, ["Maximize", "Close"], below_titlebar(session, client))
+    session.screenshot("window-menu-keys")
+    # The card is 1 px from the window's top left corner, kept inside the room the bar and the output's sides keep clear.
+    window = window_now(session, client)
+    left, top, _, _ = menu.box
+    wanted = (max(window["x"] + 1, 8), max(window["y"] + 1, BAR))
+    assert abs(left - wanted[0]) <= 2 and abs(top - wanted[1]) <= 2, f"the card is at {wanted}: {menu.box} for {window}"
+
+
+# ---- the move and resize hint ----------------------------------------------------------------------------------------------------
+
+
+def test_move_shows_a_hint_until_the_keys_end_it(start):
+    session = start()
+    client = open_terminal(session)
+    before = window_now(session, client)
+    menu = open_menu(session, client)
+    menu.click(session, "Move", settle=1.0)
+    hint = appear(session, menu.before, ["Move", "Return"], hint_region(session))
+    session.screenshot("move-hint")
+    assert abs(hint.box[0] - HINT_AT) <= 2, f"the hint is {HINT_AT} px from the output's left edge: {hint.box}"
+    session.key("Right", settle=0.4)
+    session.wait_until(lambda: window_now(session, client)["x"] > before["x"], 10, "an arrow key to move the window")
+    session.key("Return", settle=0.8)
+    session.screenshot("move-ended")
+    session.wait_until(lambda: hint.gone(session, strict=False), 10, "the hint to go with the mode")
+    assert window_now(session, client)["x"] > before["x"], "Return kept the window where the arrow key moved it"
+
+
+def test_alt_f8_resizes_with_its_hint_and_escape_puts_the_window_back(start):
+    session = start()
+    client = open_terminal(session)
+    before = window_now(session, client)
+    baseline = session.settled()
+    session.key("Alt_L", "F8")
+    hint = appear(session, baseline, ["Resize", "Escape"], hint_region(session))
+    session.screenshot("resize-hint")
+    assert abs(hint.box[0] - HINT_AT) <= 2, f"the hint is {HINT_AT} px from the output's left edge: {hint.box}"
+    session.key("Right", settle=0.4)
+    session.wait_until(
+        lambda: window_now(session, client)["width"] != before["width"], 10, "an arrow key to resize the window"
+    )
+    session.key("Escape", settle=0.8)
+    session.screenshot("resize-ended")
+    session.wait_until(lambda: hint.gone(session, strict=False), 10, "the hint to go")
+    session.wait_until(
+        lambda: window_now(session, client)["width"] == before["width"], 10, "Escape to put the size back"
+    )
+
+
+def hint_region(session: Session) -> Box:
+    """Where the hint comes up: under the title bar's 28 px, left of the output's middle."""
+    return 0, 28, session.size[2] // 2, session.size[3] // 2
+
+
+# ---- not responding -------------------------------------------------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def stuck(session: Session, client):
+    """The program of `client` stops answering for the length of the block, and is woken at its end whatever happens in it."""
+    pid = window_now(session, client).get("pid")
+    session.run(["kill", "-STOP", str(pid)])
+    try:
+        yield
+    finally:
+        session.run(["kill", "-CONT", str(pid)], check=False)
+
+
+def dialog(session: Session, before: Screenshot, wanted: list[str]) -> Card:
+    """The not-responding dialog: a card in the middle of the output, 420 px wide."""
+    card = appear(session, before, wanted, middle(session), timeout=40)
+    width = card.size[0]
+    assert abs(width - DIALOG_WIDTH) <= 3, f"the dialog is {DIALOG_WIDTH} px wide: {card.box}"
+    middle_x = (card.box[0] + card.box[2]) / 2
+    assert abs(middle_x - session.size[2] / 2) <= 2, f"the dialog is in the middle of the output: {card.box}"
+    return card
+
+
+def test_a_window_that_stops_answering_gets_a_dialog_and_wait_keeps_it_away(start):
+    session = start()
+    client = open_terminal(session, "stuck")
+    before = session.settled()
+    with stuck(session, client):
+        card = dialog(session, before, ["stuck", "not responding", "You can wait for it to respond"])
+        session.screenshot("not-responding")
+        assert card.button_labels() == ["Wait", "Force Quit"], "the dialog has the two buttons, the way out first"
+        time.sleep(0.7)  # a press on its way when the dialog opened must not take it
+        card.click_button(session, "Wait", settle=1.0)
+        session.wait_until(lambda: card.gone(session), 10, "Wait to close the dialog")
+        time.sleep(3.0)
+        assert session.capture().changed_box(before, card.region) is None, (
+            "it does not come back while the window stays stuck"
+        )
+
+
+def test_force_quit_ends_the_program_and_the_dialog_goes(start):
+    session = start()
+    client = open_terminal(session, "stuck")
+    before = session.settled()
+    with stuck(session, client):
+        card = dialog(session, before, ["not responding"])
+        time.sleep(0.7)  # a press on its way when the dialog opened must not take it
+        card.click_button(session, "Force Quit", settle=1.0)
+        session.wait_until(lambda: not session.windows(), 15, "the window to go with its program")
+        session.wait_until(lambda: card.gone(session), 10, "the dialog to go")
+
+
+def test_escape_in_the_dialog_waits_and_a_window_that_answers_again_closes_it(start):
+    session = start()
+    client = open_terminal(session, "stuck")
+    before = session.settled()
+    with stuck(session, client):
+        card = dialog(session, before, ["not responding"])
+        session.key_tap("Escape", settle=1.0)
+        session.wait_until(lambda: card.gone(session), 10, "Escape to wait")
+    session.wait_until(lambda: not window_now(session, client).get("unresponsive"), 15, "the window to answer again")
+
+
+# ---- the display labels --------------------------------------------------------------------------------------------------------
+
+
+def connector(session: Session) -> str:
+    return session._objects("output")[0].get("connector") or session._objects("output")[0].get("name")
+
+
+def ink(card: Card) -> list[Box]:
+    """The lines of light marks on the card (its words and the digit), as boxes from the top: rows of the card's inside that hold a
+    pixel unlike the card's own colour, joined where less than 4 rows apart."""
+    left, top, right, bottom = card.box
+    inside = card.shot.pixels[top + 8 : bottom - 8, left + 8 : right - 8].astype(int)
+    fill = np.median(inside.reshape(-1, 3), axis=0)
+    marked = np.abs(inside - fill).max(axis=2) > 90
+    lines: list[list[int]] = []
+    for row in range(marked.shape[0]):
+        if marked[row].any():
+            if lines and row - lines[-1][1] <= 4:
+                lines[-1][1] = row
+            else:
+                lines.append([row, row])
+    boxes = []
+    for first, last in lines:
+        columns = marked[first : last + 1].any(axis=0).nonzero()[0]
+        boxes.append((left + 8 + int(columns[0]), top + 8 + first, left + 8 + int(columns[-1]) + 1, top + 8 + last + 1))
+    return boxes
+
+
+def test_a_label_names_the_output_and_goes_when_hidden(start):
+    session = start()
+    name = connector(session)
+    before = blank(session)
+    answer = json.loads(call(session, "window-tools::identify", json.dumps([name])))
+    assert answer == {"ok": True, "labelled": [name]}, answer
+    card = appear(session, before, [name], middle(session, 400, 300), timeout=20)
+    session.screenshot("identify")
+    middle_x, middle_y = (card.box[0] + card.box[2]) / 2, (card.box[1] + card.box[3]) / 2
+    assert abs(middle_x - session.size[2] / 2) <= 2 and abs(middle_y - session.size[3] / 2) <= 2, (
+        f"the label is in the middle of the output: {card.box}"
+    )
+    # The number is the tall mark above the connector's name: read as a line of its own, from a crop of it alone.
+    marks = ink(card)
+    assert len(marks) == 2, f"a number over a name: {marks}"
+    number = grown(marks[0], card.shot, 10)
+    assert marks[0][3] - marks[0][1] >= 40, f"the number is large: {marks[0]}"
+    assert [word.text for word in card.shot.words(number, scale=1, psm=7)] == ["1"], (
+        "the number is the output's number, 1"
+    )
+    hidden = json.loads(call(session, "window-tools::identify-hide"))
+    assert hidden.get("ok") is True, hidden
+    session.wait_until(lambda: card.gone(session), 10, "the label to go")
+
+
+def test_a_request_that_is_not_valid_is_refused_and_a_name_that_is_not_an_output_labels_nothing(start):
+    session = start()
+    refused = json.loads(call(session, "window-tools::identify", "[]"))
+    assert refused["ok"] is False and "1 to 16" in refused["error"], refused
+    absent = json.loads(call(session, "window-tools::identify", json.dumps(["Nowhere-9"])))
+    assert absent == {"ok": True, "labelled": []}, absent
+    time.sleep(1.0)
+    assert session.capture().is_blank(), "no label for a connector that is not there"
+
+
+def test_a_label_goes_by_itself_after_five_seconds(start):
+    session = start()
+    name = connector(session)
+    before = blank(session)
+    # The hold starts when the plugin handles the request, so it is measured from before the request: a busy machine only
+    # delays when the test first sees the label, never when the label goes.
+    asked = time.monotonic()
+    call(session, "window-tools::identify", json.dumps([name]))
+    card = appear(session, before, [name], middle(session, 400, 300), timeout=20)
+    session.wait_until(lambda: card.gone(session), 15, "the label to go on its own")
+    assert time.monotonic() - asked >= 5.0, "it stays the 5 s the QML holds it (IdentifyState.qml holdDuration)"
+
+
+# ---- the first-login card ------------------------------------------------------------------------------------------------------
+
+
+def test_a_new_person_sees_the_introduction_once(start):
+    session = start(files={})
+    before = blank(session)
+    card = appear(session, before, ["Welcome to Bingux", "Indicators"], middle(session, 560, 560), timeout=30)
+    session.screenshot("introduction")
+    assert abs(card.size[0] - 480) <= 3, f"the card is 480 px wide: {card.box}"
+    for keys in ("Super", "Alt + Tab", "Super + Space", "Super + Z", "Right-click wallpaper", "Clock", "Indicators"):
+        assert card.has(keys), f"a shortcut row for {keys}: {card.reads()!r}"
+    for what in (
+        "Tap on its own to open search",
+        "Pick an emoji for the focused text field",
+        "Capture a screenshot or screen",
+        "Switch windows",
+        "Switch keyboard input source",
+        "Snap the focused window into a layout",
+        "Change the background or display",
+        "Open the calendar and upcoming",
+        "Open Control Centre from the top bar",
+    ):
+        assert card.has(what), f"what a shortcut does, {what!r}: {card.reads()!r}"
+    assert card.button_labels() == ["Open Settings", "Got it"], "the way to Settings, then the primary button"
+    state = session.root / "home" / ".local" / "state" / "bingux" / "first-login" / "intro.json"
+    session.key_tap("Return", settle=1.0)  # "Got it" has the keyboard
+    session.wait_until(lambda: card.gone(session), 10, "the card to go")
+    assert json.loads(state.read_text())["completed"] is True
+    assert json.loads(call(session, "window-tools::intro", "status")) == {"open": False}
+    # Asked for again, it shows although it has been seen.
+    call(session, "window-tools::intro", "show")
+    again = appear(session, before, ["Welcome to Bingux"], middle(session, 560, 560), timeout=15)
+    session.key_tap("Escape", settle=1.0)
+    session.wait_until(lambda: again.gone(session), 10, "Escape to dismiss it")
+
+
+def test_a_person_with_files_of_their_own_never_sees_it(start):
+    session = start()
+    time.sleep(4.0)
+    assert session.capture().is_blank(), "an existing user is not welcomed: the screen holds nothing"
+    state = session.root / "home" / ".local" / "state" / "bingux" / "first-login" / "intro.json"
+    assert json.loads(state.read_text())["completed"] is True

@@ -196,6 +196,51 @@ impl Shot {
         crate::inspector::snapshot::Snapshot::capture_headless(self.shot.runner(), self.scale)
     }
 
+    /// The bounding box, in logical pixels, of the pixels within `tolerance` of `want` inside the logical rectangle
+    /// (`left`, `top`, `right`, `bottom`); `None` when there are none.
+    fn bounds(
+        &mut self,
+        want: Color,
+        tolerance: u8,
+        (left, top, right, bottom): (f32, f32, f32, f32),
+    ) -> Option<(f32, f32, f32, f32)> {
+        let png = self.shot.runner().render();
+        let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
+        let mut surface =
+            raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
+        surface.canvas().draw_image(&image, (0, 0), None);
+        let info = surface.canvas().image_info();
+        let row = info.min_row_bytes();
+        let mut bytes = vec![0u8; info.compute_byte_size(row)];
+        assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
+        let (width, height) = (image.width() as usize, image.height() as usize);
+        let scale = self.scale;
+        let to_px = |value: f32, limit: usize| ((value * scale).round() as usize).min(limit);
+        let mut found: Option<(usize, usize, usize, usize)> = None;
+        for y in to_px(top, height)..to_px(bottom, height) {
+            for x in to_px(left, width)..to_px(right, width) {
+                let at = y * row + x * 4;
+                let pixel = colour_from_argb(255, bytes[at + 2], bytes[at + 1], bytes[at]);
+                if close(pixel, want, tolerance) {
+                    found = Some(match found {
+                        None => (x, y, x + 1, y + 1),
+                        Some((x0, y0, x1, y1)) => {
+                            (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1))
+                        }
+                    });
+                }
+            }
+        }
+        found.map(|(x0, y0, x1, y1)| {
+            (
+                x0 as f32 / scale,
+                y0 as f32 / scale,
+                x1 as f32 / scale,
+                y1 as f32 / scale,
+            )
+        })
+    }
+
     fn hover(&mut self, x: f32, y: f32) {
         self.shot.hover(x * self.scale, y * self.scale);
         self.shot.settle(Duration::from_millis(400));
@@ -2894,6 +2939,15 @@ fn a_menu_is_placed_as_the_shell_places_it() {
         place(DeskMenuAt::Point((1000.0, 1000.0)), size).1,
         1080.0 - 112.0 - 160.0
     );
+    // The room a request keeps clear is applied once, as a slide: a point menu asked for under the bar sits at the bar's 40 px (the
+    // window menu of a title bar click at y 14) and 8 px in from the side. A flip tests the output's own edge, not the kept room:
+    // a card that fits the output but runs into the dock's room slides up instead of going above the point.
+    assert_eq!(place(DeskMenuAt::Point((700.0, 14.0)), size).1, 40.0);
+    assert_eq!(place(DeskMenuAt::Point((2.0, 500.0)), size).0, 8.0);
+    assert_eq!(
+        place(DeskMenuAt::Point((700.0, 900.0)), size).1,
+        1080.0 - 112.0 - 160.0
+    );
     // Under a tray button: its right edge on the button's, 8 px below it.
     let button = super::AnchorRect {
         x: 1480.0,
@@ -3103,6 +3157,163 @@ fn the_flat_menu_card_has_the_colours_and_edges_of_the_reference_session() {
         true,
     );
     shot.show("parity");
+}
+
+// ---- The window switcher, the dialog and the display label ----------------------------------------------------
+
+/// Three windows on a 1920 px wide output: 16:9, a tall one, and one with no size.
+const WINDOWS: [(f32, f32); 3] = [(1280.0, 720.0), (600.0, 800.0), (0.0, 0.0)];
+
+fn strip_cards() -> Vec<SwitcherCard> {
+    [
+        "Terminal",
+        "Notes",
+        "A window with a rather long title that has to be cut",
+    ]
+    .into_iter()
+    .map(|title| SwitcherCard::new(title, "application-x-executable"))
+    .collect()
+}
+
+fn strip_second() -> Element {
+    let layout = switcher_layout(&WINDOWS, Some(1920.0));
+    window_switcher(strip_cards(), layout, 1)
+        .animated(false)
+        .into_element()
+}
+
+/// `WindowSwitcher.qml`: the picture's frame is 120 px tall at its window's aspect (at most 320 wide), a card is 16 px wider and
+/// 44 px taller, the chosen card is on a plate of the hover fill, and the cards are 4 px apart.
+#[test]
+fn the_switcher_strip_has_a_card_for_each_window_with_a_frame_for_its_picture_and_a_plate_under_the_chosen_one()
+ {
+    let layout = switcher_layout(&WINDOWS, Some(1920.0));
+    assert_eq!(layout.cards.len(), 3);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("strip", strip_second, (900.0, 300.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let frame = DeskPaint::Background.color(&tokens);
+        for (index, card) in layout.cards.iter().enumerate() {
+            let place = card.preview_in_grid();
+            // The card's own box in the stage: the root has the grid's size, 16 px in from the stage's edge.
+            let (x, y) = (M + 8.0 + card.card.x, M + 8.0 + card.card.y);
+            let (px, py) = (x + place.x - card.card.x, y + place.y - card.card.y);
+            assert_close(
+                &format!("the frame of card {index}"),
+                shot.at(px + place.width / 2.0, py + place.height / 2.0),
+                frame,
+            );
+            let lit = shot.at(x + 3.0, y + card.card.height / 2.0);
+            let unlit_beside = shot.at(x - 2.0, y + card.card.height / 2.0);
+            if index == 1 {
+                assert!(
+                    lit.r() > unlit_beside.r() || flat && lit.r() >= unlit_beside.r(),
+                    "card {index}: the plate is lit under the chosen card, drew {} against {}",
+                    colour_to_hex(lit),
+                    colour_to_hex(unlit_beside)
+                );
+            } else {
+                assert!(
+                    close(lit, unlit_beside, 3) || index == 0,
+                    "card {index}: no plate under a card that is not chosen"
+                );
+            }
+        }
+        let card = layout.cards[0];
+        assert_eq!(card.preview.height, 120.0, "the picture is 120 px tall");
+        assert_eq!(
+            card.card.height,
+            card.preview.height + 44.0,
+            "a card is 44 px taller than its picture"
+        );
+        shot.show("second");
+    }
+}
+
+fn a_dialog() -> Element {
+    desk_dialog(
+        "\u{201c}Notes\u{201d} is not responding",
+        "You can wait for it to respond, or force it to quit.",
+    )
+    .danger()
+    .secondary("Wait", |()| {})
+    .primary("Force Quit", |()| {})
+    .into_element()
+}
+
+/// `ShellDialogCard.qml`: 420 px wide, the bar's fill, 12 px of padding, a danger primary button on the right 36 px high and the
+/// secondary button 8 px left of it.
+#[test]
+fn a_dialog_is_420_wide_with_a_secondary_button_and_a_tinted_danger_primary() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2], LOOKS[4]] {
+        let mut shot = render("dialog", a_dialog, (520.0, 260.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Bar);
+        assert_close("the card's fill", shot.at(M + 210.0, M + 6.0), fill);
+        assert_close(
+            "beside the 420 px card",
+            shot.at(M + 424.0, M + 6.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        let card = (M, M, M + 420.0, 260.0);
+        // The danger button's fill is the danger colour at 20 % over the card.
+        let danger = over(
+            Color::from_argb(
+                51,
+                DeskPaint::Danger.color(&tokens).r(),
+                DeskPaint::Danger.color(&tokens).g(),
+                DeskPaint::Danger.color(&tokens).b(),
+            ),
+            fill,
+        );
+        let primary = shot
+            .bounds(danger, 6, (card.0, card.1, card.2, card.3))
+            .expect("the danger button is drawn");
+        assert!(
+            (primary.3 - primary.1 - 36.0).abs() <= 1.0,
+            "the button is 36 px high: {primary:?}"
+        );
+        assert!(
+            (card.2 - 12.0 - primary.2).abs() <= 1.0,
+            "it is 12 px from the 420 px card's right edge: {primary:?}"
+        );
+        shot.show("danger");
+    }
+}
+
+fn a_label() -> Element {
+    display_label(2, "DP-1").into_element()
+}
+
+/// `IdentifySurface.qml`: a card of 20 px of padding round a 96 px number and a 16 px name 4 px under it, so at least 40 px
+/// wider than its name and 40 + 96 + 4 + 16 tall, give or take what the font's line height makes of it.
+#[test]
+fn a_display_label_is_a_number_over_a_name_on_a_card_with_20_px_of_padding() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2], LOOKS[4]] {
+        let mut shot = render("label", a_label, (300.0, 300.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Popup);
+        let card = shot
+            .bounds(fill, 3, (0.0, 0.0, 300.0, 300.0))
+            .expect("the card is drawn");
+        let (width, height) = (card.2 - card.0, card.3 - card.1);
+        assert!(
+            width >= 40.0 + 20.0,
+            "the card is the padding wider than its content: {width}"
+        );
+        assert!(
+            (160.0..220.0).contains(&height),
+            "the card is a 96 px number, a 16 px name and 40 px of padding tall: {height}"
+        );
+        let ink = shot.bounds(
+            DeskPaint::Text.color(&tokens),
+            40,
+            (card.0 + 20.0, card.1 + 20.0, card.2 - 20.0, card.3 - 20.0),
+        );
+        let ink = ink.expect("the number is drawn in the text colour");
+        assert!(ink.3 - ink.1 >= 60.0, "the 96 px number is tall: {ink:?}");
+        shot.show("two");
+    }
 }
 
 thread_local! {

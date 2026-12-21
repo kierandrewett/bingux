@@ -20,14 +20,15 @@ use bingux_ui::embed::{
     PopupBackend, PopupEvent, Rect as UiRect, ScrollPhase, ScrollUnit, Token, resolve_popup,
 };
 
+use crate::blur::Blur;
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
 use crate::follow;
-use crate::look::{Caps, Look};
+use crate::look::{Border, Caps, Look, Shadow};
 use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
-use crate::stage::{Nid, OutputInfo};
+use crate::stage::{Nid, OutputInfo, Rgba};
 
 /// How many units of the compositor's scroll value are one wheel notch (libinput's 15 per click).
 const SCROLL_PER_NOTCH: f64 = 15.0;
@@ -56,6 +57,47 @@ fn ui_modifiers(modifiers: Modifiers) -> UiModifiers {
         ctrl: modifiers.ctrl,
         alt: modifiers.alt,
         logo: modifiers.logo,
+    }
+}
+
+/// The look a card of `chrome` has as node effects: its corner radius, the inner outline over the backdrop, the black stroke
+/// outside it, the shadow layers and the blur, each only when the chrome has it (a flat chrome has no shadow and no blur). The
+/// buffer stays tight to the card and the tree paints only the fill, as [`ChromeDraw::Host`] says.
+///
+/// [`ChromeDraw::Host`]: bingux_ui::desktop::ChromeDraw::Host
+pub fn chrome_look(chrome: &bingux_ui::desktop::PopupChrome) -> Look {
+    let colour = |c: [u8; 4]| Rgba::new(c[0], c[1], c[2], c[3]);
+    let mut borders = vec![Border {
+        width: 1.0,
+        offset: 0.0,
+        colour: colour(chrome.outline),
+        inset: true,
+    }];
+    if chrome.outer_outline[3] > 0 {
+        borders.push(Border {
+            width: 1.0,
+            offset: 0.0,
+            colour: colour(chrome.outer_outline),
+            inset: false,
+        });
+    }
+    Look {
+        radius: f64::from(chrome.radius),
+        background: None,
+        shadows: chrome
+            .shadows
+            .iter()
+            .map(|layer| Shadow {
+                offset_x: f64::from(layer.x),
+                offset_y: f64::from(layer.y),
+                blur: f64::from(layer.blur),
+                spread: f64::from(layer.spread),
+                colour: Rgba::new(0, 0, 0, (layer.opacity * 255.0).round() as u8),
+                inset: false,
+            })
+            .collect(),
+        borders,
+        blur: chrome.blur.then(Blur::default),
     }
 }
 
@@ -650,8 +692,86 @@ mod tests {
     use bingux_ui::embed::view::{
         ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, Size, rect,
     };
+    use bingux_ui::embed::{Adjust, Edge, Insets, PopupRequest};
 
     use super::*;
+
+    const OUTPUT: UiRect = UiRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1024.0,
+        height: 768.0,
+    };
+
+    /// The room a shell with a bar on top and a dock below keeps: what `DeskMenuAt::request` asks for.
+    const SAFE_ROOM: Insets = Insets {
+        left: 8.0,
+        top: 40.0,
+        right: 8.0,
+        bottom: 112.0,
+    };
+
+    /// A menu at a point, as `DeskMenuAt::Point` asks for it: 1 px clear of the point on whichever side has room.
+    fn menu_at(point: (f32, f32), keep_clear: Insets, adjust: Adjust) -> PopupRequest {
+        PopupRequest {
+            anchor: UiRect {
+                x: point.0 - 1.0,
+                y: point.1 - 1.0,
+                width: 2.0,
+                height: 2.0,
+            },
+            edge: Edge::BottomRight,
+            gravity: Edge::BottomRight,
+            adjust,
+            size: (220.0, 275.0),
+            keep_clear,
+        }
+    }
+
+    fn card(request: &PopupRequest) -> (f32, f32) {
+        let card = resolve_popup(request, (0.0, 0.0), OUTPUT);
+        (card.x, card.y)
+    }
+
+    #[test]
+    fn the_room_a_request_keeps_clear_is_applied_once() {
+        // Under the bar the card is slid to the bar's edge, not 40 px further; at the side, to 8 px, not 16.
+        let request = menu_at((100.0, 14.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (101.0, 40.0));
+        let request = menu_at((2.0, 60.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (8.0, 61.0));
+    }
+
+    #[test]
+    fn a_request_that_keeps_nothing_clear_gets_no_room_from_the_host() {
+        let request = menu_at((100.0, 14.0), Insets::NONE, Adjust::ALL);
+        assert_eq!(card(&request), (101.0, 15.0));
+    }
+
+    #[test]
+    fn a_flip_tests_the_outputs_edge_and_the_slide_then_keeps_the_room() {
+        // At 1000 px there is no room right of the point on a 1024 px output: the card goes to its left, 1 px clear.
+        let request = menu_at((1000.0, 300.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (779.0, 301.0));
+        // At 700 px there is no room below the point: the card goes above it, then up to the dock's room.
+        let request = menu_at((100.0, 700.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (101.0, 381.0));
+        // At 450 px the card fits the output but runs into the dock's room: it slides up and does not flip.
+        let request = menu_at((100.0, 450.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (101.0, 381.0));
+    }
+
+    #[test]
+    fn a_request_that_does_not_flip_only_slides() {
+        let slide = Adjust {
+            flip_x: false,
+            flip_y: false,
+            slide_x: true,
+            slide_y: true,
+        };
+        let request = menu_at((1000.0, 300.0), SAFE_ROOM, slide);
+        assert_eq!(card(&request), (796.0, 301.0));
+    }
 
     /// The buttons a root heard, by the name freya gives them.
     fn heard(secondary: bool, pressed: &[Button]) -> Vec<String> {

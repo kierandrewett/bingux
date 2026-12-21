@@ -63,6 +63,26 @@ class Screenshot:
         difference = np.abs(a.astype(np.int16) - b.astype(np.int16)).max(axis=2)
         return float((difference > tolerance).mean())
 
+    def changed_box(
+        self, other: Screenshot, region: Box | None = None, tolerance: int = 6, min_run: int = 40
+    ) -> Box | None:
+        """The bounding box of what differs from `other` in `region`, or None when nothing does.
+
+        A row or a column counts only when at least `min_run` of its pixels differ, so a text cursor, a blinking dot or an
+        anti-aliased speck is not taken for a card that came up. Coordinates are those of the whole screenshot.
+        """
+        if self.pixels.shape != other.pixels.shape:
+            raise ValueError(f"screenshots differ in size: {self.pixels.shape} against {other.pixels.shape}")
+        left, top, right, bottom = region or (0, 0, *self.size)
+        a = self.pixels[top:bottom, left:right].astype(np.int16)
+        b = other.pixels[top:bottom, left:right].astype(np.int16)
+        differs = np.abs(a - b).max(axis=2) > tolerance
+        rows = np.nonzero(differs.sum(axis=1) >= min_run)[0]
+        columns = np.nonzero(differs.sum(axis=0) >= min_run)[0]
+        if not len(rows) or not len(columns):
+            return None
+        return int(columns[0]) + left, int(rows[0]) + top, int(columns[-1]) + left + 1, int(rows[-1]) + top + 1
+
     def save_crop(self, box: Box, path: Path) -> Path:
         left, top, right, bottom = box
         Image.fromarray(self.pixels[top:bottom, left:right]).save(path)
@@ -106,12 +126,19 @@ class Screenshot:
         )
 
     def words(
-        self, box: Box | None = None, scale: int = 2, min_confidence: float = 40.0, invert: bool = False
+        self,
+        box: Box | None = None,
+        scale: int = 2,
+        min_confidence: float = 40.0,
+        invert: bool = False,
+        psm: int = 11,
     ) -> list[Word]:
         """The words Tesseract reads in a region, with their boxes in screenshot coordinates.
 
-        The region is enlarged first: Tesseract reads 11 px interface text poorly at 1x. `invert` swaps light and dark, which
-        Tesseract reads better for light text on a dark card.
+        The region is enlarged first: Tesseract reads 11 px interface text poorly at 1x. It also reads a region well only when
+        the region is about the text: crop to a card or a line of text, not to a screen that is mostly one flat colour.
+        `invert` swaps light and dark, which Tesseract reads better for light text on a dark card. `psm` is Tesseract's page
+        segmentation mode: 11 finds words scattered over the region, 7 reads the region as one line.
         """
         tesseract = shutil.which("tesseract")
         if tesseract is None:
@@ -125,7 +152,10 @@ class Screenshot:
             source = Path(directory) / "crop.png"
             crop.save(source)
             done = subprocess.run(
-                [tesseract, str(source), "stdout", "--psm", "11", "tsv"], capture_output=True, text=True, check=False
+                [tesseract, str(source), "stdout", "--psm", str(psm), "tsv"],
+                capture_output=True,
+                text=True,
+                check=False,
             )
         found = []
         for row in csv.DictReader(io.StringIO(done.stdout), delimiter="\t", quoting=csv.QUOTE_NONE):
