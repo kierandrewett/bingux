@@ -151,6 +151,8 @@ struct World {
     strips: Vec<Rc<RefCell<Painted>>>,
     /// The menu's picture, once it is open.
     menu: Rc<RefCell<Painted>>,
+    /// The backend of each bar, to ask what it holds open.
+    backends: Vec<EmbedPopups>,
     desktop: Arc<Mutex<Appearance>>,
     follow: bingux_shell_host::follow::Follow,
 }
@@ -177,6 +179,7 @@ fn world() -> World {
     let bars: Rc<RefCell<Vec<(Nid, Rc<RefCell<Painted>>)>>> = Rc::default();
     let strips: Rc<RefCell<Vec<Rc<RefCell<Painted>>>>> = Rc::default();
     let menu: Rc<RefCell<Painted>> = Rc::default();
+    let backends: Rc<RefCell<Vec<EmbedPopups>>> = Rc::default();
 
     let mut bar = SurfaceSpec::new(
         "bar",
@@ -188,7 +191,7 @@ fn world() -> World {
         },
     );
     bar.exclusive = Some(Edge::Top);
-    let (made, shown) = (Rc::clone(&bars), Rc::clone(&menu));
+    let (made, shown, kept) = (Rc::clone(&bars), Rc::clone(&menu), Rc::clone(&backends));
     rig.shell.add_surface(
         bar,
         Box::new(move |attach: &Attach| {
@@ -220,6 +223,7 @@ fn world() -> World {
                 .root_mut()
                 .set_popup_backend(Rc::new(popups.clone()));
             content.tidy(&popups);
+            kept.borrow_mut().push(popups.clone());
             let painted: Rc<RefCell<Painted>> = Rc::default();
             made.borrow_mut().push((attach.node, Rc::clone(&painted)));
             Box::new(Spy {
@@ -260,11 +264,13 @@ fn world() -> World {
     rig.turn();
     let bars = bars.borrow().clone();
     let strips = strips.borrow().clone();
+    let backends = backends.borrow().clone();
     World {
         rig,
         bars,
         strips,
         menu,
+        backends,
         desktop,
         follow,
     }
@@ -389,4 +395,34 @@ fn a_root_made_after_a_change_starts_with_it() {
     let at = ((12 * 100 + 50) * 4) as usize;
     let first = [frame.rows()[at], frame.rows()[at + 1], frame.rows()[at + 2]];
     assert!(near(first, green), "its first frame is green: {first:?}");
+}
+
+/// The root that asked for a popup keeps a record of it until the popup is gone, however it went: a root that is told its menu
+/// was dismissed by an outside click has no reason to call `close`, and a record that stayed would say the menu is open for
+/// good (a dock reads it to know when to let go of the root).
+#[test]
+fn a_popup_the_user_dismissed_is_no_longer_held_open_by_its_backend() {
+    let mut world = world();
+    let (node, _) = world.bars[0].clone();
+    world.rig.comp.pointer(node.0, "press", 40.0, 16.0, 0x110);
+    world.rig.comp.pointer(node.0, "release", 40.0, 16.0, 0x110);
+    world.until("the menu to be drawn", |world| {
+        !world.menu.borrow().rows.is_empty()
+    });
+    assert_eq!(world.backends[0].open_count(), 1);
+
+    // A press outside the card, on the catcher under it: the host dismisses the menu and closes its card.
+    let catcher = world.rig.node("bingux-popups-catcher DP-1");
+    world
+        .rig
+        .comp
+        .pointer(catcher.0, "press", 390.0, 290.0, 0x110);
+    world
+        .rig
+        .comp
+        .pointer(catcher.0, "release", 390.0, 290.0, 0x110);
+    world.until("the backend to let go of the menu", |world| {
+        world.backends[0].open_count() == 0
+    });
+    assert_eq!(world.rig.warnings(), Vec::<String>::new());
 }

@@ -287,6 +287,13 @@ pub trait Content {
         String::new()
     }
 
+    /// The output the content is on changed (its mode, scale, place or role) after the content was made. Called from the
+    /// host's settle turn, once per settled burst of changes, after [`resize`](Self::resize) if the content's own size or scale
+    /// changed too; the host paints the content afterwards. A content made after the change was given it in its [`Attach`].
+    fn output_changed(&mut self, output: &crate::stage::OutputInfo) {
+        let _ = output;
+    }
+
     /// A timed write the host made on this content's node ended.
     fn motion_ended(&mut self, property: &str, completed: bool) {
         let _ = (property, completed);

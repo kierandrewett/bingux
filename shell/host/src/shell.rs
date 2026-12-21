@@ -671,6 +671,8 @@ struct Slot {
     rect: Rect,
     /// The output's own scale, last seen.
     output_scale: f64,
+    /// The output as the content last heard of it ([`Content::output_changed`]).
+    output: OutputInfo,
 }
 
 struct SurfaceState {
@@ -1367,6 +1369,7 @@ impl<S: Stage> Shell<S> {
             let node = slot.node;
             let moved = slot.rect != rect;
             let rescaled = (slot.output_scale - output.scale).abs() > f64::EPSILON;
+            let changed = slot.output != *output;
             if moved {
                 self.place_node(node, rect);
             }
@@ -1374,11 +1377,16 @@ impl<S: Stage> Shell<S> {
             if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
                 slot.rect = rect;
                 slot.output_scale = output.scale;
+                slot.output.clone_from(output);
             }
-            if let Some(pane) = self.panes.get_mut(&node)
-                && (moved || rescaled || (pane.requested - scale).abs() > 1e-9)
-            {
-                configure(pane, (rect.width, rect.height), scale, &self.caps);
+            if let Some(pane) = self.panes.get_mut(&node) {
+                if moved || rescaled || (pane.requested - scale).abs() > 1e-9 {
+                    configure(pane, (rect.width, rect.height), scale, &self.caps);
+                }
+                if changed {
+                    pane.content.output_changed(output);
+                    pane.ask();
+                }
             }
             return;
         }
@@ -1456,6 +1464,7 @@ impl<S: Stage> Shell<S> {
                 tiles: Vec::new(),
                 rect,
                 output_scale: output.scale,
+                output: output.clone(),
             },
         );
     }
@@ -1528,6 +1537,7 @@ impl<S: Stage> Shell<S> {
                     .all(|(tile, rect)| tile.rect == *rect);
             if same {
                 let (frame, layer, moved) = (slot.node, slot.layer, slot.rect != rect);
+                let changed = slot.output != *output;
                 let nodes: Vec<Nid> = slot.tiles.iter().map(|tile| tile.node).collect();
                 if moved {
                     self.place_node(frame, rect);
@@ -1544,10 +1554,15 @@ impl<S: Stage> Shell<S> {
                     if (pane.requested - scale).abs() > 1e-9 {
                         configure(pane, (width, height), scale, &self.caps);
                     }
+                    if changed {
+                        pane.content.output_changed(output);
+                        pane.ask();
+                    }
                 }
                 if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
                     slot.rect = rect;
                     slot.output_scale = output.scale;
+                    slot.output.clone_from(output);
                 }
                 return;
             }
@@ -1669,6 +1684,7 @@ impl<S: Stage> Shell<S> {
                 tiles,
                 rect,
                 output_scale: output.scale,
+                output: output.clone(),
             },
         );
     }
