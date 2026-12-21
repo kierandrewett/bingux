@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use freya::prelude::*;
 
-use super::backend::{Call, Parent};
+use super::backend::Parent;
+use super::fake::Call;
 use super::{FakeBackend, reset, set_backend};
 use crate::shell::menu::{menu_item, menu_separator};
 use crate::shell::overlays::{OverlayHost, Overlays};
@@ -157,7 +158,7 @@ mod stacking {
     use crate::layers::{WindowKind, with_stack};
     use crate::popup_windows::PopupContent;
     use crate::popup_windows::backend::{OpenRequest, PopupBackend, stack_id};
-    use crate::popup_windows::place::{Adjust, Edge, PopupRequest};
+    use crate::popup_windows::place::{Adjust, Edge, Insets, PopupRequest};
     use crate::shell::panel::PanelRect;
 
     fn fresh() {
@@ -178,6 +179,7 @@ mod stacking {
                 gravity: Edge::BottomRight,
                 adjust: Adjust::ALL,
                 size: (100.0, 100.0),
+                keep_clear: Insets::NONE,
             },
             parent,
             content: PopupContent::new(rect().into_element()),

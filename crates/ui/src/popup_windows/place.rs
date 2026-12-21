@@ -89,6 +89,35 @@ impl Adjust {
     };
 }
 
+/// How far from each edge of the output a popup must stay when it slides: the room a shell keeps
+/// for its bar and dock, and a margin at the sides. A flip still tests the output's own edge.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Insets {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Insets {
+    /// The whole output.
+    pub const NONE: Self = Self {
+        left: 0.0,
+        top: 0.0,
+        right: 0.0,
+        bottom: 0.0,
+    };
+
+    fn shrink(self, output: PanelRect) -> PanelRect {
+        PanelRect {
+            x: output.x + self.left,
+            y: output.y + self.top,
+            width: (output.width - self.left - self.right).max(0.0),
+            height: (output.height - self.top - self.bottom).max(0.0),
+        }
+    }
+}
+
 /// A popup's place, asked for from the compositor. `anchor` is in the coordinates of the
 /// parent's window geometry; `size` is the popup's card, which the compositor keeps on the output.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -100,6 +129,9 @@ pub struct PopupRequest {
     pub gravity: Edge,
     pub adjust: Adjust,
     pub size: (f32, f32),
+    /// The room the popup keeps clear of the output's edges when it slides ([`Insets::NONE`] for a
+    /// popup that may reach them).
+    pub keep_clear: Insets,
 }
 
 impl PopupRequest {
@@ -145,6 +177,7 @@ pub(crate) fn request(
             },
             adjust: Adjust::ALL,
             size,
+            keep_clear: Insets::NONE,
         },
         PanelTrigger::Row(_, side) => {
             let rect = PanelRect {
@@ -167,6 +200,7 @@ pub(crate) fn request(
                     slide_y: true,
                 },
                 size,
+                keep_clear: Insets::NONE,
             }
         }
         PanelTrigger::Control(_) | PanelTrigger::Keyboard(_) | PanelTrigger::Text { .. } => {
@@ -191,6 +225,7 @@ pub(crate) fn request(
                     slide_y: true,
                 },
                 size,
+                keep_clear: Insets::NONE,
             }
         }
     }
@@ -202,7 +237,8 @@ pub(crate) fn request(
 ///
 /// Anchor and gravity place it; if it runs off the output on an axis and the request allows, the
 /// anchor and gravity flip on that axis, kept only if the flipped place fits; if it still runs off
-/// and the request allows, it slides along the axis until it fits.
+/// and the request allows, it slides along the axis until it fits inside the output less
+/// [`PopupRequest::keep_clear`].
 pub fn resolve(request: &PopupRequest, parent: (f32, f32), output: PanelRect) -> PanelRect {
     let anchor = PanelRect {
         x: request.anchor.x + parent.0,
@@ -233,11 +269,13 @@ pub fn resolve(request: &PopupRequest, parent: (f32, f32), output: PanelRect) ->
             y = flipped;
         }
     }
+    // A slide keeps the room the shell asked for; a flip only needed the card to fit the output.
+    let clear = request.keep_clear.shrink(output);
     if request.adjust.slide_x {
-        x = slid(x, request.size.0, output.x, output.right());
+        x = slid(x, request.size.0, clear.x, clear.right());
     }
     if request.adjust.slide_y {
-        y = slid(y, request.size.1, output.y, output.bottom());
+        y = slid(y, request.size.1, clear.y, clear.bottom());
     }
     PanelRect {
         x,

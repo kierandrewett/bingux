@@ -15,6 +15,8 @@
 //!   the card; a host that cannot gets the flat palette ([`Tokens::flat_desktop`]), as the QML
 //!   does in software mode. Corners, outlines and shadows of a popup card are [`PopupChrome`]
 //!   data the host can draw as node effects, or [`popup_card`] draws in the tree.
+//! - **Menus:** one component, [`desk_menu`], draws every menu of the shell on the popup card
+//!   (see the module's page in `design/surfaces/menu.md`).
 //! - **Motion:** what a host runs on a whole surface (a popup opening, a tooltip fading) is sampled
 //!   from [`DeskMotion`] and [`Curve`]; motion inside a component (hover, a switch's thumb, a
 //!   rolling number) is repainted by the component along the same tokens.
@@ -27,6 +29,7 @@ mod count;
 mod marquee;
 mod notification;
 mod notification_history;
+pub(crate) mod menu;
 mod popup;
 mod scope;
 mod slider;
@@ -51,6 +54,11 @@ pub use notification::{
     notification_card,
 };
 pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
+pub use menu::{
+    DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
+    RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
+    desk_menu_item, desk_menu_section, desk_menu_separator, desk_row_button, desk_submenu,
+};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};

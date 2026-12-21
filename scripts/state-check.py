@@ -481,7 +481,9 @@ def main() -> int:
         f"{stopped} sweeps stopped early, {len(crashed)} crashed"
     )
     unused = [entry for entry in unused if entry in ALLOWED]
-    failed = bool(failures or broken or crashed or unused or (totals["swept"] == 0 and not args.scope))
+    # A run of chosen pages leaves the other pages' entries unused: that is not a finding.
+    unused_fails = bool(unused) and not args.taxonomy_pages
+    failed = bool(failures or broken or crashed or unused_fails or (totals["swept"] == 0 and not args.scope))
     if failed and not args.keep:
         print(f"kept the captures and logs in {workdir}")
     elif not args.keep:
