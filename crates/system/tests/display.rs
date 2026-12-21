@@ -16,6 +16,8 @@ const OBJECT: &str = "/org/gnome/Mutter/DisplayConfig";
 
 type Props = HashMap<String, OwnedValue>;
 type Mode = (String, i32, i32, f64, f64, Vec<f64>, Props);
+/// One logical monitor as `ApplyMonitorsConfig` receives it: x, y, scale, transform, primary, (connector, mode, props).
+type Logical = (i32, i32, f64, u32, bool, Vec<(String, String, Props)>);
 
 fn flags(entries: &[(&str, bool)]) -> Props {
     entries
@@ -98,14 +100,7 @@ fn mutter(bus: &PrivateBus, serial: u32) -> (Fake, Arc<Mutex<Vec<String>>>) {
         fake.method(
             SERVICE,
             "ApplyMonitorsConfig",
-            move |_,
-                  _,
-                  (serial_in, method, logical, _): (
-                u32,
-                u32,
-                Vec<(i32, i32, f64, u32, bool, Vec<(String, String, Props)>)>,
-                Props,
-            )| {
+            move |_, _, (serial_in, method, logical, _): (u32, u32, Vec<Logical>, Props)| {
                 if serial_in != serial {
                     return Err((
                         "org.freedesktop.DBus.Error.AccessDenied".to_string(),

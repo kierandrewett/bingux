@@ -258,7 +258,7 @@ impl NetworkManager {
             .filter(|speed| *speed > 0);
         let carrier = wired
             .as_ref()
-            .map_or(true, |wired| wired.get::<bool>("Carrier").unwrap_or(true));
+            .is_none_or(|wired| wired.get::<bool>("Carrier").unwrap_or(true));
         let mtu = Some(props.u32("Mtu")).filter(|mtu| *mtu > 0);
 
         let mut device = Device {

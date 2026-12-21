@@ -34,10 +34,8 @@ fn with_scene() -> Nm {
         1,
         "Home",
         82,
-        0,
         WIRELESS_AP_RSN_PSK,
         5180,
-        false,
         "A4:2B:B0:11:22:33",
     );
     access_point(
@@ -45,10 +43,8 @@ fn with_scene() -> Nm {
         2,
         "Home",
         61,
-        0,
         WIRELESS_AP_RSN_PSK,
         2437,
-        false,
         "A4:2B:B0:99:99:99",
     );
     access_point(
@@ -56,10 +52,8 @@ fn with_scene() -> Nm {
         3,
         "Neighbour",
         41,
-        0,
         RSN_SAE,
         5745,
-        false,
         "00:11:22:33:44:55",
     );
     access_point(
@@ -67,32 +61,18 @@ fn with_scene() -> Nm {
         4,
         "Campus",
         70,
-        0,
         RSN_8021X,
         5180,
-        false,
         "01:01:01:01:01:01",
     );
-    access_point(
-        &nm.fake,
-        5,
-        "Cafe",
-        55,
-        0,
-        0,
-        2412,
-        false,
-        "AA:BB:CC:DD:EE:FF",
-    );
+    access_point(&nm.fake, 5, "Cafe", 55, 0, 2412, "AA:BB:CC:DD:EE:FF");
     access_point(
         &nm.fake,
         6,
         "",
         30,
-        0,
         WIRELESS_AP_RSN_PSK,
         2412,
-        false,
         "02:02:02:02:02:02",
     );
     // The fake's GetAllAccessPoints lists 1 to 3; widen it to every access point.
