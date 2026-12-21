@@ -11,6 +11,7 @@ use freya::prelude::*;
 
 use super::*;
 use crate::controls::{icon_button, segmented, switch};
+use crate::focus::ring_check::Drawn;
 use crate::icons::Icon;
 use crate::snapshot::Snapshot;
 use crate::style::*;
@@ -1547,6 +1548,172 @@ fn a_dock_menu_is_a_stack_with_a_ring_for_the_keyboard_and_buttons_on_a_window_r
         assert_close("2 px thick", shot.at(M + 140.0, M + 8.0 + 1.2), accent);
         assert_close("and no more", shot.at(M + 140.0, M + 8.0 + 3.0), card);
         shot.show("dock-key");
+    }
+}
+
+fn dock_card_button_lit() -> Element {
+    desk_menu_card(dock_menu())
+        .at(vec![], Some(4))
+        .button(1)
+        .into_element()
+}
+
+/// How each kind of menu shows the keyboard: a list lights the row with the hover fill and
+/// draws no border (`TrayMenu.qml:233`); the dock's app menu draws a 2 px accent border inside
+/// the focused row or button and no fill (`ActionButton.qml:34-38`, `DockAppMenu.qml:292`,
+/// `:337-342`, `:372-377`). A row the keyboard is not on shows neither.
+#[test]
+fn the_keyboard_is_shown_as_each_kind_of_menu_shows_it_and_an_unfocused_row_shows_nothing() {
+    for (scheme, flat, scale) in LOOKS {
+        let top = |row: f32| M + 8.0 + row * (ROW + 2.0);
+
+        // A list, nothing lit: the second row is the card.
+        let mut shot = render(
+            "menu-key-none",
+            tray_card,
+            (320.0, 340.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let card = on_stage(&tokens, DeskPaint::Popup);
+        let hover = over(DeskPaint::Hover.color(&tokens), card);
+        let accent = Paint::Accent.color(&tokens);
+        assert_close(
+            "an unlit list row",
+            shot.at(M + 160.0, top(1.0) + 19.0),
+            card,
+        );
+        assert!(
+            shot.shot.focus_rings().is_empty(),
+            "nothing is lit: nothing to measure"
+        );
+
+        // A list, the second row lit: the hover fill to its very edge, no border, neighbours bare.
+        let mut shot = render(
+            "menu-key",
+            tray_card_lit,
+            (320.0, 340.0),
+            scale,
+            scheme,
+            flat,
+        );
+        assert_close("the lit row", shot.at(M + 160.0, top(1.0) + 19.0), hover);
+        assert_close("its top edge", shot.at(M + 160.0, top(1.0) + 0.6), hover);
+        assert_close(
+            "its left edge",
+            shot.at(M + 8.0 + 0.6, top(1.0) + 19.0),
+            hover,
+        );
+        assert!(
+            !close(shot.at(M + 160.0, top(1.0) + 0.6), accent, 20),
+            "a list row has no border"
+        );
+        assert_close("the row above", shot.at(M + 160.0, top(0.0) + 19.0), card);
+        shot.show("lit");
+        let rings = shot.shot.focus_rings();
+        assert_eq!(
+            rings.len(),
+            1,
+            "the lit row is the one node measured: {rings:?}"
+        );
+        assert_eq!(rings[0].drawn, Some(Drawn::Fill));
+        assert!(rings[0].drawn_shown, "{rings:?}");
+
+        // A stack, nothing lit: no ring on any row.
+        let mut shot = render(
+            "menu-dock-none",
+            dock_card,
+            (360.0, 320.0),
+            scale,
+            scheme,
+            flat,
+        );
+        assert_close(
+            "an unlit stack row",
+            shot.at(M + 140.0, top(0.0) + 1.2),
+            card,
+        );
+        assert_close("and the next", shot.at(M + 140.0, top(1.0) + 1.2), card);
+        assert!(shot.shot.focus_rings().is_empty());
+
+        // A stack, the first row lit: a 2 px accent border and no fill; the next row bare.
+        let mut shot = render(
+            "menu-dock-key",
+            dock_card_lit,
+            (360.0, 320.0),
+            scale,
+            scheme,
+            flat,
+        );
+        assert_close("the ring's top", shot.at(M + 140.0, top(0.0) + 1.2), accent);
+        assert_close(
+            "the ring's left",
+            shot.at(M + 8.0 + 1.2, top(0.0) + 19.0),
+            accent,
+        );
+        assert_close("no fill inside", shot.at(M + 140.0, top(0.0) + 19.0), card);
+        assert_close(
+            "the next row's top",
+            shot.at(M + 140.0, top(1.0) + 1.2),
+            card,
+        );
+        let rings = shot.shot.focus_rings();
+        assert_eq!(rings.len(), 1, "{rings:?}");
+        assert_eq!(rings[0].drawn, Some(Drawn::Border));
+        assert!(rings[0].drawn_shown, "{rings:?}");
+
+        // A stack, a button lit: its border, and neither its row nor its sibling.
+        let mut shot = render(
+            "menu-dock-button",
+            dock_card_button_lit,
+            (360.0, 320.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The window row follows two rows, a separator of 8 and the section header.
+        let row = top(2.0) + 8.0 + 2.0 + 12.0 * 1.21 + 4.0 + 2.0;
+        let (bx, by) = (M + 280.0 - 8.0 - 4.0 - 14.0, row + 19.0);
+        shot.show("dock-button");
+        // Read the ring off the pixels along a line through where it must be: the accent's share
+        // of each pixel over the card, summed, is its thickness (2 px, on whole or half pixels).
+        let distance = |a: Color, b: Color| {
+            let d = |x: u8, y: u8| f32::from(x.abs_diff(y));
+            (d(a.r(), b.r()).powi(2) + d(a.g(), b.g()).powi(2) + d(a.b(), b.b()).powi(2)).sqrt()
+        };
+        let thick = |shot: &mut Shot, from: (f32, f32), to: (f32, f32)| {
+            let steps = (12.0 * scale) as usize;
+            let share: f32 = (0..steps)
+                .map(|n| {
+                    let t = n as f32 / steps as f32;
+                    let at = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                    (distance(shot.at(at.0, at.1), card) / distance(accent, card)).min(1.0)
+                })
+                .sum();
+            share / scale
+        };
+        let ring = thick(&mut shot, (bx, by - 20.0), (bx, by - 8.0));
+        assert!(
+            (ring - 2.0).abs() <= 0.6,
+            "the close button's top is {ring} px of accent"
+        );
+        let ring = thick(&mut shot, (bx - 20.0, by), (bx - 8.0, by));
+        assert!(
+            (ring - 2.0).abs() <= 0.6,
+            "the close button's left is {ring} px of accent"
+        );
+        let other = thick(&mut shot, (bx - 36.0, by - 20.0), (bx - 36.0, by - 8.0));
+        assert!(other < 0.2, "the other button is not lit: {other}");
+        let row_edge = thick(&mut shot, (M + 140.0, row - 4.0), (M + 140.0, row + 8.0));
+        assert!(
+            row_edge < 0.2,
+            "the row is not ringed while its button is: {row_edge}"
+        );
+        let rings = shot.shot.focus_rings();
+        assert_eq!(rings.len(), 1, "{rings:?}");
+        assert!(rings[0].drawn_shown, "{rings:?}");
     }
 }
 
