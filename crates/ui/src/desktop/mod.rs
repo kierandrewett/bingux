@@ -26,6 +26,7 @@
 mod bar;
 mod control;
 mod count;
+mod dock;
 mod marquee;
 pub(crate) mod menu;
 mod popup;
@@ -46,6 +47,10 @@ pub use control::{
     segment_rail, state_fill,
 };
 pub use count::{AnimatedCount, animated_count};
+pub use dock::{
+    AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, Indicators, LoadingPill, Mini,
+    Plate, Tile, dock_strip,
+};
 pub use marquee::{MarqueeText, marquee_text};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
