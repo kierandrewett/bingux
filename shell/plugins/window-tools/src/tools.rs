@@ -1,0 +1,429 @@
+//! The window tools: what happens when the compositor asks for a window menu, a window stops answering, a display is to be
+//! identified, a window is moved with the keys, or a person logs in for the first time.
+//!
+//! The rules (which rows, which window is asked about, which numbers) are the modules beside this one; this joins them with the
+//! carriers (`crate::carrier`) and the cards (`crate::cards`) and holds the state of what is on screen.
+
+use std::cell::RefCell;
+use std::process::{Command, Stdio};
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use bingux_shell_host::{Caps, Handle, PopupId, Waker};
+use bingux_ui::desktop::{desk_dialog, display_label};
+use bingux_ui::embed::view::IntoElement;
+
+use crate::cards::{self, Kind, Place};
+use crate::carrier::{Carriers, MenuRequest};
+use crate::identify::{self, Labels};
+use crate::intro::{self, Decision, Paths};
+use crate::live::Desktop;
+use crate::rows::{self, Action};
+use crate::unresponsive::{Hung, Queue};
+
+/// How far the move and resize hint is from its output's corner, in logical pixels.
+const HINT_AT: f64 = 20.0;
+
+/// What the not-responding dialog says under its title (`NotRespondingDialog.qml:80`).
+const DIALOG_BODY: &str =
+    "You can wait for it to respond, or force it to quit. Unsaved work in this application is lost.";
+
+/// The dialog on screen: which window it is about.
+struct Shown {
+    popup: PopupId,
+    window: u64,
+}
+
+/// The labels on screen.
+struct LabelsUp {
+    popups: Vec<PopupId>,
+    /// Bumped by every request, so the hold timer of an older one does nothing.
+    generation: u64,
+}
+
+/// The window tools.
+pub struct Tools {
+    me: Weak<Tools>,
+    handle: Handle,
+    waker: Waker,
+    desktop: Rc<dyn Desktop>,
+    carriers: Carriers,
+    caps: Rc<dyn Fn() -> Caps>,
+    after: Rc<dyn Fn(Duration, Box<dyn FnOnce()>)>,
+    queue: RefCell<Queue>,
+    dialog: RefCell<Option<Shown>>,
+    labels: RefCell<Labels>,
+    labels_up: RefCell<Option<LabelsUp>>,
+    label_generation: RefCell<u64>,
+    hint: RefCell<Option<PopupId>>,
+    intro: RefCell<Option<PopupId>>,
+    intro_paths: Option<Paths>,
+    settings: String,
+}
+
+impl Tools {
+    /// The tools of a plugin. `caps` reads what the renderer draws, `after` runs a closure on the plugin's thread later.
+    pub fn new(
+        handle: Handle,
+        waker: Waker,
+        desktop: Rc<dyn Desktop>,
+        carriers: Carriers,
+        caps: Rc<dyn Fn() -> Caps>,
+        after: Rc<dyn Fn(Duration, Box<dyn FnOnce()>)>,
+    ) -> Rc<Self> {
+        Rc::new_cyclic(|me| Self {
+            me: me.clone(),
+            handle,
+            waker,
+            desktop,
+            carriers,
+            caps,
+            after,
+            queue: RefCell::new(Queue::new()),
+            dialog: RefCell::new(None),
+            labels: RefCell::new(Labels::new()),
+            labels_up: RefCell::new(None),
+            label_generation: RefCell::new(0),
+            hint: RefCell::new(None),
+            intro: RefCell::new(None),
+            intro_paths: Paths::from_env(),
+            settings: std::env::var("BINGUX_SETTINGS_BIN")
+                .ok()
+                .filter(|program| !program.is_empty())
+                .unwrap_or_else(|| "bingux-settings".to_owned()),
+        })
+    }
+
+    fn me(&self) -> Rc<Tools> {
+        self.me.upgrade().expect("the tools are alive while a callback of theirs runs")
+    }
+
+    /// The output holding the global point (`x`, `y`), else the first.
+    fn output_at(&self, x: f64, y: f64) -> Option<Rc<crate::carrier::Shared>> {
+        let carriers = self.carriers.borrow();
+        carriers
+            .values()
+            .find(|carrier| {
+                let output = carrier.output();
+                x >= output.x
+                    && y >= output.y
+                    && x < output.x + output.width
+                    && y < output.y + output.height
+            })
+            .or_else(|| carriers.values().next())
+            .cloned()
+    }
+
+    // ---- the window menu ------------------------------------------------------------------------------------------------
+
+    /// The compositor asked for the menu of `window` at the global point (`x`, `y`).
+    pub fn open_menu(&self, window: u64, x: f64, y: f64) {
+        let Some(info) = self.desktop.info(window) else {
+            return;
+        };
+        let Some(carrier) = self.output_at(x, y) else {
+            return;
+        };
+        let rows = rows::rows(&info.facts, &info.outputs);
+        let tools = self.me();
+        let output = carrier.output().clone();
+        carrier.open(MenuRequest {
+            at: ((x - output.x) as f32, (y - output.y) as f32),
+            rows,
+            choose: Rc::new(move |action| tools.chosen(window, action)),
+        });
+    }
+
+    fn chosen(&self, window: u64, action: Action) {
+        self.desktop.act(window, action);
+        if matches!(action, Action::Move | Action::Resize) {
+            self.show_hint(window, action == Action::Resize);
+        }
+    }
+
+    /// `Alt+F7` or `Alt+F8`: starts the keyboard mode on `window`, with its hint.
+    pub fn reposition(&self, window: u64, action: Action) {
+        self.chosen(window, action);
+    }
+
+    // ---- the move and resize hint ----------------------------------------------------------------------------------------
+
+    /// The keyboard mode of a move or a resize began for `window`: says what the keys do until it ends.
+    pub fn show_hint(&self, window: u64, resize: bool) {
+        self.hide_hint();
+        let Some(info) = self.desktop.info(window) else {
+            return;
+        };
+        let centre = info.outputs.get(info.facts.output.unwrap_or(0)).copied();
+        let Some(carrier) = centre
+            .and_then(|output| self.output_at(output.x + 1.0, output.y + 1.0))
+            .or_else(|| self.carriers.borrow().values().next().cloned())
+        else {
+            return;
+        };
+        let (title, body) = if resize {
+            ("Resize", "Arrow keys resize the window. Return keeps it, Escape puts it back.")
+        } else {
+            ("Move", "Arrow keys move the window. Return keeps it, Escape puts it back.")
+        };
+        let popup = cards::open(
+            &self.handle,
+            &(self.caps)(),
+            carrier.output(),
+            Kind::Dialog,
+            Place::Corner(HINT_AT, HINT_AT),
+            "bingux-move-hint",
+            move |size| {
+                desk_dialog(title, body)
+                    .on_size(move |measured: (f32, f32)| size(measured))
+                    .into_element()
+            },
+        );
+        *self.hint.borrow_mut() = Some(popup);
+        self.waker.wake();
+    }
+
+    /// The keyboard mode ended.
+    pub fn hide_hint(&self) {
+        if let Some(popup) = self.hint.borrow_mut().take() {
+            self.handle.close_popup(popup);
+            self.waker.wake();
+        }
+    }
+
+    // ---- not responding --------------------------------------------------------------------------------------------------
+
+    /// A window's `unresponsive` changed.
+    pub fn responsiveness(&self, window: u64, unresponsive: bool) {
+        let info = self.desktop.info(window);
+        let hung = Hung {
+            id: window,
+            title: info.as_ref().map(|info| info.title.clone()).unwrap_or_default(),
+            app_id: info.map(|info| info.app_id).unwrap_or_default(),
+        };
+        self.queue.borrow_mut().update(hung, unresponsive);
+        self.sync_dialog();
+    }
+
+    /// A window is gone.
+    pub fn closed(&self, window: u64) {
+        self.queue.borrow_mut().remove(window);
+        self.sync_dialog();
+    }
+
+    fn wait(&self) {
+        self.queue.borrow_mut().wait();
+        self.sync_dialog();
+    }
+
+    fn force_quit(&self, window: u64) {
+        self.desktop.kill(window);
+        self.closed(window);
+    }
+
+    /// Makes the dialog on screen the one the queue says: none, or one for the window that is next.
+    fn sync_dialog(&self) {
+        let wanted = self.queue.borrow().current().cloned();
+        let shown = self.dialog.borrow().as_ref().map(|shown| shown.window);
+        if shown == wanted.as_ref().map(|hung| hung.id) {
+            return;
+        }
+        if let Some(old) = self.dialog.borrow_mut().take() {
+            self.handle.close_popup(old.popup);
+        }
+        if let Some(hung) = wanted
+            && let Some(carrier) = self.carriers.borrow().values().next().cloned()
+        {
+            let (tools, window) = (self.me(), hung.id);
+            let heading = hung.heading();
+            let popup = cards::open(
+                &self.handle,
+                &(self.caps)(),
+                carrier.output(),
+                Kind::Dialog,
+                Place::Middle,
+                "bingux-not-responding",
+                move |size| {
+                    let (wait, quit, dismiss) = (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
+                    desk_dialog(heading.clone(), DIALOG_BODY)
+                        .danger()
+                        .secondary("Wait", move |()| wait.wait())
+                        .primary("Force Quit", move |()| quit.force_quit(window))
+                        .on_dismiss(move |()| dismiss.wait())
+                        .on_size(move |measured: (f32, f32)| size(measured))
+                        .into_element()
+                },
+            );
+            *self.dialog.borrow_mut() = Some(Shown { popup, window });
+        }
+        self.waker.wake();
+    }
+
+    // ---- the display labels ----------------------------------------------------------------------------------------------
+
+    /// The connectors of the outputs, in the order of the carriers.
+    fn connectors(&self) -> Vec<String> {
+        self.carriers
+            .borrow()
+            .values()
+            .map(|carrier| carrier.output().connector.clone())
+            .collect()
+    }
+
+    /// An identify request: the answer is the JSON the QML's IPC gave.
+    pub fn identify(&self, payload: &str) -> String {
+        let Some(connectors) = identify::parse(payload) else {
+            return identify::answer_invalid();
+        };
+        self.labels.borrow_mut().set(connectors);
+        self.draw_labels();
+        identify::answer_ok(&self.labels.borrow().labelled(&self.connectors()))
+    }
+
+    /// A hide request.
+    pub fn identify_hide(&self) -> String {
+        self.clear_labels();
+        identify::answer_hidden()
+    }
+
+    fn draw_labels(&self) {
+        self.take_labels_down();
+        let generation = {
+            let mut generation = self.label_generation.borrow_mut();
+            *generation += 1;
+            *generation
+        };
+        let outputs = self.connectors();
+        let mut popups = Vec::new();
+        let caps = (self.caps)();
+        for carrier in self.carriers.borrow().values() {
+            let output = carrier.output().clone();
+            let Some(number) = self.labels.borrow().number_for(&output.connector, &outputs) else {
+                continue;
+            };
+            let name = output.connector.clone();
+            popups.push(cards::open(
+                &self.handle,
+                &caps,
+                &output,
+                Kind::Label,
+                Place::Middle,
+                "bingux-identify",
+                move |size| {
+                    display_label(number, name.clone())
+                        .accessible_name(format!("Display {number}: {name}"))
+                        .on_size(move |measured: (f32, f32)| size(measured))
+                        .into_element()
+                },
+            ));
+        }
+        *self.labels_up.borrow_mut() = Some(LabelsUp { popups, generation });
+        let tools = self.me();
+        (self.after)(
+            identify::HOLD,
+            Box::new(move || {
+                if tools.label_generation.borrow().eq(&generation) {
+                    tools.clear_labels();
+                }
+            }),
+        );
+        self.waker.wake();
+    }
+
+    fn take_labels_down(&self) {
+        if let Some(up) = self.labels_up.borrow_mut().take() {
+            for popup in up.popups {
+                self.handle.close_popup(popup);
+            }
+        }
+    }
+
+    fn clear_labels(&self) {
+        *self.label_generation.borrow_mut() += 1;
+        self.labels.borrow_mut().clear();
+        self.take_labels_down();
+        self.waker.wake();
+    }
+
+    /// The outputs changed: the labels go (`IdentifySurface.qml`: `onScreensChanged: hide()`).
+    pub fn outputs_changed(&self) {
+        if self.labels.borrow().shown() {
+            self.clear_labels();
+        }
+    }
+
+    // ---- the first-login introduction ------------------------------------------------------------------------------------
+
+    /// The plugin started: shows the card when this is the first login.
+    pub fn first_login(&self) {
+        if let Some(paths) = &self.intro_paths
+            && intro::decide(paths) == Decision::Show
+        {
+            self.show_intro();
+        }
+    }
+
+    /// Shows the introduction, whether or not it has been seen.
+    pub fn show_intro(&self) {
+        if self.intro.borrow().is_some() {
+            return;
+        }
+        let Some(carrier) = self.carriers.borrow().values().next().cloned() else {
+            return;
+        };
+        let tools = self.me();
+        let popup = cards::open(
+            &self.handle,
+            &(self.caps)(),
+            carrier.output(),
+            Kind::Dialog,
+            Place::Middle,
+            "bingux-introduction",
+            move |size| {
+                let (settings, dismiss, escape) = (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
+                desk_dialog(intro::TITLE, intro::BODY)
+                    .width(intro::WIDTH)
+                    .rows(intro::ENTRIES)
+                    .secondary(intro::SETTINGS, move |()| settings.open_settings())
+                    .primary(intro::DISMISS, move |()| dismiss.dismiss_intro())
+                    .on_dismiss(move |()| escape.dismiss_intro())
+                    .on_size(move |measured: (f32, f32)| size(measured))
+                    .into_element()
+            },
+        );
+        *self.intro.borrow_mut() = Some(popup);
+        self.waker.wake();
+    }
+
+    /// "Open Settings": starts the Settings program, and finishes the introduction.
+    fn open_settings(&self) {
+        let started = Command::new(&self.settings)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if let Err(error) = started {
+            eprintln!("window-tools: {} did not start: {error}", self.settings);
+        }
+        self.dismiss_intro();
+    }
+
+    /// "Got it", Escape or "Open Settings": the card goes and is recorded as seen.
+    pub fn dismiss_intro(&self) {
+        let Some(popup) = self.intro.borrow_mut().take() else {
+            return;
+        };
+        self.handle.close_popup(popup);
+        self.waker.wake();
+        if let Some(paths) = &self.intro_paths
+            && let Err(error) = intro::complete(paths)
+        {
+            eprintln!("window-tools: the introduction could not be recorded as seen: {error}");
+        }
+    }
+
+    /// Whether the introduction is up.
+    pub fn intro_open(&self) -> bool {
+        self.intro.borrow().is_some()
+    }
+}

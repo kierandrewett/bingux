@@ -1,11 +1,246 @@
-//! `window-tools`: the window menu, the not-responding dialog, the display labels and the first-login card of the Bingux shell.
+//! `window-tools`: the window menu, the not-responding dialog, the display labels, the move and resize hint and the first-login
+//! card of the Bingux shell, as one Gnoblin program plugin (`design/surfaces/window-tools.md`).
 //!
-//! This crate holds the parts of them that need no compositor and no drawing, each with its tests: the rows of the window menu
-//! ([`rows`]), which window the not-responding dialog is about ([`unresponsive`]), a display-label request and its numbering
-//! ([`identify`]), and what the first-login card lists and when it shows ([`intro`]). The plugin that draws them with
-//! `bingux_ui::desktop::{desk_menu, desk_dialog, display_label}` is not written yet (`design/surfaces/window-tools.md`).
+//! What each does, and what decides it:
+//!
+//! - **The window menu** opens where the compositor's `menu` request says (a right click on a title bar, a client's own request),
+//!   and at the top left of the focused window on `Alt+space`. Its rows are [`rows`]; its card is the shell's menu component, asked
+//!   for by a small root that each output keeps ([`carrier`]).
+//! - **The not-responding dialog** opens for a window whose `unresponsive` is set ([`unresponsive`]): Wait, or Force Quit, which
+//!   ends the program that owns the window.
+//! - **The display labels** are drawn on the outputs a request names ([`identify`]): the export `window-tools::identify` takes a
+//!   JSON array of connector names and `window-tools::identify-hide` takes them away.
+//! - **The move and resize hint** says what the arrow keys do while a window is moved or resized with them (the menu's Move and
+//!   Resize, `Alt+F7` and `Alt+F8`), until the mode ends.
+//! - **The first-login card** ([`intro`]) shows once; `window-tools::intro` (`show`, `dismiss` or `status`) opens or closes it.
+//!
+//! Gnoblin's bundled `window-menu` and `alerts` do the same jobs and bind the same keys, so turn them off when this runs:
+//!
+//! ```kdl
+//! window-menu false
+//! alerts false
+//! window-tools {
+//!     path "/path/to/bingux-shell-window-tools"
+//! }
+//! ```
+//!
+//! The block takes no key.
 
+pub mod cards;
+pub mod carrier;
 pub mod identify;
 pub mod intro;
+pub mod live;
 pub mod rows;
+pub mod style;
+pub mod tools;
 pub mod unresponsive;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use bingux_shell_host::{Anchor, Band, Caps, Size, SurfaceSpec};
+use gnoblin::stdlib::{ObjectsStdExt, Repositioning};
+use gnoblin::tree::WindowRequest;
+use gnoblin::{Gnoblin, LogLevel, Val};
+
+use crate::live::{Desktop, Live};
+use crate::rows::Action;
+use crate::tools::Tools;
+
+/// The chord that opens the focused window's menu at its top left corner.
+const MENU_KEY: &str = "Alt+space";
+/// The chords that move and resize the focused window with the arrow keys.
+const MOVE_KEY: &str = "Alt+F7";
+const RESIZE_KEY: &str = "Alt+F8";
+
+/// The size of an output's carrier surface: it draws nothing, so it is as small as a root can be.
+const CARRIER: u32 = 8;
+
+fn arg_text(args: &[Val], at: usize) -> String {
+    match args.get(at) {
+        Some(Val::Text(text)) => text.clone(),
+        _ => String::new(),
+    }
+}
+
+/// The plugin: installs the carriers, listens to the compositor and runs the shell until the compositor stops the plugin.
+///
+/// # Errors
+///
+/// A subscription to the compositor was refused.
+pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    let setup = g.clone();
+    let g = g.clone();
+    bingux_shell_host::start(&setup, move |shell| {
+        let handle = shell.handle();
+        let waker = shell.waker();
+        let carriers: carrier::Carriers = Rc::new(RefCell::new(BTreeMap::new()));
+        let tools_slot: Rc<RefCell<Option<Rc<Tools>>>> = Rc::new(RefCell::new(None));
+
+        let mut spec = SurfaceSpec::new(
+            "bingux-window-tools",
+            Band::Overlay,
+            Anchor {
+                top: true,
+                left: true,
+                ..Anchor::default()
+            },
+            Size {
+                width: CARRIER,
+                height: CARRIER,
+            },
+        );
+        spec.input = false;
+        let changed = Rc::clone(&tools_slot);
+        let factory_carriers = Rc::clone(&carriers);
+        shell.add_surface(
+            spec,
+            Box::new(move |attach| {
+                let changed = Rc::clone(&changed);
+                carrier::content(
+                    attach,
+                    &factory_carriers,
+                    Rc::new(move || {
+                        if let Some(tools) = changed.borrow().as_ref() {
+                            tools.outputs_changed();
+                        }
+                    }),
+                )
+            }),
+        );
+
+        let desktop = Live::new(&g);
+        let caps_handle = handle.clone();
+        let host = g.host().clone();
+        let after_host = host.clone();
+        let tools = Tools::new(
+            handle,
+            waker,
+            Rc::clone(&desktop) as Rc<dyn Desktop>,
+            carriers,
+            Rc::new(move || -> Caps { caps_handle.caps() }),
+            Rc::new(move |wait: Duration, run: Box<dyn FnOnce()>| {
+                let mut run = Some(run);
+                let _ = after_host.after(wait.as_millis() as u32, move |_| {
+                    if let Some(run) = run.take() {
+                        run();
+                    }
+                });
+            }),
+        );
+        *tools_slot.borrow_mut() = Some(Rc::clone(&tools));
+        if let Err(error) = listen(&g, &tools, desktop.as_ref()) {
+            host.log_at(
+                LogLevel::Warn,
+                &format!("window-tools: it could not listen to the compositor: {error}"),
+            );
+        }
+        // The first-login card waits for the outputs to have their surfaces.
+        let first = Rc::clone(&tools);
+        let _ = host.after(1000, move |_| first.first_login());
+    })
+}
+
+/// Everything the tools hear: window requests and states, the keyboard mode, keys and exports.
+fn listen(g: &Gnoblin, tools: &Rc<Tools>, desktop: &dyn Desktop) -> gnoblin::Result<()> {
+    let host = g.host();
+    {
+        let tools = Rc::clone(tools);
+        host.on_window_request(move |_, window, request: &WindowRequest| {
+            if request.name == "menu" {
+                tools.open_menu(window.id().0, request.x, request.y);
+            }
+        })?;
+    }
+    {
+        let tools = Rc::clone(tools);
+        host.on_class_property_changed("window", "unresponsive", move |_, node, _| {
+            tools.responsiveness(node.id().0, node.get_bool("unresponsive").unwrap_or(false));
+        })?;
+    }
+    {
+        let tools = Rc::clone(tools);
+        host.on_node_destroyed("window", move |_, node| tools.closed(node.id().0))?;
+    }
+    // A window that hung before the plugin started.
+    for client in g.clients()?.to_list()? {
+        if client.unresponsive().unwrap_or(false)
+            && let Some(id) = client.id().ok().and_then(|id| id.parse().ok())
+        {
+            tools.responsiveness(id, true);
+        }
+    }
+
+    let std = g.objects()?.std()?;
+    let repositioning = Repositioning::get(&std)?;
+    repositioning.start()?;
+    {
+        let tools = Rc::clone(tools);
+        let ended = repositioning.on_ended(move |_, _, _| tools.hide_hint())?;
+        host.on_shutdown(move |_| drop(ended))?;
+    }
+
+    let seat = g.input()?.primary()?;
+    {
+        let tools = Rc::clone(tools);
+        seat.bind_with(
+            MENU_KEY,
+            Some(move |g: &Gnoblin, _event| {
+                if let Some((id, (x, y))) = tools_focused(g) {
+                    tools.open_menu(id, x, y);
+                }
+                Ok(true)
+            }),
+            None,
+        )?;
+    }
+    for (key, action) in [(MOVE_KEY, Action::Move), (RESIZE_KEY, Action::Resize)] {
+        let tools = Rc::clone(tools);
+        seat.bind_with(
+            key,
+            Some(move |g: &Gnoblin, _event| {
+                if let Some((id, _)) = tools_focused(g) {
+                    tools.reposition(id, action);
+                }
+                Ok(true)
+            }),
+            None,
+        )?;
+    }
+    let _ = desktop;
+
+    {
+        let tools = Rc::clone(tools);
+        host.export("window-tools::identify", move |args| {
+            Ok(Val::Text(tools.identify(&arg_text(args, 0))))
+        })?;
+    }
+    {
+        let tools = Rc::clone(tools);
+        host.export("window-tools::identify-hide", move |_| {
+            Ok(Val::Text(tools.identify_hide()))
+        })?;
+    }
+    {
+        let tools = Rc::clone(tools);
+        host.export("window-tools::intro", move |args| {
+            match arg_text(args, 0).as_str() {
+                "show" => tools.show_intro(),
+                "dismiss" => tools.dismiss_intro(),
+                _ => {}
+            }
+            Ok(Val::Text(
+                serde_json::json!({ "open": tools.intro_open() }).to_string(),
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// The focused window and its top left corner.
+fn tools_focused(g: &Gnoblin) -> Option<(u64, (f64, f64))> {
+    Live::new(g).focused()
+}

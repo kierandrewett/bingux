@@ -1,0 +1,269 @@
+//! The carrier: one invisible surface on each output, which is where the window menu's popups come from.
+//!
+//! A bingux-ui menu is asked for by a root (`Overlays::show_desk_menu`) and drawn by the host as a popup of its own, over an
+//! outside-click catcher, placed by the component (`design/surfaces/menu.md`). The window menu is asked for by the compositor, not
+//! by a press on a root of the plugin, so each output has a small root that stands for it: it is there for the plugin's whole life,
+//! it draws nothing, and a request makes it take one press at its middle that opens the menu at the place the request names.
+//! The same surface gives the plugin the outputs (`Attach::output`), which the cards of the dialog, the labels and the
+//! introduction are placed on.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Instant;
+
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups, Placement};
+use bingux_shell_host::{
+    Attach, Caps, Content, Curve, Damage, Frame, Input, Nid, OutputInfo, PopupMotion, Waker,
+};
+use bingux_ui::desktop::{DeskMenuAt, desk_menu, desk_menu_item, desk_menu_separator};
+use bingux_ui::embed::view::{
+    Component, ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, rect,
+};
+use bingux_ui::embed::{Appearance, PointerButton};
+use bingux_ui::prelude::use_overlays;
+
+use crate::rows::{Action, Row};
+use crate::style::{Style, card_style};
+
+/// The room popups keep clear of the output's edges: the bar and the gap under it at the top, the dock's room and the gap above
+/// it at the bottom, the gap at each side (`ShellPopup.qml`: `popupSafeTop`, `popupDockSafeBottom`, the 8 px side margin).
+const SAFE: [f32; 4] = [40.0, 8.0, 112.0, 8.0];
+
+/// How long the window menu takes to open: `WindowMenu.qml:16`.
+const OPEN_SECONDS: f64 = 0.08;
+
+/// The root's size in logical pixels: it only has to take one press, so it is as small as it can be.
+const ROOT_SIZE: f32 = 8.0;
+
+/// A menu to open.
+pub struct MenuRequest {
+    /// The corner of the card, in the output's own logical pixels.
+    pub at: (f32, f32),
+    pub rows: Vec<Row>,
+    /// What choosing a row does.
+    pub choose: Rc<dyn Fn(Action)>,
+}
+
+/// What an output's carrier shares with the plugin.
+pub struct Shared {
+    pub attach: Attach,
+    pending: RefCell<Option<MenuRequest>>,
+    waker: RefCell<Option<Waker>>,
+}
+
+impl Shared {
+    /// The output.
+    pub fn output(&self) -> &OutputInfo {
+        &self.attach.output
+    }
+
+    /// Asks for a menu: it opens in the host's next turn.
+    pub fn open(&self, request: MenuRequest) {
+        *self.pending.borrow_mut() = Some(request);
+        if let Some(waker) = self.waker.borrow().as_ref() {
+            waker.wake();
+        }
+    }
+}
+
+/// Every output's carrier, by the output's node.
+pub type Carriers = Rc<RefCell<BTreeMap<Nid, Rc<Shared>>>>;
+
+/// The root that opens a menu: a press on it shows the request in `request`.
+#[derive(Clone)]
+struct OpenMenu {
+    request: Rc<RefCell<Option<MenuRequest>>>,
+    output: Rc<Cell<(f32, f32)>>,
+}
+
+impl PartialEq for OpenMenu {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.request, &other.request)
+    }
+}
+
+impl Component for OpenMenu {
+    fn render(&self) -> impl IntoElement {
+        let overlays = use_overlays();
+        let (request, output) = (Rc::clone(&self.request), Rc::clone(&self.output));
+        rect()
+            .expanded()
+            .on_pointer_down(move |event: Event<PointerEventData>| {
+                event.stop_propagation();
+                let Some(request) = request.borrow_mut().take() else {
+                    return;
+                };
+                let items = request
+                    .rows
+                    .iter()
+                    .map(|row| match row {
+                        Row::Item {
+                            label,
+                            action,
+                            checked,
+                        } => {
+                            let (action, choose) = (*action, Rc::clone(&request.choose));
+                            desk_menu_item(*label, move |()| choose(action)).checked(*checked)
+                        }
+                        Row::Separator => desk_menu_separator(),
+                    })
+                    .collect();
+                let (width, height) = output.get();
+                let menu = desk_menu(items)
+                    .compact()
+                    .output(width, height)
+                    .open_ms((OPEN_SECONDS * 1000.0) as u64)
+                    .name("Window menu");
+                overlays.show_desk_menu(DeskMenuAt::Point(request.at), menu);
+            })
+    }
+}
+
+/// The content of an output's carrier.
+struct Carrier {
+    shared: Rc<Shared>,
+    carriers: Carriers,
+    changed: Rc<dyn Fn()>,
+    request: Rc<RefCell<Option<MenuRequest>>>,
+    output: Rc<Cell<(f32, f32)>>,
+    root: Option<EmbedContent>,
+    popups: Option<EmbedPopups>,
+}
+
+impl Carrier {
+    fn start(&mut self, caps: &Caps) {
+        let Style {
+            look,
+            appearance,
+            flat,
+            ..
+        } = card_style(&Appearance::default(), caps);
+        let motion = (!flat && !appearance.reduced_motion).then_some(PopupMotion {
+            seconds: OPEN_SECONDS,
+            curve: Curve::OutCubic,
+            slide: 0.0,
+            close: Some((0.12, Curve::OutCubic)),
+        });
+        let popups = EmbedPopups::new(self.shared.attach.handle.clone(), look, motion);
+        popups.set_placement(Placement {
+            safe: SAFE,
+            flip: false,
+        });
+        let menu = OpenMenu {
+            request: Rc::clone(&self.request),
+            output: Rc::clone(&self.output),
+        };
+        let mut root = EmbedContent::new(
+            move || menu.clone(),
+            (ROOT_SIZE, ROOT_SIZE),
+            1.0,
+            appearance,
+        );
+        popups.bind(root.id(), &self.shared.attach);
+        root.root_mut()
+            .set_popup_backend(Rc::new(popups.clone()));
+        if let Some(waker) = self.shared.waker.borrow().as_ref() {
+            root.set_waker(waker.clone());
+        }
+        self.popups = Some(popups);
+        self.root = Some(root);
+    }
+
+    /// Takes a waiting request: the root is pressed at its middle, and opens the menu.
+    fn take_request(&mut self) {
+        let Some(request) = self.shared.pending.borrow_mut().take() else {
+            return;
+        };
+        let Some(root) = self.root.as_mut() else {
+            return;
+        };
+        *self.request.borrow_mut() = Some(request);
+        let middle = ROOT_SIZE / 2.0;
+        let root = root.root_mut();
+        root.pointer_move(middle, middle);
+        root.pointer_down(middle, middle, PointerButton::Right);
+        root.pointer_up(middle, middle, PointerButton::Right);
+    }
+}
+
+impl Drop for Carrier {
+    fn drop(&mut self) {
+        if let (Some(root), Some(popups)) = (self.root.as_ref(), self.popups.as_ref()) {
+            popups.unbind(root.id());
+        }
+        self.carriers
+            .borrow_mut()
+            .remove(&self.shared.attach.output.id);
+        (self.changed)();
+    }
+}
+
+impl Content for Carrier {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.output
+            .set((self.shared.attach.output.width as f32, self.shared.attach.output.height as f32));
+        if self.root.is_none() {
+            self.start(caps);
+        }
+        if let Some(root) = self.root.as_mut() {
+            root.resize(width, height, scale, caps);
+        }
+    }
+
+    fn input(&mut self, input: &Input) {
+        if let Some(root) = self.root.as_mut() {
+            root.input(input);
+        }
+    }
+
+    fn tick(&mut self, now: Instant) {
+        self.take_request();
+        if let Some(root) = self.root.as_mut() {
+            root.tick(now);
+        }
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        if self.shared.pending.borrow().is_some() {
+            return Some(Instant::now());
+        }
+        self.root.as_ref().and_then(Content::next_frame_due)
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        match self.root.as_mut() {
+            Some(root) => root.render(frame),
+            None => Damage::none(),
+        }
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        *self.shared.waker.borrow_mut() = Some(waker.clone());
+        if let Some(root) = self.root.as_mut() {
+            root.set_waker(waker);
+        }
+    }
+}
+
+/// The content for the surface of the output `attach` describes, registered in `carriers`.
+pub fn content(attach: &Attach, carriers: &Carriers, changed: Rc<dyn Fn()>) -> Box<dyn Content> {
+    let shared = Rc::new(Shared {
+        attach: attach.clone(),
+        pending: RefCell::new(None),
+        waker: RefCell::new(None),
+    });
+    carriers
+        .borrow_mut()
+        .insert(attach.output.id, Rc::clone(&shared));
+    changed();
+    Box::new(Carrier {
+        shared,
+        carriers: Rc::clone(carriers),
+        changed,
+        request: Rc::new(RefCell::new(None)),
+        output: Rc::new(Cell::new((0.0, 0.0))),
+        root: None,
+        popups: None,
+    })
+}
