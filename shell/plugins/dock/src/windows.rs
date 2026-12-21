@@ -37,6 +37,8 @@ pub enum Act {
     Maximise(WindowId, bool),
     /// Make it fill the output, or put it back.
     Fullscreen(WindowId, bool),
+    /// Move it to the workspace at this place in the compositor's list.
+    MoveToWorkspace(WindowId, usize),
     Close(WindowId),
 }
 

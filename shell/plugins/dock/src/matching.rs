@@ -28,14 +28,45 @@ pub fn identities(group: &Group, app_ids: &[String]) -> HashSet<String> {
         .collect()
 }
 
-/// A notification, as far as matching goes.
+/// One notification of an app's menu card: what the notifications plugin's per-app export gives of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Card {
+    pub id: i64,
+    pub summary: String,
+    pub body: String,
+    /// An icon name or an absolute path, or empty.
+    pub icon: String,
+    /// Unix milliseconds.
+    pub time_ms: i64,
+}
+
+/// The notifications of one sender, as far as matching goes: how many there are and the newest few.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Notification {
     pub desktop_entry: String,
     pub app_name: String,
+    pub count: usize,
+    /// Newest first.
+    pub latest: Vec<Card>,
 }
 
-/// How many of `notifications` are the tile's: by desktop entry when they have one, else by exactly its name (`notificationsForGroup`).
+/// Whether the sender is the tile's: by desktop entry when it has one, else by exactly its name (`notificationsForGroup`).
+fn belongs(
+    notification: &Notification,
+    identities: &HashSet<String>,
+    entry_name: Option<&str>,
+) -> bool {
+    if !notification.desktop_entry.is_empty() {
+        return identities.contains(&normalise(&notification.desktop_entry));
+    }
+    if notification.app_name.is_empty() {
+        return false;
+    }
+    let name = normalise(&notification.app_name);
+    identities.contains(&name) || entry_name.is_some_and(|entry| normalise(entry) == name)
+}
+
+/// How many of `notifications` are the tile's.
 pub fn notification_count(
     notifications: &[Notification],
     identities: &HashSet<String>,
@@ -43,17 +74,26 @@ pub fn notification_count(
 ) -> usize {
     notifications
         .iter()
-        .filter(|notification| {
-            if !notification.desktop_entry.is_empty() {
-                return identities.contains(&normalise(&notification.desktop_entry));
-            }
-            if notification.app_name.is_empty() {
-                return false;
-            }
-            let name = normalise(&notification.app_name);
-            identities.contains(&name) || entry_name.is_some_and(|entry| normalise(entry) == name)
-        })
-        .count()
+        .filter(|notification| belongs(notification, identities, entry_name))
+        .map(|notification| notification.count)
+        .sum()
+}
+
+/// The newest notifications of the tile, newest first, at most `limit`: the cards of its app menu.
+pub fn notification_cards(
+    notifications: &[Notification],
+    identities: &HashSet<String>,
+    entry_name: Option<&str>,
+    limit: usize,
+) -> Vec<Card> {
+    let mut cards: Vec<Card> = notifications
+        .iter()
+        .filter(|notification| belongs(notification, identities, entry_name))
+        .flat_map(|notification| notification.latest.iter().cloned())
+        .collect();
+    cards.sort_by(|a, b| b.time_ms.cmp(&a.time_ms).then(b.id.cmp(&a.id)));
+    cards.truncate(limit);
+    cards
 }
 
 /// What an audio stream says of the program that plays it.
@@ -117,25 +157,58 @@ mod tests {
     #[test]
     fn a_notification_is_matched_by_entry_or_by_an_exact_name_when_it_has_no_entry() {
         let names = names();
+        let sender = |entry: &str, name: &str, count: usize| Notification {
+            desktop_entry: entry.into(),
+            app_name: name.into(),
+            count,
+            latest: Vec::new(),
+        };
+        let list = [
+            sender("org.example.Mail.desktop", "x", 3),
+            sender("", "Mail", 2),
+            sender("", "Mailbox", 5),
+            sender("other", "Mail", 7),
+        ];
+        assert_eq!(notification_count(&list, &names, Some("Mail")), 5);
+    }
+
+    #[test]
+    fn the_cards_of_a_tile_are_the_newest_of_every_sender_that_is_its_own() {
+        let names = names();
+        let card = |id: i64, time_ms: i64| Card {
+            id,
+            summary: format!("n{id}"),
+            time_ms,
+            ..Card::default()
+        };
         let list = [
             Notification {
-                desktop_entry: "org.example.Mail.desktop".into(),
-                app_name: "x".into(),
+                desktop_entry: "org.example.Mail".into(),
+                count: 2,
+                latest: vec![card(2, 200), card(1, 100)],
+                ..Notification::default()
             },
             Notification {
-                desktop_entry: String::new(),
                 app_name: "Mail".into(),
+                count: 1,
+                latest: vec![card(3, 150)],
+                ..Notification::default()
             },
             Notification {
-                desktop_entry: String::new(),
-                app_name: "Mailbox".into(),
-            },
-            Notification {
-                desktop_entry: "other".into(),
-                app_name: "Mail".into(),
+                app_name: "Chat".into(),
+                count: 1,
+                latest: vec![card(4, 900)],
+                ..Notification::default()
             },
         ];
-        assert_eq!(notification_count(&list, &names, Some("Mail")), 2);
+        let ids = |limit| {
+            notification_cards(&list, &names, Some("Mail"), limit)
+                .iter()
+                .map(|card| card.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(5), [2, 3, 1]);
+        assert_eq!(ids(2), [2, 3]);
     }
 
     #[test]

@@ -18,7 +18,8 @@ use crate::groups::{EXIT_LIMIT, Group, Grouper, Inputs, Presence};
 use crate::indicators::Indicators;
 use crate::launch::{self, Launches, Reporter};
 use crate::layout::{self, Metrics, Row};
-use crate::matching::{self, Notification, Stream};
+use crate::matching::{self, Card, Notification, Stream};
+use crate::media::Player;
 use crate::motion::{Animated, sooner};
 use crate::pointer::{Drag, FolderDock, Hold, Pointer};
 use crate::tips::{self, Tips};
@@ -27,6 +28,8 @@ use bingux_ui::desktop::{
     AppBody, Badges, Body, DockStrip, FolderBody, Mini, Plate, Tile as TileView,
 };
 
+/// How many notification cards an app's menu lists, newest first.
+pub const CARDS: usize = 5;
 /// `Theme.motion`: the short motion of a state change.
 const MOTION_MS: u64 = 120;
 /// A tile coming in or going out takes three of them.
@@ -103,6 +106,8 @@ pub struct Dock {
     /// The group a launch is waiting for a window of, and until when.
     pub(crate) pending: Option<(String, Instant)>,
     pub(crate) notifications: Vec<Notification>,
+    /// The media players of the session, as the app menu last read them.
+    pub(crate) players: Vec<Player>,
     pub(crate) streams: Vec<Stream>,
     pub(crate) pointer: Pointer,
     pub(crate) hold: Hold,
@@ -145,6 +150,7 @@ impl Dock {
             associations: BTreeMap::new(),
             pending: None,
             notifications: Vec::new(),
+            players: Vec::new(),
             streams: Vec::new(),
             pointer: Pointer::Outside,
             hold: Hold::None,
@@ -244,8 +250,7 @@ impl Dock {
     pub fn set_apps(&mut self, apps: Apps, now: Instant) {
         self.apps = apps;
         let apps = &self.apps;
-        self.prefs
-            .resolve(&|id| Grouper::pin_identity(apps, id));
+        self.prefs.resolve(&|id| Grouper::pin_identity(apps, id));
         self.refresh_soon(now);
     }
 
@@ -277,6 +282,10 @@ impl Dock {
 
     pub fn set_notifications(&mut self, notifications: Vec<Notification>) {
         self.notifications = notifications;
+    }
+
+    pub fn set_players(&mut self, players: Vec<Player>) {
+        self.players = players;
     }
 
     pub fn set_streams(&mut self, streams: Vec<Stream>) {
@@ -633,6 +642,28 @@ impl Dock {
             &self.notifications,
             &identities,
             group.entry.as_ref().map(|entry| entry.name.as_str()),
+        )
+    }
+
+    /// The players that are the group's (`MediaMatch.matches`).
+    pub fn players_of(&self, group: &Group) -> Vec<Player> {
+        let identities = matching::identities(group, &self.app_ids(group));
+        let name = group.entry.as_ref().map(|entry| entry.name.as_str());
+        self.players
+            .iter()
+            .filter(|player| player.is_of(&identities, name))
+            .cloned()
+            .collect()
+    }
+
+    /// The newest notifications that are the group's: the cards of its app menu.
+    pub fn notification_cards(&self, group: &Group) -> Vec<Card> {
+        let identities = matching::identities(group, &self.app_ids(group));
+        matching::notification_cards(
+            &self.notifications,
+            &identities,
+            group.entry.as_ref().map(|entry| entry.name.as_str()),
+            CARDS,
         )
     }
 
@@ -1051,7 +1082,7 @@ impl Dock {
         })
     }
 
-    fn member_icon(&self, app: &str) -> String {
+    pub(crate) fn member_icon(&self, app: &str) -> String {
         let identity = Grouper::pin_identity(&self.apps, app);
         let entry: Option<Entry> = self
             .grouper
@@ -1218,6 +1249,11 @@ impl Dock {
         let Some(group) = self.group(id).cloned() else {
             return;
         };
+        self.launch_group(group, new_window, now);
+    }
+
+    /// As [`launch`](Self::launch), for a group the strip may not hold: an app of a folder.
+    pub(crate) fn launch_group(&mut self, group: Group, new_window: bool, now: Instant) {
         let name = self.display_name(&group);
         let serial =
             self.launches

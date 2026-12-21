@@ -5,8 +5,10 @@ use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::dock::Dock;
+use crate::effects::Place;
+use crate::foldercard::{CardApp, CardData};
 use crate::folders::{self, Layout, Spec};
-use crate::groups::Grouper;
+use crate::groups::{Group, Grouper};
 
 impl Dock {
     fn apply_edit(&mut self, next: Option<Layout>, now: Instant) -> bool {
@@ -216,5 +218,129 @@ impl Dock {
             }
         }
         (self.pinned_count() > 0).then_some(order.len())
+    }
+}
+
+impl Dock {
+    /// The group of an app of a folder: the one running, else one made of its desktop entry (`memberGroup`).
+    fn member_group(&self, app: &str) -> Option<Group> {
+        let identity = Grouper::pin_identity(&self.apps, app);
+        if let Some(group) = self.grouper.member_groups.get(&identity) {
+            return Some(group.clone());
+        }
+        let entry = self.apps.lookup(app).cloned()?;
+        Some(Group {
+            id: entry.group_id(),
+            entry: Some(entry),
+            ..Group::default()
+        })
+    }
+
+    /// What an app of a folder is called (`memberPresentation`).
+    fn member_label(&self, app: &str) -> String {
+        let identity = Grouper::pin_identity(&self.apps, app);
+        let entry = self.member_group(app).and_then(|group| group.entry);
+        let (label, icon) = entry.as_ref().map_or_else(
+            || (app.to_owned(), "application-x-executable".to_owned()),
+            |entry| (entry.name.clone(), entry.icon.clone()),
+        );
+        self.prefs.presentation(&identity, &label, &icon).label
+    }
+
+    /// What the card of folder `id` shows: its apps with their state. `dock_drag` is the dragged tile of the dock, over the card.
+    pub fn folder_card_data(&self, id: &str) -> Option<CardData> {
+        let folder = folders::find(&self.prefs.layout.folders, id)?;
+        let apps = folder
+            .apps
+            .iter()
+            .map(|app| CardApp {
+                id: app.clone(),
+                icon: self.member_icon(app),
+                name: self.member_label(app),
+                active: self.member_active(app),
+                windows: self
+                    .member_group(app)
+                    .map(|group| {
+                        group
+                            .windows
+                            .iter()
+                            .map(|window| {
+                                (
+                                    *window,
+                                    self.tracker
+                                        .window(*window)
+                                        .is_some_and(|window| window.focused),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+            .collect();
+        Some(CardData {
+            name: folder.name.clone(),
+            colour: folder.color.clone(),
+            apps,
+            dock_icon: self.icon,
+            dock_drag: None,
+            drop_index: None,
+        })
+    }
+
+    /// Where the apps fly from when the card opens: each mini icon of the folder's tile (its left, top and side, on the output),
+    /// and for an app the tile does not show a fifth of the icon at its middle (`prepareFlight`).
+    pub fn folder_flight(&self, id: &str, now: Instant) -> Vec<(f64, f64, f64)> {
+        let Some(folder) = folders::find(&self.prefs.layout.folders, id) else {
+            return Vec::new();
+        };
+        let Some(tile) = self.tile_place(id, now) else {
+            return Vec::new();
+        };
+        let size = self.icon;
+        let preview = folders::preview(folder.apps.len(), size as f32);
+        let columns = preview.columns.max(1);
+        let cells = preview.shown + usize::from(preview.more > 0);
+        let inset = size * 0.1;
+        let gap = (size * 0.05).max(2.0);
+        let cell = (size - inset * 2.0 - gap * (columns as f64 - 1.0)) / columns as f64;
+        let spare = columns as f64 - cells.div_ceil(columns) as f64;
+        let origin = (
+            tile.x + (tile.width - size) / 2.0,
+            tile.y + (tile.height - size) / 2.0,
+        );
+        (0..folder.apps.len().min(folders::PAGE_SIZE))
+            .map(|index| {
+                if index < preview.shown {
+                    (
+                        origin.0 + inset + (index % columns) as f64 * (cell + gap),
+                        origin.1 + inset + ((index / columns) as f64 + spare / 2.0) * (cell + gap),
+                        cell,
+                    )
+                } else {
+                    let small = size * 0.2;
+                    (
+                        origin.0 + (size - small) / 2.0,
+                        origin.1 + (size - small) / 2.0,
+                        small,
+                    )
+                }
+            })
+            .collect()
+    }
+
+    /// The folder's tile on the output.
+    pub fn folder_tile(&self, id: &str, now: Instant) -> Option<Place> {
+        self.tile_place(id, now)
+    }
+
+    /// An app of an open folder was chosen: it is started, or its window comes or goes as a click on a tile does (`toggleGroup`).
+    pub fn toggle_member(&mut self, app: &str, now: Instant) {
+        let Some(group) = self.member_group(app) else {
+            return;
+        };
+        match self.tracker.toggle(&group.id, &group.windows) {
+            Some(acts) => self.act(acts),
+            None => self.launch_group(group, false, now),
+        }
     }
 }

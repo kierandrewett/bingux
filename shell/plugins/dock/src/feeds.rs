@@ -1,49 +1,65 @@
-//! The two feeds of the tiles' badges: the notification history the notifications plugin keeps, and the audio meter's streams.
+//! The two feeds of the tiles' badges: the notifications plugin's per-app export, and the audio meter's streams.
 //!
-//! The history is `$XDG_STATE_HOME/bingux/notifications/history.json` (`{"version": 1, "entries": [{"appName", "desktopEntry", ...}]}`),
-//! written whole and atomically on every change, so the dock reads it again when its stamp changes. The meter is a program
-//! (`bingux-audio-meter`, or what `BINGUX_AUDIO_METER` names) that prints one JSON array of the playing streams per change
-//! (`DockActivity.qml`); it is started again three seconds after it exits.
+//! The notifications plugin exports [`APPS_EXPORT`], which answers one JSON text with how many notifications each sender has and
+//! the newest few of them, and emits [`CHANGED_EVENT`] whenever the answer changes (`design/shell.md`, "Notifications"); the dock
+//! asks once when it starts and again on each event. The meter is a program (`bingux-audio-meter`, or what `BINGUX_AUDIO_METER`
+//! names) that prints one JSON array of the playing streams per change (`DockActivity.qml`); it is started again three seconds
+//! after it exits.
 
-use std::path::PathBuf;
+use crate::matching::{Card, Notification, Stream};
 
-use crate::matching::{Notification, Stream};
+/// The export of the notifications plugin that answers the per-sender counts and newest cards.
+pub const APPS_EXPORT: &str = "bingux.notifications.apps";
+/// The event the notifications plugin emits when the answer of [`APPS_EXPORT`] has changed.
+pub const CHANGED_EVENT: &str = "bingux.notifications.changed";
+/// How many cards of a sender the dock reads at most.
+pub const CARDS_PER_SENDER: usize = 5;
 
-/// Where the notification history is.
-pub fn history_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(|home| PathBuf::from(home).join(".local").join("state"))
-        })?;
-    Some(base.join("bingux").join("notifications").join("history.json"))
-}
-
-/// The notifications a history file holds, as far as matching them to a tile goes. A file that is not a history is no
+/// The senders an answer of [`APPS_EXPORT`] lists: `{"version": 1, "groups": [{"desktop_entry", "app_name", "unread", "latest":
+/// [{"id", "summary", "body", "icon", "time_ms"}]}]}`. Keys it does not know are ignored; text that is not an answer is no
 /// notifications.
-pub fn parse_history(text: &str) -> Vec<Notification> {
+pub fn parse_apps(text: &str) -> Vec<Notification> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
         return Vec::new();
     };
-    let text_of = |entry: &serde_json::Value, key: &str| {
-        entry
-            .get(key)
+    let text_of = |item: &serde_json::Value, key: &str| {
+        item.get(key)
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_owned()
     };
+    let number_of = |item: &serde_json::Value, key: &str| {
+        item.get(key)
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or_default()
+    };
     value
-        .get("entries")
+        .get("groups")
         .and_then(serde_json::Value::as_array)
-        .map(|entries| {
-            entries
+        .map(|groups| {
+            groups
                 .iter()
-                .map(|entry| Notification {
-                    desktop_entry: text_of(entry, "desktopEntry"),
-                    app_name: text_of(entry, "appName"),
+                .map(|group| Notification {
+                    desktop_entry: text_of(group, "desktop_entry"),
+                    app_name: text_of(group, "app_name"),
+                    count: usize::try_from(number_of(group, "unread")).unwrap_or_default(),
+                    latest: group
+                        .get("latest")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|cards| {
+                            cards
+                                .iter()
+                                .take(CARDS_PER_SENDER)
+                                .map(|card| Card {
+                                    id: number_of(card, "id"),
+                                    summary: text_of(card, "summary"),
+                                    body: text_of(card, "body"),
+                                    icon: text_of(card, "icon"),
+                                    time_ms: number_of(card, "time_ms"),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 })
                 .collect()
         })
@@ -95,25 +111,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_history_gives_each_entrys_desktop_entry_and_app_name() {
-        let text = r#"{"version":1,"entries":[
-            {"key":"a","appName":"Mail","desktopEntry":"org.example.Mail","summary":"x"},
-            {"key":"b","appName":"Old sender"}]}"#;
+    fn the_per_app_export_gives_each_sender_its_count_and_newest_cards() {
+        let text = r#"{"version":1,"groups":[
+            {"desktop_entry":"org.example.Mail","app_name":"Mail","unread":3,"extra":1,
+             "latest":[{"id":41,"summary":"Re: lunch","body":"Sure","icon":"mail","time_ms":1700}]},
+            {"app_name":"Old sender","unread":1,"latest":[]}]}"#;
         assert_eq!(
-            parse_history(text),
+            parse_apps(text),
             [
                 Notification {
                     desktop_entry: "org.example.Mail".into(),
-                    app_name: "Mail".into()
+                    app_name: "Mail".into(),
+                    count: 3,
+                    latest: vec![Card {
+                        id: 41,
+                        summary: "Re: lunch".into(),
+                        body: "Sure".into(),
+                        icon: "mail".into(),
+                        time_ms: 1700
+                    }]
                 },
                 Notification {
                     desktop_entry: String::new(),
-                    app_name: "Old sender".into()
+                    app_name: "Old sender".into(),
+                    count: 1,
+                    latest: Vec::new()
                 }
             ]
         );
-        assert!(parse_history("not json").is_empty());
-        assert!(parse_history("{}").is_empty());
+        assert!(parse_apps("not json").is_empty());
+        assert!(parse_apps("{}").is_empty());
     }
 
     #[test]

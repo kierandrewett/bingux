@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use crate::dock::Dock;
 use crate::effects::Effect;
+use crate::matching::Card;
+use crate::media::Player;
 use crate::windows::{Act, WindowId};
 
 /// The longest a menu row's text is (`menuLabel`).
@@ -26,7 +28,7 @@ pub struct WindowRow {
 }
 
 /// What the app menu of a tile shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AppMenu {
     pub group: String,
     /// The app's name: the heading of its desktop actions.
@@ -44,6 +46,10 @@ pub struct AppMenu {
     pub loading: bool,
     /// How many notifications the app has: the menu is 320 wide, not 280.
     pub notifications: usize,
+    /// The app's media players, each with a card over the rows.
+    pub players: Vec<Player>,
+    /// The app's newest notifications, each with a card over the rows.
+    pub cards: Vec<Card>,
 }
 
 /// What the window-actions menu of a window holds.
@@ -95,6 +101,8 @@ impl Dock {
             windows,
             loading: self.launching(&group.id),
             notifications: self.notification_count(group),
+            players: self.players_of(group),
+            cards: self.notification_cards(group),
         })
     }
 

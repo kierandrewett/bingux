@@ -20,7 +20,7 @@ bingux-shell-host = { path = "../../host", features = ["embed"] }
 bingux-ui.workspace = true
 # `desktop.dock_*` in `bingux.toml`: the dock's preferences, and where its pins, order and folders are saved.
 bingux-config = { path = "../../../crates/config" }
-gnoblin.workspace = true
+gnoblin = { workspace = true, features = ["services"] }
 serde_json = "1"
 
 [dev-dependencies]

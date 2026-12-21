@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::popups::{MenuAction, Menus};
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::ready::Ready;
 use bingux_shell_host::{
@@ -18,7 +19,6 @@ use bingux_shell_host::{
 };
 use bingux_ui::desktop::{DockChrome, DockStrip, desktop_scope, dock_strip};
 use bingux_ui::embed::Appearance;
-use crate::popups::{MenuAction, Menus};
 use bingux_ui::embed::view::{State, WritableUtils};
 use bingux_ui::platform::apps::{self, Dirs};
 use bingux_ui::theme::Tokens;
@@ -28,7 +28,9 @@ use crate::apps::Apps;
 use crate::cards::{self, DragIcon, Tooltip};
 use crate::config::Prefs;
 use crate::dock::Dock;
-use crate::effects::{Effect, Place, TooltipCard};
+use crate::effects::{Effect, FolderCard, Place, TooltipCard};
+use crate::foldercard::Event as CardEvent;
+use crate::folderhost::{FolderHost, Heard};
 use crate::live::{Backend, Live};
 use crate::pointer::Button as DockButton;
 
@@ -40,6 +42,8 @@ const POLL: Duration = Duration::from_millis(500);
 /// The least time between two turns of a motion: 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
 const POLL_APPS: Duration = Duration::from_secs(2);
+/// How often the players are read again while an app menu with their cards is open: the card's time moves by the second.
+const MEDIA_POLL: Duration = Duration::from_millis(500);
 
 /// Where the surfaces are, as last told to the host.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -73,6 +77,10 @@ pub struct Plugin {
     drag_icon: RefCell<Option<Rc<DragIcon>>>,
     /// The menus of the primary output, once its node exists.
     menus: RefCell<Option<Menus>>,
+    /// The open folder's card.
+    folder: RefCell<Option<FolderHost>>,
+    /// When the players were last read for an app menu that is open.
+    media_read: Cell<Instant>,
     /// The host's waker, kept for the menus' roots.
     waker: RefCell<Option<Waker>>,
     caps: Cell<Caps>,
@@ -100,6 +108,17 @@ pub fn menu_acted() {
         let _ = plugin.host.after(0, |_| {
             if let Some(plugin) = active() {
                 plugin.drain_menu_actions();
+            }
+        });
+    }
+}
+
+/// The folder's card asked for something: it is done on the plugin's next turn, outside the card's content.
+pub fn folder_acted() {
+    if let Some(plugin) = active() {
+        let _ = plugin.host.after(0, |_| {
+            if let Some(plugin) = active() {
+                plugin.drain_folder();
             }
         });
     }
@@ -156,6 +175,8 @@ impl Plugin {
                 shown: false,
             }),
             menus: RefCell::new(None),
+            folder: RefCell::new(None),
+            media_read: Cell::new(now),
             waker: RefCell::new(None),
             tooltip: RefCell::new(None),
             drag_icon: RefCell::new(None),
@@ -170,12 +191,18 @@ impl Plugin {
     /// Carries out what the model asked of a popup: the app menu over a tile, a folder's menu, and the folder's card.
     pub fn popup_effect(self: &Rc<Self>, effect: Effect) {
         let now = Instant::now();
+        if let Effect::Folder(card) = effect {
+            self.folder_effect(card, now);
+            return;
+        }
         let mut menus = self.menus.borrow_mut();
         let Some(menus) = menus.as_mut() else {
             return;
         };
         match effect {
             Effect::AppMenu { group, tile } => {
+                self.dock.borrow_mut().set_players(self.backend.players());
+                self.media_read.set(now);
                 let data = self.dock.borrow().app_menu(&group);
                 if let Some(data) = data {
                     menus.open_app(&data, tile, now);
@@ -183,13 +210,200 @@ impl Plugin {
             }
             Effect::CloseAppMenu => menus.close(),
             Effect::FolderMenu { folder, at } => menus.open_folder(&folder, at, now),
-            Effect::Folder(_) => {}
             _ => {}
+        }
+    }
+
+    // ---- the folder's card -------------------------------------------------------------------------------------------
+
+    fn tokens(&self) -> Tokens {
+        let tokens = Tokens::new("blue", bingux_ui::theme::Scheme::PreferDark, false);
+        if self.flat.get() {
+            tokens.flat_desktop()
+        } else {
+            tokens
+        }
+    }
+
+    /// Opens, closes and turns the page of the folder's card.
+    fn folder_effect(self: &Rc<Self>, card: FolderCard, now: Instant) {
+        match card {
+            FolderCard::Close => self.close_folder_card(),
+            FolderCard::Page(page) => {
+                if let Some(open) = self.folder.borrow().as_ref() {
+                    open.go_to_page(page, now);
+                }
+            }
+            FolderCard::Open { folder, intent } => {
+                if let Some(open) = self.folder.borrow().as_ref()
+                    && open.folder() == folder
+                {
+                    open.apply(intent, now);
+                    return;
+                }
+                self.close_folder_card();
+                let Some(handle) = self.surfaces.borrow().handle.clone() else {
+                    return;
+                };
+                let (data, tile, flight, surface_top, reduced) = {
+                    let dock = self.dock.borrow();
+                    let (Some(data), Some(tile)) = (
+                        dock.folder_card_data(&folder),
+                        dock.folder_tile(&folder, now),
+                    ) else {
+                        return;
+                    };
+                    (
+                        data,
+                        tile,
+                        dock.folder_flight(&folder, now),
+                        dock.surface_rect(now).y,
+                        dock.reduced,
+                    )
+                };
+                let host = FolderHost::open(
+                    &handle,
+                    self.output_rect(),
+                    &self.tokens(),
+                    &folder,
+                    intent,
+                    data,
+                    flight,
+                    tile,
+                    surface_top,
+                    reduced,
+                    now,
+                );
+                let (place, anchor) = host.place();
+                self.dock
+                    .borrow_mut()
+                    .folder_dock()
+                    .place_card(Some(place), anchor);
+                *self.folder.borrow_mut() = Some(host);
+            }
+        }
+    }
+
+    fn close_folder_card(&self) {
+        if let Some(open) = self.folder.borrow_mut().take() {
+            open.close();
+        }
+        self.dock.borrow_mut().folder_dock().place_card(None, 0.0);
+    }
+
+    /// What the card asked of the dock, done on the plugin's own turn.
+    pub fn drain_folder(self: &Rc<Self>) {
+        let (heard, origin, folder) = {
+            let open = self.folder.borrow();
+            let Some(open) = open.as_ref() else {
+                return;
+            };
+            (open.take_heard(), open.origin(), open.folder().to_owned())
+        };
+        let now = Instant::now();
+        for heard in heard {
+            match heard {
+                Heard::Dismissed => {
+                    self.close_folder_card();
+                    self.dock.borrow_mut().folder_closed();
+                }
+                Heard::Card(event) => self.folder_event(&folder, origin, event, now),
+            }
+        }
+        self.settle(now);
+    }
+
+    fn folder_event(&self, folder: &str, origin: (f64, f64), event: CardEvent, now: Instant) {
+        let global = |(x, y): (f64, f64)| (origin.0 + x, origin.1 + y);
+        let mut dock = self.dock.borrow_mut();
+        match event {
+            CardEvent::Activate(app) => {
+                dock.toggle_member(&app, now);
+                dock.close_folder();
+            }
+            CardEvent::Remove(app) => {
+                dock.remove_from_folder(folder, &app, None, now);
+            }
+            CardEvent::MoveTo(app, index) => {
+                dock.move_in_folder(folder, &app, index, now);
+            }
+            CardEvent::Recolour(colour) => {
+                dock.recolour_folder(folder, &colour, now);
+            }
+            CardEvent::Ungroup => {
+                dock.ungroup_folder(folder, now);
+            }
+            CardEvent::Rename(name) => {
+                dock.rename_folder(folder, &name, now);
+            }
+            CardEvent::MemberOver(at) => dock.member_drag(at.map(global), now),
+            CardEvent::MemberDropped(app, at) => {
+                let (x, y) = global(at);
+                dock.finish_member_drag(folder, &app, x, y, now);
+            }
+            CardEvent::Close => dock.close_folder(),
+            CardEvent::CommitRename => {}
+        }
+    }
+
+    /// Keeps the card in step with the dock: what it holds, where its tile is, and the drag of the dock over it.
+    fn sync_folder(&self, now: Instant) {
+        let folder = self.folder.borrow();
+        let Some(open) = folder.as_ref() else {
+            return;
+        };
+        let (data, tile, surface_top, drag) = {
+            let dock = self.dock.borrow();
+            (
+                dock.folder_card_data(open.folder()),
+                dock.folder_tile(open.folder(), now),
+                dock.surface_rect(now).y,
+                dock.dock_drag_pointer(),
+            )
+        };
+        let (Some(data), Some(tile)) = (data, tile) else {
+            // The folder is gone (emptied, ungrouped) or its tile has: the card goes with it.
+            drop(folder);
+            self.close_folder_card();
+            self.dock.borrow_mut().folder_dock().set_open(None);
+            return;
+        };
+        open.sync(data, tile, surface_top, now);
+        let (place, anchor) = open.place();
+        let mut dock = self.dock.borrow_mut();
+        dock.folder_dock().place_card(Some(place), anchor);
+        let over = drag.and_then(|(_, pointer)| {
+            let inside = pointer.0 >= place.x
+                && pointer.0 <= place.x + place.width
+                && pointer.1 >= place.y
+                && pointer.1 <= place.y + place.height;
+            inside.then(|| (pointer.0 - place.x, pointer.1 - place.y))
+        });
+        match over {
+            Some((x, y)) => {
+                let index = open.index_at(x, y, now);
+                dock.set_drop_index(index);
+                open.set_dock_drag(None, Some(index));
+                open.dock_drag_over(Some(x), now);
+            }
+            None => {
+                open.set_dock_drag(None, None);
+                open.dock_drag_over(None, now);
+            }
         }
     }
 
     /// Runs the menus' roots, and tells the model when one has gone.
     pub fn menus_tick(self: &Rc<Self>, now: Instant) {
+        let shows_media = self.menus.borrow().as_ref().is_some_and(Menus::shows_media);
+        if shows_media && now.duration_since(self.media_read.get()) >= MEDIA_POLL {
+            self.media_read.set(now);
+            let players = self.backend.players();
+            if let Some(menus) = self.menus.borrow_mut().as_mut() {
+                menus.set_media(&players);
+            }
+            self.dock.borrow_mut().set_players(players);
+        }
         let gone = self
             .menus
             .borrow_mut()
@@ -235,13 +449,26 @@ impl Plugin {
                 self.dock.borrow_mut().ungroup_folder(&folder, now);
             }
             MenuAction::Window(act) => self.dock.borrow_mut().window_act(act),
+            MenuAction::Media(bus, action) => {
+                let player = self
+                    .dock
+                    .borrow()
+                    .players
+                    .iter()
+                    .find(|player| player.id == bus)
+                    .cloned();
+                if let Some(player) = player {
+                    self.backend.media_command(&bus, player.command(action));
+                }
+            }
             MenuAction::WindowActions(id, _) => {
                 let menu = self.dock.borrow().window_menu(id);
                 let flags = self.backend.window_flags(id);
+                let workspaces = self.backend.move_targets(id);
                 let mut menus = self.menus.borrow_mut();
                 if let (Some(menu), Some(menus)) = (menu, menus.as_mut()) {
                     let at = menus.window_point(id);
-                    menus.open_window(id, menu.minimised, flags, at, now);
+                    menus.open_window(id, menu.minimised, flags, &workspaces, at, now);
                 }
             }
         }
@@ -315,6 +542,7 @@ impl Plugin {
             state.set(strip);
         }
         self.sync_surfaces(now);
+        self.sync_folder(now);
         self.sync_drag_icon(now);
     }
 
@@ -903,28 +1131,36 @@ fn start_workers(host: &Host) {
                 std::thread::sleep(POLL_APPS);
             }
         });
-    // The notification history the notifications plugin keeps: read again when its file changes.
-    let _ = std::thread::Builder::new()
-        .name("dock-notifications".to_owned())
-        .spawn(move || {
-            let file = crate::feeds::history_path().unwrap_or_default();
-            let mut seen = None;
-            loop {
-                let now = stamp(&file);
-                if seen != Some(now) {
-                    seen = Some(now);
-                    let notifications = std::fs::read_to_string(&file)
-                        .map(|text| crate::feeds::parse_history(&text))
-                        .unwrap_or_default();
-                    let _ = poster.post(move |_| {
-                        if let Some(plugin) = active() {
-                            plugin.set_notifications(notifications);
-                        }
-                    });
-                }
-                std::thread::sleep(POLL);
+    // The notifications plugin's per-app export: asked for now and again on each change it tells. A session without that
+    // plugin has no export and no badges.
+    let ask = {
+        let host = host.clone();
+        move || match host.call_export(crate::feeds::APPS_EXPORT, &[]) {
+            Ok(text) => {
+                let notifications = crate::feeds::parse_apps(&text);
+                let _ = poster.post(move |_| {
+                    if let Some(plugin) = active() {
+                        plugin.set_notifications(notifications);
+                    }
+                });
             }
-        });
+            Err(error) => host.log_at(
+                LogLevel::Info,
+                &format!("dock: no per-app notifications: {error}"),
+            ),
+        }
+    };
+    ask();
+    match host.on_event(crate::feeds::CHANGED_EVENT, move |_| {
+        ask();
+        Ok(())
+    }) {
+        Ok(_) => {}
+        Err(error) => host.log_at(
+            LogLevel::Warn,
+            &format!("dock: the notification events cannot be heard: {error}"),
+        ),
+    }
     // The audio meter: a program that prints the playing streams. Started again three seconds after it ends.
     let _ = std::thread::Builder::new()
         .name("dock-audio".to_owned())

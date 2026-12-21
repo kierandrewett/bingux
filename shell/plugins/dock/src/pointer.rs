@@ -306,7 +306,6 @@ impl Dock {
         let group = self.group(&active.id)?;
         group.entry.as_ref()?;
         let lift = active.lift.value(now);
-        let hidden = self.folder.card.is_some();
         Some(DragIconView {
             icon: self.icon_name(group),
             at: (
@@ -314,8 +313,19 @@ impl Dock {
                 active.rail.1 + (active.pointer.1 - active.rail.1) * lift,
             ),
             size: self.icon * 1.08,
-            opacity: if hidden { 0.0 } else { lift },
+            opacity: lift,
         })
+    }
+
+    /// The tile being dragged, as its icon, and where the pointer is on the output while the drag is up: a card that sits where the
+    /// pointer is takes the drop (`dragPointerX`).
+    pub fn dock_drag_pointer(&self) -> Option<(String, (f64, f64))> {
+        let Drag::Active(active) = &self.drag else {
+            return None;
+        };
+        let group = self.group(&active.id)?;
+        group.entry.as_ref()?;
+        Some((self.icon_name(group), active.pointer))
     }
 
     // ---- where things are --------------------------------------------------------------------------------------------

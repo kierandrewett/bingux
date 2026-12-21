@@ -8,12 +8,15 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gnoblin::process::Stream;
-use gnoblin::stdlib::ShowOptions;
+use gnoblin::services::media::{Media, MediaPlayer, PlaybackState};
+use gnoblin::services::prelude::ObjectsServicesExt as _;
 use gnoblin::stdlib::prelude::*;
+use gnoblin::stdlib::{ShowOptions, Workspace};
 use gnoblin::{Client, Gnoblin, Host, LaunchOptions, LogLevel, Poster};
 
-use crate::state::DockState;
 use crate::launch::Notice;
+use crate::media::{Command, Player};
+use crate::state::DockState;
 use crate::windows::{Act, Window, WindowId};
 
 /// What the dock does to the world.
@@ -35,6 +38,13 @@ pub trait Backend {
     fn interacted(&self);
     /// Whether a window is maximised, and whether it is fullscreen.
     fn window_flags(&self, id: WindowId) -> (bool, bool);
+    /// The workspaces a window can be moved to: where each is in the compositor's list, and its name. Empty when there is one
+    /// workspace, or the window's is not known.
+    fn move_targets(&self, id: WindowId) -> Vec<(usize, String)>;
+    /// The media players of the session, as they read now.
+    fn players(&self) -> Vec<Player>;
+    /// Does what a card's button asked of the player of bus name `bus`.
+    fn media_command(&self, bus: &str, command: Command);
     /// Logs a line.
     fn warn(&self, message: &str);
 }
@@ -144,6 +154,34 @@ impl Live {
             .collect()
     }
 
+    /// The media players, or none when the service is not there.
+    fn media_players(&self) -> Vec<MediaPlayer> {
+        let Ok(objects) = self.g.objects() else {
+            return Vec::new();
+        };
+        let Ok(services) = objects.services() else {
+            return Vec::new();
+        };
+        let Ok(media) = Media::get(&services) else {
+            return Vec::new();
+        };
+        media.players().unwrap_or_default()
+    }
+
+    /// The workspaces of the compositor, in its order.
+    fn workspace_list(&self) -> gnoblin::Result<Vec<Workspace>> {
+        self.g.workspaces()?.list()
+    }
+
+    /// Moves a window to the workspace at `place` in the list.
+    fn move_to(&self, client: &Client, place: usize) -> gnoblin::Result<()> {
+        let list = self.workspace_list()?;
+        match list.get(place) {
+            Some(workspace) => client.move_to_workspace(workspace).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
     /// Shows the window's workspace, brings the window back, raises it and gives it the keyboard.
     fn activate(client: &Client) -> gnoblin::Result<()> {
         if let Some(workspace) = client.workspace()?
@@ -175,6 +213,10 @@ impl Backend for Live {
             Act::Fullscreen(id, on) => {
                 (id, self.client(id).map(|client| client.set_fullscreen(on)))
             }
+            Act::MoveToWorkspace(id, place) => (
+                id,
+                self.client(id).map(|client| self.move_to(&client, place)),
+            ),
         };
         match result {
             None => self.warn(&format!("window {} is no longer there", id.0)),
@@ -326,6 +368,89 @@ impl Backend for Live {
                 client.fullscreen().unwrap_or(false),
             )
         })
+    }
+
+    fn move_targets(&self, id: WindowId) -> Vec<(usize, String)> {
+        let Some(client) = self.client(id) else {
+            return Vec::new();
+        };
+        let Ok(list) = self.workspace_list() else {
+            return Vec::new();
+        };
+        if list.len() < 2 {
+            return Vec::new();
+        }
+        let current = client
+            .workspace()
+            .ok()
+            .flatten()
+            .and_then(|workspace| workspace.id().ok());
+        list.iter()
+            .enumerate()
+            .filter(|(_, workspace)| workspace.id().ok() != current)
+            .map(|(place, workspace)| {
+                let name = workspace.name().unwrap_or_default();
+                let name = if name.is_empty() {
+                    format!("Workspace {}", place + 1)
+                } else {
+                    name
+                };
+                (place, name)
+            })
+            .collect()
+    }
+
+    fn players(&self) -> Vec<Player> {
+        self.media_players()
+            .iter()
+            .filter_map(|player| {
+                Some(Player {
+                    id: player.bus_name().ok()?,
+                    identity: player.identity().unwrap_or_default(),
+                    desktop_entry: player.desktop_entry().unwrap_or_default(),
+                    title: player.title().unwrap_or_default(),
+                    artist: player.artist().unwrap_or_default().join(", "),
+                    art_url: player.art_url().unwrap_or_default(),
+                    playing: player.playback().ok() == Some(PlaybackState::Playing),
+                    position: player.position().unwrap_or(0.0),
+                    length: player.length().ok().flatten().unwrap_or(0.0),
+                    can_play: player.can_play().unwrap_or(false),
+                    can_pause: player.can_pause().unwrap_or(false),
+                    can_seek: player.can_seek().unwrap_or(false),
+                    can_next: player.can_go_next().unwrap_or(false),
+                    can_previous: player.can_go_previous().unwrap_or(false),
+                })
+            })
+            .collect()
+    }
+
+    fn media_command(&self, bus: &str, command: Command) {
+        let Some(player) = self
+            .media_players()
+            .into_iter()
+            .find(|player| player.bus_name().is_ok_and(|name| name == bus))
+        else {
+            self.warn(&format!("the player {bus} is no longer there"));
+            return;
+        };
+        let operation = match command {
+            Command::Previous => player.previous(),
+            Command::Next => player.next(),
+            Command::Play => player.play(),
+            Command::Pause => player.pause(),
+            Command::SeekBy(seconds) => player.seek(seconds),
+            Command::SeekTo(seconds) => player.set_position(seconds),
+        };
+        let name = bus.to_owned();
+        let settled = operation.and_then(|operation| {
+            operation.catch(move |g, error, code| {
+                g.log(&format!("dock: the player {name} refused: {code}: {error}"));
+                Ok(())
+            })
+        });
+        if let Err(error) = settled {
+            self.warn(&format!("a player could not be asked: {error}"));
+        }
     }
 
     fn interacted(&self) {

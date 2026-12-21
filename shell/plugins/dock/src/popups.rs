@@ -10,28 +10,29 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups, Placement};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
 use bingux_shell_host::{
     Attach, Blur, Border, Content, Curve, Frame, Input, Look, Modifiers, PopupMotion, Rgba, Waker,
 };
 use bingux_ui::desktop::{
-    AnchorRect, DeskMenu, DeskMenuAt, DeskMenuItem, RowGlyph, desk_menu, desk_menu_item,
-    desk_menu_section, desk_menu_separator, desk_row_button,
+    AnchorRect, DeskMenu, DeskMenuAt, DeskMenuItem, MEDIA_HEIGHT, MediaAction, MediaView, NoteView,
+    RowGlyph, desk_menu, desk_menu_content, desk_menu_item, desk_menu_section, desk_menu_separator,
+    desk_row_button, media_card, note_card, note_height,
 };
 use bingux_ui::embed::view::{
-    Component, ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, rect,
+    Component, ContainerSizeExt, Event, EventHandler, EventHandlersExt, IntoElement,
+    PointerEventData, State, WritableUtils, rect,
 };
 use bingux_ui::embed::{Appearance, PointerButton};
+use bingux_ui::format::{Moment, Relative};
 use bingux_ui::prelude::use_overlays;
 
 use crate::effects::{Effect, Intent, Place};
+use crate::media::Player;
 use crate::menus::AppMenu;
 use crate::plugin::Plugin;
 use crate::windows::{Act, WindowId};
 
-/// The room a menu keeps clear of the output's edges: the bar and the gap under it at the top and the gap at each side. The bottom
-/// is free: a menu over the dock stops at the tile it hangs from (`DockAppMenu.qml:44`).
-const SAFE: [f32; 4] = [40.0, 8.0, 0.0, 8.0];
 /// How long the opener root outlives its menu: the card fades out while it still reads the root's state.
 const LINGER: Duration = Duration::from_millis(500);
 /// How often the root is looked at while its menu is open.
@@ -93,6 +94,8 @@ pub enum MenuAction {
     OpenFolder(String, Intent),
     Ungroup(String),
     Window(Act),
+    /// A button of a player's card, by the player's bus name.
+    Media(String, MediaAction),
 }
 
 type Queue = Rc<RefCell<Vec<MenuAction>>>;
@@ -149,6 +152,10 @@ pub struct Menus {
     /// Menus that another one replaced: their cards fade out while they still read their root's state, so each root is kept for
     /// [`LINGER`] after it was closed.
     retired: Vec<(Open, Instant)>,
+    /// What the player cards of the app menu that is open draw; each card reads its own place.
+    media: State<Vec<MediaView>>,
+    /// The bus names of the players the cards are of, in the cards' order.
+    players: Vec<String>,
 }
 
 impl Menus {
@@ -157,10 +164,6 @@ impl Menus {
         let mut attach = attach.clone();
         attach.origin = (attach.output.x, attach.output.y);
         let popups = EmbedPopups::new(attach.handle.clone(), card_look(), Some(card_motion()));
-        popups.set_placement(Placement {
-            safe: SAFE,
-            flip: true,
-        });
         let output = Place {
             x: attach.output.x,
             y: attach.output.y,
@@ -176,6 +179,8 @@ impl Menus {
             output,
             points: HashMap::new(),
             retired: Vec::new(),
+            media: State::create_global(Vec::new()),
+            players: Vec::new(),
         }
     }
 
@@ -239,8 +244,15 @@ impl Menus {
     /// The app menu of a tile, over it.
     pub fn open_app(&mut self, menu: &AppMenu, tile: Place, now: Instant) {
         let ask = Self::ask(&self.queue);
-        let width = if menu.notifications > 0 { WIDE } else { NARROW };
-        let items = app_rows(menu, &ask);
+        let width = if menu.notifications > 0 || !menu.players.is_empty() || !menu.cards.is_empty()
+        {
+            WIDE
+        } else {
+            NARROW
+        };
+        self.set_media(&menu.players);
+        let mut items = self.card_rows(menu, &ask);
+        items.extend(app_rows(menu, &ask));
         let (x, y) = self.local(tile.x, tile.y);
         let anchor = AnchorRect {
             x,
@@ -255,8 +267,11 @@ impl Menus {
             .name("Dock app menu");
         // Where the "⋯" of each window row is, for the menu that button opens: the card sits over the tile, its right edge
         // inside the output, and the buttons are at the row's end.
-        let (card_width, card_height) =
-            list.card_size(&[], None, (self.output.width as f32, self.output.height as f32));
+        let (card_width, card_height) = list.card_size(
+            &[],
+            None,
+            (self.output.width as f32, self.output.height as f32),
+        );
         let left = (x + anchor.width / 2.0 - card_width / 2.0)
             .clamp(8.0, (self.output.width as f32 - 8.0 - card_width).max(8.0));
         let top = (y - 8.0 - card_height).max(40.0);
@@ -266,13 +281,70 @@ impl Menus {
                 (
                     id,
                     (
-                        self.output.x + f64::from(left + card_width - 8.0 - 4.0 - 28.0 - 8.0 - 14.0),
+                        self.output.x
+                            + f64::from(left + card_width - 8.0 - 4.0 - 28.0 - 8.0 - 14.0),
                         self.output.y + f64::from(top + 8.0 + row + 19.0),
                     ),
                 )
             })
             .collect();
         self.start(DeskMenuAt::Above(anchor), list, true, now);
+    }
+
+    /// What the player cards draw now.
+    pub fn set_media(&mut self, players: &[Player]) {
+        self.players = players.iter().map(|player| player.id.clone()).collect();
+        let views: Vec<MediaView> = players.iter().map(Player::view).collect();
+        let mut media = self.media;
+        if *media.peek() != views {
+            media.set(views);
+        }
+    }
+
+    /// Whether the app menu that is open has player cards: they are read again while it is.
+    pub fn shows_media(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.app) && !self.players.is_empty()
+    }
+
+    /// The cards over the rows of the app menu: each player, then each notification, a separator after each kind
+    /// (`DockAppMenu.qml:148-179`).
+    fn card_rows(
+        &self,
+        menu: &AppMenu,
+        ask: &(impl Fn(MenuAction) + Clone + 'static),
+    ) -> Vec<DeskMenuItem> {
+        let mut items = Vec::new();
+        for (index, player) in menu.players.iter().enumerate() {
+            let (ask, bus) = (ask.clone(), player.id.clone());
+            let card = LiveMedia {
+                views: self.media,
+                index,
+                on_action: EventHandler::from(move |action: MediaAction| {
+                    ask(MenuAction::Media(bus.clone(), action));
+                }),
+            };
+            items.push(desk_menu_content(card.into_element(), MEDIA_HEIGHT));
+        }
+        if !menu.players.is_empty() {
+            items.push(desk_menu_separator());
+        }
+        let now = Moment::now();
+        for card in &menu.cards {
+            let view = NoteView {
+                summary: card.summary.clone(),
+                body: card.body.clone(),
+                icon: card.icon.clone(),
+                age: Relative::new(Moment::from_unix_millis(card.time_ms))
+                    .now(now)
+                    .format(),
+            };
+            let height = note_height(&view);
+            items.push(desk_menu_content(note_card(view).into_element(), height));
+        }
+        if !menu.cards.is_empty() {
+            items.push(desk_menu_separator());
+        }
+        items
     }
 
     /// Where the window menu of a window row opens: at its "⋯".
@@ -291,7 +363,10 @@ impl Menus {
             desk_menu_item(label, move |()| ask(action.clone()))
         };
         let items = vec![
-            row("Open", MenuAction::OpenFolder(folder.to_owned(), Intent::Plain)),
+            row(
+                "Open",
+                MenuAction::OpenFolder(folder.to_owned(), Intent::Plain),
+            ),
             row(
                 "Rename",
                 MenuAction::OpenFolder(folder.to_owned(), Intent::Rename),
@@ -312,6 +387,7 @@ impl Menus {
         window: WindowId,
         minimised: bool,
         (maximised, fullscreen): (bool, bool),
+        workspaces: &[(usize, String)],
         at: (f64, f64),
         now: Instant,
     ) {
@@ -335,6 +411,15 @@ impl Menus {
             } else {
                 row("Fullscreen", Act::Fullscreen(window, true))
             });
+        }
+        if !workspaces.is_empty() {
+            items.push(desk_menu_separator());
+            for (place, name) in workspaces {
+                items.push(row(
+                    &format!("Move to {name}"),
+                    Act::MoveToWorkspace(window, *place),
+                ));
+            }
         }
         items.push(desk_menu_separator());
         items.push(row("Close", Act::Close(window)));
@@ -429,16 +514,39 @@ impl Menus {
 
     pub fn next_frame_due(&self) -> Option<Instant> {
         let poll = Instant::now() + POLL;
-        let due = |open: &Open| {
-            open.root
-                .next_frame_due()
-                .map_or(poll, |due| due.min(poll))
-        };
+        let due = |open: &Open| open.root.next_frame_due().map_or(poll, |due| due.min(poll));
         self.open
             .iter()
             .map(due)
             .chain(self.retired.iter().map(|(open, _)| due(open)))
             .min()
+    }
+}
+
+/// A player's card in a menu: it reads what the menu last knew of the player, so its time and buttons follow the player while the
+/// menu stays open.
+#[derive(Clone)]
+struct LiveMedia {
+    views: State<Vec<MediaView>>,
+    index: usize,
+    on_action: EventHandler<MediaAction>,
+}
+
+impl PartialEq for LiveMedia {
+    fn eq(&self, other: &Self) -> bool {
+        self.views == other.views && self.index == other.index && self.on_action == other.on_action
+    }
+}
+
+impl Component for LiveMedia {
+    fn render(&self) -> impl IntoElement {
+        let view = self
+            .views
+            .read()
+            .get(self.index)
+            .cloned()
+            .unwrap_or_default();
+        media_card(view, self.on_action.clone())
     }
 }
 
@@ -486,12 +594,20 @@ fn app_rows(menu: &AppMenu, ask: &(impl Fn(MenuAction) + Clone + 'static)) -> Ve
                 })
                 .icon(menu.icon.clone())
                 .selected(row.selected)
-                .button(desk_row_button(RowGlyph::More, "Window actions", move |()| {
-                    more(MenuAction::WindowActions(id, (0.0, 0.0)));
-                }))
-                .button(desk_row_button(RowGlyph::Close, "Close window", move |()| {
-                    close(MenuAction::CloseWindow(id));
-                })),
+                .button(desk_row_button(
+                    RowGlyph::More,
+                    "Window actions",
+                    move |()| {
+                        more(MenuAction::WindowActions(id, (0.0, 0.0)));
+                    },
+                ))
+                .button(desk_row_button(
+                    RowGlyph::Close,
+                    "Close window",
+                    move |()| {
+                        close(MenuAction::CloseWindow(id));
+                    },
+                )),
             );
         }
         if menu.loading {
@@ -520,7 +636,22 @@ fn window_row_tops(menu: &AppMenu) -> Vec<(WindowId, f32)> {
     const SEPARATOR: f32 = 8.0;
     const SECTION: f32 = 21.0;
     const GAP: f32 = 2.0;
-    let mut top = ROW + GAP;
+    let mut top = 0.0;
+    if !menu.players.is_empty() {
+        top += menu.players.len() as f32 * (MEDIA_HEIGHT + GAP) + SEPARATOR + GAP;
+    }
+    if !menu.cards.is_empty() {
+        for card in &menu.cards {
+            let view = NoteView {
+                summary: card.summary.clone(),
+                body: card.body.clone(),
+                ..NoteView::default()
+            };
+            top += note_height(&view) + GAP;
+        }
+        top += SEPARATOR + GAP;
+    }
+    top += ROW + GAP;
     if menu.has_entry {
         top += ROW + GAP;
     }
