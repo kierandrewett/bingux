@@ -1444,14 +1444,31 @@ pub const MENU_CARDS: &[Spec] = &[
             |_: MediaAction| {},
         )))
     }),
-    Spec::forced("A notification of the app", || {
-        on_stage(rect().width(Size::px(304.0)).child(note_card(NoteView {
-            summary: "Lunch".into(),
-            body: "One o'clock, as usual. Bring the notes from the last meeting.".into(),
-            icon: "mail-unread".into(),
-            age: "2 minutes ago".into(),
-        })))
-    }),
+    Spec::forced(
+        "A notification of the app: the header, the text and a button",
+        || {
+            on_stage(
+                rect().width(Size::px(304.0)).child(
+                    notification_card(CardData {
+                        app_name: "Mail".into(),
+                        icon: "mail-unread".into(),
+                        summary: "Lunch".into(),
+                        body: "One o'clock, as usual. Bring the notes from the last meeting."
+                            .into(),
+                        time: "13:05".into(),
+                        time_spoken: "13:05".into(),
+                        actions: vec![CardAction {
+                            key: "reply".into(),
+                            label: "Reply".into(),
+                        }],
+                        clickable: true,
+                        ..CardData::default()
+                    })
+                    .in_menu(304.0),
+                ),
+            )
+        },
+    ),
 ];
 
 // ---- The window switcher, the dialog and the display label ---------------------

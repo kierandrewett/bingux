@@ -3788,19 +3788,6 @@ fn media_specimen() -> Element {
     media_card(media_view(), |_: MediaAction| {}).into_element()
 }
 
-fn note_view() -> NoteView {
-    NoteView {
-        summary: "Lunch".into(),
-        body: "One o'clock, as usual.".into(),
-        icon: "mail-unread".into(),
-        age: "2 minutes ago".into(),
-    }
-}
-
-fn note_specimen() -> Element {
-    note_card(note_view()).into_element()
-}
-
 #[test]
 fn a_media_card_says_the_time_as_minutes_and_two_digit_seconds() {
     assert_eq!(time_label(0.0), "0:00");
@@ -3839,37 +3826,179 @@ fn a_media_card_is_the_raised_card_with_an_accent_play_button() {
     }
 }
 
-/// A card is as tall as `note_height` says, so a menu can leave room for it: the padding, a summary line and the body's three.
+thread_local! {
+    static MEDIA_ASKED: std::cell::RefCell<Vec<MediaAction>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn media_asking() -> Element {
+    media_card(media_view(), |action: MediaAction| {
+        MEDIA_ASKED.with(|asked| asked.borrow_mut().push(action));
+    })
+    .accent(Color::from_rgb(0xe0, 0x30, 0x30))
+    .into_element()
+}
+
+/// `seek.pressed` of `MediaControls.qml`: taking the seek bar says it is held, a seek follows the pointer, and letting go says
+/// it is free again, so the host leaves the playhead alone in between. The bar's fill is the card's own accent.
 #[test]
-fn a_notification_card_is_as_tall_as_note_height_says() {
-    let view = note_view();
-    let height = note_height(&view);
-    let bare = note_height(&NoteView {
-        body: String::new(),
-        ..note_view()
-    });
-    assert!(height > bare, "the body takes room");
-    assert!(bare >= 24.0 + 14.0, "the summary line is 14 px or more");
-    for (scheme, flat, scale) in LOOKS {
-        let mut shot = render(
-            "note-card",
-            note_specimen,
-            (304.0 + 2.0 * M, height + 2.0 * M),
-            scale,
-            scheme,
-            flat,
-        );
-        let tokens = shot.tokens();
-        assert_close(
-            "inside its foot",
-            shot.at(M + 6.0, M + height - 3.0),
-            on_stage(&tokens, DeskPaint::Elevated),
-        );
-        assert_close(
-            "past it",
-            shot.at(M + 6.0, M + height + 3.0),
-            DeskPaint::Stage.color(&tokens),
-        );
-        shot.show("note");
+fn holding_the_seek_bar_of_a_card_says_so_and_seeks() {
+    MEDIA_ASKED.with(|asked| asked.borrow_mut().clear());
+    let mut shot = render(
+        "media-seek",
+        media_asking,
+        (304.0 + 2.0 * M, MEDIA_HEIGHT + 2.0 * M),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let bar = (M + 150.0, M + 12.0 + 72.0 + 8.0 + 12.0);
+    shot.hover(bar.0, bar.1);
+    shot.press(bar.0, bar.1);
+    let held = MEDIA_ASKED.with(|asked| asked.borrow().clone());
+    assert!(
+        matches!(held.first(), Some(MediaAction::Scrub(true))),
+        "taking the bar says so first: {held:?}"
+    );
+    assert!(
+        held.iter()
+            .any(|action| matches!(action, MediaAction::Seek(_))),
+        "and seeks: {held:?}"
+    );
+    shot.release(bar.0, bar.1);
+    let all = MEDIA_ASKED.with(|asked| asked.borrow().clone());
+    assert!(
+        matches!(all.last(), Some(MediaAction::Scrub(false))),
+        "letting go says so last: {all:?}"
+    );
+}
+
+/// What a menu's notification card shows: a sender with a body and one button.
+fn menu_note(summary: &str, body: &str, actions: &[(&str, &str)]) -> CardData {
+    CardData {
+        app_name: "Mail".to_owned(),
+        icon: String::new(),
+        summary: summary.to_owned(),
+        body: body.to_owned(),
+        time: "13:05".to_owned(),
+        time_spoken: "Sat 20 Dec, 13:05".to_owned(),
+        actions: actions
+            .iter()
+            .map(|(key, label)| CardAction {
+                key: (*key).to_owned(),
+                label: (*label).to_owned(),
+            })
+            .collect(),
+        clickable: true,
+        ..CardData::default()
     }
+}
+
+thread_local! {
+    static MENU_NOTE: std::cell::RefCell<CardData> = std::cell::RefCell::new(CardData::default());
+    static MENU_DISMISSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static MENU_ACTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn menu_note_specimen() -> Element {
+    notification_card(MENU_NOTE.with(|data| data.borrow().clone()))
+        .in_menu(304.0)
+        .on_dismiss(|()| MENU_DISMISSED.with(|n| n.set(n.get() + 1)))
+        .on_action(|key: String| MENU_ACTED.with(|keys| keys.borrow_mut().push(key)))
+        .into_element()
+}
+
+/// A card in a menu is as tall as `menu_card_height` says, so a menu can leave room for it: its padding, the header, the
+/// summary's lines, the body's up to three and the rows of buttons.
+#[test]
+fn a_notification_card_in_a_menu_is_as_tall_as_menu_card_height_says() {
+    let long = "A body that runs on and on, long enough to wrap onto a second line and then a third one, \
+                and past that onto a fourth that the card does not show.";
+    let cases = [
+        menu_note("Lunch", "", &[]),
+        menu_note("Lunch", "One o'clock, as usual.", &[]),
+        menu_note("Lunch", long, &[]),
+        menu_note("Lunch", "One o'clock.", &[("reply", "Reply")]),
+        menu_note(
+            "Re: a subject long enough that it needs a second line to be read in full",
+            long,
+            &[
+                ("reply", "Reply"),
+                ("archive", "Archive"),
+                ("snooze", "Snooze"),
+            ],
+        ),
+    ];
+    let mut heights = Vec::new();
+    for data in cases {
+        let height = menu_card_height(&data, 304.0);
+        heights.push(height);
+        MENU_NOTE.with(|note| *note.borrow_mut() = data);
+        for (scheme, flat, scale) in LOOKS {
+            let mut shot = render(
+                "menu-note",
+                menu_note_specimen,
+                (304.0 + 2.0 * M, height + 2.0 * M),
+                scale,
+                scheme,
+                flat,
+            );
+            let tokens = shot.tokens();
+            assert_close(
+                "inside its foot",
+                shot.at(M + 6.0, M + height - 3.0),
+                on_stage(&tokens, DeskPaint::Elevated),
+            );
+            assert_close(
+                "inside its head",
+                shot.at(M + 6.0, M + 3.0),
+                on_stage(&tokens, DeskPaint::Elevated),
+            );
+            shot.show("menu-note");
+        }
+    }
+    assert!(heights[1] > heights[0], "a body takes room: {heights:?}");
+    assert!(
+        heights[2] > heights[1],
+        "a longer body takes more: {heights:?}"
+    );
+    assert!(heights[3] > heights[1], "a button takes a row: {heights:?}");
+    assert!(
+        heights[4] > heights[2],
+        "two summary lines and three buttons: {heights:?}"
+    );
+}
+
+/// The close button of a card in a menu shows while the pointer is on the card and dismisses it; a button of the card
+/// reports its key; neither reaches a menu row under them.
+#[test]
+fn a_notification_card_in_a_menu_has_a_close_button_and_action_buttons() {
+    MENU_NOTE.with(|note| {
+        *note.borrow_mut() = menu_note("Lunch", "One o'clock, as usual.", &[("reply", "Reply")]);
+    });
+    MENU_DISMISSED.with(|n| n.set(0));
+    MENU_ACTED.with(|keys| keys.borrow_mut().clear());
+    let height = menu_card_height(&MENU_NOTE.with(|note| note.borrow().clone()), 304.0);
+    let mut shot = render(
+        "menu-note-buttons",
+        menu_note_specimen,
+        (304.0 + 2.0 * M, height + 2.0 * M),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    shot.show("rest");
+    // The close button: 16 px in from the right, centred in the 32 px header under 16 px of padding.
+    let close = (M + 304.0 - 32.0, M + 32.0);
+    shot.hover(M + 100.0, M + 40.0);
+    shot.show("hovered");
+    shot.hover(close.0, close.1);
+    shot.press(close.0, close.1);
+    shot.release(close.0, close.1);
+    assert_eq!(MENU_DISMISSED.with(std::cell::Cell::get), 1);
+    // "Reply": under the body, in the column right of the 32 px icon.
+    let reply = (M + 16.0 + 32.0 + 8.0 + 20.0, M + height - 16.0 - 18.0);
+    shot.hover(reply.0, reply.1);
+    shot.press(reply.0, reply.1);
+    shot.release(reply.0, reply.1);
+    assert_eq!(MENU_ACTED.with(|keys| keys.borrow().clone()), ["reply"]);
 }

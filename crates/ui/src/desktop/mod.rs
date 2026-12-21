@@ -27,13 +27,14 @@
 //! [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
 //! [`Tokens::desktop`]: crate::theme::Tokens::desktop
 
+mod accent;
 mod bar;
 mod cards;
 mod control;
 mod count;
+mod dialog;
 mod dock;
 mod folder;
-mod dialog;
 mod label;
 mod marquee;
 pub(crate) mod menu;
@@ -51,18 +52,17 @@ mod tooltip;
 #[cfg(all(test, feature = "testing"))]
 mod tests;
 
+pub use accent::{IconAccent, icon_accent};
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
-pub use cards::{
-    MEDIA_HEIGHT, MediaAction, MediaCard, MediaView, NoteCard, NoteView, media_card, note_card,
-    note_height, time_label,
-};
+pub use cards::{MEDIA_HEIGHT, MediaAction, MediaCard, MediaView, media_card, time_label};
 pub use control::{
     ButtonTone, ControlState, DeskButton, control_surface, control_switch, desk_button,
     segment_rail, state_fill,
 };
 pub use count::{AnimatedCount, animated_count};
+pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
 pub use dock::{
     AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, Indicators, LoadingPill, Mini,
     Plate, Tile, dock_strip,
@@ -72,7 +72,6 @@ pub use folder::{
     FolderCardView, FolderChrome, OptionsTarget, PAGE_SIZE as FOLDER_PAGE_SIZE,
     RADIUS as FOLDER_RADIUS, Rename, folder_card,
 };
-pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeText, marquee_text};
 pub use menu::{
@@ -82,7 +81,7 @@ pub use menu::{
 };
 pub use notification::{
     CARD_WIDTH, CardAction, CardData, CardFill, DISMISS_DISTANCE, GroupToggle, NotificationCard,
-    Swipe, notification_card,
+    Swipe, menu_card_height, notification_card,
 };
 pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
 pub use osd::{OsdCard, OsdReading, osd_card};

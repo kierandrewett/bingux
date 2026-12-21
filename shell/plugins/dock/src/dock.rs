@@ -284,6 +284,15 @@ impl Dock {
         self.notifications = notifications;
     }
 
+    /// How far into the track each player that plays is, by bus name.
+    pub fn set_positions(&mut self, positions: &[(String, f64)]) {
+        for (bus, position) in positions {
+            if let Some(player) = self.players.iter_mut().find(|player| &player.id == bus) {
+                player.position = *position;
+            }
+        }
+    }
+
     pub fn set_players(&mut self, players: Vec<Player>) {
         self.players = players;
     }

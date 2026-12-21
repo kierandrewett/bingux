@@ -1,22 +1,21 @@
-//! The cards of the dock's app menu: a media player's controls (`MediaControls.qml`) and one notification
-//! (`NotificationStack.qml` in history mode, on the menu's raised card colour).
+//! The player card of the dock's app menu: a media player's controls (`MediaControls.qml`) on the menu's raised card colour.
 //!
-//! Both are drawn from what a host reads and report what the person did as a message; neither has a player or a notification
-//! store, so a test and the taxonomy show every state. A card is whole-width content of a menu
-//! ([`desk_menu_content`](super::desk_menu_content)): [`MEDIA_HEIGHT`] and [`note_height`] say how tall each is.
+//! It is drawn from what a host reads and reports what the person did as a message; it has no player, so a test and the
+//! taxonomy show every state. The card is whole-width content of a menu ([`desk_menu_content`](super::desk_menu_content)):
+//! [`MEDIA_HEIGHT`] says how tall it is. A notification of the same menu is [`NotificationCard`](super::NotificationCard)
+//! in its menu form, [`menu_card_height`](super::menu_card_height) tall.
 
 use freya::prelude::*;
 
-use crate::app_icon::app_icon;
 use crate::component::ComponentName;
 
+use super::accent::icon_accent;
 use super::marquee::marquee_text;
 use super::slider::seek_slider;
 use super::symbolic::symbolic_icon;
-use crate::style::desktop::{DESK_CAPTION, DESK_HEADING, DESK_TEXT, space};
+use crate::style::desktop::{DESK_CAPTION, DESK_HEADING, space};
 use crate::style::*;
 use crate::surface::{Interaction, ink_on, mix, use_tokens};
-use crate::typography::Ink;
 
 /// The corner radius of a card inside a menu: `Theme.menuWidgetRadius`, the menu's 20 less its 8 px inset (`insetRadius(20, 8)`).
 const RADIUS: f32 = 12.0;
@@ -58,6 +57,9 @@ pub enum MediaAction {
     Next,
     /// Seek to a position, in seconds.
     Seek(f64),
+    /// The seek bar was taken (`true`) or let go (`false`): while it is held the host leaves its position alone
+    /// (`seek.pressed`).
+    Scrub(bool),
 }
 
 /// What a player card shows. `position` and `length` are seconds; a `length` of 0 has no seek bar and no times.
@@ -88,11 +90,12 @@ pub fn time_label(seconds: f64) -> String {
     format!("{}:{:02}", total / 60, total % 60)
 }
 
-/// A media player's card in the colours of its app's icon (`accent`, or the desktop's own when `None`).
+/// A media player's card, in the desktop's accent until [`MediaCard::icon`] or [`MediaCard::accent`] says another.
 pub fn media_card(view: MediaView, on_action: impl Into<EventHandler<MediaAction>>) -> MediaCard {
     MediaCard {
         view,
         accent: None,
+        icon: None,
         on_action: on_action.into(),
     }
 }
@@ -102,13 +105,21 @@ pub fn media_card(view: MediaView, on_action: impl Into<EventHandler<MediaAction
 pub struct MediaCard {
     view: MediaView,
     accent: Option<Color>,
+    icon: Option<String>,
     on_action: EventHandler<MediaAction>,
 }
 
 impl MediaCard {
-    /// The fill of the play button and the seek bar, as the app's icon gives it.
+    /// The fill of the play button and the seek bar, as a colour: it wins over [`MediaCard::icon`].
     pub fn accent(mut self, accent: Color) -> Self {
         self.accent = Some(accent);
+        self
+    }
+
+    /// The card takes its colours from the icon `name` of the application it is shown for (`accent: appIcon.accentColor`
+    /// in `DockAppMenu.qml`).
+    pub fn icon(mut self, name: impl Into<String>) -> Self {
+        self.icon = Some(name.into());
         self
     }
 }
@@ -117,7 +128,11 @@ impl Component for MediaCard {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let view = &self.view;
-        let accent = self.accent.unwrap_or_else(|| Paint::Accent.color(&tokens));
+        let desktop = Paint::Accent.color(&tokens);
+        let accent = self.accent.unwrap_or_else(|| match &self.icon {
+            Some(name) => icon_accent(name, DeskPaint::Elevated.color(&tokens), desktop).color,
+            None => desktop,
+        });
         let has_time = view.length > 0.0;
         let art: Element = if view.art.is_empty() {
             rect()
@@ -172,6 +187,7 @@ impl Component for MediaCard {
             .child(art)
             .child(text);
         let on_seek = self.on_action.clone();
+        let on_hold = self.on_action.clone();
         let seek = rect()
             .tw(&tokens, &[w_full(), h(Dim::Box6)])
             .maybe(has_time, |row| {
@@ -182,7 +198,8 @@ impl Component for MediaCard {
                     .range(0.0, view.length)
                     .step(1.0)
                     .enabled(view.can_seek)
-                    .accent(Paint::Accent)
+                    .accent_colour(accent)
+                    .on_hold(move |held: bool| on_hold.call(MediaAction::Scrub(held)))
                     .label(words::POSITION),
                 )
             });
@@ -358,100 +375,5 @@ impl Component for TransportButton {
                 on_press.call(());
             })
         })
-    }
-}
-
-/// What a notification card shows.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct NoteView {
-    pub summary: String,
-    pub body: String,
-    /// An icon name or an absolute path, or empty for the sender's own.
-    pub icon: String,
-    /// How long ago, as words, or empty.
-    pub age: String,
-}
-
-/// The text sizes and the leading of a notification card.
-const SUMMARY_PX: f32 = 14.0;
-const BODY_PX: f32 = 12.0;
-const LEADING: f32 = 1.21;
-/// The lines of a card's body.
-const NOTE_BODY_LINES: usize = 3;
-
-/// How tall a notification card is: its padding and the summary line, and the body's lines when there is a body.
-pub fn note_height(view: &NoteView) -> f32 {
-    // The sizes of `DESK_TEXT` (14 px) and `DESK_CAPTION` (12 px) at the desktop's 1.21 leading, as numbers: the height is asked
-    // outside a render, where a text style cannot read its size from the tokens.
-    let summary = SUMMARY_PX * LEADING;
-    let body = if view.body.is_empty() {
-        0.0
-    } else {
-        GAP / 2.0 + BODY_PX * LEADING * NOTE_BODY_LINES as f32
-    };
-    PAD + summary + body + PAD
-}
-
-/// A notification of an app, as the dock's app menu lists it.
-pub fn note_card(view: NoteView) -> NoteCard {
-    NoteCard { view }
-}
-
-/// See [`note_card`].
-#[derive(PartialEq)]
-pub struct NoteCard {
-    view: NoteView,
-}
-
-impl Component for NoteCard {
-    fn render(&self) -> impl IntoElement {
-        let tokens = use_tokens();
-        let view = &self.view;
-        let height = note_height(view);
-        let heading = rect()
-            .tw(
-                &tokens,
-                &[flex_row(), w_full(), items(Align::Center), gap(S2)],
-            )
-            .maybe(!view.icon.is_empty(), |row| {
-                row.child(app_icon(view.icon.clone(), IconSize::Row))
-            })
-            .child(
-                rect().tw(&tokens, &[w_flex()]).child(
-                    DESK_TEXT
-                        .in_ink(Ink::Desk(DeskPaint::Text))
-                        .label(&tokens, view.summary.clone())
-                        .max_lines(1)
-                        .text_overflow(TextOverflow::Ellipsis),
-                ),
-            )
-            .maybe(!view.age.is_empty(), |row| {
-                row.child(DESK_CAPTION.label(&tokens, view.age.clone()).max_lines(1))
-            });
-        rect()
-            .component("NoteCard")
-            .a11y_alt(format!("{}. {}", view.summary, view.body))
-            .tw(
-                &tokens,
-                &[
-                    flex_col(),
-                    w_full(),
-                    h_auto(),
-                    px(space::PAD),
-                    py(space::PAD),
-                    bg(Paint::Desk(DeskPaint::Elevated)),
-                    rounded_px(RADIUS),
-                ],
-            )
-            .height(Size::px(height))
-            .child(heading)
-            .maybe(!view.body.is_empty(), |card| {
-                card.child(
-                    DESK_CAPTION
-                        .label(&tokens, view.body.clone())
-                        .max_lines(NOTE_BODY_LINES)
-                        .text_overflow(TextOverflow::Ellipsis),
-                )
-            })
     }
 }

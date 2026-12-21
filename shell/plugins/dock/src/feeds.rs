@@ -10,6 +10,10 @@ use crate::matching::{Card, Notification, Stream};
 
 /// The export of the notifications plugin that answers the per-sender counts and newest cards.
 pub const APPS_EXPORT: &str = "bingux.notifications.apps";
+/// The export that dismisses a card (its id), as the card's close button does.
+pub const DISMISS_EXPORT: &str = "bingux.notifications.dismiss";
+/// The export that clicks a card or presses one of its buttons (its id, and the button's key or `default`).
+pub const INVOKE_EXPORT: &str = "bingux.notifications.invoke";
 /// The event the notifications plugin emits when the answer of [`APPS_EXPORT`] has changed.
 pub const CHANGED_EVENT: &str = "bingux.notifications.changed";
 /// How many cards of a sender the dock reads at most.
@@ -56,6 +60,36 @@ pub fn parse_apps(text: &str) -> Vec<Notification> {
                                     body: text_of(card, "body"),
                                     icon: text_of(card, "icon"),
                                     time_ms: number_of(card, "time_ms"),
+                                    app_name: text_of(card, "app_name"),
+                                    time: text_of(card, "time"),
+                                    time_spoken: text_of(card, "time_spoken"),
+                                    image: card
+                                        .get("image")
+                                        .and_then(serde_json::Value::as_str)
+                                        .map(str::to_owned),
+                                    large_image: card
+                                        .get("large_image")
+                                        .and_then(serde_json::Value::as_bool)
+                                        .unwrap_or_default(),
+                                    actions: card
+                                        .get("actions")
+                                        .and_then(serde_json::Value::as_array)
+                                        .map(|actions| {
+                                            actions
+                                                .iter()
+                                                .map(|action| {
+                                                    (
+                                                        text_of(action, "key"),
+                                                        text_of(action, "label"),
+                                                    )
+                                                })
+                                                .collect()
+                                        })
+                                        .unwrap_or_default(),
+                                    clickable: card
+                                        .get("clickable")
+                                        .and_then(serde_json::Value::as_bool)
+                                        .unwrap_or_default(),
                                 })
                                 .collect()
                         })
@@ -114,7 +148,9 @@ mod tests {
     fn the_per_app_export_gives_each_sender_its_count_and_newest_cards() {
         let text = r#"{"version":1,"groups":[
             {"desktop_entry":"org.example.Mail","app_name":"Mail","unread":3,"extra":1,
-             "latest":[{"id":41,"summary":"Re: lunch","body":"Sure","icon":"mail","time_ms":1700}]},
+             "latest":[{"id":41,"summary":"Re: lunch","body":"Sure","icon":"mail","time_ms":1700,
+              "app_name":"Mail","time":"13:06","time_spoken":"Sat 20 Dec, 13:06","image":"/tmp/a.png","large_image":true,
+              "actions":[{"key":"reply","label":"Reply"}],"clickable":true}]},
             {"app_name":"Old sender","unread":1,"latest":[]}]}"#;
         assert_eq!(
             parse_apps(text),
@@ -128,7 +164,14 @@ mod tests {
                         summary: "Re: lunch".into(),
                         body: "Sure".into(),
                         icon: "mail".into(),
-                        time_ms: 1700
+                        time_ms: 1700,
+                        app_name: "Mail".into(),
+                        time: "13:06".into(),
+                        time_spoken: "Sat 20 Dec, 13:06".into(),
+                        image: Some("/tmp/a.png".into()),
+                        large_image: true,
+                        actions: vec![("reply".into(), "Reply".into())],
+                        clickable: true,
                     }]
                 },
                 Notification {

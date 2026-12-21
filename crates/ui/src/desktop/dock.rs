@@ -13,11 +13,12 @@ use freya::prelude::*;
 use crate::app_icon::app_icon;
 use crate::component::ComponentName;
 
+use super::accent::icon_accent;
 use super::count::animated_count;
 use super::symbolic::symbolic_icon;
 use crate::style::desktop::{DESK_CAPTION, DESK_TEXT_STRONG, Desk};
 use crate::style::*;
-use crate::surface::{ink_on, mix, over, use_tokens};
+use crate::surface::{mix, over, use_tokens};
 use crate::theme::{Tokens, accent_for};
 use crate::typography::Ink;
 
@@ -392,14 +393,18 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
             Some(wide),
         )
     });
-    let audio = (badges.audio > 0.0).then(|| {
+    // The audio badge and the pin preview are in the colour of the application's icon (`AppIcon.qml:124`, `Dock.qml:2327`),
+    // sampled only while one of them shows.
+    let icon_colours = (badges.audio > 0.0 || badges.pin > 0.0)
+        .then(|| icon_accent(&app.icon, DeskPaint::Elevated.color(tokens), accent));
+    let audio = icon_colours.filter(|_| badges.audio > 0.0).map(|colours| {
         badge(
             tokens,
             icon_right - BADGE + 4.0,
             icon_bottom - BADGE + 4.0,
             badges.audio,
-            accent,
-            symbolic_icon("audio-volume-high-symbolic").colour(ink_on(accent)),
+            colours.color,
+            symbolic_icon("audio-volume-high-symbolic").colour(colours.foreground),
             None,
         )
     });
@@ -414,14 +419,14 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
             None,
         )
     });
-    let pin = (badges.pin > 0.0).then(|| {
+    let pin = icon_colours.filter(|_| badges.pin > 0.0).map(|colours| {
         badge(
             tokens,
             margin - 4.0,
             margin - 4.0,
             badges.pin,
-            accent,
-            symbolic_icon("view-pin-symbolic").colour(ink_on(accent)),
+            colours.color,
+            symbolic_icon("view-pin-symbolic").colour(colours.foreground),
             None,
         )
     });

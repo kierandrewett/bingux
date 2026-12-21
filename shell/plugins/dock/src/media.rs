@@ -130,8 +130,9 @@ impl Player {
         }
     }
 
-    /// The command a button of the card means for this player (`MediaMatch.step`; the play button pauses a player that plays).
-    pub fn command(&self, action: MediaAction) -> Command {
+    /// The command a button of the card means for this player (`MediaMatch.step`; the play button pauses a player that plays), or
+    /// none for what asks nothing of it.
+    pub fn command(&self, action: MediaAction) -> Option<Command> {
         let step = |direction: f64| {
             let wanted = direction * SEEK_STEP;
             let wanted = wanted.max(-self.position);
@@ -141,7 +142,7 @@ impl Player {
                 wanted
             }
         };
-        match action {
+        Some(match action {
             MediaAction::Previous if self.seeks() => Command::SeekBy(step(-1.0)),
             MediaAction::Previous => Command::Previous,
             MediaAction::Next if self.seeks() => Command::SeekBy(step(1.0)),
@@ -149,7 +150,9 @@ impl Player {
             MediaAction::Toggle if self.playing => Command::Pause,
             MediaAction::Toggle => Command::Play,
             MediaAction::Seek(position) => Command::SeekTo(position),
-        }
+            // Holding the bar asks nothing of the player.
+            MediaAction::Scrub(_) => return None,
+        })
     }
 }
 
@@ -234,31 +237,44 @@ mod tests {
     #[test]
     fn the_buttons_seek_by_ten_seconds_for_long_video_and_step_otherwise() {
         let mut player = player();
-        assert_eq!(player.command(MediaAction::Next), Command::Next);
-        assert_eq!(player.command(MediaAction::Previous), Command::Previous);
-        player.length = 3000.0;
-        assert!(player.seeks());
-        assert_eq!(player.command(MediaAction::Next), Command::SeekBy(10.0));
+        assert_eq!(player.command(MediaAction::Next), Some(Command::Next));
         assert_eq!(
             player.command(MediaAction::Previous),
-            Command::SeekBy(-10.0)
+            Some(Command::Previous)
+        );
+        player.length = 3000.0;
+        assert!(player.seeks());
+        assert_eq!(
+            player.command(MediaAction::Next),
+            Some(Command::SeekBy(10.0))
+        );
+        assert_eq!(
+            player.command(MediaAction::Previous),
+            Some(Command::SeekBy(-10.0))
         );
         player.position = 4.0;
-        assert_eq!(player.command(MediaAction::Previous), Command::SeekBy(-4.0));
+        assert_eq!(
+            player.command(MediaAction::Previous),
+            Some(Command::SeekBy(-4.0))
+        );
         player.position = 2995.0;
-        assert_eq!(player.command(MediaAction::Next), Command::SeekBy(5.0));
+        assert_eq!(
+            player.command(MediaAction::Next),
+            Some(Command::SeekBy(5.0))
+        );
     }
 
     #[test]
     fn the_play_button_pauses_a_player_that_plays() {
         let mut player = player();
-        assert_eq!(player.command(MediaAction::Toggle), Command::Play);
+        assert_eq!(player.command(MediaAction::Toggle), Some(Command::Play));
         player.playing = true;
-        assert_eq!(player.command(MediaAction::Toggle), Command::Pause);
+        assert_eq!(player.command(MediaAction::Toggle), Some(Command::Pause));
         assert_eq!(
             player.command(MediaAction::Seek(12.0)),
-            Command::SeekTo(12.0)
+            Some(Command::SeekTo(12.0))
         );
+        assert_eq!(player.command(MediaAction::Scrub(true)), None);
     }
 
     #[test]

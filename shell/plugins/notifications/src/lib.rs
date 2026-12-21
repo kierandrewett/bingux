@@ -30,6 +30,8 @@
 //! | `bingux.notifications.archived` | event out | a toast went to the history, for the badge's echo          |
 //! | `bingux.notifications.apps`   | export | none; the senders of the history as JSON (the dock's badges and menu cards, [`senders`]) |
 //! | `bingux.notifications.changed` | event out | none; what `bingux.notifications.apps` would answer changed   |
+//! | `bingux.notifications.dismiss` | export | a card's id; `ok`, or why not (the dock's close button on a card)           |
+//! | `bingux.notifications.invoke` | export | a card's id and a button's key or `default`; `ok`, or why not                |
 
 pub mod apps;
 pub mod clock;
@@ -116,6 +118,15 @@ fn arg_text(args: &[Val], at: usize) -> String {
     }
 }
 
+/// The card a call names: its id as a number, or as the text of one.
+fn arg_card(args: &[Val], at: usize) -> Option<i64> {
+    match args.get(at) {
+        Some(Val::Int(id)) => Some(*id),
+        Some(Val::Text(text)) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
 fn status(hub: &Hub) -> String {
     format!(
         "{{\"count\":{},\"open\":{},\"doNotDisturb\":{}}}",
@@ -161,9 +172,46 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
         Ok(Val::Text(status(&hub)))
     })?;
     g.host().export(senders::EXPORT, move |_| {
-        Ok(Val::Text(
-            active().map_or_else(|| senders::answer(&[]), |hub| hub.senders()),
-        ))
+        Ok(Val::Text(active().map_or_else(
+            || senders::answer(&[], &|_| false),
+            |hub| hub.senders(),
+        )))
+    })?;
+    g.host().export(senders::DISMISS, move |args| {
+        let Some(hub) = active() else {
+            return Ok(Val::Text("not running".to_owned()));
+        };
+        let Some(id) = arg_card(args, 0) else {
+            return Ok(Val::Text(
+                "no card: the first argument is a card's id".to_owned(),
+            ));
+        };
+        Ok(Val::Text(if hub.dismiss_card(id, Instant::now()) {
+            "ok".to_owned()
+        } else {
+            format!("no card {id}")
+        }))
+    })?;
+    g.host().export(senders::INVOKE, move |args| {
+        let Some(hub) = active() else {
+            return Ok(Val::Text("not running".to_owned()));
+        };
+        let Some(id) = arg_card(args, 0) else {
+            return Ok(Val::Text(
+                "no card: the first argument is a card's id".to_owned(),
+            ));
+        };
+        let action = arg_text(args, 1);
+        if action.is_empty() {
+            return Ok(Val::Text(
+                "no action: the second argument is a button's key, or default".to_owned(),
+            ));
+        }
+        Ok(Val::Text(if hub.invoke_card(id, &action, Instant::now()) {
+            "ok".to_owned()
+        } else {
+            format!("card {id} cannot do {action}")
+        }))
     })?;
     // A dock that asked before the export existed got no answer and waits for this.
     if let Err(error) = g.host().emit_event(senders::CHANGED, &[]) {

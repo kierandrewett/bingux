@@ -132,7 +132,7 @@ The table is the starting map; each surface's agent reads its QML in full and co
 ## Notifications
 
 The notifications plugin owns the history. A plugin that shows what is in it (the dock's badges and its menu cards) reads it
-through one export and one event, never from `history.json`.
+through one export and one event, never from `history.json`, and acts on a card of it through two more exports.
 
 - **Export `bingux.notifications.apps`** takes no arguments and answers one JSON text. Ask it with `Host::call_export`: a
   plugin that starts after the notifications plugin asks once when it starts, and events are not replayed to late
@@ -142,6 +142,16 @@ through one export and one event, never from `history.json`.
   restored. A change that leaves the answer as it was (a toast going to the history, an expiry that keeps the card) emits
   nothing. The plugin emits it once more right after it registered the export, for a reader that asked before the export
   existed. A reader calls the export again on each one.
+- **Export `bingux.notifications.dismiss`** takes a card's `id` (a number, or the text of one) and dismisses that card as
+  the card's close button does: the sender is told, the card leaves the history, and `bingux.notifications.changed` is
+  emitted. The export answers the text `ok`, or `no card <id>` when the history holds no card with that id (a card that has
+  just been dismissed included).
+- **Export `bingux.notifications.invoke`** takes a card's `id` and an action: the `key` of one of the card's `actions`, or
+  `default` for a click on the card. A button's key is passed to the sender, which must still hold the notification. The
+  `default` action raises a window of the card's application, or starts the application, and calls the sender's own default
+  action, as a click on a toast does. The export answers `ok`, or `card <id> cannot do <action>` for an unknown card, for a
+  `default` that does nothing (no window, no application and no default action), and for a button of a card the sender no
+  longer holds (a card restored from an earlier session).
 
 ```json
 {
@@ -157,7 +167,14 @@ through one export and one event, never from `history.json`.
                     "summary": "Re: lunch",
                     "body": "Sure, 1pm.",
                     "icon": "mail-unread",
-                    "time_ms": 1766300000000
+                    "time_ms": 1766300000000,
+                    "app_name": "Mail",
+                    "time": "13:06",
+                    "time_spoken": "Sat 20 Dec, 13:06",
+                    "image": null,
+                    "large_image": false,
+                    "actions": [{ "key": "reply", "label": "Reply" }],
+                    "clickable": true
                 }
             ]
         }
@@ -173,7 +190,10 @@ through one export and one event, never from `history.json`.
 - `latest` holds at most 5 cards of the group, newest first: `id` (the notification service's id while it holds the
   notification; a card restored from an earlier session has a number of at least 2^32 made from its key, the same for the
   card's life), `summary` and `body` as plain text as stored (no markup), `icon` (an icon name, an absolute path or `""`)
-  and `time_ms` (Unix milliseconds).
+  and `time_ms` (Unix milliseconds). The rest is what the card of the dock's menu draws: `app_name` (the header: the sender's
+  name, else its desktop entry), `time` (`HH:mm` in local time) and `time_spoken` (what a screen reader says), `image` (a file
+  or `null`) and `large_image` (drawn wide under the text), `actions` (the sender's buttons as `key` and `label`, without its
+  default action) and `clickable` (a click on the card does something, so the `default` action of `invoke` is offered).
 - Groups are ordered by their newest card, newest first. An empty history answers `{"version":1,"groups":[]}`.
 - A reader ignores keys it does not know. The plugin adds keys under the same `version` and raises it before it removes or
   retypes one.

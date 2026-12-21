@@ -38,6 +38,18 @@ pub struct Card {
     pub icon: String,
     /// Unix milliseconds.
     pub time_ms: i64,
+    /// The header: the sender's name, else its desktop entry.
+    pub app_name: String,
+    /// `HH:mm` and what a screen reader says.
+    pub time: String,
+    pub time_spoken: String,
+    /// A picture's file, and whether the card draws it wide.
+    pub image: Option<String>,
+    pub large_image: bool,
+    /// The sender's buttons as (key, label), without its default action.
+    pub actions: Vec<(String, String)>,
+    /// A click on the card does something.
+    pub clickable: bool,
 }
 
 /// The notifications of one sender, as far as matching goes: how many there are and the newest few.

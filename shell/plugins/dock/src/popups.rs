@@ -15,19 +15,20 @@ use bingux_shell_host::{
     Attach, Blur, Border, Content, Curve, Frame, Input, Look, Modifiers, PopupMotion, Rgba, Waker,
 };
 use bingux_ui::desktop::{
-    AnchorRect, DeskMenu, DeskMenuAt, DeskMenuItem, MEDIA_HEIGHT, MediaAction, MediaView, NoteView,
-    RowGlyph, desk_menu, desk_menu_content, desk_menu_item, desk_menu_section, desk_menu_separator,
-    desk_row_button, media_card, note_card, note_height,
+    AnchorRect, CardAction, CardData, DeskMenu, DeskMenuAt, DeskMenuItem, MEDIA_HEIGHT,
+    MediaAction, MediaView, RowGlyph, desk_menu, desk_menu_content, desk_menu_item,
+    desk_menu_section, desk_menu_separator, desk_row_button, media_card, menu_card_height,
+    notification_card,
 };
 use bingux_ui::embed::view::{
     Component, ContainerSizeExt, Event, EventHandler, EventHandlersExt, IntoElement,
-    PointerEventData, State, WritableUtils, rect,
+    PointerEventData, State, WritableUtils, rect, use_side_effect_with_deps, use_state,
 };
 use bingux_ui::embed::{Appearance, PointerButton};
-use bingux_ui::format::{Moment, Relative};
 use bingux_ui::prelude::use_overlays;
 
 use crate::effects::{Effect, Intent, Place};
+use crate::matching::Card;
 use crate::media::Player;
 use crate::menus::AppMenu;
 use crate::plugin::Plugin;
@@ -96,15 +97,20 @@ pub enum MenuAction {
     Window(Act),
     /// A button of a player's card, by the player's bus name.
     Media(String, MediaAction),
+    /// The close button of a notification's card, by the card's id.
+    NoteDismiss(i64),
+    /// A click on a notification's card (`default`) or one of its buttons, by the card's id and the button's key.
+    NoteInvoke(i64, String),
 }
 
 type Queue = Rc<RefCell<Vec<MenuAction>>>;
 
-/// The root that opens the menu: a press on it shows the menu.
+/// The root that opens the menu: a press on it shows the menu, and a menu that is replaced while it is open is shown again in
+/// place, so the card follows the new rows (a dismissed notification's card goes and the menu is that much shorter).
 #[derive(Clone)]
 struct OpenMenu {
     at: DeskMenuAt,
-    menu: DeskMenu,
+    menu: State<DeskMenu>,
 }
 
 impl PartialEq for OpenMenu {
@@ -116,12 +122,21 @@ impl PartialEq for OpenMenu {
 impl Component for OpenMenu {
     fn render(&self) -> impl IntoElement {
         let overlays = use_overlays();
-        let (at, menu) = (self.at, self.menu.clone());
+        let at = self.at;
+        let menu = self.menu.read().clone();
+        let mut shown = use_state(|| false);
+        use_side_effect_with_deps(&menu, move |menu: &DeskMenu| {
+            if shown() {
+                overlays.show_desk_menu(at, menu.clone());
+            }
+        });
+        let first = menu.clone();
         rect()
             .expanded()
             .on_pointer_down(move |event: Event<PointerEventData>| {
                 event.stop_propagation();
-                overlays.show_desk_menu(at, menu.clone());
+                shown.set(true);
+                overlays.show_desk_menu(at, first.clone());
             })
     }
 }
@@ -137,6 +152,8 @@ struct Open {
     closed: Option<Instant>,
     /// Which tile's app menu it is, so the model hears when it has gone.
     app: bool,
+    /// The menu the root shows: replacing it replaces the rows of the open card.
+    menu: State<DeskMenu>,
 }
 
 /// The dock's menus on one output.
@@ -156,6 +173,10 @@ pub struct Menus {
     media: State<Vec<MediaView>>,
     /// The bus names of the players the cards are of, in the cards' order.
     players: Vec<String>,
+    /// The tile and place of the app menu that is open: what it is rebuilt from when what it shows changes.
+    app_open: Option<(String, AnchorRect)>,
+    /// A player's seek bar is held: its playhead is the person's until they let go (`seek.pressed`).
+    scrubbing: bool,
 }
 
 impl Menus {
@@ -181,6 +202,8 @@ impl Menus {
             retired: Vec::new(),
             media: State::create_global(Vec::new()),
             players: Vec::new(),
+            app_open: None,
+            scrubbing: false,
         }
     }
 
@@ -212,6 +235,7 @@ impl Menus {
 
     fn start(&mut self, at: DeskMenuAt, menu: DeskMenu, app: bool, now: Instant) {
         self.retire(now);
+        let menu = State::create_global(menu);
         let opener = OpenMenu { at, menu };
         let mut root = EmbedContent::new(
             move || opener.clone(),
@@ -238,11 +262,26 @@ impl Menus {
             seen: false,
             closed: None,
             app,
+            menu,
         });
     }
 
     /// The app menu of a tile, over it.
     pub fn open_app(&mut self, menu: &AppMenu, tile: Place, now: Instant) {
+        let (x, y) = self.local(tile.x, tile.y);
+        let anchor = AnchorRect {
+            x,
+            y,
+            width: tile.width as f32,
+            height: tile.height as f32,
+        };
+        let list = self.app_list(menu, anchor);
+        self.start(DeskMenuAt::Above(anchor), list, true, now);
+        self.app_open = Some((menu.group.clone(), anchor));
+    }
+
+    /// The rows of the app menu of a tile, as the card shows them over `anchor`.
+    fn app_list(&mut self, menu: &AppMenu, anchor: AnchorRect) -> DeskMenu {
         let ask = Self::ask(&self.queue);
         let width = if menu.notifications > 0 || !menu.players.is_empty() || !menu.cards.is_empty()
         {
@@ -253,13 +292,6 @@ impl Menus {
         self.set_media(&menu.players);
         let mut items = self.card_rows(menu, &ask);
         items.extend(app_rows(menu, &ask));
-        let (x, y) = self.local(tile.x, tile.y);
-        let anchor = AnchorRect {
-            x,
-            y,
-            width: tile.width as f32,
-            height: tile.height as f32,
-        };
         let list = desk_menu(items)
             .stack()
             .fixed_width(width)
@@ -272,9 +304,9 @@ impl Menus {
             None,
             (self.output.width as f32, self.output.height as f32),
         );
-        let left = (x + anchor.width / 2.0 - card_width / 2.0)
+        let left = (anchor.x + anchor.width / 2.0 - card_width / 2.0)
             .clamp(8.0, (self.output.width as f32 - 8.0 - card_width).max(8.0));
-        let top = (y - 8.0 - card_height).max(40.0);
+        let top = (anchor.y - 8.0 - card_height).max(40.0);
         self.points = window_row_tops(menu)
             .into_iter()
             .map(|(id, row)| {
@@ -288,7 +320,33 @@ impl Menus {
                 )
             })
             .collect();
-        self.start(DeskMenuAt::Above(anchor), list, true, now);
+        list
+    }
+
+    /// The group of the app menu that is open and has not begun to close.
+    pub fn open_group(&self) -> Option<&str> {
+        self.open
+            .as_ref()
+            .filter(|open| open.app && open.closed.is_none())?;
+        self.app_open.as_ref().map(|(group, _)| group.as_str())
+    }
+
+    /// The app menu that is open is shown again with what `menu` holds now: a card that has gone is not there, one that came is,
+    /// and the card is as tall as its rows. `menu` is of the same tile.
+    pub fn refresh_app(&mut self, menu: &AppMenu) {
+        let Some((group, anchor)) = self.app_open.clone() else {
+            return;
+        };
+        let Some(mut state) = self
+            .open
+            .as_ref()
+            .filter(|open| open.app && open.closed.is_none() && group == menu.group)
+            .map(|open| open.menu)
+        else {
+            return;
+        };
+        let list = self.app_list(menu, anchor);
+        state.set(list);
     }
 
     /// What the player cards draw now.
@@ -301,7 +359,44 @@ impl Menus {
         }
     }
 
-    /// Whether the app menu that is open has player cards: they are read again while it is.
+    /// How far into the track each player is, by bus name: the playhead of each card that plays.
+    pub fn set_positions(&mut self, positions: &[(String, f64)]) {
+        let mut views = self.media.peek().clone();
+        for (bus, position) in positions {
+            let Some(view) = self
+                .players
+                .iter()
+                .position(|id| id == bus)
+                .and_then(|index| views.get_mut(index))
+            else {
+                continue;
+            };
+            view.position = position.clamp(0.0, view.length.max(0.0));
+        }
+        let mut media = self.media;
+        if *media.peek() != views {
+            media.set(views);
+        }
+    }
+
+    /// The seek bar of a card was taken or let go.
+    pub fn set_scrub(&mut self, held: bool) {
+        self.scrubbing = held;
+    }
+
+    /// Whether the app menu that is open has a player card whose playhead moves: one that plays a track of known length, its
+    /// seek bar not held (`MediaControls.qml:140`).
+    pub fn playhead_running(&self) -> bool {
+        self.shows_media()
+            && !self.scrubbing
+            && self
+                .media
+                .peek()
+                .iter()
+                .any(|view| view.playing && view.length > 0.0)
+    }
+
+    /// Whether the app menu that is open has player cards.
     pub fn shows_media(&self) -> bool {
         self.open.as_ref().is_some_and(|open| open.app) && !self.players.is_empty()
     }
@@ -319,6 +414,7 @@ impl Menus {
             let card = LiveMedia {
                 views: self.media,
                 index,
+                icon: menu.icon.clone(),
                 on_action: EventHandler::from(move |action: MediaAction| {
                     ask(MenuAction::Media(bus.clone(), action));
                 }),
@@ -328,18 +424,23 @@ impl Menus {
         if !menu.players.is_empty() {
             items.push(desk_menu_separator());
         }
-        let now = Moment::now();
+        // Each card is as wide as the menu's rows (the card's 8 px inset on both sides).
+        let width = WIDE - 16.0;
         for card in &menu.cards {
-            let view = NoteView {
-                summary: card.summary.clone(),
-                body: card.body.clone(),
-                icon: card.icon.clone(),
-                age: Relative::new(Moment::from_unix_millis(card.time_ms))
-                    .now(now)
-                    .format(),
-            };
-            let height = note_height(&view);
-            items.push(desk_menu_content(note_card(view).into_element(), height));
+            let data = card_data(card);
+            let height = menu_card_height(&data, width);
+            let (id, clickable) = (card.id, card.clickable);
+            let (dismiss, invoke, activate) = (ask.clone(), ask.clone(), ask.clone());
+            let mut element = notification_card(data)
+                .in_menu(width)
+                .on_dismiss(move |()| dismiss(MenuAction::NoteDismiss(id)))
+                .on_action(move |key: String| invoke(MenuAction::NoteInvoke(id, key)));
+            if clickable {
+                element = element.on_activate(move |()| {
+                    activate(MenuAction::NoteInvoke(id, "default".to_owned()));
+                });
+            }
+            items.push(desk_menu_content(element.into_element(), height));
         }
         if !menu.cards.is_empty() {
             items.push(desk_menu_separator());
@@ -529,12 +630,17 @@ impl Menus {
 struct LiveMedia {
     views: State<Vec<MediaView>>,
     index: usize,
+    /// The icon of the application the menu is of: the card is in its colour.
+    icon: String,
     on_action: EventHandler<MediaAction>,
 }
 
 impl PartialEq for LiveMedia {
     fn eq(&self, other: &Self) -> bool {
-        self.views == other.views && self.index == other.index && self.on_action == other.on_action
+        self.views == other.views
+            && self.index == other.index
+            && self.icon == other.icon
+            && self.on_action == other.on_action
     }
 }
 
@@ -546,7 +652,7 @@ impl Component for LiveMedia {
             .get(self.index)
             .cloned()
             .unwrap_or_default();
-        media_card(view, self.on_action.clone())
+        media_card(view, self.on_action.clone()).icon(self.icon.clone())
     }
 }
 
@@ -642,12 +748,7 @@ fn window_row_tops(menu: &AppMenu) -> Vec<(WindowId, f32)> {
     }
     if !menu.cards.is_empty() {
         for card in &menu.cards {
-            let view = NoteView {
-                summary: card.summary.clone(),
-                body: card.body.clone(),
-                ..NoteView::default()
-            };
-            top += note_height(&view) + GAP;
+            top += menu_card_height(&card_data(card), WIDE - 16.0) + GAP;
         }
         top += SEPARATOR + GAP;
     }
@@ -665,4 +766,27 @@ fn window_row_tops(menu: &AppMenu) -> Vec<(WindowId, f32)> {
         .enumerate()
         .map(|(index, row)| (row.id, top + index as f32 * (ROW + GAP)))
         .collect()
+}
+
+/// What a notification's card of the menu shows.
+fn card_data(card: &Card) -> CardData {
+    CardData {
+        app_name: card.app_name.clone(),
+        icon: card.icon.clone(),
+        summary: card.summary.clone(),
+        body: card.body.clone(),
+        time: card.time.clone(),
+        time_spoken: card.time_spoken.clone(),
+        image: card.image.clone(),
+        large_image: card.large_image,
+        actions: card
+            .actions
+            .iter()
+            .map(|(key, label)| CardAction {
+                key: key.clone(),
+                label: label.clone(),
+            })
+            .collect(),
+        clickable: card.clickable,
+    }
 }

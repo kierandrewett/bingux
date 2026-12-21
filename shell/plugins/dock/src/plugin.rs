@@ -42,8 +42,9 @@ const POLL: Duration = Duration::from_millis(500);
 /// The least time between two turns of a motion: 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
 const POLL_APPS: Duration = Duration::from_secs(2);
-/// How often the players are read again while an app menu with their cards is open: the card's time moves by the second.
-const MEDIA_POLL: Duration = Duration::from_millis(500);
+/// How often a player card's playhead moves under reduced motion (`MediaControls.qml:143-146`: a one second timer). Otherwise
+/// it moves every frame, as the QML's frame animation does (`MediaControls.qml:139-142`).
+const PLAYHEAD_REDUCED: Duration = Duration::from_millis(1000);
 
 /// Where the surfaces are, as last told to the host.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -395,14 +396,15 @@ impl Plugin {
 
     /// Runs the menus' roots, and tells the model when one has gone.
     pub fn menus_tick(self: &Rc<Self>, now: Instant) {
-        let shows_media = self.menus.borrow().as_ref().is_some_and(Menus::shows_media);
-        if shows_media && now.duration_since(self.media_read.get()) >= MEDIA_POLL {
+        if let Some(interval) = self.playhead_interval()
+            && now.duration_since(self.media_read.get()) >= interval
+        {
             self.media_read.set(now);
-            let players = self.backend.players();
+            let positions = self.backend.positions();
             if let Some(menus) = self.menus.borrow_mut().as_mut() {
-                menus.set_media(&players);
+                menus.set_positions(&positions);
             }
-            self.dock.borrow_mut().set_players(players);
+            self.dock.borrow_mut().set_positions(&positions);
         }
         let gone = self
             .menus
@@ -450,6 +452,12 @@ impl Plugin {
             }
             MenuAction::Window(act) => self.dock.borrow_mut().window_act(act),
             MenuAction::Media(bus, action) => {
+                if let bingux_ui::desktop::MediaAction::Scrub(held) = action {
+                    if let Some(menus) = self.menus.borrow_mut().as_mut() {
+                        menus.set_scrub(held);
+                    }
+                    return;
+                }
                 let player = self
                     .dock
                     .borrow()
@@ -458,7 +466,24 @@ impl Plugin {
                     .find(|player| player.id == bus)
                     .cloned();
                 if let Some(player) = player {
-                    self.backend.media_command(&bus, player.command(action));
+                    // The bar follows the pointer at once, as the QML's slider does while it is held.
+                    if let bingux_ui::desktop::MediaAction::Seek(position) = action
+                        && let Some(menus) = self.menus.borrow_mut().as_mut()
+                    {
+                        menus.set_positions(&[(bus.clone(), position)]);
+                    }
+                    if let Some(command) = player.command(action) {
+                        self.backend.media_command(&bus, command);
+                    }
+                }
+            }
+            MenuAction::NoteDismiss(id) => self.backend.dismiss_notification(id),
+            MenuAction::NoteInvoke(id, key) => {
+                self.backend.invoke_notification(id, &key);
+                if key == "default"
+                    && let Some(menus) = self.menus.borrow_mut().as_mut()
+                {
+                    menus.close();
                 }
             }
             MenuAction::WindowActions(id, _) => {
@@ -505,7 +530,68 @@ impl Plugin {
     pub fn set_notifications(self: &Rc<Self>, notifications: Vec<crate::matching::Notification>) {
         let now = Instant::now();
         self.dock.borrow_mut().set_notifications(notifications);
+        self.refresh_open_menu();
         self.settle(now);
+    }
+
+    /// The media service told of a change: a player came or went, or its track, playback, clock or abilities changed. The
+    /// model hears of it; an app menu that is open follows (a player that came or went adds or removes its card).
+    pub fn media_changed(self: &Rc<Self>) {
+        let players = self.backend.players();
+        let same = self
+            .dock
+            .borrow()
+            .players
+            .iter()
+            .map(|player| &player.id)
+            .eq(players.iter().map(|player| &player.id));
+        if let Some(menus) = self.menus.borrow_mut().as_mut()
+            && menus.shows_media()
+        {
+            menus.set_media(&players);
+        }
+        self.dock.borrow_mut().set_players(players);
+        if !same {
+            self.refresh_open_menu();
+        }
+    }
+
+    /// The app menu that is open is built again from what the model holds now.
+    fn refresh_open_menu(self: &Rc<Self>) {
+        let group = self
+            .menus
+            .borrow()
+            .as_ref()
+            .and_then(|menus| menus.open_group().map(str::to_owned));
+        let Some(group) = group else {
+            return;
+        };
+        let data = self.dock.borrow().app_menu(&group);
+        if let (Some(data), Some(menus)) = (data, self.menus.borrow_mut().as_mut()) {
+            menus.refresh_app(&data);
+        }
+    }
+
+    /// How often the playhead of the open player card moves, when it does: every frame, or each second under reduced motion.
+    fn playhead_interval(&self) -> Option<Duration> {
+        let running = self
+            .menus
+            .borrow()
+            .as_ref()
+            .is_some_and(Menus::playhead_running);
+        running.then(|| {
+            if self.dock.borrow().reduced {
+                PLAYHEAD_REDUCED
+            } else {
+                FRAME
+            }
+        })
+    }
+
+    /// When the playhead next moves.
+    fn playhead_due(&self) -> Option<Instant> {
+        self.playhead_interval()
+            .map(|interval| self.media_read.get() + interval)
     }
 
     pub fn set_streams(self: &Rc<Self>, streams: Vec<crate::matching::Stream>) {
@@ -979,7 +1065,8 @@ impl Content for DockContent {
             .borrow()
             .as_ref()
             .and_then(Menus::next_frame_due);
-        [model, self.inner.next_frame_due(), menus]
+        let playhead = self.plugin.playhead_due();
+        [model, self.inner.next_frame_due(), menus, playhead]
             .into_iter()
             .flatten()
             .min()
@@ -1275,6 +1362,16 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));
     plugin.dock().set_windows(live.windows(), Instant::now());
     watch_windows(&host, &live);
+    if let Err(error) = live.watch_media(|| {
+        if let Some(plugin) = active() {
+            plugin.media_changed();
+        }
+    }) {
+        host.log_at(
+            LogLevel::Warn,
+            &format!("dock: the media players could not be watched: {error}"),
+        );
+    }
     start_workers(&host);
     let installed = Rc::clone(&plugin);
     bingux_shell_host::start(g, move |shell| installed.install(shell))

@@ -12,7 +12,7 @@ use gnoblin::services::media::{Media, MediaPlayer, PlaybackState};
 use gnoblin::services::prelude::ObjectsServicesExt as _;
 use gnoblin::stdlib::prelude::*;
 use gnoblin::stdlib::{ShowOptions, Workspace};
-use gnoblin::{Client, Gnoblin, Host, LaunchOptions, LogLevel, Poster};
+use gnoblin::{Client, Gnoblin, Host, LaunchOptions, LogLevel, Poster, Val};
 
 use crate::launch::Notice;
 use crate::media::{Command, Player};
@@ -43,6 +43,12 @@ pub trait Backend {
     fn move_targets(&self, id: WindowId) -> Vec<(usize, String)>;
     /// The media players of the session, as they read now.
     fn players(&self) -> Vec<Player>;
+    /// How far into the track each player that plays is, by bus name: the clock the media service keeps, read now.
+    fn positions(&self) -> Vec<(String, f64)>;
+    /// Dismisses the notification card `id`, as the card's close button does.
+    fn dismiss_notification(&self, id: i64);
+    /// Clicks the notification card `id` (`default`) or presses its button `action`.
+    fn invoke_notification(&self, id: i64, action: &str);
     /// Does what a card's button asked of the player of bus name `bus`.
     fn media_command(&self, bus: &str, command: Command);
     /// Logs a line.
@@ -166,6 +172,38 @@ impl Live {
             return Vec::new();
         };
         media.players().unwrap_or_default()
+    }
+
+    /// Calls an export of the notifications plugin; what it answers other than `ok` is logged.
+    fn notification_call(&self, export: &str, args: &[Val]) {
+        match self.host.call_export(export, args) {
+            Ok(answer) if answer == "ok" => {}
+            Ok(answer) => self.warn(&format!("{export}: {answer}")),
+            Err(error) => self.warn(&format!("{export} could not be called: {error}")),
+        }
+    }
+
+    /// Calls `changed` whenever the media service tells of a change a player card shows: a player comes or goes, its track,
+    /// its playback or the clock's position changes, or what it allows does. Nothing is polled: a player that appears later is
+    /// watched from the moment it does.
+    pub fn watch_media(&self, changed: impl Fn() + Clone + 'static) -> gnoblin::Result<()> {
+        let media = Media::get(&self.g.objects()?.services()?)?;
+        for player in media.players()? {
+            watch_player(&player, &changed)?;
+        }
+        media
+            .on_player_added({
+                let changed = changed.clone();
+                move |g, player| {
+                    if let Err(error) = watch_player(&player, &changed) {
+                        g.log(&format!("dock: a media player cannot be watched: {error}"));
+                    }
+                    changed();
+                }
+            })?
+            .keep();
+        media.on_player_removed(move |_, _| changed())?.keep();
+        Ok(())
     }
 
     /// The workspaces of the compositor, in its order.
@@ -424,6 +462,25 @@ impl Backend for Live {
             .collect()
     }
 
+    fn dismiss_notification(&self, id: i64) {
+        self.notification_call(crate::feeds::DISMISS_EXPORT, &[Val::Int(id)]);
+    }
+
+    fn invoke_notification(&self, id: i64, action: &str) {
+        self.notification_call(
+            crate::feeds::INVOKE_EXPORT,
+            &[Val::Int(id), Val::Text(action.to_owned())],
+        );
+    }
+
+    fn positions(&self) -> Vec<(String, f64)> {
+        self.media_players()
+            .iter()
+            .filter(|player| player.playback().ok() == Some(PlaybackState::Playing))
+            .filter_map(|player| Some((player.bus_name().ok()?, player.position().ok()?)))
+            .collect()
+    }
+
     fn media_command(&self, bus: &str, command: Command) {
         let Some(player) = self
             .media_players()
@@ -461,6 +518,68 @@ impl Backend for Live {
         self.host
             .log_at(LogLevel::Warn, &format!("dock: {message}"));
     }
+}
+
+/// Subscribes `changed` to everything of `player` that a card shows: the track, playback, clock, and what it allows.
+fn watch_player(
+    player: &MediaPlayer,
+    changed: &(impl Fn() + Clone + 'static),
+) -> gnoblin::Result<()> {
+    player
+        .on_track_changed({
+            let changed = changed.clone();
+            move |_| changed()
+        })?
+        .keep();
+    player
+        .on_playback_changed({
+            let changed = changed.clone();
+            move |_, _| changed()
+        })?
+        .keep();
+    player
+        .on_position_changed({
+            let changed = changed.clone();
+            move |_, _| changed()
+        })?
+        .keep();
+    player
+        .on_can_play_changed({
+            let changed = changed.clone();
+            move |_, _| changed()
+        })?
+        .keep();
+    player
+        .on_can_pause_changed({
+            let changed = changed.clone();
+            move |_, _| changed()
+        })?
+        .keep();
+    player
+        .on_can_seek_changed({
+            let changed = changed.clone();
+            move |_, _| changed()
+        })?
+        .keep();
+    player
+        .on_can_go_next_changed({
+            let changed = changed.clone();
+            move |_, _| changed()
+        })?
+        .keep();
+    player
+        .on_can_go_previous_changed({
+            let changed = changed.clone();
+            move |_, _| changed()
+        })?
+        .keep();
+    player
+        .on_removed({
+            let changed = changed.clone();
+            move |_| changed()
+        })?
+        .keep();
+    Ok(())
 }
 
 /// Where the preferences are, for the worker that watches them.
