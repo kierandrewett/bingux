@@ -2537,7 +2537,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Desktop sizes and type",
         category: Category::Foundations,
         page: "Desktop",
-        api: "Dim::Box1/Box6/Box8/Box12/Box14/Box18/Box22, SegmentMin, DeskTooltipMax, DeskPopup, DeskNotification, DeskOsd, SearchInput, SearchResult, CalendarAgenda; Radius::Bar/Segment/Rail/Search; TextSize::Dense/Search/Lead/Stat/Metric; IconSize::Large; style::desktop::space::*; DESK_TEXT, DESK_TEXT_STRONG, DESK_CAPTION, DESK_HEADING; Desk::CARD_RADIUS and the other fixed numbers; POPUP_SHADOW, CONTENT_SHADOW (ShadowLayer)",
+        api: "Dim::Box1/Box6/Box8/Box10/Box12/Box14/Box16/Box18/Box22, SegmentMin, DeskTooltipMax, DeskPopup, DeskNotification, DeskOsd, SearchInput, SearchResult, CalendarAgenda; Radius::Bar/Segment/Rail/Search; TextSize::Dense/Search/Lead/Stat/Metric; IconSize::Large; style::desktop::space::*; DESK_TEXT, DESK_TEXT_STRONG, DESK_CAPTION, DESK_HEADING; Desk::CARD_RADIUS and the other fixed numbers; POPUP_SHADOW, CONTENT_SHADOW (ShadowLayer)",
         doc: "desktop-components",
         covers: &[
             "Desk",

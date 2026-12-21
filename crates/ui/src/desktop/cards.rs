@@ -19,12 +19,12 @@ use crate::surface::{Interaction, ink_on, mix, use_tokens};
 
 /// The corner radius of a card inside a menu: `Theme.menuWidgetRadius`, the menu's 20 less its 8 px inset (`insetRadius(20, 8)`).
 const RADIUS: f32 = 12.0;
-/// The album art of a player (`smallArtSize`: twice the control height).
-const ART: f32 = 72.0;
-/// The seek bar's height (`Theme.sliderControlHeight`).
-const SEEK: f32 = 24.0;
-/// A transport button (`MediaButton`: the control height and a gap) is a circle this wide.
-const BUTTON: f32 = 44.0;
+/// The album art of a player (`smallArtSize`: twice the control height, `Dim::Box16`).
+const ART: f32 = 64.0;
+/// The seek bar's height (`Theme.sliderControlHeight`, `Dim::Box9`).
+const SEEK: f32 = 36.0;
+/// A transport button (`MediaButton`: the control height and a gap, `Dim::Box10`) is a circle this wide.
+const BUTTON: f32 = 40.0;
 /// How far a transport button's fill is lightened while the pointer is on it and while it is down (`accentHover`, `accentPressed`).
 const LIGHTEN_HOVER: f32 = 0.16;
 const LIGHTEN_PRESSED: f32 = 0.08;
@@ -136,7 +136,7 @@ impl Component for MediaCard {
         let has_time = view.length > 0.0;
         let art: Element = if view.art.is_empty() {
             rect()
-                .tw(&tokens, &[w(Dim::Box18), h(Dim::Box18), center()])
+                .tw(&tokens, &[w(Dim::Box16), h(Dim::Box16), center()])
                 .child(
                     symbolic_icon("audio-x-generic-symbolic").paint(Paint::Desk(DeskPaint::Muted)),
                 )
@@ -151,8 +151,8 @@ impl Component for MediaCard {
             .tw(
                 &tokens,
                 &[
-                    w(Dim::Box18),
-                    h(Dim::Box18),
+                    w(Dim::Box16),
+                    h(Dim::Box16),
                     bg(Paint::Desk(DeskPaint::Bar)),
                     rounded_px(RADIUS - 4.0),
                     clip(),
@@ -183,13 +183,13 @@ impl Component for MediaCard {
                     .text_overflow(TextOverflow::Ellipsis),
             );
         let title_row = rect()
-            .tw(&tokens, &[flex_row(), w_full(), h(Dim::Box18), gap(S4)])
+            .tw(&tokens, &[flex_row(), w_full(), h(Dim::Box16), gap(S4)])
             .child(art)
             .child(text);
         let on_seek = self.on_action.clone();
         let on_hold = self.on_action.clone();
         let seek = rect()
-            .tw(&tokens, &[w_full(), h(Dim::Box6)])
+            .tw(&tokens, &[w_full(), h(Dim::Box9)])
             .maybe(has_time, |row| {
                 row.child(
                     seek_slider(view.position, move |position: f64| {
@@ -232,18 +232,36 @@ impl Component for MediaCard {
             "media-playback-start-symbolic"
         };
         let on = self.on_action.clone();
+        // The buttons are centred in the row, between two equal columns (`MediaControls.qml:446-556`); the times lie over the row's two
+        // ends, so the buttons keep the middle however long the times are.
+        let times = rect()
+            .position(Position::new_absolute().top(0.0).left(0.0))
+            .interactive(false)
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    w_full(),
+                    h(Dim::Box10),
+                    items(Align::Center),
+                    justify(Align::Between),
+                ],
+            )
+            .child(rect().tw(&tokens, &[pl(S1)]).child(time(view.position)))
+            .child(time(view.length));
         let transport = rect()
             .tw(
                 &tokens,
                 &[
                     flex_row(),
                     w_full(),
-                    h(Dim::Box11),
+                    h(Dim::Box10),
                     items(Align::Center),
+                    justify(Align::Center),
                     gap(S2),
                 ],
             )
-            .child(rect().tw(&tokens, &[w_flex()]).child(time(view.position)))
+            .child(times)
             .child(TransportButton {
                 icon: previous.to_owned(),
                 label: if view.seeks {
@@ -288,12 +306,7 @@ impl Component for MediaCard {
                 primary: false,
                 accent,
                 on_press: EventHandler::from(move |()| on.call(MediaAction::Next)),
-            })
-            .child(
-                rect()
-                    .tw(&tokens, &[w_flex(), flex_row(), justify(Align::End)])
-                    .child(time(view.length)),
-            );
+            });
         rect()
             .component("MediaCard")
             .a11y_role(AccessibilityRole::Group)
@@ -356,8 +369,8 @@ impl Component for TransportButton {
             .tw(
                 &tokens,
                 &[
-                    w(Dim::Box11),
-                    h(Dim::Box11),
+                    w(Dim::Box10),
+                    h(Dim::Box10),
                     center(),
                     rounded_px(BUTTON / 2.0),
                     fill(face),

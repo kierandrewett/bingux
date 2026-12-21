@@ -3797,8 +3797,8 @@ fn a_media_card_says_the_time_as_minutes_and_two_digit_seconds() {
     assert_eq!(time_label(-4.0), "0:00");
 }
 
-/// `MediaControls.qml`: a card in the menu's raised colour, 12 px round, the art row, the seek bar and a row of three round
-/// buttons 44 px across; the play button is filled with the accent and a button the player does not allow is a shade fainter.
+/// `MediaControls.qml`: a card in the menu's raised colour, 12 px round, the art row (64 px), the seek bar (36) and a row of three round
+/// buttons 40 px across; the play button is filled with the accent and a button the player does not allow is a shade fainter.
 #[test]
 fn a_media_card_is_the_raised_card_with_an_accent_play_button() {
     for (scheme, flat, scale) in LOOKS {
@@ -3823,6 +3823,83 @@ fn a_media_card_is_the_raised_card_with_an_accent_play_button() {
             DeskPaint::Stage.color(&tokens),
         );
         shot.show("player");
+    }
+}
+
+/// How far the brightest pixel of the logical box (`x`, `y`, `side` square) is from `base`, summed over the channels.
+fn strongest_difference(shot: &Bitmap, base: Color, x: f32, y: f32, side: f32) -> u32 {
+    let mut most = 0;
+    let steps = (side * shot.scale).round() as i32;
+    for dy in 0..steps {
+        for dx in 0..steps {
+            let got = shot.at(x + dx as f32 / shot.scale, y + dy as f32 / shot.scale);
+            let apart = u32::from(got.r().abs_diff(base.r()))
+                + u32::from(got.g().abs_diff(base.g()))
+                + u32::from(got.b().abs_diff(base.b()));
+            most = most.max(apart);
+        }
+    }
+    most
+}
+
+/// `MediaControls.qml`'s transport row: three round buttons 40 px across with an 8 px gap, centred in the card. The play
+/// button is a disc of the accent with an icon in the ink on it; the other two are clear with an icon in the text colour,
+/// and a button the player does not allow is a shade fainter but is drawn.
+#[test]
+fn a_media_card_draws_its_three_transport_buttons() {
+    for (scheme, flat, scale) in LOOKS {
+        let width = 304.0;
+        let mut shot = render(
+            "media-transport",
+            media_specimen,
+            (width + 2.0 * M, MEDIA_HEIGHT + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let bitmap = shot.bitmap();
+        let card = bitmap.at(M + 6.0, M + 100.0);
+        // The row's top: the card's padding, the art row, the seek bar and two gaps (12 + 64 + 8 + 36 + 8, `MediaControls.qml:104,
+        // 349`); its middle is 20 below (a 40 px row, `MediaButton`: `controlHeight + gap`, line 638). The reference capture of
+        // the same card (flat, 1920x1080, `03-app-menu-foot-with-player`) has the disc 40 px across and 48 px between the
+        // middles of two buttons.
+        let middle = M + 12.0 + 64.0 + 8.0 + 36.0 + 8.0 + 20.0;
+        let centre = M + width / 2.0;
+        let pitch = 40.0 + 8.0;
+        // The disc: inside its 20 px radius and clear of the 16 px icon.
+        assert_close(
+            "the play button's disc",
+            bitmap.at(centre, middle - 14.0),
+            Paint::Accent.color(&tokens),
+        );
+        assert_close(
+            "and the card beside it",
+            bitmap.at(centre + 26.0, middle - 14.0),
+            card,
+        );
+        assert!(
+            strongest_difference(
+                &bitmap,
+                Paint::Accent.color(&tokens),
+                centre - 8.0,
+                middle - 8.0,
+                16.0
+            ) > 120,
+            "the play icon is drawn on the disc"
+        );
+        let previous =
+            strongest_difference(&bitmap, card, centre - pitch - 8.0, middle - 8.0, 16.0);
+        assert!(
+            previous > 200,
+            "the previous button's icon is drawn: {previous}"
+        );
+        let next = strongest_difference(&bitmap, card, centre + pitch - 8.0, middle - 8.0, 16.0);
+        assert!(
+            (20..previous).contains(&next),
+            "a next button the player does not allow is drawn fainter ({next}, against {previous})"
+        );
+        shot.show("transport");
     }
 }
 
@@ -3851,7 +3928,7 @@ fn holding_the_seek_bar_of_a_card_says_so_and_seeks() {
         Scheme::PreferDark,
         false,
     );
-    let bar = (M + 150.0, M + 12.0 + 72.0 + 8.0 + 12.0);
+    let bar = (M + 150.0, M + 12.0 + 64.0 + 8.0 + 18.0);
     shot.hover(bar.0, bar.1);
     shot.press(bar.0, bar.1);
     let held = MEDIA_ASKED.with(|asked| asked.borrow().clone());
@@ -4077,6 +4154,39 @@ fn the_notifications_of_a_menu_are_a_list_that_scrolls_past_320() {
             "between the first and the second",
             shot.at(M + 6.0, M + one + 4.0),
             stage,
+        );
+        // `NotificationStack.qml:346-380`: with more under the fold the last 64 px fade out, the cards' alpha being
+        // `smoothstep(0, 1, 1 - bottomFade * t)` from 64 px above the foot (t = 0) to the foot (t = 1); `bottomFade` is 1 here
+        // (more than 64 px still to come). The fade is the menu's surface over the cards with the alpha that is taken.
+        let popup = DeskPaint::Popup.color(&tokens);
+        let base_at = |y: f32| if y % (one + 8.0) < one { card } else { stage };
+        let fade_at = |t: f32, shot: &mut Shot| {
+            let y = NOTIFICATION_LIST_MAX - 64.0 * (1.0 - t);
+            let seen = 1.0 - t;
+            let seen = seen * seen * (3.0 - 2.0 * seen);
+            let alpha = ((1.0 - seen) * f32::from(popup.a())).round() as u8;
+            assert_close(
+                &format!("the fade {t} of the way down"),
+                shot.at(M + 6.0, M + y),
+                over(popup.with_a(alpha), base_at(y)),
+            );
+        };
+        if flat {
+            // `Theme.softwareRendering` turns the mask off: the foot is whole.
+            let y = NOTIFICATION_LIST_MAX - 4.0;
+            assert_close(
+                "no fade under software rendering",
+                shot.at(M + 6.0, M + y),
+                base_at(y),
+            );
+        } else {
+            fade_at(0.5, &mut shot);
+            fade_at(0.75, &mut shot);
+        }
+        assert_close(
+            "above the fade the cards are whole",
+            shot.at(M + 6.0, M + NOTIFICATION_LIST_MAX - 64.0 - 8.0),
+            base_at(NOTIFICATION_LIST_MAX - 72.0),
         );
         shot.show("menu-note-list-top");
         // The wheel takes the cards up: after enough of it the last card's foot is the list's.
