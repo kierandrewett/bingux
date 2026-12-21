@@ -39,7 +39,7 @@ def rust_stages():
 
 def node(script):
     program = (
-        "const src = require('fs').readFileSync(process.argv[1], 'utf8').replace(/^\.pragma library/m, '');\nconst m = new Function(src + '\\n;return {STAGES, fraction, pending, indeterminate, label, counts, normalise, complete};')();\n"
+        "const src = require('fs').readFileSync(process.argv[1], 'utf8').replace(/^\\.pragma library/m, '');\nconst m = new Function(src + '\\n;return {STAGES, fraction, pending, indeterminate, label, counts, normalise, complete};')();\n"
         + script
     )
     result = subprocess.run(["node", "-e", program, str(JS)], capture_output=True, text=True)
