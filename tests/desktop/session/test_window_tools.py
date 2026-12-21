@@ -651,3 +651,13 @@ def test_a_person_with_files_of_their_own_never_sees_it(start):
     assert session.capture().is_blank(), "an existing user is not welcomed: the screen holds nothing"
     state = session.root / "home" / ".local" / "state" / "bingux" / "first-login" / "intro.json"
     assert json.loads(state.read_text())["completed"] is True
+
+
+@pytest.mark.parametrize("files", [None, {}], ids=["existing-person", "new-person"])
+def test_twenty_seconds_after_the_start_the_shell_has_logged_no_warning(start, files):
+    """The host warns once for a thing it cannot do, never once per frame: a start, with the first-login card up for a new person,
+    leaves no `shell:` line in the compositor's log after twenty seconds."""
+    session = start(files=files)
+    time.sleep(20.0)
+    lines = [line for line in session.tail("gnoblin.log", 1_000_000).splitlines() if "shell:" in line]
+    assert not lines, f"{len(lines)} line(s) from the shell host in twenty seconds, such as {lines[:2]}"

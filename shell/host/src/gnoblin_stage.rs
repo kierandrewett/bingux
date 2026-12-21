@@ -5,7 +5,7 @@
 //! callback, so a panic in a content cannot happen while the SDK holds the dispatch.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gnoblin::stdlib::Desks;
@@ -13,7 +13,7 @@ use gnoblin::stdlib::prelude::*;
 use gnoblin::tree::{
     Effect, EffectKind, Node, NodeId, Pixels, PluginValue, ProgramPass, Timing, Value,
 };
-use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
+use gnoblin::{CoreError, ErrorKind, Gnoblin, Host, LogLevel, Subscription};
 
 use crate::stage::{
     Event, Fx, GrabId, GrabScope, Level, Nid, NodeEvent, OutputInfo, Picture, Result, Stage,
@@ -32,7 +32,17 @@ const SCREEN_PROPERTIES: [&str; 7] = [
 ];
 
 fn fail(context: &str, error: impl std::fmt::Display) -> StageError {
-    StageError(format!("{context}: {error}"))
+    StageError::new(format!("{context}: {error}"))
+}
+
+/// A refusal of a call on nodes: `no such node` says a node is gone, which [`GnoblinStage::checked`] settles to the nodes the call
+/// was about (the error does not say which one, and a node a write refers to may be the one that is gone).
+fn fail_on_nodes(context: &str, error: &CoreError) -> StageError {
+    if error.kind() == ErrorKind::NoSuchNode {
+        StageError::gone(format!("{context}: {error}"))
+    } else {
+        fail(context, error)
+    }
 }
 
 fn nid(id: NodeId) -> Nid {
@@ -46,6 +56,10 @@ pub struct GnoblinStage {
     events: Rc<RefCell<Vec<Event>>>,
     wake: Rc<dyn Fn()>,
     nodes: HashMap<Nid, (Node, Option<Subscription>)>,
+    /// The ids of the nodes in `nodes` that have not been reported gone, which the compositor's destruction callback reads.
+    ours: Rc<RefCell<HashSet<u64>>>,
+    /// What names this plugin's nodes in the compositor, so that no other plugin's node has the same name.
+    owner: String,
     grabs: HashMap<u64, Subscription>,
     next_grab: u64,
     seat: Option<Node>,
@@ -85,6 +99,16 @@ impl GnoblinStage {
                 push(Event::BufferScale(nid(node.id())), &events, &wake);
             })?;
         }
+        // A node of ours that leaves the tree without our asking (its parent went, the compositor removed it) is reported once.
+        let ours: Rc<RefCell<HashSet<u64>>> = Rc::new(RefCell::new(HashSet::new()));
+        for class in ["buffer", "node", "view"] {
+            let (events, wake, ours) = (Rc::clone(&events), Rc::clone(&wake), Rc::clone(&ours));
+            host.on_node_destroyed(class, move |_, node| {
+                if ours.borrow().contains(&node.id().0) {
+                    push(Event::NodeGone(nid(node.id())), &events, &wake);
+                }
+            })?;
+        }
         {
             let (events, wake) = (Rc::clone(&events), Rc::clone(&wake));
             host.on_signal_named("tree", "track_ended", move |_, event| {
@@ -117,12 +141,24 @@ impl GnoblinStage {
                     .into_iter()
                     .find(|node| node.class_name().is_ok_and(|class| class == "seat"))
             });
+        // The plugin's file name stands for it: the same across reloads, and no other plugin has it.
+        let owner = host
+            .info()
+            .ok()
+            .and_then(|info| {
+                std::path::Path::new(&info.module_path)
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default();
         Ok(Self {
             g: g.clone(),
             host,
             events,
             wake,
             nodes: HashMap::new(),
+            ours,
+            owner,
             grabs: HashMap::new(),
             next_grab: 1,
             seat,
@@ -134,19 +170,55 @@ impl GnoblinStage {
         self.nodes
             .get(&node)
             .map(|(node, _)| node)
-            .ok_or_else(|| StageError(format!("node {} is not ours", node.0)))
+            .ok_or_else(|| StageError::gone(format!("node {} is not in the tree", node.0)))
     }
 
     fn seat(&self) -> Result<&Node> {
         self.seat
             .as_ref()
-            .ok_or_else(|| StageError("the tree has no seat".to_owned()))
+            .ok_or_else(|| StageError::new("the tree has no seat"))
     }
 
+    /// Settles the answer of a call that was about `nodes`: a `no such node` is the node's own only when the compositor does
+    /// not hold the node. Each of ours that is gone is queued as an [`Event::NodeGone`] (once: [`Stage::take_events`] drops the
+    /// repeats), and a refusal about a node that is still there (a write that names a window that closed) stays a plain one.
+    fn checked<T>(&mut self, nodes: &[Nid], result: Result<T>) -> Result<T> {
+        let Err(error) = &result else {
+            return result;
+        };
+        if !error.is_gone() {
+            return result;
+        }
+        let mut ours_gone = false;
+        for &node in nodes {
+            let alive = self
+                .nodes
+                .get(&node)
+                .is_some_and(|(held, _)| held.class_name().is_ok());
+            if !alive && self.ours.borrow_mut().remove(&node.0) {
+                self.events.borrow_mut().push(Event::NodeGone(node));
+            }
+            ours_gone |= !alive;
+        }
+        if ours_gone {
+            result
+        } else {
+            Err(StageError::new(error.to_string()))
+        }
+    }
+
+    /// Makes a node of `class` for `name`. Gnoblin gives a plugin the node that already holds a name, whoever made it, so the name
+    /// the compositor knows is scoped to this plugin: two plugins that both make a card, or the group cards sit in, get two nodes,
+    /// and one's `destroy` cannot take the other's node away.
     fn make(&mut self, class: &str, name: &str, listen: bool) -> Result<Nid> {
+        let scoped = if self.owner.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}: {name}", self.owner)
+        };
         let adopted = self
             .host
-            .adopt_ephemeral_node(class, name)
+            .adopt_ephemeral_node(class, &scoped)
             .map_err(|e| fail(name, e))?;
         let node = adopted.node;
         let id = nid(node.id());
@@ -174,6 +246,7 @@ impl GnoblinStage {
         } else {
             None
         };
+        self.ours.borrow_mut().insert(id.0);
         self.nodes.insert(id, (node, subscription));
         Ok(id)
     }
@@ -259,36 +332,50 @@ impl Stage for GnoblinStage {
     }
 
     fn insert_top(&mut self, node: Nid) -> Result<()> {
-        let node = self.node(node)?;
-        self.host.insert_on_top(node).map_err(|e| fail("insert", e))
+        let result = self.node(node).and_then(|held| {
+            self.host
+                .insert_on_top(held)
+                .map_err(|e| fail_on_nodes("insert", &e))
+        });
+        self.checked(&[node], result)
     }
 
     fn insert_into(&mut self, node: Nid, parent: Nid) -> Result<()> {
-        let (node, parent) = (self.node(node)?, self.node(parent)?);
-        node.insert_into(parent, None)
-            .map_err(|e| fail("insert", e))
+        let result = self.node(node).and_then(|held| {
+            let parent = self.node(parent)?;
+            held.insert_into(parent, None)
+                .map_err(|e| fail_on_nodes("insert", &e))
+        });
+        self.checked(&[node, parent], result)
     }
 
     fn destroy(&mut self, node: Nid) -> Result<()> {
+        // Whoever destroys a node no longer wants to hear that it left.
+        self.ours.borrow_mut().remove(&node.0);
         let Some((node, subscription)) = self.nodes.remove(&node) else {
             return Ok(());
         };
         if let Some(subscription) = subscription {
             let _ = subscription.unsubscribe();
         }
-        node.destroy().map_err(|e| fail("destroy", e))
+        match node.destroy() {
+            Err(error) if error.kind() == ErrorKind::NoSuchNode => Ok(()),
+            other => other.map_err(|e| fail("destroy", e)),
+        }
     }
 
     fn set(&mut self, node: Nid, property: &str, value: Val) -> Result<()> {
-        let node = self.node(node)?;
-        let written = match value {
-            Val::Bool(value) => node.set(property, value),
-            Val::Num(value) => node.set(property, value),
-            Val::Text(value) => node.set(property, value),
-            Val::Node(value) => node.set(property, NodeId(value.0)),
-            Val::List(value) => node.set(property, value),
-        };
-        written.map_err(|e| fail(property, e))
+        let result = self.node(node).and_then(|held| {
+            let written = match value {
+                Val::Bool(value) => held.set(property, value),
+                Val::Num(value) => held.set(property, value),
+                Val::Text(value) => held.set(property, value),
+                Val::Node(value) => held.set(property, NodeId(value.0)),
+                Val::List(value) => held.set(property, value),
+            };
+            written.map_err(|e| fail_on_nodes(property, &e))
+        });
+        self.checked(&[node], result)
     }
 
     fn get_num(&mut self, node: Nid, property: &str) -> Option<f64> {
@@ -296,15 +383,17 @@ impl Stage for GnoblinStage {
     }
 
     fn set_timed(&mut self, node: Nid, property: &str, value: f64, timing: &Timed) -> Result<()> {
-        let node = self.node(node)?;
         let timing = Timing {
             seconds: timing.seconds,
             delay: timing.delay,
             tween: None,
             samples: timing.samples.clone(),
         };
-        node.set_timed(property, value, &timing)
-            .map_err(|e| fail(property, e))
+        let result = self.node(node).and_then(|held| {
+            held.set_timed(property, value, &timing)
+                .map_err(|e| fail_on_nodes(property, &e))
+        });
+        self.checked(&[node], result)
     }
 
     fn set_timed_list(
@@ -314,22 +403,26 @@ impl Stage for GnoblinStage {
         value: &[f64],
         timing: &Timed,
     ) -> Result<()> {
-        let node = self.node(node)?;
         let timing = Timing {
             seconds: timing.seconds,
             delay: timing.delay,
             tween: None,
             samples: timing.samples.clone(),
         };
-        node.set_timed(property, value.to_vec(), &timing)
-            .map_err(|e| fail(property, e))
+        let result = self.node(node).and_then(|held| {
+            held.set_timed(property, value.to_vec(), &timing)
+                .map_err(|e| fail_on_nodes(property, &e))
+        });
+        self.checked(&[node], result)
     }
 
     fn set_effects(&mut self, node: Nid, effects: &[Fx]) -> Result<()> {
         let effects: Vec<Effect> = effects.iter().map(effect).collect();
-        self.node(node)?
-            .set_effects(&effects)
-            .map_err(|e| fail("effects", e))
+        let result = self.node(node).and_then(|held| {
+            held.set_effects(&effects)
+                .map_err(|e| fail_on_nodes("effects", &e))
+        });
+        self.checked(&[node], result)
     }
 
     fn set_pixels(&mut self, node: Nid, picture: &Picture<'_>) -> Result<()> {
@@ -339,9 +432,11 @@ impl Stage for GnoblinStage {
             rows: picture.rows,
             damage: picture.damage,
         };
-        self.node(node)?
-            .set_pixels(&pixels)
-            .map_err(|e| fail("pixels", e))
+        let result = self.node(node).and_then(|held| {
+            held.set_pixels(&pixels)
+                .map_err(|e| fail_on_nodes("pixels", &e))
+        });
+        self.checked(&[node], result)
     }
 
     fn effect_kinds(&mut self) -> Vec<String> {
@@ -381,10 +476,12 @@ impl Stage for GnoblinStage {
             GrabScope::Pointer => gnoblin::input::GrabScope::Pointer,
             GrabScope::Both => gnoblin::input::GrabScope::Both,
         };
-        let subscription = self
+        let held = self.node(node)?;
+        let granted = self
             .host
-            .grab_input(self.node(node)?, scope)
-            .map_err(|e| fail("grab", e))?;
+            .grab_input(held, scope)
+            .map_err(|e| fail_on_nodes("grab", &e));
+        let subscription = self.checked(&[node], granted)?;
         let id = self.next_grab;
         self.next_grab += 1;
         self.grabs.insert(id, subscription);
@@ -412,7 +509,7 @@ impl Stage for GnoblinStage {
         let desks = self
             .desks
             .as_ref()
-            .ok_or_else(|| StageError("desks is not there".to_owned()))?;
+            .ok_or_else(|| StageError::new("desks is not there"))?;
         let [top, right, bottom, left] = insets.map(u64::from);
         desks
             .reserve(output.0, top, right, bottom, left)
@@ -420,7 +517,24 @@ impl Stage for GnoblinStage {
     }
 
     fn take_events(&mut self) -> Vec<Event> {
-        std::mem::take(&mut *self.events.borrow_mut())
+        let mut events = std::mem::take(&mut *self.events.borrow_mut());
+        // A node is reported once, and the stage lets go of it with the report.
+        events.retain(|event| match event {
+            Event::NodeGone(node) => {
+                self.ours.borrow_mut().remove(&node.0);
+                match self.nodes.remove(node) {
+                    Some((_, subscription)) => {
+                        if let Some(subscription) = subscription {
+                            let _ = subscription.unsubscribe();
+                        }
+                        true
+                    }
+                    None => false,
+                }
+            }
+            _ => true,
+        });
+        events
     }
 
     fn log(&mut self, level: Level, message: &str) {
