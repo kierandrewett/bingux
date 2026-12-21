@@ -10,6 +10,8 @@
 //!   asked for a frame and writes pixels only with damage.
 //! - [`Look`]: corner radius, shadows, borders and backdrop blur as node effects, so the buffer stays tight to its card.
 //! - [`Curve`] and [`Motion`]: compositor-side motion with Qt-compatible easing sampled for `set_timed`.
+//! - [`Ready`](ready::Ready): what the session manager is told when it hosts the session, so it reveals the desktop only once
+//!   every surface shows its first frame.
 //! - [`Content`]: the seam to a renderer. The bingux-ui embed root implements it; [`Placeholder`] is a stand-in.
 //! - [`start`]: the entry point of a program plugin; [`GnoblinStage`] is the [`Stage`] it runs on, and the tests run the same
 //!   [`Shell`] on Gnoblin's test compositor.
@@ -26,6 +28,7 @@ pub mod input;
 pub mod look;
 pub mod place;
 pub mod placeholder;
+pub mod ready;
 mod run;
 pub mod shell;
 pub mod stage;
