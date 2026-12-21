@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Captures the search plugin in the states the QML reference set shows, for a side-by-side look (design/shell.md, "Testing").
 
-    BINGUX_SHELL_TARGET=... GNOBLIN_PREFIX=... python3 parity-search.py OUT_DIR [--renderer gles|software]
+    BINGUX_SHELL_TARGET=... GNOBLIN_PREFIX=... python3 parity-search.py OUT_DIR [--renderer gles|software] [--wallpaper PICTURE]
 
 It starts a session with the two halves of search and a stand-in for `bingux-searchd` that answers with the records the reference
 session's daemon gave for the same words (`parity-search-replies.json`, written from a run against the daemon itself), then writes the states the
 reference calls `10-search-empty`, `10-search-query`, `11-search-calc`, `12-search-file-row`, `13-search-file-preview`,
 `14-search-markdown-preview`, `15-search-app-menu` and `16-search-offline`.
 
-The reference ran inside the whole QML shell, so its shots also hold the bar and the dock; this session holds the plugin alone.
+The reference ran inside the whole QML shell, so its shots also hold the bar and the dock; this session holds the plugin alone, with
+the `wallpaper` plugin showing PICTURE when one is given: the card's backdrop blur needs a picture behind it to be seen (a bare
+session has only black).
 """
 
 from __future__ import annotations
@@ -104,12 +106,15 @@ class Daemon:
         self.server.close()
 
 
-def start(stack: Stack, out: Path, renderer: str, daemon: bool = True) -> tuple[Session, Daemon | None]:
+def start(
+    stack: Stack, out: Path, renderer: str, daemon: bool = True, wallpaper: Path | None = None
+) -> tuple[Session, Daemon | None]:
     program = stack.shell_binary("bingux-shell-search")
     keys = stack.shell_library("bingux_search_keys")
     config = SessionConfig(
         renderer=renderer,
         plugins=(
+            *((program_plugin("wallpaper", stack.shell_binary("bingux-shell-wallpaper")),) if wallpaper else ()),
             program_plugin("search-keys", keys),
             program_plugin("search", program, bar_height=BAR, dock_clearance=DOCK),
         ),
@@ -123,9 +128,17 @@ def start(stack: Stack, out: Path, renderer: str, daemon: bool = True) -> tuple[
         config=config,
         services=(),
         env={"BINGUX_PREVIEW_HELPER": "/tmp/bin/preview-helper"},
-        home_files={"Documents/notes.txt": NOTES, "Documents/plan.md": PLAN},
+        home_files={
+            "Documents/notes.txt": NOTES,
+            "Documents/plan.md": PLAN,
+            **({"Pictures/wallpaper.png": wallpaper.read_bytes()} if wallpaper else {}),
+        },
     )
     session.start()
+    if wallpaper:
+        target = session.root / "home" / ".config" / "bingux" / "bingux.toml"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f'[desktop]\nwallpaper = "{session.home}/Pictures/wallpaper.png"\n')
     script = session.root / "tmp" / "bin" / "preview-helper"
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text(PREVIEW_HELPER)
@@ -135,7 +148,7 @@ def start(stack: Stack, out: Path, renderer: str, daemon: bool = True) -> tuple[
         lambda: all(
             row["state"] == "running"
             for row in session._gnoblin_json("plugin", "list")
-            if row["name"].startswith("search")
+            if row["name"].startswith(("search", "wallpaper"))
         ),
         30,
         "the plugins",
@@ -144,7 +157,7 @@ def start(stack: Stack, out: Path, renderer: str, daemon: bool = True) -> tuple[
     output = session._objects("output")[0]["id"]
     session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
     session.relayout()
-    time.sleep(1.0)
+    time.sleep(5.0 if wallpaper else 1.0)
     return session, stand_in
 
 
@@ -171,10 +184,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--renderer", default="gles", choices=("gles", "software"))
+    parser.add_argument("--wallpaper", type=Path, default=None)
     args = parser.parse_args()
     stack = Stack.discover(desktop="plugins")
     directory = args.out
-    session, daemon = start(stack, directory, args.renderer)
+    session, daemon = start(stack, directory, args.renderer, wallpaper=args.wallpaper)
     try:
         open_with(session, "")
         save(session, directory, "10-search-empty")
@@ -215,7 +229,7 @@ def main() -> None:
             daemon.stop()
         session.stop()
     # The same card with no daemon behind it.
-    session, _ = start(stack, directory / "offline", args.renderer, daemon=False)
+    session, _ = start(stack, directory / "offline", args.renderer, daemon=False, wallpaper=args.wallpaper)
     try:
         open_with(session, "notes")
         save(session, directory, "16-search-offline")
