@@ -424,6 +424,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-search-wire"
+version = "0.1.0"
+
+[[package]]
 name = "bingux-shell-hello"
 version = "0.1.0"
 dependencies = [
@@ -453,6 +457,24 @@ dependencies = [
  "gnoblin-proto",
  "gnoblin-testkit",
  "gnoblin-tree-client",
+]
+
+[[package]]
+name = "bingux-shell-search"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bingux-config",
+ "bingux-search-wire",
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "jiff",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

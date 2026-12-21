@@ -1,0 +1,354 @@
+//! The card's content: the bingux-ui root of [`crate::ui`] with the model's keys and pointer in front of it.
+//!
+//! The keys a launcher takes (arrows, Tab, Return, Escape, Right at the end of the text) and the pointer over the list belong
+//! to the model, which knows the rows' heights and the scroll offset. The content reads each event first: what the model takes
+//! it keeps, and everything else goes on to the root, where the text field edits, the caret moves and the buttons press.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
+use bingux_shell_host::embed::EmbedContent;
+use bingux_shell_host::{Button, Caps, Content, Cursor, Damage, Frame, Input, Modifiers, Waker};
+use bingux_ui::embed::Appearance;
+
+use crate::core::Core;
+use crate::model::Key;
+use crate::preview_card::PaneData;
+use crate::ui::{self, Bus, Msg};
+use bingux_ui::desktop::RowIcon;
+use bingux_ui::embed::Shared;
+
+/// A wheel notch as the host reports it (libinput's 15 per click).
+const SCROLL_PER_NOTCH: f64 = 15.0;
+
+/// The keys of the card, from what the host says a key is.
+fn card_key(key: &str, modifiers: Modifiers) -> Option<Key> {
+    match key {
+        "Up" => Some(Key::Up),
+        "Down" => Some(Key::Down),
+        "Tab" if modifiers.shift => Some(Key::Back),
+        "Tab" => Some(Key::Tab),
+        "ISO_Left_Tab" => Some(Key::Back),
+        "Return" | "KP_Enter" => Some(Key::Return),
+        "Escape" => Some(Key::Escape),
+        "Left" if !modifiers.ctrl && !modifiers.alt => Some(Key::Left),
+        "Right" if !modifiers.ctrl && !modifiers.alt => Some(Key::Right),
+        "l" | "L" if modifiers.ctrl => Some(Key::SelectAll),
+        "Menu" => Some(Key::Menu),
+        "F10" if modifiers.shift => Some(Key::Menu),
+        _ => None,
+    }
+}
+
+/// The card.
+pub struct CardContent {
+    inner: EmbedContent,
+    core: Rc<RefCell<Core>>,
+    /// The keys the model took when they went down, so their releases are not given to the root.
+    held: Vec<String>,
+    /// Whether Control was down at the last key: the host's scroll events carry no modifiers.
+    ctrl: bool,
+}
+
+impl CardContent {
+    pub fn new(core: Rc<RefCell<Core>>, size: (f64, f64), scale: f64) -> Self {
+        let (view, edit, flat, bus) = {
+            let core = core.borrow();
+            (
+                core.view.clone(),
+                core.edit.clone(),
+                core.flat.clone(),
+                core.bus.clone(),
+            )
+        };
+        let width = size.0 as f32;
+        let inner = EmbedContent::new(
+            move || ui::root(view.clone(), edit.clone(), bus.clone(), flat.clone(), width),
+            (size.0 as f32, size.1 as f32),
+            scale,
+            Appearance::default(),
+        );
+        Self {
+            inner,
+            core,
+            held: Vec::new(),
+            ctrl: false,
+        }
+    }
+}
+
+impl Content for CardContent {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        if let Ok(core) = self.core.try_borrow() {
+            core.flat.set(!caps.program);
+        }
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, input: &Input) {
+        let now = Instant::now();
+        match input {
+            Input::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } => {
+                self.ctrl = modifiers.ctrl;
+                if *pressed && modifiers.ctrl && key == "0" {
+                    if let Ok(core) = self.core.try_borrow() {
+                        core.bus.push(Msg::ResetZoom);
+                    }
+                    return;
+                }
+                if !*pressed {
+                    if let Some(at) = self.held.iter().position(|held| held == key) {
+                        self.held.remove(at);
+                        return;
+                    }
+                } else if let Some(card) = card_key(key, *modifiers) {
+                    let taken = self
+                        .core
+                        .try_borrow_mut()
+                        .is_ok_and(|mut core| core.key(card, now));
+                    if taken {
+                        if !self.held.contains(key) {
+                            self.held.push(key.clone());
+                        }
+                        return;
+                    }
+                }
+            }
+            Input::PointerMove { x, y } | Input::PointerEnter { x, y } => {
+                if let Ok(mut core) = self.core.try_borrow_mut() {
+                    core.pointer_moved((*x, *y), now);
+                }
+            }
+            Input::PointerLeave => {
+                if let Ok(mut core) = self.core.try_borrow_mut() {
+                    core.model.pointer_left();
+                }
+            }
+            Input::PointerButton {
+                x,
+                y,
+                button,
+                pressed: true,
+            } => {
+                let over_list = self
+                    .core
+                    .try_borrow()
+                    .is_ok_and(|core| core.over_list((*x, *y)));
+                if over_list {
+                    let secondary = matches!(button, Button::Right);
+                    if matches!(button, Button::Left | Button::Right) {
+                        if let Ok(mut core) = self.core.try_borrow_mut() {
+                            core.clicked((*x, *y), secondary, now);
+                        }
+                    }
+                    return;
+                }
+            }
+            Input::PointerButton {
+                x,
+                y,
+                pressed: false,
+                ..
+            } => {
+                let over_list = self
+                    .core
+                    .try_borrow()
+                    .is_ok_and(|core| core.over_list((*x, *y)));
+                if over_list {
+                    return;
+                }
+            }
+            Input::Scroll { dy, .. } if self.ctrl => {
+                if let Ok(core) = self.core.try_borrow() {
+                    core.bus.push(Msg::Zoom(-*dy / SCROLL_PER_NOTCH));
+                }
+                return;
+            }
+            Input::Scroll { x, y, dy, .. } => {
+                let over_list = self
+                    .core
+                    .try_borrow()
+                    .is_ok_and(|core| core.over_list((*x, *y)));
+                if over_list {
+                    if let Ok(mut core) = self.core.try_borrow_mut() {
+                        core.wheel(*dy / SCROLL_PER_NOTCH, now);
+                    }
+                    return;
+                }
+            }
+            _ => {}
+        }
+        self.inner.input(input);
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if let Ok(mut core) = self.core.try_borrow_mut() {
+            core.pump(now);
+        }
+        self.inner.tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        let due = self.core.try_borrow().ok().and_then(|core| core.next_due());
+        [self.inner.next_frame_due(), due]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        self.inner.render(frame)
+    }
+
+    fn cursor(&self) -> Cursor {
+        self.inner.cursor()
+    }
+
+    fn label(&self) -> String {
+        crate::words::PLACEHOLDER.to_owned()
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        self.inner.motion_ended(property, completed);
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        if let Ok(mut core) = self.core.try_borrow_mut() {
+            core.set_waker(waker.clone());
+        }
+        self.inner.set_waker(waker);
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        true
+    }
+}
+
+/// The preview pane's content: the pane's tree, with Ctrl and the wheel over it zooming.
+pub struct PaneContent {
+    inner: EmbedContent,
+    bus: Bus,
+    ctrl: bool,
+}
+
+impl PaneContent {
+    pub fn new(
+        data: Shared<PaneData>,
+        bus: Bus,
+        flat: Shared<bool>,
+        size: (f64, f64),
+        scale: f64,
+    ) -> Self {
+        let tree_bus = bus.clone();
+        let tree_size = (size.0 as f32, size.1 as f32);
+        let inner = EmbedContent::new(
+            move || ui::pane_root(data.clone(), tree_bus.clone(), flat.clone(), tree_size),
+            tree_size,
+            scale,
+            Appearance::default(),
+        );
+        Self {
+            inner,
+            bus,
+            ctrl: false,
+        }
+    }
+}
+
+impl Content for PaneContent {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, input: &Input) {
+        match input {
+            Input::Key { modifiers, .. } => self.ctrl = modifiers.ctrl,
+            Input::Scroll { dy, .. } if self.ctrl => {
+                self.bus.push(Msg::Zoom(-*dy / SCROLL_PER_NOTCH));
+                return;
+            }
+            _ => {}
+        }
+        self.inner.input(input);
+    }
+
+    fn tick(&mut self, now: Instant) {
+        self.inner.tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        self.inner.next_frame_due()
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        self.inner.render(frame)
+    }
+
+    fn cursor(&self) -> Cursor {
+        self.inner.cursor()
+    }
+
+    fn label(&self) -> String {
+        "Preview".to_owned()
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        self.inner.motion_ended(property, completed);
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        self.inner.set_waker(waker);
+    }
+}
+
+/// The launch effect's content: the icon of an activated row, growing away. It takes no input.
+pub struct BurstContent {
+    inner: EmbedContent,
+}
+
+impl BurstContent {
+    pub fn new(icon: RowIcon, edge: f32, flat: Shared<bool>, scale: f64) -> Self {
+        let side = bingux_ui::desktop::burst_edge(edge);
+        let inner = EmbedContent::new(
+            move || ui::burst_root(icon.clone(), edge, flat.clone()),
+            (side, side),
+            scale,
+            Appearance::default(),
+        );
+        Self { inner }
+    }
+}
+
+impl Content for BurstContent {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, _input: &Input) {}
+
+    fn tick(&mut self, now: Instant) {
+        self.inner.tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        self.inner.next_frame_due()
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        self.inner.render(frame)
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        self.inner.motion_ended(property, completed);
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        self.inner.set_waker(waker);
+    }
+}

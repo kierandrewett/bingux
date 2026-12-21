@@ -1,0 +1,345 @@
+//! Contract tests of the search plugin: its card against Gnoblin's test compositor and a daemon that speaks the real protocol.
+//!
+//! They assert what pixels cannot show: where the card is for an output's size, that it grows with its rows and takes the
+//! keyboard, what a key and a press do to it, that Escape and a press outside close it, and what reaches the daemon. The daemon
+//! is a thread on a socket in a temporary directory, so the plugin's own connection code runs unchanged.
+#[path = "../../../host/tests/support/mod.rs"]
+mod support;
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use bingux_shell_host::{LateWaker, Nid, OutputInfo, Stage};
+use bingux_shell_search::core::Config;
+use bingux_shell_search::daemon::Daemon;
+use bingux_shell_search::layout::Area;
+use bingux_shell_search::plugin::{Search, install};
+use serde_json::{Value, json};
+use support::Rig;
+
+const OUTPUT: u64 = 30;
+
+/// What the fake daemon heard, by the line.
+#[derive(Clone, Default)]
+struct Heard(Arc<Mutex<Vec<Value>>>);
+
+impl Heard {
+    fn lines(&self) -> Vec<Value> {
+        self.0.lock().expect("lock").clone()
+    }
+
+    fn of(&self, kind: &str) -> Vec<Value> {
+        self.lines()
+            .into_iter()
+            .filter(|line| line["type"] == kind)
+            .collect()
+    }
+}
+
+fn app(id: &str, title: &str, score: f64) -> Value {
+    json!({
+        "resultId": id, "desktopId": format!("{id}.desktop"), "providerId": "applications", "kind": "application",
+        "title": title, "subtitle": "An application", "icon": "application-x-executable", "score": score,
+    })
+}
+
+/// A daemon on `socket`: `fi` finds three applications, anything else nothing; it answers an activation.
+fn serve(socket: PathBuf) -> (Heard, Arc<AtomicBool>) {
+    let listener = UnixListener::bind(&socket).expect("a socket");
+    let heard = Heard::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (record, halt) = (heard.clone(), Arc::clone(&stop));
+    thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else {
+                return;
+            };
+            let record = record.clone();
+            let halt = Arc::clone(&halt);
+            thread::spawn(move || {
+                let reader = BufReader::new(connection.try_clone().expect("a clone"));
+                for line in reader.lines() {
+                    let Ok(line) = line else {
+                        return;
+                    };
+                    if halt.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                        return;
+                    };
+                    record.0.lock().expect("lock").push(message.clone());
+                    let id = message["requestId"].as_str().unwrap_or("x").to_owned();
+                    let reply = match message["type"].as_str() {
+                        Some("query") => {
+                            let results = if message["query"] == "fi" {
+                                vec![
+                                    app("files", "Files", 0.95),
+                                    app("firefox", "Firefox", 0.9),
+                                    app("fonts", "Fonts", 0.8),
+                                ]
+                            } else {
+                                Vec::new()
+                            };
+                            Some(
+                                json!({"protocolVersion": 1, "type": "results", "requestId": id,
+                                "complete": true, "elapsedUsec": 5, "results": results}),
+                            )
+                        }
+                        Some("activate") => Some(
+                            json!({"protocolVersion": 1, "type": "activated", "requestId": id}),
+                        ),
+                        _ => None,
+                    };
+                    if let Some(reply) = reply {
+                        let _ = writeln!(connection, "{reply}");
+                    }
+                }
+            });
+        }
+    });
+    (heard, stop)
+}
+
+struct Fixture {
+    rig: Rig,
+    search: Search,
+    heard: Heard,
+    _directory: tempfile::TempDir,
+}
+
+fn outputs() -> Vec<OutputInfo> {
+    vec![OutputInfo {
+        id: Nid(OUTPUT),
+        connector: "DP-1".to_owned(),
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+        scale: 1.0,
+        enabled: true,
+        primary: true,
+    }]
+}
+
+fn fixture(with_daemon: bool) -> Fixture {
+    let directory = tempfile::tempdir().expect("a directory");
+    let socket = directory.path().join("search-v1.sock");
+    let heard = if with_daemon {
+        serve(socket.clone()).0
+    } else {
+        Heard::default()
+    };
+    let late = LateWaker::new();
+    let daemon = Daemon::connect(Some(socket.clone()), late.clone());
+    let mut rig = Rig::new(&[(OUTPUT, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let config = Config {
+        socket: Some(socket),
+        ..Config::default()
+    };
+    let search = install(&mut rig.shell, config, daemon, &late, Box::new(outputs));
+    rig.start();
+    // The daemon connects on its own thread: let it.
+    for _ in 0..40 {
+        rig.advance(Duration::from_millis(25));
+        thread::sleep(Duration::from_millis(5));
+    }
+    Fixture {
+        rig,
+        search,
+        heard,
+        _directory: directory,
+    }
+}
+
+impl Fixture {
+    /// Runs a second of turns, so every move of the card's height has ended.
+    fn settle(&mut self) {
+        for _ in 0..40 {
+            self.rig.advance(Duration::from_millis(25));
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn card(&mut self) -> Nid {
+        self.rig.turn();
+        self.rig.node("bingux-search#1")
+    }
+
+    fn type_text(&mut self, node: Nid, text: &str) {
+        for character in text.chars() {
+            let key = character.to_string();
+            self.rig.comp.key(node.0, &key, &key, true);
+            self.rig.comp.key(node.0, &key, &key, false);
+            self.rig.advance(Duration::from_millis(20));
+        }
+    }
+
+    /// Takes turns until `done` holds or three seconds pass.
+    fn until(&mut self, what: &str, mut done: impl FnMut(&mut Rig) -> bool) {
+        for _ in 0..120 {
+            self.rig.advance(Duration::from_millis(25));
+            thread::sleep(Duration::from_millis(10));
+            if done(&mut self.rig) {
+                return;
+            }
+        }
+        panic!("{what}: {:?}", self.heard.lines());
+    }
+}
+
+#[test]
+fn the_card_opens_centred_above_the_middle_and_takes_the_keyboard() {
+    let mut fixture = fixture(true);
+    fixture.search.open(None);
+    let node = fixture.card();
+    // The daemon's state reaches the card in its first turns; the card follows the message that shows until then.
+    fixture.until("the card settled at the field's height", |rig| {
+        rig.comp.number(node.0, "height") == 64.0 && rig.comp.number(node.0, "width") == 660.0
+    });
+    fixture.settle();
+    let area = Area {
+        width: 1920.0,
+        height: 1080.0,
+        bar: 32.0,
+        dock: 104.0,
+    };
+    assert_eq!(fixture.rig.comp.number(node.0, "width"), 660.0);
+    assert_eq!(
+        fixture.rig.comp.number(node.0, "height"),
+        64.0,
+        "the field and the card's inset"
+    );
+    assert_eq!(fixture.rig.comp.number(node.0, "x"), 630.0);
+    assert_eq!(
+        fixture.rig.comp.number(node.0, "y"),
+        area.card_top(64.0).round()
+    );
+    assert_eq!(
+        fixture.rig.stage().focus(),
+        Some(node),
+        "the card has the keyboard"
+    );
+    assert_eq!(fixture.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn typing_sends_a_query_and_the_card_grows_with_its_rows() {
+    let mut fixture = fixture(true);
+    fixture.search.open(None);
+    let node = fixture.card();
+    fixture.type_text(node, "fi");
+    fixture.until("the query reached the daemon", |_| true);
+    let heard = fixture.heard.clone();
+    fixture.until("the daemon heard the query", move |_| {
+        heard.of("query").iter().any(|line| line["query"] == "fi")
+    });
+    // 6 + 52 + 4 + (24 + 50 + 2 + 50 + 2 + 50) + 6
+    fixture.until("the card grew to its three rows", move |rig| {
+        rig.comp.number(node.0, "height") >= 246.0
+    });
+    assert_eq!(fixture.rig.comp.number(node.0, "height"), 246.0);
+    assert_eq!(fixture.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn return_activates_the_selected_row_and_the_card_goes_when_the_daemon_says_it_opened() {
+    let mut fixture = fixture(true);
+    fixture.search.open(None);
+    let node = fixture.card();
+    fixture.type_text(node, "fi");
+    fixture.until("rows", move |rig| {
+        rig.comp.number(node.0, "height") >= 246.0
+    });
+    fixture.rig.comp.key(node.0, "Down", "", true);
+    fixture.rig.comp.key(node.0, "Down", "", false);
+    fixture.rig.advance(Duration::from_millis(30));
+    fixture.rig.comp.key(node.0, "Return", "", true);
+    fixture.rig.comp.key(node.0, "Return", "", false);
+    let heard = fixture.heard.clone();
+    fixture.until("the activation reached the daemon", move |_| {
+        !heard.of("activate").is_empty()
+    });
+    assert_eq!(
+        fixture.heard.of("activate")[0]["resultId"],
+        "firefox",
+        "the second row"
+    );
+    fixture.until("the card closed", |rig| rig.shell.open_popups().is_empty());
+}
+
+#[test]
+fn escape_closes_the_card_and_gives_the_keyboard_back() {
+    let mut fixture = fixture(true);
+    fixture.search.open(None);
+    let node = fixture.card();
+    fixture.rig.comp.key(node.0, "Escape", "", true);
+    fixture.rig.comp.key(node.0, "Escape", "", false);
+    fixture.until("the card closed", |rig| rig.shell.open_popups().is_empty());
+    assert_ne!(fixture.rig.stage().focus(), Some(node));
+}
+
+#[test]
+fn a_press_outside_the_card_closes_it() {
+    let mut fixture = fixture(true);
+    fixture.search.open(None);
+    fixture.card();
+    let catcher = fixture.rig.node("bingux-popups-catcher DP-1");
+    fixture
+        .rig
+        .comp
+        .pointer(catcher.0, "release", 10.0, 10.0, 0x110);
+    fixture.until("the card closed", |rig| rig.shell.open_popups().is_empty());
+}
+
+#[test]
+fn the_bars_request_toggles_and_another_panel_closes_it() {
+    let mut fixture = fixture(true);
+    fixture.search.requested("toggle", Some("DP-1"));
+    fixture.card();
+    assert_eq!(fixture.rig.shell.open_popups().len(), 1);
+    fixture.search.other_opened("notifications");
+    fixture.until("the card closed", |rig| rig.shell.open_popups().is_empty());
+    fixture.search.requested("open", None);
+    fixture.card();
+    fixture.search.other_opened("search");
+    fixture.rig.turn();
+    assert_eq!(
+        fixture.rig.shell.open_popups().len(),
+        1,
+        "its own panel opening is no reason to close"
+    );
+    fixture.search.requested("toggle", None);
+    fixture.until("the card closed", |rig| rig.shell.open_popups().is_empty());
+}
+
+#[test]
+fn a_daemon_that_is_not_there_gives_the_card_its_message_under_the_field() {
+    let mut fixture = fixture(false);
+    fixture.search.open(None);
+    let node = fixture.card();
+    fixture.type_text(node, "a");
+    // 6 + 52 + 4 + the message (24 + 15.73 + 4 + 14.52) + 6, rounded.
+    fixture.until("the message made room", move |rig| {
+        rig.comp.number(node.0, "height") == 126.0
+    });
+    assert_eq!(fixture.rig.comp.number(node.0, "height"), 126.0);
+}
+
+#[test]
+fn a_card_that_is_idle_writes_no_pixels() {
+    let mut fixture = fixture(true);
+    fixture.search.open(None);
+    let node = fixture.card();
+    fixture.rig.advance(Duration::from_millis(100));
+    let before = fixture.rig.stage().picture_writes(node);
+    for _ in 0..10 {
+        fixture.rig.advance(Duration::from_millis(100));
+    }
+    assert_eq!(fixture.rig.stage().picture_writes(node), before);
+}

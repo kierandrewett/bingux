@@ -1,0 +1,14 @@
+[package]
+name = "bingux-search-wire"
+description = "The name of the event the search key plugin sends the search program plugin."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
