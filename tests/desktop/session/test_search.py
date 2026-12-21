@@ -448,20 +448,24 @@ def test_a_menu_that_was_closed_is_not_there_when_the_card_opens_again(start):
     session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
     time.sleep(0.8)
     plain = session.capture().pixels.copy()
+
+    def menu_is_up() -> bool:
+        # The field's caret may be in another phase than in `plain` (3 px wide); a menu is far wider.
+        box = changed_box(plain, session.capture().pixels)
+        return box is not None and box[2] - box[0] > 40
+
     session.key("Menu")
-    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is not None, 10, "the menu to be drawn")
+    session.wait_until(menu_is_up, 10, "the menu to be drawn")
     time.sleep(0.4)
     session.key("Escape")
-    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is None, 10, "the menu to close")
+    session.wait_until(lambda: not menu_is_up(), 10, "the menu to close")
     session.key("Escape")
     wait_for_card(session, blank, present=False)
     session.key("Super_L")
     wait_for_card(session, blank)
     session.type("fi")
     time.sleep(1.5)
-    # Only the field's caret may differ from the card before the menu (it blinks): a menu is far wider than its 3 px.
-    left = changed_box(plain, session.capture().pixels)
-    assert left is None or left[2] - left[0] <= 4, f"the card opened again with the menu it had before: {left}"
+    assert not menu_is_up(), "the card opened again with the menu it had before"
     session.log_report().assert_clean()
 
 
