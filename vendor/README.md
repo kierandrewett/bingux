@@ -354,6 +354,9 @@ the window it grew from, focus swallowed between a window and its popups), `exte
 
 ## `freya-core` image saturation
 
-- `freya-core/src/elements/image.rs` and `extensions.rs`: `ImageData::saturation` and `ImageExt::saturation`, a luminance-weighted
-  colour matrix applied while the image is drawn (-1 grey, 0 as it is, 1 twice as saturated). Upstream has `blur` and no way to
-  change an image's colour; the lock screen's field draws the wallpaper blurred and a little more saturated behind its glass.
+- `freya-core/src/elements/image.rs` and `extensions.rs`: `ImageData::saturation` and `ImageExt::saturation`, a colour matrix
+  applied while the image is drawn (-1 grey, 0 as it is, 1 twice as saturated). It is Qt's `MultiEffect.saturation`, which the QML
+  lock draws: `mix(vec3(gray), rgb, 1.0 + saturation)` with `gray = dot(rgb, vec3(0.299, 0.587, 0.114))` (Rec. 601 weights, not
+  Rec. 709), from `src/effects/data/shaders/multieffect.frag` of qtdeclarative 6.9.3. Upstream has
+  `blur` and no way to change an image's colour; the lock screen's field draws the wallpaper blurred and a little more saturated
+  behind its glass.

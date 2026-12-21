@@ -395,9 +395,10 @@ impl ElementExt for ImageElement {
         }
 
         if self.image_data.saturation != 0. {
-            // The luminance-weighted mix of grey and colour: `s` 1 leaves the picture as it is.
+            // Qt's `MultiEffect.saturation` (qtdeclarative 6.9.3, `multieffect.frag`):
+            // `mix(vec3(gray), rgb, 1.0 + saturation)` with the Rec. 601 weights, written as a colour matrix.
             let s = 1.0 + self.image_data.saturation;
-            let (r, g, b) = (0.2126_f32, 0.7152_f32, 0.0722_f32);
+            let (r, g, b) = (0.299_f32, 0.587_f32, 0.114_f32);
             #[rustfmt::skip]
             let matrix = [
                 r + (1.0 - r) * s, g - g * s,         b - b * s,         0.0, 0.0,
