@@ -549,12 +549,14 @@ impl Component for PreviewPane {
                         f32::from_bits(width),
                         f32::from_bits(height),
                     );
-                    let before = last();
+                    // Peeked, not read: a read would subscribe this effect to `last`, and the write below would run it again, for
+                    // ever.
+                    let before = *last.peek();
                     if (before - zoom).abs() < f32::EPSILON || before <= 0.0 {
-                        last.set(zoom);
+                        last.set_if_modified(zoom);
                         return;
                     }
-                    last.set(zoom);
+                    last.set_if_modified(zoom);
                     let ratio = zoom / before;
                     let centre_x = -(x as f32) + width / 2.0;
                     let centre_y = -(y as f32) + height / 2.0;

@@ -3461,12 +3461,13 @@ fn the_input_row_is_52_px_with_a_glyph_a_placeholder_and_a_clear_button_with_tex
         let muted = DeskPaint::Muted.color(&tokens);
         let ink_between =
             |shot: &mut Shot, from: (f32, f32), to: (f32, f32), want: Color| -> bool {
+                let bitmap = shot.bitmap();
                 let mut hit = false;
                 let mut y = from.1;
                 while y < to.1 {
                     let mut x = from.0;
                     while x < to.0 {
-                        if close(shot.at(M + x, M + y), want, 48) {
+                        if close(bitmap.at(M + x, M + y), want, 48) {
                             hit = true;
                         }
                         x += 1.0;
@@ -3547,12 +3548,13 @@ fn pane_message_light() -> Element {
 
 /// The most that any two samples of a block of the frame differ by, over every channel.
 fn spread(shot: &mut Shot, from: (f32, f32), size: (f32, f32)) -> u8 {
+    let bitmap = shot.bitmap();
     let (mut low, mut high) = (255_u8, 0_u8);
     let mut y = from.1;
     while y < from.1 + size.1 {
         let mut x = from.0;
         while x < from.0 + size.0 {
-            let colour = shot.at(x, y);
+            let colour = bitmap.at(x, y);
             for channel in [colour.r(), colour.g(), colour.b()] {
                 low = low.min(channel);
                 high = high.max(channel);
@@ -3625,11 +3627,12 @@ fn pane_wide() -> Element {
 
 /// Whether any pixel of the viewport differs from its colour by more than the noise: something is drawn there.
 fn ink_in_viewport(shot: &mut Shot, base: Color) -> bool {
+    let bitmap = shot.bitmap();
     let mut y = M + 52.0 + 4.0;
     while y < M + 52.0 + 200.0 {
         let mut x = M + 4.0;
         while x < M + 480.0 {
-            if !close(shot.at(x, y), base, 0x50) {
+            if !close(bitmap.at(x, y), base, 0x50) {
                 return true;
             }
             x += 2.0;
@@ -3821,6 +3824,8 @@ fn file_row_with_icon() -> Element {
 /// icon.
 #[test]
 fn a_file_row_shows_the_picture_from_the_cache_in_its_icon_slot() {
+    // The picture is made by a snapshot of its own, which cannot be started while another renders: make it first.
+    red_picture();
     let centre = (M + 14.0 + 17.0, M + 25.0);
     for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2]] {
         let mut with = render(
