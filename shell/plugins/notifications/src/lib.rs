@@ -89,7 +89,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         hub.restore(&text);
     }
     if let Err(error) = service::attach(g, &live, &hub) {
-        host.log_at(LogLevel::Warn, &format!("notifications: the notification service is not available: {error}"));
+        host.log_at(
+            LogLevel::Warn,
+            &format!("notifications: the notification service is not available: {error}"),
+        );
     }
     exports(g)?;
     service::dnd::watch(g);
@@ -123,7 +126,11 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
             "open" => hub.open_history(now),
             "close" => hub.close_history(now),
             "status" => {}
-            other => return Ok(Val::Text(format!("unknown action {other}: use toggle, open, close or status"))),
+            other => {
+                return Ok(Val::Text(format!(
+                    "unknown action {other}: use toggle, open, close or status"
+                )));
+            }
         }
         Ok(Val::Text(status(&hub)))
     })?;
@@ -172,7 +179,10 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
 /// `Rect` of a primary output for the hub, as the host sees it.
 pub fn primary(g: &Gnoblin) -> Option<Rect> {
     let outputs = g.host().outputs().ok()?;
-    let output = outputs.iter().find(|o| o.get_bool("primary").unwrap_or(false)).or_else(|| outputs.first())?;
+    let output = outputs
+        .iter()
+        .find(|o| o.get_bool("primary").unwrap_or(false))
+        .or_else(|| outputs.first())?;
     Some(Rect::new(
         output.get_f64("x").unwrap_or(0.0),
         output.get_f64("y").unwrap_or(0.0),
@@ -184,13 +194,25 @@ pub fn primary(g: &Gnoblin) -> Option<Rect> {
 /// The messages the hub sends other plugins.
 pub fn emit(g: &gnoblin::Host, out: &Out) {
     let result = match out {
-        Out::Count(count) => g.emit_event("bingux.notifications.count", &[Val::Int(i64::try_from(*count).unwrap_or(0))]),
+        Out::Count(count) => g.emit_event(
+            "bingux.notifications.count",
+            &[Val::Int(i64::try_from(*count).unwrap_or(0))],
+        ),
         Out::Archived => g.emit_event("bingux.notifications.archived", &[]),
-        Out::History(true) => g.emit_event("bingux.panel.opened", &[Val::Text("notifications".to_owned())]),
-        Out::History(false) => g.emit_event("bingux.panel.closed", &[Val::Text("notifications".to_owned())]),
+        Out::History(true) => g.emit_event(
+            "bingux.panel.opened",
+            &[Val::Text("notifications".to_owned())],
+        ),
+        Out::History(false) => g.emit_event(
+            "bingux.panel.closed",
+            &[Val::Text("notifications".to_owned())],
+        ),
         Out::DoNotDisturb(_) => Ok(()),
     };
     if let Err(error) = result {
-        g.log_at(LogLevel::Warn, &format!("notifications: an event could not be sent: {error}"));
+        g.log_at(
+            LogLevel::Warn,
+            &format!("notifications: an event could not be sent: {error}"),
+        );
     }
 }

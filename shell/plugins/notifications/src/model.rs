@@ -85,7 +85,10 @@ pub struct Entry {
 impl Entry {
     /// The key a group of the history is made under (`appKey`).
     pub fn group_key(&self) -> String {
-        let entry = self.desktop_entry.strip_suffix(".desktop").unwrap_or(&self.desktop_entry);
+        let entry = self
+            .desktop_entry
+            .strip_suffix(".desktop")
+            .unwrap_or(&self.desktop_entry);
         if !entry.is_empty() {
             entry.to_owned()
         } else if !self.app_name.is_empty() {
@@ -129,10 +132,18 @@ pub fn timeout_for(summary: &str, body: &str, expire_ms: i64) -> Option<Duration
     }
     let text = format!("{summary} {body}");
     let words = text.split_whitespace().count() as u64;
-    let characters = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().count() as u64;
+    let characters = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .count() as u64;
     let reading = 1500 + (words * 300).max(characters * 60);
     let requested = if expire_ms > 0 { expire_ms as u64 } else { 0 };
-    let ms = reading.max(requested).clamp(MIN_TIMEOUT.as_millis() as u64, MAX_TIMEOUT.as_millis() as u64);
+    let ms = reading.max(requested).clamp(
+        MIN_TIMEOUT.as_millis() as u64,
+        MAX_TIMEOUT.as_millis() as u64,
+    );
     Some(Duration::from_millis(ms))
 }
 
@@ -204,12 +215,16 @@ impl Model {
         let summary = bounded(&incoming.summary, 256);
         let body = bounded(&incoming.body, 2048);
         let timeout = timeout_for(&summary, &body, incoming.expire_ms);
-        let previous = self.position_of_id(incoming.id).map(|at| self.entries.remove(at));
-        let toast = !self.do_not_disturb && previous.as_ref().is_none_or(|p| p.toast || p.id.is_some());
+        let previous = self
+            .position_of_id(incoming.id)
+            .map(|at| self.entries.remove(at));
+        let toast =
+            !self.do_not_disturb && previous.as_ref().is_none_or(|p| p.toast || p.id.is_some());
         let entry = Entry {
-            key: previous
-                .as_ref()
-                .map_or_else(|| format!("{}:{}", self.session, incoming.id), |p| p.key.clone()),
+            key: previous.as_ref().map_or_else(
+                || format!("{}:{}", self.session, incoming.id),
+                |p| p.key.clone(),
+            ),
             id: Some(incoming.id),
             app_name: bounded(&incoming.app_name, 128),
             desktop_entry: bounded(&incoming.desktop_entry, 128),
@@ -223,7 +238,11 @@ impl Model {
             received_ms: previous.as_ref().map_or(received_ms, |p| p.received_ms),
             toast,
             timeout,
-            deadline: if toast { timeout.map(|t| now + t) } else { None },
+            deadline: if toast {
+                timeout.map(|t| now + t)
+            } else {
+                None
+            },
             remaining: timeout.unwrap_or_default(),
             paused: previous.as_ref().is_some_and(|p| p.paused),
             open: true,
@@ -235,7 +254,11 @@ impl Model {
         let key = entry.key.clone();
         let toast = entry.toast;
         self.entries.insert(0, entry);
-        vec![if toast { Change::Toast(key) } else { Change::Updated(key) }]
+        vec![if toast {
+            Change::Toast(key)
+        } else {
+            Change::Updated(key)
+        }]
     }
 
     /// The service closed notification `id`. A sender's close removes the card; an expiry keeps it in the history without
@@ -269,7 +292,12 @@ impl Model {
 
     /// Takes every toast off the screen.
     pub fn archive_toasts(&mut self) -> Vec<Change> {
-        let keys: Vec<String> = self.entries.iter().filter(|e| e.toast).map(|e| e.key.clone()).collect();
+        let keys: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|e| e.toast)
+            .map(|e| e.key.clone())
+            .collect();
         keys.iter().flat_map(|key| self.archive(key)).collect()
     }
 
@@ -277,13 +305,20 @@ impl Model {
     pub fn remove(&mut self, key: &str) -> Option<(Vec<Change>, Option<u32>)> {
         let at = self.entries.iter().position(|e| e.key == key)?;
         let entry = self.entries.remove(at);
-        Some((vec![Change::Removed(entry.key)], entry.id.filter(|_| entry.open)))
+        Some((
+            vec![Change::Removed(entry.key)],
+            entry.id.filter(|_| entry.open),
+        ))
     }
 
     /// Do Not Disturb changed. Turning it on hides every toast.
     pub fn set_do_not_disturb(&mut self, on: bool) -> Vec<Change> {
         let was = std::mem::replace(&mut self.do_not_disturb, on);
-        if on && !was { self.archive_toasts() } else { Vec::new() }
+        if on && !was {
+            self.archive_toasts()
+        } else {
+            Vec::new()
+        }
     }
 
     /// Stops or restarts a toast's clock (hover, press, swipe).
@@ -317,7 +352,11 @@ impl Model {
 
     /// When the next toast is due.
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.entries.iter().filter(|e| e.toast).filter_map(|e| e.deadline).min()
+        self.entries
+            .iter()
+            .filter(|e| e.toast)
+            .filter_map(|e| e.deadline)
+            .min()
     }
 
     /// The toasts, newest first.
@@ -345,7 +384,11 @@ impl Model {
             if known.contains(&saved.key) {
                 continue;
             }
-            let id = if saved.session == self.session { Some(saved.source_id) } else { None };
+            let id = if saved.session == self.session {
+                Some(saved.source_id)
+            } else {
+                None
+            };
             let _ = id;
             self.entries.push(Entry {
                 key: saved.key,
@@ -369,7 +412,8 @@ impl Model {
             });
             self.next_synthetic -= 1;
         }
-        self.entries.sort_by_key(|e| std::cmp::Reverse(e.received_ms));
+        self.entries
+            .sort_by_key(|e| std::cmp::Reverse(e.received_ms));
     }
 
     /// What `history.json` keeps.
@@ -438,12 +482,16 @@ pub fn decode(text: &str) -> Vec<Saved> {
 pub fn large_image(app_name: &str, summary: &str, desktop_entry: &str) -> bool {
     let named = |text: &str| {
         let lower = text.to_lowercase();
-        ["screenshot", "screen capture", "screen recording"].iter().any(|word| lower.contains(word))
+        ["screenshot", "screen capture", "screen recording"]
+            .iter()
+            .any(|word| lower.contains(word))
     };
     let entry = desktop_entry.to_lowercase();
     named(app_name)
         || named(summary)
-        || [".spectacle", ".flameshot", ".gnome-screenshot", ".capture"].iter().any(|end| entry.ends_with(end))
+        || [".spectacle", ".flameshot", ".gnome-screenshot", ".capture"]
+            .iter()
+            .any(|end| entry.ends_with(end))
 }
 
 #[cfg(test)]
@@ -463,7 +511,11 @@ mod tests {
     #[test]
     fn a_short_message_stays_four_seconds_and_a_long_one_longer() {
         assert_eq!(timeout_for("Hi", "", -1), Some(MIN_TIMEOUT));
-        let reading = timeout_for("Download finished", "report.pdf (2.1 MB) was saved to Downloads", -1);
+        let reading = timeout_for(
+            "Download finished",
+            "report.pdf (2.1 MB) was saved to Downloads",
+            -1,
+        );
         assert_eq!(reading, Some(Duration::from_millis(5100)));
         assert_eq!(timeout_for("x", "", 30000), Some(MAX_TIMEOUT));
         assert_eq!(timeout_for("x", "", 0), None);
@@ -476,7 +528,10 @@ mod tests {
         model.received(incoming(1, "Hi"), 1000, now);
         assert_eq!(model.toasts().len(), 1);
         assert!(model.expire(now + Duration::from_millis(3999)).is_empty());
-        assert_eq!(model.expire(now + MIN_TIMEOUT), vec![Change::Archived("s:1".into())]);
+        assert_eq!(
+            model.expire(now + MIN_TIMEOUT),
+            vec![Change::Archived("s:1".into())]
+        );
         assert_eq!(model.entries.len(), 1);
         assert!(model.toasts().is_empty());
     }
@@ -498,12 +553,18 @@ mod tests {
         let now = Instant::now();
         let mut model = Model::new("s");
         model.received(incoming(1, "Hi"), 0, now);
-        assert_eq!(model.set_do_not_disturb(true), vec![Change::Archived("s:1".into())]);
+        assert_eq!(
+            model.set_do_not_disturb(true),
+            vec![Change::Archived("s:1".into())]
+        );
         model.received(incoming(2, "Again"), 1, now);
         assert!(model.toasts().is_empty());
         assert_eq!(model.entries.len(), 2);
         assert!(model.set_do_not_disturb(false).is_empty());
-        assert!(model.toasts().is_empty(), "turning it off shows nothing again");
+        assert!(
+            model.toasts().is_empty(),
+            "turning it off shows nothing again"
+        );
     }
 
     #[test]
@@ -524,19 +585,32 @@ mod tests {
         let now = Instant::now();
         let mut model = Model::new("s");
         let mut with_action = incoming(1, "Mail");
-        with_action.actions = vec![Action { key: "reply".into(), label: "Reply".into() }];
+        with_action.actions = vec![Action {
+            key: "reply".into(),
+            label: "Reply".into(),
+        }];
         model.received(with_action, 0, now);
         model.received(incoming(2, "Other"), 1, now);
         assert_eq!(model.entries[1].actions.len(), 1);
         model.closed(1, false);
-        assert!(model.get("s:1").is_some_and(|e| e.actions.is_empty() && !e.open));
+        assert!(
+            model
+                .get("s:1")
+                .is_some_and(|e| e.actions.is_empty() && !e.open)
+        );
         assert_eq!(model.closed(2, true), vec![Change::Removed("s:2".into())]);
     }
 
     #[test]
     fn actions_split_into_a_default_and_at_most_eight_buttons() {
-        let mut actions = vec![Action { key: "default".into(), label: "Open".into() }];
-        actions.extend((0..12).map(|n| Action { key: format!("a{n}"), label: format!("A{n}") }));
+        let mut actions = vec![Action {
+            key: "default".into(),
+            label: "Open".into(),
+        }];
+        actions.extend((0..12).map(|n| Action {
+            key: format!("a{n}"),
+            label: format!("A{n}"),
+        }));
         let (default, buttons) = project_actions(&actions);
         assert!(default);
         assert_eq!(buttons.len(), 8);

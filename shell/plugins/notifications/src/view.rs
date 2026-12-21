@@ -11,8 +11,8 @@ use bingux_ui::desktop::{
     CardAction, CardData, ChromeDraw, HistoryGroup, Swipe, desktop_scope, flat_desktop_scope,
     notification_card, notification_history,
 };
-use bingux_ui::embed::view::*;
 use bingux_ui::embed::Shared;
+use bingux_ui::embed::view::*;
 
 use crate::model::{Entry, large_image};
 
@@ -44,12 +44,18 @@ pub fn card_data(entry: &Entry) -> CardData {
         body: entry.body.clone(),
         time: crate::clock::hours_minutes(entry.received_ms),
         time_spoken: crate::clock::spoken(entry.received_ms),
-        image: entry.image.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        image: entry
+            .image
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
         large_image: large_image(&entry.app_name, &entry.summary, &entry.desktop_entry),
         actions: entry
             .actions
             .iter()
-            .map(|a| CardAction { key: a.key.clone(), label: a.label.clone() })
+            .map(|a| CardAction {
+                key: a.key.clone(),
+                label: a.label.clone(),
+            })
             .collect(),
         clickable: entry.default_action,
     }
@@ -76,17 +82,36 @@ pub struct HistoryView {
 
 fn scoped(flat: bool, element: impl IntoElement) -> Element {
     let element = element.into_element();
-    if flat { flat_desktop_scope(element).into_element() } else { desktop_scope(element).into_element() }
+    if flat {
+        flat_desktop_scope(element).into_element()
+    } else {
+        desktop_scope(element).into_element()
+    }
 }
 
 /// The root of a toast: one card, its look drawn by the host.
-pub fn toast_root(view: Shared<ToastView>, sink: Sink, height: Rc<Cell<f32>>) -> impl Fn() -> Element {
+pub fn toast_root(
+    view: Shared<ToastView>,
+    sink: Sink,
+    height: Rc<Cell<f32>>,
+) -> impl Fn() -> Element {
     move || {
         let v = view.use_value();
         let key = |s: &str| s.to_owned();
-        let (hover, activate, dismiss, action, swipe) =
-            (sink.clone(), sink.clone(), sink.clone(), sink.clone(), sink.clone());
-        let (k1, k2, k3, k4, k5) = (key(&v.key), key(&v.key), key(&v.key), key(&v.key), key(&v.key));
+        let (hover, activate, dismiss, action, swipe) = (
+            sink.clone(),
+            sink.clone(),
+            sink.clone(),
+            sink.clone(),
+            sink.clone(),
+        );
+        let (k1, k2, k3, k4, k5) = (
+            key(&v.key),
+            key(&v.key),
+            key(&v.key),
+            key(&v.key),
+            key(&v.key),
+        );
         let height = height.clone();
         let card = notification_card(v.data.clone())
             .draw(ChromeDraw::Host)
@@ -99,20 +124,30 @@ pub fn toast_root(view: Shared<ToastView>, sink: Sink, height: Rc<Cell<f32>>) ->
             .on_swipe(move |s: Swipe| swipe(Cmd::Swipe(k5.clone(), s)));
         scoped(
             v.flat,
-            rect().on_sized(move |event: Event<SizedEventData>| {
-                height.set(event.area.height());
-            })
-            .child(card),
+            rect()
+                .on_sized(move |event: Event<SizedEventData>| {
+                    height.set(event.area.height());
+                })
+                .child(card),
         )
     }
 }
 
 /// The root of the history centre.
-pub fn history_root(view: Shared<HistoryView>, sink: Sink, height: Rc<Cell<f32>>) -> impl Fn() -> Element {
+pub fn history_root(
+    view: Shared<HistoryView>,
+    sink: Sink,
+    height: Rc<Cell<f32>>,
+) -> impl Fn() -> Element {
     move || {
         let v = view.use_value();
-        let (activate, dismiss, action, toggle, clear) =
-            (sink.clone(), sink.clone(), sink.clone(), sink.clone(), sink.clone());
+        let (activate, dismiss, action, toggle, clear) = (
+            sink.clone(),
+            sink.clone(),
+            sink.clone(),
+            sink.clone(),
+            sink.clone(),
+        );
         let height = height.clone();
         let list = notification_history(v.groups.clone())
             .on_activate(move |key: String| activate(Cmd::Activate(key)))
@@ -147,7 +182,16 @@ impl Content for Measured {
     }
 
     fn input(&mut self, input: &Input) {
-        if let (Some(on_key), Input::Key { key, pressed: true, repeat: false, .. }) = (&self.on_key, input) {
+        if let (
+            Some(on_key),
+            Input::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                ..
+            },
+        ) = (&self.on_key, input)
+        {
             on_key(key);
         }
         self.inner.input(input);

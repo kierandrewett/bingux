@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::{
-    Border, Caps, Content, Curve, Handle, Hooks, Look, Motion, PopupId, PopupSpec, Rect, Rgba, Shadow,
+    Border, Caps, Content, Curve, Handle, Hooks, Look, Motion, PopupId, PopupSpec, Rect, Rgba,
+    Shadow,
 };
 use bingux_ui::desktop::{CardFill, HistoryGroup, PopupChrome, Swipe};
 use bingux_ui::embed::{Appearance, Shared};
@@ -20,7 +21,9 @@ use bingux_ui::style::Desk;
 use bingux_ui::theme::Tokens;
 
 use crate::model::{Change, Entry, Incoming, Model};
-use crate::view::{HistoryView, Measured, Sink, ToastView, card_data, history_root, toast_root, Cmd};
+use crate::view::{
+    Cmd, HistoryView, Measured, Sink, ToastView, card_data, history_root, toast_root,
+};
 
 /// The card's width and the gap to the screen edge, `Theme.notificationWidth` and `Theme.padding`.
 pub const CARD: f64 = 384.0;
@@ -129,11 +132,28 @@ pub fn toast_look(appearance: &Appearance, flat: bool) -> Look {
         shadows: if flat {
             Vec::new()
         } else {
-            vec![Shadow { offset_x: 0.0, offset_y: 3.0, blur: 6.0, spread: 0.0, colour: Rgba::new(0, 0, 0, 56), inset: false }]
+            vec![Shadow {
+                offset_x: 0.0,
+                offset_y: 3.0,
+                blur: 6.0,
+                spread: 0.0,
+                colour: Rgba::new(0, 0, 0, 56),
+                inset: false,
+            }]
         },
         borders: vec![
-            Border { width: 1.0, offset: 0.0, colour: colour(chrome.outline), inset: true },
-            Border { width: 1.0, offset: 0.0, colour: colour(chrome.outer_outline), inset: false },
+            Border {
+                width: 1.0,
+                offset: 0.0,
+                colour: colour(chrome.outline),
+                inset: true,
+            },
+            Border {
+                width: 1.0,
+                offset: 0.0,
+                colour: colour(chrome.outer_outline),
+                inset: false,
+            },
         ],
         blur: None,
     }
@@ -151,7 +171,10 @@ impl Hub {
                 expanded: HashSet::new(),
                 closes: Vec::new(),
                 next_ring: None,
-                look: Motion_ { reduced: appearance.reduced_motion, flat: false },
+                look: Motion_ {
+                    reduced: appearance.reduced_motion,
+                    flat: false,
+                },
                 appearance,
                 me: me.clone(),
             }),
@@ -178,7 +201,11 @@ impl Hub {
     }
 
     pub fn history_open(&self) -> bool {
-        self.core.borrow().history.as_ref().is_some_and(|h| !h.closing)
+        self.core
+            .borrow()
+            .history
+            .as_ref()
+            .is_some_and(|h| !h.closing)
     }
 
     pub fn do_not_disturb(&self) -> bool {
@@ -187,7 +214,13 @@ impl Hub {
 
     /// The keys of the toasts on screen, newest first.
     pub fn toast_keys(&self) -> Vec<String> {
-        self.core.borrow().model.toasts().iter().map(|e| e.key.clone()).collect()
+        self.core
+            .borrow()
+            .model
+            .toasts()
+            .iter()
+            .map(|e| e.key.clone())
+            .collect()
     }
 
     pub fn entries(&self) -> Vec<Entry> {
@@ -197,7 +230,11 @@ impl Hub {
     // ---- what comes in ----------------------------------------------------------------------------------------------
 
     pub fn received(&self, incoming: Incoming, received_ms: i64, now: Instant) {
-        let changes = self.core.borrow_mut().model.received(incoming, received_ms, now);
+        let changes = self
+            .core
+            .borrow_mut()
+            .model
+            .received(incoming, received_ms, now);
         self.apply(changes, now);
     }
 
@@ -255,7 +292,10 @@ impl Hub {
         self.refresh_history();
         let (count, text) = {
             let core = self.core.borrow();
-            (core.model.entries.len(), crate::model::encode(&core.model.saved()))
+            (
+                core.model.entries.len(),
+                crate::model::encode(&core.model.saved()),
+            )
         };
         let backend = self.core.borrow().backend.clone();
         backend.out(Out::Count(count));
@@ -340,19 +380,40 @@ impl Hub {
         };
         core.toasts.insert(
             0,
-            Toast { key: key_owned, popup, view, height: GUESS, y: None, leaving: false, offset: 0.0 },
+            Toast {
+                key: key_owned,
+                popup,
+                view,
+                height: GUESS,
+                y: None,
+                leaving: false,
+                offset: 0.0,
+            },
         );
     }
 
-    fn toast_view_of(model: &Model, key: &str, offset: f32, flat: bool, now: Instant) -> Option<ToastView> {
+    fn toast_view_of(
+        model: &Model,
+        key: &str,
+        offset: f32,
+        flat: bool,
+        now: Instant,
+    ) -> Option<ToastView> {
         let entry = model.get(key)?;
-        Some(ToastView { key: key.to_owned(), data: card_data(entry), elapsed: entry.elapsed(now), offset, flat })
+        Some(ToastView {
+            key: key.to_owned(),
+            data: card_data(entry),
+            elapsed: entry.elapsed(now),
+            offset,
+            flat,
+        })
     }
 
     fn refresh_toast(&self, key: &str, now: Instant) {
         let core = self.core.borrow();
         if let Some(toast) = core.toasts.iter().find(|t| t.key == key)
-            && let Some(view) = Self::toast_view_of(&core.model, key, toast.offset, core.look.flat, now)
+            && let Some(view) =
+                Self::toast_view_of(&core.model, key, toast.offset, core.look.flat, now)
         {
             toast.view.set(view);
         }
@@ -364,7 +425,12 @@ impl Hub {
         let out = core.backend.output()?;
         let toast = core.toasts.iter().find(|t| t.key == key)?;
         let y = toast.y.unwrap_or_else(|| Self::stack_y(&core, key));
-        Some(Rect::new(out.x + out.width - CARD - EDGE_GAP, out.y + y, CARD, toast.height))
+        Some(Rect::new(
+            out.x + out.width - CARD - EDGE_GAP,
+            out.y + y,
+            CARD,
+            toast.height,
+        ))
     }
 
     /// Where a toast's top is in a stack of the toasts that are not leaving.
@@ -420,7 +486,13 @@ impl Hub {
             let _ = from;
             handle.animate_popup(
                 popup,
-                Motion { property: "x", to: x + SLIDE, seconds: TOAST_MOTION.as_secs_f64(), delay: 0.0, curve: Curve::OutCubic },
+                Motion {
+                    property: "x",
+                    to: x + SLIDE,
+                    seconds: TOAST_MOTION.as_secs_f64(),
+                    delay: 0.0,
+                    curve: Curve::OutCubic,
+                },
             );
             core.closes.push((now + TOAST_MOTION, popup, true));
         }
@@ -447,7 +519,13 @@ impl Hub {
                 Some(_) if reduced => handle.set_popup_number(popup, "y", origin + to),
                 Some(_) => handle.animate_popup(
                     popup,
-                    Motion { property: "y", to: origin + to, seconds: REFLOW_MOTION.as_secs_f64(), delay: 0.0, curve: Curve::OutCubic },
+                    Motion {
+                        property: "y",
+                        to: origin + to,
+                        seconds: REFLOW_MOTION.as_secs_f64(),
+                        delay: 0.0,
+                        curve: Curve::OutCubic,
+                    },
                 ),
             }
             let first = placed.is_none();
@@ -469,11 +547,21 @@ impl Hub {
         }
         let x = out.x + out.width - CARD - EDGE_GAP;
         handle.set_popup_number(popup, "x", x + SLIDE);
-        handle.set_popup_number(popup, "opacity", f64::from(Desk::NOTIFICATION_ENTRANCE_OPACITY));
+        handle.set_popup_number(
+            popup,
+            "opacity",
+            f64::from(Desk::NOTIFICATION_ENTRANCE_OPACITY),
+        );
         for (property, to) in [("x", x), ("opacity", 1.0)] {
             handle.animate_popup(
                 popup,
-                Motion { property, to, seconds: TOAST_MOTION.as_secs_f64(), delay: 0.0, curve: Curve::OutCubic },
+                Motion {
+                    property,
+                    to,
+                    seconds: TOAST_MOTION.as_secs_f64(),
+                    delay: 0.0,
+                    curve: Curve::OutCubic,
+                },
             );
         }
     }
@@ -485,7 +573,8 @@ impl Hub {
         let changes = self.core.borrow_mut().model.expire(now);
         let due: Vec<(PopupId, bool)> = {
             let mut core = self.core.borrow_mut();
-            let (due, later): (Vec<_>, Vec<_>) = core.closes.drain(..).partition(|(at, ..)| *at <= now);
+            let (due, later): (Vec<_>, Vec<_>) =
+                core.closes.drain(..).partition(|(at, ..)| *at <= now);
             core.closes = later;
             due.into_iter().map(|(_, popup, _)| (popup, true)).collect()
         };
@@ -498,7 +587,11 @@ impl Hub {
             }
             let gone: HashSet<PopupId> = due.iter().map(|(p, _)| *p).collect();
             core.toasts.retain(|t| !gone.contains(&t.popup));
-            if core.history.as_ref().is_some_and(|h| gone.contains(&h.popup)) {
+            if core
+                .history
+                .as_ref()
+                .is_some_and(|h| gone.contains(&h.popup))
+            {
                 core.history = None;
             }
         }
@@ -512,7 +605,9 @@ impl Hub {
     fn repaint_rings(&self, now: Instant) {
         let core = self.core.borrow();
         for toast in core.toasts.iter().filter(|t| !t.leaving) {
-            if let Some(view) = Self::toast_view_of(&core.model, &toast.key, toast.offset, core.look.flat, now) {
+            if let Some(view) =
+                Self::toast_view_of(&core.model, &toast.key, toast.offset, core.look.flat, now)
+            {
                 toast.view.set(view);
             }
         }
@@ -527,7 +622,14 @@ impl Hub {
             .any(|e| e.timeout.is_some() && !e.paused)
             .then(|| now + RING_TICK);
         core.next_ring = ring;
-        let due = [core.model.next_deadline(), core.closes.iter().map(|c| c.0).min(), ring].into_iter().flatten().min();
+        let due = [
+            core.model.next_deadline(),
+            core.closes.iter().map(|c| c.0).min(),
+            ring,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         core.backend.wake_at(due);
     }
 
@@ -554,7 +656,13 @@ impl Hub {
                 self.schedule(now);
             }
             Cmd::Activate(key) => {
-                let target = self.core.borrow().model.get(&key).filter(|e| e.default_action).and_then(|e| e.id);
+                let target = self
+                    .core
+                    .borrow()
+                    .model
+                    .get(&key)
+                    .filter(|e| e.default_action)
+                    .and_then(|e| e.id);
                 if let Some(id) = target {
                     self.core.borrow().backend.invoke(id, "default");
                     if !toast {
@@ -563,7 +671,12 @@ impl Hub {
                 }
             }
             Cmd::Action(key, action) => {
-                let target = self.core.borrow().model.get(&key).and_then(|e| e.id.filter(|_| e.open));
+                let target = self
+                    .core
+                    .borrow()
+                    .model
+                    .get(&key)
+                    .and_then(|e| e.id.filter(|_| e.open));
                 if let Some(id) = target {
                     self.core.borrow().backend.invoke(id, &action);
                 }
@@ -630,12 +743,24 @@ impl Hub {
                     let changes = self.core.borrow_mut().model.archive(key);
                     self.apply(changes, now);
                 } else {
-                    if let Some(toast) = self.core.borrow_mut().toasts.iter_mut().find(|t| t.key == key) {
+                    if let Some(toast) = self
+                        .core
+                        .borrow_mut()
+                        .toasts
+                        .iter_mut()
+                        .find(|t| t.key == key)
+                    {
                         toast.offset = 0.0;
                     }
                     handle.animate_popup(
                         popup,
-                        Motion { property: "x", to: x, seconds: TOAST_MOTION.as_secs_f64(), delay: 0.0, curve: Curve::OutCubic },
+                        Motion {
+                            property: "x",
+                            to: x,
+                            seconds: TOAST_MOTION.as_secs_f64(),
+                            delay: 0.0,
+                            curve: Curve::OutCubic,
+                        },
                     );
                     self.refresh_toast(key, now);
                 }
@@ -653,10 +778,17 @@ impl Hub {
             .map(|(key, cards)| HistoryGroup {
                 expanded: core.expanded.contains(&key),
                 key,
-                cards: cards.iter().map(|e| (e.key.clone(), card_data(e))).collect(),
+                cards: cards
+                    .iter()
+                    .map(|e| (e.key.clone(), card_data(e)))
+                    .collect(),
             })
             .collect();
-        HistoryView { groups, max_list, flat: core.look.flat }
+        HistoryView {
+            groups,
+            max_list,
+            flat: core.look.flat,
+        }
     }
 
     fn refresh_history(&self) {
@@ -667,7 +799,11 @@ impl Hub {
     }
 
     pub fn toggle_history(&self, now: Instant) {
-        if self.history_open() { self.close_history(now) } else { self.open_history(now) }
+        if self.history_open() {
+            self.close_history(now)
+        } else {
+            self.open_history(now)
+        }
     }
 
     pub fn open_history(&self, now: Instant) {
@@ -685,13 +821,22 @@ impl Hub {
         let appearance = core.appearance.clone();
         let reduced = core.look.reduced;
         let me = core.me.clone();
-        let rect = Rect::new(out.x + out.width - HISTORY_WIDTH, out.y + TOP - 8.0, HISTORY_WIDTH, 120.0);
+        let rect = Rect::new(
+            out.x + out.width - HISTORY_WIDTH,
+            out.y + TOP - 8.0,
+            HISTORY_WIDTH,
+            120.0,
+        );
         let build_view = view.clone();
         let cell = height.clone();
         let popup = handle.open_popup_with({
             let me = me.clone();
             move || {
-                let mut spec = PopupSpec::new("bingux-notifications-history", rect, (rect.width, rect.height));
+                let mut spec = PopupSpec::new(
+                    "bingux-notifications-history",
+                    rect,
+                    (rect.width, rect.height),
+                );
                 spec.rect = Some(rect);
                 spec.look = Look::default();
                 let dismiss_me = me.clone();
@@ -738,14 +883,31 @@ impl Hub {
             handle.set_popup_number(popup, "opacity", 0.0);
             handle.animate_popup(
                 popup,
-                Motion { property: "x", to: rect.x, seconds: HISTORY_SLIDE.as_secs_f64(), delay: 0.0, curve: Curve::InOutCubic },
+                Motion {
+                    property: "x",
+                    to: rect.x,
+                    seconds: HISTORY_SLIDE.as_secs_f64(),
+                    delay: 0.0,
+                    curve: Curve::InOutCubic,
+                },
             );
             handle.animate_popup(
                 popup,
-                Motion { property: "opacity", to: 1.0, seconds: HISTORY_FADE_IN.as_secs_f64(), delay: 0.0, curve: Curve::OutCubic },
+                Motion {
+                    property: "opacity",
+                    to: 1.0,
+                    seconds: HISTORY_FADE_IN.as_secs_f64(),
+                    delay: 0.0,
+                    curve: Curve::OutCubic,
+                },
             );
         }
-        core.history = Some(History { popup, view, height: 120.0, closing: false });
+        core.history = Some(History {
+            popup,
+            view,
+            height: 120.0,
+            closing: false,
+        });
         let backend = core.backend.clone();
         drop(core);
         backend.out(Out::History(true));
@@ -801,11 +963,23 @@ impl Hub {
             let x = out.x + out.width - HISTORY_WIDTH;
             handle.animate_popup(
                 popup,
-                Motion { property: "x", to: x + SLIDE, seconds: HISTORY_SLIDE.as_secs_f64(), delay: 0.0, curve: Curve::InOutCubic },
+                Motion {
+                    property: "x",
+                    to: x + SLIDE,
+                    seconds: HISTORY_SLIDE.as_secs_f64(),
+                    delay: 0.0,
+                    curve: Curve::InOutCubic,
+                },
             );
             handle.animate_popup(
                 popup,
-                Motion { property: "opacity", to: 0.0, seconds: HISTORY_SLIDE.as_secs_f64(), delay: 0.0, curve: Curve::InCubic },
+                Motion {
+                    property: "opacity",
+                    to: 0.0,
+                    seconds: HISTORY_SLIDE.as_secs_f64(),
+                    delay: 0.0,
+                    curve: Curve::InCubic,
+                },
             );
         }
         self.left_history(now);

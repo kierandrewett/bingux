@@ -84,9 +84,16 @@ fn a_toast_is_a_card_with_no_click_catcher_at_the_top_right() {
     s.rig.advance(Duration::from_millis(10));
     let popups = s.rig.shell.open_popups();
     assert_eq!(popups.len(), 1, "one toast is one node");
-    let rect = s.rig.shell.popup_rect(popups[0]).expect("the toast has a rectangle");
+    let rect = s
+        .rig
+        .shell
+        .popup_rect(popups[0])
+        .expect("the toast has a rectangle");
     assert_eq!((rect.x, rect.y, rect.width), (1524.0, 40.0, 384.0));
-    assert!(s.rig.comp.named("bingux-popups-catcher DP-1").is_none(), "nothing catches the clicks beside a toast");
+    assert!(
+        s.rig.comp.named("bingux-popups-catcher DP-1").is_none(),
+        "nothing catches the clicks beside a toast"
+    );
     assert!(s.rig.comp.named("bingux-cards DP-1").is_some());
     assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
 }
@@ -108,7 +115,10 @@ fn a_second_toast_goes_above_the_first_and_the_first_moves_down() {
         .collect();
     assert_eq!(tops.len(), 2);
     assert!(tops.contains(&40.0), "the newest is at 40: {tops:?}");
-    assert!(tops.iter().any(|y| *y > 40.0), "the older one made room: {tops:?}");
+    assert!(
+        tops.iter().any(|y| *y > 40.0),
+        "the older one made room: {tops:?}"
+    );
 }
 
 #[test]
@@ -125,7 +135,10 @@ fn a_toast_that_expires_slides_out_and_stays_in_the_history() {
     s.rig.advance(Duration::from_millis(500));
     s.hub.advance(s.rig.now);
     s.rig.advance(Duration::from_millis(50));
-    assert!(s.rig.shell.open_popups().is_empty(), "the node is gone after its slide");
+    assert!(
+        s.rig.shell.open_popups().is_empty(),
+        "the node is gone after its slide"
+    );
 }
 
 #[test]
@@ -146,8 +159,14 @@ fn the_history_is_a_popup_over_a_catcher_and_leaving_it_archives_the_toasts() {
     s.hub.open_history(s.rig.now);
     s.rig.advance(Duration::from_millis(10));
     assert!(s.hub.history_open());
-    assert!(s.rig.comp.named("bingux-popups-catcher DP-1").is_some(), "an outside click closes it");
-    assert!(s.hub.toast_keys().is_empty(), "opening the history hides the toasts");
+    assert!(
+        s.rig.comp.named("bingux-popups-catcher DP-1").is_some(),
+        "an outside click closes it"
+    );
+    assert!(
+        s.hub.toast_keys().is_empty(),
+        "opening the history hides the toasts"
+    );
     assert!(s.backend.outs.borrow().contains(&Out::History(true)));
     s.hub.close_history(s.rig.now);
     assert!(!s.hub.history_open());

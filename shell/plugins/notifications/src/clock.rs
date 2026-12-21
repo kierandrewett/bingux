@@ -3,7 +3,8 @@
 use time::{OffsetDateTime, UtcOffset, macros::format_description};
 
 fn local(ms: i64) -> OffsetDateTime {
-    let at = OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000)).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    let at = OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000))
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH);
     match UtcOffset::current_local_offset() {
         Ok(offset) => at.to_offset(offset),
         Err(_) => at,
@@ -12,13 +13,17 @@ fn local(ms: i64) -> OffsetDateTime {
 
 /// `17:00`.
 pub fn hours_minutes(ms: i64) -> String {
-    local(ms).format(format_description!("[hour]:[minute]")).unwrap_or_default()
+    local(ms)
+        .format(format_description!("[hour]:[minute]"))
+        .unwrap_or_default()
 }
 
 /// `Sat 20 Dec, 17:00`.
 pub fn spoken(ms: i64) -> String {
     local(ms)
-        .format(format_description!("[weekday repr:short] [day padding:none] [month repr:short], [hour]:[minute]"))
+        .format(format_description!(
+            "[weekday repr:short] [day padding:none] [month repr:short], [hour]:[minute]"
+        ))
         .unwrap_or_default()
 }
 

@@ -7,7 +7,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bingux_shell_host::Rect;
-use gnoblin::services::notifications::{CloseReason, Notification, Notifications, ServerOptions, Urgency as ServiceUrgency};
+use gnoblin::services::notifications::{
+    CloseReason, Notification, Notifications, ServerOptions, Urgency as ServiceUrgency,
+};
 use gnoblin::services::prelude::ObjectsServicesExt as _;
 use gnoblin::{Gnoblin, Host, LogLevel, Poster, Subscription};
 
@@ -36,7 +38,8 @@ impl Live {
     }
 
     fn warn(&self, text: &str) {
-        self.host.log_at(LogLevel::Warn, &format!("notifications: {text}"));
+        self.host
+            .log_at(LogLevel::Warn, &format!("notifications: {text}"));
     }
 }
 
@@ -83,7 +86,10 @@ impl Backend for Live {
 
     fn output(&self) -> Option<Rect> {
         let outputs = self.host.outputs().ok()?;
-        let output = outputs.iter().find(|o| o.get_bool("primary").unwrap_or(false)).or_else(|| outputs.first())?;
+        let output = outputs
+            .iter()
+            .find(|o| o.get_bool("primary").unwrap_or(false))
+            .or_else(|| outputs.first())?;
         let rect = Rect::new(
             output.get_f64("x").unwrap_or(0.0),
             output.get_f64("y").unwrap_or(0.0),
@@ -101,7 +107,9 @@ impl Backend for Live {
             return;
         };
         let wait = at.saturating_duration_since(Instant::now());
-        let ms = u32::try_from(wait.as_millis().saturating_add(1)).unwrap_or(u32::MAX).max(1);
+        let ms = u32::try_from(wait.as_millis().saturating_add(1))
+            .unwrap_or(u32::MAX)
+            .max(1);
         match self.host.after(ms, |_| {
             if let Some(hub) = crate::active() {
                 hub.advance(Instant::now());
@@ -117,7 +125,10 @@ fn incoming(live: &Live, notification: &Notification) -> Incoming {
     let text = |value: gnoblin::Result<String>| value.unwrap_or_default();
     let id = u32::try_from(notification.id().unwrap_or(0)).unwrap_or(0);
     let image = if notification.has_image().unwrap_or(false) {
-        notification.image().ok().and_then(|bytes| save_image(&live.state, id, bytes.0))
+        notification
+            .image()
+            .ok()
+            .and_then(|bytes| save_image(&live.state, id, bytes.0))
     } else {
         None
     };
@@ -137,7 +148,10 @@ fn incoming(live: &Live, notification: &Notification) -> Incoming {
             .actions()
             .unwrap_or_default()
             .into_iter()
-            .map(|a| Action { key: a.key, label: a.label })
+            .map(|a| Action {
+                key: a.key,
+                label: a.label,
+            })
             .collect(),
         image,
         expire_ms: notification.expire_ms().map_or(-1, |ms| ms as i64),
@@ -152,7 +166,11 @@ fn save_image(state: &std::path::Path, id: u32, bytes: impl AsRef<[u8]>) -> Opti
     }
     let dir = state.join("images");
     std::fs::create_dir_all(&dir).ok()?;
-    let extension = if bytes.starts_with(b"\x89PNG") { "png" } else { "jpg" };
+    let extension = if bytes.starts_with(b"\x89PNG") {
+        "png"
+    } else {
+        "jpg"
+    };
     let path = dir.join(format!("{}-{id}.{extension}", now_ms()));
     std::fs::write(&path, bytes).ok()?;
     Some(path)
@@ -171,15 +189,19 @@ pub fn attach(g: &Gnoblin, live: &Rc<Live>, hub: &Rc<Hub>) -> gnoblin::Result<()
         persistence: Some(true),
         ..ServerOptions::default()
     };
-    notifications.serve_with(&options)?.catch(|g, error, code| {
-        g.log(&format!("notifications: not serving ({code}): {error}"));
-        Ok(())
-    })?;
+    notifications
+        .serve_with(&options)?
+        .catch(|g, error, code| {
+            g.log(&format!("notifications: not serving ({code}): {error}"));
+            Ok(())
+        })?;
     let added = {
         let (live, hub) = (Rc::clone(live), Rc::clone(hub));
         move |notification: &Notification| {
             let incoming = incoming(&live, notification);
-            live.held.borrow_mut().insert(incoming.id, notification.clone());
+            live.held
+                .borrow_mut()
+                .insert(incoming.id, notification.clone());
             hub.received(incoming, now_ms(), Instant::now());
         }
     };
@@ -187,8 +209,12 @@ pub fn attach(g: &Gnoblin, live: &Rc<Live>, hub: &Rc<Hub>) -> gnoblin::Result<()
         added(&notification);
     }
     let on_added = added.clone();
-    notifications.on_added(move |_, notification| on_added(&notification))?.keep();
-    notifications.on_replaced(move |_, notification| added(&notification))?.keep();
+    notifications
+        .on_added(move |_, notification| on_added(&notification))?
+        .keep();
+    notifications
+        .on_replaced(move |_, notification| added(&notification))?
+        .keep();
     let (live, hub) = (Rc::clone(live), Rc::clone(hub));
     notifications
         .on_closed(move |_, notification, reason| {
@@ -213,7 +239,9 @@ pub mod dnd {
 
     /// Writes the key: banners are shown when Do Not Disturb is off.
     pub fn write(banners: bool) {
-        let _ = Command::new("gsettings").args(["set", SCHEMA, KEY, if banners { "true" } else { "false" }]).status();
+        let _ = Command::new("gsettings")
+            .args(["set", SCHEMA, KEY, if banners { "true" } else { "false" }])
+            .status();
     }
 
     fn parse(text: &str) -> Option<bool> {
@@ -227,37 +255,41 @@ pub mod dnd {
     /// Reads the key now and follows it: `gsettings monitor` prints a line when it changes, so nothing polls.
     pub fn watch(g: &Gnoblin) {
         let poster = g.host().poster();
-        let _ = std::thread::Builder::new().name("notifications-dnd".to_owned()).spawn(move || {
-            let tell = |banners: bool| {
-                let _ = poster.post(move |_| {
-                    if let Some(hub) = crate::active() {
-                        hub.set_do_not_disturb(!banners, Instant::now());
-                    }
-                });
-            };
-            if let Ok(out) = Command::new("gsettings").args(["get", SCHEMA, KEY]).output()
-                && let Some(banners) = parse(&String::from_utf8_lossy(&out.stdout))
-            {
-                tell(banners);
-            }
-            let Ok(mut child) = Command::new("gsettings")
-                .args(["monitor", SCHEMA, KEY])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-            else {
-                return;
-            };
-            let Some(stdout) = child.stdout.take() else {
-                return;
-            };
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some((_, value)) = line.rsplit_once(": ")
-                    && let Some(banners) = parse(value)
+        let _ = std::thread::Builder::new()
+            .name("notifications-dnd".to_owned())
+            .spawn(move || {
+                let tell = |banners: bool| {
+                    let _ = poster.post(move |_| {
+                        if let Some(hub) = crate::active() {
+                            hub.set_do_not_disturb(!banners, Instant::now());
+                        }
+                    });
+                };
+                if let Ok(out) = Command::new("gsettings")
+                    .args(["get", SCHEMA, KEY])
+                    .output()
+                    && let Some(banners) = parse(&String::from_utf8_lossy(&out.stdout))
                 {
                     tell(banners);
                 }
-            }
-        });
+                let Ok(mut child) = Command::new("gsettings")
+                    .args(["monitor", SCHEMA, KEY])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                else {
+                    return;
+                };
+                let Some(stdout) = child.stdout.take() else {
+                    return;
+                };
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if let Some((_, value)) = line.rsplit_once(": ")
+                        && let Some(banners) = parse(value)
+                    {
+                        tell(banners);
+                    }
+                }
+            });
     }
 }
