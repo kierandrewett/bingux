@@ -22,7 +22,7 @@ make check
 `make check` builds both Rust daemons, runs their library and QML socket tests,
 runs the whole library suite of `crates/ui` (`cargo test --lib --features testing`,
 about 2,400 tests, a quarter of an hour on a loaded 16-core machine; the build is
-shared with the checks before it), checks native text layout and OSD event routing,
+shared with the checks before it), checks native text layout and the status daemon's OSD event routing,
 and verifies a staged install.
 
 `make rules-check` runs every design check and reports the state of each of
@@ -30,20 +30,6 @@ Kieran's rules: which check holds it, whether it passed in this run, what is not
 enforced. `make rules-check ARGS=--offline` is the quick version that starts no
 app. Where the rules are, what enforces them, how to add one and how to
 allowlist a finding: `design/rules-checks.md`.
-
-To verify native OSD event routing and status-only rendering in a nested
-Gnoblin session, build the status daemon and run:
-
-```sh
-BINGUX_STATUSD_BIN="$PWD/build/cargo/release/bingux-statusd" \
-GNOBLIN_PREFIX=/path/to/gnoblin/install \
-GNOBLIN_DEVKIT_EXEC="python3 $PWD/tests/osd-native-event.py" \
-/path/to/gnoblin/scripts/run-gnoblin-devkit.sh
-```
-
-The check uses a test compositor peer to send a Mutter-shaped OSD event. It
-exercises the production status daemon and OSD surface in a real nested
-Gnoblin session; it does not trigger Mutter's hardware event producer.
 
 To verify native window-menu events in the same nested session, run:
 

@@ -1,0 +1,115 @@
+# Surface: osd
+
+The on-screen display: a card that shows volume, microphone and brightness feedback for 1.5 seconds. It is the Gnoblin
+plugin `shell/plugins/osd`; it replaces `OsdSurface.qml` of the Quickshell shell, and `OsdCard.qml`, `OsdState.qml` and
+`SessionOsd.qml` stay until the lock screen is ported, because the lock screen's own copy of the OSD uses them (file and line
+numbers below are from `shell/bingux` before the removal).
+
+## Surface per output
+
+| Surface      | Band    | Anchors | Size    | Margin from the bottom | Takes input | Draws        |
+| ------------ | ------- | ------- | ------- | ---------------------- | ----------- | ------------ |
+| `bingux-osd` | overlay | bottom  | 360x100 | `dock-clearance` + 16  | no          | one OSD card |
+
+- The QML had one full-output transparent window per screen (`OsdSurface.qml:15-66`), unmapped while idle. The plugin has a
+  buffer node tight to the card on every output, fully transparent while idle, so hit tests and blur never see an output-sized
+  buffer (`design/shell.md`, "Decisions").
+- No exclusive zone, no keyboard (`ExclusionMode.Ignore`, `keyboardFocus: None`, `:30-36`), and the input region is empty
+  (`mask` of a 0x0 item, `:45-50,63-65`): the node has `input false`, so a click goes to the window below.
+- The card is on every output, as `Variants { model: Quickshell.screens }` made it. A record names the outputs it is for by connector
+  name, never by index (`:26`).
+- Placement: centred horizontally, bottom edge 120 px up on the default dock. The QML computed it as `dockTopFromBottom +
+dockPadding + gap * 2` (`shell.qml:359`, `Dock.qml:446`, `Theme.qml:214`) = 88 + 8 + 8 + 16. The dock is not a plugin yet, so the
+  plugin takes the first three terms from the `dock-clearance` setting (104). The same value applies to every output, as the QML's did.
+- The sidebar inset (`leftInset`, `rightInset`, `:22-25,57-58`) moves the card on the sidebar's output while the sidebar slides. The
+  sidebar is not a plugin yet, so there is no inset: see "Not ported yet".
+
+## Card
+
+Drawn by `bingux_ui::desktop::osd_card` (taxonomy: Containers, Desktop surfaces, "On-screen display card").
+
+| Fact          | Value                                                                                                                                | QML                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| Size          | 360 wide (less when the output is narrower than 392), 100 tall whatever it shows                                                     | `OsdCard.qml:71-74`, `Theme.qml:254` |
+| Fill          | `popupSurface`, rgba(48,48,48) at 0.8; flat palette `#2c2c2c`                                                                        | `:76`, `Theme.qml:101`               |
+| Edge          | 1 px `outline` just inside, 1 px `panelOuterOutline` (black at 0.5) just outside, corners of 24                                      | `:77-78`, `PanelOutline.qml`         |
+| Shadow, blur  | none                                                                                                                                 | no effect in the file                |
+| Content inset | 16 px each side, vertically centred, 12 px between the row and the bar                                                               | `:104-111`                           |
+| Row           | the tile, then the text column taking what is left (`fillWidth`), then the percentage flush with the right content edge, 12 px apart | `:113-168`                           |
+| Tile          | 48x48, radius 8, `elevated`                                                                                                          | `:117-121`                           |
+| Icon          | 24 px, accent; `muted` ink when the name contains `muted` or the action is unavailable                                               | `:122-127`                           |
+| Title         | 16 px semibold, `text`, one line, elided                                                                                             | `:132-142`                           |
+| Detail        | 12 px, `muted`, one line, elided, hidden when empty; 4 px under the title                                                            | `:143-153`                           |
+| Percentage    | 20 px semibold, tabular figures, `text`, a rolling count (no stepping), shown only with a level                                      | `:155-168`                           |
+| Bar           | 8 px, radius 4; track `outline`, fill accent; `level / maximum` capped at the full track                                             | `:170-199`                           |
+| Notch         | 2 px in the card's own colour at `1 / maximum` of the track, only when `maximum > 1`                                                 | `:192-198`                           |
+
+Text comes from the reading's icon name (`OsdReading::title` and `detail`, `:35-56`): `audio-input-` and `microphone-` give
+"Microphone", `audio-` "Volume", `display-brightness` "Brightness", `keyboard-brightness` "Keyboard brightness",
+`action-unavailable-symbolic` "{label} unavailable" (or "Action unavailable"), and anything else its label (or "System control").
+A name containing `muted` adds the detail "Muted"; otherwise a label that differs from the title is the detail. The percentage is
+`round(max(0, level) * 100)`, not scaled by the maximum, so 1.25 reads "125%". A `maximum` of 0 counts as 1. A negative level or
+maximum is a status: no bar and no number, and the card keeps its height. A screen reader gets the title and the percentage.
+
+## Motion
+
+The compositor plays what moves the whole card, with the QML curves sampled. The card repaints what moves inside it.
+
+| What         | Property    | From   | To  | Duration | Curve    | When                                          | QML                         |
+| ------------ | ----------- | ------ | --- | -------- | -------- | --------------------------------------------- | --------------------------- |
+| Enter, fade  | opacity     | 0      | 1   | 160 ms   | OutCubic | a record arrives and the card is invisible    | `OsdCard.qml:79-85`         |
+| Enter, scale | scale       | 0.9    | 1   | 160 ms   | OutCubic | the same moment                               | `:58-64,86-93`              |
+| Return       | opacity     | now    | 1   | 160 ms   | OutCubic | a record arrives while the card is fading out | `:79-85`; no scale as `:58` |
+| Exit         | opacity     | now    | 0   | 180 ms   | OutCubic | the record expired                            | `:82`, `Theme.qml:256`      |
+| Bar fill     | fill width  | before | new | 120 ms   | OutCubic | the level changed while the card is on show   | `:184-190`                  |
+| Percentage   | digits roll |        |     | 70 ms    | OutCubic | the percentage changed                        | `AnimatedCount.qml:35,82`   |
+
+- A card that appears sets its bar; one that is fading out and comes back slides it (the QML enables the slide when the card is not
+  fully transparent and a record exists).
+- Reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's `reduced-motion`, or a renderer with no `program` effects, which the QML calls
+  software rendering, `Theme.qml:233`) makes every duration 0 and selects the flat palette on a renderer without programs.
+- The pivot of the scale is the node's middle, which is also where the QML scaled the card (its `transformOrigin` default).
+- The QML stopped the entrance when a close began during it. Closing happens 1.5 s after the last record and an entrance lasts 160 ms,
+  so a close never meets an entrance, and the plugin does not model it.
+
+## Records, timing and data
+
+| Fact                  | Value                                                                                                                 | Source                          |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| On show for           | 1500 ms from the moment the record is read; a newer record for the same monitor replaces it and restarts the clock    | `OsdState.qml:15,134-140`       |
+| Which output          | the first unexpired record, by monitor, whose list names the output's connector                                       | `:88-96`                        |
+| Volume and microphone | the default output and input of Gnoblin's audio service, the highest channel on the cubic scale of `wpctl`            | `services/statusd/src/audio.rs` |
+| Change rule           | the same device, level moved by more than 0.004 or mute flipped; another default device shows nothing; 50 ms debounce | `audio.rs:15-19,110-116`        |
+| Icon and label        | thirds of the range, muted at 0 or mute, overamplified above 1; the label is the device description; muted shows 0    | `audio.rs:118-152`              |
+| Maximum               | 1 for audio, so an amplified level fills the track and reads above 100%, with no notch                                | `audio.rs:151-152`              |
+| Other records         | the export `osd::show ICON LABEL [LEVEL [MAX]]` shows a card on every output                                          | the plugin                      |
+
+`bingux-statusd` sent a record per logical monitor, each listing that monitor's outputs. Audio feedback is for every output, so the
+plugin sends one record that names them all, which is the same picture.
+
+Configuration (`config.kdl`):
+
+```kdl
+osd {
+    path "/path/to/bingux-shell-osd"
+    dock-clearance 104   // logical pixels from the bottom edge to the top of the dock
+}
+```
+
+## Not ported yet
+
+- The accent and the colour scheme. `Theme.qml` follows GNOME's `accent-color` and `color-scheme` live (`Theme.qml:137-138,276-315`,
+  polled with `gsettings`): the card's icon and fill are the accent, lightened 22% towards white under `prefer-dark`, so blue is
+  `#3584E4` under `default` and `#619FEA` under `prefer-dark`. The plugin takes the same token and the same lightening, but reads
+  its appearance once at start: the shell's own defaults (dark, blue) and the `BINGUX_COLOR_SCHEME` and `BINGUX_ACCENT` pins, as every
+  plugin does. Following the desktop's settings is a job for the host (reading them blocks, so it needs a worker), not for one surface.
+
+- The compositor's own OSD requests (`gnoblin.osd.requested`, `gnoblin.rs:621-656`) have no Gnoblin equivalent in the SDK, so the
+  plugin never shows them. Which Mutter actions raised them was never established.
+- Brightness has no producer, as in the QML (`docs/desktop-shell.md:127-128`). The card supports it and `osd::show` accepts it.
+- The sidebar's inset waits for the sidebar plugin, and a dock that changes height waits for the dock plugin: both are one number the
+  OSD takes (`dock-clearance` now). Until then the card does not follow them.
+- `SessionOsd` (the lock screen's copy: centred in the lock surface, white palette, volume keys that change the sink) belongs to the
+  lock plugin. The card has the palette (`OsdPalette::session`); the keys need Gnoblin's key sessions, which are not in the SDK.
+- An output narrower than 392 logical pixels gets the full 360 px card (the QML shrank it).
+- The workspace-change label (`WorkspaceChangeSurface.qml`) is part of the `window-tools` surface, not of this one.

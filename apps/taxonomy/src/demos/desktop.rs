@@ -28,7 +28,9 @@ fn on_flat_stage(child: impl IntoElement) -> Element {
 
 /// A popup card that holds `rows`, drawn in the tree.
 fn card(rows: Vec<Element>) -> Element {
-    popup_card(vstack(S2).children(rows)).width(Dim::Menu).into_element()
+    popup_card(vstack(S2).children(rows))
+        .width(Dim::Menu)
+        .into_element()
 }
 
 // ---- Tokens ---------------------------------------------------------------
@@ -143,6 +145,7 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
         DeskMotion::PopupOpen,
         DeskMotion::PopupClose,
         DeskMotion::Tooltip,
+        DeskMotion::PageSlide,
         DeskMotion::Quick,
         DeskMotion::StatusIndicator,
         DeskMotion::NotificationEnter,
@@ -289,11 +292,11 @@ pub const BAR_CONTROL: &[Spec] = &[Spec::forced("Every state of the face", || {
     .enumerate()
     {
         let face = bar_control_surface(
-                state,
-                DESK_CAPTION
-                    .in_ink(Ink::Desk(DeskPaint::Text))
-                    .label(&tokens, name),
-            )
+            state,
+            DESK_CAPTION
+                .in_ink(Ink::Desk(DeskPaint::Text))
+                .label(&tokens, name),
+        )
         .face_padding(space::BAR_INSET);
         if index < 3 {
             first = first.child(face);
@@ -691,11 +694,14 @@ pub const POPUP: &[Spec] = &[
     }),
     Spec::forced("Flat palette", || {
         let tokens = use_tokens();
-        on_flat_stage(popup_card(
-            vstack(S2)
-                .child(DESK_HEADING.label(&tokens, "Network"))
-                .child(DESK_CAPTION.label(&tokens, "Opaque, no shadow or blur")),
-        ).width(Dim::Menu))
+        on_flat_stage(
+            popup_card(
+                vstack(S2)
+                    .child(DESK_HEADING.label(&tokens, "Network"))
+                    .child(DESK_CAPTION.label(&tokens, "Opaque, no shadow or blur")),
+            )
+            .width(Dim::Menu),
+        )
     }),
     Spec::forced("The chrome a host draws", || {
         let tokens = use_tokens();
@@ -862,3 +868,243 @@ pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", |
         "Everything inside is laid out at the regular size class and a mouse",
     ))
 })];
+
+// ---- The on-screen display ------------------------------------------------
+
+pub const OSD: &[Spec] = &[
+    Spec::forced("Volume, a muted volume and a microphone", || {
+        on_stage(
+            vstack(S4)
+                .child(osd_card(OsdReading::new(
+                    "audio-volume-medium-symbolic",
+                    "Speakers",
+                    0.63,
+                    1.0,
+                )))
+                .child(osd_card(OsdReading::new(
+                    "audio-volume-muted-symbolic",
+                    "Speakers",
+                    0.0,
+                    1.0,
+                )))
+                .child(osd_card(OsdReading::new(
+                    "microphone-sensitivity-medium-symbolic",
+                    "",
+                    0.63,
+                    1.0,
+                ))),
+        )
+    }),
+    Spec::forced(
+        "A status, an amplified level and an unavailable action",
+        || {
+            on_stage(
+                vstack(S4)
+                    .child(osd_card(OsdReading::status(
+                        "display-brightness-symbolic",
+                        "",
+                    )))
+                    .child(osd_card(OsdReading::new(
+                        "audio-volume-overamplified-symbolic",
+                        "Speakers",
+                        1.25,
+                        1.5,
+                    )))
+                    .child(osd_card(OsdReading::status(
+                        "action-unavailable-symbolic",
+                        "Brightness",
+                    ))),
+            )
+        },
+    ),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(osd_card(OsdReading::new(
+            "audio-volume-high-symbolic",
+            "Speakers",
+            0.8,
+            1.0,
+        )))
+    }),
+    Spec::forced("The lock screen's colours", || {
+        on_stage(
+            osd_card(OsdReading::new(
+                "audio-volume-high-symbolic",
+                "Speakers",
+                0.55,
+                1.0,
+            ))
+            .palette(bingux_ui::style::desktop::OsdPalette::session()),
+        )
+    }),
+];
+
+// ---- Menus ----------------------------------------------------------------
+
+/// A tray item's menu: plain rows, a ticked one, a submenu, a disabled one, two separators.
+fn tray_menu() -> DeskMenu {
+    desk_menu(vec![
+        desk_menu_item("Open Mail", |_| {}),
+        desk_menu_item("Preferences...", |_| {}),
+        desk_menu_separator(),
+        desk_menu_item("Do not disturb", |_| {}).checked(true),
+        desk_submenu(
+            "Share",
+            vec![
+                desk_menu_item("Mail", |_| {}),
+                desk_menu_item("Messages", |_| {}),
+                desk_menu_item("Copy link", |_| {}),
+            ],
+        ),
+        desk_menu_item("Unavailable action", |_| {}).disabled(),
+        desk_menu_separator(),
+        desk_menu_item("Quit", |_| {}),
+    ])
+}
+
+/// The desktop's menu: compact rows.
+fn desktop_menu() -> DeskMenu {
+    desk_menu(vec![
+        desk_menu_item("Open Terminal", |_| {}),
+        desk_menu_item("Bingux Settings", |_| {}),
+        desk_menu_item("Display Settings", |_| {}),
+        desk_menu_item("Change Background\u{2026}", |_| {}),
+    ])
+    .compact()
+}
+
+/// The window menu: compact rows with ticks and disabled rows.
+fn window_menu() -> DeskMenu {
+    desk_menu(vec![
+        desk_menu_item("Hide", |_| {}),
+        desk_menu_item("Maximize", |_| {}),
+        desk_menu_item("Move", |_| {}),
+        desk_menu_item("Resize", |_| {}).disabled(),
+        desk_menu_separator(),
+        desk_menu_item("Always on Top", |_| {}).checked(true),
+        desk_menu_item("Always on Visible Workspace", |_| {}),
+        desk_menu_separator(),
+        desk_menu_item("Close", |_| {}),
+    ])
+    .compact()
+}
+
+/// The dock's app menu: a stack with a section, a window row with its buttons, one that is
+/// loading.
+fn dock_menu() -> DeskMenu {
+    desk_menu(vec![
+        desk_menu_item("Pin to dock", |_| {}),
+        desk_menu_item("Launch new...", |_| {}),
+        desk_menu_separator(),
+        desk_menu_section("Terminal"),
+        desk_menu_item("New window", |_| {}),
+        desk_menu_separator(),
+        desk_menu_section("Open windows"),
+        desk_menu_item("user@host: ~", |_| {})
+            .icon("org.gnome.Console")
+            .selected(true)
+            .button(desk_row_button(RowGlyph::More, "Window actions", |_| {}))
+            .button(desk_row_button(RowGlyph::Close, "Close", |_| {})),
+        desk_menu_item("Loading...", |_| {})
+            .icon("org.gnome.Console")
+            .loading(true),
+    ])
+    .stack()
+    .compact()
+    .fixed_width(280.0)
+}
+
+pub const MENU: &[Spec] = &[
+    Spec::live(
+        "A tray menu: rows, a tick, a submenu, a disabled row",
+        || on_stage(desk_menu_card(tray_menu())),
+    ),
+    Spec::forced("The keyboard's row in a list", || {
+        on_stage(desk_menu_card(tray_menu()).at(vec![], Some(1)))
+    }),
+    Spec::forced("A submenu is a page under a Back button", || {
+        on_stage(desk_menu_card(tray_menu()).at(vec![4], None))
+    }),
+    Spec::forced("The same page with its first row lit", || {
+        on_stage(desk_menu_card(tray_menu()).at(vec![4], Some(0)))
+    }),
+    Spec::forced("Compact rows: the desktop's menu", || {
+        on_stage(desk_menu_card(desktop_menu()))
+    }),
+    Spec::forced("Compact rows: ticks after the label, disabled rows", || {
+        on_stage(desk_menu_card(window_menu()))
+    }),
+    Spec::live(
+        "The dock's app menu: sections, a window row, a loading row",
+        || on_stage(desk_menu_card(dock_menu())),
+    ),
+    Spec::forced(
+        "The dock's menu with the keyboard on a row (a ring)",
+        || on_stage(desk_menu_card(dock_menu()).at(vec![], Some(7))),
+    ),
+    Spec::forced("The keyboard on a window row's button", || {
+        on_stage(desk_menu_card(dock_menu()).at(vec![], Some(7)).button(1))
+    }),
+    Spec::forced("Flat palette: no shadow, opaque", || {
+        on_flat_stage(desk_menu_card(tray_menu()).at(vec![], Some(0)))
+    }),
+    Spec::forced("The chrome a host draws", || {
+        on_stage(desk_menu_card(tray_menu()).draw(ChromeDraw::Host))
+    }),
+    Spec::live("Opened at the pointer (right click)", || {
+        let tokens = use_tokens();
+        let overlays = use_overlays();
+        on_stage(
+            rect()
+                .tw(
+                    &tokens,
+                    &[
+                        w_full(),
+                        h(Dim::Box24),
+                        items(Align::Center),
+                        justify(Align::Center),
+                    ],
+                )
+                .on_pointer_down(move |event: Event<PointerEventData>| {
+                    if matches!(
+                        event.data(),
+                        PointerEventData::Mouse(mouse) if mouse.button == Some(MouseButton::Right)
+                    ) {
+                        let at = event.global_location();
+                        overlays.show_desk_menu(
+                            DeskMenuAt::Desktop((at.x as f32, at.y as f32)),
+                            desktop_menu(),
+                        );
+                    }
+                })
+                .child(DESK_CAPTION.label(&tokens, "Right click here")),
+        )
+    }),
+    Spec::forced("Where each kind of menu goes, and how it opens", || {
+        let tokens = use_tokens();
+        let motion = desktop_menu().motion(
+            &tokens,
+            DeskMenuAt::Below(AnchorRect::default()),
+            (220.0, 160.0),
+        );
+        let mut lines = vec![
+            "Desktop(point): corner at the pointer, slides, never flips".to_string(),
+            "Point(point): 1 px clear of it, flips at an edge".to_string(),
+            "Below(rect): 8 px under a control, right edges aligned".to_string(),
+            "Above(rect): 8 px over a tile, centred".to_string(),
+            format!(
+                "kept clear: {} px at the sides, {} above, {} below",
+                SAFE_AREA.left, SAFE_AREA.top, SAFE_AREA.bottom
+            ),
+            format!(
+                "opens in {} ms from scale {} about {:?}, closes in {} ms",
+                motion.open_ms, motion.from_scale, motion.origin, motion.close_ms
+            ),
+            "no pivot in the host: fades only".to_string(),
+        ];
+        let mut column = vstack(S1);
+        for line in lines.drain(..) {
+            column = column.child(typography::CODE.label(&tokens, line));
+        }
+        column.into_element()
+    }),
+];

@@ -58,10 +58,9 @@ pub(super) fn mount(request: &OpenRequest, token: Token, scale: f64) -> EmbedRoo
 /// the place it was made for: the contexts it reads are that window's. False for a popup of another window or popup, or
 /// at another place; the root is then left as it was.
 pub(super) fn reopen(mount: &PopupMount, request: &OpenRequest, token: Token) -> bool {
-    let same_window = matches!((mount.parent, request.parent), (Parent::Window(a), Parent::Window(b)) if a == b);
-    if !same_window
-        || mount.origin != PopupOrigin(request.origin)
-        || mount.gutter != request.gutter
+    let same_window =
+        matches!((mount.parent, request.parent), (Parent::Window(a), Parent::Window(b)) if a == b);
+    if !same_window || mount.origin != PopupOrigin(request.origin) || mount.gutter != request.gutter
     {
         return false;
     }

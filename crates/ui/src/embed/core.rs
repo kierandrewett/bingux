@@ -566,7 +566,16 @@ impl Core {
         CursorPoint::new(f64::from(x) * self.scale, f64::from(y) * self.scale)
     }
 
+    /// Measures `event` against the tree as it is and queues the result for the next [`pump`](Self::pump).
+    ///
+    /// What the earlier events measured is delivered first. The measuring reads the nodes' pressed and hovered
+    /// state, which delivery writes: a press and its release sent in one turn of the host, with no tick between,
+    /// would otherwise be measured against a state that has not seen the press, and the release would not be a
+    /// click (a button is pressed when it is released over a node that was pressed).
     pub(crate) fn send(&mut self, event: PlatformEvent) {
+        if self.process_chunks() {
+            self.activity = true;
+        }
         self.input_pending = true;
         let processed = EventsMeasurerAdapter {
             tree: &mut self.tree.borrow_mut(),
@@ -900,7 +909,9 @@ impl Core {
         if self.frame_wanted() {
             Some(self.last_render.map_or(self.clock, |last| last + FRAME))
         } else if self.work_pending {
-            let since = self.last_render.map_or(self.clock, |last| last.max(self.clock));
+            let since = self
+                .last_render
+                .map_or(self.clock, |last| last.max(self.clock));
             Some(since + FRAME)
         } else {
             None

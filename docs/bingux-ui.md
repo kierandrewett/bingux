@@ -4680,13 +4680,41 @@ Four rules hold for all of them:
 | `seek_slider` | `SeekSlider.qml:1-175` | `Dim::Control`, `Box5`, `SliderTrack`, `SliderTrackActive`, `SliderThumb`, `DeskPaint::{Outline, SliderWarning}` | 36 px row, track 6 px (8 px in use) over 120 ms, handle 20, thumb 16 at 130 % (110 % pressed), preview at 32 %, boost zone and marker |
 | `session_slider` | `SessionSlider.qml:1-136` | `Dim::Box5`, `Box1`, `SliderThumb`, `Paint::Track` | 20 px row, 4 px track at 22 %, 16 px handle, 15 px labels, keys by `step`, Page keys by a tenth |
 | `animated_count` | `AnimatedCount.qml:1-89` | `DeskMotion`, `TextSize::Dense`, `DESK_TEXT_STRONG` | 12 px semibold, `99+`, rolls through each value of a change up to 5 at `max(70, 180 / n)` ms, one 180 ms roll beyond |
+| `osd_card` | `OsdCard.qml:1-199` | `Desk::OSD_HEIGHT`, `Desk::SHELL_RADIUS`, `Dim::DeskOsd`, `DeskMotion::OsdLevel`, `OsdPalette` | 360 by 100 card: 48 px tile, title and detail from the icon's name, rolling percentage, 8 px bar with a notch above a maximum of 1; `ChromeDraw::Host` leaves the outline ring clear; `OsdPalette::session()` is the lock screen's white-on-black |
 | `animated_number` | `RollingNumber.qml:1-143` | `ROLL_MS` | already in `motion`: 140 ms out cubic per digit |
 | `marquee_text` | `MarqueeText.qml:1-126` | `DeskMotion::{MarqueeDwell, MarqueeRest}` | 500 ms dwell, 32 px a second, 32 px gap, 800 ms rest, 12 px edge fade |
 | `desk_table` | `DataTable.qml:1-130`, `TableRowSurface.qml:1-12`, `ProcessTable.qml:1-427` | `DeskPaint::{Elevated, Hover, Selection, Success, Warning, Danger, Muted}`, `DESK_TEXT`, `DESK_TEXT_STRONG` | 34 px heading row radius 6, headings that sort (semibold and text ink when sorted, hover fill rounded at the two ends), rows radius 6 in the selection, hover or clear fill with a 1 px accent ring on the keyboard cursor, the first column takes what the fixed ones leave; press, Ctrl, Shift and drag select, arrows, Home, End, Ctrl+A, Escape, the Menu key and a right press ask for the menu; `on_row_hover` reports the row under the pointer and where it is, for a tooltip; columns wider than the table scroll it sideways (`Radius::Table` 6 px, `space::TABLE_PAD` 6 px) |
 | `metric_graph` | `MetricGraph.qml`, `MetricsHistory.js` | `DeskPaint::Muted`, `Paint::Accent` | a line per series that breaks where readings stop for more than the gap, optionally filled, over a window that ends at `end`; the scale is a fixed maximum or the next power of two above the peak |
 | `popup_card`, `PopupChrome` | `ShellPopup.qml:1-298`, `PanelOutline.qml:1-28`, `PopupShadow.qml:1-61` | `Desk::CARD_RADIUS`, `space::POPUP_PAD`, `Dim::DeskPopup`, `POPUP_SHADOW` | radius 20, padding 16, width 320, outline and 1 px outside stroke, shadow layers (18, 64, 8, .38), (8, 24, 2, .26), (2, 6, 0, .32), open 160 ms from 0.9, close 120 ms |
+| `desk_menu`, `desk_menu_card`, `DeskMenuAt` | `TrayMenu.qml:1-332`, `DockAppMenu.qml:270-480`, `ShellPopup.qml`, `DockPointMenu.qml:1-43` | `Desk::CARD_RADIUS`, `DeskPaint::{Popup, Hover, Pressed, Outline, Elevated}`, `DeskMotion::{PopupOpen, PopupClose, PageSlide}` | rows 38 px 2 apart in a card inset 8, separator 9 (8 in a stack), width the widest label + 64 between 220 and 30 % of the output, a submenu a page under a 36 px Back button (160 ms), hover and pressed fills, a ring of 2 px in a stack, open 160 ms (80 at a point) from 0.9 about the origin, close 120 ms fading |
 | `tooltip_bubble` | `TooltipBubble.qml:1-237`, `BarTooltip.qml:1-98` | `Dim::DeskTooltipMax`, `space::{TIP_X, TIP_Y, TIP_GAP}`, `DeskPaint::{TooltipSurface, TooltipOutline}` | radius 12, padding 12 and 10, up to 320 px (`max_width_px` for a long line; the bubble is as wide as its longest line, a line break starting a new one; `AnchorRect::tooltip_position_above` hangs it 3 px over a row), 14 px text with `lineHeight` 1.1, 20 px icons, 160 ms from 0.96, delay 500 ms (0 while warm) |
 | `symbolic_icon` | `SymbolicIcon.qml`, `BinguxIcons.qml`, `BinguxIconIndex.js`, `BinguxIconAliases.js` | `IconSize`, `DeskPaint::Text` | every file of the icon set by name, the alias table, the generic glyph for an unknown name |
+
+### The shell's menu
+
+`desk_menu(items)` is every menu of the shell: the desktop's, the dock's four, the tray's and the window menu. The facts are in
+`design/surfaces/menu.md`; each number is cited to its line of the QML in the doc comments of `desktop/menu/`.
+
+- Rows: `desk_menu_item(label, on_press)` with `.checked`, `.disabled`, `.icon(app icon)`, `.selected`, `.loading` and
+  `.button(desk_row_button(RowGlyph::More | Close, name, on_press))`; `desk_submenu(label, items)`, `desk_menu_separator()`,
+  `desk_menu_section(label)` and `desk_menu_content(element, height)` (the media controls and notifications of the dock's app menu).
+- Two layouts, because the QML has two: the default list (`TrayMenu.qml`: rows in a list, the keyboard's row has the hover fill,
+  a submenu is a **page** of the same card under a Back button, Left goes back, Right opens, Escape closes the whole menu) and
+  `.stack()` (`DockAppMenu.qml`: sections, buttons, a 2 px ring for the keyboard, no Left or Right, Tab walks the buttons).
+  `.compact()` is `compactRows`: 10 px of padding, the tick after the label. `.fixed_width(px)` is the dock's fixed 280 or 320;
+  without it the card is as wide as its widest label wants.
+- There is no Home, End or type-ahead and no hover-opened cascade: the QML has none.
+- Opening: `use_overlays().show_desk_menu(DeskMenuAt::Desktop(point) | Point(point) | Below(rect) | Above(rect), menu)`.
+  The menu takes the route of every bingux-ui menu: a root with a popup backend asks it for a surface (a `PopupRequest` whose
+  `keep_clear` is `SAFE_AREA`: 8 px at the sides, 40 under the bar, 112 over the dock) and the card is drawn by the popup's own
+  root; the opener keeps the keyboard and the shield. A root without a backend draws the card inside itself, placed with the same
+  request. Give a menu the output's size with `.output(w, h)` when the opener is not the whole output (a bar).
+- A row lights under the pointer in the root that draws it, so in a popup the popup's root does it; the keyboard's row is state
+  the opener writes and the popup draws (`embed/tests.rs`, `desk_menu`).
+- Motion: `menu.motion(&tokens, at, size)` is the data a host plays on the popup's node: scale 0.9 to 1 and opacity 0 to 1 over
+  160 ms (80 for `Point`) along out cubic about `origin`, and a fade of 120 ms to close. Gnoblin pivots a node about its middle,
+  so until a node can take a pivot a host asks for `MenuMotion::without_pivot()`, which fades only. A card the root draws itself
+  scales about the origin.
 
 `marquee_text` and the two sliders take their text and fills from the same tokens as the
 rest. Not ported here: the avatar image of `IconButton.qml` (`controls::avatar` draws one),
@@ -6100,6 +6128,10 @@ has a surface but no window system to hand Freya: a Gnoblin plugin drawing into 
 `OverlayHost` with its menus, dialogs and tooltips, the keyboard navigation of the root) and
 the host forwards its input to it.
 
+State the host owns reaches the tree through `embed::Shared<T>`: the host keeps one and `set`s it, the root's `app`
+closure holds a clone and reads it with `use_value()` (a hook, called on every render), and the next `tick` renders the root
+again. An equal value renders nothing. The OSD plugin feeds its card this way.
+
 ### Features
 
 | Feature   | What it adds                                                                                                                                                                                                       |
@@ -6209,11 +6241,17 @@ impl PopupBackend for Host {
 `request.placement()` is an `xdg_positioner`: the anchor rectangle (in the coordinates of
 `request.parent()`: a root's `id()` or another popup's card), which edge of it the popup attaches
 to, which way it grows, what the host may do when it would leave the output (`Adjust`: flip, then
-slide), and the card's size. `resolve_popup` is the reference answer to it, the compositor's
+slide), the room it keeps clear of the output's edges when it slides (`keep_clear`: `Insets`, none for an application's
+menus, 8 px at the sides, 40 under the bar and 112 over the dock for the shell's) and the card's size. `resolve_popup` is the reference answer to it, the compositor's
 side. The host makes a surface of the card's size plus `gutter` on each side, places it, and draws
 it with `EmbedRoot::popup(&request, token, scale)`: a second root in the same process that
 renders the card with the opener's tokens and state, so a row highlighted in the popup is
-highlighted in the state the opener reads. Do not make it inside `open`, which runs inside a
+highlighted in the state the opener reads. What a popup's rows write is the opener's state, and the
+opener's runner wakes the opener's host through the waker given to `set_waker`, as it does for a task that
+became ready: tick the root that was woken as well as the popup, and the popup draws what it published.
+While a menu is opening (160 ms) the opener is animating and is ticked on the clock, so a write then needs
+no wake. A press and its release may arrive in one turn of the host: the root delivers each event before it
+measures the next, so the release is a click. Do not make the popup's root inside `open`, which runs inside a
 render: make it from the host's loop.
 
 The opener keeps the keyboard and dismissal: send the keys a popup surface gets to the root the

@@ -11,7 +11,7 @@ use bingux_ui::desktop::{
 use bingux_ui::embed::view::*;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
-    Align, DESK_CAPTION, DESK_MICRO, DESK_SMALL, DESK_SMALL_STRONG, DESK_TEXT, DESK_TITLE, DeskPaint,
+    Align, DESK_CAPTION, DESK_MICRO, DESK_SMALL, DESK_SMALL_STRONG, DESK_TEXT, DESK_TEXT_MEDIUM, DeskPaint,
     Dim, IconSize, Line, Paint, Radius, S1, S2, S3, S4, S5, TextSize, Tw, bg, border, desk_readout,
     flex_col, flex_row, gap, grow_children, h, items, justify, pt, rounded, w_flex, w_full,
 };
@@ -556,7 +556,7 @@ impl Component for TrafficGraph {
         };
         rect()
             .tw(&tokens, &[flex_col(), gap(S2), w_full()])
-            .child(DESK_TITLE.label(&tokens, self.title))
+            .child(DESK_TEXT_MEDIUM.label(&tokens, self.title))
             .child(
                 rect()
                     .tw(&tokens, &[flex_row(), gap(S4), w_full(), grow_children()])

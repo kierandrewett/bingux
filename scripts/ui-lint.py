@@ -595,6 +595,7 @@ RAW_PRESS_ALLOWED = {
     "crates/ui/src/desktop/status.rs": "the activity indicator: a bar control with the bar face's hover, pressed and focus layers, which no library button draws",
     "crates/ui/src/desktop/table.rs": "a heading of the desktop table: a sort button with the table's own hover fill, rounded at the table's two ends only",
     "crates/ui/src/desktop/control.rs": "the desktop's action button: the shell's tone fills and ring, which no library button draws",
+    "crates/ui/src/desktop/menu/view.rs": "the shell's menu rows, its Back button and the buttons on a window row: the list's hover and pressed fills, the dock's ring and a button's lighter pressed fill, which no library row or button draws",
     "crates/ui/src/controls/checkbox.rs": "the checkbox",
     "crates/ui/src/controls/stepper.rs": "the stepper's halves",
     "crates/ui/src/controls/keypad.rs": "a key of a keypad: a tone fill, hover and pressed layers, and one Tab stop per key, which no library button draws",
