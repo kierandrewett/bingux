@@ -6,9 +6,8 @@
 //! slides outside it, and reduced motion changes the page at once. Which side the new page comes from is the caller's
 //! [`SlidePages::direction`]: `1` brings it from the end (the next month), `-1` from the start.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
 
 use freya::animation::*;
 use freya::prelude::*;
@@ -62,56 +61,54 @@ impl SlidePages {
     }
 }
 
+/// A page on its way out: what was shown before the key changed, and the side the new page comes from.
+type Departure = (Element, i32);
+
 impl Component for SlidePages {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let motion = tokens.motion(SLIDE_MS);
+        // What the last render drew, and the page a change of key sends away. An animation is made once and keeps the closure of
+        // the first render, so what changes from render to render reaches it through this cell.
         let last = use_hook(|| Rc::new(RefCell::new((self.key, self.page.clone()))));
-        // What the previous render drew, taken before this one's replaces it.
-        let previous = last.replace((self.key, self.page.clone()));
-        let outgoing = use_state(|| None::<Element>);
-        let direction = use_state(|| self.direction);
+        let departing = use_hook(|| Rc::new(RefCell::new(None::<Departure>)));
+        let length = use_hook(|| Rc::new(Cell::new(motion)));
+        length.set(motion);
+        {
+            let mut drawn = last.borrow_mut();
+            if drawn.0 != self.key {
+                *departing.borrow_mut() = Some((drawn.1.clone(), self.direction));
+            }
+            *drawn = (self.key, self.page.clone());
+        }
         let mut size = use_state(|| (0.0_f32, 0.0_f32));
-        let swap = use_state(|| 0_u64);
-        let mut slide = use_animation(move |conf| {
+        // A change of key restarts the slide in this very render, so the frame that shows the new page already has the old one at
+        // the start of its way out.
+        let duration = Rc::clone(&length);
+        let slide = use_animation_with_dependencies(&self.key, move |conf, _: &u64| {
             conf.on_creation(OnCreation::Finish);
+            if duration.get() == 0 {
+                conf.on_change(OnChange::Finish);
+            } else {
+                conf.on_change(OnChange::Rerun);
+            }
             AnimNum::new(0.0, 1.0)
-                .time(motion)
+                .time(duration.get())
                 .function(Curve::OutCubic.function())
                 .ease(Ease::Out)
         });
-        let (side, key) = (self.direction, self.key);
-        use_side_effect_with_deps(&self.key, move |_: &u64| {
-            let mut outgoing = outgoing;
-            let mut direction = direction;
-            let mut swap = swap;
-            let (before, page) = previous.clone();
-            if before == key {
-                return;
-            }
-            outgoing.set(Some(page));
-            direction.set(side);
-            let current = swap.peek().wrapping_add(1);
-            swap.set(current);
-            slide.reset();
-            slide.start();
-            spawn(async move {
-                timer(Duration::from_millis(motion)).await;
-                if *swap.peek() == current {
-                    outgoing.set(None);
-                }
-            });
-        });
         let progress = slide.get().value();
+        let leaving = if progress < 1.0 {
+            departing.borrow().clone()
+        } else {
+            departing.borrow_mut().take();
+            None
+        };
         let (width, height) = *size.read();
         let ((out_x, out_opacity), (in_x, in_opacity)) = slide_layers(
-            *direction.read(),
+            leaving.as_ref().map_or(self.direction, |(_, side)| *side),
             width,
-            if outgoing.read().is_some() {
-                progress
-            } else {
-                1.0
-            },
+            if leaving.is_some() { progress } else { 1.0 },
         );
         let incoming = rect()
             .offset_x(in_x)
@@ -127,7 +124,7 @@ impl Component for SlidePages {
             .tw(&tokens, &[clip()])
             .min_height(Size::px(height))
             .child(incoming);
-        if let Some(previous) = outgoing.read().clone() {
+        if let Some((previous, _)) = leaving {
             container = container.child(
                 rect()
                     .position(Position::new_absolute().top(0.0).left(0.0))
