@@ -218,6 +218,18 @@ ALLOWED: list[dict] = [
         "why": "The tooltip specimen of a single line cut with an ellipsis at the bubble's maximum width: it shows the cut on purpose.",
     },
     {
+        "rule": "off-scale-spacing",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r"TooltipBubble",
+        "why": "The desktop tooltip's numbers are the QML's: 6 px between its text, its detail rows and its hint (TooltipBubble.qml:171, Theme.qml:206) and 10 px above and below the text on the compact density (Theme.qml:205).",
+    },
+    {
+        "rule": "value-ellipsised",
+        "capture": r"^taxonomy:containers_desktop-surfaces\.phone",
+        "where": r'Label #\d+ "Always on Visible Workspace"',
+        "why": "A menu is at most 30 % of its output wide and at least 220 px in this component (TrayMenu.qml:24-31); the phone window's 30 % is 117 px, so the card is 220 px and the longest label of the window menu is cut by the row's ElideRight (TrayMenu.qml:255).",
+    },
+    {
         "rule": "dead-space",
         "capture": r"^popup-sound-effects",
         "where": r'Dialog #\d+ "Effects"',
@@ -902,7 +914,8 @@ def main() -> int:
     )
     if not args.keep:
         shutil.rmtree(workdir, ignore_errors=True)
-    return 1 if failures or broken or unused else 0
+    # A run of chosen pages leaves the other pages' entries unused: that is not a finding.
+    return 1 if failures or broken or (unused and not args.taxonomy_pages) else 0
 
 
 if __name__ == "__main__":

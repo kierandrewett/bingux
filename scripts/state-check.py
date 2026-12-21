@@ -292,6 +292,11 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=2, help="captures to run at once")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per capture run")
     parser.add_argument("--job", default="", help="run only the captures whose name matches this regex (settings-sound-desktop, taxonomy-controls)")
+    parser.add_argument(
+        "--taxonomy-pages",
+        default="",
+        help="only these taxonomy pages (`containers/desktop-surfaces`, comma-separated), one capture run each, instead of the categories",
+    )
     parser.add_argument("--json", help="write every finding to this file")
     parser.add_argument("--keep", help="keep captures and logs in this directory")
     parser.add_argument("--build", action="store_true", help="build the three binaries first")
@@ -333,7 +338,11 @@ def main() -> int:
     if args.only in (None, "taxonomy") and not args.pages:
         if not taxonomy.exists():
             sys.exit(f"{taxonomy} is missing: build with --build")
-        jobs += taxonomy_jobs()
+        if args.taxonomy_pages:
+            for page in [page for page in args.taxonomy_pages.split(",") if page]:
+                jobs += [dict(job, name=f"taxonomy-{page.replace('/', '_')}") for job in lint.taxonomy_jobs([page])]
+        else:
+            jobs += taxonomy_jobs()
     if args.only in (None, "files") and not args.pages:
         if not files.exists():
             sys.exit(f"{files} is missing: build with --build")
@@ -452,7 +461,9 @@ def main() -> int:
         f"{stopped} sweeps stopped early, {len(crashed)} crashed"
     )
     unused = [entry for entry in unused if entry in ALLOWED]
-    failed = bool(failures or broken or crashed or unused or (totals["swept"] == 0 and not args.scope))
+    # A run of chosen pages leaves the other pages' entries unused: that is not a finding.
+    unused_fails = bool(unused) and not args.taxonomy_pages
+    failed = bool(failures or broken or crashed or unused_fails or (totals["swept"] == 0 and not args.scope))
     if failed and not args.keep:
         print(f"kept the captures and logs in {workdir}")
     elif not args.keep:
