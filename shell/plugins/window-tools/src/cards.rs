@@ -24,6 +24,9 @@ const GUESS: (f64, f64) = (420.0, 160.0);
 pub enum Kind {
     /// A dialog (`ShellDialogCard.qml`): no motion, takes the keyboard.
     Dialog,
+    /// What the move and resize hint is: the dialog's card, but it never takes the keyboard, which the compositor's keyboard mode
+    /// holds until Return or Escape ends it.
+    Hint,
     /// A display label (`IdentifySurface.qml`): fades in over 160 ms and out over 180 ms.
     Label,
 }
@@ -117,7 +120,7 @@ pub fn open(
     let tokens = card_tokens(caps);
     let flat = !caps.program;
     let chrome = match kind {
-        Kind::Dialog => PopupChrome::dialog(&tokens),
+        Kind::Dialog | Kind::Hint => PopupChrome::dialog(&tokens),
         Kind::Label => PopupChrome::display_label(&tokens),
     };
     let reduced = flat || caps.reduced_motion;

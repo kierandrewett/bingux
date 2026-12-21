@@ -135,8 +135,8 @@ impl Tools {
     }
 
     fn chosen(&self, window: u64, action: Action) {
-        self.desktop.act(window, action);
-        if matches!(action, Action::Move | Action::Resize) {
+        let taken = self.desktop.act(window, action);
+        if taken && matches!(action, Action::Move | Action::Resize) {
             self.show_hint(window, action == Action::Resize);
         }
     }
@@ -170,7 +170,7 @@ impl Tools {
             &self.handle,
             &(self.caps)(),
             carrier.output(),
-            Kind::Dialog,
+            Kind::Hint,
             Place::Corner(HINT_AT, HINT_AT),
             "bingux-move-hint",
             move |size| {

@@ -26,8 +26,9 @@ pub struct Info {
 pub trait Desktop {
     /// The window, or `None` when it is gone.
     fn info(&self, id: u64) -> Option<Info>;
-    /// Does what the menu row asks of the window.
-    fn act(&self, id: u64, action: Action);
+    /// Does what the menu row asks of the window. False when the compositor did not take it: a keyboard move or resize of a window
+    /// that is maximised, fullscreen, tiled, gone or not showing does not start.
+    fn act(&self, id: u64, action: Action) -> bool;
     /// Ends the program that owns the window, the way the compositor's force quit does.
     fn kill(&self, id: u64);
     /// The window that has the keyboard and where its top left corner is, in global logical pixels.
@@ -80,9 +81,9 @@ impl Live {
         );
     }
 
-    fn run(&self, id: u64, action: Action) -> gnoblin::Result<()> {
+    fn run(&self, id: u64, action: Action) -> gnoblin::Result<bool> {
         let Some(client) = self.client(id) else {
-            return Ok(());
+            return Ok(false);
         };
         let std = self.g.objects()?.std()?;
         match action {
@@ -104,12 +105,8 @@ impl Live {
             Action::Minimise => {
                 WindowState::get(&std)?.minimise(&client)?;
             }
-            Action::Move => {
-                client.move_with_keys()?;
-            }
-            Action::Resize => {
-                client.resize_with_keys()?;
-            }
+            Action::Move => return client.move_with_keys(),
+            Action::Resize => return client.resize_with_keys(),
             Action::ToggleAbove => client.set_keep_above(!client.keep_above()?)?,
             Action::Workspace(index) => {
                 let list = self.g.workspaces()?.list()?;
@@ -131,7 +128,7 @@ impl Live {
             }
             Action::Close => client.close()?,
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -180,9 +177,13 @@ impl Desktop for Live {
         })
     }
 
-    fn act(&self, id: u64, action: Action) {
-        if let Err(error) = self.run(id, action) {
-            self.warn(&format!("{action:?}"), &error);
+    fn act(&self, id: u64, action: Action) -> bool {
+        match self.run(id, action) {
+            Ok(taken) => taken,
+            Err(error) => {
+                self.warn(&format!("{action:?}"), &error);
+                false
+            }
         }
     }
 
