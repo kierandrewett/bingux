@@ -4,10 +4,10 @@
 //! its icon (`application-x-executable` when it has none). The lookup reads files, so it runs on a thread of its own and the
 //! answer is posted back to the plugin's thread; until it arrives a window has the generic icon and its title.
 
+use bingux_shell_host::Worker;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
 
 use bingux_ui::platform::apps::{DesktopEntry, Dirs, find_entry, scan};
 
@@ -79,10 +79,13 @@ pub fn lookup(dirs: &Dirs, app_id: &str) -> Option<DesktopEntry> {
 }
 
 /// The lookups, their answers, and the thread that makes them.
+///
+/// Dropping it closes the request channel and then joins the thread (the field order is the order they are dropped in).
 pub struct Apps {
     known: RefCell<HashMap<String, AppInfo>>,
     asked: RefCell<HashSet<String>>,
     to_worker: Sender<String>,
+    _worker: Option<Worker>,
 }
 
 impl Apps {
@@ -92,11 +95,12 @@ impl Apps {
         answer: fn(String, AppInfo),
     ) -> Self {
         let (to_worker, requests) = channel();
-        spawn(requests, post, answer);
+        let worker = spawn(requests, post, answer);
         Self {
             known: RefCell::new(HashMap::new()),
             asked: RefCell::new(HashSet::new()),
             to_worker,
+            _worker: worker,
         }
     }
 
@@ -121,18 +125,24 @@ fn spawn(
     requests: Receiver<String>,
     post: impl Fn(Box<dyn FnOnce() + Send>) + Send + 'static,
     answer: fn(String, AppInfo),
-) {
-    let spawned = thread::Builder::new()
-        .name("switcher-apps".to_owned())
-        .spawn(move || {
+) -> Option<Worker> {
+    let spawned = Worker::spawn(
+        "switcher-apps",
+        || {},
+        move |_| {
             let dirs = Dirs::from_env();
             while let Ok(app_id) = requests.recv() {
                 let info = AppInfo::of(lookup(&dirs, &app_id));
                 post(Box::new(move || answer(app_id, info)));
             }
-        });
-    if let Err(error) = spawned {
-        eprintln!("switcher: the application lookup could not start: {error}");
+        },
+    );
+    match spawned {
+        Ok(worker) => Some(worker),
+        Err(error) => {
+            eprintln!("switcher: the application lookup could not start: {error}");
+            None
+        }
     }
 }
 

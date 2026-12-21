@@ -1,16 +1,13 @@
-//! `switcher`: the Alt+Tab window chooser of the Bingux shell, as a Gnoblin program plugin.
+//! `switcher`: the Alt+Tab window chooser of the Bingux shell, as a native Gnoblin plugin.
 //!
-//! Two plugins make the switcher (`design/surfaces/switcher.md`): the native `switcher-keys` (`shell/native/switcher-keys`) owns
-//! the chords and the held modifier, and this one draws the strip and focuses the window. Turn Gnoblin's bundled
-//! `window-switcher` off when this runs, or both claim `Alt+Tab`.
+//! One plugin owns the chords and the held modifier ([`chords`], an input filter on the compositor's input path) and draws the
+//! strip and focuses the window (`design/surfaces/switcher.md`). Turn Gnoblin's bundled `window-switcher` off when this runs, or
+//! both claim `Alt+Tab`.
 //!
 //! ```kdl
 //! window-switcher false
-//! switcher-keys {
-//!     path "/path/to/libbingux_switcher_keys.so"
-//! }
 //! switcher {
-//!     path "/path/to/bingux-shell-switcher"
+//!     path "/path/to/libbingux_shell_switcher.so"
 //! }
 //! ```
 //!
@@ -22,7 +19,9 @@
 
 pub mod apps;
 pub mod badges;
+pub mod chords;
 pub mod desktop;
+pub mod keys;
 pub mod model;
 pub mod prefs;
 pub mod switcher;
@@ -31,17 +30,27 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
-use bingux_switcher_wire as wire;
 use gnoblin::{Gnoblin, LogLevel, Val};
+
+use bingux_shell_host::Worker;
 
 use crate::apps::{AppInfo, Apps};
 use crate::badges::{Badges, Stream};
+use crate::chords::Chords;
 use crate::desktop::gnoblin_desktop::Live;
 use crate::switcher::{Switcher, Wiring};
 
 thread_local! {
-    /// The switcher of this plugin: a program plugin has one thread, so what the lookup thread answers to is a thread-local.
+    /// The switcher of this plugin: every native plugin shares one thread, but each library has its own thread-locals, so what the lookup thread answers to is a thread-local.
     static ACTIVE: RefCell<Option<Rc<Switcher>>> = const { RefCell::new(None) };
+    /// The audio meter's thread: dropped (so the meter is killed and the thread joined) when the generation retires.
+    static METER: RefCell<Option<Worker>> = const { RefCell::new(None) };
+    /// The chords and the key filter, which the switcher tells when it ends.
+    static CHORDS: RefCell<Option<Rc<Chords>>> = const { RefCell::new(None) };
+}
+
+fn chords() -> Option<Rc<Chords>> {
+    CHORDS.with(|chords| chords.borrow().clone())
 }
 
 fn active() -> Option<Rc<Switcher>> {
@@ -81,7 +90,9 @@ fn watch_prefs(
         match prefs::parse(&text) {
             Ok(prefs) => {
                 switcher.set_prefs(prefs);
-                let _ = g.emit_event(wire::ENABLE, &[Val::Bool(prefs.enabled)]);
+                if let Some(chords) = chords() {
+                    chords.set_enabled(prefs.enabled);
+                }
             }
             Err(why) => g.host().log_at(
                 LogLevel::Warn,
@@ -103,7 +114,7 @@ fn watch_prefs(
     });
 }
 
-/// The plugin: installs the switcher, listens for the key plugin and runs the shell until the compositor stops the plugin.
+/// The plugin: installs the switcher and its chords and runs the shell until the compositor stops the plugin.
 ///
 /// # Errors
 ///
@@ -113,6 +124,12 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let poster = host.poster();
     let g = g.clone();
     let setup = g.clone();
+    bingux_shell_host::on_shutdown(|| {
+        // The chords stop taking keys, the meter is killed and the lookup thread ends with the switcher that owns it.
+        CHORDS.with(|chords| chords.borrow_mut().take());
+        ACTIVE.with(|active| active.borrow_mut().take());
+        METER.with(|meter| meter.borrow_mut().take());
+    });
     bingux_shell_host::start(&setup, move |shell| {
         let handle = shell.handle();
         let waker = shell.waker();
@@ -124,22 +141,24 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         ));
         let badges = Rc::new(Badges::new(badges::history_path()));
         let meter_poster = poster;
-        badges::start_meter(
+        let meter = badges::start_meter(
             move |run| {
                 let _ = meter_poster.post(move |_| run());
             },
             streams_found,
         );
+        METER.with(|slot| *slot.borrow_mut() = meter);
         let desktop: Rc<dyn desktop::Desktop> = Rc::new(Live::new(&g));
-        let announce = g.clone();
         let wiring = Wiring {
             desktop,
             handle,
             waker,
             apps,
             badges,
-            announce_end: Box::new(move || {
-                let _ = announce.emit_event(wire::END, &[]);
+            announce_end: Box::new(|| {
+                if let Some(chords) = chords() {
+                    chords.end();
+                }
             }),
             reduced_motion: reduced_motion_env(),
         };
@@ -156,52 +175,28 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         );
         *picked.borrow_mut() = Rc::downgrade(&switcher);
         ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&switcher)));
+        match Chords::install(&g, &switcher, active) {
+            Ok(installed) => {
+                installed.set_enabled(switcher.prefs().enabled);
+                CHORDS.with(|chords| *chords.borrow_mut() = Some(Rc::new(installed)));
+            }
+            Err(error) => g.host().log_at(
+                LogLevel::Warn,
+                &format!("switcher: the chords could not be installed: {error}"),
+            ),
+        }
         if let Err(error) = listen(&g, &switcher) {
             g.host().log_at(
                 LogLevel::Warn,
-                &format!("switcher: it could not listen to the key plugin: {error}"),
+                &format!("switcher: it could not listen to the compositor: {error}"),
             );
         }
     })
 }
 
-/// Everything the switcher hears: the key plugin, the windows and the preferences file.
+/// Everything the switcher hears: the windows and the preferences file.
 fn listen(g: &Gnoblin, switcher: &Rc<Switcher>) -> gnoblin::Result<()> {
     let host = g.host();
-    {
-        let switcher = Rc::clone(switcher);
-        let _ = g.on_event(wire::STEP, move |_, args| {
-            let (Some(Val::Int(delta)), Some(Val::Bool(first))) = (args.first(), args.get(1))
-            else {
-                return Ok(());
-            };
-            if let Some(step) = wire::Step::from_args(*delta, *first) {
-                switcher.step(step.delta < 0);
-            }
-            Ok(())
-        })?;
-    }
-    {
-        let switcher = Rc::clone(switcher);
-        let _ = g.on_event(wire::COMMIT, move |_, _| {
-            switcher.commit();
-            Ok(())
-        })?;
-    }
-    {
-        let switcher = Rc::clone(switcher);
-        let _ = g.on_event(wire::CANCEL, move |_, _| {
-            switcher.cancel();
-            Ok(())
-        })?;
-    }
-    {
-        let (switcher, g) = (Rc::clone(switcher), g.clone());
-        let _ = g.clone().on_event(wire::KEYS_READY, move |_, _| {
-            let _ = g.emit_event(wire::ENABLE, &[Val::Bool(switcher.prefs().enabled)]);
-            Ok(())
-        })?;
-    }
     {
         let switcher = Rc::clone(switcher);
         host.on_node_destroyed("window", move |_, _| switcher.refresh())?;
@@ -237,7 +232,11 @@ fn listen(g: &Gnoblin, switcher: &Rc<Switcher>) -> gnoblin::Result<()> {
             path,
         );
     }
-    // The key plugin may have started first: say what is wanted now, and again when it says it started.
-    let _ = g.emit_event(wire::ENABLE, &[Val::Bool(switcher.prefs().enabled)]);
     Ok(())
+}
+
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+#[gnoblin::main]
+fn entry(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
+    run(g)
 }
