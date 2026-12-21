@@ -31,8 +31,8 @@ mod bar;
 mod control;
 mod count;
 mod dialog;
-mod icon_burst;
 mod graph;
+mod icon_burst;
 mod label;
 mod marquee;
 pub(crate) mod menu;
@@ -67,11 +67,11 @@ pub use control::{
 };
 pub use count::{AnimatedCount, animated_count};
 pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
-pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
 pub use graph::{
     GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
     metric_graph, rate_maximum,
 };
+pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
 pub use menu::{

@@ -245,9 +245,6 @@ pub struct PopupSpec {
     pub clip: Option<Rect>,
     /// Live pictures of windows drawn inside the card, over its pixels (a window switcher's thumbnails).
     pub views: Vec<WindowView>,
-    /// Whether the pointer reaches it. A card that only shows something (a tooltip) sets this to `false`, and the pointer
-    /// goes through it to what is beneath.
-    pub input: bool,
 }
 
 impl PopupSpec {
