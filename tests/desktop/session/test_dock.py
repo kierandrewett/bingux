@@ -258,11 +258,15 @@ def test_a_window_of_a_pinned_app_shows_in_its_tile_and_one_of_an_app_that_is_no
     geometry = Geometry(session, 2)
     idle = wait_dock(session, geometry)
     launch(session, "alpha")
-    first = session.wait_until(
-        lambda: (shot := session.capture()).changed_fraction(idle, geometry.tile_region(0)) > 0.002 and shot,
-        20,
-        "the window's dot in alpha's tile",
-    )
+    try:
+        first = session.wait_until(
+            lambda: (shot := session.capture()).changed_fraction(idle, geometry.tile_region(0)) > 0.002 and shot,
+            20,
+            "the window's dot in alpha's tile",
+        )
+    except TimeoutError:
+        session.screenshot("alpha-no-dot")
+        raise
     session.screenshot("alpha-running")
     quiet = session.settled(geometry.region)
     assert quiet.changed_fraction(idle, geometry.tile_region(1)) < 0.001, "beta's tile changed with alpha's window"
