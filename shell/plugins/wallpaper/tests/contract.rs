@@ -441,6 +441,10 @@ fn an_output_over_the_limits_gets_tiles_each_cut_from_the_same_picture() {
     let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 5120.0, 2880.0), 1.0)], true);
     setup.show("/pictures/1.png");
     setup.answer();
+    // A turn writes about two million pixels of pictures and leaves the rest to the next one.
+    for _ in 0..60 {
+        setup.rig.turn();
+    }
     let mut seen = 0;
     for number in 0..16 {
         let Some(id) = setup
@@ -470,6 +474,56 @@ fn an_output_over_the_limits_gets_tiles_each_cut_from_the_same_picture() {
     }
     assert!(seen > 1, "{seen} tiles");
     assert_eq!(setup.decodes.asked.borrow().len(), 0, "answered");
+    assert_eq!(setup.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_change_that_takes_several_turns_to_write_fades_in_only_when_every_tile_shows_the_new_picture()
+{
+    // 5120x2880 is nine tiles: more than a turn writes, so the new picture reaches them over several turns.
+    let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 5120.0, 2880.0), 1.0)], false);
+    setup.show("/pictures/1.png");
+    setup.answer();
+    for _ in 0..60 {
+        setup.rig.turn();
+    }
+    setup.rig.advance(Duration::from_millis(1500));
+    setup.show("/pictures/2.png");
+    setup.rig.comp.clear_sent();
+    setup.answer();
+    let layer = setup.node("bingux-wallpaper a DP-1 layer");
+    let tiles: Vec<Nid> = (0..16)
+        .map_while(|number| {
+            setup
+                .rig
+                .comp
+                .named(&format!("bingux-wallpaper a DP-1 tile {number}"))
+                .map(Nid)
+        })
+        .collect();
+    assert!(tiles.len() > 4, "{} tiles", tiles.len());
+    let mut shown_at = None;
+    let mut written_before = 0;
+    for turn in 0..80 {
+        setup.rig.turn();
+        if shown_at.is_none() && !timed(&setup.rig, layer, "opacity").is_empty() {
+            shown_at = Some(turn);
+            for tile in &tiles {
+                let held = rows(&setup.rig, *tile);
+                written_before += 1;
+                assert_eq!(
+                    pixel(&held, 0, 0)[2],
+                    2,
+                    "the fade began on turn {turn} while a tile still held the old picture"
+                );
+            }
+        }
+    }
+    assert!(
+        shown_at.is_some_and(|turn| turn > 0),
+        "the picture took several turns: {shown_at:?}"
+    );
+    assert_eq!(written_before, tiles.len());
     assert_eq!(setup.rig.warnings(), Vec::<String>::new());
 }
 

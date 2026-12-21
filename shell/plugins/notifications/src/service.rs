@@ -409,9 +409,11 @@ pub fn attach(g: &Gnoblin, live: &Rc<Live>, hub: &Rc<Hub>) -> gnoblin::Result<()
 /// Do Not Disturb is `org.gnome.desktop.notifications show-banners`, inverted.
 pub mod dnd {
     use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Instant;
 
+    use bingux_shell_host::Worker;
     use gnoblin::Gnoblin;
 
     const SCHEMA: &str = "org.gnome.desktop.notifications";
@@ -432,12 +434,24 @@ pub mod dnd {
         }
     }
 
-    /// Reads the key now and follows it: `gsettings monitor` prints a line when it changes, so nothing polls.
-    pub fn watch(g: &Gnoblin) {
+    /// Reads the key now and follows it: `gsettings monitor` prints a line when it changes, so nothing polls. The [`Worker`] it
+    /// answers kills the monitor and ends the thread when it is dropped.
+    pub fn watch(g: &Gnoblin) -> Option<Worker> {
         let poster = g.host().poster();
-        let _ = std::thread::Builder::new()
-            .name("notifications-dnd".to_owned())
-            .spawn(move || {
+        let monitor: Arc<Mutex<Option<Child>>> = Arc::default();
+        let killer = Arc::clone(&monitor);
+        let spawned = Worker::spawn(
+            "notifications-dnd",
+            move || {
+                if let Some(child) = killer
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_mut()
+                {
+                    let _ = child.kill();
+                }
+            },
+            move |stop| {
                 let tell = |banners: bool| {
                     let _ = poster.post(move |_| {
                         if let Some(hub) = crate::active() {
@@ -463,6 +477,13 @@ pub mod dnd {
                 let Some(stdout) = child.stdout.take() else {
                     return;
                 };
+                {
+                    let mut slot = monitor.lock().unwrap_or_else(PoisonError::into_inner);
+                    if stop.is_set() {
+                        let _ = child.kill();
+                    }
+                    *slot = Some(child);
+                }
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     if let Some((_, value)) = line.rsplit_once(": ")
                         && let Some(banners) = parse(value)
@@ -470,7 +491,16 @@ pub mod dnd {
                         tell(banners);
                     }
                 }
-            });
+                let ended = monitor
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                if let Some(mut ended) = ended {
+                    let _ = ended.wait();
+                }
+            },
+        );
+        spawned.ok()
     }
 }
 
