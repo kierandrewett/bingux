@@ -312,7 +312,11 @@ fn the_desktop_tokens_keep_the_accent_of_the_session_through_any_nesting() {
 /// scheme, glass or flat.
 #[test]
 fn the_surfaces_are_the_same_in_every_colour_scheme() {
-    let accent_dependent = [DeskPaint::Selection, DeskPaint::CaptureHighlight];
+    let accent_dependent = [
+        DeskPaint::Accent,
+        DeskPaint::Selection,
+        DeskPaint::CaptureHighlight,
+    ];
     for flat in [false, true] {
         let dark = tokens(Scheme::PreferDark, flat);
         for scheme in [Scheme::Default, Scheme::PreferLight] {
@@ -2524,4 +2528,352 @@ fn the_flat_menu_card_has_the_colours_and_edges_of_the_reference_session() {
         true,
     );
     shot.show("parity");
+}
+
+// ---- The launcher: result rows, the input row and the state message -------
+
+/// A row in a 648 px column (the search card's inner width) as the launcher draws it.
+const ROW_SIZE: (f32, f32) = (648.0 + 2.0 * M, 120.0 + 2.0 * M);
+
+fn runs(text: &str) -> Vec<MarqueeRun> {
+    vec![MarqueeRun::plain(text)]
+}
+
+fn standard_row(selected: bool, enabled: bool) -> Element {
+    let row = search_row(RowKind::Standard)
+        .icon(RowIcon::Symbolic("system-search-symbolic".to_owned()))
+        .title(runs("Files"))
+        .subtitle(runs("Browse files and folders"))
+        .selected(selected)
+        .enabled(enabled);
+    rect().width(Size::px(648.0)).child(row).into_element()
+}
+
+fn standard_row_selected() -> Element {
+    standard_row(true, true)
+}
+
+fn standard_row_resting() -> Element {
+    standard_row(false, true)
+}
+
+fn standard_row_dimmed() -> Element {
+    standard_row(true, false)
+}
+
+/// `SearchResult.qml:266-274` and `:50`: a standard row is 50 px high, radius 12; the selected one is filled with the
+/// selection colour inside a 1 px `searchSelectionOutline`, and the others have no fill and no hover look.
+#[test]
+fn a_selected_result_row_is_50_px_with_the_selection_fill_and_an_outline() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "search-row",
+            standard_row_selected,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let fill = over(DeskPaint::Selection.color(&tokens), stage);
+        assert_close("the selection fill", shot.at(M + 300.0, M + 25.0), fill);
+        assert_close("under the row", shot.at(M + 300.0, M + 52.0), stage);
+        assert!(
+            !close(shot.at(M + 300.0, M + 0.5), stage, 2),
+            "the 1 px outline is drawn on the top edge"
+        );
+        assert_close(
+            "the corner is rounded away",
+            shot.at(M + 1.0, M + 1.0),
+            stage,
+        );
+        shot.show("selected");
+        let mut resting = render(
+            "search-row",
+            standard_row_resting,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        assert_close(
+            "an unselected row has no fill",
+            resting.at(M + 300.0, M + 25.0),
+            stage,
+        );
+        resting.show("resting");
+    }
+}
+
+/// `SearchResult.qml:86`: a row that cannot be used (results are on their way) is drawn at 0.58 opacity, and not when
+/// the palette is flat.
+#[test]
+fn a_result_row_that_cannot_be_used_is_dimmed_except_in_the_flat_palette() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut live = render(
+            "search-row-live",
+            standard_row_selected,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let mut dim = render(
+            "search-row-dim",
+            standard_row_dimmed,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = live.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let selected = live.at(M + 300.0, M + 25.0);
+        let dimmed = dim.at(M + 300.0, M + 25.0);
+        if flat {
+            assert_close("flat rows are not dimmed", dimmed, selected);
+        } else {
+            let distance = |a: Color, b: Color| i32::from(a.b().abs_diff(b.b()));
+            assert!(
+                distance(dimmed, stage) < distance(selected, stage) && dimmed != selected,
+                "a dimmed row is fainter than a live one"
+            );
+        }
+    }
+}
+
+fn web_row() -> Element {
+    rect()
+        .width(Size::px(648.0))
+        .child(
+            search_row(RowKind::Web)
+                .icon(RowIcon::Symbolic("system-search-symbolic".to_owned()))
+                .title(runs("rust lifetimes"))
+                .engine("DuckDuckGo"),
+        )
+        .into_element()
+}
+
+fn calculation_row() -> Element {
+    rect()
+        .width(Size::px(648.0))
+        .child(
+            search_row(RowKind::Calculation)
+                .icon(RowIcon::Symbolic(
+                    "accessories-calculator-symbolic".to_owned(),
+                ))
+                .title(runs("42"))
+                .subtitle(runs("6 * 7")),
+        )
+        .into_element()
+}
+
+fn weather_row() -> Element {
+    rect()
+        .width(Size::px(648.0))
+        .child(
+            search_row(RowKind::Weather)
+                .icon(RowIcon::Symbolic("weather-clear-symbolic".to_owned()))
+                .title(runs("Weather"))
+                .subtitle(runs("Clear sky: 14 C (feels like 12 C), wind 9 km/h"))
+                .provider("Weather")
+                .selected(true),
+        )
+        .into_element()
+}
+
+/// `SearchResult.qml:50`: the four kinds are 50, 38, 78 and 84 px, and a selected one fills its whole height.
+#[test]
+fn each_kind_of_result_row_has_its_own_height() {
+    assert_eq!(RowKind::Standard.height(), 50.0);
+    assert_eq!(RowKind::Web.height(), 38.0);
+    assert_eq!(RowKind::Calculation.height(), 78.0);
+    assert_eq!(RowKind::Weather.height(), 84.0);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("search-weather", weather_row, ROW_SIZE, scale, scheme, flat);
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let fill = over(DeskPaint::Selection.color(&tokens), stage);
+        assert_close("inside the weather row", shot.at(M + 600.0, M + 80.0), fill);
+        assert_close("under the weather row", shot.at(M + 600.0, M + 86.0), stage);
+        shot.show("weather");
+        let mut web = render("search-web", web_row, ROW_SIZE, scale, scheme, flat);
+        web.show("web");
+        let mut calculation = render(
+            "search-calculation",
+            calculation_row,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        calculation.show("calculation");
+    }
+}
+
+fn state_warning() -> Element {
+    state_message(
+        StateTone::Warning,
+        "network-offline-symbolic",
+        "Search is not available",
+    )
+    .detail("Search keeps trying to reconnect.")
+    .into_element()
+}
+
+fn state_danger_with_action() -> Element {
+    state_message(StateTone::Danger, "dialog-error-symbolic", "Search failed")
+        .action("Try again", |()| {})
+        .into_element()
+}
+
+/// `StateMessage.qml` compact: the glyph takes the tone's colour at 12 px in, and a message with a button is taller.
+#[test]
+fn a_state_message_has_a_toned_glyph_12_px_in_and_grows_with_a_detail_and_a_button() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "state-message",
+            state_warning,
+            (320.0, 120.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let warning = DeskPaint::Warning.color(&tokens);
+        let mut found = false;
+        for dx in 0..16 {
+            for dy in 0..16 {
+                if close(
+                    shot.at(M + 12.0 + dx as f32, M + 12.0 + dy as f32),
+                    warning,
+                    40,
+                ) {
+                    found = true;
+                }
+            }
+        }
+        assert!(
+            found,
+            "the glyph is drawn in the warning colour inside its 16 px at 12, 12"
+        );
+        shot.show("warning");
+        let mut danger = render(
+            "state-message-action",
+            state_danger_with_action,
+            (320.0, 120.0),
+            scale,
+            scheme,
+            flat,
+        );
+        danger.show("danger-action");
+    }
+}
+
+/// The launcher's input row around a state the test owns.
+struct InputProbe {
+    text: &'static str,
+    hint: &'static str,
+    status: &'static str,
+}
+
+impl PartialEq for InputProbe {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.hint == other.hint && self.status == other.status
+    }
+}
+
+impl Component for InputProbe {
+    fn render(&self) -> impl IntoElement {
+        let text = self.text;
+        let value = use_state(|| text.to_owned());
+        rect().width(Size::px(648.0)).child(
+            search_input(value)
+                .placeholder("Search apps, files, web…")
+                .hint(self.hint)
+                .status(self.status)
+                .clear_label("Clear search"),
+        )
+    }
+}
+
+fn input_empty() -> Element {
+    InputProbe {
+        text: "",
+        hint: "",
+        status: "",
+    }
+    .into_element()
+}
+
+fn input_typed() -> Element {
+    InputProbe {
+        text: "fi",
+        hint: "les",
+        status: "Searching",
+    }
+    .into_element()
+}
+
+/// `SearchOverlay.qml:1030-1205`: the row is 52 px tall with the glyph 18 px in, the placeholder at 56, and, with text, a
+/// clear button 32 px square 8 px from the right.
+#[test]
+fn the_input_row_is_52_px_with_a_glyph_a_placeholder_and_a_clear_button_with_text() {
+    assert_eq!(input_height(), 52.0);
+    for (scheme, flat, scale) in LOOKS {
+        let mut empty = render(
+            "search-input",
+            input_empty,
+            (648.0 + 2.0 * M, 52.0 + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = empty.tokens();
+        let muted = DeskPaint::Muted.color(&tokens);
+        let ink_between =
+            |shot: &mut Shot, from: (f32, f32), to: (f32, f32), want: Color| -> bool {
+                let mut hit = false;
+                let mut y = from.1;
+                while y < to.1 {
+                    let mut x = from.0;
+                    while x < to.0 {
+                        if close(shot.at(M + x, M + y), want, 48) {
+                            hit = true;
+                        }
+                        x += 1.0;
+                    }
+                    y += 1.0;
+                }
+                hit
+            };
+        assert!(
+            ink_between(&mut empty, (18.0, 16.0), (38.0, 36.0), muted),
+            "the 20 px glyph at 18, 16"
+        );
+        assert!(
+            ink_between(&mut empty, (56.0, 14.0), (200.0, 40.0), muted),
+            "the placeholder starts at 56"
+        );
+        empty.show("empty");
+        let mut typed = render(
+            "search-input",
+            input_typed,
+            (648.0 + 2.0 * M, 52.0 + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let text = DeskPaint::Text.color(&tokens);
+        assert!(
+            ink_between(&mut typed, (56.0, 14.0), (80.0, 40.0), text),
+            "the typed text is in the text colour"
+        );
+        assert!(
+            ink_between(&mut typed, (600.0, 14.0), (640.0, 38.0), muted),
+            "the clear button's glyph is 16 px in the muted colour inside its square at 608"
+        );
+        typed.show("typed");
+    }
 }

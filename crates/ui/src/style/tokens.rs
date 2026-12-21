@@ -257,6 +257,8 @@ pub enum TextSize {
     Lead,
     /// A processor or battery figure (`ProcessorDetails.qml`): 24 px.
     Stat,
+    /// The answer of a launcher's calculation row (`SearchResult.qml:501`): 23 px.
+    Answer,
     /// A large readout of a metric graph (`SystemPerformance.qml`): 26 px, `RollingNumber`'s
     /// default size.
     Metric,
@@ -291,6 +293,7 @@ impl TextSize {
             TextSize::Lead => (20.0, 20.0),
             TextSize::Stat => (24.0, 24.0),
             TextSize::Metric => (26.0, 26.0),
+            TextSize::Answer => (23.0, 23.0),
         }
     }
 }

@@ -172,6 +172,20 @@ impl TextStyle {
             })
     }
 
+    /// A paragraph of runs that each have a style of their own, such as a search result's title with its
+    /// matches in bold: the paragraph's own style is this one and every run is drawn in the style it
+    /// comes with.
+    pub fn styled_runs(
+        self,
+        tokens: &Tokens,
+        runs: impl IntoIterator<Item = (TextStyle, String)>,
+    ) -> Paragraph {
+        runs.into_iter()
+            .fold(self.paragraph_base(tokens), |paragraph, (style, text)| {
+                paragraph.span(style.span(tokens, text))
+            })
+    }
+
     fn paragraph_base(self, tokens: &Tokens) -> Paragraph {
         let paragraph = paragraph()
             .color(self.ink.color(tokens))

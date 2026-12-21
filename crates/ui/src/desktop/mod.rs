@@ -30,12 +30,17 @@
 mod bar;
 mod control;
 mod count;
+mod icon_burst;
 mod marquee;
 pub(crate) mod menu;
 mod osd;
 mod popup;
 mod scope;
+mod search_input;
+mod search_preview;
+mod search_row;
 mod slider;
+mod state_message;
 mod symbolic;
 mod symbolic_set;
 mod tooltip;
@@ -51,7 +56,8 @@ pub use control::{
     segment_rail, state_fill,
 };
 pub use count::{AnimatedCount, animated_count};
-pub use marquee::{MarqueeText, marquee_text};
+pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
+pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
@@ -60,7 +66,15 @@ pub use menu::{
 pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
+pub use search_input::{
+    FieldAction, FieldReading, INPUT_TEXT, SearchInput, TEXT_LEFT, input_height, search_input,
+};
+pub use search_preview::{PaneAction, PaneBody, PaneFact, PanePage, PreviewPane, search_preview};
+pub use search_row::{
+    CARD_INSET, EDGE_INSET, PREVIEW_RESERVE, RowIcon, RowKind, RowPreview, SearchRow, search_row,
+};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
+pub use state_message::{STATE_MESSAGE_INSET, StateMessage, StateTone, state_message};
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 

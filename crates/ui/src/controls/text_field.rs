@@ -39,7 +39,7 @@ const MASK: char = '\u{2022}';
 /// digit is a chord too. On AltGr layouts Alt makes a symbol (Ctrl+Alt+Q gives
 /// `@` on German), and that types. An AltGr layout that makes a letter is
 /// treated as a chord, which is rare.
-fn chord_types_no_text(modifiers: &Modifiers, text: &str) -> bool {
+pub(crate) fn chord_types_no_text(modifiers: &Modifiers, text: &str) -> bool {
     let command = modifiers.intersects(Modifiers::CONTROL | Modifiers::META);
     let alt = modifiers.contains(Modifiers::ALT);
     let letter_or_digit = !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric());
