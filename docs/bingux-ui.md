@@ -3716,6 +3716,8 @@ load)` loads a `Resource<T>` in the background: it is `Loading`, then
 - **Segmented controls** sit on a `Control` rail with `Radius::Inner` segments.
   The selected segment is a `Card` chip with a `Knob` shadow. A usage meter's
   fill is `Accent`, not text.
+- **The desktop's filter field** is `search_field(..).desk()` (and `text_field(..).desk()`): the desktop's small text
+  (12 px, `DESK_SMALL`) and a 7 px corner (`Radius::Field`, `FilterField.qml`); it is otherwise the search field below.
 - **The search field** (`search_field(value, on_change)`, `SearchField`) is the
   one control for a filter, a find bar and a "search for" well; no screen draws
   its own. It is a `text_field` with the search glyph in a **square slot as

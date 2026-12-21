@@ -184,6 +184,8 @@ pub enum Radius {
     /// The rail of a compact segmented control (`SegmentedControl.radius` with `buttonRadius: 4`): 6 px, around
     /// [`Radius::Mark`] segments.
     Well,
+    /// The desktop's filter field (`FilterField.qml`): 7 px.
+    Field,
 }
 
 /// Bits of the window corner radius in force (12 px until a host sets one).
@@ -220,6 +222,7 @@ impl Radius {
             Radius::Search => 18.0,
             Radius::Table => 6.0,
             Radius::Well => 6.0,
+            Radius::Field => 7.0,
         }
     }
 

@@ -183,6 +183,7 @@ impl Component for ProcessTable {
                                 Mode::Processes => "Search processes",
                                 Mode::Services => "Search services",
                             })
+                            .desk()
                             .fill_width(),
                         ),
                     )

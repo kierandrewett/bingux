@@ -37,6 +37,7 @@ pub struct SearchField {
     fill: bool,
     well: bool,
     dense: bool,
+    desk: bool,
     flat: bool,
     enabled: bool,
     autofocus: bool,
@@ -63,6 +64,7 @@ pub fn search_field(
         fill: false,
         well: false,
         dense: false,
+        desk: false,
         flat: false,
         enabled: true,
         autofocus: false,
@@ -106,6 +108,12 @@ impl SearchField {
     /// [`Dim::DenseControl`] tall. The slot is that wide.
     pub fn dense(mut self) -> Self {
         self.dense = true;
+        self
+    }
+
+    /// The desktop's filter field: 12 px text and a 7 px corner (see [`TextField::desk`]).
+    pub fn desk(mut self) -> Self {
+        self.desk = true;
         self
     }
 
@@ -208,6 +216,9 @@ impl SearchField {
         }
         if self.dense {
             field = field.dense();
+        }
+        if self.desk {
+            field = field.desk();
         }
         if self.flat {
             field = field.flat();
