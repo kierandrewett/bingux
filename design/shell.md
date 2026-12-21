@@ -19,6 +19,12 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   plugins run. Where Gnoblin lacks something the shell needs (the active keyboard layout, partial texture uploads
   for plugin buffers, the blur plugin honouring tags on plugin buffer nodes, a transform pivot), it is added to
   Gnoblin in its own change; Bingux does not work around it.
+- A plugin's nodes are its own. Gnoblin gives a plugin the node that already holds a name, whoever made it, so the host scopes
+  every node name to the plugin (its file name): two plugins that both open a popup or a card get two nodes and two groups, and
+  one's `destroy` cannot take the other's away. A node that leaves the tree anyway (the compositor removed it, or its parent
+  went) is reported once as `Event::NodeGone`, and a write the compositor refuses as `no such node` is told the same way. The
+  host then stops writing to it: a surface's slot is made again at the next settle, a popup is closed and its opener is told
+  (`Hooks::on_close`), and nothing is retried on every frame.
 
 ## Crates
 
