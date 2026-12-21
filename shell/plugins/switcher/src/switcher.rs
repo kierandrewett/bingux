@@ -25,6 +25,7 @@ use bingux_ui::embed::{Appearance, EmbedRoot};
 use bingux_ui::theme::{Scheme, Tokens};
 
 use crate::apps::{Apps, GENERIC_ICON};
+use crate::badges::{Badges, identities};
 use crate::desktop::{Desktop, OutputRect};
 use crate::model::{Session, Window};
 use crate::prefs::Prefs;
@@ -63,6 +64,8 @@ pub struct Wiring {
     pub handle: Handle,
     pub waker: Waker,
     pub apps: Rc<Apps>,
+    /// What the badges on the cards are drawn from.
+    pub badges: Rc<Badges>,
     /// Tells the key plugin the switcher is over.
     pub announce_end: Box<dyn Fn()>,
     /// The `BINGUX_REDUCED_MOTION` setting.
@@ -293,6 +296,10 @@ impl Switcher {
 
     fn card_of(&self, window: &Window, placeholder: bool) -> SwitcherCard {
         let info = self.wiring.apps.get(&window.app_id);
+        let names = identities(&window.app_id, info.as_ref());
+        let entry_name = info.as_ref().map_or("", |info| info.name.as_str());
+        let audio = self.wiring.badges.playing(&names, entry_name);
+        let notifications = self.wiring.badges.notifications(&names, entry_name);
         let name = info
             .as_ref()
             .map(|info| info.name.clone())
@@ -307,6 +314,8 @@ impl Switcher {
         let icon = info.map_or_else(|| GENERIC_ICON.to_owned(), |info| info.icon);
         let mut card = SwitcherCard::new(title, icon);
         card.placeholder = placeholder;
+        card.audio = audio;
+        card.notifications = notifications;
         card
     }
 
@@ -463,6 +472,13 @@ impl Switcher {
     /// An application's name and icon arrived from the lookup thread. True when it changes what a card shows.
     pub fn learn_app(&self, app_id: String, info: crate::apps::AppInfo) -> bool {
         self.wiring.apps.learn(app_id, info) && self.is_shown()
+    }
+
+    /// The playing streams changed: the cards' sound badges follow.
+    pub fn streams_changed(self: &Rc<Self>, streams: Vec<crate::badges::Stream>) {
+        if self.wiring.badges.set_streams(streams) {
+            self.refresh();
+        }
     }
 
     /// What `switcher::status` answers: JSON with `active`, `shown`, the chosen window's title and the titles in order.

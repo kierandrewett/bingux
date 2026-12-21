@@ -224,8 +224,9 @@ pub struct PopupSpec {
     /// Calls back into the opener.
     pub hooks: Hooks,
     /// Whether it is a free card rather than a menu: it floats over the shell with nothing under it, so a click beside it
-    /// reaches the windows beneath, and it never takes the keyboard, the grab or Escape, is not closed by an outside click or
-    /// by [`Handle::close_all_popups`], and keeps its place while menus open and close. A toast is one. A free card is
+    /// reaches the windows beneath, and it never takes the grab or Escape, takes the keyboard only if `keyboard` says so (a
+    /// dialog), is not closed by an outside click or by [`Handle::close_all_popups`], and keeps its place while menus open and
+    /// close. A toast is one. A free card is
     /// moved and animated by [`Handle::set_popup_number`] and [`Handle::animate_popup`].
     pub free: bool,
     /// Live pictures of windows drawn inside the card, over its pixels (a window switcher's thumbnails).
@@ -2036,7 +2037,7 @@ impl<S: Stage> Shell<S> {
         let _ = self.stage.set(node, "input", Val::Bool(false));
         self.input.forget_node(node);
         self.refocus();
-        match motion {
+        match motion.filter(|motion| motion.closing().0 > 0.0) {
             Some(motion) => {
                 let (seconds, curve) = motion.closing();
                 self.animate(

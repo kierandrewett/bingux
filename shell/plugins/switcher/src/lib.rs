@@ -21,6 +21,7 @@
 //! The plugin exports `switcher::status`, which answers JSON (`active`, `shown`, `selected`, `windows`), and `switcher::close`.
 
 pub mod apps;
+pub mod badges;
 pub mod desktop;
 pub mod model;
 pub mod prefs;
@@ -34,6 +35,7 @@ use bingux_switcher_wire as wire;
 use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::apps::{AppInfo, Apps};
+use crate::badges::{Badges, Stream};
 use crate::desktop::gnoblin_desktop::Live;
 use crate::switcher::{Switcher, Wiring};
 
@@ -52,6 +54,13 @@ fn app_found(app_id: String, info: AppInfo) {
         && switcher.learn_app(app_id, info)
     {
         switcher.refresh();
+    }
+}
+
+/// The audio meter listed the playing streams. Runs on the plugin's thread.
+fn streams_found(streams: Vec<Stream>) {
+    if let Some(switcher) = active() {
+        switcher.streams_changed(streams);
     }
 }
 
@@ -103,6 +112,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             },
             app_found,
         ));
+        let badges = Rc::new(Badges::new(badges::history_path()));
+        let meter_poster = poster;
+        badges::start_meter(
+            move |run| {
+                let _ = meter_poster.post(move |_| run());
+            },
+            streams_found,
+        );
         let desktop: Rc<dyn desktop::Desktop> = Rc::new(Live::new(&g));
         let announce = g.clone();
         let wiring = Wiring {
@@ -110,6 +127,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             handle,
             waker,
             apps,
+            badges,
             announce_end: Box::new(move || {
                 let _ = announce.emit_event(wire::END, &[]);
             }),

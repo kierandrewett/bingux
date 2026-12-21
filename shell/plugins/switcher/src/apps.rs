@@ -17,26 +17,38 @@ pub const GENERIC_ICON: &str = "application-x-executable";
 /// What the switcher shows of a window's application.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppInfo {
+    /// The entry's file id, empty when no entry was found.
+    pub id: String,
     /// The entry's name, empty when no entry was found.
     pub name: String,
     /// An icon name or an absolute path.
     pub icon: String,
+    /// The entry's `StartupWMClass`, empty when it has none.
+    pub startup_class: String,
 }
 
 impl AppInfo {
     fn of(entry: Option<DesktopEntry>) -> Self {
         match entry {
             Some(entry) => Self {
+                startup_class: entry
+                    .path
+                    .as_deref()
+                    .map(crate::badges::startup_class)
+                    .unwrap_or_default(),
                 icon: if entry.icon.is_empty() {
                     GENERIC_ICON.to_owned()
                 } else {
                     entry.icon
                 },
+                id: entry.id,
                 name: entry.name,
             },
             None => Self {
+                id: String::new(),
                 name: String::new(),
                 icon: GENERIC_ICON.to_owned(),
+                startup_class: String::new(),
             },
         }
     }

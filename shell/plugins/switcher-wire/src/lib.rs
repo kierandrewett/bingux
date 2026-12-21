@@ -55,12 +55,16 @@ impl Step {
 }
 
 /// The chords, each with the modifier it holds and the direction it goes: `Alt+Tab` and `Super+Tab` forward, the same with
-/// Shift backward (`WindowSwitcher.qml:380-405`).
-pub const CHORDS: [(&str, Hold, i32); 4] = [
+/// Shift backward (`WindowSwitcher.qml:380-405`). A chord is matched by the keysym the keymap gives the key with the modifiers
+/// down, so a layout whose Shift+Tab is `ISO_Left_Tab` (the US layout) needs that spelling, and one whose Shift+Tab is still
+/// `Tab` needs the plain one; the two are never both true of one keyboard.
+pub const CHORDS: [(&str, Hold, i32); 6] = [
     ("Alt+Tab", Hold::Alt, 1),
     ("Alt+Shift+Tab", Hold::Alt, -1),
+    ("Alt+Shift+ISO_Left_Tab", Hold::Alt, -1),
     ("Super+Tab", Hold::Super, 1),
     ("Super+Shift+Tab", Hold::Super, -1),
+    ("Super+Shift+ISO_Left_Tab", Hold::Super, -1),
 ];
 
 /// The modifier a chord holds: the switcher stays open while it is down.
