@@ -190,6 +190,7 @@ impl Popups {
                 let this = Rc::clone(&this);
                 move || this.forget(panel)
             })),
+            ..Hooks::default()
         };
         let root = card.root;
         let escape = Rc::clone(self);
