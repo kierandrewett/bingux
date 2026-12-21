@@ -3502,8 +3502,9 @@ scheme is right from frame one), the sources are read on the worker pool and
 the tokens change when the answer arrives, and `watch_appearance` follows
 changes afterwards. `load_tokens()` is `current()` turned into `Tokens`.
 `appearance::watch(on_change)` is what listens: the portal's `SettingChanged`
-signal; `gsettings monitor` only when there is no portal to ask; and the folder
-of `bingux.toml`. Each sleeps until something changes, and dropping the
+signal; `gsettings monitor` only when there is no portal to ask (`watch_session` also
+starts it beside the portal, for a shell whose look is GNOME's two keys); and
+the folder of `bingux.toml`. Each sleeps until something changes, and dropping the
 returned `Watch` stops all of them.
 
 `BINGUX_APPEARANCE_SOURCES=config,gsettings` restricts which sources are read
@@ -6170,7 +6171,15 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
   popup is open, for a host that gives the keyboard to a bar only then.
 - **Appearance.** `Appearance` is the accent (a name), scheme, reduced motion and the corner
   radius of the host's surfaces (`Radius::Window`, for the whole process). `set_appearance`
-  repaints the root and the popups it opened.
+  repaints the root and the popups it opened; a popup's own root has no tokens, it reads its
+  opener's, so for it the call only draws the next frame again. `Appearance::default()` reads
+  nothing from the system (the environment's pins and the shell's defaults: dark, blue), and
+  `Appearance::session()` reads every source like a window (blocking: call it off the host's
+  thread). `watch_session_appearance(on_change)` says when to read again: the portal, `bingux.toml`, and
+  `gsettings monitor org.gnome.desktop.interface` even where a portal is running, because a
+  Gnoblin session's portal publishes the compositor's own configuration and not GNOME's keys,
+  which are what the shell follows. A host that wants its surfaces to follow the desktop live
+  does not call these itself: `bingux-shell-host` has `follow` (see `design/shell.md`, "Decisions").
 
 ### Popups
 

@@ -68,6 +68,9 @@ use std::time::{Duration, Instant};
 use freya::prelude::*;
 
 pub use crate::host::WindowRequest;
+pub use crate::platform::appearance::{
+    Watch as AppearanceWatch, watch_session as watch_session_appearance,
+};
 pub use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
 pub use crate::popup_windows::place::{Adjust, Edge, PopupRequest, resolve as resolve_popup};
 pub use crate::shell::panel::PanelRect as Rect;
@@ -140,6 +143,21 @@ impl Default for Appearance {
 }
 
 impl Appearance {
+    /// What the desktop's settings say now: the colour scheme, accent and reduced motion, settled
+    /// from every source the way a window's are (the environment's `BINGUX_*` pins first, then the
+    /// portal, `bingux.toml`, GTK's files and gsettings; see [`crate::platform::appearance`]).
+    /// The corner radius is [`Appearance::default`]'s. Blocks, so call it off the thread that
+    /// draws; [`watch_appearance`] says when to call it again.
+    pub fn session() -> Self {
+        let current = crate::platform::appearance::current();
+        Self {
+            accent: current.accent.to_string(),
+            scheme: current.scheme,
+            reduced_motion: current.reduced_motion,
+            ..Self::default()
+        }
+    }
+
     fn tokens(&self) -> Tokens {
         let accent = crate::theme::accent_named(&self.accent)
             .or_else(|| crate::theme::accent_names().next())
@@ -448,9 +466,11 @@ impl EmbedRoot {
     }
 
     /// Changes the accent, scheme, reduced motion and corner radius; every component of the root,
-    /// and of the popups it opened, follows.
+    /// and of the popups it opened, follows. A popup's root has no tokens of its own, it reads
+    /// its opener's: for it this only draws the next frame again, once the opener has changed.
     pub fn set_appearance(&mut self, appearance: Appearance) {
         let Some(tokens) = self.tokens else {
+            self.core.invalidate();
             return;
         };
         let next = appearance.tokens();
