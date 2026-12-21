@@ -97,7 +97,9 @@ def main() -> int:
                 save(session, directory, "40-wallpaper-b")
                 prefer(session, "a.png")
                 time.sleep(4.0)
-                before = session.capture().pixels[..., :3].astype(int)
+                # Settled, not just captured: a picture still fading in (a loaded box takes seconds) would differ from
+                # the open menu everywhere, and the card would be found at the top of the output.
+                before = session.settled().pixels[..., :3].astype(int)
                 session.click(700, 500, button="right")
                 save(session, directory, "41-desktop-menu-open")
                 # The card is where the picture changed, with its 1 px outer stroke: rows 38 px high and 2 px apart inside 8 px of
