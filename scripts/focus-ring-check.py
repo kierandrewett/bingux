@@ -148,6 +148,11 @@ def main() -> int:
     parser.add_argument("--sizes", default=f"{DESKTOP},{PHONE}", help="Settings sizes, `default` is desktop")
     parser.add_argument("--jobs", type=int, default=2, help="captures to run at once")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per capture run")
+    parser.add_argument(
+        "--taxonomy-pages",
+        default="",
+        help="only these taxonomy pages (`containers/desktop-surfaces`, comma-separated), one capture run each, instead of all of them",
+    )
     parser.add_argument("--json", help="write every mismatch to this file")
     parser.add_argument("--keep", help="keep captures and logs in this directory")
     parser.add_argument("--build", action="store_true", help="build the two binaries first")
@@ -167,7 +172,11 @@ def main() -> int:
     if args.only in (None, "taxonomy") and not args.pages:
         if not taxonomy.exists():
             sys.exit(f"{taxonomy} is missing: build with --build")
-        jobs += lint.taxonomy_jobs()
+        if args.taxonomy_pages:
+            for page in [page for page in args.taxonomy_pages.split(",") if page]:
+                jobs += [dict(job, name=f"taxonomy-{page.replace('/', '_')}") for job in lint.taxonomy_jobs([page])]
+        else:
+            jobs += lint.taxonomy_jobs()
     browser = lint.TARGET / "debug" / "bingux-browser"
     if args.only == "browser" or (args.only is None and browser.exists() and not args.pages):
         if not browser.exists():
@@ -179,7 +188,7 @@ def main() -> int:
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         futures = [
-            pool.submit(run, job, workdir, args.timeout * (30 if job["name"] in ("taxonomy", "browser") else 1))
+            pool.submit(run, job, workdir, args.timeout * (30 if job["name"].startswith("taxonomy") or job["name"] == "browser" else 1))
             for job in jobs
         ]
         for future in concurrent.futures.as_completed(futures):
@@ -245,7 +254,9 @@ def main() -> int:
         f"\n{captures} captures, {total_rings} rings, {len(failures)} off their face"
         f", {len(findings) - len(failures)} allowed, {len(crashed)} crashed"
     )
-    failed = bool(failures or broken or crashed or unused or total_rings == 0)
+    # A run of chosen pages leaves the other pages' entries unused: that is not a finding.
+    unused_fails = bool(unused) and not args.taxonomy_pages
+    failed = bool(failures or broken or crashed or unused_fails or total_rings == 0)
     if failed and not args.keep:
         print(f"kept the captures and logs in {workdir}")
     elif not args.keep:
