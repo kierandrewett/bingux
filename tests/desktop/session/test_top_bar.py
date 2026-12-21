@@ -66,7 +66,11 @@ class Launcher:
             desktop="plugins",
             config=SessionConfig(
                 renderer=self.config.getoption("--renderer"),
-                plugins=(Block("safe-areas", switch=True), program_plugin("top-bar", bar), program_plugin("panel-peer", peer)),
+                plugins=(
+                    Block("safe-areas", switch=True),
+                    program_plugin("top-bar", bar),
+                    program_plugin("panel-peer", peer),
+                ),
             ),
             services=(),
             home_files=files or {},
@@ -116,7 +120,12 @@ def shared(request, plugin_stack, artifact_root, binaries):
 def warm(session: Session) -> None:
     """Waits until the bar has what a running desktop has: the Wi-Fi link read, and ten seconds of CPU history, which is when
     the readout draws its graph and the controls to its left move. Then the bar stops changing."""
-    session.wait_until(lambda: session.capture().distinct_colours((width_of(session) - 90, 0, width_of(session) - 66, 32)) > 3, 30, "the Wi-Fi icon", interval=0.5)
+    session.wait_until(
+        lambda: session.capture().distinct_colours((width_of(session) - 90, 0, width_of(session) - 66, 32)) > 3,
+        30,
+        "the Wi-Fi icon",
+        interval=0.5,
+    )
     time.sleep(max(0.0, 13 - (time.time() - session.feed.started)))
     session.move(width_of(session) // 2, session.size[3] // 2)
     time.sleep(1.0)
@@ -249,12 +258,16 @@ def test_hovering_a_control_lights_its_pill_and_shows_its_tooltip_where_the_qml_
     time.sleep(0.4)
     lit = session.capture()
     session.screenshot(f"hover-{control}")
-    assert pill_level(lit, session, control) > pill_level(before, session, control) + 3, "the pill appears behind the control"
+    assert pill_level(lit, session, control) > pill_level(before, session, control) + 3, (
+        "the pill appears behind the control"
+    )
     if TOOLTIPS[control]:
         shot = wait_for_tooltip(session, before, control)
         shot = session.settled(below_bar(session), quiet=0.6)
         session.screenshot(f"hover-{control}-tooltip")
-        assert pill_level(shot, session, control) > pill_level(before, session, control) + 3, "the pill stays while the tooltip shows"
+        assert pill_level(shot, session, control) > pill_level(before, session, control) + 3, (
+            "the pill stays while the tooltip shows"
+        )
     else:
         time.sleep(0.9)
         assert session.capture().changed_fraction(before, below_bar(session)) < 0.0005, f"{control} has no tooltip"
@@ -395,7 +408,9 @@ def test_a_tooltip_whose_words_change_while_the_pointer_rests_shows_the_new_ones
 
     def changed():
         shot = session.capture()
-        return shot if shot.changed_fraction(first, (x - 200, BAR_HEIGHT + 2, x + 40, BAR_HEIGHT + 90)) > 0.002 else None
+        return (
+            shot if shot.changed_fraction(first, (x - 200, BAR_HEIGHT + 2, x + 40, BAR_HEIGHT + 90)) > 0.002 else None
+        )
 
     session.wait_until(changed, 6, "the tooltip to say 3 unread notifications", interval=0.2)
     session.screenshot("bell-tooltip-3")
@@ -416,9 +431,7 @@ def fake_systemctl(session: Session) -> None:
     fake_program(
         session,
         "systemctl",
-        "case \"$*\" in\n"
-        f"*list-units*) echo '{UNITS}' ;;\n"
-        "*) echo \"$@\" >> /tmp/systemctl.log ;;\nesac",
+        f'case "$*" in\n*list-units*) echo \'{UNITS}\' ;;\n*) echo "$@" >> /tmp/systemctl.log ;;\nesac',
     )
 
 
@@ -497,10 +510,10 @@ def test_the_overview_scrollbar_is_hidden_at_rest_and_shows_when_the_pointer_is_
 def test_the_keyboard_menu_lists_the_layouts_and_a_choice_that_fails_says_so_under_them(start):
     session = start()
     open_popup(session, "keyboard", "popup-keyboard")
-    # The heading is read on its own: the layout in use is lit under it with the selection fill, which Tesseract reads the
-    # heading's small muted text badly against, and so is the lit row's label: each is read in its own band.
+    # Tesseract reads the heading's small muted text against the lit row's selection fill badly: the heading is read on its own in
+    # a band that holds nothing else, where it reads its last word reliably, and the lit row's label in the band under it.
     x, _ = centre(session, "keyboard")
-    find_on_screen(session, "Keyboard layout", (x - 260, BAR_HEIGHT + 2, x + 130, BAR_HEIGHT + 52))
+    find_on_screen(session, "layout", (x - 260, BAR_HEIGHT + 2, x + 130, BAR_HEIGHT + 52))
     find_on_screen(session, "English (US)", (x - 260, BAR_HEIGHT + 52, x + 130, BAR_HEIGHT + 102))
     for phrase in ("English (UK)", "German"):
         find_on_screen(session, phrase, below_bar(session))
@@ -522,7 +535,9 @@ def tray_item(plugin_stack):
     """The fake StatusNotifierItem (`shell/tools/tray-item`): a program that serves an orange icon and a menu, and logs its calls."""
     program = plugin_stack.shell_binary("bingux-test-tray-item")
     if program is None:
-        pytest.skip("bingux-test-tray-item is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
+        pytest.skip(
+            "bingux-test-tray-item is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
+        )
     return program
 
 
@@ -556,11 +571,19 @@ def test_a_tray_item_shows_its_icon_takes_the_three_clicks_and_the_wheel_and_ope
     find_on_screen(session, "Fake Tray", below_bar(session))
     session.screenshot("tray-tooltip")
     session.click(x, y)
-    session.wait_until(lambda: any(call.startswith("Activate") for call in tray_calls(session)), 6, "the item to be activated")
+    session.wait_until(
+        lambda: any(call.startswith("Activate") for call in tray_calls(session)), 6, "the item to be activated"
+    )
     session.click(x, y, button="middle")
-    session.wait_until(lambda: any(call.startswith("SecondaryActivate") for call in tray_calls(session)), 6, "the item's secondary action")
+    session.wait_until(
+        lambda: any(call.startswith("SecondaryActivate") for call in tray_calls(session)),
+        6,
+        "the item's secondary action",
+    )
     session.scroll(1)
-    session.wait_until(lambda: any(call.startswith("Scroll") for call in tray_calls(session)), 6, "the wheel to reach the item")
+    session.wait_until(
+        lambda: any(call.startswith("Scroll") for call in tray_calls(session)), 6, "the wheel to reach the item"
+    )
 
     # A right click opens the item's menu under it.
     before = idle(session)
@@ -586,7 +609,10 @@ def test_a_tray_item_that_names_no_icon_and_calls_itself_tailscale_draws_the_bui
     before = idle(session)
     session.spawn([str(tray_item), "/tmp/tray.log", "--no-icon"], name="tray-item")
     session.wait_until(
-        lambda: session.capture().changed_fraction(before, bar_box(session)) > 0.001, 20, "the item's glyph in the bar", interval=0.5
+        lambda: session.capture().changed_fraction(before, bar_box(session)) > 0.001,
+        20,
+        "the item's glyph in the bar",
+        interval=0.5,
     )
     shot = session.settled(bar_box(session), quiet=0.6)
     session.screenshot("tray-glyph")
@@ -604,15 +630,17 @@ def test_a_tray_item_that_names_no_icon_and_calls_itself_tailscale_draws_the_bui
         end_at = column
     rows = coloured[:, start_at : end_at + 1].any(axis=1).nonzero()[0]
     assert 14 <= end_at - start_at + 1 <= 20, f"the glyph is about 16 px wide, its columns are {start_at} to {end_at}"
-    assert 14 <= rows.max() - rows.min() + 1 <= 20, f"the glyph is about 16 px high, its rows are {rows.min()} to {rows.max()}"
+    assert 14 <= rows.max() - rows.min() + 1 <= 20, (
+        f"the glyph is about 16 px high, its rows are {rows.min()} to {rows.max()}"
+    )
     assert shot.find_colour(ORANGE, 40, bar_box(session)) is None, "no orange icon"
     session.log_report().assert_clean()
 
 
 # ---- the calendar's keys and its slide ---------------------------------------------------------------------------------------
 
-# Fractions of the card's pixels (differing by more than 8 in a channel): what the checks below ask at least, each under what was
-# measured (see the comments at the checks).
+# Fractions of the card's pixels (differing by more than 8 in a channel): what the checks below ask at least, each under a third to
+# a half of what was measured (see the comments at the checks).
 DAY_CHANGED = 0.0005
 MONTH_CHANGED = 0.007
 SLIDING = 0.005
@@ -649,14 +677,14 @@ def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(start
     moved = session.settled(card, quiet=0.6)
     session.screenshot("popup-calendar-next-day")
     # The QML marks no cell for a day chosen by the keys (the ring is for the Tab key): the heading under the grid names the day
-    # and the Today button lights, which is all that changes. Measured on gles: 0.0027 of the card's pixels differ.
+    # and the Today button lights, which is all that changes. Measured on gles: 0.0016 of the card's pixels differ.
     assert moved.changed_fraction(opened, card) > DAY_CHANGED, "the arrow moved the selected day"
     # Page Down is the next month: the grid slides sideways and the new month's days are drawn.
     frames = slide_frames(session, "Next")
     settled = session.settled(card, quiet=0.6)
     session.screenshot("popup-calendar-next-month")
-    # Measured on gles: the settled month differs from the one before in 0.044 of the card's pixels, and a frame in the slide
-    # from both of them in 0.02 to 0.04.
+    # Measured on gles: the settled month differs from the one before in 0.0149 of the card's pixels, and the one picture that
+    # fell in the slide (a picture takes about 60 ms, the slide 240) from the first month in 0.0213 and from the last in 0.0155.
     box = (0, 0, card[2] - card[0], card[3] - card[1])
     from_before = [frame.changed_fraction(crop(moved, card), box) for frame in frames]
     from_after = [frame.changed_fraction(crop(settled, card), box) for frame in frames]

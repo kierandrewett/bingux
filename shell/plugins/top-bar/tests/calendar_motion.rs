@@ -106,9 +106,16 @@ impl Calendar {
 fn changed(a: &[u8], b: &[u8]) -> f64 {
     let pixels = a.len() / 4;
     let differing = a
-        .chunks_exact(4)
-        .zip(b.chunks_exact(4))
-        .filter(|(a, b)| a.iter().zip(b.iter()).take(3).any(|(a, b)| a.abs_diff(*b) > 8))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
+        .filter(|(a, b)| {
+            a.iter()
+                .zip(b.iter())
+                .take(3)
+                .any(|(a, b)| a.abs_diff(*b) > 8)
+        })
         .count();
     differing as f64 / pixels as f64
 }
@@ -137,14 +144,25 @@ fn the_grid_slides_to_the_next_month_and_is_drawn_part_way_on_the_way() {
     let report: String = frames
         .iter()
         .map(|(at, frame)| {
-            format!("{at} ms: {:.4} from the start, {:.4} from the end\n", changed(&before, frame), changed(&after, frame))
+            format!(
+                "{at} ms: {:.4} from the start, {:.4} from the end\n",
+                changed(&before, frame),
+                changed(&after, frame)
+            )
         })
         .collect();
     let part_way = frames
         .iter()
         .filter(|(_, frame)| changed(&before, frame) > 0.03 && changed(&after, frame) > 0.03)
         .count();
-    assert!(part_way >= 5, "frames drawn part way through the slide:\n{report}");
+    assert!(
+        part_way >= 5,
+        "frames drawn part way through the slide:\n{report}"
+    );
     let (landed, last) = frames.last().expect("frames");
-    assert_eq!(changed(&after, last), 0.0, "the grid has landed {landed} ms in:\n{report}");
+    assert_eq!(
+        changed(&after, last),
+        0.0,
+        "the grid has landed {landed} ms in:\n{report}"
+    );
 }

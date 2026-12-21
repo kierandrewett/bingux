@@ -10,13 +10,13 @@ Status of the port: see "Done and not done" at the end.
 
 ## Surface
 
-| Fact | Value | QML |
-| --- | --- | --- |
-| Node | `bingux-top-bar`, band `top`, anchored top, left, right, 32 px high | `shell.qml:1080-1090` |
-| Reserved room | 32 px at the top edge | `:1080` |
-| Output | the primary output only | `design/shell.md`, "Decisions" |
-| Fill | `DeskPaint::Bar` (translucent), 1 px `BarDivider` on its bottom edge | `:1093-1114` |
-| Blur | a node effect of the host | `:1099` |
+| Fact          | Value                                                                | QML                            |
+| ------------- | -------------------------------------------------------------------- | ------------------------------ |
+| Node          | `bingux-top-bar`, band `top`, anchored top, left, right, 32 px high  | `shell.qml:1080-1090`          |
+| Reserved room | 32 px at the top edge                                                | `:1080`                        |
+| Output        | the primary output only                                              | `design/shell.md`, "Decisions" |
+| Fill          | `DeskPaint::Bar` (translucent), 1 px `BarDivider` on its bottom edge | `:1093-1114`                   |
+| Blur          | a node effect of the host                                            | `:1099`                        |
 
 Layout: search at the left edge (48 px), the clock pill centred on the bar width, the right zone right-aligned with 2 px
 between controls: recording, tray, privacy, metrics, keyboard, More, controls pill, bell. The right zone's budget is
@@ -25,17 +25,17 @@ and the More button fit (`crates`: `layout::plan`, tested).
 
 ## Data
 
-| Value | Source |
-| --- | --- |
-| Time | the plugin's clock, read just after each minute (every second with `clock-seconds`) |
-| Battery | Gnoblin `Power` |
-| Volume, microphone mute, microphone apps | Gnoblin `Audio` |
-| Microphone and camera in use | Gnoblin `Privacy` |
-| Network, Bluetooth, VPN, night light, power profile | `bingux-system` |
-| Tray | `bingux-sni` |
-| CPU, memory, rates, history, processes | the `bingux-statusd` metrics feed |
-| Calendar events | `org.gnome.Shell.CalendarServer` over D-Bus |
-| Unread count, archive pulse | plugin events from the notifications plugin |
+| Value                                               | Source                                                                              |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Time                                                | the plugin's clock, read just after each minute (every second with `clock-seconds`) |
+| Battery                                             | Gnoblin `Power`                                                                     |
+| Volume, microphone mute, microphone apps            | Gnoblin `Audio`                                                                     |
+| Microphone and camera in use                        | Gnoblin `Privacy`                                                                   |
+| Network, Bluetooth, VPN, night light, power profile | `bingux-system`                                                                     |
+| Tray                                                | `bingux-sni`                                                                        |
+| CPU, memory, rates, history, processes              | the `bingux-statusd` metrics feed                                                   |
+| Calendar events                                     | `org.gnome.Shell.CalendarServer` over D-Bus                                         |
+| Unread count, archive pulse                         | plugin events from the notifications plugin                                         |
 
 ## Plugin events
 
@@ -44,13 +44,13 @@ Centre panels (their owners open them under the control's rectangle), and listen
 show the selected look of its controls, to `bingux.notifications.count` for the bell and to `bingux.notifications.archived`
 for the badge pulse.
 
-| Event | From | Arguments |
-| --- | --- | --- |
-| `bingux.panel.request` | the bar | panel, action, x, y, width, height, output |
-| `bingux.panel.opened` | the plugin whose panel opened | panel |
-| `bingux.panel.closed` | the plugin whose panel closed | panel |
-| `bingux.notifications.count` | notifications | count |
-| `bingux.notifications.archived` | notifications | none |
+| Event                           | From                          | Arguments                                  |
+| ------------------------------- | ----------------------------- | ------------------------------------------ |
+| `bingux.panel.request`          | the bar                       | panel, action, x, y, width, height, output |
+| `bingux.panel.opened`           | the plugin whose panel opened | panel                                      |
+| `bingux.panel.closed`           | the plugin whose panel closed | panel                                      |
+| `bingux.notifications.count`    | notifications                 | count                                      |
+| `bingux.notifications.archived` | notifications                 | none                                       |
 
 ## Configuration
 
@@ -68,16 +68,16 @@ the layout is the default one.
 
 ## Data sources
 
-| Indicator | Source | Refresh | Failure |
-| --- | --- | --- | --- |
-| Clock | the system clock | each minute (each second with `clock-seconds`) | none |
-| Battery, sound, microphone mute, privacy | Gnoblin services | change events | the indicator is hidden |
-| Network | `nmcli -t -f DEVICE,TYPE,STATE device` under a 2 s timeout | every 5 s | an unsuccessful run is "unknown": no icon |
-| Bluetooth | `bingux-system` (BlueZ) | change events, and every 30 s | no adapter or powered off: hidden |
-| VPN, do not disturb, night light, power mode | `bingux-system`, `gsettings` | every 5 s | the row is hidden or reads "Unavailable" |
-| Tray | `bingux-sni` on the session bus | change events, and every 30 s | no tray |
-| Metrics, hardware, keyboard layouts | `bingux-statusd`, `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` | one record a second; reconnect after 250 ms, doubling to 5 s | a record that breaks the contract or a feed silent for 5 s drops the connection; the readout shows "Usage unavailable" |
-| Calendar events | `org.gnome.Shell.CalendarServer` on the session bus | signals after `SetTimeRange` | "Calendar service unavailable" |
+| Indicator                                    | Source                                                      | Refresh                                                      | Failure                                                                                                                |
+| -------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Clock                                        | the system clock                                            | each minute (each second with `clock-seconds`)               | none                                                                                                                   |
+| Battery, sound, microphone mute, privacy     | Gnoblin services                                            | change events                                                | the indicator is hidden                                                                                                |
+| Network                                      | `nmcli -t -f DEVICE,TYPE,STATE device` under a 2 s timeout  | every 5 s                                                    | an unsuccessful run is "unknown": no icon                                                                              |
+| Bluetooth                                    | `bingux-system` (BlueZ)                                     | change events, and every 30 s                                | no adapter or powered off: hidden                                                                                      |
+| VPN, do not disturb, night light, power mode | `bingux-system`, `gsettings`                                | every 5 s                                                    | the row is hidden or reads "Unavailable"                                                                               |
+| Tray                                         | `bingux-sni` on the session bus                             | change events, and every 30 s                                | no tray                                                                                                                |
+| Metrics, hardware, keyboard layouts          | `bingux-statusd`, `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` | one record a second; reconnect after 250 ms, doubling to 5 s | a record that breaks the contract or a feed silent for 5 s drops the connection; the readout shows "Usage unavailable" |
+| Calendar events                              | `org.gnome.Shell.CalendarServer` on the session bus         | signals after `SetTimeRange`                                 | "Calendar service unavailable"                                                                                         |
 
 Blocking calls run on worker threads that hand their findings to the plugin thread through a queue drained every 250 ms.
 `config.kdl` chooses the optional status icons: `controls "vpn" "dnd" "night-light" "power"` (the first two by default, as in
