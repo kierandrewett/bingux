@@ -31,6 +31,8 @@ mod bar;
 mod control;
 mod count;
 mod marquee;
+mod notification;
+mod notification_history;
 pub(crate) mod menu;
 mod osd;
 mod popup;
@@ -52,6 +54,11 @@ pub use control::{
 };
 pub use count::{AnimatedCount, animated_count};
 pub use marquee::{MarqueeText, marquee_text};
+pub use notification::{
+    CARD_WIDTH, CardAction, CardData, CardFill, DISMISS_DISTANCE, GroupToggle, NotificationCard, Swipe,
+    notification_card,
+};
+pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
