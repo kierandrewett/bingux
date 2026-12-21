@@ -146,6 +146,7 @@ impl Timing {
     pub fn begin(&mut self) {
         // What was recorded since the last turn belongs to no turn of ours.
         let _ = take_stages();
+        let _ = take_pump();
         let _ = crate::gnoblin_stage::take_calls();
         self.turn = Some((Instant::now(), thread_cpu()));
         self.tally = Tally::default();
@@ -206,12 +207,13 @@ impl Timing {
         }
         let tally = &self.tally;
         let (stage, calls) = crate::gnoblin_stage::take_calls();
+        let pump = take_pump();
         let micros = |d: Duration| d.as_micros();
         let ms = |v: f64| (v * 1000.0) as u64;
         let other =
             wall.saturating_sub(tally.render + stage + tally.parts.iter().sum::<Duration>());
         let line = format!(
-            "total_us={} cpu_us={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} write_cpu_us={} stage_us={} stage_calls={} events_us={} reconcile_us={} deadlines_us={} requests_us={} tick_us={} other_us={} painted={} pixels={}",
+            "total_us={} cpu_us={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} write_cpu_us={} stage_us={} stage_calls={} events_us={} reconcile_us={} deadlines_us={} requests_us={} tick_us={} build_us={} apply_us={} fonts_us={} measure_us={} other_us={} painted={} pixels={}",
             micros(wall),
             micros(cpu),
             micros(tally.render),
@@ -227,6 +229,10 @@ impl Timing {
             micros(tally.parts[2]),
             micros(tally.parts[3]),
             micros(tally.parts[4]),
+            ms(pump[0]),
+            ms(pump[1]),
+            ms(pump[2]),
+            ms(pump[3]),
             micros(other),
             tally.painted,
             tally.pixels,
@@ -292,6 +298,22 @@ pub fn thread_cpu() -> Duration {
 pub fn time_stages() {
     #[cfg(feature = "embed")]
     bingux_ui::embed::time_frame_stages();
+}
+
+/// The passes of the content library's pumps since the last call, in milliseconds: building the tree, applying it, fonts, layout.
+pub fn take_pump() -> [f64; 4] {
+    #[cfg(feature = "embed")]
+    {
+        let stages = bingux_ui::embed::take_pump_stages();
+        [
+            stages.build_ms,
+            stages.apply_ms,
+            stages.fonts_ms,
+            stages.measure_ms,
+        ]
+    }
+    #[cfg(not(feature = "embed"))]
+    [0.0; 4]
 }
 
 /// Layout, paint and comparison times since the last call, in milliseconds.
