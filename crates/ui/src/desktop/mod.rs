@@ -33,6 +33,8 @@ mod count;
 mod graph;
 mod marquee;
 pub(crate) mod menu;
+mod notification;
+mod notification_history;
 mod osd;
 mod popup;
 mod scope;
@@ -65,6 +67,11 @@ pub use menu::{
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
     desk_menu_item, desk_menu_section, desk_menu_separator, desk_row_button, desk_submenu,
 };
+pub use notification::{
+    CARD_WIDTH, CardAction, CardData, CardFill, DISMISS_DISTANCE, GroupToggle, NotificationCard,
+    Swipe, notification_card,
+};
+pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
 pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};

@@ -930,6 +930,78 @@ pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", |
     ))
 })];
 
+// ---- Notifications --------------------------------------------------------
+
+fn sample_card(summary: &str, body: &str) -> CardData {
+    CardData {
+        app_name: "Files".to_owned(),
+        summary: summary.to_owned(),
+        body: body.to_owned(),
+        time: "17:00".to_owned(),
+        time_spoken: "17:00".to_owned(),
+        ..CardData::default()
+    }
+}
+
+pub const NOTIFICATION: &[Spec] = &[
+    Spec::forced("A toast with a button and its expiry ring", || {
+        let mut data = sample_card("Download finished", "report.pdf was saved to Downloads");
+        data.actions = vec![CardAction {
+            key: "open".to_owned(),
+            label: "Open".to_owned(),
+        }];
+        data.clickable = true;
+        on_stage(notification_card(data).expiry(Some(0.4)))
+    }),
+    Spec::forced("A card of the history, and a group of three", || {
+        on_stage(notification_history(vec![
+            HistoryGroup {
+                key: "files".to_owned(),
+                cards: vec![
+                    (
+                        "a".to_owned(),
+                        sample_card("Download finished", "report.pdf"),
+                    ),
+                    ("b".to_owned(), sample_card("Copy finished", "12 files")),
+                    ("c".to_owned(), sample_card("Trash emptied", "")),
+                ],
+                expanded: false,
+            },
+            HistoryGroup {
+                key: "mail".to_owned(),
+                cards: vec![(
+                    "d".to_owned(),
+                    sample_card("New message", "Lunch on Friday?"),
+                )],
+                expanded: false,
+            },
+        ]))
+    }),
+    Spec::forced("An expanded group, and no notifications", || {
+        on_stage(
+            vstack(S4)
+                .child(notification_history(vec![HistoryGroup {
+                    key: "files".to_owned(),
+                    cards: vec![
+                        (
+                            "a".to_owned(),
+                            sample_card("Download finished", "report.pdf"),
+                        ),
+                        ("b".to_owned(), sample_card("Copy finished", "12 files")),
+                    ],
+                    expanded: true,
+                }]))
+                .child(notification_history(Vec::new())),
+        )
+    }),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(notification_card(sample_card(
+            "Download finished",
+            "report.pdf",
+        )))
+    }),
+];
+
 // ---- The on-screen display ------------------------------------------------
 
 pub const OSD: &[Spec] = &[
