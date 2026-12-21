@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    GraphSeries, graph_peak, graph_window, metric_graph, rate_maximum, segment_rail, symbolic_icon,
+    AnchorRect, GraphSeries, graph_peak, graph_window, metric_graph, rate_maximum, segment_rail, symbolic_icon,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::style::desktop::space;
@@ -16,10 +16,10 @@ use bingux_ui::style::{
     flex_col, flex_row, gap, grow_children, h, items, justify, pt, rounded, w_flex, w_full,
 };
 use bingux_ui::surface::tokens_now;
-use bingux_ui::typography::TextStyle;
+use bingux_ui::typography::{Ink, TextStyle};
 
 use super::metrics::View;
-use super::{Ctx, MetricsCommand};
+use super::{Ctx, MetricsCommand, Tip};
 use crate::config::Monitor;
 use crate::model::{Gpu, Hardware, Metrics, Point, Volume};
 use crate::readout::{self, Usage};
@@ -43,6 +43,37 @@ fn usage_paint(percent: Option<f64>, normal: Paint) -> Paint {
     match readout::usage(percent) {
         Usage::Normal => normal,
         other => ink(other),
+    }
+}
+
+/// A reading as `RollingNumber.qml` draws it: the digits roll from the old value to the new, 140 ms, and what is no number (a
+/// dash) stays text. `prefix` stays where it is before the digits.
+fn rolling_readout(size: TextSize, prefix: &str, value: &str, paint: Paint) -> Element {
+    let tokens = tokens_now();
+    let style = desk_readout(size);
+    match readout::split_value(value) {
+        Some((number, decimals, suffix)) => {
+            let style = TextStyle {
+                ink: match paint {
+                    Paint::Desk(desk) => Ink::Desk(desk),
+                    Paint::Accent => Ink::Accent,
+                    _ => Ink::Text,
+                },
+                ..style
+            };
+            let mut shown = bingux_ui::motion::animated_number(number)
+                .decimals(decimals)
+                .suffix(suffix)
+                .style(style)
+                .silent();
+            if !prefix.is_empty() {
+                shown = shown.prefix(prefix);
+            }
+            shown.into_element()
+        }
+        None => style
+            .label_in_paint(&tokens, format!("{prefix}{value}"), paint)
+            .into_element(),
     }
 }
 
@@ -140,7 +171,7 @@ impl Component for Overview {
                     .child(
                         rect()
                             .tw(&tokens, &[flex_col(), gap(S5), w_full()])
-                            .child(storage_section(metrics.hardware.as_ref()))
+                            .child(storage_section(&self.ctx, metrics.hardware.as_ref()))
                             .child(TrafficGraph {
                                 ctx: self.ctx.clone(),
                                 title: "Disk activity",
@@ -203,13 +234,12 @@ impl Component for ProcessorDetails {
             .filter(|mhz| *mhz > 0.0)
             .map_or_else(dash, |mhz| format!("{:.2} GHz", mhz / 1000.0));
         let load = spread(
-            desk_readout(TextSize::Stat)
-                .label_in_paint(
-                    &tokens,
-                    readout::text(Monitor::Cpu, cpu, None),
-                    usage_paint(cpu, Paint::Desk(DeskPaint::Text)),
-                )
-                .into_element(),
+            rolling_readout(
+                TextSize::Stat,
+                "",
+                &readout::text(Monitor::Cpu, cpu, None),
+                usage_paint(cpu, Paint::Desk(DeskPaint::Text)),
+            ),
             TextStyle {
                 size: TextSize::Heading,
                 ..DESK_TEXT
@@ -466,13 +496,12 @@ impl Component for UsageGraph {
                     .tw(&tokens, &[h(Dim::Box7), flex_row(), items(Align::Center), w_full()])
                     .child(DESK_CAPTION.label(&tokens, title)),
             )
-            .child(
-                desk_readout(TextSize::Metric).label_in_paint(
-                    &tokens,
-                    value,
-                    usage_paint(share, Paint::Desk(DeskPaint::Text)),
-                ),
-            )
+            .child(rolling_readout(
+                TextSize::Metric,
+                "",
+                &value,
+                usage_paint(share, Paint::Desk(DeskPaint::Text)),
+            ))
             .maybe_child(note.map(|note| DESK_CAPTION.label(&tokens, note)))
             .child(graph)
             .child(spread(
@@ -550,9 +579,7 @@ impl Component for TrafficGraph {
             None => "Now".to_owned(),
         };
         let rate = |prefix: &str, value: String, paint: Paint| -> Element {
-            desk_readout(TextSize::Heading)
-                .label_in_paint(&tokens, format!("{prefix}{value}"), paint)
-                .into_element()
+            rolling_readout(TextSize::Heading, prefix, &value, paint)
         };
         rect()
             .tw(&tokens, &[flex_col(), gap(S2), w_full()])
@@ -715,24 +742,72 @@ fn gpu_section(hardware: Option<&Hardware>) -> Element {
     column.into_element()
 }
 
-fn storage_section(hardware: Option<&Hardware>) -> Element {
+fn storage_section(ctx: &Ctx, hardware: Option<&Hardware>) -> Element {
     let tokens = tokens_now();
     let volumes: &[Volume] = hardware.map_or(&[], |hardware| hardware.storage.as_slice());
-    let mut column = rect()
+    rect()
         .tw(&tokens, &[flex_col(), gap(space::LIST_GAP), w_full()])
-        .child(header("drive-harddisk-symbolic", "Storage"));
-    for volume in volumes {
+        .child(header("drive-harddisk-symbolic", "Storage"))
+        .children(volumes.iter().map(|volume| {
+            StorageRow {
+                ctx: ctx.clone(),
+                volume: volume.clone(),
+            }
+            .into_element()
+        }))
+        .into_element()
+}
+
+/// One volume: how much is free and a meter, with the path and the total in a tooltip over the row
+/// (`HardwareDetails.qml`: `storageHover`, `ShellTooltip`).
+#[derive(Clone, PartialEq)]
+struct StorageRow {
+    ctx: Ctx,
+    volume: Volume,
+}
+
+impl Component for StorageRow {
+    fn render(&self) -> impl IntoElement {
+        let tokens = tokens_now();
+        let volume = &self.volume;
         let used = (volume.total > 0.0).then(|| (1.0 - volume.available / volume.total) * 100.0);
-        column = column.child(
-            rect()
-                .tw(&tokens, &[flex_col(), gap(space::READING_GAP), w_full()])
-                .child(reading(
-                    if volume.path == "/" { "System" } else { "Home" },
-                    format!("{} free", readout::format_bytes(volume.available)),
-                    usage_paint(used, Paint::Desk(DeskPaint::Text)),
-                ))
-                .child(meter(used.unwrap_or(0.0) / 100.0)),
-        );
+        let mut size = use_state(|| (0.0_f32, 0.0_f32));
+        let actions = Rc::clone(self.ctx.actions());
+        let leave = Rc::clone(&actions);
+        let key = format!("storage:{}", volume.path);
+        let tip = Tip::new(format!(
+            "{} \u{b7} {} total",
+            volume.path,
+            readout::format_bytes(volume.total)
+        ))
+        .above()
+        .timeout(Some(std::time::Duration::from_secs(8)));
+        rect()
+            .tw(&tokens, &[flex_col(), gap(space::READING_GAP), w_full()])
+            .on_sized(move |event: Event<SizedEventData>| {
+                size.set_if_modified((event.area.width(), event.area.height()));
+            })
+            .on_pointer_enter(move |event: Event<PointerEventData>| {
+                // The row's own corner: where the pointer is in the surface less where it is in the row.
+                let (surface, within) = (event.global_location(), event.element_location());
+                let (width, height) = *size.peek();
+                actions.row_tip(Some((
+                    key.clone(),
+                    AnchorRect {
+                        x: (surface.x - within.x) as f32,
+                        y: (surface.y - within.y) as f32,
+                        width,
+                        height,
+                    },
+                    tip.clone(),
+                )));
+            })
+            .on_pointer_leave(move |_| leave.row_tip(None))
+            .child(reading(
+                if volume.path == "/" { "System" } else { "Home" },
+                format!("{} free", readout::format_bytes(volume.available)),
+                usage_paint(used, Paint::Desk(DeskPaint::Text)),
+            ))
+            .child(meter(used.unwrap_or(0.0) / 100.0))
     }
-    column.into_element()
 }

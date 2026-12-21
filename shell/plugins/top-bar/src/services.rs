@@ -164,8 +164,13 @@ pub fn start(wake: &LateWaker) -> Handle {
 }
 
 fn list(scope: Scope) -> Option<Vec<Unit>> {
+    list_with("systemctl", scope)
+}
+
+/// [`list`] with the service manager's control program named, so a test can stand in for it.
+fn list_with(program: &str, scope: Scope) -> Option<Vec<Unit>> {
     let output = Command::new("timeout")
-        .args(["10s", "systemctl", scope.flag()])
+        .args(["10s", program, scope.flag()])
         .args(["list-units", "--type=service", "--all", "--output=json", "--no-pager"])
         .stdin(Stdio::null())
         .output()
@@ -177,8 +182,12 @@ fn list(scope: Scope) -> Option<Vec<Unit>> {
 }
 
 fn act(scope: Scope, action: Action, units: &[String]) -> bool {
+    act_with("systemctl", scope, action, units)
+}
+
+fn act_with(program: &str, scope: Scope, action: Action, units: &[String]) -> bool {
     Command::new("timeout")
-        .args(["30s", "systemctl", scope.flag(), "--no-ask-password", action.verb(), "--"])
+        .args(["30s", program, scope.flag(), "--no-ask-password", action.verb(), "--"])
         .args(units)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -213,5 +222,59 @@ mod tests {
         assert_eq!(parse("{}"), None);
         assert_eq!(parse("not json"), None);
         assert_eq!(parse("[]"), Some(Vec::new()));
+    }
+
+    /// A control program that is a script: it logs its arguments to `log` and then runs `body`.
+    fn fake(dir: &std::path::Path, body: &str) -> (String, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let (program, log) = (dir.join("systemctl"), dir.join("calls"));
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n{body}\n", log.display()),
+        )
+        .expect("the script is written");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("the script can run");
+        (program.display().to_string(), log)
+    }
+
+    #[test]
+    fn a_list_is_read_in_the_scope_asked_for() {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let (program, log) = fake(
+            dir.path(),
+            r#"echo '[{"unit":"a.service","description":"A","sub":"running"}]'"#,
+        );
+        let units = list_with(&program, Scope::User).expect("the list is read");
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].unit, "a.service");
+        let calls = std::fs::read_to_string(log).expect("the call is logged");
+        assert!(calls.starts_with("--user list-units"), "{calls}");
+        assert!(calls.contains("--output=json"), "{calls}");
+    }
+
+    #[test]
+    fn a_manager_that_complains_is_an_unreadable_list() {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let (program, _) = fake(
+            dir.path(),
+            "echo 'Failed to connect to bus' >&2\necho '[]'\nexit 1",
+        );
+        assert_eq!(list_with(&program, Scope::System), None);
+    }
+
+    #[test]
+    fn an_action_names_its_units_after_two_dashes_and_reports_how_it_ended() {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let (program, log) = fake(dir.path(), "exit 0");
+        let units = vec!["a.service".to_owned(), "b.service".to_owned()];
+        assert!(act_with(&program, Scope::System, Action::Restart, &units));
+        let calls = std::fs::read_to_string(log).expect("the call is logged");
+        assert_eq!(
+            calls.trim(),
+            "--system --no-ask-password restart -- a.service b.service"
+        );
+        let (failing, _) = fake(dir.path(), "exit 1");
+        assert!(!act_with(&failing, Scope::System, Action::Stop, &units));
     }
 }
