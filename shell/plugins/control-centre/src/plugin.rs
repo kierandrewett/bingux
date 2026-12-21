@@ -18,7 +18,7 @@ use bingux_shell_host::{
     Look, Motion, Nid, Placeholder, PopupId, PopupMotion, PopupSpec, Rect, Rgba, Size, SurfaceSpec,
     Waker,
 };
-use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
+use bingux_ui::desktop::desktop_scope;
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
@@ -601,6 +601,9 @@ impl Plugin {
             (_, true) => {}
             _ => self.open(anchor, output),
         }
+        // The request came from an event, not from the shell's own input, so no turn is due: ask for one, or the popup the
+        // request opened or closed would wait for the next compositor event.
+        self.hub.wake();
     }
 
     /// Opens the card on a page (`controls page <name>`).
@@ -609,11 +612,13 @@ impl Plugin {
             self.open(None, "");
         }
         Actions::page(self.as_ref(), Some(page), input);
+        self.hub.wake();
     }
 
     /// Another panel opened.
     pub fn other_opened(&self) {
         self.close();
+        self.hub.wake();
     }
 
     fn stop_scan(&self) {
@@ -1270,13 +1275,16 @@ pub enum KeyPlan {
     Choose,
 }
 
+/// What to do once the content has seen a key (decided from the state before it did).
+type AfterKey = Box<dyn FnOnce()>;
+
 /// A content that hears every key before the embed root does, and reports how tall its tree turned out.
 struct Keyed {
     inner: EmbedContent,
     measured: Rc<Cell<f32>>,
     reported: f32,
     /// Decides what a key will do from the state before the content sees it, and answers what to do once it has.
-    on_key: Box<dyn Fn(&str) -> Box<dyn FnOnce()>>,
+    on_key: Box<dyn Fn(&str) -> AfterKey>,
     on_height: Box<dyn Fn(f32)>,
 }
 

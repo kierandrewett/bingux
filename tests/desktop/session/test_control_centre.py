@@ -20,13 +20,14 @@ The pairs with the QML shell are made by `tests/desktop/parity-control-centre.py
 from __future__ import annotations
 
 import json
+import os
 import stat
 import time
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from bxdesktop import Session
-from bxdesktop.imaging import ocr_available
 from bxdesktop.kdl import SessionConfig, program_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -54,6 +55,9 @@ TILE_ROW_Y = 197
 NETWORK_CHEVRON = (172, TILE_ROW_Y)
 BLUETOOTH_CHEVRON = (367, TILE_ROW_Y)
 BACK = (32, HEADER_Y)
+# The slider's track in the volume rows, card-relative x (read from a screenshot of the overview with audio).
+SLIDER_LEFT = 70
+SLIDER_RIGHT = 298
 
 FAKE_TAILSCALE = r"""#!/bin/sh
 case "$1 $2" in
@@ -106,7 +110,15 @@ def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_b
     """
     sessions: list[Session] = []
 
-    def start(name: str = "", *, tailscale: bool = False, shown: dict[str, bool] | None = None) -> Session:
+    def start(
+        name: str = "",
+        *,
+        tailscale: bool = False,
+        shown: dict[str, bool] | None = None,
+        audio: bool = False,
+        motion: bool = False,
+        mode: str | None = None,
+    ) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(program_plugin("event-emitter", emitter_binary), program_plugin("control-centre", control_centre_binary)),
@@ -126,7 +138,7 @@ def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_b
             desktop="plugins",
             config=config,
             services=(),
-            env={"BINGUX_REDUCED_MOTION": "1", "PATH": path},
+            env=({} if motion else {"BINGUX_REDUCED_MOTION": "1"}) | {"PATH": path},
             home_files=files,
         )
         sessions.append(session)
@@ -138,13 +150,73 @@ def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_b
         )
         if tailscale:
             fake_program(session, "tailscale", FAKE_TAILSCALE.split("\n", 1)[1])
+        if audio:
+            start_audio(session)
         session.wait_until(lambda: plugin_state(session) == "running", 30, "the control-centre plugin to run")
+        if mode:
+            output = session._objects("output")[0]["id"]
+            session.gnoblinctl("output", "call", str(output), "apply", f"mode={mode}@60.000", "scale=1")
+            time.sleep(1.0)
+            session.relayout()
         return session
 
     yield start
     for session in sessions:
         session.stop()
         assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+PIPEWIRE_CONFIG = """
+context.properties = { core.daemon = true  core.name = pipewire-0  support.dbus = false  mem.allow-mlock = false }
+context.spa-libs = { audio.convert.* = audioconvert/libspa-audioconvert  support.* = support/libspa-support }
+context.modules = [
+    { name = libpipewire-module-protocol-native }
+    { name = libpipewire-module-client-node }
+    { name = libpipewire-module-access }
+    { name = libpipewire-module-adapter }
+    { name = libpipewire-module-metadata }
+    { name = libpipewire-module-link-factory }
+]
+context.objects = [
+    { factory = metadata args = { metadata.name = default } }
+    { factory = adapter args = { factory.name = support.null-audio-sink node.name = test-speaker
+        node.description = "Test speaker" media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true node.cache-params = false } }
+    { factory = adapter args = { factory.name = support.null-audio-sink node.name = test-microphone
+        node.description = "Test microphone" media.class = Audio/Source/Virtual audio.position = [ FL FR ] object.linger = true node.cache-params = false } }
+]
+"""
+
+
+def start_audio(session: Session) -> None:
+    """A PipeWire daemon in the session with a null speaker and microphone, as the default devices.
+
+    Gnoblin's audio service connects again on its own once the daemon is there; no session manager runs, so the defaults are
+    written to the `default` metadata here, as WirePlumber would.
+    """
+    (session.root / "tmp" / "pipewire.conf").write_text(PIPEWIRE_CONFIG)
+    session.spawn(["pipewire", "-c", "/tmp/pipewire.conf"], name="pipewire")
+    session.wait_until(
+        lambda: "Found \"default\" metadata" in pw(session, "pw-metadata", "-n", "default"),
+        20,
+        "the PipeWire daemon to serve its metadata",
+    )
+    for key, name in (("default.audio.sink", "test-speaker"), ("default.audio.source", "test-microphone")):
+        pw(session, "pw-metadata", "-n", "default", "0", key, json.dumps({"name": name}), "Spa:String:JSON")
+
+
+def pw(session: Session, program: str, *args: str) -> str:
+    done = session.run([program, *args], check=False, timeout=10)
+    return done.stdout + done.stderr
+
+
+def pw_props(session: Session, name: str) -> tuple[float, bool]:
+    """The first channel volume (linear) and the mute of the node `name`."""
+    for node in json.loads(session.run(["pw-dump"], timeout=10).stdout):
+        if node.get("info", {}).get("props", {}).get("node.name") == name:
+            for param in reversed(node["info"]["params"].get("Props", [])):
+                if "channelVolumes" in param:
+                    return param["channelVolumes"][0], bool(param.get("mute"))
+    raise AssertionError(f"PipeWire has no node {name}")
 
 
 def plugin_state(session: Session) -> str | None:
@@ -177,7 +249,7 @@ def call(session: Session, name: str, *args: str) -> str:
 
 def card_origin(session: Session) -> tuple[int, int]:
     """The top left of the card: its right edge is the pill's, 12 px in from the output's."""
-    return session.size[2] - 12 - CARD_WIDTH, CARD_TOP
+    return getattr(session, "card_right", session.size[2] - 12) - CARD_WIDTH, CARD_TOP
 
 
 def card_box(session: Session, height: int = 700) -> tuple[int, int, int, int]:
@@ -195,10 +267,20 @@ def black(shot) -> bool:
     return int(shot.pixels[..., :3].max()) < 6
 
 
+def later(session: Session, box, before, timeout: float = 10.0):
+    """The settled screen after something that must change `box`: waits for the change first (the box can be slow to draw), then for quiet."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if session.capture().changed_fraction(before, box, tolerance=2) > 0.002:
+            break
+        time.sleep(0.1)
+    return session.settled(box)
+
+
 def open_card(session: Session):
     empty = session.settled()
     request(session, "open")
-    shown = session.settled(card_box(session))
+    shown = later(session, card_box(session), empty)
     return empty, shown
 
 
@@ -210,21 +292,21 @@ def test_the_card_opens_on_the_bars_request_and_closes_on_the_same(start):
     assert shown.changed_fraction(empty, box) > 0.3, "the card is drawn where the QML's is"
     assert shown.is_blank((0, 0, box[0] - 20, 400)), "and nothing else"
     request(session, "toggle")
-    gone = session.settled(box)
+    gone = later(session, box, shown)
     assert gone.changed_fraction(empty, box, tolerance=12) < 0.02, "a second request toggles it away"
     request(session, "open")
-    assert session.settled(box).changed_fraction(empty, box) > 0.3
+    assert later(session, box, gone).changed_fraction(empty, box) > 0.3
     request(session, "close")
-    assert session.settled(box).changed_fraction(empty, box, tolerance=12) < 0.02
+    assert later(session, box, shown).changed_fraction(empty, box, tolerance=12) < 0.02
     session.log_report().assert_clean()
 
 
 def test_opening_another_panel_closes_the_card(start):
     session = start()
-    empty, _ = open_card(session)
+    empty, shown = open_card(session)
     box = card_box(session)
     emit(session, "bingux.panel.opened", "calendar")
-    assert session.settled(box).changed_fraction(empty, box, tolerance=12) < 0.02
+    assert later(session, box, shown).changed_fraction(empty, box, tolerance=12) < 0.02
 
 
 PAGE_CONTROLS = [
@@ -241,11 +323,11 @@ def test_a_chevron_opens_its_page_and_the_back_button_returns(start, page, chevr
     empty, overview = open_card(session)
     box = card_box(session)
     press(session, chevron)
-    shown = session.settled(box)
+    shown = later(session, box, overview)
     session.screenshot(f"page-{page}")
     assert shown.changed_fraction(overview, box) > 0.1, f"the {page} page replaces the overview"
     press(session, BACK)
-    back = session.settled(box)
+    back = later(session, box, shown)
     session.screenshot(f"back-from-{page}")
     assert back.changed_fraction(overview, box, tolerance=12) < 0.02, "the back button returns to the same overview"
     session.log_report().assert_clean()
@@ -258,11 +340,11 @@ def test_the_customise_page_opens_from_its_link_and_back_returns(start):
     # The link is the last line of the overview, at the right: found from the card's height.
     height = card_height(overview, session)
     press(session, (CARD_WIDTH - 110, height - 30))
-    shown = session.settled(box)
+    shown = later(session, box, overview)
     session.screenshot("page-customise")
     assert shown.changed_fraction(overview, box) > 0.1
     press(session, BACK)
-    assert session.settled(box).changed_fraction(overview, box, tolerance=12) < 0.02
+    assert later(session, box, shown).changed_fraction(overview, box, tolerance=12) < 0.02
 
 
 def card_height(shot, session: Session) -> int:
@@ -281,12 +363,12 @@ def test_the_vpn_tile_the_vpn_page_and_the_tailscale_page(start):
     box = card_box(session, 760)
     session.screenshot("overview-with-vpn")
     # The VPN tile spans the width under the network and Bluetooth tiles; its chevron is at the right end.
-    press(session, (CARD_WIDTH - 33, 290))
-    vpn = session.settled(box)
+    press(session, (372, 308))
+    vpn = later(session, box, overview)
     session.screenshot("page-vpn")
     assert vpn.changed_fraction(overview, box) > 0.1
     press(session, BACK)
-    assert session.settled(box).changed_fraction(overview, box, tolerance=12) < 0.02
+    assert later(session, box, vpn).changed_fraction(overview, box, tolerance=12) < 0.02
 
 
 @pytest.mark.parametrize("page", ["display", "power", "customise"])
@@ -295,32 +377,34 @@ def test_the_pages_without_a_control_open_through_the_page_request(start, page):
     empty, overview = open_card(session)
     box = card_box(session)
     call(session, "controls::page", page)
-    shown = session.settled(box)
+    shown = later(session, box, overview)
     session.screenshot(f"page-{page}")
     assert shown.changed_fraction(overview, box) > 0.1
     session.key("Escape")
-    back = session.settled(box)
+    back = later(session, box, shown)
     assert back.changed_fraction(overview, box, tolerance=12) < 0.02, "Escape goes back to the overview"
     session.key("Escape")
-    assert session.settled(box).changed_fraction(empty, box, tolerance=12) < 0.02, "and the next closes the card"
+    assert later(session, box, back).changed_fraction(empty, box, tolerance=12) < 0.02, "and the next closes the card"
     session.log_report().assert_clean()
 
 
 def test_escape_closes_the_overview_and_an_outside_click_closes_the_card(start):
     session = start()
-    empty, _ = open_card(session)
+    empty, shown = open_card(session)
     box = card_box(session)
     session.key("Escape")
-    assert session.settled(box).changed_fraction(empty, box, tolerance=12) < 0.02, "Escape on the overview closes it"
+    gone = later(session, box, shown)
+    assert gone.changed_fraction(empty, box, tolerance=12) < 0.02, "Escape on the overview closes it"
     request(session, "open")
-    session.settled(box)
+    shown = later(session, box, gone)
     session.click(200, 600)
-    assert session.settled(box).changed_fraction(empty, box, tolerance=12) < 0.02, "a click outside closes it"
+    gone = later(session, box, shown)
+    assert gone.changed_fraction(empty, box, tolerance=12) < 0.02, "a click outside closes it"
     request(session, "open")
-    session.settled(box)
+    shown = later(session, box, gone)
     press(session, SETTINGS)
     # The gear opens Settings through the compositor and closes the card.
-    assert session.settled(box).changed_fraction(empty, box, tolerance=12) < 0.02, "the gear closes the card"
+    assert later(session, box, shown).changed_fraction(empty, box, tolerance=12) < 0.02, "the gear closes the card"
 
 
 def test_the_do_not_disturb_toggle_switches_and_the_tile_shows_it(start):
@@ -331,34 +415,36 @@ def test_the_do_not_disturb_toggle_switches_and_the_tile_shows_it(start):
     toggle = (364, 311)
     before = session.settled(box)
     press(session, toggle)
-    after = session.settled(box)
+    after = later(session, box, before)
     session.screenshot("dnd-on")
     assert after.changed_fraction(before, (box[0] + 300, box[1] + 280, box[2], box[1] + 340)) > 0.05, "the switch moves"
     press(session, toggle)
-    again = session.settled(box)
+    again = later(session, box, after)
     assert again.changed_fraction(before, box, tolerance=12) < 0.02, "and moves back"
     del height
 
 
-@pytest.mark.skipif(not ocr_available(), reason="tesseract is not installed: the rows are found by their text")
+# Card-relative centres of the rows of the power options page and of its confirmation step.
+RESTART_ROW = (200, 168)
+CONFIRM_ROW = (200, 138)
+
+
 def test_a_session_action_asks_to_confirm_fades_the_screen_to_black_and_asks_for_it(start):
     session = start()
     record = session.root / "tmp" / "session-request"
     box = card_box(session)
+    empty = session.settled()
     request(session, "open")
-    session.settled(box)
+    overview = later(session, box, empty)
     press(session, POWER_BUTTON)
-    shot = session.settled(box)
+    options = later(session, box, overview)
     session.screenshot("power-options")
-    row = shot.find_text("Restart", box)
-    assert row is not None, "the power options list shows Restart"
-    session.click((row[0] + row[2]) // 2, (row[1] + row[3]) // 2)
-    shot = session.settled(box)
-    assert shot.find_text("Restart?", box), "the confirmation names the action"
+    press(session, RESTART_ROW)
+    confirm = later(session, box, options)
     session.screenshot("confirm")
-    action = shot.find_text("Restart", (box[0], box[1] + 140, box[2], box[1] + 260))
-    assert action is not None
-    session.click((action[0] + action[2]) // 2, (action[1] + action[3]) // 2)
+    assert confirm.changed_fraction(options, box) > 0.05, "the confirmation replaces the list"
+    assert not record.exists(), "choosing a row asks for nothing yet"
+    press(session, CONFIRM_ROW)
     session.wait_until(lambda: black(session.capture()), 5, "the screen to go black")
     session.screenshot("black")
     session.wait_until(record.exists, 5, "the request to be made")
@@ -373,15 +459,200 @@ def test_cancelling_a_session_action_keeps_the_screen_and_asks_for_nothing(start
     session = start()
     record = session.root / "tmp" / "session-request"
     box = card_box(session)
+    empty = session.settled()
     request(session, "open")
-    overview = session.settled(box)
+    overview = later(session, box, empty)
     press(session, POWER_BUTTON)
-    options = session.settled(box)
+    options = later(session, box, overview)
     assert options.changed_fraction(overview, box) > 0.1
     session.key("Escape")
-    assert session.settled(box).changed_fraction(overview, box, tolerance=12) < 0.02
+    assert later(session, box, options).changed_fraction(overview, box, tolerance=12) < 0.02
     assert not record.exists()
     assert not black(session.capture())
+
+
+def drag(session: Session, start: tuple[int, int], end: tuple[int, int], steps: int = 8) -> None:
+    """A real drag: press at `start`, move along a line to `end` in small steps, release."""
+    session.move(*start)
+    session._pointer.send("press left")
+    time.sleep(0.1)
+    for step in range(1, steps + 1):
+        session.move(start[0] + (end[0] - start[0]) * step // steps, start[1] + (end[1] - start[1]) * step // steps, settle=0.05)
+    session._pointer.send("release left")
+    time.sleep(0.3)
+
+
+def test_the_volume_slider_drags_and_the_mute_button_toggles(start):
+    session = start(audio=True)
+    box = card_box(session)
+    empty = session.settled()
+    request(session, "open")
+    later(session, box, empty)
+    x, y = card_origin(session)
+    left, right = x + SLIDER_LEFT, x + SLIDER_RIGHT
+    row = y + OUTPUT_ROW_Y
+    drag(session, (left + 1, row), (left + (right - left) // 2, row))
+    session.settled(box)
+    session.screenshot("volume-half")
+    session.wait_until(lambda: pw_props(session, "test-speaker")[0] < 0.9, 5, "the volume to follow the drag")
+    half, _ = pw_props(session, "test-speaker")
+    assert 0.05 < half < 0.9, f"a drag to the middle of the slider sets a middle volume, got {half}"
+    drag(session, (left + 20, row), (right + 40, row))
+    session.settled(box)
+    session.screenshot("volume-max")
+    session.wait_until(lambda: pw_props(session, "test-speaker")[0] > half, 5, "the volume to rise")
+    top, _ = pw_props(session, "test-speaker")
+    assert top > half, "a drag past the right end raises it to the top of the range"
+    drag(session, (right, row), (left - 40, row))
+    session.settled(box)
+    session.wait_until(lambda: pw_props(session, "test-speaker")[0] < 0.01, 5, "the volume to reach zero")
+    zero, _ = pw_props(session, "test-speaker")
+    assert zero < 0.01, f"a drag past the left end mutes the level, got {zero}"
+    press(session, (32, OUTPUT_ROW_Y))
+    session.wait_until(lambda: pw_props(session, "test-speaker")[1], 5, "the speaker to be muted")
+    session.screenshot("muted")
+    press(session, (32, OUTPUT_ROW_Y))
+    session.wait_until(lambda: not pw_props(session, "test-speaker")[1], 5, "the speaker to be unmuted")
+    drag(session, (left + 1, y + INPUT_ROW_Y), (right, y + INPUT_ROW_Y))
+    session.settled(box)
+    session.screenshot("input-volume")
+    session.wait_until(lambda: pw_props(session, "test-microphone")[0] > 0.9, 5, "the microphone to reach full")
+    microphone, _ = pw_props(session, "test-microphone")
+    assert microphone > 0.9, f"a drag to the right end sets the microphone to full, got {microphone}"
+    session.log_report().assert_clean()
+
+
+def card_extent(shot, session: Session) -> tuple[int, int]:
+    """The card's top and bottom rows (absolute), from the rows of the card's column that differ from the background."""
+    x, y = card_origin(session)
+    column = shot.pixels[:, x + 40 : x + CARD_WIDTH - 40, :3].astype(int)
+    background = shot.pixels[5, 5, :3].astype(int)
+    rows = [i for i, row in enumerate((abs(column - background).sum(axis=2) > 12).mean(axis=1) > 0.5) if row and i > 20]
+    return (rows[0], rows[-1]) if rows else (0, 0)
+
+
+def frames(session: Session, seconds: float) -> list:
+    """Screenshots taken back to back for `seconds`."""
+    shots, until = [], time.monotonic() + seconds
+    while time.monotonic() < until:
+        shots.append(session.capture())
+    return shots
+
+
+ATTEMPTS = 6
+
+
+@pytest.fixture
+def glass(request) -> None:
+    """Skips a test on the software renderer, the flat look, whose transitions are immediate (the QML under `BINGUX_SOFTWARE_RENDERING=1`)."""
+    if request.config.getoption("--renderer") == "software":
+        pytest.skip("the flat look (the software renderer) has no transitions; the glass look is tested on --renderer gles")
+
+
+def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
+    """The open motion (scale 0.9 to 1 about the top edge, 160 ms) seen in screenshots taken back to back.
+
+    A screenshot takes about as long as a tenth of the motion, so one opening shows a part-grown frame only by luck; the test opens
+    and closes the card until one does (at most `ATTEMPTS` times) and checks that frame's top edge.
+    """
+    session = start(motion=True)
+    box = card_box(session)
+    empty = session.settled()
+    request(session, "open")
+    final = later(session, box, empty)
+    session.screenshot("opened")
+    top, bottom = card_extent(final, session)
+    assert bottom - top > 300
+    seen = []
+    for _ in range(ATTEMPTS):
+        request(session, "close")
+        gone = later(session, box, final)
+        request(session, "open")
+        shots = frames(session, 1.2)
+        later(session, box, gone)
+        seen = [(t, b) for t, b in (card_extent(shot, session) for shot in shots) if b > t and (b - t) < (bottom - top) - 6]
+        if seen:
+            break
+    assert seen, f"no frame in {ATTEMPTS} openings shows the card part-grown"
+    for t, b in seen:
+        assert abs(t - top) <= 12, f"the top edge stays where it ends ({top}); a part-grown frame has it at {t}"
+
+
+def test_the_card_follows_a_page_s_height_by_animating_it(start, glass):
+    """The card's height follows its content over 180 ms (`ControlCentre.qml:143-148`): a frame between the two heights."""
+    session = start(motion=True)
+    box = card_box(session)
+    empty = session.settled()
+    request(session, "open")
+    overview = later(session, box, empty)
+    _, bottom = card_extent(overview, session)
+    heights: list[int] = []
+    page_bottom = bottom
+    for attempt in range(ATTEMPTS):
+        press(session, NETWORK_CHEVRON, settle=0.0)
+        shots = frames(session, 1.0)
+        page = later(session, box, overview)
+        _, page_bottom = card_extent(page, session)
+        assert page_bottom < bottom - 20, "the Network page is shorter than the overview"
+        heights = [card_extent(shot, session)[1] for shot in shots]
+        if any(page_bottom + 4 < h < bottom - 4 for h in heights):
+            break
+        press(session, BACK, settle=0.0)
+        overview = later(session, box, page)
+    else:
+        raise AssertionError(f"no frame in {ATTEMPTS} page changes is between the two heights ({page_bottom}, {bottom}); last {heights}")
+    assert min(heights) >= page_bottom - 4, f"it never goes below the page's height {page_bottom}: {heights}"
+
+
+PARITY_PAGES = [
+    ("network", "chevron", NETWORK_CHEVRON),
+    ("bluetooth", "chevron", BLUETOOTH_CHEVRON),
+    ("sound-output", "chevron", OUTPUT_CHEVRON),
+    ("sound-input", "chevron", INPUT_CHEVRON),
+    ("display", "page", "display"),
+    ("vpn", "page", "vpn"),
+    ("power-mode", "page", "power"),
+    ("customise", "page", "customise"),
+]
+
+
+def test_full_session_captures_for_the_parity_pairs(start):
+    """Full-output captures of the overview and every page, for `parity-control-centre.py`.
+
+    Skipped unless `BINGUX_PARITY_DIR` names a directory. The card is placed as the QML shell's is in the reference session
+    (the right edge at x 1871, 49 px in from a 1920 px output: the pill's rectangle is sent with that edge), and each
+    capture is written to `$BINGUX_PARITY_DIR/<look>/<case>.png`, where the look is `glass` on the GLES renderer and `flat`
+    on the software renderer (no `program` effects, which is the reference's `BINGUX_SOFTWARE_RENDERING=1`).
+    """
+    out = os.environ.get("BINGUX_PARITY_DIR")
+    if not out:
+        pytest.skip("BINGUX_PARITY_DIR is not set")
+    session = start(mode="1920x1080")
+    session.card_right = 1871
+    folder = Path(out) / ("glass" if session.config.renderer == "gles" else "flat")
+    folder.mkdir(parents=True, exist_ok=True)
+    box = card_box(session)
+
+    def save(name: str, before) -> object:
+        shot = later(session, box, before)
+        Image.fromarray(shot.pixels).save(folder / f"{name}.png")
+        return shot
+
+    empty = session.settled()
+    emit(session, "bingux.panel.request", "controls", "open", 1803, 0, 68, 32, "HEADLESS-1")
+    overview = save("overview", empty)
+    for name, how, target in PARITY_PAGES:
+        if how == "chevron":
+            press(session, target)
+        else:
+            call(session, "controls::page", target)
+        page = save(name, overview)
+        session.key("Escape")
+        later(session, box, page)
+    press(session, POWER_BUTTON)
+    save("power-options", overview)
+    session.key("Escape")
+    session.log_report().assert_clean()
 
 
 def tailscale_calls(session: Session) -> list[str]:

@@ -106,7 +106,7 @@ impl Component for Root {
             if tokens.reduced_motion { 0 } else { 160 },
             Curve::OutCubic,
         );
-        let page = view.page.unwrap_or_else(|| last());
+        let page = view.page.unwrap_or_else(|| *last.read());
         let actions = &self.ctx.actions;
         // The page being shown sets the card's height (`controlsHeight`); the one going stays where it was, over it.
         let layer = |element: Element, leaving: bool| -> Rect {
@@ -178,7 +178,7 @@ pub fn page_header(
     on_back: Rc<dyn Fn()>,
     trailing: Option<Element>,
 ) -> Element {
-    let tokens = use_tokens();
+    let tokens = bingux_ui::surface::tokens_now();
     let style = if medium {
         bingux_ui::prelude::TextStyle {
             weight: FontWeight::MEDIUM,
@@ -209,7 +209,7 @@ pub fn page_header(
 
 /// A volume row (`AudioLevel.qml`): the mute button, the slider, the readout and the chevron that opens the sound page.
 pub fn level_row(level: &Level, input: bool, chevron: bool, actions: &Rc<dyn Actions>) -> Element {
-    let tokens = use_tokens();
+    let tokens = bingux_ui::surface::tokens_now();
     let maximum = if input { 1.0 } else { 1.5 };
     let icon = if input {
         if level.muted {
@@ -294,7 +294,7 @@ pub fn output_icon(level: &Level) -> &'static str {
 
 /// A one-pixel line in the outline colour at `opacity`.
 pub fn separator(opacity: f32) -> Element {
-    let tokens = use_tokens();
+    let tokens = bingux_ui::surface::tokens_now();
     rect()
         .tw(&tokens, &[w_full(), bg(Paint::Desk(DeskPaint::Outline))])
         .height(Size::px(1.0))

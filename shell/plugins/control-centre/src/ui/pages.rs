@@ -7,7 +7,6 @@ use bingux_ui::desktop::{
     ControlRow, capped_scroll, control_row, control_switch, list_section, state_message,
 };
 use bingux_ui::embed::view::*;
-use bingux_ui::prelude::use_tokens;
 use bingux_ui::prelude::{Ink, TextStyle};
 use bingux_ui::style::{DESK_CAPTION, DeskPaint, Line, Paint, Tw, bg, border};
 
@@ -70,7 +69,7 @@ pub fn page(page: Page, data: &Data, view: &View, actions: &Rc<dyn Actions>) -> 
         .spacing(12.0)
         .child(page_header(title, medium, back_label, back, trailing));
     if page == Page::Customise {
-        let tokens = use_tokens();
+        let tokens = bingux_ui::surface::tokens_now();
         column = column.child(
             DESK_CAPTION
                 .paragraph(
@@ -590,7 +589,7 @@ fn vpn(data: &Data, view: &View, actions: &Rc<dyn Actions>) -> Vec<Element> {
 
 /// The expanded card of the public address (`ControlCentreExtras.qml:162-250`).
 fn public_details(public: &Public) -> Element {
-    let tokens = use_tokens();
+    let tokens = bingux_ui::surface::tokens_now();
     let small = TextStyle {
         ink: Ink::Desk(DeskPaint::Text),
         ..DESK_CAPTION

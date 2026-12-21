@@ -167,15 +167,19 @@ mod tests {
 
     #[test]
     fn keep_awake_shows_while_on_even_when_not_chosen() {
-        let mut data = Data::default();
-        data.awake = true;
+        let data = Data {
+            awake: true,
+            ..Data::default()
+        };
         assert!(visible(&data, "awake"));
     }
 
     #[test]
     fn a_tile_the_order_leaves_out_is_hidden() {
-        let mut data = Data::default();
-        data.order = vec!["network".into()];
+        let data = Data {
+            order: vec!["network".into()],
+            ..Data::default()
+        };
         assert_eq!(names(&data), vec![("network", 0, 0, 1)]);
     }
 }

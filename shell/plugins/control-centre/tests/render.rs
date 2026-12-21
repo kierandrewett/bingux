@@ -161,6 +161,11 @@ struct Frame {
 }
 
 fn frame(data: Data, view: View, look: &Look, scale: f64) -> Frame {
+    frame_with(data, view, look, scale, true)
+}
+
+/// [`frame`], with the preference for reduced motion as given: with it off, the card's height and its pages animate.
+fn frame_with(data: Data, view: View, look: &Look, scale: f64, reduced_motion: bool) -> Frame {
     let model = Model::new();
     let mut state = model.data;
     state.set(data);
@@ -174,8 +179,10 @@ fn frame(data: Data, view: View, look: &Look, scale: f64) -> Frame {
         height: Rc::clone(&height),
     };
     let flat = look.flat;
-    let mut appearance = Appearance::default();
-    appearance.reduced_motion = true;
+    let appearance = Appearance {
+        reduced_motion,
+        ..Appearance::default()
+    };
     let size = (416.0_f32, 900.0_f32);
     let mut root = EmbedRoot::new(
         move || {
@@ -604,4 +611,65 @@ fn the_vpn_page_offers_the_tailscale_page_and_the_back_button_leaves_it() {
     let frame = frame(tailscale(), view, look, 1.0);
     frame.save("tailscale-vpn-page", look);
     assert!(frame.card_height() > 150.0, "the VPN page lists the row");
+}
+
+/// A page opened over the overview, and the overview again: the card keeps its hooks in order across the switch (a page's rows
+/// and the overview's must not share a hook list), so the page is drawn and not the error card the toolkit falls back to.
+#[test]
+fn a_page_opened_over_the_overview_is_the_page_and_the_back_button_returns_to_the_overview() {
+    let look = &LOOKS[1];
+    let page = |page| View {
+        page,
+        ..View::default()
+    };
+    let overview = frame(reference(), page(None), look, 1.0);
+    let direct = frame(reference(), page(Some(Page::Network)), look, 1.0);
+    let mut moved = frame(reference(), page(None), look, 1.0);
+    let mut view = moved.model.view;
+    for (to, wanted) in [(Some(Page::Network), &direct), (None, &overview)] {
+        view.set(page(to));
+        moved.root.settle(Duration::from_millis(400));
+        moved.paint();
+        assert_eq!(moved.card_height(), wanted.card_height(), "{to:?}: the same height as drawn directly");
+        let rows = (wanted.card_height() as u32 * moved.size.0 * 4) as usize;
+        let differing = moved.pixels[..rows]
+            .iter()
+            .zip(&wanted.pixels[..rows])
+            .filter(|(a, b)| a.abs_diff(**b) > 2)
+            .count();
+        assert!(differing * 200 < rows, "{to:?}: {differing} of {rows} bytes differ from the same page drawn directly");
+    }
+}
+
+/// The card follows the height of the page it shows over 180 ms along out cubic (`ControlCentre.qml:143-148`): the frames in
+/// between are between the two heights, they only go one way, and the last is the page's own height.
+#[test]
+fn the_card_animates_to_the_height_of_the_page_it_shows() {
+    // The glass look: the flat one has immediate transitions (the QML under `BINGUX_SOFTWARE_RENDERING=1`).
+    let look = &LOOKS[0];
+    let page = |page| View {
+        page,
+        ..View::default()
+    };
+    let overview = frame(reference(), page(None), look, 1.0).card_height();
+    let network = frame(reference(), page(Some(Page::Network)), look, 1.0).card_height();
+    assert!(network < overview - 20.0, "the Network page is shorter than the overview");
+    let mut moved = frame_with(reference(), page(None), look, 1.0, false);
+    // The card does not animate its height while it opens: the first 250 ms it jumps.
+    std::thread::sleep(Duration::from_millis(300));
+    moved.paint();
+    assert_eq!(moved.card_height(), overview);
+    let mut view = moved.model.view;
+    view.set(page(Some(Page::Network)));
+    let mut heights = Vec::new();
+    for _ in 0..24 {
+        std::thread::sleep(Duration::from_millis(20));
+        moved.root.tick(Instant::now());
+        moved.root.render(&mut moved.pixels);
+        heights.push(moved.card_height());
+    }
+    let between = heights.iter().filter(|h| **h > network + 2.0 && **h < overview - 2.0).count();
+    assert!(between >= 2, "frames between the two heights ({network} and {overview}): {heights:?}");
+    assert!(heights.windows(2).all(|pair| pair[1] <= pair[0] + 0.5), "it only shrinks: {heights:?}");
+    assert_eq!(*heights.last().unwrap(), network, "and ends at the page's height: {heights:?}");
 }

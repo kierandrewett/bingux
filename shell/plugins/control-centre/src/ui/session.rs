@@ -5,7 +5,6 @@ use std::rc::Rc;
 use bingux_ui::desktop::{Tone, control_row, state_message};
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::TextStyle;
-use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::{DESK_CAPTION, DESK_HEADING};
 
 use super::{Actions, page_header};
@@ -13,7 +12,7 @@ use crate::model::{Session, SessionAction};
 
 /// The page.
 pub fn page(session: &Session, actions: &Rc<dyn Actions>) -> Element {
-    let tokens = use_tokens();
+    let tokens = bingux_ui::surface::tokens_now();
     let back = {
         let actions = Rc::clone(actions);
         Rc::new(move || actions.page(None, false)) as Rc<dyn Fn()>

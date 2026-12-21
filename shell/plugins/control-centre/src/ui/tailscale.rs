@@ -11,7 +11,7 @@ use bingux_ui::desktop::{
     table_cell, table_header, table_row,
 };
 use bingux_ui::embed::view::*;
-use bingux_ui::prelude::{Ink, TextStyle, menu_item, search_field, use_tokens};
+use bingux_ui::prelude::{Ink, TextStyle, menu_item, search_field};
 use bingux_ui::style::{DESK_CAPTION, DESK_TEXT, DeskPaint, IconSize, Line, Paint, Tw, bg, border};
 
 use super::{Actions, page_header};
@@ -256,7 +256,7 @@ fn table(vpn: &Vpn, state: &State, editable: bool, actions: &Rc<dyn Actions>) ->
         )
     });
     let empty = nodes.is_empty().then(|| {
-        let tokens = use_tokens();
+        let tokens = bingux_ui::surface::tokens_now();
         let text = if !state.query.is_empty() {
             "No matches. Try a different search."
         } else if exit {
@@ -367,7 +367,7 @@ fn desk_text(ink: DeskPaint) -> TextStyle {
 /// The four cells of a device row: the name with its icon, the address, the state and the system.
 fn device_cells(state: &State, node: &Node, active: bool) -> Element {
     let widths = column_widths();
-    let tokens = use_tokens();
+    let tokens = bingux_ui::surface::tokens_now();
     let icon = if ["android", "iOS"].contains(&node.os.as_str()) {
         "phone-symbolic"
     } else {
@@ -460,7 +460,7 @@ fn device_cells(state: &State, node: &Node, active: bool) -> Element {
 
 /// An exit node's row: its flag, its place and where it comes from, "Connected" when in use and the radio of the choice.
 fn exit_cells(state: &State, node: &Node, active: bool, enabled: bool) -> Element {
-    let tokens = use_tokens();
+    let tokens = bingux_ui::surface::tokens_now();
     let flag = tailscale::flag(node);
     let glyph: Element = if flag.is_empty() {
         symbolic_icon("computer-symbolic")
@@ -572,7 +572,7 @@ fn footer(
     editable: bool,
     actions: &Rc<dyn Actions>,
 ) -> Element {
-    let tokens = use_tokens();
+    let tokens = bingux_ui::surface::tokens_now();
     let text = if data.busy {
         "Connecting\u{2026}".to_owned()
     } else if let Some(pending) = &state.pending {

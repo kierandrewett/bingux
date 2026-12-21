@@ -425,7 +425,7 @@ pub struct Session {
 }
 
 /// Where the card is: which page, and the small states of the pages.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     pub page: Option<Page>,
     /// The sound page shows the microphone.
@@ -435,18 +435,6 @@ pub struct View {
     pub details_open: bool,
     /// The Tailscale page is open over the VPN page (`tailscaleOpen`).
     pub tailscale: Option<crate::tailscale::State>,
-}
-
-impl Default for View {
-    fn default() -> Self {
-        Self {
-            page: None,
-            input: false,
-            session: Session::default(),
-            details_open: false,
-            tailscale: None,
-        }
-    }
 }
 
 /// The states the card reads.

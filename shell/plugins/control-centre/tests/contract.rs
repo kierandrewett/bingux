@@ -18,7 +18,10 @@ use support::Rig;
 const ONE: u64 = 30;
 const TWO: u64 = 31;
 
-fn setup(outputs: &[(u64, &str, (f64, f64, f64, f64), f64)]) -> (Rig, std::rc::Rc<Plugin>, Hub) {
+/// An output of the test compositor: its id, name, rectangle and scale.
+type Output<'a> = (u64, &'a str, (f64, f64, f64, f64), f64);
+
+fn setup(outputs: &[Output]) -> (Rig, std::rc::Rc<Plugin>, Hub) {
     let mut rig = Rig::new(outputs);
     let hub = Hub::new(Model::new());
     let plugin = Plugin::new(
@@ -32,7 +35,7 @@ fn setup(outputs: &[(u64, &str, (f64, f64, f64, f64), f64)]) -> (Rig, std::rc::R
     (rig, plugin, hub)
 }
 
-fn one_output() -> [(u64, &'static str, (f64, f64, f64, f64), f64); 1] {
+fn one_output() -> [Output<'static>; 1] {
     [(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]
 }
 
@@ -71,6 +74,51 @@ fn the_card_opens_under_its_control_with_the_right_edges_aligned() {
     assert_eq!((rect.x, rect.y, rect.width), (1455.0, 40.0, 416.0));
     assert!(plugin.is_open());
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
+fn the_card_opens_from_0_9_about_its_top_edge_over_160_ms() {
+    let (mut rig, plugin, _hub) = setup(&one_output());
+    rig.comp.clear_sent();
+    plugin.open_on(OUTPUT, Some(Rect::new(1800.0, 0.0, 71.0, 32.0)));
+    rig.turn();
+    let popups = rig.shell.open_popups();
+    let node = rig.shell.popup_node(popups[0]).expect("the card's node");
+    let ops = rig.comp.ops();
+    let sets = |key: &str, timed: bool| -> Vec<MirrorValue> {
+        ops.iter()
+            .filter_map(|op| match op {
+                TxOp::Set {
+                    node: n,
+                    key: k,
+                    value,
+                    seconds,
+                    ..
+                } if n == &node.0 && k == key && seconds.is_some() == timed => Some(value.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(
+        sets("scale", false).contains(&MirrorValue::List(vec![0.9, 0.9, 1.0])),
+        "it starts at 0.9 of its size"
+    );
+    assert!(
+        sets("scale", true).contains(&MirrorValue::List(vec![1.0, 1.0, 1.0])),
+        "and grows to full size"
+    );
+    let rect = rig.shell.popup_rect(popups[0]).expect("a placed card");
+    let lift = (1.0 - 0.9) * rect.height / 2.0;
+    assert!(
+        sets("y", false).iter().any(
+            |value| matches!(value, MirrorValue::Double(y) if (*y - (rect.y - lift)).abs() < 1.0)
+        ),
+        "it starts {lift} px above its place, so its top edge does not move"
+    );
+    assert!(
+        sets("y", true).contains(&MirrorValue::Double(rect.y)),
+        "and comes down to it"
+    );
 }
 
 #[test]

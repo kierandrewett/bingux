@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Side-by-side parity pairs for the control centre: the Quickshell reference capture and the plugin's render.
+"""Side-by-side parity pairs for the control centre: the Quickshell reference session and the plugin's session, same crop.
 
-    parity-control-centre.py REFERENCE_DIR SHOTS_DIR OUT_DIR
+    parity-control-centre.py REFERENCE_DIR SESSION_DIR OUT_DIR
 
-`REFERENCE_DIR` holds `gpu/` and `flat/` captures of the QML shell at 1920 x 1080 and scale 1 (the card is cropped out at the place
-the QML puts it: right edge 49 px from the output's right edge, top at y 40). `SHOTS_DIR` holds the PNGs the plugin's render test
-writes (`BINGUX_CC_SHOTS=... cargo test -p bingux-shell-control-centre --test render`), named `<case>-<look>-<scale>x.png`. For each
-case and look the script writes a pair (reference left, plugin right, a 16 px gap) and an `INDEX.md` that lists them with the mean
-absolute difference over the card's size, so a layout that drifted shows as a number as well as to the eye.
+`REFERENCE_DIR` holds `gpu/` and `flat/` captures of the QML shell at 1920 x 1080 and scale 1 (`~/.cache/bingux-shell-port/reference`).
+`SESSION_DIR` holds `glass/` and `flat/` full-output captures of the plugin in a headless Gnoblin session at the same size, with the
+card placed as the QML puts it (right edge at x 1871, top at y 40): the files `test_full_session_captures_for_the_parity_pairs` in
+`session/test_control_centre.py` writes when `BINGUX_PARITY_DIR` is set (glass on `--renderer gles`, flat on `--renderer software`).
+Both are cropped to the same box around the card. For each case and look the script writes a pair (reference left, plugin right, a
+16 px gap) and an `INDEX.md` with the mean absolute difference over the crop, so a layout that drifted shows as a number as well as
+to the eye. The plugin session has no wallpaper behind the card, so the glass pairs differ in the backdrop as well.
 """
 
 from __future__ import annotations
@@ -18,14 +20,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-CARD = (1455, 36, 1879)  # left, top, right (the card is 416 wide with the 1 px outline outside it)
+CROP = (1447, 28, 1887, 700)  # left, top, right, bottom: the card (x 1455..1871, from y 40) and a margin
 
-# (case, reference name, the plugin's case name)
+# (case, reference name, the plugin session's file name)
 CASES = [
     ("overview", "07-control-centre", "overview"),
     ("network", "22-control-centre-page-network", "network"),
     ("bluetooth", "22-control-centre-page-bluetooth", "bluetooth"),
-    ("sound-output", "22-control-centre-page-audio", "sound"),
+    ("sound-output", "22-control-centre-page-audio", "sound-output"),
     ("sound-input", "22-control-centre-page-audioinput", "sound-input"),
     ("display", "22-control-centre-page-display", "display"),
     ("vpn", "22-control-centre-page-vpn", "vpn"),
@@ -35,39 +37,32 @@ CASES = [
 ]
 
 
-def crop_reference(path: Path, height: int) -> Image.Image:
-    image = Image.open(path).convert("RGB")
-    return image.crop((CARD[0], CARD[1], CARD[2], CARD[1] + height))
-
-
 def main() -> int:
-    reference, shots, out = (Path(argument) for argument in sys.argv[1:4])
+    reference, session, out = (Path(argument) for argument in sys.argv[1:4])
     out.mkdir(parents=True, exist_ok=True)
     lines = [
         "# Control centre parity",
         "",
-        "Reference (Quickshell) on the left, the plugin on the right. `diff` is the mean absolute difference in levels over the",
-        "overlap; the two are over different backdrops in the glass look, so read it as a layout measure, and look at the pair.",
+        "Reference (Quickshell) on the left, the plugin in a Gnoblin session on the right, the same crop of a 1920 x 1080 output.",
+        "`diff` is the mean absolute difference in levels over the crop. The reference has a wallpaper behind the card and the plugin",
+        "session does not, so read it as a layout measure and look at the pair.",
         "",
-        "| case | look | reference size | plugin size | diff | pair |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| case | look | diff | pair |",
+        "| --- | --- | --- | --- |",
     ]
     for look, folder in (("glass", "gpu"), ("flat", "flat")):
         for case, ref_name, shot_name in CASES:
-            ours_path = shots / f"{shot_name}-{look}-1x.png"
+            ours_path = session / look / f"{shot_name}.png"
             ref_path = reference / folder / f"{ref_name}.png"
             if not ours_path.exists() or not ref_path.exists():
-                lines.append(f"| {case} | {look} | {'-' if not ref_path.exists() else 'ok'} | {'-' if not ours_path.exists() else 'ok'} | | missing |")
+                lines.append(f"| {case} | {look} | | missing ({'reference' if not ref_path.exists() else 'plugin'}) |")
                 continue
-            ours = Image.open(ours_path).convert("RGB")
-            theirs = crop_reference(ref_path, ours.height + 40)
-            # The reference card ends where its fill ends: find the last row that differs from the wallpaper row above the dock.
-            height = min(theirs.height, ours.height)
-            a = np.asarray(theirs.crop((0, 0, ours.width, height))).astype(np.int16)
-            b = np.asarray(ours.crop((0, 0, ours.width, height))).astype(np.int16)
-            width = min(a.shape[1], b.shape[1])
-            diff = float(np.abs(a[:, :width] - b[:, :width]).mean())
-            pair = Image.new("RGB", (theirs.width + 16 + ours.width, max(theirs.height, ours.height) + 18), (20, 20, 20))
+            theirs = Image.open(ref_path).convert("RGB").crop(CROP)
+            ours = Image.open(ours_path).convert("RGB").crop(CROP)
+            a = np.asarray(theirs).astype(np.int16)
+            b = np.asarray(ours).astype(np.int16)
+            diff = float(np.abs(a - b).mean())
+            pair = Image.new("RGB", (theirs.width + 16 + ours.width, theirs.height + 18), (20, 20, 20))
             pair.paste(theirs, (0, 18))
             pair.paste(ours, (theirs.width + 16, 18))
             draw = ImageDraw.Draw(pair)
@@ -75,9 +70,7 @@ def main() -> int:
             draw.text((theirs.width + 20, 3), "plugin", fill=(255, 255, 255))
             name = f"{case}-{look}.png"
             pair.save(out / name)
-            lines.append(
-                f"| {case} | {look} | {theirs.width}x{theirs.height} | {ours.width}x{ours.height} | {diff:.1f} | [{name}]({name}) |"
-            )
+            lines.append(f"| {case} | {look} | {diff:.1f} | [{name}]({name}) |")
     (out / "INDEX.md").write_text("\n".join(lines) + "\n")
     print(f"wrote {out / 'INDEX.md'}")
     return 0
