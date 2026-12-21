@@ -45,6 +45,19 @@ fn card_key(key: &str, modifiers: Modifiers) -> Option<Key> {
     }
 }
 
+/// A popup draws with the tokens of the root that opened it, and a root takes its transparency from the process's preferences: a
+/// renderer that cannot blur asks for opaque surfaces before the first root exists (the card's own, which the menu reads), as the
+/// wallpaper's menus do.
+pub fn opaque_when_flat(caps: &Caps) {
+    if !caps.program {
+        let current = Access::current();
+        access::set(Access {
+            reduce_transparency: true,
+            ..current
+        });
+    }
+}
+
 /// The popups a content opens itself (the application menu, the table chooser of a database): the host's popup backend, bound to
 /// the content's node once the host has said where that is.
 #[derive(Default)]
@@ -67,15 +80,7 @@ impl Popups {
             return;
         };
         let (look, motion, appearance) = look::menu(&Appearance::default(), caps);
-        if !caps.program {
-            // A popup draws with the tokens of the root that opened it, and a root takes its transparency from the process's
-            // preferences: a renderer that cannot blur asks for opaque surfaces here, once, before any popup exists.
-            let current = Access::current();
-            access::set(Access {
-                reduce_transparency: true,
-                ..current
-            });
-        }
+        opaque_when_flat(caps);
         let _ = appearance;
         let popups = EmbedPopups::new(attach.handle.clone(), look, motion);
         popups.bind(inner.id(), attach);
@@ -166,7 +171,12 @@ impl Content for CardContent {
 
     fn input(&mut self, input: &Input) {
         let now = Instant::now();
-        if self.popups.up() {
+        // A key that comes before the next turn must find the menu as it is: a Menu right after the Escape that closed one.
+        let up = self.popups.up();
+        if let Ok(mut core) = self.core.try_borrow_mut() {
+            core.set_menu_open(up);
+        }
+        if up {
             // The menu's popup holds the seat's focus and sends its keys here: the root hands them to the menu, and a press that
             // is not on it dismisses it.
             self.inner.input(input);

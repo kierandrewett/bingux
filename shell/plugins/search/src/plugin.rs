@@ -59,6 +59,7 @@ pub fn open(core: &Rc<RefCell<Core>>, handle: &Handle, hint: Option<&str>) {
         return;
     };
     let made = Rc::clone(core);
+    crate::content::opaque_when_flat(&handle.caps());
     let id = handle.open_popup_with(move || {
         let mut spec = made.try_borrow().ok()?.spec(rect);
         spec.hooks = Core::hooks(&made);
