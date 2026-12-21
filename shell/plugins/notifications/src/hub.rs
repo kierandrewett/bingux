@@ -1135,6 +1135,7 @@ impl Hub {
                             hub.history_gone(Instant::now());
                         }
                     })),
+                    ..Hooks::default()
                 };
                 let inner = EmbedContent::new(
                     history_root(build_view, sink, cell.clone()),

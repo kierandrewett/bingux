@@ -100,6 +100,40 @@ impl Tools {
             .expect("the tools are alive while a callback of theirs runs")
     }
 
+    /// What each card is told when it is gone, however it ended: [`Tools::card_gone`] on the tools, if they are still there.
+    fn on_card_gone(&self) -> Rc<dyn Fn(PopupId)> {
+        let me = self.me.clone();
+        Rc::new(move |popup| {
+            if let Some(tools) = me.upgrade() {
+                tools.card_gone(popup);
+            }
+        })
+    }
+
+    /// A card is gone: closed by the tools, or its node taken out of the tree by the compositor. The tools let go of it, so a
+    /// later request starts afresh. A person who did not answer is not recorded as having answered (the introduction stays unseen),
+    /// and the not-responding dialog, which stays until it is answered, comes again if its window still has not.
+    fn card_gone(&self, popup: PopupId) {
+        if *self.hint.borrow() == Some(popup) {
+            *self.hint.borrow_mut() = None;
+        }
+        if *self.intro.borrow() == Some(popup) {
+            *self.intro.borrow_mut() = None;
+        }
+        if let Some(up) = self.labels_up.borrow_mut().as_mut() {
+            up.popups.retain(|label| *label != popup);
+        }
+        let lost = self
+            .dialog
+            .borrow()
+            .as_ref()
+            .is_some_and(|shown| shown.popup == popup);
+        if lost {
+            *self.dialog.borrow_mut() = None;
+            self.sync_dialog();
+        }
+    }
+
     /// The output holding the global point (`x`, `y`), else the first.
     fn output_at(&self, x: f64, y: f64) -> Option<Rc<crate::carrier::Shared>> {
         let carriers = self.carriers.borrow();
@@ -181,6 +215,7 @@ impl Tools {
             Kind::Hint,
             Place::Corner(HINT_AT, HINT_AT),
             "bingux-move-hint",
+            self.on_card_gone(),
             move |size| {
                 desk_dialog(title, body)
                     .on_size(move |measured: (f32, f32)| size(measured))
@@ -254,6 +289,7 @@ impl Tools {
                 Kind::Dialog,
                 Place::Middle,
                 "bingux-not-responding",
+                self.on_card_gone(),
                 move |size| {
                     let (wait, quit, dismiss) =
                         (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
@@ -321,6 +357,7 @@ impl Tools {
                 Kind::Label,
                 Place::Middle,
                 "bingux-identify",
+                self.on_card_gone(),
                 move |size| {
                     display_label(number, name.clone())
                         .accessible_name(format!("Display {number}: {name}"))
@@ -391,6 +428,7 @@ impl Tools {
             Kind::Dialog,
             Place::Middle,
             "bingux-introduction",
+            self.on_card_gone(),
             move |size| {
                 let (settings, dismiss, escape) =
                     (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
