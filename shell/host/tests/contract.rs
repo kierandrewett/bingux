@@ -1131,6 +1131,32 @@ fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_
 }
 
 #[test]
+fn a_popup_that_opens_whole_and_has_no_fade_out_closes_at_once() {
+    // A switcher under reduced motion: no time to open, none to leave. The compositor takes no zero-second animation, so the
+    // popup is removed in the turn that closes it and no fade is asked for.
+    let motion = PopupMotion {
+        seconds: 0.0,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: Some((0.0, Curve::OutCubic)),
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    rig.comp.clear_sent();
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    assert!(
+        timed_sets(rig, node, "opacity").is_empty(),
+        "no fade is asked for"
+    );
+    assert!(!rig.comp.exists(node.0), "it is gone in the same turn");
+}
+
+#[test]
 fn a_closing_popup_is_removed_at_its_deadline_if_the_compositor_never_says_it_ended() {
     let motion = PopupMotion {
         seconds: 0.1,
@@ -1637,4 +1663,193 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
     drop(seen);
     let written = picture(&mut backed.rig, node);
     assert_eq!((written.width, written.height), (260, 180));
+}
+
+fn free_card() -> PopupSpec {
+    let mut spec = PopupSpec::new(
+        "card",
+        Rect::new(1500.0, 40.0, 384.0, 100.0),
+        (384.0, 100.0),
+    );
+    spec.rect = Some(Rect::new(1500.0, 40.0, 384.0, 100.0));
+    spec.free = true;
+    spec.keyboard = false;
+    spec.close_on_escape = false;
+    spec
+}
+
+#[test]
+fn a_free_card_has_no_catcher_takes_no_keyboard_and_survives_close_all() {
+    let mut popups = with_popup(free_card);
+    let (id, _) = popups.open();
+    let rig = &mut popups.rig;
+    assert!(
+        rig.comp.named("bingux-popups-catcher DP-1").is_none(),
+        "no catcher under a free card"
+    );
+    assert!(
+        rig.comp.named("bingux-cards DP-1").is_some(),
+        "it has a group of its own"
+    );
+    rig.shell.close_all_popups(rig.now);
+    rig.turn();
+    assert!(
+        rig.shell.open_popups().contains(&id),
+        "close_all_popups leaves a free card"
+    );
+    rig.shell.close_popup(id, rig.now);
+    rig.turn();
+    assert!(
+        rig.comp.named("bingux-cards DP-1").is_none(),
+        "the group goes with the last card"
+    );
+}
+
+#[test]
+fn a_free_card_that_asks_for_the_keyboard_has_it_with_no_catcher_and_gives_it_back() {
+    // A dialog that the desktop stays usable beside: the keyboard is the card's while it is up, nothing catches a click outside.
+    let mut popups = with_popup(|| PopupSpec {
+        keyboard: true,
+        ..free_card()
+    });
+    let (id, node) = popups.open();
+    let window = popups.window;
+    let rig = &mut popups.rig;
+    assert_eq!(rig.stage().focus(), Some(node), "the card has the keyboard");
+    assert!(
+        rig.comp.named("bingux-popups-catcher DP-1").is_none(),
+        "and still no catcher under it"
+    );
+    rig.shell.close_popup(id, rig.now);
+    rig.turn();
+    assert_eq!(
+        rig.stage().focus(),
+        Some(Nid(window)),
+        "the window that had the keyboard has it again"
+    );
+}
+
+#[test]
+fn a_free_card_is_moved_by_id_in_global_pixels() {
+    let mut popups = with_popup(free_card);
+    let (id, node) = popups.open();
+    popups.rig.shell.handle().set_popup_number(id, "x", 1600.0);
+    popups.rig.turn();
+    assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.x), Some(1600.0));
+    assert_eq!(popups.rig.stage().number(node, "x"), 1600.0);
+}
+
+fn clipped_card() -> PopupSpec {
+    let mut spec = free_card();
+    spec.clip = Some(Rect::new(1524.0, 40.0, 396.0, 300.0));
+    spec
+}
+
+#[test]
+fn a_clipped_card_sits_in_a_clipping_group_and_is_still_placed_in_global_pixels() {
+    let mut popups = with_popup(clipped_card);
+    let (id, node) = popups.open();
+    let group = Nid(popups
+        .rig
+        .comp
+        .named(&format!("card#{} clip", id.0))
+        .expect("a group of its own"));
+    assert_eq!(
+        rect_of(&popups.rig, group),
+        (1524.0, 40.0, 396.0, 300.0),
+        "the group is the clip"
+    );
+    assert_eq!(
+        popups.rig.comp.value(group.0, "clip"),
+        Some(MirrorValue::Bool(true))
+    );
+    assert_eq!(
+        popups.rig.stage().number(node, "x"),
+        1500.0 - 1524.0,
+        "the card's place is the group's"
+    );
+    popups.rig.shell.handle().set_popup_number(id, "y", 60.0);
+    popups.rig.turn();
+    assert_eq!(popups.rig.stage().number(node, "y"), 60.0 - 40.0);
+    assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.y), Some(60.0));
+}
+
+#[test]
+fn a_clip_that_only_changes_size_leaves_the_card_and_one_that_moves_writes_it_again() {
+    let mut popups = with_popup(clipped_card);
+    let (id, node) = popups.open();
+    let group = Nid(popups
+        .rig
+        .comp
+        .named(&format!("card#{} clip", id.0))
+        .expect("a group of its own"));
+    let handle = popups.rig.shell.handle();
+    handle.set_popup_clip(id, Rect::new(1524.0, 40.0, 396.0, 120.0));
+    popups.rig.turn();
+    assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 120.0));
+    assert_eq!(popups.rig.stage().number(node, "x"), -24.0);
+    handle.set_popup_clip(id, Rect::new(1500.0, 30.0, 420.0, 120.0));
+    popups.rig.turn();
+    assert_eq!(popups.rig.stage().number(node, "x"), 0.0);
+    assert_eq!(popups.rig.stage().number(node, "y"), 10.0);
+}
+
+#[test]
+fn the_groups_of_free_cards_take_no_input_however_the_clip_and_the_place_change_after_they_open() {
+    // Gnoblin gives the topmost node under the pointer the hit, a group among them: a card's clip group that took input
+    // would hold the presses of every card drawn under it. Whatever the opener does to the clip and the place of a card
+    // after it opened, the groups stay out of the way and the card's own rectangle is where it is drawn.
+    let mut popups = with_popup(clipped_card);
+    let (id, node) = popups.open();
+    let group = Nid(popups
+        .rig
+        .comp
+        .named(&format!("card#{} clip", id.0))
+        .expect("a group of its own"));
+    let cards = popups
+        .rig
+        .comp
+        .named("bingux-cards DP-1")
+        .expect("the cards' group");
+    let handle = popups.rig.shell.handle();
+    handle.set_popup_clip(id, Rect::new(1524.0, 40.0, 396.0, 700.0));
+    handle.set_popup_number(id, "y", 300.0);
+    handle.resize_popup(id, (384.0, 148.0));
+    popups.rig.turn();
+    assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 700.0));
+    assert_eq!(
+        rect_of(&popups.rig, node),
+        (-24.0, 260.0, 384.0, 148.0),
+        "drawn where the opener put it, inside the clip"
+    );
+    for (what, group) in [
+        ("the card's clip group", group.0),
+        ("the cards' group", cards),
+    ] {
+        assert_eq!(
+            popups.rig.comp.value(group, "input"),
+            Some(MirrorValue::Bool(false)),
+            "{what} takes no input"
+        );
+    }
+}
+
+#[test]
+fn the_clipping_group_goes_with_its_card_and_every_free_group_clips_to_its_output() {
+    let mut popups = with_popup(clipped_card);
+    let (id, _) = popups.open();
+    let name = format!("card#{} clip", id.0);
+    let cards = popups
+        .rig
+        .comp
+        .named("bingux-cards DP-1")
+        .expect("the cards' group");
+    assert_eq!(
+        popups.rig.comp.value(cards, "clip"),
+        Some(MirrorValue::Bool(true)),
+        "a card never shows past its output"
+    );
+    popups.rig.shell.close_popup(id, popups.rig.now);
+    popups.rig.turn();
+    assert!(popups.rig.comp.named(&name).is_none());
 }

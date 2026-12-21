@@ -4,7 +4,7 @@
 #
 #   GNOBLIN_PREFIX=/opt/gnoblin tests/desktop/shell-session.sh [--renderer software|gles] [pytest arguments]
 #
-# `BINGUX_SHELL_TESTS` names the test files to run (default: the host's `hello`, the wallpaper and the OSD).
+# `BINGUX_SHELL_TESTS` names the test files to run (default: the host's `hello`, the wallpaper, the OSD, the notifications, the switcher and the window tools).
 #
 # Needs: a Gnoblin install (bin/gnoblin, bin/gnoblinctl and its bundled plugins), Rust, bubblewrap, nsenter, dbus-daemon,
 # grim, wtype, foot, a C compiler with wayland-scanner, and python3 with pytest, Pillow and numpy.
@@ -26,7 +26,9 @@ export BINGUX_TEST_ARTIFACTS=${BINGUX_TEST_ARTIFACTS:-$repo/build/desktop-test/s
 
 profile_flag=()
 [ "$profile" = release ] && profile_flag=(--release)
-CARGO_TARGET_DIR=$target cargo build --locked --manifest-path "$repo/shell/Cargo.toml" "${profile_flag[@]}" -p bingux-shell-hello -p bingux-shell-wallpaper -p bingux-shell-osd -p bingux-test-output
+CARGO_TARGET_DIR=$target cargo build --locked --manifest-path "$repo/shell/Cargo.toml" "${profile_flag[@]}" -p bingux-shell-hello -p bingux-shell-wallpaper -p bingux-shell-osd -p bingux-shell-notifications -p bingux-shell-switcher -p bingux-shell-window-tools -p bingux-test-panel-emitter -p bingux-test-output
+# The switcher's key plugin is native, so it is a workspace of its own (shell/native/switcher-keys).
+CARGO_TARGET_DIR=$target cargo build --locked --manifest-path "$repo/shell/native/switcher-keys/Cargo.toml" "${profile_flag[@]}"
 
 mkdir -p "$BINGUX_TEST_ARTIFACTS"
 {
@@ -38,4 +40,4 @@ mkdir -p "$BINGUX_TEST_ARTIFACTS"
 } >"$BINGUX_TEST_ARTIFACTS/environment.txt"
 
 cd "$repo/tests/desktop"
-exec python3 -m pytest ${BINGUX_SHELL_TESTS:-session/test_host_hello.py session/test_wallpaper.py session/test_osd.py} --renderer "$renderer" --require-desktop "$@"
+exec python3 -m pytest ${BINGUX_SHELL_TESTS:-session/test_host_hello.py session/test_wallpaper.py session/test_osd.py session/test_notifications.py session/test_switcher.py session/test_window_tools.py} --renderer "$renderer" --require-desktop "$@"

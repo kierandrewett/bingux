@@ -95,6 +95,10 @@ impl Component for Stage {
 /// two looks side by side. It is [`desktop_scope`] with the flat palette, in either order, and
 /// follows the window's accent and scheme as they change.
 ///
+/// It pins the same density as [`desktop_scope`], so a host chooses one of the two by its renderer
+/// and needs no other: without the density a popup narrower than a phone would read as compact and
+/// draw its 14 px text at 15.
+///
 /// [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
 pub fn flat_desktop_scope(child: impl Into<Element>) -> FlatDesktopScope {
     FlatDesktopScope {
@@ -110,6 +114,7 @@ pub struct FlatDesktopScope {
 
 impl Component for FlatDesktopScope {
     fn render(&self) -> impl IntoElement {
+        use_provide_context(|| WindowDensity::new(SizeClass::Regular, PointerKind::Mouse));
         let window = use_consume::<SharedTokens>();
         let mut own = use_hook(|| State::create(window.0.peek().desktop().flat_desktop()));
         use_side_effect(move || {

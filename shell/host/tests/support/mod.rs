@@ -316,6 +316,22 @@ impl Stage for Fake {
         Ok(Nid(id))
     }
 
+    fn create_view(&mut self, name: &str) -> Result<Nid> {
+        let id = self
+            .session
+            .create("view")
+            .map_err(|e| refused("create", e))?;
+        self.session
+            .set(
+                id,
+                "name",
+                MirrorValue::Text(name.to_owned()),
+                TxAnimation::default(),
+            )
+            .map_err(|e| refused("name", e))?;
+        Ok(Nid(id))
+    }
+
     fn insert_top(&mut self, node: Nid) -> Result<()> {
         let root = self.session.root();
         self.session

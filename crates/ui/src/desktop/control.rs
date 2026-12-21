@@ -6,6 +6,7 @@ use freya::prelude::*;
 use crate::component::ComponentName;
 
 use super::symbolic::symbolic_icon;
+use crate::controls::path_label::text_width;
 use crate::controls::press::use_press;
 use crate::controls::{Segmented, Switch};
 use crate::motion::Focusable;
@@ -109,6 +110,10 @@ pub struct DeskButton {
     flat: bool,
     align_left: bool,
     enabled: bool,
+    auto_focus: bool,
+    compact: bool,
+    padding: Space,
+    wrap_to: Option<f32>,
     on_press: EventHandler<()>,
 }
 
@@ -122,6 +127,10 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         flat: false,
         align_left: false,
         enabled: true,
+        auto_focus: false,
+        compact: false,
+        padding: space::PAD,
+        wrap_to: None,
         on_press: on_press.into(),
     }
 }
@@ -158,6 +167,35 @@ impl DeskButton {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Takes the keyboard when it is first shown: the default button of a dialog
+    /// (`ShellDialogCard.focusDefault`).
+    pub fn auto_focus(mut self, auto_focus: bool) -> Self {
+        self.auto_focus = auto_focus;
+        self
+    }
+
+    /// 28 px high with a 10 px corner (`NotificationHistoryPopup.qml`'s "Clear all").
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
+    /// `wrapLabel` with the button's width limit (the QML's `width: Math.min(parent.width, implicitWidth)`): a label that
+    /// does not fit in `max_width` with its padding and glyphs wraps onto as many lines as it needs, each centred, and the
+    /// button is `max_width` wide and as tall as the text plus 8 px above and below (at least 36 px,
+    /// `implicitHeight: Math.max(36, label.implicitHeight + 16)`). A label that fits is the single line of any button.
+    pub fn wrap_label(mut self, max_width: f32) -> Self {
+        self.wrap_to = Some(max_width);
+        self
+    }
+
+    /// The room left and right of the content, `horizontalPadding` (12 px, `space::PAD`, by default; a notification's
+    /// buttons take `S2`, `Theme.gap`, as `NotificationStack.qml:1199` does).
+    pub fn horizontal_padding(mut self, padding: Space) -> Self {
+        self.padding = padding;
         self
     }
 }
@@ -222,14 +260,38 @@ impl Component for DeskButton {
                 .into_element()
         };
 
+        // The label wraps only when it does not fit: it is measured as the button's own label is drawn.
+        let glyph_room = [&self.icon, &self.trailing_icon]
+            .into_iter()
+            .flatten()
+            .count() as f32
+            * (IconSize::Control.px() + S2.px());
+        let wrapped = self.wrap_to.filter(|max| {
+            text_width(&self.text, DESK_TEXT) + glyph_room + 2.0 * self.padding.px() > *max
+        });
+        let label_room = wrapped.map(|max| (max - 2.0 * self.padding.px() - glyph_room).max(0.0));
         let content = rect()
             .tw(&tokens, &[flex_row(), items(Align::Center), gap(S2)])
+            .maybe(wrapped.is_some(), |content| {
+                // `ActionButton.qml:60-61`: the text is 8 px from the top and bottom, and the button 36 px at the least.
+                content.tw(
+                    &tokens,
+                    &[min_h(Dim::Control), py(S2), justify(Align::Center)],
+                )
+            })
             .maybe_child(self.icon.as_ref().map(glyph))
-            .child(
-                DESK_TEXT
+            .child(match label_room {
+                Some(room) => DESK_TEXT
+                    .paragraph(&tokens, self.text.clone())
+                    .color(ink)
+                    .text_align(TextAlign::Center)
+                    .width(Size::px(room))
+                    .into_element(),
+                None => DESK_TEXT
                     .label_filled(&tokens, self.text.clone(), ink)
-                    .max_lines(1),
-            )
+                    .max_lines(1)
+                    .into_element(),
+            })
             .maybe_child(self.trailing_icon.as_ref().map(glyph));
 
         rect()
@@ -238,26 +300,45 @@ impl Component for DeskButton {
             .a11y_focusable(enabled)
             .a11y_enabled(enabled)
             .a11y_role(AccessibilityRole::Button)
+            .a11y_auto_focus(self.auto_focus && enabled)
             .a11y_alt(self.text.clone())
-            // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high.
+            // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high. The face is a column holding
+            // the row of content: a minimum width on a row is added to what is in it (the layout takes the box to
+            // the minimum first and then stacks the children onto that, so a 36 px minimum made a 12 px padded button
+            // 12 px wider than its label and padding), and a column takes the wider of its minimum and its content.
+            .maybe(wrapped.is_none(), |button| {
+                button.tw(
+                    &tokens,
+                    &[h(if self.compact {
+                        Dim::Box7
+                    } else {
+                        Dim::Control
+                    })],
+                )
+            })
+            .maybe(wrapped.is_some(), |button| {
+                button.width(Size::px(self.wrap_to.unwrap_or_default()))
+            })
             .tw(
                 &tokens,
                 &[
+                    flex_col(),
                     min_w(Dim::Control),
-                    h(Dim::Control),
-                    px(space::PAD),
-                    flex_row(),
-                    items(Align::Center),
-                    rounded(Radius::Inner),
+                    px(self.padding),
+                    justify(Align::Center),
+                    items(if self.align_left {
+                        Align::Start
+                    } else {
+                        Align::Center
+                    }),
+                    rounded(if self.compact {
+                        Radius::Tab
+                    } else {
+                        Radius::Inner
+                    }),
                     fill(fill_colour),
                 ],
             )
-            .maybe(self.align_left, |button| {
-                button.tw(&tokens, &[justify(Align::Start)])
-            })
-            .maybe(!self.align_left, |button| {
-                button.tw(&tokens, &[justify(Align::Center)])
-            })
             .maybe(enabled, |button| {
                 button
                     .on_pointer_enter(move |_| hovering.set(true))

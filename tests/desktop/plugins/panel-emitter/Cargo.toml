@@ -1,0 +1,19 @@
+[package]
+name = "bingux-test-panel-emitter"
+description = "A test-only Gnoblin plugin: lets a session test send the bar's `bingux.panel.request` event, which no shipped plugin emits yet."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+workspace = "../../../../shell"
+
+[[bin]]
+name = "bingux-test-panel-emitter"
+path = "src/main.rs"
+
+[dependencies]
+gnoblin.workspace = true
+
+[lints]
+workspace = true

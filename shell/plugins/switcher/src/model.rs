@@ -1,0 +1,194 @@
+//! The switcher's session: which windows it lists and which one is chosen.
+//!
+//! The rules are those of `WindowSwitcher.qml` (`step`, `refresh`): the list is the focus history with the focused window
+//! first, so the first forward step chooses the window used before this one; a backward step chooses the oldest. Later steps wrap.
+//! While the session is open the list loses windows that closed, and the choice stays on its window.
+
+/// A window the switcher can list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    /// The window's node in the compositor's tree.
+    pub id: u64,
+    /// Its title, possibly empty.
+    pub title: String,
+    /// Its application id, possibly empty.
+    pub app_id: String,
+    /// Its width and height in logical pixels; 0 when it reports none.
+    pub size: (f32, f32),
+    /// Whether it has the keyboard.
+    pub focused: bool,
+}
+
+/// An open switcher.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Session {
+    windows: Vec<Window>,
+    selected: usize,
+}
+
+impl Session {
+    /// A session over `history` (the focused window first): the second window is chosen, or the last when `backwards`, or the
+    /// only one. `None` when there is no window.
+    pub fn start(history: Vec<Window>, backwards: bool) -> Option<Self> {
+        if history.is_empty() {
+            return None;
+        }
+        let selected = if backwards {
+            history.len() - 1
+        } else if history.len() > 1 {
+            1
+        } else {
+            0
+        };
+        Some(Self {
+            windows: history,
+            selected,
+        })
+    }
+
+    /// The listed windows, in order.
+    pub fn windows(&self) -> &[Window] {
+        &self.windows
+    }
+
+    /// The chosen index.
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    /// The chosen window.
+    pub fn selected_window(&self) -> Option<&Window> {
+        self.windows.get(self.selected)
+    }
+
+    /// Moves the choice one place, wrapping at both ends.
+    pub fn step(&mut self, backwards: bool) {
+        let count = self.windows.len();
+        if count == 0 {
+            return;
+        }
+        self.selected = if backwards {
+            (self.selected + count - 1) % count
+        } else {
+            (self.selected + 1) % count
+        };
+    }
+
+    /// Chooses `index`, when there is one.
+    pub fn select(&mut self, index: usize) {
+        if index < self.windows.len() {
+            self.selected = index;
+        }
+    }
+
+    /// Takes in the windows that are there now: a listed window that is gone leaves, one that stays takes its new title and
+    /// size, and the choice stays on its window, or on the nearest place when that window left. Returns whether any window is
+    /// left.
+    pub fn refresh(&mut self, live: &[Window]) -> bool {
+        let chosen = self.selected_window().map(|window| window.id);
+        self.windows = self
+            .windows
+            .iter()
+            .filter_map(|window| live.iter().find(|next| next.id == window.id).cloned())
+            .collect();
+        self.selected = chosen
+            .and_then(|id| self.windows.iter().position(|window| window.id == id))
+            .unwrap_or_else(|| self.selected.min(self.windows.len().saturating_sub(1)));
+        !self.windows.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(id: u64) -> Window {
+        Window {
+            id,
+            title: format!("w{id}"),
+            app_id: String::new(),
+            size: (800.0, 600.0),
+            focused: id == 1,
+        }
+    }
+
+    fn history(count: u64) -> Vec<Window> {
+        (1..=count).map(window).collect()
+    }
+
+    #[test]
+    fn a_forward_start_chooses_the_window_used_before_this_one() {
+        let session = Session::start(history(4), false).unwrap();
+        assert_eq!(session.selected(), 1);
+        assert_eq!(session.selected_window().unwrap().id, 2);
+    }
+
+    #[test]
+    fn a_backward_start_chooses_the_oldest() {
+        assert_eq!(Session::start(history(4), true).unwrap().selected(), 3);
+    }
+
+    #[test]
+    fn one_window_is_chosen_whichever_way() {
+        assert_eq!(Session::start(history(1), false).unwrap().selected(), 0);
+        assert_eq!(Session::start(history(1), true).unwrap().selected(), 0);
+    }
+
+    #[test]
+    fn no_window_is_no_session() {
+        assert!(Session::start(Vec::new(), false).is_none());
+    }
+
+    #[test]
+    fn steps_wrap_both_ways() {
+        let mut session = Session::start(history(3), false).unwrap();
+        session.step(false);
+        assert_eq!(session.selected(), 2);
+        session.step(false);
+        assert_eq!(session.selected(), 0);
+        session.step(true);
+        assert_eq!(session.selected(), 2);
+    }
+
+    #[test]
+    fn a_window_that_closes_leaves_and_the_choice_stays_on_its_window() {
+        let mut session = Session::start(history(4), false).unwrap();
+        session.step(false);
+        assert_eq!(session.selected_window().unwrap().id, 3);
+        assert!(session.refresh(&[window(1), window(3), window(4)]));
+        assert_eq!(session.selected_window().unwrap().id, 3);
+        assert_eq!(session.windows().len(), 3);
+    }
+
+    #[test]
+    fn the_choice_moves_to_the_nearest_place_when_its_window_closes() {
+        let mut session = Session::start(history(3), true).unwrap();
+        assert_eq!(session.selected_window().unwrap().id, 3);
+        assert!(session.refresh(&[window(1), window(2)]));
+        assert_eq!(session.selected(), 1);
+    }
+
+    #[test]
+    fn a_session_with_no_window_left_says_so() {
+        let mut session = Session::start(history(2), false).unwrap();
+        assert!(!session.refresh(&[]));
+    }
+
+    #[test]
+    fn a_listed_window_takes_its_new_title() {
+        let mut session = Session::start(history(2), false).unwrap();
+        let mut renamed = window(2);
+        renamed.title = "new".to_owned();
+        session.refresh(&[window(1), renamed]);
+        assert_eq!(session.windows()[1].title, "new");
+    }
+
+    #[test]
+    fn selecting_past_the_end_changes_nothing() {
+        let mut session = Session::start(history(2), false).unwrap();
+        session.select(5);
+        assert_eq!(session.selected(), 1);
+        session.select(0);
+        assert_eq!(session.selected(), 0);
+    }
+}

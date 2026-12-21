@@ -30,9 +30,13 @@
 mod bar;
 mod control;
 mod count;
+mod dialog;
 mod icon_burst;
+mod label;
 mod marquee;
 pub(crate) mod menu;
+mod notification;
+mod notification_history;
 mod osd;
 mod popup;
 mod rich_text;
@@ -42,6 +46,7 @@ mod search_preview;
 mod search_row;
 mod slider;
 mod state_message;
+mod switcher;
 mod symbolic;
 mod symbolic_set;
 mod tooltip;
@@ -57,13 +62,20 @@ pub use control::{
     segment_rail, state_fill,
 };
 pub use count::{AnimatedCount, animated_count};
+pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
 pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
+pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
     desk_menu_item, desk_menu_section, desk_menu_separator, desk_row_button, desk_submenu,
 };
+pub use notification::{
+    CARD_WIDTH, CardAction, CardData, CardFill, DISMISS_DISTANCE, GroupToggle, NotificationCard,
+    Swipe, notification_card,
+};
+pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
 pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
@@ -78,6 +90,10 @@ pub use search_row::{
 };
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use state_message::{STATE_MESSAGE_INSET, StateMessage, StateTone, state_message};
+pub use switcher::{
+    CARD_MIN_WIDTH, CARD_PADDING, CardBox, GRID_GAP, HEADER_HEIGHT, SwitcherCard, SwitcherLayout,
+    SwitcherRect, WindowSwitcher, grid_max_width, switcher_layout, window_switcher,
+};
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 
