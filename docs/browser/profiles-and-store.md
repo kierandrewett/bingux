@@ -294,7 +294,7 @@ VV_API vv_status vv_engine_clear_data(vv_engine*, const vv_clear_data*, vv_opera
 
 Who uses it: the browser (Clear history, Forget this site, Library "Clear history…" with a range), Mail and any app
 with a sign-in sheet (sign out), kiosk and shared-device apps (reset between people), any embedder with a "clear
-data" or "reset" command. Rust: `Engine::clear_data(ClearData) -> Result<Operation>` in `crates/vivarium`.
+data" or "reset" command. Rust: `Engine::clear_data(ClearData) -> Result<Operation>` in `bindings/rust/vivarium`.
 
 **V2. Visit recording off** for an engine.
 
