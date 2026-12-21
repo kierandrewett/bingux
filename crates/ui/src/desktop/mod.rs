@@ -25,7 +25,9 @@ mod bar;
 mod control;
 mod count;
 mod marquee;
+mod media_card;
 mod popup;
+mod row;
 mod scope;
 mod slider;
 mod symbolic;
@@ -44,7 +46,11 @@ pub use control::{
 };
 pub use count::{AnimatedCount, animated_count};
 pub use marquee::{MarqueeText, marquee_text};
+pub use media_card::{MediaAction, MediaCard, MediaState, media_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
+pub use row::{
+    ControlRow, ListSection, RowShape, StateMessage, Tone, control_row, list_section, state_message,
+};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
