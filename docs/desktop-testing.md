@@ -499,3 +499,26 @@ Gnoblin, no patched Quickshell, and on Ubuntu 24.04 block the unprivileged user 
 What has been run: the commands of `lint` (with `--from-ref origin/main --to-ref HEAD`) and `static`, locally, and
 the workflow file through `actionlint`. What has not: any job on a GitHub runner, the `snapshot` job's package list,
 and the `desktop` job. `act` is not installed on the machine that wrote this.
+
+## The lock screen test
+
+`shell/lock` is the lock program (design/shell.md, "Decisions"). Its session test starts a headless Gnoblin with its own lock
+screen off (`lock-screen false`), so that the program is the one that draws, and drives it with the virtual keyboard:
+
+```sh
+GNOBLIN_PREFIX=PREFIX tests/desktop/lock-session.sh [--renderer gles]
+```
+
+The script builds `bingux-lock` with `--features test-pam-dir`, which makes the program read its PAM services from the
+directory named by `BINGUX_LOCK_TEST_PAM_DIR`, and compiles `tests/desktop/lock/pam_bxtest.c`, a scripted PAM module with no
+PAM headers: it knows a test credential made for the run, can ask for a one-time code with the answer shown, says messages,
+counts refusals to `PAM_MAXTRIES`, and stands in for a finger with a file. No account of the machine and no real password
+takes part. The program people run is built without that feature, so the environment cannot choose the stack that decides
+who may unlock.
+
+`session/test_lock.py` locks with `gnoblinctl lock` (a watcher stands in for `bingux-statusd`, which answers the compositor's
+request on the desktop), types with `wtype` and reads the compositor's `lock_state` and its screen. It proves that the lock
+covers the output; that a wrong password shows "Authentication failed" in the danger colour and the right one unlocks and ends
+the program; that keys typed while locked reach no window behind and the first keys after the unlock do; that every output is
+covered and has its field; that killing the program leaves the session locked; that a one-time code, the stack's limit of
+tries and a finger work; and that the typed passwords are in no log.

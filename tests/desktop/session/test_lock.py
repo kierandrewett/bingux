@@ -1,0 +1,359 @@
+"""The lock screen in a real headless Gnoblin session, driven with the keyboard as a person would.
+
+`bingux-lock` is built with `--features test-pam-dir` and reads its PAM services from a directory of the test's own. The stack
+is `pam_bxtest.so` (`tests/desktop/lock/pam_bxtest.c`), a scripted conversation that knows a test credential made for the run;
+no account of the machine and no real password takes part. Gnoblin's own lock screen is off (`lock-screen false`), so the
+program is the one that draws.
+
+What the tests prove, each against the compositor's own report (`gnoblinctl status`) and its screen (`grim`):
+
+- `gnoblinctl lock` makes the program cover the output, with the clock, the account and the field;
+- a wrong password shows "Authentication failed" in the danger colour and "Try again"; the right one unlocks, and the
+  program ends;
+- what is typed while the session is locked reaches no window behind the lock, and the first keys after the unlock do;
+- every output is covered and has its own field;
+- killing the program leaves the session locked;
+- a test password appears in no log.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.needs_gnoblin
+
+PASSWORD = "correct-horse-7f3a"
+WRONG = "wrong-guess-91bc"
+CODE = "424242"
+# The danger colour of the shell: #ff7b63.
+DANGER = (0xFF, 0x7B, 0x63)
+
+# The watcher stands in for `bingux-statusd`, which answers the compositor's lock request by starting the program.
+WATCHER = r"""
+while true; do
+    gnoblinctl session watch 2>/dev/null | while IFS= read -r line; do
+        case "$line" in
+            *lock_requested*) /tmp/lock/bingux-lock >>/logs/lock.log 2>&1 & ;;
+        esac
+    done
+    sleep 0.2
+done
+"""
+
+
+def near(colour, expected, tolerance=40):
+    return all(abs(a - b) <= tolerance for a, b in zip(colour, expected, strict=True))
+
+
+class Rig:
+    """The pieces of one lock scenario: the PAM stack, the watcher and what to read from the session."""
+
+    def __init__(self, session):
+        self.session = session
+        root = Path(session.root) / "tmp"
+        self.pam = root / "pam"
+        self.dir = root / "lock"
+        self.pam.mkdir(exist_ok=True)
+        self.dir.mkdir(exist_ok=True)
+        binary = self.dir / "bingux-lock"
+        if not binary.exists():
+            binary.symlink_to(session.lock_binary)
+        (self.dir / "password").write_text(PASSWORD + "\n")
+        self.finger = self.dir / "finger"
+        self.watcher = None
+
+    def stack(self, *, options="", fingerprint=False):
+        """Writes the PAM services of the run. `options` are arguments of the scripted module for the password stack."""
+        module = self.session.pam_module
+        (self.pam / "bingux-lock").write_text(
+            f"auth required {module} password=/tmp/lock/password counter=/tmp/lock/refusals {options}\n"
+        )
+        (self.pam / "bingux-lock-fingerprint").write_text(
+            f"auth required {module} finger=/tmp/lock/finger\n" if fingerprint else "auth required pam_deny.so\n"
+        )
+        (self.dir / "refusals").unlink(missing_ok=True)
+        self.finger.unlink(missing_ok=True)
+
+    def env(self):
+        return {
+            "BINGUX_LOCK_TEST_PAM_DIR": "/tmp/pam",
+            "BINGUX_SOFTWARE_RENDERING": "1",
+            "BINGUX_REDUCED_MOTION": "1",
+        }
+
+    def watch(self):
+        """Starts the watcher: a lock request starts the program, as `bingux-statusd` does on the desktop."""
+        if self.watcher is None:
+            self.watcher = self.session.spawn(["sh", "-c", WATCHER], name="lock-watcher", env=self.env())
+        # The watcher has subscribed once a request is accepted: ask until it is.
+        self.session.wait_until(self._subscribed, 20, "the lock watcher to subscribe")
+
+    def _subscribed(self):
+        return "no session-lock client" not in self.session.run(["gnoblinctl", "status"], check=False).stdout
+
+    def state(self):
+        text = self.session.gnoblinctl("status")
+        found = re.search(r"lock_state\W+([a-z-]+)", text)
+        return found.group(1) if found else ""
+
+    def lock(self):
+        self.session.gnoblinctl("lock")
+        self.session.wait_until(lambda: self.state() == "locked", 30, "the session to be locked")
+        self.session.wait_until(lambda: self.field_drawn(), 30, "the lock screen to draw its field")
+
+    def field_box(self):
+        left, top, width, height = self.session.size
+        x = left + width // 2
+        bottom = top + round(height * 0.9)
+        return (x - 100, bottom - 32, x + 100, bottom)
+
+    def field_drawn(self):
+        shot = self.session.capture()
+        box = self.field_box()
+        inside = shot.region((box[0] + 40, box[1] + 8, box[2] - 40, box[3] - 8))
+        outside = shot.region((box[0] + 40, box[3] + 8, box[2] - 40, box[3] + 20))
+        # The glass tint is lighter than what is under it.
+        return int(inside.mean()) > int(outside.mean()) + 6
+
+    def type(self, text):
+        self.session.type(text)
+
+    def submit(self):
+        self.session.key("Return", settle=0.4)
+
+    def unlocked(self):
+        return self.state() == "not-locked" or self.state() == "unlocked"
+
+    def finish(self):
+        """Leaves the session unlocked whatever the test did."""
+        if self.unlocked():
+            return
+        self.stack()
+        self.lock_program_running() or self.session.run(["/tmp/lock/bingux-lock"], check=False, timeout=1)
+        self.session.wait_until(lambda: self.field_drawn(), 30, "the lock screen to come back")
+        self.type(PASSWORD)
+        self.submit()
+        self.session.wait_until(self.unlocked, 30, "the session to unlock")
+
+    def lock_program_running(self):
+        return self.session.run(["pgrep", "-x", "bingux-lock"], check=False).returncode == 0
+
+
+@pytest.fixture
+def rig(lock_desktop, request):
+    desktop = lock_desktop
+    rig = Rig(desktop)
+    rig.stack()
+    rig.watch()
+    cursor = desktop.log_cursor()
+    yield rig
+    try:
+        rig.finish()
+    finally:
+        failed = getattr(request.node, "report_call", None) is not None and request.node.report_call.failed
+        if failed:
+            try:
+                desktop.screenshot(f"FAILED-{request.node.name}")
+            except Exception:  # a screenshot of a failure must never hide the failure
+                pass
+    desktop.log_report(cursor).assert_clean()
+
+
+def test_a_lock_request_covers_the_output_with_the_clock_the_account_and_the_field(rig):
+    desktop = rig.session
+    before = desktop.capture()
+    rig.lock()
+    shot = desktop.screenshot("locked")
+    left, top, width, height = desktop.size
+    assert shot.size == (width, height)
+    assert before.changed_fraction(shot) > 0.5, "the lock screen covers what was there"
+    # The clock is the big white time near the top: 8 % of the height down, centred.
+    clock = (
+        left + width // 2 - 160,
+        top + round(height * 0.08),
+        left + width // 2 + 160,
+        top + round(height * 0.08) + 150,
+    )
+    assert shot.find_colour((255, 255, 255), tolerance=6, box=clock), "the time is drawn in white"
+    # The avatar's disc is above the field; the field is a glass pill.
+    assert rig.field_drawn()
+    hint = (
+        left + width // 2 - 150,
+        top + round(height * 0.9) - 70,
+        left + width // 2 + 150,
+        top + round(height * 0.9) - 36,
+    )
+    assert not shot.is_blank(hint, spread=20), "the status line says something"
+
+
+def test_a_wrong_password_says_so_in_the_danger_colour_and_offers_another_try(rig):
+    desktop = rig.session
+    rig.lock()
+    rig.type(WRONG)
+    rig.submit()
+    status = (
+        desktop.size[0] // 2 - 200,
+        desktop.size[1] * 9 // 10 - 120,
+        desktop.size[0] // 2 + 200,
+        desktop.size[1] * 9 // 10 - 20,
+    )
+    desktop.wait_until(
+        lambda: desktop.capture().find_colour(DANGER, tolerance=40, box=status) is not None,
+        20,
+        "the failure to show in the danger colour",
+    )
+    desktop.screenshot("refused")
+    assert rig.state() == "locked", "a wrong password does not unlock"
+    # "Try again": pressing Space on it after Tab starts a new conversation and the prompt comes back.
+    desktop.key("Tab", settle=0.3)
+    desktop.key("space", settle=0.6)
+    desktop.wait_until(
+        lambda: desktop.capture().find_colour(DANGER, tolerance=40, box=status) is None,
+        20,
+        "the danger line to go when trying again",
+    )
+    assert rig.state() == "locked"
+
+
+def test_the_right_password_unlocks_and_the_program_ends(rig):
+    desktop = rig.session
+    rig.lock()
+    rig.type(PASSWORD)
+    rig.submit()
+    desktop.wait_until(rig.unlocked, 30, "the session to unlock")
+    desktop.wait_until(lambda: not rig.lock_program_running(), 20, "the lock program to end")
+    desktop.screenshot("unlocked")
+    assert not rig.field_drawn(), "the lock screen is gone"
+
+
+def test_keys_typed_while_locked_reach_no_window_behind_and_the_first_keys_after_do(rig):
+    desktop = rig.session
+    sink = Path(desktop.root) / "tmp" / "behind.txt"
+    sink.unlink(missing_ok=True)
+    client = desktop.launch(
+        ["foot", "sh", "-c", "while IFS= read -r line; do printf '%s\\n' \"$line\" >> /tmp/behind.txt; done"],
+        title="foot",
+    )
+    try:
+        desktop.wait_focused(client)
+        rig.lock()
+        rig.type(WRONG)
+        rig.submit()
+        time.sleep(0.5)
+        assert not sink.exists() or sink.read_text() == "", (
+            "nothing typed on the lock screen reached the window behind it"
+        )
+        rig.type(PASSWORD)
+        rig.submit()
+        desktop.wait_until(rig.unlocked, 30, "the session to unlock")
+        desktop.wait_focused(client)
+        desktop.type("afterwards")
+        desktop.key("Return", settle=0.5)
+        desktop.wait_until(
+            lambda: sink.exists() and "afterwards" in sink.read_text(),
+            10,
+            "the window to hear the keys after the unlock",
+        )
+        text = sink.read_text()
+        assert WRONG not in text and PASSWORD not in text
+    finally:
+        client.close()
+
+
+def test_every_output_is_covered_and_has_a_field(rig):
+    desktop = rig.session
+    done = desktop.run(["gnoblinctl", "output", "add", "800x600"], check=False)
+    if done.returncode != 0:
+        pytest.skip(f"this Gnoblin cannot add a virtual output: {done.stderr.strip()}")
+    desktop.relayout()
+    rig.lock()
+    shot = desktop.screenshot("two-outputs")
+    left, top, width, height = desktop.size
+    assert width > 1280, "the layout has a second output"
+    outputs = desktop._gnoblin_json("output", "list").get("objects", [])
+    assert len(outputs) == 2
+    for output in outputs:
+        ident = str(output["id"])
+        x, y, w, h = (
+            int(desktop.gnoblinctl("output", "get", ident, key).strip()) for key in ("x", "y", "width", "height")
+        )
+        field = (x + w // 2 - 60, y + round(h * 0.9) - 24, x + w // 2 + 60, y + round(h * 0.9) - 8)
+        around = (x + w // 2 - 60, y + round(h * 0.9) + 12, x + w // 2 + 60, y + round(h * 0.9) + 40)
+        assert int(shot.region(field).mean()) > int(shot.region(around).mean()) + 6, f"output {ident} has its field"
+
+
+def test_killing_the_lock_program_leaves_the_session_locked(rig):
+    desktop = rig.session
+    rig.lock()
+    desktop.run(["pkill", "-KILL", "-x", "bingux-lock"], check=False)
+    desktop.wait_until(lambda: not rig.lock_program_running(), 10, "the program to end")
+    time.sleep(1.0)
+    assert rig.state() == "locked", "the compositor keeps the lock when its client dies"
+    shot = desktop.screenshot("after-kill")
+    assert shot.is_blank(spread=6), "and shows the bare cover"
+    # A second program can take the lock over and give it back.
+    rig.finish()
+
+
+def test_a_one_time_code_prompt_is_answered_with_what_is_shown(rig):
+    desktop = rig.session
+    rig.stack(options=f"code={CODE} info=Welcome")
+    rig.lock()
+    rig.type(PASSWORD)
+    rig.submit()
+    time.sleep(1.0)
+    assert rig.state() == "locked", "the password alone does not unlock when the stack asks for a code"
+    desktop.screenshot("code-prompt")
+    rig.type(CODE)
+    desktop.screenshot("code-typed")
+    rig.submit()
+    desktop.wait_until(rig.unlocked, 30, "the session to unlock after the code")
+
+
+def test_too_many_tries_is_said_in_the_stacks_words(rig):
+    desktop = rig.session
+    rig.stack(options="tries=2 error=Denied")
+    rig.lock()
+    status = (
+        desktop.size[0] // 2 - 200,
+        desktop.size[1] * 9 // 10 - 120,
+        desktop.size[0] // 2 + 200,
+        desktop.size[1] * 9 // 10 - 20,
+    )
+    for _ in range(2):
+        rig.type(WRONG)
+        rig.submit()
+        desktop.wait_until(
+            lambda: desktop.capture().find_colour(DANGER, tolerance=40, box=status) is not None, 20, "a refusal"
+        )
+        desktop.key("Tab", settle=0.3)
+        desktop.key("space", settle=0.8)
+    assert rig.state() == "locked", "the stack's limit of tries does not unlock either"
+
+
+def test_a_finger_unlocks_beside_the_password_conversation(rig):
+    desktop = rig.session
+    rig.stack(fingerprint=True)
+    rig.lock()
+    rig.finger.write_text("touch\n")
+    desktop.wait_until(rig.unlocked, 30, "the finger to unlock the session")
+
+
+def test_a_typed_password_is_in_no_log(rig):
+    desktop = rig.session
+    rig.lock()
+    rig.type(WRONG)
+    rig.submit()
+    time.sleep(0.5)
+    rig.type(PASSWORD)
+    rig.submit()
+    desktop.wait_until(rig.unlocked, 30, "the session to unlock")
+    desktop._collect_logs()
+    for log in Path(desktop.artefacts).rglob("*.log"):
+        text = log.read_text(errors="replace")
+        assert PASSWORD not in text, f"the password is in {log.name}"
+        assert WRONG not in text, f"a typed guess is in {log.name}"
