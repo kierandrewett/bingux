@@ -150,6 +150,11 @@ type State = (
     HashMap<String, OwnedValue>,
 );
 
+/// One physical monitor of a logical monitor in an `ApplyMonitorsConfig` call: connector, mode id, properties.
+type ApplyMonitor<'a> = (String, String, HashMap<String, Value<'a>>);
+/// One logical monitor in an `ApplyMonitorsConfig` call: x, y, scale, transform, primary, its physical monitors.
+type ApplyLogical<'a> = (i32, i32, f64, u32, bool, Vec<ApplyMonitor<'a>>);
+
 fn flag(props: &HashMap<String, OwnedValue>, key: &str) -> bool {
     props
         .get(key)
@@ -218,14 +223,7 @@ impl Displays {
     /// physical monitor) against `serial`. A layout that changed since the
     /// serial was read is refused with [`ErrorKind::Denied`].
     pub fn apply(&self, serial: u32, monitors: &[Monitor], method: ApplyMethod) -> Result<()> {
-        let logical: Vec<(
-            i32,
-            i32,
-            f64,
-            u32,
-            bool,
-            Vec<(String, String, HashMap<String, Value<'_>>)>,
-        )> = monitors
+        let logical: Vec<ApplyLogical<'_>> = monitors
             .iter()
             .filter(|monitor| monitor.enabled)
             .map(|monitor| {
