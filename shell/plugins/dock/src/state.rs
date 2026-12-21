@@ -247,7 +247,11 @@ mod tests {
         assert_eq!(DockState::parse(&text), state);
         // The key order is Qt's.
         let at = |key: &str| text.find(&format!("\n{key}=")).unwrap_or(usize::MAX);
-        assert!(at("observedOrder") < at("order") && at("order") < at("pinnedApps") && at("pinnedApps") < at("unpinnedApps"));
+        assert!(
+            at("observedOrder") < at("order")
+                && at("order") < at("pinnedApps")
+                && at("pinnedApps") < at("unpinnedApps")
+        );
     }
 
     #[test]

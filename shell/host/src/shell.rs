@@ -179,6 +179,10 @@ pub struct Hooks {
     pub on_open: Option<Rc<dyn Fn()>>,
     /// Called when the user dismissed it (an outside click), so the opener can close its menu. The popup is closed too.
     pub on_dismiss: Option<Rc<dyn Fn()>>,
+    /// Called once the popup is gone, however it ended: its opener closed it, the user dismissed it, its output went, or the
+    /// compositor removed its node. The opener drops what it holds for the popup. It runs in the host's turn: it may ask the
+    /// [`Handle`] for more, and may open the popup again if it should still be up.
+    pub on_close: Option<Rc<dyn Fn()>>,
 }
 
 impl std::fmt::Debug for Hooks {
@@ -186,6 +190,7 @@ impl std::fmt::Debug for Hooks {
         f.debug_struct("Hooks")
             .field("on_open", &self.on_open.is_some())
             .field("on_dismiss", &self.on_dismiss.is_some())
+            .field("on_close", &self.on_close.is_some())
             .finish()
     }
 }
@@ -997,6 +1002,7 @@ impl<S: Stage> Shell<S> {
                     self.settle.get_or_insert(now + SETTLE);
                 }
             }
+            Event::NodeGone(node) => self.node_gone(node, now),
             Event::TrackEnded {
                 node,
                 property,
@@ -1051,6 +1057,104 @@ impl<S: Stage> Shell<S> {
                     self.escape(event.node, now);
                 }
             }
+        }
+    }
+
+    /// A node the shell made is no longer in the tree (the compositor removed it, or it went with its parent). Nothing is written
+    /// to it again, and what it was part of is settled once:
+    ///
+    /// - a surface's slot (its node, its layer or a tile) is given up whole and made again at the next settle, with a new node and a
+    ///   new content, because a surface exists on every output it asks for;
+    /// - a popup is closed, with the popups opened from it, as it is when its time is up: it was a one-time thing, and its opener
+    ///   hears nothing more of it;
+    /// - a popup layer or the group of the free cards takes its popups with it.
+    fn node_gone(&mut self, node: Nid, now: Instant) {
+        let layer = self
+            .layers
+            .iter()
+            .find(|(_, layer)| layer.group == node || layer.catcher == node)
+            .map(|(output, _)| (*output, false));
+        let cards = self
+            .cards
+            .iter()
+            .find(|(_, cards)| cards.group == node)
+            .map(|(output, _)| (*output, true));
+        if let Some((output, free)) = layer.or(cards) {
+            self.log(
+                Level::Warn,
+                "shell: the node the popups sit in left the tree; they are closed",
+            );
+            if free {
+                if let Some(cards) = self.cards.remove(&output) {
+                    let _ = self.stage.destroy(cards.group);
+                }
+            } else if let Some(layer) = self.layers.remove(&output) {
+                let _ = self.stage.destroy(layer.group);
+                let _ = self.stage.destroy(layer.catcher);
+            }
+            let inside: Vec<PopupId> = self
+                .popups
+                .iter()
+                .filter(|p| p.output == output && p.spec.free == free)
+                .map(|p| p.id)
+                .collect();
+            for id in inside {
+                self.finish_close(id);
+            }
+            return;
+        }
+        if let Some(popup) = self
+            .popups
+            .iter()
+            .find(|p| p.node == node || p.wrapper == Some(node))
+        {
+            let (id, name) = (popup.id, popup.spec.name.clone());
+            self.log(
+                Level::Warn,
+                &format!("shell: the node of popup {name} left the tree; it is closed"),
+            );
+            let mut closing = vec![id];
+            while let Some(next) = closing.pop() {
+                closing.extend(
+                    self.popups
+                        .iter()
+                        .filter(|p| p.spec.parent == Some(next))
+                        .map(|p| p.id),
+                );
+                self.finish_close(next);
+            }
+            return;
+        }
+        if let Some(popup) = self.popups.iter_mut().find(|p| p.views.contains(&node)) {
+            popup.views.retain(|view| *view != node);
+            return;
+        }
+        for index in 0..self.surfaces.len() {
+            let hit = self.surfaces[index]
+                .slots
+                .iter()
+                .find(|(_, slot)| {
+                    slot.node == node
+                        || slot.layer == Some(node)
+                        || slot.tiles.iter().any(|tile| tile.node == node)
+                })
+                .map(|(output, _)| *output);
+            let Some(output) = hit else {
+                continue;
+            };
+            let name = self.surfaces[index].spec.name.clone();
+            if let Some(slot) = self.surfaces[index].slots.remove(&output) {
+                self.drop_slot(slot);
+            }
+            self.log(
+                Level::Warn,
+                &format!("shell: a node of {name} left the tree; it is made again"),
+            );
+            self.settle.get_or_insert(now + SETTLE);
+            return;
+        }
+        if self.panes.contains_key(&node) {
+            self.drop_pane(node);
         }
     }
 
@@ -2447,6 +2551,9 @@ impl<S: Stage> Shell<S> {
         }
         self.refocus();
         self.drop_layer_if_unused(popup.output);
+        if let Some(on_close) = &popup.spec.hooks.on_close {
+            on_close();
+        }
     }
 
     fn run_deadlines(&mut self, now: Instant) {
@@ -2545,7 +2652,7 @@ impl<S: Stage> Shell<S> {
     // ---- painting ---------------------------------------------------------------------------------------------------
 
     /// Paints every pane that owes a frame, and, with `scheduled`, every pane whose content says its next frame is due.
-    /// Returns whether a picture was written.
+    /// Returns whether the turn has more to do: a picture was written, or a node was found to be gone and was settled.
     fn paint(&mut self, now: Instant, scheduled: bool) -> bool {
         let nodes: Vec<Nid> = self
             .panes
@@ -2557,6 +2664,7 @@ impl<S: Stage> Shell<S> {
             .map(|(node, _)| *node)
             .collect();
         let mut wrote = false;
+        let mut lost = Vec::new();
         for node in nodes {
             let Some(pane) = self.panes.get_mut(&node) else {
                 continue;
@@ -2589,6 +2697,8 @@ impl<S: Stage> Shell<S> {
             };
             match self.stage.set_pixels(node, &picture) {
                 Ok(()) => wrote = true,
+                // The node is gone for good: writing again can only fail again, so the picture is not owed any more.
+                Err(error) if error.is_gone() => lost.push(node),
                 Err(error) => {
                     self.stage.log(
                         Level::Warn,
@@ -2598,7 +2708,11 @@ impl<S: Stage> Shell<S> {
                 }
             }
         }
-        wrote
+        let settled = !lost.is_empty();
+        for node in lost {
+            self.node_gone(node, now);
+        }
+        wrote || settled
     }
 }
 

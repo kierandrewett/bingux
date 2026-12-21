@@ -87,7 +87,7 @@ struct Shared {
     heard: RefCell<Vec<Heard>>,
     handle: Handle,
     popup: Cell<Option<PopupId>>,
-    output: Rect,
+    output: Cell<Rect>,
     /// The x of the tile's middle and the top of the dock's surface: the card hangs between.
     anchor: Cell<(f64, f64)>,
     place: Cell<Rect>,
@@ -102,11 +102,12 @@ impl Shared {
     fn rect_for(&self, size: (f64, f64)) -> Rect {
         let (anchor_x, surface_top) = self.anchor.get();
         let bottom = surface_top - GAP;
+        let output = self.output.get();
         let left = (anchor_x - size.0 / 2.0)
-            .min(self.output.x + self.output.width - size.0 - SIDE)
-            .max(self.output.x + SIDE);
+            .min(output.x + output.width - size.0 - SIDE)
+            .max(output.x + SIDE);
         let top = (bottom - size.1)
-            .max(self.output.y + TOP)
+            .max(output.y + TOP)
             .min(bottom - size.1);
         Rect::new(left.round(), top.round(), size.0, size.1)
     }
@@ -364,7 +365,7 @@ impl FolderHost {
             heard: RefCell::new(Vec::new()),
             handle: handle.clone(),
             popup: Cell::new(None),
-            output,
+            output: Cell::new(output),
             anchor: Cell::new((tile.centre(), surface_top)),
             place: Cell::new(Rect::new(0.0, 0.0, 0.0, 0.0)),
             renaming: Cell::new(false),
@@ -394,6 +395,7 @@ impl FolderHost {
                     crate::plugin::folder_acted();
                 }
             })),
+            ..Hooks::default()
         };
         let view = shared.state;
         let inner = EmbedContent::new(
@@ -416,6 +418,12 @@ impl FolderHost {
             shared,
             folder: folder.to_owned(),
         }
+    }
+
+    /// The output changed size or place: the card hangs from its tile inside the output as it now is.
+    pub fn set_output(&self, output: Rect, now: Instant) {
+        self.shared.output.set(output);
+        self.shared.arrange(now);
     }
 
     pub fn folder(&self) -> &str {

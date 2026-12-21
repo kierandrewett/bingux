@@ -1656,6 +1656,7 @@ fn backed() -> Backed {
                     spec.hooks = bingux_shell_host::Hooks {
                         on_open: Some(Rc::new(move || on_open.borrow_mut().push("open"))),
                         on_dismiss: Some(Rc::new(move || on_dismiss.borrow_mut().push("dismiss"))),
+                        ..bingux_shell_host::Hooks::default()
                     };
                     Some((spec, Box::new(Probe::new(&popup_seen)) as Box<dyn Content>))
                 });
@@ -1955,4 +1956,193 @@ fn the_clipping_group_goes_with_its_card_and_every_free_group_clips_to_its_outpu
     popups.rig.shell.close_popup(id, popups.rig.now);
     popups.rig.turn();
     assert!(popups.rig.comp.named(&name).is_none());
+}
+
+// ---- nodes that leave the tree ----------------------------------------------------------------------------------------------
+
+/// Makes `node` owe a frame whose picture differs, as input or a wake would.
+fn owe_frame(rig: &mut Rig, seen: &Rc<RefCell<Seen>>, node: Nid) {
+    seen.borrow_mut().damage = Some(vec![[0, 0, 2, 2]]);
+    rig.shell.handle().repaint(node);
+}
+
+fn picture_warnings(rig: &Rig) -> usize {
+    rig.warnings()
+        .iter()
+        .filter(|line| line.contains("a picture could not be written"))
+        .count()
+}
+
+fn leaving_warnings(rig: &Rig) -> usize {
+    rig.warnings()
+        .iter()
+        .filter(|line| line.contains("left the tree"))
+        .count()
+}
+
+#[test]
+fn a_surface_whose_node_leaves_the_tree_is_made_again_once_and_the_old_node_is_never_written_to() {
+    // Both ways the shell can learn it: the stage says the node left, or it only refuses the first write as `no such node`.
+    for tells_gone in [true, false] {
+        let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+        if !tells_gone {
+            rig.stage().stop_telling_gone();
+        }
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+        rig.start();
+        rig.turn();
+        let old = rig.node("bar DP-1");
+        let resizes = seen.borrow().resizes.len();
+
+        rig.comp.destroy(old.0);
+        owe_frame(&mut rig, &seen, old);
+        rig.comp.clear_sent();
+        for _ in 0..120 {
+            rig.advance(FRAME);
+        }
+
+        let new = rig.node("bar DP-1");
+        assert_ne!(
+            new, old,
+            "(tells {tells_gone}) the surface has a node of its own again"
+        );
+        assert_eq!(
+            rig.stage().picture_writes(old),
+            0,
+            "(tells {tells_gone}) nothing is written to a node that is gone"
+        );
+        assert_eq!(
+            rig.stage().picture_writes(new),
+            1,
+            "(tells {tells_gone}) the new node got its picture once, and no frame since"
+        );
+        assert_eq!(
+            seen.borrow().resizes.len(),
+            resizes + 1,
+            "(tells {tells_gone}) one content was made for it"
+        );
+        assert_eq!(
+            picture_warnings(&rig),
+            0,
+            "(tells {tells_gone}) no warning per frame"
+        );
+        assert_eq!(
+            leaving_warnings(&rig),
+            1,
+            "(tells {tells_gone}) one line says it"
+        );
+        assert_eq!(
+            reserve_of(&rig, DP1),
+            [32.0, 0.0, 0.0, 0.0],
+            "(tells {tells_gone}) the room is still reserved"
+        );
+        assert_eq!(
+            rig.shell.next_wake(),
+            None,
+            "(tells {tells_gone}) the shell is idle"
+        );
+    }
+}
+
+#[test]
+fn a_popup_whose_node_leaves_the_tree_is_closed_and_the_old_node_is_never_written_to() {
+    for tells_gone in [true, false] {
+        let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+        if !tells_gone {
+            rig.stage().stop_telling_gone();
+        }
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        let id = rig
+            .shell
+            .handle()
+            .open_popup(plain_popup(), Box::new(Probe::new(&seen)));
+        rig.start();
+        rig.turn();
+        let node = rig.shell.popup_node(id).expect("the popup's node");
+
+        rig.comp.destroy(node.0);
+        owe_frame(&mut rig, &seen, node);
+        rig.comp.clear_sent();
+        for _ in 0..120 {
+            rig.advance(FRAME);
+        }
+
+        assert!(
+            rig.shell.open_popups().is_empty(),
+            "(tells {tells_gone}) a popup with no node is closed"
+        );
+        assert_eq!(
+            rig.stage().any_picture_writes(),
+            0,
+            "(tells {tells_gone}) nothing was written"
+        );
+        assert!(
+            rig.comp.named("bingux-popups DP-1").is_none(),
+            "(tells {tells_gone}) its layer goes with its last popup"
+        );
+        assert_eq!(
+            picture_warnings(&rig),
+            0,
+            "(tells {tells_gone}) no warning per frame"
+        );
+        assert_eq!(
+            leaving_warnings(&rig),
+            1,
+            "(tells {tells_gone}) one line says it"
+        );
+        assert_eq!(
+            rig.shell.next_wake(),
+            None,
+            "(tells {tells_gone}) the shell is idle"
+        );
+    }
+}
+
+#[test]
+fn the_node_the_popups_sit_in_leaves_the_tree_and_the_next_popup_gets_a_new_one() {
+    for free in [false, true] {
+        let mut popups = with_popup(move || {
+            let mut spec = plain_popup();
+            spec.free = free;
+            spec
+        });
+        let (id, node) = popups.open();
+        let group_name = if free {
+            "bingux-cards DP-1"
+        } else {
+            "bingux-popups DP-1"
+        };
+        let group = popups.rig.node(group_name);
+
+        popups.rig.comp.destroy(group.0);
+        popups.rig.comp.clear_sent();
+        popups.rig.turn();
+        popups.rig.advance(Duration::from_millis(31));
+        assert!(
+            popups.rig.shell.open_popups().is_empty(),
+            "(free {free}) the popups of a group that is gone are closed"
+        );
+        assert!(!popups.rig.comp.exists(node.0));
+        assert_eq!(
+            popups.rig.stage().any_picture_writes(),
+            0,
+            "(free {free}) nothing was written"
+        );
+        assert_eq!(picture_warnings(&popups.rig), 0);
+        let _ = id;
+
+        let (again, fresh) = popups.open();
+        let regroup = popups.rig.node(group_name);
+        assert_ne!(
+            regroup, group,
+            "(free {free}) the next popup sits in a group of its own"
+        );
+        assert_ne!(fresh, node);
+        assert!(popups.rig.shell.open_popups().contains(&again));
+        assert!(
+            popups.rig.stage().picture_writes(fresh) >= 1,
+            "(free {free}) and is drawn"
+        );
+    }
 }

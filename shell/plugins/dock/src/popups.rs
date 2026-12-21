@@ -565,6 +565,11 @@ impl Menus {
         }
     }
 
+    /// The output changed size or place: the menus that open next are sized and placed for it.
+    pub fn set_output(&mut self, output: Place) {
+        self.output = output;
+    }
+
     /// Puts the menu that is open away for another: its card fades out and its root stays until the card is gone.
     fn retire(&mut self, now: Instant) {
         if let Some(mut open) = self.open.take() {

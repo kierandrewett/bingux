@@ -619,6 +619,7 @@ impl Inner {
                 move || notify(PopupEvent::Ready)
             })),
             on_dismiss: Some(Rc::new(move || notify(PopupEvent::Dismissed))),
+            ..Hooks::default()
         };
         let mut popup = EmbedContent::from_root(root);
         popup.restore = restore;

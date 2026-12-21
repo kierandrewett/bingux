@@ -65,6 +65,10 @@ started a pointer grab (`window.begin_move`); the keyboard mode works however th
 Not-responding keeps the QML's queue (one dialog at a time, Wait lasts until the window answers or closes). A dialog's Force Quit
 does not ignore a press in its first half second, as the bundled alert does; the QML had no such guard either.
 
+Each card tells the tools when it is gone (`Hooks::on_close`), however it ended: the tools drop what they hold for it, so a card whose
+node the compositor removed leaves no hint, label or introduction that the tools think is still up. The introduction is not recorded
+as seen when it goes that way, since nobody answered it, and the not-responding dialog comes again while its window is still hung.
+
 ## Tests
 
 `tests/desktop/session/test_window_tools.py`: the menu from a title bar right click and its rows, Escape and an outside press,

@@ -355,8 +355,8 @@ impl Switcher {
         spec.views = views;
         let this = Rc::clone(self);
         spec.hooks = Hooks {
-            on_open: None,
             on_dismiss: Some(Rc::new(move || this.dismissed())),
+            ..Hooks::default()
         };
         let id = self
             .wiring

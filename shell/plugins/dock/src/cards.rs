@@ -109,7 +109,7 @@ pub fn tooltip_place(
 pub struct Tooltip {
     handle: Handle,
     state: State<TipState>,
-    output: Rect,
+    output: Cell<Rect>,
     card: RefCell<Option<PopupId>>,
     size: Cell<(f64, f64)>,
     /// Where the bubble hangs: the tile's centre and the dock's top edge.
@@ -122,7 +122,7 @@ impl Tooltip {
         Rc::new(Self {
             handle,
             state: State::create_global(TipState::default()),
-            output,
+            output: Cell::new(output),
             card: RefCell::new(None),
             size: Cell::new((0.0, 0.0)),
             anchor: Cell::new((0.0, 0.0)),
@@ -130,7 +130,10 @@ impl Tooltip {
         })
     }
 
-    pub fn set_output(&self, _output: Rect) {}
+    /// The output changed size or place.
+    pub fn set_output(&self, output: Rect) {
+        self.output.set(output);
+    }
 
     fn size_now(&self) -> (f64, f64) {
         let size = self.size.get();
@@ -140,7 +143,7 @@ impl Tooltip {
     fn place(&self) -> Rect {
         let (centre, top) = self.anchor.get();
         let size = self.size_now();
-        let at = tooltip_place(self.output, centre, top, size);
+        let at = tooltip_place(self.output.get(), centre, top, size);
         Rect::new(at.0, at.1, size.0, size.1)
     }
 

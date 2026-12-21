@@ -1147,3 +1147,45 @@ def test_the_window_menu_offers_to_move_a_window_to_the_other_workspace(start):
     assert is_shown(session, "alpha")
     session.click(more[0] + 60, more[1] + 1 - 232 + 1 + 8 + 3 * 40 + 9 + 2 + 19)
     wait_minimised(session, "alpha", True)
+
+
+# ---- the output and the keyboard ---------------------------------------------------------------------------------------------
+
+
+def test_the_dock_follows_an_output_that_changes_size_after_it_attached(start):
+    session = start()
+    first = Geometry(session, 2)
+    wait_dock(session, first)
+    output = session._objects("output")[0]["id"]
+    session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
+    session.relayout()
+    assert session.size[2:] == (1920, 1080), session.size
+    # The dock is in the middle of the bottom edge of the output as it now is (`Dock.qml`: centred on the output's width).
+    geometry = Geometry(session, 2)
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock at the middle of the new output")
+    shot = wait_dock(session, geometry)
+    session.screenshot("dock-after-mode-change")
+    middle = shot.pixels[geometry.y, :, :3].astype(int)
+    columns = np.where(np.abs(middle - middle[4]).max(axis=1) > 6)[0]
+    assert columns.size and abs(columns.min() - geometry.left) <= 3, (
+        f"the dock starts at {columns.min() if columns.size else None}, not {geometry.left}"
+    )
+    # A click on a tile lands on that tile: alpha has no window, so the click starts it.
+    session.click(geometry.tile_x(0), geometry.y, settle=0.3)
+    session.wait_until(lambda: apps_windows(session, "alpha"), 30, "alpha's window")
+
+
+def test_escape_closes_the_app_menu_as_the_qml_does(start):
+    session = start()
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    idle = session.settled(geometry.region)
+    open_menu(session, geometry, geometry.tile_x(0), geometry.y, idle)
+    session.key("Escape")
+    properties = window_properties(session, "alpha")
+    foot = int(properties["y"]) + int(properties["height"]) + 8
+    below = (0, foot, session.size[2], int(geometry.top) - 2)
+    session.wait_until(
+        lambda: session.capture().changed_fraction(idle, below, tolerance=6) < 0.002, 15, "Escape to close the menu"
+    )

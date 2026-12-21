@@ -56,6 +56,9 @@ struct Applied {
     zone: u32,
 }
 
+/// How often an idle dock reads its output again.
+const OUTPUT_LOOK: Duration = Duration::from_millis(250);
+
 struct Surfaces {
     pill: Option<SurfaceId>,
     gap: Option<SurfaceId>,
@@ -63,6 +66,8 @@ struct Surfaces {
     handle: Option<Handle>,
     node: Option<bingux_shell_host::Nid>,
     applied: Applied,
+    /// The connector of the output the dock is on, to read it as it is now.
+    connector: String,
     /// Whether the pill's node is shown.
     shown: bool,
 }
@@ -173,6 +178,7 @@ impl Plugin {
                 handle: None,
                 node: None,
                 applied: Applied::default(),
+                connector: String::new(),
                 shown: false,
             }),
             menus: RefCell::new(None),
@@ -612,9 +618,45 @@ impl Plugin {
 
     // ---- the turn ----------------------------------------------------------------------------------------------------
 
+    /// Reads the output as it is now (a mode or scale change moves and resizes it after the dock attached) and hands it to everything
+    /// that holds it: the model, the tooltip, the menus and the folder card.
+    fn follow_output(&self, now: Instant) {
+        let (handle, connector) = {
+            let surfaces = self.surfaces.borrow();
+            let Some(handle) = surfaces.handle.clone() else {
+                return;
+            };
+            (handle, surfaces.connector.clone())
+        };
+        let Some(info) = handle.output(&connector) else {
+            return;
+        };
+        let output = Place {
+            x: info.x,
+            y: info.y,
+            width: info.width,
+            height: info.height,
+        };
+        if self.dock.borrow().output == output {
+            return;
+        }
+        self.dock.borrow_mut().set_output(output, now);
+        let rect = Rect::new(output.x, output.y, output.width, output.height);
+        if let Some(tooltip) = self.tooltip.borrow().as_ref() {
+            tooltip.set_output(rect);
+        }
+        if let Some(menus) = self.menus.borrow_mut().as_mut() {
+            menus.set_output(output);
+        }
+        if let Some(open) = self.folder.borrow().as_ref() {
+            open.set_output(rect, now);
+        }
+    }
+
     /// Runs the model's timers, carries out what it asked for, and puts the surfaces where it now says.
     pub fn settle(self: &Rc<Self>, now: Instant) {
         self.last_turn.set(now);
+        self.follow_output(now);
         let (effects, strip) = {
             let mut dock = self.dock.borrow_mut();
             dock.tick(now);
@@ -956,6 +998,7 @@ impl Plugin {
             let mut surfaces = self.surfaces.borrow_mut();
             surfaces.handle = Some(attach.handle.clone());
             surfaces.node = Some(attach.node);
+            surfaces.connector = attach.output.connector.clone();
         }
         {
             let mut menus = self.menus.borrow_mut();
@@ -1066,7 +1109,10 @@ impl Content for DockContent {
             .as_ref()
             .and_then(Menus::next_frame_due);
         let playhead = self.plugin.playhead_due();
-        [model, self.inner.next_frame_due(), menus, playhead]
+        // The output can change size while nothing else happens (a mode or scale change), and nothing tells the dock: it looks
+        // again every `OUTPUT_LOOK` (`follow_output`).
+        let output = Some(self.plugin.last_turn.get() + OUTPUT_LOOK);
+        [model, self.inner.next_frame_due(), menus, playhead, output]
             .into_iter()
             .flatten()
             .min()
