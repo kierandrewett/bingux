@@ -148,6 +148,11 @@ pub fn pill(children: impl IntoIterator<Item = Element>) -> Pill {
         horizontal_padding: space::BAR_PAD,
         label: None,
         on_press: None,
+        on_hover: None,
+        on_secondary: None,
+        on_middle: None,
+        on_wheel: None,
+        on_area: None,
     }
 }
 
@@ -163,6 +168,11 @@ pub struct Pill {
     horizontal_padding: Space,
     label: Option<String>,
     on_press: Option<EventHandler<()>>,
+    on_hover: Option<EventHandler<Option<AnchorRect>>>,
+    on_secondary: Option<EventHandler<()>>,
+    on_middle: Option<EventHandler<()>>,
+    on_wheel: Option<EventHandler<f64>>,
+    on_area: Option<EventHandler<AnchorRect>>,
 }
 
 impl Pill {
@@ -214,6 +224,42 @@ impl Pill {
         self.interactive = true;
         self
     }
+
+    /// Told where the pill is (in the coordinates of the surface it is drawn on) when the pointer
+    /// arrives, and `None` when it leaves: what a host needs to hang a tooltip under it.
+    pub fn on_hover(mut self, on_hover: impl Into<EventHandler<Option<AnchorRect>>>) -> Self {
+        self.on_hover = Some(on_hover.into());
+        self.interactive = true;
+        self
+    }
+
+    /// Run `on_secondary` when the secondary (right) button is released over the pill.
+    pub fn on_secondary(mut self, on_secondary: impl Into<EventHandler<()>>) -> Self {
+        self.on_secondary = Some(on_secondary.into());
+        self.interactive = true;
+        self
+    }
+
+    /// Run `on_middle` when the middle button is released over the pill.
+    pub fn on_middle(mut self, on_middle: impl Into<EventHandler<()>>) -> Self {
+        self.on_middle = Some(on_middle.into());
+        self.interactive = true;
+        self
+    }
+
+    /// Told the vertical wheel delta (positive up, in pixels of the wheel's step) when the wheel
+    /// turns over the pill.
+    pub fn on_wheel(mut self, on_wheel: impl Into<EventHandler<f64>>) -> Self {
+        self.on_wheel = Some(on_wheel.into());
+        self
+    }
+
+    /// Told the pill's box (in the coordinates of the surface it is drawn on) whenever it changes: where a popup
+    /// opened by something other than a click hangs from.
+    pub fn on_area(mut self, on_area: impl Into<EventHandler<AnchorRect>>) -> Self {
+        self.on_area = Some(on_area.into());
+        self
+    }
 }
 
 impl Component for Pill {
@@ -222,6 +268,13 @@ impl Component for Pill {
         let mut hovering = use_state(|| false);
         let mut pressing = use_state(|| false);
         let a11y_id = use_a11y();
+        let mut area = use_state(Area::default);
+        let hover_in = self.on_hover.clone();
+        let hover_out = self.on_hover.clone();
+        let secondary = self.on_secondary.clone();
+        let middle = self.on_middle.clone();
+        let wheel = self.on_wheel.clone();
+        let on_area = self.on_area.clone();
         let focus = use_focus(a11y_id);
         let press = use_press();
         let enabled = use_enabled(true);
@@ -262,7 +315,31 @@ impl Component for Pill {
         } else {
             surface
         };
+        // What a press does: take it as a tap of the pressed state, run the action and take the focus.
+        let press_handler = EventHandler::new(move |event: Event<PressEventData>| {
+            event.stop_propagation();
+            if press.tap(&event)
+                && let Some(on_press) = &on_press
+            {
+                on_press.call(());
+                a11y_id.request_focus();
+            }
+        });
+        let pointer_press = (self.on_press.is_some() && enabled).then(|| press_handler.clone());
         rect()
+            .on_sized(move |event: Event<SizedEventData>| {
+                if let Some(on_area) = &on_area {
+                    on_area.call(AnchorRect::of(&event.area));
+                }
+                area.set_if_modified(event.area);
+            })
+            .maybe(wheel.is_some(), |pill| {
+                pill.on_wheel(move |event: Event<WheelEventData>| {
+                    if let Some(wheel) = &wheel {
+                        wheel.call(-event.delta_y);
+                    }
+                })
+            })
             .component("Pill")
             .maybe(self.panel_layout, |pill| {
                 pill.tw(&tokens, &[w_full(), min_h(Dim::Box8)])
@@ -275,40 +352,82 @@ impl Component for Pill {
                     .a11y_alt(self.label.clone().unwrap_or_default())
             })
             .maybe(self.interactive && enabled, |pill| {
-                pill.on_pointer_enter(move |_| hovering.set(true))
-                    .on_pointer_leave(move |_| {
-                        hovering.set(false);
-                        pressing.set_if_modified(false);
-                    })
-                    .on_pointer_down(move |event: Event<PointerEventData>| {
-                        event.stop_propagation();
-                        pressing.set(true);
-                        press.begin(&event, None);
-                    })
-                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
-                        press.moved(&event);
-                    })
-                    .on_global_pointer_up(move |_| {
-                        press.release();
-                        pressing.set_if_modified(false);
-                    })
-            })
-            .maybe(on_press.is_some() && enabled, |pill| {
-                pill.on_press(move |event: Event<PressEventData>| {
-                    event.stop_propagation();
-                    if press.tap(&event)
-                        && let Some(on_press) = &on_press
-                    {
-                        on_press.call(());
-                        a11y_id.request_focus();
+                pill.on_pointer_enter(move |_| {
+                    hovering.set(true);
+                    if let Some(on_hover) = &hover_in {
+                        on_hover.call(Some(AnchorRect::of(&area.peek())));
                     }
                 })
-                .on_key_down(move |event: Event<KeyboardEventData>| {
-                    if is_activation_key(&event.key)
-                        && let Some(on_press) = &key_press
-                    {
-                        event.stop_propagation();
-                        on_press.call(());
+                .on_pointer_leave(move |_| {
+                    hovering.set(false);
+                    pressing.set_if_modified(false);
+                    if let Some(on_hover) = &hover_out {
+                        on_hover.call(None);
+                    }
+                })
+                .on_pointer_down(move |event: Event<PointerEventData>| {
+                    if !event.data().is_primary() {
+                        return;
+                    }
+                    event.stop_propagation();
+                    pressing.set(true);
+                    press.begin(&event, None);
+                })
+                .on_global_pointer_move(move |event: Event<PointerEventData>| {
+                    press.moved(&event);
+                })
+                .on_global_pointer_up(move |_| {
+                    press.release();
+                    pressing.set_if_modified(false);
+                })
+            })
+            .maybe(self.on_press.is_some() && enabled, |pill| {
+                pill.on_press(press_handler.clone()).on_key_down(
+                    move |event: Event<KeyboardEventData>| {
+                        if is_activation_key(&event.key) {
+                            event.stop_propagation();
+                            if let Some(on_press) = &key_press {
+                                on_press.call(());
+                            }
+                        }
+                    },
+                )
+            })
+            // One handler for every button: `on_press` above has put its own on the same event, and an element keeps one.
+            .maybe(secondary.is_some() || middle.is_some(), |pill| {
+                pill.on_pointer_press(move |event: Event<PointerEventData>| {
+                    let button = event.data().button();
+                    match button {
+                        Some(MouseButton::Right) => {
+                            if let Some(secondary) = &secondary {
+                                event.stop_propagation();
+                                secondary.call(());
+                            }
+                        }
+                        Some(MouseButton::Middle) => {
+                            if let Some(middle) = &middle {
+                                event.stop_propagation();
+                                middle.call(());
+                            }
+                        }
+                        _ => {
+                            if let Some(press) = &pointer_press {
+                                let pressed = event.try_map(|data| match data {
+                                    PointerEventData::Mouse(mouse)
+                                        if mouse.button == Some(MouseButton::Left) =>
+                                    {
+                                        Some(PressEventData::Mouse(mouse))
+                                    }
+                                    PointerEventData::Touch(touch) => {
+                                        Some(PressEventData::Touch(touch))
+                                    }
+                                    _ => None,
+                                });
+                                if let Some(pressed) = pressed {
+                                    press.call(pressed);
+                                }
+                            }
+                        }
                     }
                 })
             })

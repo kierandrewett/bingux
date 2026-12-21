@@ -235,6 +235,9 @@ pub struct PopupSpec {
     /// close. A toast is one. A free card is
     /// moved and animated by [`Handle::set_popup_number`] and [`Handle::animate_popup`].
     pub free: bool,
+    /// Whether the pointer reaches it. A card that only shows something (a tooltip) sets this to `false`, and the pointer
+    /// goes through it to what is beneath.
+    pub input: bool,
     /// A free card's clip, in global logical pixels: the card sits in a clipping group of its own at this rectangle, so
     /// nothing of it shows outside (a toast sliding in from past the edge of its output, a stack scrolled under its
     /// viewport). The rectangle should lie within one output. [`Handle::set_popup_clip`] changes it; a card's `x` and `y`
@@ -2141,7 +2144,8 @@ impl<S: Stage> Shell<S> {
             .stage
             .set(group, "band", Val::from(Band::Overlay.name()))
             .and_then(|()| self.stage.set(group, "clip", Val::Bool(true)))
-            // No catcher: the group over the output must not take a click beside a card either.
+            // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
+            // tests its children, which is what lets the pointer reach what is under and beside a card.
             .and_then(|()| self.stage.set(group, "input", Val::Bool(false)))
             .map(|()| self.place_node(group, rect))
             .and_then(|()| self.stage.insert_top(group));

@@ -32,6 +32,7 @@ mod control;
 mod count;
 mod dialog;
 mod icon_burst;
+mod graph;
 mod label;
 mod marquee;
 pub(crate) mod menu;
@@ -46,9 +47,12 @@ mod search_preview;
 mod search_row;
 mod slider;
 mod state_message;
+mod status;
 mod switcher;
 mod symbolic;
 mod symbolic_set;
+mod table;
+mod tabs;
 mod tooltip;
 
 #[cfg(all(test, feature = "testing"))]
@@ -64,6 +68,10 @@ pub use control::{
 pub use count::{AnimatedCount, animated_count};
 pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
 pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
+pub use graph::{
+    GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
+    metric_graph, rate_maximum,
+};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
 pub use menu::{
@@ -90,11 +98,20 @@ pub use search_row::{
 };
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use state_message::{STATE_MESSAGE_INSET, StateMessage, StateTone, state_message};
+pub use status::{
+    ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,
+    activity_indicator_width, notification_badge, status_indicator,
+};
 pub use switcher::{
     CARD_MIN_WIDTH, CARD_PADDING, CardBox, GRID_GAP, HEADER_HEIGHT, SwitcherCard, SwitcherLayout,
     SwitcherRect, WindowSwitcher, grid_max_width, switcher_layout, window_switcher,
 };
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
+pub use table::{
+    DeskColumn, DeskHeading, DeskTable, HEADING_HEIGHT, column_widths, desk_table, table_step,
+    table_text, table_text_end,
+};
+pub use tabs::{PageTabs, page_tabs};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 
 /// A desktop colour as a [`crate::style::Paint`], for the `bg(..)` and `ink(..)` utilities.

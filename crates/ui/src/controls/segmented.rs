@@ -38,6 +38,10 @@ pub struct Segmented {
     tabs: bool,
     scroll: bool,
     desktop: bool,
+    /// The desktop rail's own width and height (`implicitWidth`, `implicitHeight`).
+    size: Option<(f32, f32)>,
+    /// The desktop rail with 4 px segments in a 6 px rail (`buttonRadius: 4`).
+    small_corners: bool,
 }
 
 pub fn segmented(
@@ -53,6 +57,8 @@ pub fn segmented(
         tabs: false,
         scroll: false,
         desktop: false,
+        size: None,
+        small_corners: false,
     }
 }
 
@@ -88,6 +94,19 @@ impl Segmented {
         self.desktop = true;
         self
     }
+
+    /// A desktop rail of its own width and height in logical pixels (`SegmentedControl`'s `implicitWidth` and `implicitHeight`):
+    /// the segments share the width.
+    pub fn sized(mut self, width: f32, height: f32) -> Self {
+        self.size = Some((width, height));
+        self
+    }
+
+    /// A desktop rail with the smaller corners of `buttonRadius: 4`: segments of [`Radius::Mark`] in a rail of [`Radius::Well`].
+    pub fn small_corners(mut self) -> Self {
+        self.small_corners = true;
+        self
+    }
 }
 
 impl Component for Segmented {
@@ -117,6 +136,8 @@ impl Component for Segmented {
             on_select: self.on_select.clone(),
             fill: self.fill,
             desktop: self.desktop,
+            size: self.size,
+            small_corners: self.small_corners,
             measure: None,
         }
         .into_element()
@@ -181,6 +202,8 @@ impl Component for ScrollingRail {
             fill: false,
             measure: Some(widths),
             desktop: false,
+            size: None,
+            small_corners: false,
         };
         rect()
             .tw(&tokens, &[w_full(), h(Dim::Control)])
@@ -241,7 +264,15 @@ impl Component for SegmentRail {
         let key_ids = ids.clone();
         let field = crate::a11y::use_field_label();
         let (rail_height, rail_radius, rail_paint) = if self.desktop {
-            (Dim::Box8, Radius::Rail, Paint::Desk(DeskPaint::Elevated))
+            (
+                Dim::Box8,
+                if self.small_corners {
+                    Radius::Well
+                } else {
+                    Radius::Rail
+                },
+                Paint::Desk(DeskPaint::Elevated),
+            )
         } else {
             (
                 if fitted { Dim::RowButton } else { Dim::Control },
@@ -274,6 +305,14 @@ impl Component for SegmentRail {
                 .maybe(self.fill, |element| {
                     element.tw(&tokens, &[w_full(), grow_children()])
                 })
+                .maybe(self.size.is_some(), |element| {
+                    let (width, height) = self.size.unwrap_or_default();
+                    // ui-lint: allow(a rail of the width and height its row asks for, as SegmentedControl's implicit size)
+                    element
+                        .width(Size::px(width))
+                        .height(Size::px(height))
+                        .tw(&tokens, &[grow_children()])
+                })
                 .maybe(!enabled, |element| element.opacity(DISABLED_OPACITY))
                 .on_key_down(move |event: Event<KeyboardEventData>| {
                     if !enabled {
@@ -302,8 +341,10 @@ impl Component for SegmentRail {
                         key: key.clone(),
                         text: text.clone(),
                         selected: *key == self.selected,
-                        fill: self.fill,
+                        fill: self.fill || self.size.is_some(),
+                        sized: self.size.is_some(),
                         desktop: self.desktop,
+                        small_corners: self.small_corners,
                         on_select: self.on_select.clone(),
                         a11y_id: ids[index],
                         measure: self.measure.map(|widths| (index, widths)),
@@ -323,6 +364,8 @@ struct SegmentRail {
     on_select: EventHandler<String>,
     fill: bool,
     desktop: bool,
+    size: Option<(f32, f32)>,
+    small_corners: bool,
     /// Collects each segment's width; `Some` for a rail that scrolls.
     measure: Option<State<Vec<f32>>>,
 }
@@ -335,6 +378,9 @@ struct Segment {
     /// Share the rail's width equally with the other segments.
     fill: bool,
     desktop: bool,
+    small_corners: bool,
+    /// The rail has a width of its own: the segments share it and have no least width.
+    sized: bool,
     on_select: EventHandler<String>,
     a11y_id: AccessibilityId,
     /// Where to report this segment's width, by its place in the rail, for a
@@ -348,7 +394,9 @@ impl Component for Segment {
         // Inside a rail that fills a row, the rail's radius less its padding.
         let fitted = crate::rows::use_row_fitted();
         // The face and its ring share one radius, so the ring follows the fill.
-        let radius = if self.desktop {
+        let radius = if self.desktop && self.small_corners {
+            Radius::Mark
+        } else if self.desktop {
             Radius::Segment
         } else if fitted {
             Radius::Mark
@@ -424,7 +472,7 @@ impl Component for Segment {
             .maybe(self.selected && !self.desktop, |element| {
                 element.tw(&tokens, &[shadow(Elevation::Knob)])
             })
-            .maybe(self.desktop, |element| {
+            .maybe(self.desktop && !self.sized, |element| {
                 element.tw(&tokens, &[min_w(Dim::SegmentMin)])
             })
             .maybe(enabled, |element| {
