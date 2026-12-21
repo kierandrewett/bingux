@@ -73,17 +73,19 @@ impl Component for IconSet {
         for name in &names {
             grid = grid.child(IconCell { name, size: size() });
         }
-        let mut column = vstack(S3)
-            .tw(&tokens, &[w_full()])
-            .child(
-                hstack(S2)
-                    .child(search_field(query, |_| {}).width(Dim::Field))
-                    .child(segmented(options, &size().to_string(), move |key: String| {
+        let mut column = vstack(S3).tw(&tokens, &[w_full()]).child(
+            hstack(S2)
+                .child(search_field(query, |_| {}).width(Dim::Field))
+                .child(segmented(
+                    options,
+                    &size().to_string(),
+                    move |key: String| {
                         if let Ok(px) = key.parse() {
                             size.set(px);
                         }
-                    })),
-            );
+                    },
+                )),
+        );
         let colour = colour_names(&query.read());
         if names.is_empty() && colour.is_empty() {
             column = column.child(status(Status::Empty("No icon matches.".into())));
