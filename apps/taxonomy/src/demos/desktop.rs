@@ -1019,12 +1019,21 @@ fn strip_cards() -> Vec<SwitcherCard> {
     .collect()
 }
 
-/// A strip of `cards` for windows of `sizes` on a 1920 px wide output, with card `selected` chosen.
+/// The width of the output a specimen strip is laid out for: a strip is at most 40 % of its output wide
+/// (`WindowSwitcher.qml:45`), and the page's column leaves 383 px inside the stage, so a 900 px output gives a strip of at most
+/// 360 px. On a 1920 px output the strip would be wider than the column and the column would clip its cards.
+const STRIP_OUTPUT_WIDTH: f32 = 900.0;
+
+/// A strip of `cards` for windows of `sizes` on a `STRIP_OUTPUT_WIDTH` wide output, with card `selected` chosen.
 fn strip(cards: Vec<SwitcherCard>, sizes: &[(f32, f32)], selected: usize) -> Element {
-    window_switcher(cards, switcher_layout(sizes, Some(1920.0)), selected)
-        .animated(false)
-        .draw(ChromeDraw::Tree)
-        .into_element()
+    window_switcher(
+        cards,
+        switcher_layout(sizes, Some(STRIP_OUTPUT_WIDTH)),
+        selected,
+    )
+    .animated(false)
+    .draw(ChromeDraw::Tree)
+    .into_element()
 }
 
 pub const SWITCHER: &[Spec] = &[
@@ -1045,7 +1054,7 @@ pub const SWITCHER: &[Spec] = &[
                 card
             })
             .collect();
-        on_stage(strip(cards, &[(1280.0, 720.0); 9], 4))
+        on_stage(strip(cards, &[(600.0, 800.0); 9], 4))
     }),
     Spec::forced("Flat palette: opaque, no shadow", || {
         on_flat_stage(strip(strip_cards(), &STRIP_SIZES, 1))
