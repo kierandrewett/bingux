@@ -579,31 +579,43 @@ def card_extent(shot, session: Session) -> tuple[int, int]:
     return (rows[0], rows[-1]) if rows else (0, 0)
 
 
-def frames_around(session: Session, action, seconds: float) -> list:
-    """Screenshots taken back to back from before `action` runs until `seconds` after it returned.
+SAMPLERS = 8
 
-    A screenshot takes about as long as a tenth of a motion, and starting one after the action has returned (a click or a
-    `gnoblinctl` call takes as long again, more on a loaded machine) misses the motion; a thread that is already capturing does not.
+
+def frames_around(session: Session, action, seconds: float) -> list:
+    """Screenshots taken by `SAMPLERS` threads, from before `action` runs until `seconds` after it returned, in the order they came back.
+
+    A screenshot is of the screen at one moment inside a `grim` run, and a run takes 100 ms or more (a few hundred on a loaded
+    machine, and a click or a `gnoblinctl` call takes as long again), so a thread that starts after the action has returned misses
+    a 160 ms motion, and one thread that was already capturing sees it once or twice, or not at all. Threads that start apart
+    read the screen at moments that are spread out, so together they see a motion in most openings; a test that needs one frame of
+    it opens the card again, up to `ATTEMPTS` times.
     """
     shots: list = []
     done = threading.Event()
+    lock = threading.Lock()
 
-    def grab() -> None:
+    def grab(number: int) -> None:
+        time.sleep(0.02 * number)
         while not done.is_set():
-            shots.append(session.capture())
+            shot = session.capture(f"grim-sampler-{number}", level=1)
+            with lock:
+                shots.append(shot)
 
-    thread = threading.Thread(target=grab)
-    thread.start()
+    threads = [threading.Thread(target=grab, args=(number,)) for number in range(SAMPLERS)]
+    for thread in threads:
+        thread.start()
     try:
         action()
         time.sleep(seconds)
     finally:
         done.set()
-        thread.join()
+        for thread in threads:
+            thread.join()
     return shots
 
 
-ATTEMPTS = 6
+ATTEMPTS = 8
 
 
 @pytest.fixture
@@ -615,11 +627,29 @@ def glass(request) -> None:
         )
 
 
-def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
-    """The open motion (scale 0.9 to 1 about the top edge, 160 ms) seen in screenshots taken back to back.
+@pytest.fixture
+def flat(request) -> None:
+    """Skips a test on a renderer that blurs, where the card animates."""
+    if request.config.getoption("--renderer") != "software":
+        pytest.skip("the glass look animates; the flat look (the software renderer) is tested on --renderer software")
 
-    A screenshot takes about as long as a tenth of the motion, so one opening shows a part-grown frame only by luck; the test opens
-    and closes the card until one does (at most `ATTEMPTS` times) and checks that frame's top edge.
+
+def opening_extents(session: Session, box, closed) -> list[tuple[int, int]]:
+    """The card's extent in each frame of one opening, after it was closed and the screen was `closed`."""
+    shots = frames_around(session, lambda: request(session, "open"), 1.0)
+    later(session, box, closed)
+    return [card_extent(shot, session) for shot in shots]
+
+
+def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
+    """The open motion (scale 0.9 to 1 about the top edge, 160 ms) seen in screenshots taken by several threads at once.
+
+    The motion starts when the card's first picture reaches the compositor, so a card that takes a while to draw still plays all
+    of it. The frames of one opening are read at spread-out moments: some show the card before it is there, some whole, and, if
+    the motion is played where it can be seen, some part-grown. The card's top edge is held in place by two tracks of the
+    compositor, the scale about the middle and a lift of the node (`PopupSpec::zoom_from`); they start in the same turn along one
+    curve, but a compositor that is busy applies them a few frames apart, so a frame can show the top edge up to the lift (28 px)
+    off. The test wants a frame with the top edge where the card ends, and none further off than the lift.
     """
     session = start(motion=True)
     box = card_box(session)
@@ -629,21 +659,53 @@ def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
     session.screenshot("opened")
     top, bottom = card_extent(final, session)
     assert bottom - top > 300
-    seen = []
+    lift = int(0.05 * (bottom - top)) + 2
+    grown: list[tuple[int, int]] = []
+    in_step: list[tuple[int, int]] = []
+    extents: list[tuple[int, int]] = []
     for _ in range(ATTEMPTS):
         request(session, "close")
         gone = later(session, box, final)
-        shots = frames_around(session, lambda: request(session, "open"), 1.0)
-        later(session, box, gone)
-        extents = [card_extent(shot, session) for shot in shots]
-        seen = [(t, b) for t, b in extents if b > t and (b - t) < (bottom - top) - 6]
-        if seen:
+        extents = opening_extents(session, box, gone)
+        part = [(t, b) for t, b in extents if b > t and (b - t) < (bottom - top) - 6]
+        grown += part
+        in_step = [(t, b) for t, b in grown if abs(t - top) <= 6]
+        if in_step:
             break
-    assert seen, (
+    assert grown, (
         f"no frame in {ATTEMPTS} openings shows the card part-grown (the last opening's frames: {extents}; the card ends at {(top, bottom)})"
     )
-    for t, b in seen:
-        assert abs(t - top) <= 12, f"the top edge stays where it ends ({top}); a part-grown frame has it at {t}"
+    assert in_step, f"no part-grown frame has its top edge where the card ends ({top}): {grown}"
+    for t, b in grown:
+        assert abs(t - top) <= lift, (
+            f"a part-grown frame has its top edge {abs(t - top)} px from {top}, more than the lift: {grown}"
+        )
+        assert b < bottom, f"a part-grown frame ends above where the card ends ({bottom}): {grown}"
+
+
+def test_the_flat_card_opens_at_once(start, flat):
+    """`Theme.reducedMotion` is on for the software renderer (Theme.qml:233): every frame shows the card gone or whole."""
+    session = start(motion=True)
+    box = card_box(session)
+    empty = session.settled()
+    request(session, "open")
+    final = later(session, box, empty)
+    assert final.changed_fraction(empty, box) > 0.3, "the card is drawn"
+    request(session, "close")
+    gone = later(session, box, final)
+    shots = frames_around(session, lambda: request(session, "open"), 1.0)
+    later(session, box, gone)
+    kinds = [
+        "gone"
+        if shot.changed_fraction(empty, box, tolerance=12) < 0.01
+        else "whole"
+        if shot.changed_fraction(final, box, tolerance=12) < 0.01
+        else "between"
+        for shot in shots
+    ]
+    assert "whole" in kinds, f"the card was whole in none of the frames: {kinds}"
+    assert "between" not in kinds, f"a frame shows the card neither gone nor whole: {kinds}"
+    session.log_report().assert_clean()
 
 
 def test_the_card_follows_a_page_s_height_by_animating_it(start, glass):
@@ -671,6 +733,62 @@ def test_the_card_follows_a_page_s_height_by_animating_it(start, glass):
             f"no frame in {ATTEMPTS} page changes is between the two heights ({page_bottom}, {bottom}); last {heights}"
         )
     assert min(heights) >= page_bottom - 4, f"it never goes below the page's height {page_bottom}: {heights}"
+
+
+def accent_pixels(shot, session: Session, spot: tuple[int, int], half: int = 18) -> int:
+    """How many pixels of the square round the card-relative `spot` are the accent: a control's focus ring is made of them."""
+    x, y = card_origin(session)
+    square = shot.pixels[y + spot[1] - half : y + spot[1] + half, x + spot[0] - half : x + spot[0] + half, :3].astype(
+        int
+    )
+    return int(((square[..., 2] - square[..., 0] > 60) & (square[..., 2] > 150)).sum())
+
+
+RING = 40
+
+
+def test_a_page_opened_from_the_keyboard_takes_the_keyboard_and_gives_it_back(start):
+    """`ControlCentre.qml:89-123`: Enter on a chevron puts the keyboard on the page's back button; going back puts it on the chevron."""
+    session = start()
+    box = card_box(session)
+    empty = session.settled()
+    request(session, "open")
+    overview = later(session, box, empty)
+    assert accent_pixels(overview, session, OUTPUT_CHEVRON) < RING, "nothing has the keyboard yet"
+    shot = overview
+    for _ in range(16):
+        session.key("Tab")
+        shot = session.settled(box)
+        if accent_pixels(shot, session, OUTPUT_CHEVRON) >= RING:
+            break
+    else:
+        raise AssertionError("Tab did not reach the output devices chevron in 16 presses")
+    session.screenshot("chevron-focused")
+    session.key("Return")
+    page = later(session, box, shot)
+    session.screenshot("page-from-keyboard")
+    assert accent_pixels(page, session, BACK) >= RING, "the page's back button has the keyboard, with the ring"
+    session.key("Escape")
+    back = later(session, box, page)
+    session.screenshot("back-to-the-chevron")
+    assert accent_pixels(back, session, OUTPUT_CHEVRON) >= RING, "and the chevron has it again"
+    assert accent_pixels(back, session, BACK) < RING
+    session.log_report().assert_clean()
+
+
+def test_a_page_opened_with_the_pointer_leaves_the_keyboard_alone(start):
+    session = start()
+    box = card_box(session)
+    empty = session.settled()
+    request(session, "open")
+    overview = later(session, box, empty)
+    press(session, OUTPUT_CHEVRON)
+    page = later(session, box, overview)
+    assert accent_pixels(page, session, BACK) < RING, "a click is not the keyboard: no ring on the back button"
+    press(session, BACK)
+    back = later(session, box, page)
+    assert accent_pixels(back, session, OUTPUT_CHEVRON) < RING
+    session.log_report().assert_clean()
 
 
 PARITY_PAGES = [

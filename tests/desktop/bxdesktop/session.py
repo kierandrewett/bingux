@@ -784,14 +784,20 @@ class Session:
 
     # -- pictures ------------------------------------------------------------
 
-    def capture(self) -> imaging.Screenshot:
-        """Capture the whole stage with grim and return it without keeping the file. Use this when polling."""
+    def capture(self, stem: str = "grim-out", level: int | None = None) -> imaging.Screenshot:
+        """Capture the whole stage with grim and return it without keeping the file. Use this when polling.
+
+        Captures that run at the same time (a test that samples a motion with several threads) each need a `stem` of their own.
+        A `level` from 0 to 9 sets grim's PNG compression: a low one is quicker to write, which is what a test that has to catch a
+        motion wants.
+        """
         # grim runs in the sandbox, which cannot see the artefact directory: it writes into the
         # session's /tmp (root/tmp on the host).
-        staged = self.root / "tmp" / "grim-out.png"
+        staged = self.root / "tmp" / f"{stem}.png"
         for attempt in range(3):
             staged.unlink(missing_ok=True)
-            done = self.run(["grim", "/tmp/grim-out.png"], check=False, timeout=30)
+            argv = ["grim", *([] if level is None else ["-l", str(level)]), f"/tmp/{stem}.png"]
+            done = self.run(argv, check=False, timeout=30)
             if done.returncode != 0 or not staged.exists():
                 raise SessionError(f"grim failed: {done.stderr.strip()}")
             try:
