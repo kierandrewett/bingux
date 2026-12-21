@@ -2,6 +2,8 @@
 //! tokens they are made of. Every specimen sits on [`stage`], a stand-in for the wallpaper, in a
 //! [`desktop_scope`] that pins the shell's density, as the shell's own surfaces are.
 
+use std::rc::Rc;
+
 use bingux_ui::desktop::*;
 use bingux_ui::prelude::*;
 use bingux_ui::style::catalogue::PAINTS;
@@ -544,6 +546,81 @@ pub const MARQUEE: &[Spec] = &[Spec::live("Hover the row", || {
             )
             .into_element(),
     ]))
+})];
+
+pub const METRIC_GRAPH: &[Spec] = &[Spec::forced("A filled line, a gap and two series", || {
+    let tokens = use_tokens();
+    let line = |scale: f64, phase: f64| {
+        Rc::new(
+            (0..60)
+                .map(|n| {
+                    let at = f64::from(n) * 1000.0;
+                    // A gap of several seconds is a break in the line, not a slope across it.
+                    let value = (n != 30 && n != 31 && n != 32)
+                        .then(|| (50.0 + 40.0 * (f64::from(n) / 6.0 + phase).sin()) * scale);
+                    (at, value)
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    on_stage(
+        rect()
+            .tw(&tokens, &[flex_col(), gap(S3), w(Dim::Box24)])
+            .child(
+                metric_graph([GraphSeries::new(line(1.0, 0.0)).ink(Paint::Accent).filled()])
+                    .end(59_000.0)
+                    .height(40.0),
+            )
+            .child(
+                metric_graph([
+                    GraphSeries::new(line(1.0, 0.0)).ink(Paint::Accent).filled(),
+                    GraphSeries::new(line(0.5, 2.0)).ink(Paint::Desk(DeskPaint::Muted)),
+                ])
+                .end(59_000.0)
+                .height(40.0),
+            ),
+    )
+})];
+
+pub const DESK_TABLE: &[Spec] = &[Spec::live("Rows, a sort heading, a menu", || {
+    let tokens = use_tokens();
+    let mut sorted = use_state(|| 0usize);
+    let rows = use_hook(|| {
+        Rc::new(
+            ["gnoblin", "foot", "firefox", "pipewire", "bash"]
+                .iter()
+                .enumerate()
+                .map(|(at, name)| ((*name).to_owned(), at as f64 * 3.5))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let label = |at: usize, title: &str| DeskHeading {
+        label: if sorted() == at {
+            format!("{title} \u{2193}")
+        } else {
+            title.to_owned()
+        },
+        sorted: sorted() == at,
+    };
+    on_stage(
+        rect().tw(&tokens, &[w(Dim::Box24), h(Dim::Box24)]).child(
+            desk_table(
+                rows,
+                vec![DeskColumn::flex(80.0), DeskColumn::fixed(76.0).align_end()],
+                |row: &(String, f64)| row.0.clone(),
+                |row, tokens| {
+                    vec![
+                        table_text(tokens, DESK_TEXT, row.0.clone()),
+                        table_text(tokens, DESK_TEXT, format!("{:.1}%", row.1)),
+                    ]
+                },
+            )
+            .headings(vec![label(0, "Name"), label(1, "CPU")])
+            .on_sort(move |column: usize| sorted.set(column))
+            .row_menu(|keys: &[String]| vec![menu_item(format!("End {}", keys.len()), |()| {})])
+            .label("Processes"),
+        ),
+    )
 })];
 
 pub const SYMBOLIC: &[Spec] = &[Spec::forced(

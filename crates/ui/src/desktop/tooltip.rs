@@ -17,6 +17,7 @@ use crate::component::ComponentName;
 
 use super::paint;
 use crate::app_icon::app_icon;
+use crate::controls::text_width;
 use crate::motion::use_tween_with;
 use crate::style::desktop::space;
 use crate::style::*;
@@ -194,8 +195,34 @@ impl Component for TooltipBubble {
                 )
                 .into_element()
         });
+        // The bubble is as wide as its longest line, up to the most it may be: a wrapping paragraph left to the layout would be
+        // as narrow as the heading above it.
+        let detail_width = self
+            .details
+            .iter()
+            .map(|detail| {
+                let icon = if detail.icon.is_some() {
+                    IconSize::AppSmall.px() + space::TIP_GAP.px()
+                } else {
+                    0.0
+                };
+                icon + text_width(
+                    &detail.label,
+                    TextStyle {
+                        ink,
+                        ..DESK_TEXT_STRONG
+                    },
+                )
+                .max(text_width(&detail.value, hint))
+            })
+            .fold(0.0_f32, f32::max);
+        let lines = text_width(&self.text, body)
+            .max(text_width(&self.supporting, hint))
+            .max(detail_width);
+        let width = (lines.ceil() + 2.0 * space::TIP_X.px()).min(self.max_width.px());
         rect()
             .component("TooltipBubble")
+            .width(Size::px(width))
             .tw(
                 &tokens,
                 &[

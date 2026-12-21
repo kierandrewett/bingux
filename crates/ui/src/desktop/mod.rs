@@ -32,6 +32,7 @@ mod slider;
 mod symbolic;
 mod status;
 mod symbolic_set;
+mod table;
 mod tooltip;
 
 #[cfg(all(test, feature = "testing"))]
@@ -57,6 +58,9 @@ pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use status::{
     ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,
     activity_indicator_width, notification_badge, status_indicator,
+};
+pub use table::{
+    DeskColumn, DeskHeading, DeskTable, HEADING_HEIGHT, column_widths, desk_table, step as table_step, table_text,
 };
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 
