@@ -11,12 +11,13 @@ appears at once there, and the tests that follow say so.
 
 Differences from the QML shell that remain (parity shots: `~/.cache/bingux-shell-port/parity/wallpaper/INDEX.md`), each with its reason:
 
-* The menu's rows are taller than the QML's 38 px (the card is about 224 px, not 174 px), and its fill is bingux-ui's popover
-  colour, not the QML's translucent #303030 at 0.8. bingux-ui's menu takes its row height and fill from the generic menu tokens,
-  and a desktop skin for menus (rows, hover and press fills from `DeskPaint`) is not part of the desktop components yet. A
-  separate bingux-ui desktop-menu component will fix both; the tests find the rows from the card, not from fixed sizes.
-* The card fades in over 160 ms and out over 120 ms as the QML's does, but it does not also scale from 0.9 about its top middle.
-  Gnoblin pivots a node's scale about the node's middle only; this closes when Gnoblin's node pivot (PR 879) lands.
+* The card fades in over 160 ms and out over 120 ms as the QML's does, but it does not also scale from 0.9 about its top middle
+  (`ShellPopup.qml:97-98,121-129`: `DesktopMenu.qml` sets no reveal origin, so the default one holds). Gnoblin pivots a node's
+  scale about the node's middle only, and a scale about the middle would grow the card from the wrong place; this closes when
+  Gnoblin's node pivot (PR 879) lands.
+* The labels of the reference harness are about 8 % narrower than the shell's: its session has no Adwaita Sans, the shell's face,
+  and falls back to Noto Sans. The card is as wide as its widest label wants and at least 220 px (`TrayMenu.qml:24-35`), so it
+  is 222 px wide with Adwaita Sans (the widest label, "Change Background…", is 158 px wide) and 220 px in the reference.
 * The unset desktop shows Gnoblin's own background colour; the reference harness's compositor had its own. Nothing is drawn by
   the plugin in either.
 * The picture is resampled with Catmull-Rom at the output's pixels; Qt's smooth scaler differs by a few levels at edges. A picture
@@ -374,10 +375,22 @@ def open_menu(session: Session, before, x: int, y: int):
     return popup_box(session, before, opened), opened
 
 
-def row_centre(box: tuple[int, int, int, int], index: int, rows: int = 4) -> int:
-    """The y of the middle of row `index` of the card in `box`: the card has 8 px of padding above and below its equal rows."""
-    _, top, _, bottom = box
-    return round(top + 8 + (bottom - top - 16) * (index + 0.5) / rows)
+# What the card is made of (`TrayMenu.qml:24-35,221,292`, `ShellPopup.qml`): rows 38 px high and 2 px apart, inside 8 px of card, at
+# least 220 px wide (wider when a label wants it), and the 1 px stroke `PanelOutline.qml` draws outside the card, which a screenshot
+# shows as part of it.
+ROW, ROW_GAP, CARD_INSET, STROKE = 38, 2, 8, 1
+CARD_MIN_WIDTH = 220
+CARD_HEIGHT = 4 * ROW + 3 * ROW_GAP + 2 * CARD_INSET
+
+
+def row_centre(box: tuple[int, int, int, int], index: int) -> int:
+    """The y of the middle of row `index` of the card whose box, outer stroke included, is `box`."""
+    return box[1] + STROKE + CARD_INSET + ROW // 2 + (ROW + ROW_GAP) * index
+
+
+def row_probe(box: tuple[int, int, int, int]) -> int:
+    """An x in every row that is clear of its label (the longest ends 150 px into the card): only the row's fill is there."""
+    return box[0] + STROKE + 190
 
 
 def test_a_right_click_on_the_bare_desktop_opens_the_menu_at_the_pointer_and_escape_closes_it(start):
@@ -392,7 +405,12 @@ def test_a_right_click_on_the_bare_desktop_opens_the_menu_at_the_pointer_and_esc
     assert (left, top) == (300, 200) or abs(left - 300) <= 3 and abs(top - 200) <= 3, (
         f"the card's corner is at the pointer: {box}"
     )
-    assert 150 <= right - left <= 300 and 120 <= bottom - top <= 240, f"a card of four rows: {box}"
+    assert bottom - top == CARD_HEIGHT + 2 * STROKE, (
+        f"four rows of 38 px, 2 px apart, in 8 px of card and its 1 px stroke: {box}"
+    )
+    assert CARD_MIN_WIDTH + 2 * STROKE <= right - left <= CARD_MIN_WIDTH + 2 * STROKE + 8, (
+        f"no narrower than 220 px: {box}"
+    )
 
     session.key("Escape")
     closed = session.settled()
@@ -427,13 +445,108 @@ def test_the_menu_keeps_off_the_bottom_and_right_edges(start):
     assert box[3] <= top + height - 112 + 2, f"above the dock's room: {box}"
 
 
+def test_the_card_has_the_qml_s_fill_edges_and_no_shadow(request, start):
+    session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
+    before = session.settled()
+    box, opened = open_menu(session, before, 300, 200)
+    assert box is not None
+    left, top, right, bottom = box
+    flat = request.config.getoption("--renderer") == "software"
+    middle = (top + bottom) // 2
+    behind = before.pixels[..., :3].astype(float)
+    card = opened.pixels[..., :3].astype(float)
+
+    def near(pixel, expected, tolerance, what):
+        assert np.abs(pixel - np.array(expected, dtype=float)).max() <= tolerance, f"{what}: {pixel} is not {expected}"
+
+    # The card's own fill, in the inset between its edge and its rows: `Theme.popupSurface`, rgb 48 at 0.8 over the blurred
+    # picture behind it (a picture that varies slowly), or opaque (the flat palette, composed over rgb 27) with no blur.
+    inset = (middle, left + STROKE + CARD_INSET // 2)
+    if flat:
+        near(card[inset], (44, 44, 44), 2, "the fill is opaque in the flat palette")
+    else:
+        near(card[inset], 0.8 * 48 + 0.2 * behind[inset], 4, "the fill is rgb 48 at 0.8 over the picture")
+
+    # The 1 px stroke outside the card is black at 0.5 (flat: #0b0b0b), and the outline inside the edge is rgb 80 at 0.75 over
+    # what is behind it (flat: opaque, composed over the card).
+    outside, inside = (middle, left), (middle, left + STROKE)
+    if flat:
+        near(card[outside], (11, 11, 11), 3, "the outer stroke")
+        near(card[inside], (71, 71, 71), 3, "the outline")
+    else:
+        near(card[outside], 0.5 * behind[outside], 4, "the outer stroke")
+        near(card[inside], 0.75 * 80 + 0.25 * behind[inside], 6, "the outline")
+
+    # No shadow: nothing changes beyond the stroke.
+    for ring in (3, 6, 12):
+        strip = np.abs(card[top:bottom, left - ring] - behind[top:bottom, left - ring]).max()
+        assert strip <= 2, f"{ring} px left of the card is untouched: {strip}"
+        strip = np.abs(card[bottom + ring - 1, left:right] - behind[bottom + ring - 1, left:right]).max()
+        assert strip <= 2, f"{ring} px under the card is untouched: {strip}"
+
+
+def test_the_arrow_keys_light_the_rows_in_order_and_enter_starts_the_lit_one(start):
+    session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
+    fake_program(session, "bingux-settings", 'printf "%s\\n" "$*" >> /tmp/settings-calls')
+    fake_program(session, "xdg-terminal-exec", "echo terminal >> /tmp/settings-calls")
+    calls = session.root / "tmp" / "settings-calls"
+    before = session.settled()
+    box, _ = open_menu(session, before, 300, 200)
+    assert box is not None
+    probe = row_probe(box)
+
+    def lit() -> list[int]:
+        """The rows whose probe pixel is lighter than the card's own fill: the rows that have the hover fill."""
+        shot = session.settled()
+        fill = shot.pixels[row_centre(box, 0) - ROW // 2 - 1, probe, :3].astype(int)  # the gap above the first row
+        return [
+            index
+            for index in range(4)
+            if int(shot.pixels[row_centre(box, index), probe, :3].astype(int).sum() - fill.sum()) > 20
+        ]
+
+    assert lit() == [], "the menu opens with no row lit"
+    session.key("Down")
+    assert lit() == [0], "Down lights the first row"
+    session.key("Down")
+    assert lit() == [1], "and moves to the next"
+    session.key("Up")
+    assert lit() == [0]
+    session.key("Up")
+    assert lit() == [3], "Up from the first row wraps to the last"
+    session.key("Down")
+    assert lit() == [0], "and Down from the last wraps to the first"
+    session.key("Down")
+    session.key("Return")
+    session.wait_until(lambda: calls.exists(), 10, "the lit row to start its program")
+    assert calls.read_text().splitlines() == [""], "Enter started Bingux Settings, the second row, with no page"
+    assert session.settled().changed_fraction(before, tolerance=4) < 0.002, "and the menu closed"
+
+
+def test_the_pointer_and_the_keyboard_light_a_row_each(start):
+    session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
+    before = session.settled()
+    box, _ = open_menu(session, before, 300, 200)
+    assert box is not None
+    probe = row_probe(box)
+    session.key("Down")
+    session.key("Down")
+    session.move(probe, row_centre(box, 3))
+    shot = session.settled()
+    fill = shot.pixels[row_centre(box, 0) - ROW // 2 - 1, probe, :3].astype(int).sum()
+    lit = [
+        index for index in range(4) if int(shot.pixels[row_centre(box, index), probe, :3].astype(int).sum() - fill) > 20
+    ]
+    assert lit == [1, 3], "the second row from the keyboard and the last from the pointer, at once"
+
+
 def test_choosing_a_row_starts_its_program_with_the_right_arguments(start):
     session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
     fake_program(session, "bingux-settings", 'printf "%s\\n" "$*" >> /tmp/settings-calls')
     fake_program(session, "xdg-terminal-exec", "echo terminal >> /tmp/settings-calls")
     before = session.settled()
     calls = session.root / "tmp" / "settings-calls"
-    # The rows are equal and the card has 8 px of padding, so each is found by where the card is.
+    # The rows are 38 px high and 2 px apart, so each is found by where the card is.
     for index, expected in enumerate(["terminal", "", "display", "background"]):
         box, _ = open_menu(session, before, 300, 200)
         assert box is not None

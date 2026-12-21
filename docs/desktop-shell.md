@@ -639,7 +639,8 @@ wallpaper {
   `program` effects) shows the picture at once. `BINGUX_CONTINUING=1` skips the zoom.
 - Menu: right-click empty desktop. Open Terminal runs `xdg-terminal-exec`; Bingux Settings, Display Settings and Change
   Background… run `bingux-settings` (or `BINGUX_SETTINGS_BIN`) with no page, `display` and `background`. A program that is missing
-  gives a notification such as "Could not open Terminal". Escape and an outside click close the menu, and it opens on the output
+  gives a notification such as "Could not open Terminal". The card is the shell's menu (`bingux_ui::desktop::desk_menu`): Down
+  and Up light the rows, Enter or Space starts the lit one, Escape and an outside click close it, and it opens on the output
   that was clicked.
 
 ## Not Responding dialog
