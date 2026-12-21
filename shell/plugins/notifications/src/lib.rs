@@ -84,7 +84,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let installing = Rc::clone(&hub);
     bingux_shell_host::start(g, move |shell| {
         let caps = Caps::read(shell.stage());
-        installing.install(shell.handle(), &caps);
+        installing.install(shell.handle(), shell.waker(), &caps);
     })?;
     if let Ok(text) = std::fs::read_to_string(state_dir().join("history.json")) {
         hub.restore(&text);

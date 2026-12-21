@@ -92,7 +92,7 @@ fn setup() -> Setup {
     let hub = Hub::new("test", backend.clone(), appearance);
     rig.start();
     let caps: Caps = rig.shell.caps();
-    hub.install(rig.shell.handle(), &caps);
+    hub.install(rig.shell.handle(), rig.shell.waker(), &caps);
     Setup { rig, hub, backend }
 }
 
@@ -204,7 +204,7 @@ fn the_history_is_a_popup_over_a_catcher_and_leaving_it_archives_the_toasts() {
 
 #[test]
 fn clear_all_removes_the_cards_and_tells_the_senders() {
-    let mut s = setup();
+    let s = setup();
     s.hub.received(message(1, "One"), 0, s.rig.now);
     s.hub.received(message(2, "Two"), 1, s.rig.now);
     s.hub.dismiss_all(s.rig.now);
@@ -331,7 +331,7 @@ fn a_click_on_a_card_with_no_default_action_raises_the_window_or_starts_the_appl
 
 #[test]
 fn a_click_on_a_card_with_a_default_action_raises_the_window_and_tells_the_sender() {
-    let mut s = setup();
+    let s = setup();
     s.backend.windows.borrow_mut().push("Files".to_owned());
     let mut with_default = message(1, "Done");
     with_default.actions = vec![Action {

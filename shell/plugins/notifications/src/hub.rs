@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::{
     Border, Caps, Content, Curve, Handle, Hooks, Look, Motion, PopupId, PopupSpec, Rect, Rgba,
-    Shadow,
+    Shadow, Waker,
 };
 use bingux_ui::desktop::{CardFill, HistoryGroup, PopupChrome, Swipe};
 use bingux_ui::embed::{Appearance, Shared};
@@ -119,6 +119,9 @@ struct History {
 struct Core {
     model: Model,
     handle: Option<Handle>,
+    /// Asks the host for a turn: what the hub asks of it from outside a turn (a notification arriving, an export) waits in its
+    /// queue until the host runs one.
+    waker: Option<Waker>,
     backend: Rc<dyn Backend>,
     toasts: Vec<Toast>,
     history: Option<History>,
@@ -202,6 +205,7 @@ impl Hub {
             core: RefCell::new(Core {
                 model: Model::new(session),
                 handle: None,
+                waker: None,
                 backend,
                 toasts: Vec::new(),
                 history: None,
@@ -222,6 +226,14 @@ impl Hub {
         })
     }
 
+    /// Asks the host for a turn, so that what was just queued for it is served now: these entry points are called from the
+    /// notification service, a timer and exports, none of which runs inside a host turn.
+    fn wake(&self) {
+        if let Some(waker) = &self.core.borrow().waker {
+            waker.wake();
+        }
+    }
+
     /// The popups of the toasts that are not leaving, newest first.
     pub fn toast_popups(&self) -> Vec<PopupId> {
         self.core
@@ -234,9 +246,10 @@ impl Hub {
     }
 
     /// The host is up: cards can be opened.
-    pub fn install(&self, handle: Handle, caps: &Caps) {
+    pub fn install(&self, handle: Handle, waker: Waker, caps: &Caps) {
         let mut core = self.core.borrow_mut();
         core.handle = Some(handle);
+        core.waker = Some(waker);
         core.look.flat = !caps.program;
         core.look.reduced |= caps.reduced_motion || !caps.program;
     }
@@ -287,6 +300,7 @@ impl Hub {
     // ---- what comes in ----------------------------------------------------------------------------------------------
 
     pub fn received(&self, incoming: Incoming, received_ms: i64, now: Instant) {
+        self.wake();
         let changes = self
             .core
             .borrow_mut()
@@ -296,17 +310,20 @@ impl Hub {
     }
 
     pub fn closed(&self, id: u32, by_sender: bool, now: Instant) {
+        self.wake();
         let changes = self.core.borrow_mut().model.closed(id, by_sender);
         self.apply(changes, now);
     }
 
     pub fn set_do_not_disturb(&self, on: bool, now: Instant) {
+        self.wake();
         let changes = self.core.borrow_mut().model.set_do_not_disturb(on);
         self.core.borrow().backend.out(Out::DoNotDisturb(on));
         self.apply(changes, now);
     }
 
     pub fn dismiss_all(&self, now: Instant) {
+        self.wake();
         let (ids, changes) = {
             let mut core = self.core.borrow_mut();
             core.clearing_until = None;
@@ -744,6 +761,7 @@ impl Hub {
 
     /// Runs what is due: expiry, closing popups, the ring, "Clear all".
     pub fn advance(&self, now: Instant) {
+        self.wake();
         let changes = self.core.borrow_mut().model.expire(now);
         let due: Vec<(PopupId, bool)> = {
             let mut core = self.core.borrow_mut();
@@ -1028,6 +1046,7 @@ impl Hub {
     }
 
     pub fn open_history(&self, now: Instant) {
+        self.wake();
         if self.history_open() {
             return;
         }
@@ -1157,6 +1176,7 @@ impl Hub {
     }
 
     pub fn close_history(&self, now: Instant) {
+        self.wake();
         let (handle, popup, reduced, out) = {
             let mut core = self.core.borrow_mut();
             let (Some(handle), Some(out)) = (core.handle.clone(), core.backend.output()) else {

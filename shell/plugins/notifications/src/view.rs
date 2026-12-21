@@ -128,6 +128,8 @@ pub fn toast_root(
         scoped(
             v.flat,
             rect()
+                .width(Size::fill())
+                .height(Size::auto())
                 .on_sized(move |event: Event<SizedEventData>| {
                     height.set(event.area.height());
                 })
@@ -163,6 +165,8 @@ pub fn history_root(
         scoped(
             v.flat,
             rect()
+                .width(Size::fill())
+                .height(Size::auto())
                 .padding(Gaps::new(8.0, 12.0, 12.0, 12.0))
                 .on_sized(move |event: Event<SizedEventData>| {
                     height.set(event.area.height());
