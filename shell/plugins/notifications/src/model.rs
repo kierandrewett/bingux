@@ -272,13 +272,14 @@ impl Model {
         }]
     }
 
-    /// The service closed notification `id`. A sender's close removes the card; an expiry keeps it in the history without
-    /// buttons, since the sender was told.
-    pub fn closed(&mut self, id: u32, by_sender: bool) -> Vec<Change> {
+    /// The service closed notification `id`. An expiry keeps the card in the history without buttons, since the sender was
+    /// told. Any other close removes the card: the sender closed it, or the user acted on it (an action closes a
+    /// notification that is not resident).
+    pub fn closed(&mut self, id: u32, expired: bool) -> Vec<Change> {
         let Some(at) = self.position_of_id(id) else {
             return Vec::new();
         };
-        if by_sender {
+        if !expired {
             let entry = self.entries.remove(at);
             return vec![Change::Removed(entry.key)];
         }
@@ -598,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sender_close_removes_and_an_expiry_keeps_without_buttons() {
+    fn any_close_but_an_expiry_removes_and_an_expiry_keeps_without_buttons() {
         let now = Instant::now();
         let mut model = Model::new("s");
         let mut with_action = incoming(1, "Mail");
@@ -609,13 +610,13 @@ mod tests {
         model.received(with_action, 0, now);
         model.received(incoming(2, "Other"), 1, now);
         assert_eq!(model.entries[1].actions.len(), 1);
-        model.closed(1, false);
+        model.closed(1, true);
         assert!(
             model
                 .get("s:1")
                 .is_some_and(|e| e.actions.is_empty() && !e.open)
         );
-        assert_eq!(model.closed(2, true), vec![Change::Removed("s:2".into())]);
+        assert_eq!(model.closed(2, false), vec![Change::Removed("s:2".into())]);
     }
 
     #[test]

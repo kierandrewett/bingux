@@ -344,7 +344,7 @@ pub fn attach(g: &Gnoblin, live: &Rc<Live>, hub: &Rc<Hub>) -> gnoblin::Result<()
         .on_closed(move |_, notification, reason| {
             let id = u32::try_from(notification.id().unwrap_or(0)).unwrap_or(0);
             live.held.borrow_mut().remove(&id);
-            hub.closed(id, reason == CloseReason::Closed, Instant::now());
+            hub.closed(id, reason == CloseReason::Expired, Instant::now());
         })?
         .keep();
     Ok(())

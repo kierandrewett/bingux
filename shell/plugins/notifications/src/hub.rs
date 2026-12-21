@@ -309,9 +309,9 @@ impl Hub {
         self.apply(changes, now);
     }
 
-    pub fn closed(&self, id: u32, by_sender: bool, now: Instant) {
+    pub fn closed(&self, id: u32, expired: bool, now: Instant) {
         self.wake();
-        let changes = self.core.borrow_mut().model.closed(id, by_sender);
+        let changes = self.core.borrow_mut().model.closed(id, expired);
         self.apply(changes, now);
     }
 
