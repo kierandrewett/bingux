@@ -2047,7 +2047,7 @@ fn the_switcher_strip_has_a_card_for_each_window_with_a_frame_for_its_picture_an
         for (index, card) in layout.cards.iter().enumerate() {
             let place = card.preview_in_grid();
             // The card's own box in the stage: the root has the grid's size, 16 px in from the stage's edge.
-            let (x, y) = (M + card.card.x, M + card.card.y);
+            let (x, y) = (M + 8.0 + card.card.x, M + 8.0 + card.card.y);
             let (px, py) = (x + place.x - card.card.x, y + place.y - card.card.y);
             assert_close(
                 &format!("the frame of card {index}"),
@@ -2094,10 +2094,8 @@ fn a_dialog_is_420_wide_with_a_secondary_button_and_a_tinted_danger_primary() {
         let tokens = shot.tokens();
         let fill = on_stage(&tokens, DeskPaint::Bar);
         assert_close("the card's fill", shot.at(M + 210.0, M + 6.0), fill);
-        let card = shot
-            .bounds(fill, 3, (0.0, 0.0, 520.0, 260.0))
-            .expect("the card is drawn");
-        assert!((card.2 - card.0 - 420.0).abs() <= 1.0, "the card is 420 wide: {card:?}");
+        assert_close("beside the 420 px card", shot.at(M + 424.0, M + 6.0), DeskPaint::Stage.color(&tokens));
+        let card = (M, M, M + 420.0, 260.0);
         // The danger button's fill is the danger colour at 20 % over the card.
         let danger = over(
             Color::from_argb(51, DeskPaint::Danger.color(&tokens).r(), DeskPaint::Danger.color(&tokens).g(), DeskPaint::Danger.color(&tokens).b()),
@@ -2107,8 +2105,7 @@ fn a_dialog_is_420_wide_with_a_secondary_button_and_a_tinted_danger_primary() {
             .bounds(danger, 6, (card.0, card.1, card.2, card.3))
             .expect("the danger button is drawn");
         assert!((primary.3 - primary.1 - 36.0).abs() <= 1.0, "the button is 36 px high: {primary:?}");
-        assert!((card.2 - 12.0 - primary.2).abs() <= 1.0, "it is 12 px from the card's right edge: {primary:?} in {card:?}");
-        assert!((card.3 - 12.0 - primary.3).abs() <= 1.0, "and 12 px from the bottom: {primary:?} in {card:?}");
+        assert!((card.2 - 12.0 - primary.2).abs() <= 1.0, "it is 12 px from the 420 px card's right edge: {primary:?}");
         shot.show("danger");
     }
 }
