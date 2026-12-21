@@ -289,14 +289,14 @@ def test_a_tap_of_super_opens_the_card_above_the_middle_and_a_second_closes_it(s
     box = wait_for_card(session, blank)
     session.screenshot("empty")
     x0, y0, x1, y1 = box
-    # The card is 660 wide and 64 tall. Its 1 px outline is no lighter than the session's black wallpaper, so what differs from
-    # the blank screen is the card inside the outline: up to 1 px in from each edge.
-    assert CARD_WIDTH - 2 <= x1 - x0 <= CARD_WIDTH, box
+    # The card is 660 wide and 64 tall; the 1 px stroke the compositor draws outside it is not quite black, so what differs from the
+    # blank screen is the card and that stroke: up to 1 px out from each edge.
+    assert CARD_WIDTH <= x1 - x0 <= CARD_WIDTH + 2, box
     assert abs((x0 + x1) / 2 - width / 2) <= 1, "centred"
     layer = height - BAR - DOCK
     top = BAR + max(16, min(layer * 0.38 - 34, layer - DOCK - 16 - 64))
     assert top - 1 <= y0 <= top + 2, f"the card's top {y0} against {top}"
-    assert 62 <= y1 - y0 <= 64, box
+    assert 64 <= y1 - y0 <= 66, box
     session.key("Super_L")
     wait_for_card(session, blank, present=False)
     session.log_report().assert_clean()
@@ -437,6 +437,32 @@ def test_the_application_menu_opens_on_the_menu_key_and_escape_closes_it_alone(s
     session.key("Return")
     session.wait_until(lambda: daemon.of("activate"), 10, "the activation to reach the daemon")
     assert daemon.of("activate")[0]["resultId"] == "firefox", "Open starts the row the menu was opened on"
+
+
+def test_a_menu_that_was_closed_is_not_there_when_the_card_opens_again(start):
+    session, daemon = start()
+    blank = session.settled().pixels.copy()
+    session.key("Super_L")
+    wait_for_card(session, blank)
+    session.type("fi")
+    session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
+    time.sleep(0.8)
+    plain = session.capture().pixels.copy()
+    session.key("Menu")
+    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is not None, 10, "the menu to be drawn")
+    time.sleep(0.4)
+    session.key("Escape")
+    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is None, 10, "the menu to close")
+    session.key("Escape")
+    wait_for_card(session, blank, present=False)
+    session.key("Super_L")
+    wait_for_card(session, blank)
+    session.type("fi")
+    time.sleep(1.5)
+    # Only the field's caret may differ from the card before the menu (it blinks): a menu is far wider than its 3 px.
+    left = changed_box(plain, session.capture().pixels)
+    assert left is None or left[2] - left[0] <= 4, f"the card opened again with the menu it had before: {left}"
+    session.log_report().assert_clean()
 
 
 def test_a_database_previews_its_table_and_the_chooser_picks_another(start):

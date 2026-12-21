@@ -192,6 +192,10 @@ def main() -> None:
         close(session)
         open_with(session, "notes")
         save(session, directory, "12-search-file-row")
+        # The selection starts on the first application: two rows down it is on the file.
+        for _ in range(2):
+            session.key("Down")
+            time.sleep(0.3)
         session.key("Right")
         time.sleep(2.5)
         save(session, directory, "13-search-file-preview")
@@ -199,6 +203,9 @@ def main() -> None:
         time.sleep(1.0)
         close(session)
         open_with(session, "plan")
+        for _ in range(3):
+            session.key("Down")
+            time.sleep(0.3)
         session.key("Right")
         time.sleep(2.5)
         save(session, directory, "14-search-markdown-preview")
