@@ -38,10 +38,10 @@ pub use blur::Blur;
 pub use content::{Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase};
 pub use curve::Curve;
 pub use gnoblin_stage::GnoblinStage;
+pub use late_waker::LateWaker;
 pub use look::{Border, Caps, Look, Shadow};
 pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
-pub use late_waker::LateWaker;
 pub use run::start;
 pub use shell::{
     Band, Factory, Handle, Hooks, Motion, Outputs, PopupId, PopupMotion, PopupSpec, Shell,
