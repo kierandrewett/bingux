@@ -483,6 +483,8 @@ def test_the_bars_request_event_opens_closes_and_toggles_the_history(start):
     session.wait_until(lambda: not history(session)["open"], 20, "the history to close on the event")
     request(session, "open")
     session.wait_until(lambda: history(session)["open"], 20, "the history to open")
+    # The flag is set when the popup is asked for; the keyboard is the popup's once the compositor has drawn it.
+    session.settled(COLUMN)
     session.key("Escape")
     session.wait_until(lambda: not history(session)["open"], 20, "Escape to close it")
     request(session, "open")
