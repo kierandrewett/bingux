@@ -6,18 +6,18 @@ use std::rc::Rc;
 
 use bingux_ui::calendar::Date;
 use bingux_ui::component::ComponentName;
-use bingux_ui::desktop::{desk_button, desk_icon_button, symbolic_icon};
+use bingux_ui::desktop::{desk_button, desk_icon_button};
 use bingux_ui::embed::view::*;
 use bingux_ui::motion::{slide_pages, use_tween};
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
-    Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, IconSize, Paint,
-    Radius, S2, S4, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded,
-    w_full,
+    Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, Paint, Radius, S2,
+    S4, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded, w_full,
 };
 use bingux_ui::surface::tokens_now;
 
+use super::state_message::{StateMessage, Tone};
 use super::{Actions, CalendarCommand, Ctx};
 use crate::calendar::Event as Appointment;
 use crate::calendar_state::{View, event_time};
@@ -509,7 +509,18 @@ fn agenda_heading(view: &View) -> Element {
 fn agenda_card(view: &View, actions: &Rc<dyn Actions>) -> Element {
     let tokens = tokens_now();
     let events = view.on_day(view.selected);
-    let body: Element = if events.is_empty() {
+    let empty = events.is_empty();
+    // The events keep `Theme.gap` from the card's edge; the message of an empty agenda fills the card and keeps its own room.
+    let mut classes = vec![
+        w_full(),
+        clip(),
+        rounded(Radius::Card),
+        bg(Paint::Desk(DeskPaint::Elevated)),
+    ];
+    if !empty {
+        classes.push(p(S2));
+    }
+    let body: Element = if empty {
         state_message(view)
     } else {
         rect()
@@ -526,78 +537,29 @@ fn agenda_card(view: &View, actions: &Rc<dyn Actions>) -> Element {
     };
     rect()
         .height(Size::px(AGENDA))
-        .tw(
-            &tokens,
-            &[
-                w_full(),
-                p(S2),
-                clip(),
-                rounded(Radius::Card),
-                bg(Paint::Desk(DeskPaint::Elevated)),
-            ],
-        )
+        .tw(&tokens, &classes)
         .child(body)
         .into_element()
 }
 
-/// The agenda's empty states: loading, error, no calendar and no events.
+/// The agenda's empty states (`emptyAgenda`): loading, error, no calendar and no events, as the popup draws them: compact, with the
+/// glyph left of the text, centred in the card.
 fn state_message(view: &View) -> Element {
-    let tokens = tokens_now();
-    let (icon, title, detail, danger) = if view.source.loading {
-        (
-            "x-office-calendar-symbolic",
-            "Loading events\u{2026}",
-            "",
-            false,
-        )
+    let message = if view.source.loading {
+        StateMessage::new(Tone::Neutral, "Loading events\u{2026}").loading()
     } else if view.source.error {
-        (
-            "dialog-error-symbolic",
-            "Could not load events",
-            "Open Calendar to check your accounts.",
-            true,
-        )
+        StateMessage::new(Tone::Danger, "Could not load events")
+            .detail("Open Calendar to check your accounts.")
     } else if view.source.available {
-        (
-            "x-office-calendar-symbolic",
-            "No events",
-            "Nothing is scheduled for this day.",
-            false,
-        )
+        StateMessage::new(Tone::Neutral, "No events")
+            .icon("x-office-calendar-symbolic")
+            .detail("Nothing is scheduled for this day.")
     } else {
-        (
-            "x-office-calendar-symbolic",
-            "No calendar connected",
-            "Add an account or a calendar in your calendar app.",
-            false,
-        )
+        StateMessage::new(Tone::Neutral, "No calendar connected")
+            .icon("x-office-calendar-symbolic")
+            .detail("Add an account or a calendar in your calendar app.")
     };
-    let ink = if danger {
-        DeskPaint::Danger.color(&tokens)
-    } else {
-        DeskPaint::Muted.color(&tokens)
-    };
-    rect()
-        .expanded()
-        .tw(
-            &tokens,
-            &[
-                flex_col(),
-                bingux_ui::style::center(),
-                gap(bingux_ui::style::S1),
-            ],
-        )
-        .maybe_child((!view.source.loading).then(|| {
-            symbolic_icon(icon)
-                .size(IconSize::Control)
-                .colour(ink)
-                .into_element()
-        }))
-        .child(DESK_TEXT_STRONG.label(&tokens, title))
-        .maybe_child(
-            (!detail.is_empty()).then(|| DESK_CAPTION.label(&tokens, detail).into_element()),
-        )
-        .into_element()
+    message.compact().fill().into_element()
 }
 
 /// An event of the agenda: its title, up to two lines, and when (`eventButton`).
