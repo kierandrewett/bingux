@@ -109,11 +109,11 @@ so no host device is involved. The compositor's own socket is the `wayland-N` th
 `shell/host` (the crate `bingux-shell-host`) is the foundation of the Gnoblin shell: surfaces, popups, effects, motion
 and input for a program plugin. It is tested in three tiers (design/shell.md, "Testing"):
 
-| Tier                | Runs                                                    | Command                                                                           |
-| ------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| 1 unit              | Geometry, easing, effects, input, damage, placeholder   | `cargo test --manifest-path shell/Cargo.toml -p bingux-shell-host --lib`          |
-| 2 contract          | The shell on Gnoblin's `FakeCompositor` (`gnoblin-testkit`) | `cargo test --manifest-path shell/Cargo.toml -p bingux-shell-host --test contract` |
-| 3 session           | `hello` in a real headless Gnoblin, screenshots, input  | `GNOBLIN_PREFIX=PREFIX tests/desktop/shell-session.sh [--renderer gles]`          |
+| Tier       | Runs                                                        | Command                                                                            |
+| ---------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 1 unit     | Geometry, easing, effects, input, damage, placeholder       | `cargo test --manifest-path shell/Cargo.toml -p bingux-shell-host --lib`           |
+| 2 contract | The shell on Gnoblin's `FakeCompositor` (`gnoblin-testkit`) | `cargo test --manifest-path shell/Cargo.toml -p bingux-shell-host --test contract` |
+| 3 session  | `hello` in a real headless Gnoblin, screenshots, input      | `GNOBLIN_PREFIX=PREFIX tests/desktop/shell-session.sh [--renderer gles]`           |
 
 Tier 3 on a machine with the tools (a Gnoblin install, Rust, bubblewrap, nsenter, dbus-daemon, grim, wtype, foot, a C
 compiler with wayland-scanner, pytest, Pillow and numpy) is that one command. From another machine, into a proxbox box
@@ -171,16 +171,16 @@ menu costs on an idle machine.
 One run of 100 rounds each (the menu is opened and closed 100 times; each open writes one picture, its first, which is a
 full paint of a new root; the bar's writes are every hover repaint of the button).
 
-| Run | load average at start → end | Picture | render ms: median / p90 / p99 / max | layout / paint / compare, median ms | paint p90 ms |
-| --- | --------------------------- | ------- | ----------------------------------- | ----------------------------------- | ------------ |
-| software, 1 | 17.7 → 34.0 | menu 220x600 | 2.9 / 10.4 / 18.2 / 18.2 | 2.3 / 2.8 / 0.04 | 10.4 |
-| software, 1 | same | bar 2560x64 | 0.5 / 1.5 / 6.2 / 12.5 | 0.03 / 0.4 / 0.07 | 0.9 |
-| software, 2 | 34.3 → 29.6 | menu 440x1200 | 15.3 / 21.7 / 39.6 / 39.6 | 4.1 / 13.9 / 0.32 | 20.6 |
-| software, 2 | same | bar 2560x128 | 0.9 / 2.2 / 14.0 / 35.7 | 0.03 / 0.7 / 0.17 | 1.8 |
-| gles (llvmpipe), 1 | 30.1 → 30.9 | menu 220x600 | 3.1 / 15.0 / 30.6 / 30.6 | 1.7 / 3.0 / 0.04 | 14.9 |
-| gles (llvmpipe), 1 | same | bar 2560x64 | 0.5 / 1.6 / 7.8 / 27.4 | 0.03 / 0.4 / 0.07 | 1.2 |
-| gles (llvmpipe), 2 | 30.1 → 47.5 | menu 440x1200 | 15.8 / 48.2 / 177.7 / 177.7 | 1.7 / 15.1 / 0.15 | 48.0 |
-| gles (llvmpipe), 2 | same | bar 2560x128 | 0.9 / 4.0 / 14.5 / 64.5 | 0.03 / 0.7 / 0.17 | 2.8 |
+| Run                | load average at start → end | Picture       | render ms: median / p90 / p99 / max | layout / paint / compare, median ms | paint p90 ms |
+| ------------------ | --------------------------- | ------------- | ----------------------------------- | ----------------------------------- | ------------ |
+| software, 1        | 17.7 → 34.0                 | menu 220x600  | 2.9 / 10.4 / 18.2 / 18.2            | 2.3 / 2.8 / 0.04                    | 10.4         |
+| software, 1        | same                        | bar 2560x64   | 0.5 / 1.5 / 6.2 / 12.5              | 0.03 / 0.4 / 0.07                   | 0.9          |
+| software, 2        | 34.3 → 29.6                 | menu 440x1200 | 15.3 / 21.7 / 39.6 / 39.6           | 4.1 / 13.9 / 0.32                   | 20.6         |
+| software, 2        | same                        | bar 2560x128  | 0.9 / 2.2 / 14.0 / 35.7             | 0.03 / 0.7 / 0.17                   | 1.8          |
+| gles (llvmpipe), 1 | 30.1 → 30.9                 | menu 220x600  | 3.1 / 15.0 / 30.6 / 30.6            | 1.7 / 3.0 / 0.04                    | 14.9         |
+| gles (llvmpipe), 1 | same                        | bar 2560x64   | 0.5 / 1.6 / 7.8 / 27.4              | 0.03 / 0.4 / 0.07                   | 1.2          |
+| gles (llvmpipe), 2 | 30.1 → 47.5                 | menu 440x1200 | 15.8 / 48.2 / 177.7 / 177.7         | 1.7 / 15.1 / 0.15                   | 48.0         |
+| gles (llvmpipe), 2 | same                        | bar 2560x128  | 0.9 / 4.0 / 14.5 / 64.5             | 0.03 / 0.7 / 0.17                   | 2.8          |
 
 Where the time goes at scale 2 (software, before keeping popup roots, p90 21.7 ms against a 16.7 ms frame): painting the
 440x1200 card is 13.9 ms of the 15.3 ms median (91%, and 20.6 of 21.7 at p90); layout is 4.1 ms; the tile compare is
@@ -201,16 +201,16 @@ it. The box is shared and the load average was 8 to 36 during these runs on 8 co
 more than a few ms from each other (compare the two `base` rows of a scale); only the size of the change is a result.
 The runs were made in this order: base 1, new 1, base 2, new 2, new 2, base 2, new 1, base 1 (`a` first, `b` second).
 
-| Run | load average, start → end | menu render ms: median / p90 / p99 / max | layout / paint median ms |
-| --- | ------------------------- | ---------------------------------------- | ------------------------ |
-| base, scale 1, a | 23.5 → 27.7 | 2.38 / 5.86 / 15.48 / 15.48 | 1.56 / 2.35 |
-| new, scale 1, a | 27.7 → 21.3 | 0.04 / 0.06 / 5.38 / 5.38 | 0.01 / 0.00 |
-| new, scale 1, b | 34.8 → 16.3 | 0.04 / 0.06 / 0.16 / 0.16 | 0.01 / 0.00 |
-| base, scale 1, b | 15.5 → 12.5 | 2.36 / 4.17 / 10.14 / 10.14 | 1.66 / 2.33 |
-| base, scale 2, a | 21.1 → 21.0 | 7.86 / 15.82 / 57.82 / 57.82 | 3.35 / 7.49 |
-| new, scale 2, a | 20.9 → 8.6 | 0.16 / 0.29 / 28.35 / 28.35 | 0.01 / 0.00 |
-| new, scale 2, b | 8.5 → 22.2 | 0.15 / 0.27 / 6.61 / 6.61 | 0.01 / 0.00 |
-| base, scale 2, b | 21.9 → 35.9 | 23.51 / 43.35 / 62.49 / 62.49 | 4.69 / 22.89 |
+| Run              | load average, start → end | menu render ms: median / p90 / p99 / max | layout / paint median ms |
+| ---------------- | ------------------------- | ---------------------------------------- | ------------------------ |
+| base, scale 1, a | 23.5 → 27.7               | 2.38 / 5.86 / 15.48 / 15.48              | 1.56 / 2.35              |
+| new, scale 1, a  | 27.7 → 21.3               | 0.04 / 0.06 / 5.38 / 5.38                | 0.01 / 0.00              |
+| new, scale 1, b  | 34.8 → 16.3               | 0.04 / 0.06 / 0.16 / 0.16                | 0.01 / 0.00              |
+| base, scale 1, b | 15.5 → 12.5               | 2.36 / 4.17 / 10.14 / 10.14              | 1.66 / 2.33              |
+| base, scale 2, a | 21.1 → 21.0               | 7.86 / 15.82 / 57.82 / 57.82             | 3.35 / 7.49              |
+| new, scale 2, a  | 20.9 → 8.6                | 0.16 / 0.29 / 28.35 / 28.35              | 0.01 / 0.00              |
+| new, scale 2, b  | 8.5 → 22.2                | 0.15 / 0.27 / 6.61 / 6.61                | 0.01 / 0.00              |
+| base, scale 2, b | 21.9 → 35.9               | 23.51 / 43.35 / 62.49 / 62.49            | 4.69 / 22.89             |
 
 What the table says: with the root kept, the median open costs 0.04 ms at scale 1 and 0.15 ms at scale 2 (the saved
 frame is copied back; nothing is laid out or painted), and the p90 is 0.06 and 0.28 ms where it was 4 to 6 and 16 to 43
@@ -262,7 +262,7 @@ Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 12); n
 9. Touch reaches a node only through a `Seat.grab` with touch scope according to the schema; a plain tap on a `buffer`
    node was not checked, and the host maps `touch_*` events but has not seen one.
 10. `gnoblinctl window call ID close` (and `kill`) exits 1 with `unknown-member: this object is not a window, workspace or
-    output, and this build serves no method on it`, although `--help` lists them. The harness closes a window by sending
+output, and this build serves no method on it`, although `--help` lists them. The harness closes a window by sending
     its process SIGTERM (`Session.close_window`).
 11. The session's Wayland socket is `gnoblin-wayland.sock` and its IPC socket `gnoblin/ipc.sock`, both in the runtime
     directory; the docs name `WAYLAND_DISPLAY` but not the socket's name. Xwayland needs `/tmp/.X11-unix` to exist.
@@ -376,7 +376,7 @@ that can be done with this framework; "hardware" can only be verified on a real 
 | Settings, headless            | Frame sequences, layout probes                                                 | `settings_binary` (`--snapshot`)    | Partly             | `apps/`: scroll continuity runs by default; layout stability and page slides are `slow`; the rest of `scripts/` (layout-lint, overflow, state, pixel, copy, focus ring, tooltip) is run by `make check`, not by pytest |
 | Files, Taxonomy               | Same probes as Settings                                                        | `--snapshot` binaries               | Not yet            | Covered only by `make check` through `scripts/`                                                                                                                                                                        |
 | Notifications                 | D-Bus `Notify`, OCR of the toast                                               | `desktop`                           | Partly             | `session/test_notifications.py`: server identity, toast drawn and closed. History, gestures, do-not-disturb, actions, images not yet (legacy `notification-*`)                                                         |
-| OSD (volume, brightness)      | Screenshots after a call of the plugin's `osd::show` export                    | `plugins`                           | Partly             | `session/test_osd.py`: appears, size at scales 1.25 to 2, bar fill, timing, click through; the audio service itself needs PipeWire |
+| OSD (volume, brightness)      | Screenshots after a call of the plugin's `osd::show` export                    | `plugins`                           | Partly             | `session/test_osd.py`: appears, size at scales 1.25 to 2, bar fill, timing, click through; the audio service itself needs PipeWire                                                                                     |
 | Audio                         | —                                                                              | needs PipeWire                      | Hardware           | No PipeWire in the sandbox. `audio-meter*`, `audio-osd-feedback` are legacy                                                                                                                                            |
 | Network, Bluetooth, battery   | —                                                                              | needs NetworkManager, BlueZ, UPower | Hardware           | Settings pages run on fakes (headless and in the desktop); real daemons are not reachable by design                                                                                                                    |
 | Capture (screenshot, record)  | —                                                                              | needs PipeWire and portals          | Not yet / hardware | The capture UI could be driven; recording needs PipeWire. Legacy `capture-*`                                                                                                                                           |
