@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups, Placement};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
 use bingux_shell_host::{
     Anchor, Attach, Band, Content, Edge, LateWaker, Outputs, Rect, Size, SurfaceSpec,
 };
@@ -34,10 +34,6 @@ use crate::words;
 
 /// How long the confirmation of a finished service action stays on the Services page.
 const STATUS_SHOWN: std::time::Duration = std::time::Duration::from_secs(4);
-
-/// The room the host keeps clear for the bar's menus: none, because each menu's own request carries the room the shell keeps
-/// (the bar, the dock and the side gaps), and keeping it twice would push a menu 40 px too low.
-const MENU_SAFE: [f32; 4] = [0.0; 4];
 
 /// The bar's height, `Theme.barHeight`.
 pub const BAR_HEIGHT: u32 = 32;
@@ -1020,10 +1016,6 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 popups::card_look(),
                 Some(popups::card_motion()),
             );
-            popups.set_placement(Placement {
-                safe: MENU_SAFE,
-                flip: false,
-            });
             let mut content = EmbedContent::new(
                 move || {
                     // The output may have changed its mode since the bar was made.
