@@ -166,20 +166,19 @@ uses `level / maxLevel`; the percentage uses `level * 100`, so amplified volume
 can correctly show values above 100%. A tick marks normal volume on amplified
 ranges. Negative levels or maxima represent status-only requests.
 
-The shell keeps one request per monitor and replaces it when the next request
-for that monitor arrives. It expires every request after 1.5 seconds, including
-a request whose output is not currently connected. The OSD surface has no
-keyboard focus and an empty pointer region. It cannot block an application
-input event.
+The lock screen keeps one request per monitor and replaces it when the next request for that monitor arrives. It expires every
+request after 1.5 seconds, including a request whose output is not currently connected. Its OSD has no keyboard focus and an
+empty pointer region, so it cannot block an application input event.
 
-The card sits above the dock and uses the shell's surface, radius, and accent.
-It is centred in the desktop area remaining beside the sidebar on that output,
-including while the sidebar opens or closes. Percentages use the same sliding
-counter as dock badges, rolling in the direction of the value change.
-It separates the control name, optional device or mute detail, percentage, and
-level bar. Opening uses the shared scale and fade motion; closing retains the
-content while fading without scaling. Repeated requests replace the content and
-restart the timeout. Reduced motion skips these animations.
+The lock screen's card (`OsdCard.qml`) uses the shell's surface, radius and accent. Percentages use the same sliding counter as
+the dock's badges, rolling in the direction of the value change. It separates the control name, optional device or mute detail,
+percentage and level bar. Opening uses the shared scale and fade motion; closing retains the content while fading without scaling.
+Repeated requests replace the content and restart the timeout. Reduced motion skips these animations.
+
+The desktop's card, the `osd` plugin, is the same design. It is 360 by 100 logical pixels, 120 px above the bottom edge of every
+output (the dock and the sidebar are not plugins yet, so it does not move for them). A card shown while another is up keeps the
+same card: its bar slides to the new level over 120 ms and its count rolls, and the 1.5 second clock restarts. It takes no input:
+a click goes through it. `design/surfaces/osd.md` has the geometry, tokens, motion and the differences from the QML that remain.
 
 ## Notification ownership
 
