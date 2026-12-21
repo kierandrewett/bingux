@@ -107,6 +107,10 @@ pub struct Layer {
     pub version: u64,
     request: Option<Ticket>,
     nodes: Option<Nodes>,
+    /// The version of `picture` every tile of the layer has drawn and written.
+    painted: u64,
+    /// The layer is decoded and wanted on show, and waits for its tiles to be drawn since this time.
+    awaiting: Option<Instant>,
 }
 
 impl Layer {
@@ -118,6 +122,8 @@ impl Layer {
             version: 0,
             request: None,
             nodes: None,
+            painted: 0,
+            awaiting: None,
         }
     }
 
@@ -162,6 +168,8 @@ pub struct Stage {
     pixels: Option<(u32, u32)>,
     serial: u64,
     ops: Vec<Op>,
+    /// Whether a reveal waits until every tile of the layer has drawn its picture (see [`Stage::painted`]).
+    gated: bool,
 }
 
 impl Stage {
@@ -179,6 +187,49 @@ impl Stage {
             pixels: None,
             serial: 0,
             ops: Vec::new(),
+            gated: false,
+        }
+    }
+
+    /// Makes a reveal wait until the tiles of the new picture are all drawn: a picture of many tiles is written over several
+    /// turns, and a layer that faded in meanwhile would show some tiles of the new picture beside tiles of an older one.
+    pub fn set_gated(&mut self, gated: bool) {
+        self.gated = gated;
+    }
+
+    /// The longest a reveal waits for the tiles to be drawn before it goes on anyway.
+    const PAINT_WAIT: Duration = Duration::from_secs(2);
+
+    /// Every tile of `layer` has drawn (and the host has written) `version` of its picture: a reveal waiting for it starts.
+    pub fn painted(&mut self, layer: usize, version: u64, now: Instant) {
+        if version < self.layers[layer].version {
+            return;
+        }
+        self.layers[layer].painted = version;
+        if self.layers[layer].awaiting.take().is_some() {
+            self.reveal_when_painted(layer, now);
+        }
+    }
+
+    /// Reveals `layer` if it is still what is wanted, on the back, with no reveal running.
+    fn reveal_when_painted(&mut self, layer: usize, now: Instant) {
+        let wanted = self.wanted.as_ref().map(|wanted| wanted.id);
+        if self.reveal.is_none()
+            && layer == 1 - self.front
+            && wanted.is_some_and(|id| self.layers[layer].holds(id))
+            && self.layers[layer].status == Status::Ready
+        {
+            self.show(layer, now);
+        }
+    }
+
+    /// Reveals the ready `layer` now, or when its tiles have drawn it when the stage is gated.
+    fn reveal(&mut self, layer: usize, now: Instant) {
+        let layer_state = &mut self.layers[layer];
+        if self.gated && layer_state.nodes.is_some() && layer_state.painted != layer_state.version {
+            layer_state.awaiting.get_or_insert(now);
+        } else {
+            self.show(layer, now);
         }
     }
 
@@ -235,7 +286,11 @@ impl Stage {
     /// known, no reveal runs, and the wanted picture is on a layer, or could not be made (a picture that never loads holds
     /// nothing up). With no picture wanted it is settled as soon as that is known.
     pub fn settled(&self) -> bool {
-        if !self.read || self.pixels.is_none() || self.reveal.is_some() {
+        if !self.read
+            || self.pixels.is_none()
+            || self.reveal.is_some()
+            || self.layers.iter().any(|layer| layer.awaiting.is_some())
+        {
             return false;
         }
         let Some(wanted) = &self.wanted else {
@@ -287,7 +342,7 @@ impl Stage {
                     && ticket.layer == back
                     && wanted.is_some_and(|id| self.layers[back].holds(id))
                 {
-                    self.show(back, now);
+                    self.reveal(back, now);
                 }
             }
             Err(_) => layer.status = Status::Error,
@@ -296,6 +351,15 @@ impl Stage {
 
     /// Ends the reveal when its time has come.
     pub fn advance(&mut self, now: Instant) {
+        for layer in 0..2 {
+            if self.layers[layer]
+                .awaiting
+                .is_some_and(|since| now.saturating_duration_since(since) >= Self::PAINT_WAIT)
+            {
+                self.layers[layer].awaiting = None;
+                self.reveal_when_painted(layer, now);
+            }
+        }
         if self
             .reveal
             .as_ref()
@@ -326,7 +390,7 @@ impl Stage {
             self.request(back);
         }
         if self.layers[back].status == Status::Ready {
-            self.show(back, now);
+            self.reveal(back, now);
         }
     }
 

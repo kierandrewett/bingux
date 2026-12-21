@@ -1,6 +1,7 @@
-//! The program plugin's event loop.
+//! The native plugin's event loop.
 //!
-//! A program plugin has one thread, which the SDK dispatches compositor callbacks and timers on. [`start`] builds a
+//! Every native plugin's callbacks and timers run on the one plugin thread of the compositor's process (`design/shell.md`,
+//! "Native plugins"). Each plugin library has its own copy of this module, so its shell is a thread-local of its own. [`start`] builds a
 //! [`Shell`] over [`GnoblinStage`], keeps it in a thread-local, and drives it from three things only: a callback queued an
 //! event, a [`Waker`](crate::Waker) was woken from another thread, or the one timer the host keeps for
 //! [`Shell::next_wake`] fired. Between those the process is asleep in the SDK's dispatch: an idle bar costs no CPU and writes
@@ -42,8 +43,35 @@ struct Running {
 }
 
 thread_local! {
-    /// The plugin's shell. A program has one plugin thread, so a thread-local is the plugin's state.
+    /// The plugin's shell. Every native plugin shares the one plugin thread, but each library has its own thread-locals, so
+    /// this is the plugin's state.
     static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
+    /// What the plugin asked to be run when its generation retires, last registered first.
+    static SHUTDOWN: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `hook` on the plugin thread when the plugin's generation retires (a reload, the plugin turned off, the compositor
+/// exiting), before the shell is dropped. A plugin puts here whatever must end before its library may be left alone: clearing its
+/// thread-locals, and stopping and joining every thread it started ([`Worker`](crate::Worker)). Hooks run last registered first.
+pub fn on_shutdown(hook: impl FnOnce() + 'static) {
+    SHUTDOWN.with(|hooks| hooks.borrow_mut().push(Box::new(hook)));
+}
+
+/// The generation retires: the plugin's hooks run, then the shell and the follower are dropped, which stops what they own.
+fn shutdown() {
+    let hooks = SHUTDOWN.with(|hooks| std::mem::take(&mut *hooks.borrow_mut()));
+    for hook in hooks.into_iter().rev() {
+        hook();
+    }
+    #[cfg(feature = "embed")]
+    crate::follow::stop();
+    let running = RUNNING.with(|running| running.borrow_mut().take());
+    if let Some(mut running) = running {
+        if let Some(timer) = running.timer.take() {
+            let _ = timer.subscription.unsubscribe();
+        }
+        drop(running);
+    }
 }
 
 /// Takes one turn of the shell and arms the timer for the next one. A turn that finds the shell busy (a callback fired inside
@@ -113,8 +141,8 @@ fn arm(running: &mut Running) {
     }
 }
 
-/// Starts the shell of a program plugin: `build` adds the surfaces, then they appear on every output and the loop runs
-/// until the compositor stops the plugin.
+/// Starts the shell of a native plugin: `build` adds the surfaces, then they appear on every output and the loop runs
+/// until the generation retires, when everything the shell and the plugin hold is dropped ([`on_shutdown`]).
 ///
 /// # Errors
 ///
@@ -124,6 +152,7 @@ where
     F: FnOnce(&mut Shell<GnoblinStage>),
 {
     let host = g.host().clone();
+    let _ = host.on_shutdown(|_| shutdown())?;
     let stage = GnoblinStage::new(g, Rc::new(turn))?;
     let mut shell = Shell::new(stage);
     let poster = host.poster();

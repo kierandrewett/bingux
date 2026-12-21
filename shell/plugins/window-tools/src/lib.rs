@@ -1,5 +1,5 @@
 //! `window-tools`: the window menu, the not-responding dialog, the display labels, the move and resize hint and the first-login
-//! card of the Bingux shell, as one Gnoblin program plugin (`design/surfaces/window-tools.md`).
+//! card of the Bingux shell, as one native Gnoblin plugin (`design/surfaces/window-tools.md`).
 //!
 //! What each does, and what decides it:
 //!
@@ -20,7 +20,7 @@
 //! window-menu false
 //! alerts false
 //! window-tools {
-//!     path "/path/to/bingux-shell-window-tools"
+//!     path "/path/to/libbingux_shell_window_tools.so"
 //! }
 //! ```
 //!
@@ -243,4 +243,10 @@ fn listen(g: &Gnoblin, tools: &Rc<Tools>, desktop: &dyn Desktop) -> gnoblin::Res
 /// The focused window and its top left corner.
 fn tools_focused(g: &Gnoblin) -> Option<(u64, (f64, f64))> {
     Live::new(g).focused()
+}
+
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+#[gnoblin::main]
+fn entry(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
+    run(g)
 }

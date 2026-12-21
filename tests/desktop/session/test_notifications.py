@@ -26,7 +26,7 @@ import time
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -42,7 +42,7 @@ CARD = 384  # the width of a card (hub.rs `CARD`), its right edge 12 px from the
 
 @pytest.fixture
 def binary(plugin_stack):
-    found = plugin_stack.shell_binary("bingux-shell-notifications")
+    found = plugin_stack.shell_plugin("bingux-shell-notifications")
     if found is None:
         pytest.skip("bingux-shell-notifications is not built: `cargo build --manifest-path shell/Cargo.toml`")
     return found
@@ -50,7 +50,7 @@ def binary(plugin_stack):
 
 @pytest.fixture
 def emitter(plugin_stack):
-    found = plugin_stack.shell_binary("bingux-test-panel-emitter")
+    found = plugin_stack.shell_plugin("bingux-test-panel-emitter")
     if found is None:
         pytest.skip("bingux-test-panel-emitter is not built: `cargo build --manifest-path shell/Cargo.toml`")
     return found
@@ -64,7 +64,7 @@ def start(request, plugin_stack, artifact_root, binary, emitter):
     def start(name: str = "", files: dict[str, bytes | str] | None = None, reduced_motion: bool = True) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(program_plugin(PLUGIN, binary), program_plugin(EMITTER, emitter)),
+            plugins=(native_plugin(PLUGIN, binary), native_plugin(EMITTER, emitter)),
             blocks=(Block("notification-toasts", switch=False),),
         )
         label = f"notifications-{request.node.name}{name}"

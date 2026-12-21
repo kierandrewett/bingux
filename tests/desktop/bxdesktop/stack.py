@@ -178,7 +178,7 @@ class Stack:
         return builds[0] if builds else None
 
     def shell_binary(self, name: str) -> Path | None:
-        """A built Gnoblin plugin program of `shell/` (the Cargo target of that workspace, release first), or None."""
+        """A built program of `shell/` that is not a plugin (a test tool; the Cargo target of that workspace, release first), or None."""
         if self.shell_target is None:
             return None
         for profile in ("release", "debug"):
@@ -187,13 +187,14 @@ class Stack:
                 return candidate
         return None
 
-    def shell_library(self, name: str) -> Path | None:
-        """A built native Gnoblin plugin of `shell/native` (`bingux_switcher_keys` is `libbingux_switcher_keys.so`) in the Cargo
-        target of the shell workspace, release first, or None."""
+    def shell_plugin(self, crate: str) -> Path | None:
+        """A built native Gnoblin plugin of `shell/` by its crate name (`bingux-shell-osd` is `libbingux_shell_osd.so`) in the
+        Cargo target of that workspace, release first, or None."""
         if self.shell_target is None:
             return None
+        library = "lib" + crate.replace("-", "_") + ".so"
         for profile in ("release", "debug"):
-            candidate = self.shell_target / profile / f"lib{name}.so"
+            candidate = self.shell_target / profile / library
             if candidate.is_file():
                 return candidate
         return None
@@ -223,7 +224,7 @@ class Stack:
             "gnoblin": str(self.gnoblin_prefix),
             "quickshell": str(self.quickshell),
             "shell_target": str(self.shell_target),
-            "bin:bingux-shell-hello": str(self.shell_binary("bingux-shell-hello")),
+            "plugin:bingux-shell-hello": str(self.shell_plugin("bingux-shell-hello")),
             "shell_dir": str(self.shell_dir),
             "bingux_prefix": str(self.bingux_prefix),
             "cargo_target": str(self.cargo_target),

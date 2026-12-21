@@ -90,7 +90,7 @@ outcomes.
 hardware, whose pictures `grim` reads through `wlr-screencopy`. The harness writes `FILE`
 (`~/.config/gnoblin/config.kdl` of the run's home) from a `SessionConfig` (`bxdesktop/kdl.py`): the renderer
 (`compositor.renderer`, `software` unless a test or `--renderer` says `gles` or `vulkan`) and the plugins that run. A
-bundled plugin is on without a block (`blur`) or opt-in (`safe-areas true`); a program plugin is a block with a `path`.
+bundled plugin is on without a block (`blur`) or opt-in (`safe-areas true`); a native plugin (a library, `cdylib`) is a block with a `path`.
 There is no `init.lua`, no Mutter and no devkit window.
 
 Two desktops can run on it:
@@ -107,13 +107,19 @@ so no host device is involved. The compositor's own socket is the `wayland-N` th
 ## The shell session test
 
 `shell/host` (the crate `bingux-shell-host`) is the foundation of the Gnoblin shell: surfaces, popups, effects, motion
-and input for a program plugin. It is tested in three tiers (design/shell.md, "Testing"):
+and input for a native plugin. It is tested in three tiers (design/shell.md, "Testing"):
 
 | Tier       | Runs                                                        | Command                                                                            |
 | ---------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | 1 unit     | Geometry, easing, effects, input, damage, placeholder       | `cargo test --manifest-path shell/Cargo.toml -p bingux-shell-host --lib`           |
 | 2 contract | The shell on Gnoblin's `FakeCompositor` (`gnoblin-testkit`) | `cargo test --manifest-path shell/Cargo.toml -p bingux-shell-host --test contract` |
 | 3 session  | `hello` in a real headless Gnoblin, screenshots, input      | `GNOBLIN_PREFIX=PREFIX tests/desktop/shell-session.sh [--renderer gles]`           |
+
+Plugins are native libraries (`libbingux_shell_<surface>.so`, built as `cdylib`) that record `NEEDED libgnoblin-core.so.1` and
+`libgnoblin-std.so.1`: `shell-session.sh` points the link at the Gnoblin prefix (`GNOBLIN_CORE_LIB_DIR`, `GNOBLIN_STD_LIB_DIR`,
+`GNOBLIN_SERVICES_LIB_DIR`) and puts `$GNOBLIN_PREFIX/lib` on `LD_LIBRARY_PATH`. Run `cargo test` the same way, with those
+variables set, or the test binaries cannot start. The default list of suites is hello, wallpaper, OSD, notifications, switcher,
+window tools, appearance and teardown.
 
 Tier 3 on a machine with the tools (a Gnoblin install, Rust, bubblewrap, nsenter, dbus-daemon, grim, wtype, foot, a C
 compiler with wayland-scanner, pytest, Pillow and numpy) is that one command. From another machine, into a proxbox box
@@ -128,6 +134,69 @@ The contract tests assert what pixels cannot show: bands and places of nodes, ro
 order (and its absence of a `program` on the software renderer), timed writes with sampled curves, the keyboard focus and
 grab a popup takes and gives back (and does not take back from a window the user chose meanwhile), a debounce of output
 changes, and that an idle shell sends no transaction at all.
+
+### The turn budget
+
+Every native plugin's callbacks run on one thread. The host times each turn and logs, always, `shell: slow turn` for a turn whose
+CPU time, picture writes apart, passes 5 ms, and `shell: slow write` for a write over 6 ms of CPU time for each million pixels
+plus 1 ms (`design/shell.md`, "Native plugins"). `shell-session.sh` runs every session suite, then `shell-budget.py` over the sessions' logs: it counts those lines and, with
+`BINGUX_BUDGET_GATE=1` (an idle machine), fails the run on any; on a busy machine the counts are a report. `BINGUX_SHELL_TIMING=1` logs every turn that painted (`shell-turn`) and each
+node's first picture (`shell-first-paint`), and `BINGUX_SHELL_TURN_BUDGET_MS` changes the budget for an experiment.
+
+- `tests/desktop/shell-turns.py` starts the wallpaper, OSD, notifications, switcher and window tools in one session and drives each
+  surface through phases, then reports for each phase and plugin the CPU time of a turn (median, 90th percentile, worst), the
+  wall time, the render and picture-write parts and the busy share of the thread:
+  `shell-turns.py --renderer software --scale 2 --mode 1920x1080 --out turns.json`.
+- `tests/desktop/shell-memory.py` adds the five plugins one at a time to a session and reads `smaps_rollup` of every process of the
+  session, idle and after each surface has been used once.
+
+### The turn budget on an idle machine
+
+The shared build machine runs at a load of 20 to 33 on 8 cores, which inflates every CPU time, so it records the turns of each suite
+but the budget is judged on an idle one: `shell-turns.py` and `shell-budget.py` run on a 16-core desktop with a load average of 2.0
+to 3.4, against release libraries built on the build machine, software renderer, headless session, 1920x1080 at scale 1 and 2 and
+3840x2160 at scale 1, all five plugins loaded together. CPU time of the plugin thread (picture writes counted apart):
+
+| Turn                                    | CPU time on the idle machine                                                             |
+| --------------------------------------- | ---------------------------------------------------------------------------------------- |
+| OSD card repaint                        | 0.4 to 0.6 ms (render 0.1 to 0.2, write 0.02 to 0.06)                                    |
+| Switcher strip repaint                  | 0.4 to 1.1 ms (write 0.04 to 0.2)                                                        |
+| Toast repaint                           | 1.1 to 1.9 ms median                                                                     |
+| A toast arriving                        | 5.0 to 5.7 ms (layout 2.2 ms, paint 0.7 to 5.4 ms): **just over 5 ms** at scale 2 and 4K |
+| First card of the OSD                   | 16.6 to 17.4 ms: **over**, render 0.2 ms, the rest is outside render and writes          |
+| First window menu or dialog             | 8.7 to 8.9 ms: **over**, render 0.04 ms                                                  |
+| Wallpaper picture, 1080p, one tile      | 4.3 to 5.4 ms; write 3.1 to 4.3 ms of it (about 1.9 ms per Mpx)                          |
+| Wallpaper picture, 4K, nine paced tiles | six turns of 4.7 to 5.4 ms; each write 2.1 to 3.9 ms                                     |
+
+What is over the budget on the idle machine, and the cause as far as it is known: the first card of the OSD and the first menu of
+the window tools each spend 9 to 17 ms in the turn outside render, the picture write, the stage calls and the shell's events and
+requests, which is the first `tick` of a root made a moment before (its first pump: building the tree, loading the icons on the
+plugin thread). Nothing splits that work across turns today; the host now times `tick` apart (`tick_us` in the turn lines), and
+what would cut it is loading a root's icons off the plugin thread in bingux-ui and giving a first pump a limit. They are listed as
+failing by `shell-budget.py` rather than hidden by a larger budget.
+
+### Memory of the native build
+
+`shell-memory.py --renderer software`, release build, one headless session for each set of plugins, `Pss` from
+`/proc/PID/smaps_rollup` of the compositor's process (KiB; the plugins are libraries in it, so a plugin's share is the growth when it
+is added). Idle is 6 s after the plugins run; used is after each surface showed a card, a toast, the history and the first-login card once.
+
+| Plugins in the session                      | Compositor Pss idle | Added (idle) | Compositor Pss used | Pss_Anon idle | Pss_File idle |
+| ------------------------------------------- | ------------------: | -----------: | ------------------: | ------------: | ------------: |
+| none (the compositor, its services running) |              49,825 |            - |              49,820 |        12,456 |        37,369 |
+| + wallpaper                                 |              88,694 |       38,869 |              88,687 |        41,196 |        47,498 |
+| + OSD                                       |              95,581 |        6,887 |              98,911 |        45,920 |        45,009 |
+| + notifications                             |             104,424 |        8,843 |             118,587 |        46,984 |        52,788 |
+| + switcher                                  |             113,573 |        9,149 |             129,887 |        48,140 |        60,781 |
+| + window tools (all five)                   |             136,498 |       22,925 |             155,291 |        59,232 |        72,614 |
+
+The five plugins add 86.7 MB idle and 105.5 MB after use to the compositor. The preview of the program build (`README-run.txt`
+of the devkit preview, `Pss`) had these same five as processes of 56.4, 24.8, 18.9, 17.2 and 26.6 MB: 143.9 MB, with the compositor
+at 173.8 MB beside them. The first plugin pays for the text engine and fonts it shares with nothing (38.9 MB for the wallpaper,
+which also holds the decoded picture); every plugin library has its own Skia, so the libraries' own pages add up (`Pss_File` 35 MB
+more with five). Each plugin also starts a `gsettings monitor` child (about 0.9 MB each) through the host's appearance follower.
+The compositor's services process and the session's other processes are not in the table. The machine was shared and
+unevenly loaded, so a run is a sample, not a limit.
 
 ### Where it stands
 

@@ -8,10 +8,11 @@
 //! - The **decode** thread covers an output's pixels with a file ([`crate::decode`]), one request at a time, newest last.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
+use bingux_shell_host::Worker;
 use gnoblin::{LogLevel, Poster};
 
 use crate::decode::cover_file;
@@ -29,8 +30,14 @@ struct Request {
 }
 
 /// The threads, from the plugin's side.
+///
+/// Dropping it stops and joins both threads ([`Worker`]): the source thread sleeps on its stop flag, and the decode thread's
+/// channel is closed. A decode in progress cannot be interrupted, so the join waits for it up to the host's limit and its answer
+/// is not posted.
 pub struct Workers {
-    decode: Sender<Request>,
+    decode: Arc<Mutex<Option<Sender<Request>>>>,
+    _decode: Worker,
+    _source: Worker,
 }
 
 /// A file's modification time and size: what tells that it changed.
@@ -47,9 +54,16 @@ impl Workers {
     /// A thread could not be started.
     pub fn start(poster: Poster) -> std::io::Result<Self> {
         let (decode, requests) = mpsc::channel::<Request>();
-        std::thread::Builder::new()
-            .name("wallpaper-decode".to_owned())
-            .spawn(move || {
+        let decode = Arc::new(Mutex::new(Some(decode)));
+        let closer = Arc::clone(&decode);
+        let decode_poster = poster;
+        let decoding = Worker::spawn(
+            "wallpaper-decode",
+            move || {
+                closer.lock().unwrap_or_else(PoisonError::into_inner).take();
+            },
+            move |stop| {
+                let poster = decode_poster;
                 while let Ok(mut request) = requests.recv() {
                     // Only the newest request of a burst is worth the time.
                     while let Ok(newer) = requests.try_recv() {
@@ -76,17 +90,22 @@ impl Workers {
                             &format!("wallpaper: the picture could not be made: {error}"),
                         ),
                     }
+                    if stop.is_set() {
+                        break;
+                    }
                     let _ = poster.post(move |_| crate::decoded(ticket, result, Instant::now()));
                 }
-            })?;
-        std::thread::Builder::new()
-            .name("wallpaper-source".to_owned())
-            .spawn(move || {
+            },
+        )?;
+        let sourcing = Worker::spawn(
+            "wallpaper-source",
+            || {},
+            move |stop| {
                 let file = source::preferences_file();
                 let mut seen = None;
                 let mut setting: Option<String> = None;
                 let mut first = true;
-                loop {
+                while !stop.is_set() {
                     let now = stamp(&file);
                     if first || now != seen {
                         seen = now;
@@ -118,15 +137,29 @@ impl Workers {
                         }
                         first = false;
                     }
-                    std::thread::sleep(POLL);
+                    if stop.sleep(POLL) {
+                        break;
+                    }
                 }
-            })?;
-        Ok(Self { decode })
+            },
+        )?;
+        Ok(Self {
+            decode,
+            _decode: decoding,
+            _source: sourcing,
+        })
     }
 }
 
 impl Backend for Workers {
     fn decode(&self, ticket: Ticket, path: PathBuf) {
-        let _ = self.decode.send(Request { ticket, path });
+        if let Some(decode) = self
+            .decode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = decode.send(Request { ticket, path });
+        }
     }
 }

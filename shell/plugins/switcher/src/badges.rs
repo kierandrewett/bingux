@@ -14,11 +14,11 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::thread;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use bingux_shell_host::{Stop, Worker};
 use serde_json::Value;
 
 use crate::apps::AppInfo;
@@ -234,52 +234,96 @@ fn meter_program() -> String {
         .unwrap_or_else(|| "bingux-audio-meter".to_owned())
 }
 
-/// One run of the meter: its lists go to `update` until it ends. Returns whether it could start.
-fn run_meter(program: &str, update: &dyn Fn(Vec<Stream>)) -> std::io::Result<()> {
-    let mut child = Command::new(program)
+/// One run of the meter: its lists go to `update` until it ends or `stop` is set (the child is killed then, which ends the read).
+/// `child` holds the running child so that [`start_meter`]'s wake-up can kill it.
+fn run_meter(
+    program: &str,
+    update: &dyn Fn(Vec<Stream>),
+    child: &Mutex<Option<Child>>,
+    stop: &Stop,
+) -> std::io::Result<()> {
+    let mut started = Command::new(program)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .stdin(Stdio::null())
         .spawn()?;
-    if let Some(output) = child.stdout.take() {
+    let output = started.stdout.take();
+    {
+        let mut slot = child.lock().unwrap_or_else(PoisonError::into_inner);
+        if stop.is_set() {
+            let _ = started.kill();
+        }
+        *slot = Some(started);
+    }
+    if let Some(output) = output {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             if let Some(streams) = parse_streams(&line) {
                 update(streams);
             }
         }
     }
-    let _ = child.wait();
+    let ended = child.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(mut ended) = ended {
+        let _ = ended.wait();
+    }
     Ok(())
 }
 
-/// Starts the thread that keeps the meter running. `post` runs a closure on the plugin's thread, where `update` is called with
-/// each list; an empty list follows the end of the meter.
+/// Starts the thread that keeps the meter running, and answers the [`Worker`] that owns it: dropping it kills the meter and joins
+/// the thread. `post` runs a closure on the plugin's thread, where `update` is called with each list; an empty list follows the
+/// end of the meter.
 pub fn start_meter(
     post: impl Fn(Box<dyn FnOnce() + Send>) + Send + Sync + 'static,
     update: fn(Vec<Stream>),
-) {
+) -> Option<Worker> {
     let post = Arc::new(post);
-    let spawned = thread::Builder::new()
-        .name("switcher-audio".to_owned())
-        .spawn(move || {
+    let child: Arc<Mutex<Option<Child>>> = Arc::default();
+    let killer = Arc::clone(&child);
+    let spawned = Worker::spawn(
+        "switcher-audio",
+        move || {
+            if let Some(running) = killer
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_mut()
+            {
+                let _ = running.kill();
+            }
+        },
+        move |stop| {
             let program = meter_program();
             let mut reported = false;
-            loop {
+            while !stop.is_set() {
                 let post_each = Arc::clone(&post);
-                let result = run_meter(&program, &move |streams| {
-                    post_each(Box::new(move || update(streams)));
-                });
+                let result = run_meter(
+                    &program,
+                    &move |streams| {
+                        post_each(Box::new(move || update(streams)));
+                    },
+                    &child,
+                    stop,
+                );
                 if let Err(error) = result
                     && !std::mem::replace(&mut reported, true)
                 {
                     eprintln!("switcher: {program} did not start, so no card shows sound: {error}");
                 }
+                if stop.is_set() {
+                    break;
+                }
                 post(Box::new(move || update(Vec::new())));
-                thread::sleep(RESTART);
+                if stop.sleep(RESTART) {
+                    break;
+                }
             }
-        });
-    if let Err(error) = spawned {
-        eprintln!("switcher: the audio meter could not start: {error}");
+        },
+    );
+    match spawned {
+        Ok(worker) => Some(worker),
+        Err(error) => {
+            eprintln!("switcher: the audio meter could not start: {error}");
+            None
+        }
     }
 }
 

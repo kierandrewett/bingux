@@ -1,6 +1,6 @@
 [package]
 name = "bingux-shell-window-tools"
-description = "The window tools of the Bingux shell, as a Gnoblin program plugin: the window menu, the not-responding dialog, the display labels, the move and resize hint and the first-login card."
+description = "The window tools of the Bingux shell, as a native Gnoblin plugin: the window menu, the not-responding dialog, the display labels, the move and resize hint and the first-login card."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,10 +10,7 @@ publish = false
 [lib]
 name = "bingux_shell_window_tools"
 path = "src/lib.rs"
-
-[[bin]]
-name = "bingux-shell-window-tools"
-path = "src/main.rs"
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bingux-shell-host = { path = "../../host", features = ["embed"] }

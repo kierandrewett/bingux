@@ -789,12 +789,16 @@ impl Core {
             let mut busy = self.process_focus();
             busy |= self.process_chunks();
             self.runner.handle_events_immediately();
+            let began = std::time::Instant::now();
             let mutations = self.runner.sync_and_update();
+            super::pump_stage(0, began);
             let empty = mutations.is_empty();
             let scale = self.scale as f32;
+            let began = std::time::Instant::now();
             let result = self
                 .runner
                 .run_in(|| self.tree.borrow_mut().apply_mutations(mutations, scale));
+            super::pump_stage(1, began);
             if result.needs_render {
                 self.render_needed = true;
             }
@@ -803,13 +807,17 @@ impl Core {
                 self.link.focus.borrow_mut().replace(strategy);
                 busy = true;
             }
+            let began = std::time::Instant::now();
             if self.fonts.catch_up() {
                 let mut tree = self.tree.borrow_mut();
                 tree.layout.reset();
                 tree.text_cache.reset();
                 self.render_needed = true;
             }
+            super::pump_stage(2, began);
+            let began = std::time::Instant::now();
             self.measure();
+            super::pump_stage(3, began);
             self.commit_accessibility();
             if empty && !busy && !result.needs_render {
                 break;

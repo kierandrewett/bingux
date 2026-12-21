@@ -29,6 +29,7 @@ use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
 use crate::stage::{Event, GrabId, GrabScope, Level, Nid, OutputInfo, Picture, Stage, Timed, Val};
+use crate::timing::{self, Over, Painted, Part, Timing};
 
 /// How long a burst of output changes is waited out before the nodes follow it.
 pub const SETTLE: Duration = Duration::from_millis(30);
@@ -732,6 +733,11 @@ pub struct Shell<S: Stage> {
     /// Set when a request was queued and a turn asked for; cleared at the end of the turn that serves it.
     asked: Arc<AtomicBool>,
     notify: Arc<dyn Fn() + Send + Sync>,
+    timing: Timing,
+    /// A pane was left owed a picture because its turn was used up: the next turn is due at once.
+    deferred: bool,
+    /// The pixels of pictures written so far in this turn (all its rounds).
+    turn_pixels: u64,
     on_wake: Option<Box<dyn FnMut()>>,
 }
 
@@ -764,8 +770,21 @@ impl<S: Stage> Shell<S> {
             woken: Arc::new(AtomicBool::new(false)),
             asked: Arc::new(AtomicBool::new(false)),
             notify: Arc::new(|| {}),
+            timing: Timing::default(),
+            deferred: false,
+            turn_pixels: 0,
             on_wake: None,
         }
+    }
+
+    /// Sets the CPU time a turn may take before it is logged as a slow turn (`timing::BUDGET`, or `BINGUX_SHELL_TURN_BUDGET_MS`).
+    pub fn set_turn_budget(&mut self, budget: Duration) {
+        self.timing.set_budget(budget);
+    }
+
+    /// Sets the CPU time a picture write may take for each million pixels before it is logged as a slow write.
+    pub fn set_write_budget(&mut self, ms_per_mpx: f64) {
+        self.timing.set_write_budget(ms_per_mpx);
     }
 
     /// The way back to the host, for contents.
@@ -897,6 +916,33 @@ impl<S: Stage> Shell<S> {
         if !self.started {
             return;
         }
+        self.timing.begin();
+        self.turn_pixels = 0;
+        self.pump_rounds(now);
+        if let Some((over, line)) = self.timing.end() {
+            match over {
+                Over::Turn => {
+                    let budget = self.timing.budget().as_micros();
+                    self.log(
+                        Level::Warn,
+                        &format!(
+                            "shell: slow turn (budget {budget} us of cpu, writes apart): {line}"
+                        ),
+                    );
+                }
+                Over::Write => self.log(
+                    Level::Warn,
+                    &format!(
+                        "shell: slow write ({} ms of cpu for each million pixels at most): {line}",
+                        timing::WRITE_MS_PER_MPX
+                    ),
+                ),
+                Over::Nothing => self.log(Level::Info, &format!("shell-turn {line}")),
+            }
+        }
+    }
+
+    fn pump_rounds(&mut self, now: Instant) {
         if self.woken.swap(false, Ordering::AcqRel) {
             if let Some(handler) = self.on_wake.as_mut() {
                 handler();
@@ -906,22 +952,30 @@ impl<S: Stage> Shell<S> {
             }
         }
         for round in 0..MOST_ROUNDS {
+            let began = Instant::now();
             let events = self.stage.take_events();
             let mut busy = !events.is_empty();
             for event in events {
                 self.event(event, now);
             }
+            self.timing.part(Part::Events, began);
             if self.settle.is_some_and(|due| due <= now) {
+                let began = Instant::now();
                 self.settle = None;
                 self.reconcile();
                 busy = true;
+                self.timing.part(Part::Reconcile, began);
             }
+            let began = Instant::now();
             for (node, input) in self.input.due_repeats(now) {
                 self.deliver(node, &input);
                 busy = true;
             }
             self.run_deadlines(now);
+            self.timing.part(Part::Deadlines, began);
+            let began = Instant::now();
             busy |= self.serve_requests(now);
+            self.timing.part(Part::Requests, began);
             busy |= self.paint(now, round == 0);
             if !busy {
                 break;
@@ -934,6 +988,9 @@ impl<S: Stage> Shell<S> {
     /// frame or a closing popup's deadline. `None` when everything is still.
     pub fn next_wake(&self) -> Option<Instant> {
         let mut wake = self.settle;
+        if self.deferred {
+            wake = Some(Instant::now());
+        }
         let mut sooner = |at: Option<Instant>| {
             if let Some(at) = at {
                 wake = Some(wake.map_or(at, |current| current.min(at)));
@@ -2555,23 +2612,38 @@ impl<S: Stage> Shell<S> {
             .collect();
         let mut wrote = false;
         let mut lost = Vec::new();
+        self.deferred = false;
         for node in nodes {
+            // A turn paints what fits its slice and leaves the rest owed: other plugins share the thread. The first pane of a turn
+            // is always painted, so a picture bigger than the slice still gets made.
+            if self.turn_pixels > 0
+                && (self.turn_pixels >= timing::PIXELS_PER_TURN
+                    || self.timing.elapsed() >= timing::SLICE)
+            {
+                self.deferred = true;
+                break;
+            }
             let Some(pane) = self.panes.get_mut(&node) else {
                 continue;
             };
             let owed = std::mem::replace(&mut pane.owed, Owed::Nothing);
+            let tick_started = Instant::now();
             pane.content.tick(now);
+            self.timing.part(Part::Tick, tick_started);
+            let render_started = Instant::now();
             let damage = if pane.draws {
                 pane.content.render(&mut pane.frame)
             } else {
                 Damage::none()
             };
+            let render = render_started.elapsed();
             let label = pane.content.label();
             if label != pane.label {
                 pane.label.clone_from(&label);
                 let _ = self.stage.set(node, "label", Val::Text(label));
             }
             if damage.is_empty() && owed != Owed::Whole {
+                self.timing.rendered(render, timing::take_stages());
                 continue;
             }
             let rects = if owed == Owed::Whole {
@@ -2585,7 +2657,26 @@ impl<S: Stage> Shell<S> {
                 rows: pane.frame.rows(),
                 damage: &rects,
             };
-            match self.stage.set_pixels(node, &picture) {
+            let write_started = Instant::now();
+            let write_cpu = timing::thread_cpu();
+            let written = self.stage.set_pixels(node, &picture);
+            let write_cpu = timing::thread_cpu().saturating_sub(write_cpu);
+            self.turn_pixels += u64::from(picture.width) * u64::from(picture.height);
+            let parts = Painted {
+                render,
+                stages: timing::take_stages(),
+                write: write_started.elapsed(),
+                write_cpu,
+                pixels: picture_pixels(&picture),
+                picture: u64::from(picture.width) * u64::from(picture.height),
+            };
+            if let Some(first) = self.timing.painted(node, &parts) {
+                self.stage.log(
+                    Level::Info,
+                    &format!("shell-first-paint {}", first.line(node)),
+                );
+            }
+            match written {
                 Ok(()) => wrote = true,
                 // The node is gone for good: writing again can only fail again, so the picture is not owed any more.
                 Err(error) if error.is_gone() => lost.push(node),
@@ -2603,6 +2694,19 @@ impl<S: Stage> Shell<S> {
             self.node_gone(node, now);
         }
         wrote || settled
+    }
+}
+
+/// The pixels a write names: the area of its damage, or the whole picture when it lists none.
+fn picture_pixels(picture: &Picture<'_>) -> u64 {
+    if picture.damage.is_empty() {
+        u64::from(picture.width) * u64::from(picture.height)
+    } else {
+        picture
+            .damage
+            .iter()
+            .map(|rect| u64::from(rect[2]) * u64::from(rect[3]))
+            .sum()
     }
 }
 

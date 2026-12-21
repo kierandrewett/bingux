@@ -1,4 +1,4 @@
-//! `panel-peer`: a program plugin that plays the part of whichever plugin owns a panel, so a session test can check what a
+//! `panel-peer`: a native plugin that plays the part of whichever plugin owns a panel, so a session test can check what a
 //! surface asks of its peers and how it answers theirs (`design/shell.md`, "Plugin events").
 //!
 //! It exports four functions, called with `gnoblinctl plugin call`:

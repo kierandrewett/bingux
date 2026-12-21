@@ -1,7 +1,7 @@
 """The `config.kdl` of a test session.
 
 Gnoblin reads one KDL file (`gnoblin --config FILE`). A session test says what it wants running, and `render` writes the file:
-bundled plugins are switched on or off by name, a plugin that is a program or a library is pointed at its file with `path`,
+bundled plugins are switched on or off by name, a plugin that is a library is pointed at its file with `path`,
 and everything else a block holds is the plugin's own setting. Nothing is parsed back: the harness only ever writes.
 
 A value is written the way KDL spells it: strings in double quotes with `\\` and `\"` escaped, numbers and booleans bare.
@@ -54,8 +54,9 @@ class Block:
         return out
 
 
-def program_plugin(name: str, path: Path, **settings: Value) -> Block:
-    """A plugin that is a program or a library at `path`, with its own settings (`popup_width=400` is `popup-width 400`)."""
+def native_plugin(name: str, path: Path, **settings: Value) -> Block:
+    """A plugin that is a library at `path` (a `cdylib`, loaded into the compositor), with its own settings (`popup_width=400` is
+    `popup-width 400`)."""
     pairs = (("path", path), *((key.replace("_", "-"), value) for key, value in settings.items()))
     return Block(name, tuple(pairs))
 
