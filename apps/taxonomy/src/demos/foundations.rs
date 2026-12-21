@@ -823,6 +823,43 @@ pub const MOTION: &[Spec] = &[
             )))
             .into_element()
     }),
+    // The page slides out and the next slides in from the side the caller says, dimming a little on the way, as the
+    // calendar's months do. The arrows pick the side.
+    Spec::live("Slide pages", || {
+        let mut page = use_state(|| 0_i32);
+        let mut side = use_state(|| 1_i32);
+        vstack(S2)
+            .child(
+                hstack(S2)
+                    .child(
+                        action_button("Previous", move |_| {
+                            side.set(-1);
+                            page.set(page() - 1);
+                        })
+                        .compact(),
+                    )
+                    .child(
+                        action_button("Next", move |_| {
+                            side.set(1);
+                            page.set(page() + 1);
+                        })
+                        .compact(),
+                    ),
+            )
+            .child(
+                rect().width(Size::px(240.0)).child(
+                    slide_pages(
+                        page() as u64,
+                        styled_label(
+                        typography::BODY,
+                            format!("Page {}, with a line of text that fills the width of the box.", page()),
+                        ),
+                    )
+                    .direction(side()),
+                ),
+            )
+            .into_element()
+    }),
     // The digits roll as the shell clock's do: each one that changes slides in
     // a clipped column of its own, up for a value that went up and down for
     // one that went down. The text around a number never moves while it counts.
