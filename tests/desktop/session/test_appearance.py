@@ -115,10 +115,18 @@ def test_the_open_menu_follows_too(start):
     gsettings(session, "color-scheme", "'prefer-dark'")
     session.wait_until(lambda: bar_is(session, light=False), 30, "the bar to be dark")
     closed = session.settled(MENU)
-    session.click(48, 16)
-    session.wait_until(
-        lambda: closed.changed_fraction(session.capture(), MENU, tolerance=1) > 0.1, 30, "the menu to open"
-    )
+    for _ in range(3):
+        # A click that lands while the bar is drawing again after the settings were read is lost: ask again.
+        session.click(48, 16)
+        try:
+            session.wait_until(
+                lambda: closed.changed_fraction(session.capture(), MENU, tolerance=1) > 0.1, 6, "the menu to open"
+            )
+            break
+        except TimeoutError:
+            continue
+    else:
+        raise AssertionError("the menu did not open")
     dark = brightness(session.capture().mean_colour(MENU))
     session.screenshot("menu-dark")
     gsettings(session, "color-scheme", "'prefer-light'")
