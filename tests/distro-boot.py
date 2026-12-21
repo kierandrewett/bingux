@@ -142,7 +142,6 @@ def main():
                     attempts=60,
                 )
                 probe("session compositor runs as the user", f"pgrep -c -u {LIVE_USER} -x gnoblin", count)
-                probe("session wallpaper service runs", f"pgrep -c -u {LIVE_USER} -f bingux-wallpaper", count)
                 probe(
                     "status service runs in the session",
                     f"pgrep -c -u {LIVE_USER} -x bingux-statusd",
@@ -191,7 +190,9 @@ def main():
                 # Log out: the live desktop ends and the session's processes are gone.
                 vm.recorder.mark("logout requested")
                 report.append(
-                    "$ gnoblinctl session logout\n" + vm.run_as(LIVE_USER, "gnoblinctl session logout", timeout=30) + "\n"
+                    "$ gnoblinctl session logout\n"
+                    + vm.run_as(LIVE_USER, "gnoblinctl session logout", timeout=30)
+                    + "\n"
                 )
                 probe(
                     "user session ends on log out",

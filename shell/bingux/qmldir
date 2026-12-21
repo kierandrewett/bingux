@@ -18,7 +18,6 @@ CalendarEvents 1.0 CalendarEvents.qml
 CalendarMonthGrid 1.0 CalendarMonthGrid.qml
 ControlCentre 1.0 ControlCentre.qml
 Dock 1.0 Dock.qml
-Wallpaper 1.0 Wallpaper.qml
 DockFolderIcon 1.0 DockFolderIcon.qml
 DockFolderPopup 1.0 DockFolderPopup.qml
 DockTooltip 1.0 DockTooltip.qml
@@ -68,7 +67,6 @@ StatusIndicator 1.0 StatusIndicator.qml
 Tray 1.0 Tray.qml
 TrayMenu 1.0 TrayMenu.qml
 WindowMenu 1.0 WindowMenu.qml
-DesktopMenu 1.0 DesktopMenu.qml
 TerminalSidebar 1.0 TerminalSidebar.qml
 BarControlSurface 1.0 BarControlSurface.qml
 DockActivity 1.0 DockActivity.qml

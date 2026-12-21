@@ -87,6 +87,24 @@ PHONE = lint.PHONE
 # rot. A control that is the same everywhere belongs in `ALLOW` (state_checks/mod.rs).
 ALLOWED: list[dict] = [
     {
+        "rule": "state-hover",
+        "capture": r":controls_desktop-controls",
+        "where": r"SessionSlider",
+        "why": "Matches the shell's SessionSlider, which has no hover state (SessionSlider.qml: the handle and track do not change under the pointer).",
+    },
+    {
+        "rule": "state-press",
+        "capture": r":controls_desktop-controls",
+        "where": r"SessionSlider",
+        "why": "Matches the shell's SessionSlider, which has no press state (SessionSlider.qml: only the value moves).",
+    },
+    {
+        "rule": "state-disabled",
+        "capture": r":controls_desktop-bar",
+        "where": r"DeskIconButton",
+        "why": "Matches the shell's IconButton, which shows a disabled button only as a muted glyph at full opacity (IconButton.qml: `color: root.enabled ? Theme.text : Theme.muted`).",
+    },
+    {
         "rule": "cursor-map",
         "capture": r":controls_desktop-controls",
         "where": r"SeekSlider|SessionSlider",
@@ -257,8 +275,14 @@ def run(job: dict, workdir: Path, timeout: int, env: dict) -> dict:
 TAXONOMY_CATEGORIES = ["foundations", "icons", "controls", "containers", "navigation", "data", "files", "inspector"]
 
 
-def taxonomy_jobs() -> list[dict]:
+def taxonomy_jobs(pages: list[str] | None = None) -> list[dict]:
+    """One job per sidebar category, or per `category/page` of `pages` (`--taxonomy-pages`)."""
     binary = str(lint.TARGET / "debug" / "bingux-taxonomy")
+    if pages:
+        return [
+            {"name": "taxonomy-" + page.replace("/", "-"), "argv": [binary, "--snapshot"], "pages": [page]}
+            for page in pages
+        ]
     return [
         {"name": f"taxonomy-{category}", "argv": [binary, "--snapshot"], "pages": [category]}
         for category in TAXONOMY_CATEGORIES
@@ -350,11 +374,7 @@ def main() -> int:
     if args.only in (None, "taxonomy") and not args.pages:
         if not taxonomy.exists():
             sys.exit(f"{taxonomy} is missing: build with --build")
-        if args.taxonomy_pages:
-            for page in [page for page in args.taxonomy_pages.split(",") if page]:
-                jobs += [dict(job, name=f"taxonomy-{page.replace('/', '_')}") for job in lint.taxonomy_jobs([page])]
-        else:
-            jobs += taxonomy_jobs()
+        jobs += taxonomy_jobs([page for page in args.taxonomy_pages.split(",") if page])
     if args.only in (None, "files") and not args.pages:
         if not files.exists():
             sys.exit(f"{files} is missing: build with --build")

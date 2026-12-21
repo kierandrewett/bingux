@@ -90,6 +90,10 @@ The changes are panic resilience (`freya-core`, `freya-winit`) and scroll feel f
 - `freya-winit/src/bingux_frame.rs` (new) and `renderer.rs`: how long a frame's
   layout, render and present took, read by `BINGUX_FRAME_STATS=1`
   (`bingux_ui::frame_view::stats`). Off, one atomic load per stage.
+- `freya-core/src/runner.rs`: `Runner::has_pending_work()` drains the runner's channel into its dirty sets and says
+  whether a scope or a task is waiting, running nothing. A host that sleeps between turns (`bingux_ui::embed`) asks it
+  after a frame, which makes the animations' tasks ready: the channel wakes only the waker that the last
+  `handle_events` left in it, and a frame's own wake must not be one more turn without a frame interval.
 - `freya-components/src/scrollviews/wheel_accel.rs` (new), `scrollview.rs`,
   `virtual_scrollview.rs`, `use_scroll_controller.rs`: the wheel feel.
   `BINGUX_WHEEL_FEEL` (`current`, `raw`, `accelerated`) or

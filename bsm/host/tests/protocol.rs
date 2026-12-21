@@ -446,7 +446,7 @@ fn _unused(_: &Path) {}
 fn a_same_uid_process_that_is_not_the_bingux_shell_cannot_report() {
     let env = Env::new("peers");
     env.standin.add_output("DP-1", OutputSpec::new(0, 0, 160, 100));
-    // Default peer policy: only quickshell, qs, bingux and bingux-wallpaper may report.
+    // Default peer policy: only quickshell, qs, bingux and bingux-shell-wallpaper may report.
     let bridge = env.spawn_with(&[], &[]);
     env.standin.wait_for("output_configured", T, |s| kinds(s).contains(&OUTPUT_CONFIGURED));
     let mut s = UnixStream::connect(bridge.ready_sock()).expect("connect");

@@ -186,14 +186,27 @@ pub fn clip_webm() -> &'static Path {
     &PATH
 }
 
+/// The first AAC encoder this machine has. Which one that is depends on the
+/// distribution: `fdkaacenc` is not packaged by every one (it is non-free in
+/// Debian), `voaacenc` and `avenc_aac` are.
+fn aac_encoder() -> &'static str {
+    use gstreamer as gst;
+    gst::init().expect("gstreamer");
+    ["fdkaacenc", "avenc_aac", "voaacenc"]
+        .into_iter()
+        .find(|name| gst::ElementFactory::find(name).is_some())
+        .expect("an AAC encoder: fdkaacenc, avenc_aac or voaacenc")
+}
+
 /// The same clip as H.264 and AAC in MP4, the common case.
 pub fn clip_mp4() -> &'static Path {
     static PATH: LazyLock<PathBuf> = LazyLock::new(|| {
         let path = fixture_dir().join("clip.mp4");
         run_pipeline(&format!(
             "videotestsrc num-buffers=60 ! video/x-raw,width=320,height=180,framerate=30/1 ! videoconvert ! video/x-raw,format=I420 ! x264enc key-int-max=15 tune=zerolatency ! h264parse ! mp4mux name=mux ! filesink location={} \
-             audiotestsrc num-buffers=94 samplesperbuffer=1024 wave=sine ! audioconvert ! audio/x-raw,rate=48000 ! fdkaacenc ! mux.",
-            path.display()
+             audiotestsrc num-buffers=94 samplesperbuffer=1024 wave=sine ! audioconvert ! audio/x-raw,rate=48000 ! {} ! mux.",
+            path.display(),
+            aac_encoder()
         ));
         path
     });

@@ -3,7 +3,7 @@
 * **Keyboard**: `wtype`, which speaks `zwp_virtual_keyboard_v1`. Each call is one short process in the session.
 * **Pointer**: `virtual-pointer`, a small client of `zwlr_virtual_pointer_v1` (`tests/lib/virtual-pointer.c`). A headless
   session has no pointer device, so a client sees no `wl_pointer` until a virtual one exists. One process is kept running,
-  and told what to do on its standard input: `move X Y`, `press`, `release`, `scroll N`, each answered with `ok`.
+  and told what to do on its standard input: `move X Y`, `press [BUTTON]`, `release [BUTTON]` (`left`, `right` or `middle`), `scroll N`, each answered with `ok`.
 
 Both reach the compositor through its Wayland socket only; no host input device is involved.
 """

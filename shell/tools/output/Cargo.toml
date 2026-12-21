@@ -1,0 +1,19 @@
+[package]
+name = "bingux-test-output"
+description = "A test tool: adds or removes a virtual output of a headless Gnoblin session over its IPC."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "bingux-test-output"
+path = "src/main.rs"
+
+[dependencies]
+gnoblin-client.workspace = true
+gnoblin-proto.workspace = true
+
+[lints]
+workspace = true

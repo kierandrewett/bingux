@@ -180,6 +180,8 @@ class Session:
     config: SessionConfig = field(default_factory=SessionConfig)
     services: tuple[str, ...] = ("bingux-statusd",)
     env: dict[str, str] = field(default_factory=dict)  # extra variables for everything in the session
+    # Files to put in the session's home before anything starts, by path relative to it (`.config/bingux/bingux.toml`).
+    home_files: dict[str, bytes | str] = field(default_factory=dict)
 
     root: Path = field(init=False)
     display: str = field(init=False, default="")  # the Wayland socket Gnoblin made, once it exists
@@ -319,8 +321,10 @@ class Session:
         if self.desktop != "quickshell":
             return self.config
         # What gnoblin/bingux.lua autostarted under the old compositor: the wallpaper first, so it can map while the shell starts.
-        entries = (("bingux-background", "bingux-wallpaper"), ("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
-        autostart = Block("autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries))
+        entries = (("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
+        autostart = Block(
+            "autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries)
+        )
         return SessionConfig(self.config.renderer, (autostart, *self.config.plugins), self.config.blocks)
 
     def _prepare(self) -> None:
@@ -328,10 +332,13 @@ class Session:
         config = home / ".config" / "gnoblin"
         config.mkdir(parents=True)
         (config / "config.kdl").write_text(self._config().render())
+        for relative, content in self.home_files.items():
+            target = home / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content if isinstance(content, bytes) else content.encode())
         # The commands the autostart names, as the packaged launchers run them.
         for command, entry in (
             ("bingux", ""),
-            ("bingux-wallpaper", "/WallpaperShell.qml"),
             ("bingux-popouts", "/PopoutsShell.qml"),
         ):
             launcher = self.root / "tmp" / "bin" / command
@@ -380,7 +387,12 @@ class Session:
     def _launch(self, timeout: float) -> None:
         stack = self.stack
         read_only = [stack.repo, stack.gnoblin_prefix]
-        for optional in (stack.quickshell and stack.quickshell.parent, stack.bingux_prefix, stack.cargo_target, stack.shell_target):
+        for optional in (
+            stack.quickshell and stack.quickshell.parent,
+            stack.bingux_prefix,
+            stack.cargo_target,
+            stack.shell_target,
+        ):
             if optional:
                 read_only.append(optional)
         read_only = sorted({p.resolve() for p in read_only}, key=lambda p: len(p.parts))
@@ -454,7 +466,9 @@ class Session:
         ids = [o["id"] for o in self._gnoblin_json("output", "list").get("objects", [])]
         boxes = []
         for output in ids:
-            x, y, w, h = (int(self.gnoblinctl("output", "get", str(output), key).strip()) for key in ("x", "y", "width", "height"))
+            x, y, w, h = (
+                int(self.gnoblinctl("output", "get", str(output), key).strip()) for key in ("x", "y", "width", "height")
+            )
             boxes.append((x, y, x + w, y + h))
         if not boxes:
             raise SessionError("Gnoblin reports no output")
@@ -628,7 +642,9 @@ class Session:
 
     def layers(self) -> list[dict]:
         """Layer-shell surfaces. This Gnoblin has no `layer` object in `gnoblinctl` (docs/desktop-testing.md, "Gnoblin gaps")."""
-        raise SessionError("gnoblinctl has no `layer list`: layer-shell surfaces cannot be listed from outside the compositor")
+        raise SessionError(
+            "gnoblinctl has no `layer list`: layer-shell surfaces cannot be listed from outside the compositor"
+        )
 
     def layer(self, namespace: str) -> dict | None:
         return next((layer for layer in self.layers() if layer["namespace"] == namespace and layer.get("mapped")), None)
@@ -717,15 +733,15 @@ class Session:
     def click(
         self, x: int | None = None, y: int | None = None, button: str = "left", settle: float = 0.3, hold: float = 0.08
     ) -> None:
-        """Press and release the left button, at (x, y) when given. The virtual pointer has only that button."""
+        """Press and release a button (`left`, `right` or `middle`), at (x, y) when given."""
         assert self._pointer is not None, "the session has no pointer"
-        if button != "left":
-            raise SessionError("the virtual pointer (tests/lib/virtual-pointer.c) has only the left button")
+        if button not in ("left", "right", "middle"):
+            raise SessionError(f"the virtual pointer has no {button!r} button")
         if x is not None and y is not None:
             self.move(x, y)
-        self._pointer.send("press")
+        self._pointer.send(f"press {button}")
         time.sleep(hold)  # toolkits that handle press and release on separate frames drop a zero-length click
-        self._pointer.send("release")
+        self._pointer.send(f"release {button}")
         time.sleep(settle)
 
     def settled(
@@ -773,13 +789,21 @@ class Session:
         # grim runs in the sandbox, which cannot see the artefact directory: it writes into the
         # session's /tmp (root/tmp on the host).
         staged = self.root / "tmp" / "grim-out.png"
-        staged.unlink(missing_ok=True)
-        done = self.run(["grim", "/tmp/grim-out.png"], check=False, timeout=30)
-        if done.returncode != 0 or not staged.exists():
-            raise SessionError(f"grim failed: {done.stderr.strip()}")
-        shot = imaging.Screenshot.open(staged)
-        staged.unlink()
-        return shot
+        for attempt in range(3):
+            staged.unlink(missing_ok=True)
+            done = self.run(["grim", "/tmp/grim-out.png"], check=False, timeout=30)
+            if done.returncode != 0 or not staged.exists():
+                raise SessionError(f"grim failed: {done.stderr.strip()}")
+            try:
+                shot = imaging.Screenshot.open(staged)
+            except imaging.Image.UnidentifiedImageError:
+                # grim exited 0 and left a file that is not a picture (seen on a machine under heavy load): take it again.
+                if attempt == 2:
+                    raise
+                continue
+            staged.unlink()
+            return shot
+        raise SessionError("grim left no picture")  # unreachable: the last attempt returns or raises
 
     def screenshot(self, name: str | None = None) -> imaging.Screenshot:
         """Capture the stage and keep it in the artefact directory as NNN-name.png."""

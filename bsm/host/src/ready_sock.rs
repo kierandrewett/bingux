@@ -52,12 +52,12 @@ pub fn peer_uid_is(stream: &UnixStream, uid: u32) -> bool {
 }
 
 /// Processes that may report: the Bingux shell (Quickshell started as
-/// `bingux` and `bingux-wallpaper`). Matched against the peer's executable
+/// `bingux`) and its Gnoblin plugins (`bingux-shell-wallpaper`). Matched against the peer's executable
 /// name and `comm`. Best effort: any process of the session uid can run a
 /// binary with such a name, and when `/proc/<pid>` cannot be read the peer is
 /// accepted. It keeps stray same-uid helpers from weakening the reveal gate by
 /// accident; it is not a security boundary (see docs/bsm/bridge.md).
-pub const DEFAULT_PEERS: &[&str] = &["quickshell", "qs", "bingux", "bingux-wallpaper"];
+pub const DEFAULT_PEERS: &[&str] = &["quickshell", "qs", "bingux", "bingux-shell-wallpaper"];
 
 /// Connections that send no valid line within this time are closed, so idle
 /// connections cannot occupy the slots the real reporters need.
@@ -194,7 +194,7 @@ mod tests {
         let allow: Vec<String> = DEFAULT_PEERS.iter().map(|s| s.to_string()).collect();
         let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(peer_allowed(Some(&n(&["quickshell", "bingux"])), &allow));
-        assert!(peer_allowed(Some(&n(&["python3", "bingux-wallpaper"])), &allow));
+        assert!(peer_allowed(Some(&n(&["python3", "bingux-shell-wallpaper"])), &allow));
         assert!(!peer_allowed(Some(&n(&["python3", "python3"])), &allow), "a stray helper is refused");
         assert!(peer_allowed(None, &allow), "unreadable /proc: accepted, documented");
         assert!(peer_allowed(Some(&n(&["anything"])), &n(&["*"])));

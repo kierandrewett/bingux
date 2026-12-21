@@ -503,8 +503,6 @@ impl Component for SessionSlider {
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
         let enabled = use_enabled(self.enabled);
-        let hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
         let handle = Dim::SliderThumb.px();
         let measured = size.read().width();
         let width = if measured > handle {
@@ -528,13 +526,8 @@ impl Component for SessionSlider {
         let capture = use_capture({
             let on_moved = on_moved.clone();
             move |event: CaptureEvent| {
-                match event.phase {
-                    Phase::Start => {
-                        a11y_id.request_focus();
-                        pressing.set(true);
-                    }
-                    Phase::End | Phase::Cancel => pressing.set_if_modified(false),
-                    Phase::Move => {}
+                if matches!(event.phase, Phase::Start) {
+                    a11y_id.request_focus();
                 }
                 if !matches!(event.phase, Phase::Cancel) {
                     on_moved.call(percent_at(event.local.0));
@@ -550,19 +543,6 @@ impl Component for SessionSlider {
             paint(DeskPaint::Muted)
         };
         let handle_x = (fraction * travel).round();
-        // `SessionSlider.qml` has no hover state of its own; the handle swells 10 % under the
-        // pointer and 20 % while held so a hovered and a pressed slider read as such (ST-06).
-        let handle_scale = use_tween_curve(
-            if enabled && pressing() {
-                1.2
-            } else if enabled && hovering() {
-                1.1
-            } else {
-                1.0
-            },
-            DeskMotion::Quick.duration(&tokens),
-            Curve::OutCubic,
-        );
         let labels = rect()
             .tw(
                 &tokens,
@@ -650,15 +630,7 @@ impl Component for SessionSlider {
                         rect()
                             .width(Size::px(handle))
                             .height(Size::px(handle))
-                            .scale(handle_scale)
-                            .tw(
-                                &tokens,
-                                &[
-                                    rounded(Radius::Pill),
-                                    bg(fill_paint),
-                                    border(Line::Hairline),
-                                ],
-                            )
+                            .tw(&tokens, &[rounded(Radius::Pill), bg(fill_paint), border(Line::Hairline)])
                             .focusable(focus())
                             .position(
                                 Position::new_absolute()

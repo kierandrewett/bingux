@@ -9,9 +9,9 @@ import "BsmReadiness.js" as Protocol
 // integrated mode (BsmMode.integrated); every instance of BsmSurfaceProbe
 // registers here and nothing else creates this object.
 //
-// Each Quickshell process is one `component` (wallpaper or desktop) and sends
-// launched, one surface line per required window, then ready once every
-// required surface of the component has rendered a frame. Startup.settled is
+// This process is the `desktop` component and sends launched, one surface line
+// per required window, then ready once every required surface of the component
+// has rendered a frame. Startup.settled is
 // never read: it can be a timer. docs/bsm/shell-integration.md has the wire
 // format.
 QtObject {
@@ -20,7 +20,7 @@ QtObject {
     // Set by the first probe; one process serves one component.
     property string component: ""
     // Dock preference and whether the preferences have been read. The desktop
-    // shell updates it (BsmDesktop.qml); the wallpaper has no configuration.
+    // shell updates it (BsmDesktop.qml).
     property bool configLoaded: false
     property bool dockEnabled: false
 
@@ -29,14 +29,12 @@ QtObject {
 
     readonly property var evaluation: {
         revision;
-        const names = Quickshell.screens.map(screen => screen.name);
         return Protocol.evaluate({
             component: component,
             config: {
-                loaded: component === "wallpaper" || configLoaded,
+                loaded: configLoaded,
                 dock: dockEnabled
             },
-            screens: names,
             windows: probes.map(probe => ({
                         role: probe.role,
                         output: probe.output,
