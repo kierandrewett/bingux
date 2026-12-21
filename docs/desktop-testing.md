@@ -70,6 +70,20 @@ snapshot of the host's desktop processes, which must be unchanged afterwards, wi
 session's PID namespace gone and its root removed. `session/test_lifecycle.py` shows that stopping ends every
 process, that a failed start leaves nothing behind, and that `SIGKILL` of the test run takes the sandbox with it.
 
+`Session.stop()` ends a session in order, and every wait has a deadline of `STOP_GRACE` seconds (10, times
+`BINGUX_TEST_TIMEOUT_SCALE`). It continues (`SIGCONT`) every process in the session's PID namespace, because a stopped
+program holds `SIGTERM` pending until it runs again. It terminates (`SIGTERM`) what a test started first: the clients
+`spawn` made, with what they started, and any process that is not below the compositor. Then it terminates the
+compositor and what is below it, and the sandbox ends when its init has no child left. Whatever survives a wait is
+killed and reaped, `nsenter` processes included: a client that `kill -STOP` stopped (as the not-responding tests do)
+stops its `nsenter` parent too, which then never reaps its child and used to keep the namespace alive for ever.
+`Session.reset()` ends spawned clients the same way.
+
+A process that had to be killed did not end when asked, so it is a process the test left behind: `session.leftover`
+holds its PID, `session.leftover_report` describes it, and the session fixtures call `session.assert_ended()`, which
+fails the test with that report. `session/test_teardown.py` stops clients in each of these ways and checks both
+outcomes.
+
 ## How Gnoblin runs
 
 `gnoblin --config FILE` starts the session, and `GNOBLIN_BACKEND=headless` gives it virtual outputs with no window and no

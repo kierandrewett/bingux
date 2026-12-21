@@ -134,7 +134,7 @@ def start(request, plugin_stack, artifact_root, wallpaper_binary):
     yield start
     for session in sessions:
         session.stop()
-        assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+        session.assert_ended()
 
 
 def plugin_state(session: Session) -> str | None:
