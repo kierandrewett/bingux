@@ -3,7 +3,6 @@
 import os
 from pathlib import Path
 import resource
-import shutil
 import signal
 import subprocess
 import time

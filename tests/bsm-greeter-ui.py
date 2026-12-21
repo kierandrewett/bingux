@@ -89,10 +89,14 @@ class Rig:
             [
                 sys.executable,
                 str(FAKE),
-                "--socket", str(self.home / "control.sock"),
-                "--driver", str(self.home / "driver.sock"),
-                "--assets", str(self.assets),
-                "--log", str(self.log_path),
+                "--socket",
+                str(self.home / "control.sock"),
+                "--driver",
+                str(self.home / "driver.sock"),
+                "--assets",
+                str(self.assets),
+                "--log",
+                str(self.log_path),
                 *server_args,
             ],
             env=self.env,
@@ -230,10 +234,16 @@ def has_red_text(image, box):
 def login_scenario():
     rig = Rig(["--mode", "login"])
     try:
-        check("login: the greeter asks for a password for the first account", rig.wait_for("begin_auth", uid=1000, intent="login", timeout=20))
+        check(
+            "login: the greeter asks for a password for the first account",
+            rig.wait_for("begin_auth", uid=1000, intent="login", timeout=20),
+        )
         login = rig.shot("login", settle=1.5)
         check("login: hello carries the protocol version", rig.count("hello", version=1) == 1)
-        check("login: the picture and the clock are drawn", region_colour(login, (0, 0, 1280, 400)) != region_colour(login, (0, 400, 1280, 800)))
+        check(
+            "login: the picture and the clock are drawn",
+            region_colour(login, (0, 0, 1280, 400)) != region_colour(login, (0, 400, 1280, 800)),
+        )
 
         rig.type("wrong")
         rig.key("Return")
@@ -244,16 +254,28 @@ def login_scenario():
 
         rig.key("Tab", "Return")
         picker = rig.shot("account-picker")
-        check("picker: opens from the keyboard and covers the lower screen", changed(picker, wrong, (420, 490, 860, 770)) > 12)
+        check(
+            "picker: opens from the keyboard and covers the lower screen",
+            changed(picker, wrong, (420, 490, 860, 770)) > 12,
+        )
         alex_colour = region_colour(picker, (0, 0, 400, 300))
 
         rig.key("Down", "Return")
         check("switching account: bsm was asked to select it", rig.wait_for("select_user", uid=1001))
         records = [r["recv"] for r in rig.records()]
-        check("switching account: the old conversation was cancelled first", records.index("cancel_auth") < records.index("select_user"))
-        check("switching account: a new conversation began for the new account", rig.wait_for("begin_auth", uid=1001, intent="login"))
+        check(
+            "switching account: the old conversation was cancelled first",
+            records.index("cancel_auth") < records.index("select_user"),
+        )
+        check(
+            "switching account: a new conversation began for the new account",
+            rig.wait_for("begin_auth", uid=1001, intent="login"),
+        )
         switched = rig.shot("switched-account", settle=1.0)
-        check("switching account: the appearance changed", distance(region_colour(switched, (0, 0, 400, 300)), alex_colour) > 30)
+        check(
+            "switching account: the appearance changed",
+            distance(region_colour(switched, (0, 0, 400, 300)), alex_colour) > 30,
+        )
 
         rig.type("secret")
         rig.key("Return")
@@ -287,14 +309,33 @@ def login_scenario():
         extents["startup-progress-87"] = fill_extent(rig.shot("startup-progress-87-counted"))
         print("fill extents:", extents)
         track = 480
-        for name, percent in [("start", 0), ("startup-progress-15", 15), ("startup-progress-40", 40), ("startup-progress-45", 45), ("startup-progress-73", 73), ("startup-progress-87", 87)]:
+        for name, percent in [
+            ("start", 0),
+            ("startup-progress-15", 15),
+            ("startup-progress-40", 40),
+            ("startup-progress-45", 45),
+            ("startup-progress-73", 73),
+            ("startup-progress-87", 87),
+        ]:
             want = round(track * percent / 100)
             got = extents[name]
-            check(f"progress {percent}: the bar follows the model", abs(got - want) <= 14 if percent > 0 else got <= 14, f"{got}px, expected about {want}px")
+            check(
+                f"progress {percent}: the bar follows the model",
+                abs(got - want) <= 14 if percent > 0 else got <= 14,
+                f"{got}px, expected about {want}px",
+            )
 
-        rig.drive(cmd="fail", stage="desktop_ready", code="timeout", message="The desktop did not draw its first frame in time.")
+        rig.drive(
+            cmd="fail",
+            stage="desktop_ready",
+            code="timeout",
+            message="The desktop did not draw its first frame in time.",
+        )
         failed = rig.shot("startup-failure")
-        check("failure: the bar stops and turns red", has_red_text(failed, (400, 560, 880, 700)) or fill_extent(failed) > 0)
+        check(
+            "failure: the bar stops and turns red",
+            has_red_text(failed, (400, 560, 880, 700)) or fill_extent(failed) > 0,
+        )
 
         rig.key("Tab", "Return")
         check("failure: Retry begins a new conversation", rig.wait_for("begin_auth", count=2, uid=1001, intent="login"))
@@ -303,7 +344,7 @@ def login_scenario():
         rig.key("Tab", "Tab", "Return")
         power = rig.shot("power-menu")
         rig.key("Down", "Return")
-        confirm = rig.shot("power-confirm")
+        rig.shot("power-confirm")
         check("power: the menu is drawn above the corner", changed(power, login, (1030, 600, 1260, 740)) > 12)
         rig.key("Return")
         check("power: a confirmed restart reaches bsm", rig.wait_for("power", action="reboot"))
@@ -316,17 +357,28 @@ def login_scenario():
 def unlock_scenario():
     rig = Rig(["--mode", "unlock", "--unlock-uid", "1000"])
     try:
-        check("unlock: the owner's unlock form starts at once", rig.wait_for("begin_auth", uid=1000, intent="unlock", timeout=20))
+        check(
+            "unlock: the owner's unlock form starts at once",
+            rig.wait_for("begin_auth", uid=1000, intent="unlock", timeout=20),
+        )
         locked = rig.shot("locked-unlock", settle=1.5)
-        check("unlock: no other account is touched by default", rig.count("select_user") == 0 and rig.count("begin_auth") == 1)
+        check(
+            "unlock: no other account is touched by default",
+            rig.count("select_user") == 0 and rig.count("begin_auth") == 1,
+        )
         rig.key("Tab", "Tab", "Return")
         picker = rig.shot("locked-account-picker")
         check("unlock: the slide-up handle opens the account list", changed(picker, locked, (420, 300, 860, 480)) > 12)
         rig.key("Down", "Down", "Return")
         check("unlock: choosing another account only selects it", rig.wait_for("select_user", uid=1002))
-        check("unlock: another account authenticates as a switch", rig.wait_for("begin_auth", uid=1002, intent="switch"))
+        check(
+            "unlock: another account authenticates as a switch", rig.wait_for("begin_auth", uid=1002, intent="switch")
+        )
         other = rig.shot("locked-other-account", settle=1.0)
-        check("unlock: the appearance follows the account", distance(region_colour(other, (0, 0, 400, 300)), region_colour(locked, (0, 0, 400, 300))) > 30)
+        check(
+            "unlock: the appearance follows the account",
+            distance(region_colour(other, (0, 0, 400, 300)), region_colour(locked, (0, 0, 400, 300))) > 30,
+        )
         check("unlock: nothing was signed in by choosing", rig.count("auth_response") == 0)
         rig.key("Tab", "Return")
         check("unlock: Back returns to the session owner", rig.wait_for("select_user", uid=1000))
@@ -336,7 +388,10 @@ def unlock_scenario():
         check("unlock: the password reached bsm", rig.wait_for("auth_response", length=6))
         time.sleep(0.8)
         signing = rig.shot("signing-in")
-        check("unlock: the greeter keeps its pixels while bsm unlocks", region_colour(signing, (0, 0, 1280, 400)) is not None)
+        check(
+            "unlock: the greeter keeps its pixels while bsm unlocks",
+            region_colour(signing, (0, 0, 1280, 400)) is not None,
+        )
         return rig.records(), "".join(rig.output)
     finally:
         rig.close()
@@ -370,7 +425,11 @@ def fight_scenario():
         check("selection: begin_auth does not run away", after == before and after < 20, f"{before} then {after}")
         settled = rig.shot("selection-settled", settle=1.0)
         white = sum(1 for x in range(500, 780, 2) for y in range(100, 210, 2) if min(settled.getpixel((x, y))) > 235)
-        check("selection: the clock and the card are drawn after the fight", white > 150 and has_field(settled), f"{white} white pixels")
+        check(
+            "selection: the clock and the card are drawn after the fight",
+            white > 150 and has_field(settled),
+            f"{white} white pixels",
+        )
         check("selection: the greeter never sends select_user by itself", rig.count("select_user") == 0)
         check("selection: it settles on the server's selection", rig.wait_for("begin_auth", uid=1000, count=1))
         return "".join(rig.output)
@@ -388,9 +447,16 @@ def external_select_scenario():
         time.sleep(1.0)
         before = rig.shot("external-select-before", settle=0.2)
         rig.drive(cmd="select", uid=1001)
-        check("external select: a conversation begins for the new account", rig.wait_for("begin_auth", uid=1001, intent="login"))
+        check(
+            "external select: a conversation begins for the new account",
+            rig.wait_for("begin_auth", uid=1001, intent="login"),
+        )
         time.sleep(3)
-        check("external select: it never began again for the old account", rig.count("begin_auth", uid=1000) == 1, str(rig.count("begin_auth", uid=1000)))
+        check(
+            "external select: it never began again for the old account",
+            rig.count("begin_auth", uid=1000) == 1,
+            str(rig.count("begin_auth", uid=1000)),
+        )
         after = rig.shot("external-select-after", settle=0.2)
         check("external select: the picture changed and stayed", changed(before, after, (0, 0, 400, 300)) > 12)
         return "".join(rig.output)
@@ -408,16 +474,34 @@ def switch_reachable_scenario():
         check("reachable: the conversation is open", rig.wait_for("begin_auth", uid=1000, timeout=20))
         time.sleep(1.2)
         state = state_of(rig)
-        check("reachable: the greeter shows the operation as authorising", state.get("operation", {}).get("phase") == "authorising", str(state))
-        check("reachable: Switch user is offered with the conversation open", state.get("canSwitchUser") is True, str(state))
+        check(
+            "reachable: the greeter shows the operation as authorising",
+            state.get("operation", {}).get("phase") == "authorising",
+            str(state),
+        )
+        check(
+            "reachable: Switch user is offered with the conversation open",
+            state.get("canSwitchUser") is True,
+            str(state),
+        )
         shot = rig.shot("reachable-login", settle=0.3)
-        check("reachable: the Switch user button is drawn", changed(shot, shot, (0, 0, 1, 1)) == 0 and has_button(shot, (20, 748, 146, 780)))
+        check(
+            "reachable: the Switch user button is drawn",
+            changed(shot, shot, (0, 0, 1, 1)) == 0 and has_button(shot, (20, 748, 146, 780)),
+        )
         rig.drive(cmd="lock", uid=1000)
         time.sleep(2.5)
-        check("reachable: a lock leads to the unlock form", rig.wait_for("begin_auth", uid=1000, intent="unlock", timeout=10))
+        check(
+            "reachable: a lock leads to the unlock form",
+            rig.wait_for("begin_auth", uid=1000, intent="unlock", timeout=10),
+        )
         time.sleep(1.0)
         state = state_of(rig)
-        check("reachable: after the lock fade the handle is offered", state.get("canSwitchUser") is True and state.get("mode") == "unlock", str(state))
+        check(
+            "reachable: after the lock fade the handle is offered",
+            state.get("canSwitchUser") is True and state.get("mode") == "unlock",
+            str(state),
+        )
         locked = rig.shot("reachable-locked", settle=0.3)
         check("reachable: no stale error shows after the lock", not has_red_text(locked, (400, 655, 880, 685)))
         check("reachable: the handle is drawn", has_button(locked, (560, 764, 720, 790)))
@@ -428,7 +512,9 @@ def switch_reachable_scenario():
 
 def has_button(image, box):
     """Light, button-like pixels (the frosted pill or its text) inside a box."""
-    bright = sum(1 for x in range(box[0], box[2], 2) for y in range(box[1], box[3], 2) if sum(image.getpixel((x, y))) / 3 > 140)
+    bright = sum(
+        1 for x in range(box[0], box[2], 2) for y in range(box[1], box[3], 2) if sum(image.getpixel((x, y))) / 3 > 140
+    )
     return bright > 12
 
 
@@ -445,7 +531,11 @@ def busy_scenario():
         rig.key("Down", "Return")
         check("busy: select_user is refused while busy", rig.wait_for("busy_select_user"))
         check("busy: the greeter retries and reaches the account", rig.wait_for("begin_auth", uid=1001, timeout=10))
-        check("busy: it did not loop", rig.count("busy_select_user") <= 4 and rig.count("busy_begin_auth") <= 4, f"{rig.count('busy_select_user')} {rig.count('busy_begin_auth')}")
+        check(
+            "busy: it did not loop",
+            rig.count("busy_select_user") <= 4 and rig.count("busy_begin_auth") <= 4,
+            f"{rig.count('busy_select_user')} {rig.count('busy_begin_auth')}",
+        )
         shot = rig.shot("busy-retry-settled", settle=1.0)
         check("busy: the form is usable afterwards", has_field(shot))
         return "".join(rig.output)
@@ -472,7 +562,11 @@ def main():
     check("external select: no QML errors", "ERROR" not in external_output.replace("ERROR: ", "ERROR_"))
     check("selection: no QML errors", "ERROR" not in fight_output.replace("ERROR: ", "ERROR_"))
     for name, output in (("login", login_output), ("unlock", unlock_output)):
-        check(f"{name}: no QML errors", "ERROR" not in output.replace("ERROR: ", "ERROR_"), output[-800:] if "ERROR" in output else "")
+        check(
+            f"{name}: no QML errors",
+            "ERROR" not in output.replace("ERROR: ", "ERROR_"),
+            output[-800:] if "ERROR" in output else "",
+        )
         check(f"{name}: no secret or code in the greeter output", "secret" not in output and "123456" not in output)
     server_log = json.dumps(login_records + unlock_records)
     check("the fake server never saw a secret in its log", "secret" not in server_log and "123456" not in server_log)

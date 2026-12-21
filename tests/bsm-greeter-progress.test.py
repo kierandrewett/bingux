@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 import re
 import subprocess
-import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,15 +31,17 @@ def rust_stages():
     weights = dict(re.findall(r"Stage::(\w+) => (\d+),", re.search(r"fn weight.*?\n    }\n", RUST, re.S).group(0)))
     counted = re.search(r"fn is_counted.*?matches!\(self, (.*?)\)", RUST, re.S).group(1)
     counted = {m.group(1) for m in re.finditer(r"Stage::(\w+)", counted)}
-    labels = dict(re.findall(r'Stage::(\w+) => "([^"]+)"', re.search(r"fn label_while_pending.*?\n    }\n", RUST, re.S).group(0)))
-    return [
-        {"id": snake(n), "weight": int(weights[n]), "counted": n in counted, "label": labels[n]}
-        for n in names
-    ]
+    labels = dict(
+        re.findall(r'Stage::(\w+) => "([^"]+)"', re.search(r"fn label_while_pending.*?\n    }\n", RUST, re.S).group(0))
+    )
+    return [{"id": snake(n), "weight": int(weights[n]), "counted": n in counted, "label": labels[n]} for n in names]
 
 
 def node(script):
-    program = "const src = require('fs').readFileSync(process.argv[1], 'utf8').replace(/^\.pragma library/m, '');\nconst m = new Function(src + '\\n;return {STAGES, fraction, pending, indeterminate, label, counts, normalise, complete};')();\n" + script
+    program = (
+        "const src = require('fs').readFileSync(process.argv[1], 'utf8').replace(/^\.pragma library/m, '');\nconst m = new Function(src + '\\n;return {STAGES, fraction, pending, indeterminate, label, counts, normalise, complete};')();\n"
+        + script
+    )
     result = subprocess.run(["node", "-e", program, str(JS)], capture_output=True, text=True)
     if result.returncode != 0:
         raise AssertionError(result.stderr)
@@ -49,7 +50,9 @@ def node(script):
 
 class ProgressParity(unittest.TestCase):
     def test_stages_weights_counts_and_labels_match_the_rust_model(self):
-        js = node("console.log(JSON.stringify(m.STAGES.map(s => ({id: s.id, weight: s.weight, counted: s.counted, label: s.label}))))")
+        js = node(
+            "console.log(JSON.stringify(m.STAGES.map(s => ({id: s.id, weight: s.weight, counted: s.counted, label: s.label}))))"
+        )
         self.assertEqual(js, rust_stages())
         self.assertEqual(sum(s["weight"] for s in js), 100)
 
@@ -83,7 +86,9 @@ console.log(JSON.stringify({early: m.fraction(early), counted: m.fraction(counte
 
     def test_availability_values_are_the_protocol_ones(self):
         enum = re.search(r"pub enum SessionAvailability \{(.*?)\}", STATE, re.S).group(1)
-        values = [snake(v.strip().rstrip(",")) for v in enum.splitlines() if v.strip() and not v.strip().startswith("//")]
+        values = [
+            snake(v.strip().rstrip(",")) for v in enum.splitlines() if v.strip() and not v.strip().startswith("//")
+        ]
         js = AVAILABILITY_JS.read_text()
         for value in values:
             self.assertIn('"' + value + '"', js, value)
