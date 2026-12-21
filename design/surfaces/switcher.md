@@ -54,7 +54,7 @@ One popup of the host at the overlay band, centred on the focused window's outpu
 - Every key but Tab and the modifiers is taken while the strip is open, as a modal session did; a key whose press was taken has its release taken too.
 - The audio badge is in the theme accent, not the colour taken from the icon, and the icon pixels under a badge are not cut out.
 - The application's name and icon come from a lookup by id, then by case and by the last part of the id, then by an entry whose id or name matches; the QML's `heuristicLookup` also reads `StartupWMClass`.
-- Not started: badges from the desktop's audio and notification state (the card takes them, the plugin does not fill them yet).
+- A window that reports no size (its first buffer is not there yet) has the application's icon on its card and no `view` node; the plugin lays the strip out again when a window's width or height changes, so the picture comes as soon as the window has a size. The QML's PNG captures had no such wait.
 
 ## Badges
 

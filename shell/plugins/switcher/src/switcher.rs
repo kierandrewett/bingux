@@ -78,6 +78,9 @@ struct Open {
     popup: Option<PopupId>,
     /// Bumped each time a session starts: a show timer of an older one does nothing.
     generation: u64,
+    /// The pictures and place the shown strip was last given: a refresh that changes neither leaves the strip alone, so a window
+    /// resizing does not make its pictures again on every step.
+    placed: Option<(Vec<WindowView>, Rect)>,
 }
 
 /// The switcher.
@@ -224,6 +227,7 @@ impl Switcher {
             output,
             popup: None,
             generation,
+            placed: None,
         });
         let delay = self.prefs.borrow().show_delay_ms;
         if delay == 0 {
@@ -347,6 +351,7 @@ impl Switcher {
         });
         spec.keyboard = false;
         spec.close_on_escape = false;
+        let placed = (views.clone(), rect);
         spec.views = views;
         let this = Rc::clone(self);
         spec.hooks = Hooks {
@@ -359,6 +364,7 @@ impl Switcher {
             .open_popup(spec, Box::new(Shared(Rc::clone(&self.content))));
         if let Some(open) = self.state.borrow_mut().as_mut() {
             open.popup = Some(id);
+            open.placed = Some(placed);
         }
         self.wiring.waker.wake();
     }
@@ -403,11 +409,15 @@ impl Switcher {
             return;
         }
         let (view, views, rect, popup) = {
-            let state = self.state.borrow();
-            let Some(open) = state.as_ref() else {
+            let mut state = self.state.borrow_mut();
+            let Some(open) = state.as_mut() else {
                 return;
             };
             let (view, views, rect) = self.strip(open);
+            if open.placed.as_ref() == Some(&(views.clone(), rect)) && *self.view.read() == view {
+                return;
+            }
+            open.placed = Some((views.clone(), rect));
             (view, views, rect, open.popup)
         };
         let Some(popup) = popup else {

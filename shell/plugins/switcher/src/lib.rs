@@ -210,6 +210,12 @@ fn listen(g: &Gnoblin, switcher: &Rc<Switcher>) -> gnoblin::Result<()> {
         let switcher = Rc::clone(switcher);
         host.on_class_property_changed("window", "title", move |_, _, _| switcher.refresh())?;
     }
+    // A window that had no size when the strip came (its first buffer not yet there) gets its picture when it has one, and a
+    // window that resizes while the strip is up is laid out again.
+    for property in ["width", "height"] {
+        let switcher = Rc::clone(switcher);
+        host.on_class_property_changed("window", property, move |_, _, _| switcher.refresh())?;
+    }
     {
         let switcher = Rc::clone(switcher);
         let _ = host.export("switcher::status", move |_| {
