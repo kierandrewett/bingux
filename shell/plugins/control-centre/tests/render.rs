@@ -208,7 +208,11 @@ fn frame_with(data: Data, view: View, look: &Look, scale: f64, reduced_motion: b
         model,
         scale,
     };
-    frame.paint();
+    if reduced_motion {
+        frame.paint_settled();
+    } else {
+        frame.paint();
+    }
     frame
 }
 
@@ -218,6 +222,23 @@ impl Frame {
         for _ in 0..4 {
             self.root.tick(now);
             self.root.render(&mut self.pixels);
+        }
+    }
+
+    /// [`paint`](Self::paint), repeated until the picture is the same 150 ms later (five seconds at most). `EmbedRoot::settle`
+    /// ends after three quiet turns, or when its time is up, and on a loaded machine either comes before a worker has
+    /// rasterised an icon: a picture drawn at once after it can lack one. For a root with no animation running.
+    fn paint_settled(&mut self) {
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut before: Option<Vec<u8>> = None;
+        loop {
+            self.paint();
+            if before.as_deref() == Some(self.pixels.as_slice()) || Instant::now() >= end {
+                return;
+            }
+            before = Some(self.pixels.clone());
+            self.root.settle(Duration::from_millis(150));
+            std::thread::sleep(Duration::from_millis(150));
         }
     }
 
@@ -698,21 +719,36 @@ fn a_page_opened_over_the_overview_is_the_page_and_the_back_button_returns_to_th
     for (to, wanted) in [(Some(Page::Network), &direct), (None, &overview)] {
         view.set(page(to));
         moved.root.settle(Duration::from_millis(400));
-        moved.paint();
+        moved.paint_settled();
         assert_eq!(
             moved.card_height(),
             wanted.card_height(),
             "{to:?}: the same height as drawn directly"
         );
         let rows = (wanted.card_height() as u32 * moved.size.0 * 4) as usize;
-        let differing = moved.pixels[..rows]
+        // How many bytes differ, and the box (in device pixels) round the pixels they belong to.
+        let mut differing = 0usize;
+        let mut within = (u32::MAX, u32::MAX, 0u32, 0u32);
+        for (index, (a, b)) in moved.pixels[..rows]
             .iter()
             .zip(&wanted.pixels[..rows])
-            .filter(|(a, b)| a.abs_diff(**b) > 2)
-            .count();
+            .enumerate()
+        {
+            if a.abs_diff(*b) > 2 {
+                differing += 1;
+                let pixel = (index / 4) as u32;
+                let (x, y) = (pixel % moved.size.0, pixel / moved.size.0);
+                within = (
+                    within.0.min(x),
+                    within.1.min(y),
+                    within.2.max(x),
+                    within.3.max(y),
+                );
+            }
+        }
         assert!(
             differing * 200 < rows,
-            "{to:?}: {differing} of {rows} bytes differ from the same page drawn directly"
+            "{to:?}: {differing} of {rows} bytes differ from the same page drawn directly, inside (left, top, right, bottom) {within:?}"
         );
     }
 }

@@ -1666,7 +1666,14 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
     assert_eq!(
         card_of(&backed.rig, node),
         (500.0, 100.0, 260.0, 180.0),
-        "the node follows"
+        "the card follows"
+    );
+    let frame = frame_of(&backed.rig, node);
+    let (frame_x, frame_y, frame_width, frame_height) = rect_of(&backed.rig, frame);
+    assert_eq!(
+        (frame_x, frame_y + frame_height / 2.0, frame_width),
+        (500.0, 100.0, 260.0),
+        "and so does its frame: as wide as the card, its middle still the card's top edge"
     );
     let seen = backed.popup_seen.borrow();
     let last = seen.resizes.last().expect("the content was told");
