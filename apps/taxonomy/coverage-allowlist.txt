@@ -111,5 +111,7 @@ healthy_report # the test double's clean security report: test tooling
 # window, such as a compositor plugin. It has no appearance of its own: the components it hosts are
 # shown on their pages, and its tests render them into a buffer.
 file:embed/mod.rs                # EmbedRoot, Appearance, the input and frame types: the host's API, pixels are the hosted root's
+file:embed/shared.rs             # Shared: a value the host owns and writes, which renders the root that reads it again: the host's API, no pixels of its own
+prepare_thread                   # makes a thread's shared fonts and text engine before its first root: no pixels of its own
 file:popup_windows/backend.rs    # PopupBackend, OpenRequest, Parent, PopupEvent, Token: how a host with surfaces of its own opens a root's popups; the popups themselves are the menu and popover pages
 set_window_radius                # sets the corner radius a host rounds its surfaces to (the Radius::Window token): a number, no pixels of its own
