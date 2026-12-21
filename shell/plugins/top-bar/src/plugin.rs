@@ -35,9 +35,9 @@ use crate::words;
 /// How long the confirmation of a finished service action stays on the Services page.
 const STATUS_SHOWN: std::time::Duration = std::time::Duration::from_secs(4);
 
-/// The room the bar's menus keep clear of the output's edges: the bar and the gap under it at the top, the dock's room above the
-/// bottom edge, and the gap at each side (`ShellPopup.qml`).
-const MENU_SAFE: [f32; 4] = [40.0, 8.0, 112.0, 8.0];
+/// The room the host keeps clear for the bar's menus: none, because each menu's own request carries the room the shell keeps
+/// (the bar, the dock and the side gaps), and keeping it twice would push a menu 40 px too low.
+const MENU_SAFE: [f32; 4] = [0.0; 4];
 
 /// The bar's height, `Theme.barHeight`.
 pub const BAR_HEIGHT: u32 = 32;

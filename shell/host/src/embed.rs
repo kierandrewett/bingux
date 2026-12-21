@@ -507,7 +507,9 @@ impl Inner {
         let (node, output) = {
             let roots = self.roots.borrow();
             let info = roots.get(&root_id)?;
-            (info.node, info.output.clone())
+            // The output as it is now: a mode change after the root was made moves the edges a popup is kept inside.
+            let live = self.handle.output(&info.output.connector);
+            (info.node, live.unwrap_or_else(|| info.output.clone()))
         };
         let placement = self.placement.get();
         let [top, right, bottom, left] = placement.safe;
