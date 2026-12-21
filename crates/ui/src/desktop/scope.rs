@@ -77,6 +77,10 @@ impl Component for Stage {
 /// whole tree in this, as `Theme.qml` switches on `softwareRendering`; a specimen shows the
 /// two looks side by side. It follows the window's accent and scheme as they change.
 ///
+/// It is a [`desktop_scope`] too: it pins the same regular density, so a host chooses one or the
+/// other by the renderer and never needs both. Without the pin a popup narrower than a phone
+/// would read as compact and draw its 14 px text at 15.
+///
 /// [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
 pub fn flat_desktop_scope(child: impl Into<Element>) -> FlatDesktopScope {
     FlatDesktopScope {
@@ -92,6 +96,7 @@ pub struct FlatDesktopScope {
 
 impl Component for FlatDesktopScope {
     fn render(&self) -> impl IntoElement {
+        use_provide_context(|| WindowDensity::new(SizeClass::Regular, PointerKind::Mouse));
         let window = use_consume::<SharedTokens>();
         let mut own = use_hook(|| State::create(window.0.peek().flat_desktop()));
         use_side_effect(move || {

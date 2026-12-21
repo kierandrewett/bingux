@@ -48,6 +48,35 @@ impl Component for Root {
     }
 }
 
+/// How a specimen is scoped: by nothing but the window, by [`desktop_scope`], or by [`flat_desktop_scope`].
+#[derive(Clone, Copy, PartialEq)]
+enum Scoping {
+    Window,
+    Desktop,
+    Flat,
+}
+
+#[derive(PartialEq)]
+struct ScopedRoot {
+    build: fn() -> Element,
+    scoping: Scoping,
+}
+
+impl Component for ScopedRoot {
+    fn render(&self) -> impl IntoElement {
+        let _ = provide_tokens();
+        // What a window as narrow as a phone gives its tree: the compact class and a finger.
+        use_provide_context(|| WindowDensity::new(SizeClass::Compact, PointerKind::Touch));
+        let inner = (self.build)();
+        let inner = match self.scoping {
+            Scoping::Window => inner,
+            Scoping::Desktop => desktop_scope(inner).into_element(),
+            Scoping::Flat => flat_desktop_scope(inner).into_element(),
+        };
+        scheme_scope(Scheme::PreferDark, inner)
+    }
+}
+
 /// The tokens a specimen is drawn with.
 fn tokens(scheme: Scheme, flat: bool) -> Tokens {
     let tokens = Tokens::new("blue", scheme, false);
@@ -100,6 +129,11 @@ impl Shot {
 
     /// The pixel at a logical point, opaque.
     fn at(&mut self, x: f32, y: f32) -> Color {
+        self.bitmap().at(x, y)
+    }
+
+    /// The frame as pixels, for reading many of them from one render.
+    fn bitmap(&mut self) -> Bitmap {
         let png = self.shot.runner().render();
         let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
         let mut surface =
@@ -109,10 +143,18 @@ impl Shot {
         let row = info.min_row_bytes();
         let mut bytes = vec![0u8; info.compute_byte_size(row)];
         assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
-        let px = ((x * self.scale).round() as usize).min(image.width() as usize - 1);
-        let py = ((y * self.scale).round() as usize).min(image.height() as usize - 1);
-        let at = py * row + px * 4;
-        colour_from_argb(255, bytes[at + 2], bytes[at + 1], bytes[at])
+        Bitmap {
+            bytes,
+            row,
+            width: image.width() as usize,
+            height: image.height() as usize,
+            scale: self.scale,
+        }
+    }
+
+    /// The layout the frame was drawn from: the area of each node in logical pixels.
+    fn tree(&mut self) -> crate::inspector::snapshot::Snapshot {
+        crate::inspector::snapshot::Snapshot::capture_headless(self.shot.runner(), self.scale)
     }
 
     /// The frame as rows of RGB, with its width and height in device pixels.
@@ -165,6 +207,50 @@ impl Shot {
         };
         let file = format!("{dir}/{}-{state}-{scheme}-{}x.png", self.name, self.scale);
         self.shot.save(file);
+    }
+}
+
+/// A decoded frame. Coordinates are logical pixels, as the QML's numbers are.
+struct Bitmap {
+    bytes: Vec<u8>,
+    row: usize,
+    width: usize,
+    height: usize,
+    scale: f32,
+}
+
+impl Bitmap {
+    fn at(&self, x: f32, y: f32) -> Color {
+        let px = ((x * self.scale).round() as usize).min(self.width - 1);
+        let py = ((y * self.scale).round() as usize).min(self.height - 1);
+        self.pixel(px, py)
+    }
+
+    /// The pixel at a device pixel.
+    fn pixel(&self, px: usize, py: usize) -> Color {
+        let at = py * self.row + px * 4;
+        colour_from_argb(255, self.bytes[at + 2], self.bytes[at + 1], self.bytes[at])
+    }
+
+    /// The first and last place on row `y` between logical `from` and `to` where `wanted` holds: the left edge of the
+    /// first pixel and the right edge of the last, in logical x.
+    fn extent(
+        &self,
+        y: f32,
+        from: f32,
+        to: f32,
+        wanted: impl Fn(Color) -> bool,
+    ) -> Option<(f32, f32)> {
+        let py = ((y * self.scale).round() as usize).min(self.height - 1);
+        let first = (from * self.scale).ceil().max(0.0) as usize;
+        let last = ((to * self.scale).floor() as usize).min(self.width);
+        let hits: Vec<usize> = (first..last)
+            .filter(|px| wanted(self.pixel(*px, py)))
+            .collect();
+        Some((
+            *hits.first()? as f32 / self.scale,
+            (*hits.last()? + 1) as f32 / self.scale,
+        ))
     }
 }
 
@@ -1231,6 +1317,183 @@ fn a_primary_button_is_the_accent_36_px_high() {
         );
         shot.show("primary");
     }
+}
+
+fn button_clear_all() -> Element {
+    desk_button("Clear all", |_: ()| {}).into_element()
+}
+
+fn button_reply() -> Element {
+    desk_button("Reply", |_: ()| {})
+        .horizontal_padding(S2)
+        .into_element()
+}
+
+fn button_customise() -> Element {
+    desk_button("Customise controls\u{2026}", |_: ()| {})
+        .tone(ButtonTone::Primary)
+        .into_element()
+}
+
+fn button_refresh() -> Element {
+    desk_button("Refresh", |_: ()| {})
+        .icon("view-refresh-symbolic")
+        .into_element()
+}
+
+/// The area of the first node of `component` in a layout, and of the first label with `text` in it.
+fn area_of(
+    tree: &crate::inspector::snapshot::Snapshot,
+    component: Option<&str>,
+    text: Option<&str>,
+) -> freya::torin::prelude::Area {
+    tree.nodes
+        .iter()
+        .find(|node| {
+            component.is_none_or(|name| node.a11y.component.as_deref() == Some(name))
+                && text.is_none_or(|text| node.text.as_deref() == Some(text))
+        })
+        .and_then(|node| node.area)
+        .unwrap_or_else(|| panic!("no node for {component:?} {text:?}:\n{}", tree.outline()))
+}
+
+/// `ActionButton.qml:28-29`: a button is as wide as its label plus `horizontalPadding` on each side (12 px; a tighter row can
+/// take 8) plus a 16 px glyph and an 8 px gap for each icon, and 36 px high. Read from the layout and from the pixels at 1x and
+/// 2x: the fill's edges against the label's box, and the ink of the text against the fill's edges. The QML draws "Clear all"
+/// 73 px wide with its ink 11 px in from each edge; here the text engine's own width of the label adds to the same 24 px.
+#[test]
+fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
+    let cases: [(&str, fn() -> Element, &str, f32, f32, f32); 5] = [
+        ("clear all", button_clear_all, "Clear all", 12.0, 0.0, 36.0),
+        (
+            "reply with 8 px of padding",
+            button_reply,
+            "Reply",
+            8.0,
+            0.0,
+            36.0,
+        ),
+        (
+            "refresh with an icon",
+            button_refresh,
+            "Refresh",
+            12.0,
+            24.0,
+            36.0,
+        ),
+        ("primary", button_primary, "Connect", 12.0, 0.0, 36.0),
+        (
+            "the control centre's primary button",
+            button_customise,
+            "Customise controls\u{2026}",
+            12.0,
+            0.0,
+            36.0,
+        ),
+    ];
+    for (what, build, text, padding, glyphs, height) in cases {
+        for scale in [1.0_f32, 2.0] {
+            let mut shot = render(
+                "button-width",
+                build,
+                (240.0, 80.0),
+                scale,
+                Scheme::PreferDark,
+                false,
+            );
+            let tree = shot.tree();
+            let button = area_of(&tree, Some("DeskButton"), None);
+            let label = area_of(&tree, None, Some(text));
+            let at = format!("{what} at {scale}x");
+            let width = |area: freya::torin::prelude::Area| area.width();
+            assert!(
+                (width(button) - (width(label) + 2.0 * padding + glyphs)).abs() < 0.05,
+                "{at}: the button is {} wide, its label {}, so the room round it is {} where the QML's is {}:\n{}",
+                width(button),
+                width(label),
+                width(button) - width(label),
+                2.0 * padding + glyphs,
+                tree.outline()
+            );
+            assert!(
+                (button.height() - height).abs() < 0.05,
+                "{at}: {} high, the QML's is {height}",
+                button.height()
+            );
+            // The same on the pixels: the fill's edges at mid height, then the ink between them.
+            let tokens = shot.tokens();
+            let face = if matches!(text, "Connect" | "Customise controls\u{2026}") {
+                tokens.accent
+            } else {
+                on_stage(&tokens, DeskPaint::Elevated)
+            };
+            let bitmap = shot.bitmap();
+            let middle = M + height / 2.0;
+            let (left, right) = bitmap
+                .extent(middle, 0.0, 240.0, |c| close(c, face, 3))
+                .unwrap_or_else(|| panic!("{at}: no fill on the middle row"));
+            assert!(
+                ((right - left) - width(button)).abs() <= 1.5 / scale,
+                "{at}: the fill is {} px wide, the layout says {}",
+                right - left,
+                width(button)
+            );
+            let mut ink: Option<(f32, f32)> = None;
+            for row in [-4.0, -2.0, 0.0, 2.0, 4.0] {
+                let inside = bitmap.extent(middle + row, left + 1.0, right - 1.0, |c| {
+                    !close(c, face, 40)
+                });
+                if let Some((first, last)) = inside {
+                    ink = Some(ink.map_or((first, last), |(a, b)| (a.min(first), b.max(last))));
+                }
+            }
+            let (first, last) = ink.unwrap_or_else(|| panic!("{at}: no ink between the edges"));
+            for (side, gap) in [("left", first - left), ("right", right - last)] {
+                assert!(
+                    (padding - 2.0..=padding + 4.0).contains(&gap),
+                    "{at}: the ink is {gap} px from the {side} edge, {padding} px of padding and a glyph's own margin allow {}..{}",
+                    padding - 2.0,
+                    padding + 4.0
+                );
+            }
+        }
+    }
+}
+
+/// Both scopes pin the shell's density. A window as narrow as a phone is the compact size class, whose body text is 15 px
+/// where the shell's is 14, and a popup of a plugin is that narrow: the plugin wraps its tree in one of the two scopes by its
+/// renderer and gets 14 px from either. The window alone (the control, given the density of a narrow window) reads 15.
+#[test]
+fn both_desktop_scopes_hold_the_shell_text_at_14_px_in_a_window_as_narrow_as_a_phone() {
+    let width_of_label = |scoping: Scoping| {
+        let mut shot = Snapshot::with_scale(
+            move || {
+                ScopedRoot {
+                    build: button_clear_all,
+                    scoping,
+                }
+                .into_element()
+            },
+            (384.0, 120.0),
+            1.0,
+        );
+        shot.settle(Duration::from_millis(400));
+        let tree = crate::inspector::snapshot::Snapshot::capture_headless(shot.runner(), 1.0);
+        area_of(&tree, None, Some("Clear all")).width()
+    };
+    let (window, desktop, flat) = (
+        width_of_label(Scoping::Window),
+        width_of_label(Scoping::Desktop),
+        width_of_label(Scoping::Flat),
+    );
+    assert!(
+        window > desktop * 1.04,
+        "the control: with no scope a 384 px window is compact and its label {window} px wide is wider than {desktop} px"
+    );
+    assert!(
+        (flat - desktop).abs() < 0.05,
+        "flat_desktop_scope is as wide as desktop_scope: {flat} px against {desktop} px"
+    );
 }
 
 fn long_list() -> Element {
