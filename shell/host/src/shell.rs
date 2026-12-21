@@ -2137,7 +2137,7 @@ impl<S: Stage> Shell<S> {
             .and_then(|()| self.stage.set(picture, "source", Val::Node(view.window)))
             .and_then(|()| {
                 self.stage
-                    .set(picture, "corner_radius", Val::Num(view.radius / scale))
+                    .set(picture, "corner_radius", Val::Num(view.radius))
             })
             .and_then(|()| self.stage.set(picture, "transparent", Val::Bool(true)))
             .and_then(|()| self.stage.set(picture, "input", Val::Bool(false)))
