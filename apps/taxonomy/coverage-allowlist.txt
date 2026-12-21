@@ -110,7 +110,7 @@ healthy_report # the test double's clean security report: test tooling
 # The embed host (feature `embed`): a root drawn into a buffer its host owns, for a program with no
 # window, such as a compositor plugin. It has no appearance of its own: the components it hosts are
 # shown on their pages, and its tests render them into a buffer.
-file:embed/mod.rs                # EmbedRoot, Appearance, the input and frame types: the host's API, pixels are the hosted root's
-file:popup_windows/backend.rs    # PopupBackend, OpenRequest, Parent, PopupEvent, Token: how a host with surfaces of its own opens a root's popups; the popups themselves are the menu and popover pages
+file:embed/mod.rs                # EmbedRoot, Appearance, the input and frame types, and PopupBackend, OpenRequest, Parent, PopupEvent, Token (how a host with surfaces of its own opens a root's popups): the host's API, pixels are the hosted root's; the popups themselves are the menu and popover pages
+prepare_thread                   # builds a thread's shared interface fonts and text engine before its first root, so a plugin's first menu or toast does not build them inside an input turn: no pixels of its own
 set_window_radius                # sets the corner radius a host rounds its surfaces to (the Radius::Window token): a number, no pixels of its own
 prepare_thread                   # warms a thread's shared fonts before its first root: a start-up cost moved out of a turn, no pixels of its own

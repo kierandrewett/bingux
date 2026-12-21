@@ -9,6 +9,11 @@ description = "Bingux design system for Freya applications"
 [lib]
 path = "src/lib.rs"
 
+# Measures the whole process's memory, so it is the only test in a binary of its own.
+[[test]]
+name = "embed_leak"
+required-features = ["embed"]
+
 [features]
 default = ["winit"]
 # Windows: Freya's winit driver (GPU and software renderers, AccessKit), borderless window

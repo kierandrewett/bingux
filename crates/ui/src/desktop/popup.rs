@@ -145,6 +145,7 @@ pub fn popup_card(content: impl Into<Element>) -> PopupCard {
         content: content.into(),
         draw: ChromeDraw::Tree,
         width: Dim::DeskPopup,
+        width_px: None,
         surface: DeskPaint::Popup,
         padding: space::POPUP_PAD,
     }
@@ -156,6 +157,7 @@ pub struct PopupCard {
     content: Element,
     draw: ChromeDraw,
     width: Dim,
+    width_px: Option<f32>,
     surface: DeskPaint,
     padding: Space,
 }
@@ -172,6 +174,12 @@ impl PopupCard {
         self
     }
 
+    /// The card's width in px, for a card that is as wide as its content wants (a menu's).
+    pub fn width_px(mut self, width: f32) -> Self {
+        self.width_px = Some(width);
+        self
+    }
+
     /// The surface: [`DeskPaint::Popup`] by default, [`DeskPaint::Overlay`] for the search and
     /// switcher cards, which are more transparent.
     pub fn surface(mut self, surface: DeskPaint) -> Self {
@@ -179,7 +187,8 @@ impl PopupCard {
         self
     }
 
-    /// The inset of the content: 16 px by default.
+    /// The inset of the content from the card's edge: 16 px by default (`ShellPopup.contentPadding`;
+    /// a menu's is 8).
     pub fn inset(mut self, padding: Space) -> Self {
         self.padding = padding;
         self
@@ -192,16 +201,28 @@ impl Component for PopupCard {
         // The fill sits 1 px inside the frame, so the outline's ring is the only thing there:
         // it blends over what is behind the card, as `ShellPopup.qml`'s does. Drawn by a host,
         // the ring is left clear in the buffer for the host's border effect to blend over.
+        // The inset is measured from the card's edge, as the QML's margin is: the fill's own
+        // padding is that less the 1 px the outline takes.
+        let inner = Space::new(
+            self.padding.fixed_px() - space::EDGE.fixed_px(),
+            self.padding.fixed_px() - space::EDGE.fixed_px(),
+        );
         let fill = rect()
-            .tw(&tokens, &[w_full(), p(self.padding), clip(), bg(paint(self.surface))])
+            .tw(
+                &tokens,
+                &[w_full(), p(inner), clip(), bg(paint(self.surface))],
+            )
             .child(self.content.clone());
-        let frame = rect()
-            .component("PopupCard")
-            .tw(&tokens, &[w(self.width), p(space::EDGE)]);
+        let frame = rect().component("PopupCard").tw(&tokens, &[p(space::EDGE)]);
+        let frame = match self.width_px {
+            Some(width) => frame.width(Size::px(width)),
+            None => frame.tw(&tokens, &[w(self.width)]),
+        };
         match self.draw {
-            ChromeDraw::Tree => card_frame(frame, &tokens, Desk::CARD_RADIUS).child(
-                fill.tw(&tokens, &[rounded_by(Radius::Overlay, -space::EDGE.fixed_px())]),
-            ),
+            ChromeDraw::Tree => card_frame(frame, &tokens, Desk::CARD_RADIUS).child(fill.tw(
+                &tokens,
+                &[rounded_by(Radius::Overlay, -space::EDGE.fixed_px())],
+            )),
             ChromeDraw::Host => frame.child(fill),
         }
     }

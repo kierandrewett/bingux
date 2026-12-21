@@ -168,6 +168,11 @@ def main() -> int:
     parser.add_argument("--sizes", default=f"{DESKTOP},{PHONE}", help="Settings sizes, `default` is desktop")
     parser.add_argument("--jobs", type=int, default=2, help="captures to run at once")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per capture run")
+    parser.add_argument(
+        "--taxonomy-pages",
+        default="",
+        help="only these taxonomy pages (`containers/desktop-surfaces`, comma-separated) instead of all of them",
+    )
     parser.add_argument("--json", help="write every finding to this file")
     parser.add_argument("--keep", help="keep captures and logs in this directory")
     parser.add_argument("--build", action="store_true", help="build the three binaries first")
@@ -192,7 +197,7 @@ def main() -> int:
         # any one timeout, and a page that stopped it took the rest with it. Pages run two at a time (--jobs).
         import probe_lib  # numpy and PIL: its page list is read from `bingux-taxonomy --help`
 
-        for page in probe_lib.taxonomy_pages():
+        for page in [page for page in args.taxonomy_pages.split(",") if page] or probe_lib.taxonomy_pages():
             jobs += [dict(job, name=f"taxonomy-{page.replace('/', '_')}") for job in lint.taxonomy_jobs([page])]
     if args.only in (None, "files") and not args.pages:
         if not files.exists():
@@ -278,7 +283,9 @@ def main() -> int:
         + (": " + ", ".join(f"{rule} {n}" for rule, n in sorted(by_rule.items())) if by_rule else "")
         + f", {len(findings) - len(failures)} allowed, {len(crashed)} crashed"
     )
-    failed = bool(failures or broken or crashed or unused or shown == 0)
+    # A run of chosen pages leaves the other pages' entries unused: that is not a finding.
+    unused_fails = bool(unused) and not args.taxonomy_pages
+    failed = bool(failures or broken or crashed or unused_fails or shown == 0)
     if failed and not args.keep:
         print(f"kept the captures and logs in {workdir}")
     elif not args.keep:
