@@ -1191,48 +1191,99 @@ pub fn font_family() -> &'static str {
     })
 }
 
-/// The font files fontconfig has for `family`, regular first, at most
-/// `limit` of them. Only files whose family really is `family` are kept, so
-/// a missing family gives an empty list instead of a substitute.
+/// The font files fontconfig has for `family`, upright faces only, at most
+/// `limit` of them: regular weight first, then bold, then the rest by
+/// distance from regular. Only files whose family really is `family` are
+/// kept, so a missing family gives an empty list instead of a substitute.
 pub fn font_files(family: &str, limit: usize) -> Vec<Vec<u8>> {
     let Ok(output) = std::process::Command::new("fc-list")
-        .args(["-f", "%{file}\t%{family}\t%{style}\n", family])
+        .args([
+            "-f",
+            "%{file}\t%{family}\t%{style}\t%{slant}\t%{weight}\n",
+            family,
+        ])
         .output()
     else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&output.stdout);
-    let mut entries: Vec<(&str, &str)> = text
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.splitn(3, '\t');
-            let (file, names, style) = (fields.next()?, fields.next()?, fields.next()?);
-            names
-                .split(',')
-                .any(|name| name.trim().eq_ignore_ascii_case(family))
-                .then_some((file, style))
-        })
+    pick_font_files(&text, family, limit)
+        .into_iter()
+        .filter_map(|file| std::fs::read(file).ok())
+        .collect()
+}
+
+/// Fontconfig's weight scale: Regular is 80, Bold is 200.
+const FC_WEIGHT_REGULAR: i32 = 80;
+const FC_WEIGHT_BOLD: i32 = 200;
+
+/// How far a weight is from what the interface wants, best first: regular,
+/// then bold, then anything else by distance from regular. A variable font
+/// reports a range (`[50 200]`); it ranks as regular when it covers it.
+fn weight_rank(weight: &str) -> i32 {
+    let numbers: Vec<i32> = weight
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter_map(|part| part.parse::<f32>().ok())
+        .map(|value| value as i32)
         .collect();
-    // Upright faces only. Registered under one family name, an italic file
-    // can win the lookup and set every line in italics. Regular files go
-    // first so the limit keeps them.
-    entries.retain(|(file, style)| {
-        !style.to_ascii_lowercase().contains("italic")
-            && !file.to_ascii_lowercase().contains("italic")
-    });
-    entries.sort_by_key(|(file, _)| *file);
-    let mut seen = Vec::new();
-    let mut fonts = Vec::new();
-    for (file, _) in entries {
-        if fonts.len() == limit || seen.contains(&file) {
+    let (low, high) = match numbers.as_slice() {
+        [] => return i32::MAX,
+        [one] => (*one, *one),
+        [low, .., high] => (*low, *high),
+    };
+    if low <= FC_WEIGHT_REGULAR && FC_WEIGHT_REGULAR <= high {
+        return 0;
+    }
+    if low <= FC_WEIGHT_BOLD && FC_WEIGHT_BOLD <= high {
+        return 1;
+    }
+    2 + (low - FC_WEIGHT_REGULAR)
+        .abs()
+        .min((high - FC_WEIGHT_REGULAR).abs())
+}
+
+/// Chooses the files from `fc-list` output of `file\tfamily\tstyle\tslant\tweight`
+/// lines. A file listed several times (the named instances of a variable
+/// font) ranks by its best entry.
+fn pick_font_files<'a>(listing: &'a str, family: &str, limit: usize) -> Vec<&'a str> {
+    let mut ranked: Vec<(i32, &str)> = Vec::new();
+    for line in listing.lines() {
+        let mut fields = line.splitn(5, '\t');
+        let (Some(file), Some(names), Some(style), Some(slant), Some(weight)) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            continue;
+        };
+        if !names
+            .split(',')
+            .any(|name| name.trim().eq_ignore_ascii_case(family))
+        {
             continue;
         }
-        seen.push(file);
-        if let Ok(bytes) = std::fs::read(file) {
-            fonts.push(bytes);
+        // Upright faces only. Registered under one family name, an italic
+        // file can win the lookup and set every line in italics.
+        if slant.trim() != "0"
+            || style.to_ascii_lowercase().contains("italic")
+            || file.to_ascii_lowercase().contains("italic")
+        {
+            continue;
+        }
+        let rank = weight_rank(weight);
+        match ranked.iter_mut().find(|(_, seen)| *seen == file) {
+            Some(entry) => entry.0 = entry.0.min(rank),
+            None => ranked.push((rank, file)),
         }
     }
-    fonts
+    ranked.sort();
+    ranked
+        .into_iter()
+        .take(limit)
+        .map(|(_, file)| file)
+        .collect()
 }
 
 /// Registers the interface font with Freya from its font files.
@@ -1256,5 +1307,55 @@ pub(crate) fn with_font(config: LaunchConfig) -> LaunchConfig {
         config.with_default_font(family)
     } else {
         config
+    }
+}
+
+#[cfg(test)]
+mod font_file_tests {
+    use super::pick_font_files;
+
+    /// Noto Sans as fontconfig lists it: name order puts Black first and
+    /// Bold before Regular.
+    const NOTO: &str = "\
+/f/NotoSans-Black.ttf\tNoto Sans,Noto Sans Black\tBlack\t0\t210
+/f/NotoSans-Bold.ttf\tNoto Sans\tBold\t0\t200
+/f/NotoSans-BoldItalic.ttf\tNoto Sans\tBold Italic\t100\t200
+/f/NotoSans-Italic.ttf\tNoto Sans\tItalic\t100\t80
+/f/NotoSans-Light.ttf\tNoto Sans,Noto Sans Light\tLight\t0\t50
+/f/NotoSans-Regular.ttf\tNoto Sans\tRegular\t0\t80
+/f/NotoSerif-Regular.ttf\tNoto Serif\tRegular\t0\t80
+";
+
+    #[test]
+    fn regular_then_bold_not_name_order() {
+        assert_eq!(
+            pick_font_files(NOTO, "Noto Sans", 2),
+            ["/f/NotoSans-Regular.ttf", "/f/NotoSans-Bold.ttf"]
+        );
+        assert_eq!(
+            pick_font_files(NOTO, "Noto Sans", 1),
+            ["/f/NotoSans-Regular.ttf"]
+        );
+    }
+
+    #[test]
+    fn italic_and_other_families_are_dropped() {
+        let all = pick_font_files(NOTO, "noto sans", 10);
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[2], "/f/NotoSans-Light.ttf");
+        assert_eq!(all[3], "/f/NotoSans-Black.ttf");
+    }
+
+    #[test]
+    fn variable_font_covering_regular_ranks_first() {
+        let listing = "\
+/f/A-Bold.ttf\tA\tBold\t0\t200
+/f/A-Var.ttf\tA\tVariable\t0\t[50 200]
+/f/A-Var.ttf\tA\tRegular\t0\t80
+";
+        assert_eq!(
+            pick_font_files(listing, "A", 4),
+            ["/f/A-Var.ttf", "/f/A-Bold.ttf"]
+        );
     }
 }
