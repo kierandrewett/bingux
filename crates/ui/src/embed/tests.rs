@@ -1241,26 +1241,31 @@ mod desk_menu {
     }
 
     fn open() -> Open {
+        open_in((800.0, 600.0), (300.0, 200.0), 1.0)
+    }
+
+    /// The opener is a root of `size` and the right click is at `at` in it.
+    fn open_in(size: (f32, f32), at: (f32, f32), scale: f64) -> Open {
         let host = Rc::new(TestHost::default());
         let log = Log::default();
         let page = DeskPage { log: log.clone() };
         let mut root = EmbedRoot::new(
             move || page.clone().into_element(),
-            (800.0, 600.0),
-            1.0,
+            size,
+            scale,
             appearance(),
         );
         root.set_popup_backend(host.clone());
         let mut pixels = Vec::new();
         settle(&mut root, &mut pixels);
-        root.pointer_move(300.0, 200.0);
-        root.pointer_down(300.0, 200.0, PointerButton::Right);
-        root.pointer_up(300.0, 200.0, PointerButton::Right);
+        root.pointer_move(at.0, at.1);
+        root.pointer_down(at.0, at.1, PointerButton::Right);
+        root.pointer_up(at.0, at.1, PointerButton::Right);
         settle(&mut root, &mut pixels);
         let mut popup = {
             let asked = host.asked.borrow();
             let (token, request) = asked.first().expect("the right click opened the menu");
-            EmbedRoot::popup(request, *token, 1.0)
+            EmbedRoot::popup(request, *token, scale)
         };
         let mut popup_pixels = Vec::new();
         settle(&mut popup, &mut popup_pixels);
@@ -1315,6 +1320,57 @@ mod desk_menu {
     /// The pixel a hovered row has over the card, as the sum of its channels.
     fn weight(pixel: [u8; 4]) -> u32 {
         pixel.iter().map(|channel| u32::from(*channel)).sum()
+    }
+
+    /// A menu card is a root of its own, 220 px wide, far below the width at which bingux-ui reads a
+    /// window as a phone's, and the root that opens it is as small (the wallpaper's is 8 px square,
+    /// a click catcher). The card draws the desktop's 14 px body text all the same: the host gives
+    /// every root the desktop's regular density, so no plugin has to wrap its card in a scope.
+    #[test]
+    fn a_narrow_menu_card_draws_the_desktops_14_px_text_at_1x_and_2x() {
+        for scale in [1.0, 2.0] {
+            let open = open_in((8.0, 8.0), (4.0, 4.0), scale);
+            assert_eq!(open.popup.size().0, 220.0 + 2.0 * GUTTER);
+            let sizes = open.popup.core.text_sizes();
+            for row in [
+                "Open Terminal",
+                "Bingux Settings",
+                "Display Settings",
+                "More",
+            ] {
+                let (_, size) = sizes
+                    .iter()
+                    .find(|(text, _)| text == row)
+                    .unwrap_or_else(|| panic!("the card draws {row:?} at {scale}x: {sizes:?}"));
+                assert_eq!(*size, 14, "{row:?} at {scale}x");
+            }
+        }
+    }
+
+    /// The same for a root the host makes as a surface: a 220 px wide one draws 14 px text.
+    #[test]
+    fn a_narrow_root_draws_the_desktops_14_px_text_at_1x_and_2x() {
+        for scale in [1.0, 2.0] {
+            let root = EmbedRoot::new(
+                || {
+                    label()
+                        .text("Change Background…")
+                        .font_size(crate::style::TextSize::Md.px())
+                        .into_element()
+                },
+                (220.0, 60.0),
+                scale,
+                appearance(),
+            );
+            let mut root = root;
+            let mut pixels = Vec::new();
+            settle(&mut root, &mut pixels);
+            assert_eq!(
+                root.core.text_sizes(),
+                vec![("Change Background…".to_string(), 14)],
+                "at {scale}x"
+            );
+        }
     }
 
     #[test]

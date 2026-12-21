@@ -716,6 +716,16 @@ impl PartialEq for EmbedShell {
 
 impl Component for EmbedShell {
     fn render(&self) -> impl IntoElement {
+        // Every root a host makes is a desktop root: a surface, a card, a menu. Their sizes are
+        // fixed by the design and not by the width of the buffer, which is the card's and may be
+        // narrower than a phone, so the host pins the regular density and a mouse here, once. A
+        // popup root takes it from its opener's contexts, so a menu card reads it too.
+        use_provide_context(|| {
+            crate::style::WindowDensity::new(
+                crate::style::SizeClass::Regular,
+                crate::style::PointerKind::Mouse,
+            )
+        });
         let shared = use_consume::<SharedTokens>();
         let _ = crate::theme::bridge_tokens(shared);
         rect()
