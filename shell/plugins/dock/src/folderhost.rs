@@ -20,6 +20,7 @@ use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::{EventHandler, WritableUtils, *};
 use bingux_ui::theme::Tokens;
 
+use crate::cards::DragIcon;
 use crate::effects::{Intent, Place};
 use crate::foldercard::{CardData, Event, FolderCard};
 
@@ -92,6 +93,8 @@ struct Shared {
     place: Cell<Rect>,
     renaming: Cell<bool>,
     grabbed: Cell<bool>,
+    /// The app of the card being carried, a card of its own over the whole output.
+    carried: Rc<DragIcon>,
 }
 
 impl Shared {
@@ -146,6 +149,24 @@ impl Shared {
             state.set(view);
         }
         self.settle_grab();
+        self.show_carried(now);
+    }
+
+    /// The icon of the app carried out of the card follows the pointer over the output, drawn free of the card's own surface.
+    fn show_carried(&self, now: Instant) {
+        let carried = self.card.borrow().carried(&self.data.borrow(), now);
+        match carried {
+            Some(carried) => {
+                let origin = self.place.get();
+                self.carried.show(
+                    &carried.icon,
+                    (origin.x + carried.at.0, origin.y + carried.at.1),
+                    carried.size,
+                    carried.opacity,
+                );
+            }
+            None => self.carried.hide(),
+        }
     }
 
     /// The pointer is kept while an app of the card is carried.
@@ -348,6 +369,7 @@ impl FolderHost {
             place: Cell::new(Rect::new(0.0, 0.0, 0.0, 0.0)),
             renaming: Cell::new(false),
             grabbed: Cell::new(false),
+            carried: DragIcon::new(handle.clone()),
         });
         let size = shared.card.borrow().size(&shared.data.borrow(), now);
         let rect = shared.rect_for(size);
@@ -474,6 +496,7 @@ impl FolderHost {
     }
 
     pub fn close(&self) {
+        self.shared.carried.hide();
         if let Some(popup) = self.shared.popup.take() {
             self.shared.handle.close_popup(popup);
         }

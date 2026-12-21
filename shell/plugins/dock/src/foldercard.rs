@@ -117,6 +117,16 @@ struct Carry {
     drop: Option<usize>,
 }
 
+/// The icon of an app a card carries.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Carried {
+    pub icon: String,
+    /// The icon's centre in the card's pixels.
+    pub at: (f64, f64),
+    pub size: f64,
+    pub opacity: f64,
+}
+
 /// An open folder's card.
 pub struct FolderCard {
     pub folder: String,
@@ -685,20 +695,9 @@ impl FolderCard {
         } else {
             Vec::new()
         };
+        // The icon of an app carried by this card is not here: it is a card of its own ([`FolderCard::carried`]), free to follow
+        // the pointer across the output as `DockFolderPopup.qml:281-293` draws it on the whole output's layer.
         let mut carried = Vec::new();
-        if let Some(carry) = self.carry
-            && let Some(app) = data.apps.get(carry.index)
-        {
-            let size = f64::from(geometry.icon);
-            carried.push(CardIcon {
-                icon: app.icon.clone(),
-                x: (carry.at.0 - size / 2.0) as f32,
-                y: (carry.at.1 - size / 2.0) as f32,
-                size: size as f32,
-                scale: 1.08,
-                opacity: if outside { 0.8 } else { 1.0 },
-            });
-        }
         if let Some((icon, at, size)) = &data.dock_drag {
             carried.push(CardIcon {
                 icon: icon.clone(),
@@ -823,6 +822,20 @@ impl FolderCard {
     pub fn is_carrying(&self) -> bool {
         self.carry.is_some()
     }
+
+    /// The icon of the app this card carries (`DockFolderPopup.qml:281-293`): its picture, its centre in the card's pixels, its
+    /// side (the card's icon size, scaled by 1.08) and its opacity (0.8 once it is outside the card).
+    pub fn carried(&self, data: &CardData, now: Instant) -> Option<Carried> {
+        let carry = self.carry?;
+        let app = data.apps.get(carry.index)?;
+        let size = f64::from(self.geometry(data, now).icon) * 1.08;
+        Some(Carried {
+            icon: app.icon.clone(),
+            at: carry.at,
+            size,
+            opacity: if carry.drop.is_none() { 0.8 } else { 1.0 },
+        })
+    }
 }
 
 /// The card's words and lists, kept together so a catalogue can replace them.
@@ -946,6 +959,33 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, Event::Activate(_)))
         );
+    }
+
+    /// `DockFolderPopup.qml:281-293`: the carried icon is the card's icon size scaled by 1.08, centred on the pointer wherever it
+    /// is, whole while it is over the card and at 0.8 once it is outside. It is the host's free card, so the card's own frame
+    /// holds no icon of it.
+    #[test]
+    fn the_carried_icon_follows_the_pointer_in_and_out_of_the_card() {
+        let now = Instant::now();
+        let data = data(3);
+        let mut card = card(&data, now);
+        assert!(card.carried(&data, now).is_none());
+        let from = middle(&card, &data, 1, now);
+        card.pointer_move(&data, from.0, from.1, now);
+        card.pointer_button(&data, from.0, from.1, true, now);
+        card.pointer_move(&data, from.0 + 20.0, from.1, now);
+        let over = card.carried(&data, now).expect("carried");
+        assert_eq!(over.at, (from.0 + 20.0, from.1));
+        assert_eq!(over.opacity, 1.0);
+        assert_eq!(over.size, f64::from(card.geometry(&data, now).icon) * 1.08);
+        assert!(card.view(&data, None, now).carried.is_empty());
+        let outside = (-200.0, 400.0);
+        card.pointer_move(&data, outside.0, outside.1, now);
+        let out = card.carried(&data, now).expect("carried");
+        assert_eq!(out.at, outside);
+        assert_eq!(out.opacity, 0.8);
+        card.pointer_button(&data, outside.0, outside.1, false, now);
+        assert!(card.carried(&data, now).is_none());
     }
 
     #[test]
