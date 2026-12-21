@@ -1,8 +1,9 @@
 //! The embed host against what it stands in for: a window's frame (`Snapshot`), a window's input,
 //! and a compositor's popup surfaces.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use freya::engine::prelude::{AlphaType, ColorType, Data, Image, ImageInfo};
@@ -1073,4 +1074,323 @@ fn a_new_accent_repaints_the_root() {
 fn preparing_the_thread_is_harmless_to_repeat_and_to_follow_with_a_root() {
     prepare_thread();
     prepare_thread();
+}
+
+// ----- a host that turns only when its root asks it to
+
+/// A host that turns only when its root asked for a turn, as the shell does: when the root woke it
+/// ([`EmbedRoot::set_waker`]), or when the root's next frame is due. A turn ticks the root and draws a frame. A host
+/// that ticks every 16 ms whatever happens (`settle`, `frame`) hides a root that has stopped asking.
+struct DemandHost {
+    woken: Arc<std::sync::atomic::AtomicUsize>,
+    seen: usize,
+    pixels: Vec<u8>,
+    /// Turns taken, and the frames among them that had something to send.
+    turns: usize,
+    frames: usize,
+}
+
+impl DemandHost {
+    /// How long a root may ask for nothing before it counts as quiet: longer than three frames.
+    const QUIET: Duration = Duration::from_millis(150);
+
+    fn new(root: &mut EmbedRoot) -> Self {
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        root.set_waker({
+            let woken = woken.clone();
+            move || {
+                woken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        Self {
+            woken,
+            seen: 0,
+            pixels: vec![0; root.pixel_buffer_len()],
+            turns: 0,
+            frames: 0,
+        }
+    }
+
+    /// How many times the root woke the host.
+    fn wakes(&self) -> usize {
+        self.woken.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Takes the turns the root asks for until it has asked for nothing for [`QUIET`](Self::QUIET). False when it was
+    /// still asking after `limit`, which is a root that never settles.
+    fn run(&mut self, root: &mut EmbedRoot, limit: Duration) -> bool {
+        self.turns_until(root, limit, true)
+    }
+
+    /// Takes the turns the root asks for during `span`, quiet or not.
+    fn run_for(&mut self, root: &mut EmbedRoot, span: Duration) {
+        self.turns_until(root, span, false);
+    }
+
+    fn turns_until(&mut self, root: &mut EmbedRoot, limit: Duration, until_quiet: bool) -> bool {
+        self.pixels.resize(root.pixel_buffer_len(), 0);
+        let end = Instant::now() + limit;
+        let mut last = Instant::now();
+        while Instant::now() < end {
+            let now = Instant::now();
+            let wakes = self.wakes();
+            let asked = wakes != self.seen;
+            self.seen = wakes;
+            if asked || root.next_frame_due().is_some_and(|due| due <= now) {
+                root.tick(now);
+                self.turns += 1;
+                if !root.render(&mut self.pixels).is_empty() {
+                    self.frames += 1;
+                }
+                last = now;
+            } else if until_quiet && now.duration_since(last) >= Self::QUIET {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        false
+    }
+}
+
+/// A card of an on-screen display's kind: a percentage that rolls to a new reading, and a bar that slides to it.
+#[derive(Clone, PartialEq)]
+struct Gauge(i64);
+
+impl Component for Gauge {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let width = crate::motion::use_tween(self.0 as f32, 180) * 2.0;
+        rect()
+            .horizontal()
+            .spacing(8.0)
+            .child(crate::desktop::animated_count(self.0).format(|count| format!("{count}%")))
+            .child(
+                rect()
+                    .width(Size::px(width))
+                    .height(Size::px(6.0))
+                    .tw(&tokens, &[bg(Paint::Accent)]),
+            )
+    }
+}
+
+/// A [`Gauge`] in a root, which shows it once it has a reading, and the state a host writes the reading to. A reading
+/// that is sent on `late` is shown too, whichever thread sends it.
+struct Card {
+    root: EmbedRoot,
+    reading: Rc<Cell<Option<State<Option<i64>>>>>,
+}
+
+impl Card {
+    fn new(late: Option<futures_channel::oneshot::Receiver<i64>>) -> Self {
+        let reading: Rc<Cell<Option<State<Option<i64>>>>> = Rc::default();
+        let late = Rc::new(RefCell::new(late));
+        let root = EmbedRoot::new(
+            {
+                let reading = reading.clone();
+                move || {
+                    let state = use_state(|| None::<i64>);
+                    reading.set(Some(state));
+                    use_hook({
+                        let late = late.clone();
+                        move || {
+                            let late = late.borrow_mut().take();
+                            spawn(async move {
+                                if let Some(late) = late
+                                    && let Ok(percent) = late.await
+                                {
+                                    let mut state = state;
+                                    state.set(Some(percent));
+                                }
+                            })
+                        }
+                    });
+                    match state() {
+                        None => rect().into_element(),
+                        Some(percent) => {
+                            crate::desktop::desktop_scope(Gauge(percent)).into_element()
+                        }
+                    }
+                }
+            },
+            (240.0, 60.0),
+            1.0,
+            appearance(),
+        );
+        Self { root, reading }
+    }
+
+    /// What the host does when it has a new reading: writes it into the root's state.
+    fn show(&mut self, percent: i64) {
+        let reading = self.reading.clone();
+        self.root.core.run_in(|| {
+            let mut state = reading.get().expect("the root mounted its state");
+            state.set(Some(percent));
+        });
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.root.core.labels().iter().any(|label| label == text)
+    }
+}
+
+/// What a plugin that keeps one card for every reading does: the host writes a reading into the root's state, and the
+/// card, drawn on the host's frame clock, gets to the new count and the new bar once the motion is over. A change that
+/// comes while the card is on show slides the bar and rolls the count, which is a motion that starts after the root's
+/// first frame. The host takes the turns the root asks for and no others, so a root that stops asking in the middle of a
+/// motion shows the old number for good (an on-screen display that keeps one card for every reading showed the first
+/// reading for good and never slid its bar).
+#[test]
+fn a_card_that_is_given_a_new_reading_shows_it_when_its_motion_ends() {
+    let mut card = Card::new(None);
+    let mut host = DemandHost::new(&mut card.root);
+    assert!(
+        host.run(&mut card.root, Duration::from_secs(5)),
+        "the blank root settles"
+    );
+
+    card.show(20);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    assert!(
+        card.shows("20%"),
+        "the first reading: {:?}",
+        card.root.core.labels()
+    );
+
+    // A change while the card is on show: the bar slides and the count rolls over several frames.
+    let before = host.frames;
+    card.show(90);
+    let settled = host.run(&mut card.root, Duration::from_secs(5));
+    assert!(
+        card.shows("90%") && !card.shows("20%"),
+        "the count shows the new reading once the motion is over: {:?}",
+        card.root.core.labels()
+    );
+    let drawn = host.frames - before;
+    assert!(
+        drawn >= 4,
+        "the bar and the count move over several frames, {drawn} were drawn"
+    );
+    assert!(settled, "and the root goes quiet when the motion has ended");
+}
+
+/// A task that finishes on another thread wakes the host of a root that is at rest, and the turn it asks for shows what
+/// the task wrote.
+#[test]
+fn a_task_that_finishes_on_another_thread_wakes_the_host_of_a_root_at_rest() {
+    let (sender, receiver) = futures_channel::oneshot::channel();
+    let mut card = Card::new(Some(receiver));
+    let mut host = DemandHost::new(&mut card.root);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    card.show(20);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+
+    let before = host.wakes();
+    std::thread::spawn(move || {
+        let _ = sender.send(55);
+    })
+    .join()
+    .expect("the thread ends");
+    assert!(host.wakes() > before, "the thread's task woke the host");
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    assert!(card.shows("55%"), "{:?}", card.root.core.labels());
+}
+
+/// The same while the card is in the middle of a motion, when the root has queued work for its own frame clock and
+/// holds no waker: the thread's result is shown once the motion that follows has ended.
+#[test]
+fn a_task_that_finishes_on_another_thread_in_the_middle_of_a_motion_is_shown_when_it_ends() {
+    let (sender, receiver) = futures_channel::oneshot::channel();
+    let mut card = Card::new(Some(receiver));
+    let mut host = DemandHost::new(&mut card.root);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    card.show(20);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+
+    card.show(90);
+    host.run_for(&mut card.root, Duration::from_millis(40));
+    std::thread::spawn(move || {
+        let _ = sender.send(55);
+    })
+    .join()
+    .expect("the thread ends");
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    assert!(
+        card.shows("55%") && !card.shows("90%"),
+        "{:?}",
+        card.root.core.labels()
+    );
+}
+
+/// A root with no motion and no input asks its host for nothing, so what the wake-ups above cost is nothing at rest: no
+/// wake, no frame due, no turn. The window is `BINGUX_IDLE_SECS` (default 3 seconds).
+#[test]
+fn a_root_at_rest_never_wakes_its_host() {
+    let idle = std::env::var("BINGUX_IDLE_SECS")
+        .ok()
+        .and_then(|secs| secs.parse().ok())
+        .map_or(Duration::from_secs(3), Duration::from_secs);
+    let mut card = Card::new(None);
+    let mut host = DemandHost::new(&mut card.root);
+    card.show(20);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    card.show(90);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+
+    let (wakes, turns) = (host.wakes(), host.turns);
+    assert!(card.root.next_frame_due().is_none(), "nothing is due");
+    std::thread::sleep(idle);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    assert_eq!(host.wakes(), wakes, "no wake in {idle:?} at rest");
+    assert_eq!(host.turns, turns, "and no turn");
+    assert!(card.root.next_frame_due().is_none());
+}
+
+/// A menu keeps which row is lit in state the opener's menu component reads, and a pointer over a row of the popup
+/// writes it from the popup's root. The opener's host must hear of every such write, and not only the first: the
+/// opener then ticks and publishes the row to the popup. Both roots have a host that turns only when asked.
+#[test]
+fn a_popup_that_writes_state_its_opener_reads_wakes_the_opener_each_time() {
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
+    root.set_popup_backend(host.clone());
+    let mut opener = DemandHost::new(&mut root);
+    assert!(opener.run(&mut root, Duration::from_secs(5)));
+    root.pointer_move(300.0, 200.0);
+    root.pointer_down(300.0, 200.0, PointerButton::Right);
+    root.pointer_up(300.0, 200.0, PointerButton::Right);
+    assert!(opener.run(&mut root, Duration::from_secs(5)));
+
+    let mut popup = {
+        let asked = host.asked.borrow();
+        let (token, request) = asked.first().expect("the menu asked for a popup");
+        EmbedRoot::popup(request, *token, 1.0)
+    };
+    let mut menu = DemandHost::new(&mut popup);
+    assert!(menu.run(&mut popup, Duration::from_secs(5)));
+
+    // The centre of each row of the card: the gutter, the card's padding, and the rows above.
+    let (first, second) = popup.core.run_in(|| {
+        let top = 8.0 + S2.px();
+        (
+            top + Dim::MenuItem.px() / 2.0,
+            top + Dim::MenuItem.px() * 1.5 + Dim::MenuSeparator.px(),
+        )
+    });
+    let mut shown = menu.pixels.clone();
+    for (round, y) in [first, second, first, second].into_iter().enumerate() {
+        let before = opener.wakes();
+        popup.pointer_move(60.0, y);
+        assert!(menu.run(&mut popup, Duration::from_secs(5)));
+        assert!(
+            opener.wakes() > before,
+            "round {round}: the popup's write to the opener's state wakes the opener's host"
+        );
+        assert!(opener.run(&mut root, Duration::from_secs(5)));
+        assert!(menu.run(&mut popup, Duration::from_secs(5)));
+        assert_ne!(
+            shown, menu.pixels,
+            "round {round}: the row under the pointer is lit"
+        );
+        shown = menu.pixels.clone();
+    }
 }
