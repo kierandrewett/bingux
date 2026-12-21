@@ -16,8 +16,9 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use bingux_ui::embed::{
-    Appearance, EmbedRoot, KeyEvent, Modifiers as UiModifiers, OpenRequest, Parent, PointerButton,
-    PopupBackend, PopupEvent, Rect as UiRect, ScrollPhase, ScrollUnit, Token, resolve_popup,
+    Appearance, EmbedRoot, Insets, KeyEvent, Modifiers as UiModifiers, OpenRequest, Parent,
+    PointerButton, PopupBackend, PopupEvent, PopupRequest, Rect as UiRect, ScrollPhase, ScrollUnit,
+    Token, resolve_popup,
 };
 
 use crate::content::{
@@ -366,6 +367,27 @@ impl Default for Placement {
     }
 }
 
+/// The card of a popup that asked for the place `asked` from a root whose top left corner is at `origin`, on `output`.
+///
+/// The card keeps clear of what the request says (`keep_clear`: a menu of the bar or the desktop asks for the bar's and the dock's
+/// room) and of `placement.safe`, whichever is larger at each edge, counted once. A flip tests the output's own edge, as
+/// `ShellPopup.qml` does, and what is then still out of the kept room is slid in; a backend that does not flip never flips.
+fn place_card(placement: Placement, asked: &PopupRequest, origin: (f32, f32), output: UiRect) -> UiRect {
+    let [top, right, bottom, left] = placement.safe;
+    let mut asked = *asked;
+    asked.keep_clear = Insets {
+        left: asked.keep_clear.left.max(left),
+        top: asked.keep_clear.top.max(top),
+        right: asked.keep_clear.right.max(right),
+        bottom: asked.keep_clear.bottom.max(bottom),
+    };
+    if !placement.flip {
+        asked.adjust.flip_x = false;
+        asked.adjust.flip_y = false;
+    }
+    resolve_popup(&asked, origin, output)
+}
+
 /// The root of a popup that closed, with when it did.
 struct Kept {
     root: EmbedRoot,
@@ -537,20 +559,17 @@ impl Inner {
             let info = roots.get(&root_id)?;
             (info.node, info.output.clone())
         };
-        let placement = self.placement.get();
-        let [top, right, bottom, left] = placement.safe;
-        let bounds = UiRect {
-            x: output.x as f32 + left,
-            y: output.y as f32 + top,
-            width: (output.width as f32 - left - right).max(0.0),
-            height: (output.height as f32 - top - bottom).max(0.0),
-        };
-        let mut asked = *request.placement();
-        if !placement.flip {
-            asked.adjust.flip_x = false;
-            asked.adjust.flip_y = false;
-        }
-        let card = resolve_popup(&asked, (origin.0 as f32, origin.1 as f32), bounds);
+        let card = place_card(
+            self.placement.get(),
+            request.placement(),
+            (origin.0 as f32, origin.1 as f32),
+            UiRect {
+                x: output.x as f32,
+                y: output.y as f32,
+                width: output.width as f32,
+                height: output.height as f32,
+            },
+        );
         let rect = Rect::new(
             f64::from(card.x),
             f64::from(card.y),
@@ -655,5 +674,103 @@ impl PopupBackend for EmbedPopups {
         if let Some(info) = info {
             self.inner.handle.close_popup(info.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bingux_ui::embed::{Adjust, Edge};
+
+    use super::*;
+
+    const OUTPUT: UiRect = UiRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1024.0,
+        height: 768.0,
+    };
+
+    /// The room a shell with a bar on top and a dock below keeps: top, right, bottom, left.
+    const SAFE: [f32; 4] = [40.0, 8.0, 112.0, 8.0];
+
+    /// A menu at a point, as `DeskMenuAt::Point` asks for it: 1 px clear of the point on whichever side has room.
+    fn menu_at(point: (f32, f32), keep_clear: Insets) -> PopupRequest {
+        PopupRequest {
+            anchor: UiRect {
+                x: point.0 - 1.0,
+                y: point.1 - 1.0,
+                width: 2.0,
+                height: 2.0,
+            },
+            edge: Edge::BottomRight,
+            gravity: Edge::BottomRight,
+            adjust: Adjust::ALL,
+            size: (220.0, 275.0),
+            keep_clear,
+        }
+    }
+
+    const SAFE_ROOM: Insets = Insets {
+        left: 8.0,
+        top: 40.0,
+        right: 8.0,
+        bottom: 112.0,
+    };
+
+    #[test]
+    fn a_card_under_the_bar_is_slid_to_the_bars_edge_once() {
+        let placement = Placement {
+            safe: SAFE,
+            flip: true,
+        };
+        // The request asks for the same room as the backend: the room is not added twice.
+        let card = place_card(placement, &menu_at((100.0, 14.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
+        assert_eq!((card.x, card.y), (101.0, 40.0));
+        let card = place_card(placement, &menu_at((2.0, 60.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
+        assert_eq!((card.x, card.y), (8.0, 61.0), "the side room is kept once too");
+    }
+
+    #[test]
+    fn a_request_that_keeps_nothing_clear_gets_the_backends_room() {
+        let placement = Placement {
+            safe: SAFE,
+            flip: true,
+        };
+        let card = place_card(placement, &menu_at((100.0, 14.0), Insets::NONE), (0.0, 0.0), OUTPUT);
+        assert_eq!((card.x, card.y), (101.0, 40.0));
+    }
+
+    #[test]
+    fn a_request_that_keeps_more_clear_than_the_backend_keeps_its_own_room() {
+        let placement = Placement {
+            safe: [10.0, 0.0, 0.0, 0.0],
+            flip: true,
+        };
+        let card = place_card(placement, &menu_at((100.0, 14.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
+        assert_eq!(card.y, 40.0);
+    }
+
+    #[test]
+    fn a_flip_tests_the_outputs_edge_and_the_slide_then_keeps_the_room() {
+        let flipping = Placement {
+            safe: SAFE,
+            flip: true,
+        };
+        // At 1000 px there is no room right of the point on a 1024 px output: the card goes to its left, 1 px clear.
+        let card = place_card(flipping, &menu_at((1000.0, 300.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
+        assert_eq!((card.x, card.y), (779.0, 301.0));
+        // At 700 px there is no room below the point: the card goes above it, then up to the dock's room.
+        let card = place_card(flipping, &menu_at((100.0, 700.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
+        assert_eq!((card.x, card.y), (101.0, 381.0));
+    }
+
+    #[test]
+    fn a_backend_that_does_not_flip_only_slides() {
+        let sliding = Placement {
+            safe: SAFE,
+            flip: false,
+        };
+        let card = place_card(sliding, &menu_at((1000.0, 300.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
+        assert_eq!((card.x, card.y), (796.0, 301.0));
     }
 }

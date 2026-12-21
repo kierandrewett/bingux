@@ -148,7 +148,7 @@ impl Carrier {
         let popups = EmbedPopups::new(self.shared.attach.handle.clone(), look, motion);
         popups.set_placement(Placement {
             safe: SAFE,
-            flip: false,
+            flip: true,
         });
         let menu = OpenMenu {
             request: Rc::clone(&self.request),
