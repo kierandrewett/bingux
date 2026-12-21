@@ -16,6 +16,7 @@ the QML shell".
 
 from __future__ import annotations
 
+import shutil
 import stat
 import time
 import tomllib
@@ -24,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, program_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -67,15 +68,31 @@ def dock_binary(plugin_stack):
     return binary
 
 
+NOTIFICATIONS = "org.freedesktop.Notifications"
+NOTIFICATIONS_OBJECT = "/org/freedesktop/Notifications"
+
+
 @pytest.fixture
 def start(request, plugin_stack, artifact_root, dock_binary):
     """A function that starts a session with the dock; every session it made is stopped afterwards."""
     sessions: list[Session] = []
 
-    def start(text: str | None = None, env: dict[str, str] | None = None, name: str = "", apps=APPS) -> Session:
-        config = SessionConfig(
-            renderer=request.config.getoption("--renderer"), plugins=(program_plugin("dock", dock_binary),)
-        )
+    def start(
+        text: str | None = None,
+        env: dict[str, str] | None = None,
+        name: str = "",
+        apps=APPS,
+        notifications: bool = False,
+        blocks: tuple[Block, ...] = (),
+    ) -> Session:
+        plugins = [program_plugin("dock", dock_binary)]
+        if notifications:
+            binary = plugin_stack.shell_binary("bingux-shell-notifications")
+            if binary is None:
+                pytest.skip("bingux-shell-notifications is not built: `cargo build --manifest-path shell/Cargo.toml`")
+            plugins.append(program_plugin("bingux-notifications", binary))
+            blocks = (*blocks, Block("notification-toasts", switch=False))
+        config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins), blocks=blocks)
         files: dict[str, bytes | str] = {f".local/share/applications/{app}.desktop": desktop_entry(app) for app in apps}
         files[".config/bingux/bingux.toml"] = text if text is not None else preferences()
         label = f"dock-{request.node.name}{name}"
@@ -97,12 +114,34 @@ def start(request, plugin_stack, artifact_root, dock_binary):
         helper.write_text(LAUNCHER.format(display=session.display))
         helper.chmod(helper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         session.wait_until(lambda: plugin_state(session) == "running", 30, "the dock plugin to run")
+        if notifications:
+            session.wait_until(lambda: serving_notifications(session), 30, "Gnoblin to serve the notification name")
         return session
 
     yield start
     for session in sessions:
         session.stop()
         assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+def serving_notifications(session: Session) -> bool:
+    done = session.run(
+        ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", NOTIFICATIONS_OBJECT,
+         "--method", f"{NOTIFICATIONS}.GetServerInformation"],
+        check=False,
+    )  # fmt: skip
+    return done.returncode == 0 and "gnoblin" in done.stdout.lower()
+
+
+def notify(session: Session, summary: str, body: str, app: str, entry: str, actions: tuple[str, ...] = ()) -> None:
+    """One notification over the session bus, as the application `app` of desktop entry `entry` sends it; `actions` is the
+    protocol's flat list of keys and labels."""
+    listed = "[" + ", ".join(f"'{item}'" for item in actions) + "]" if actions else "@as []"
+    session.run(
+        ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", NOTIFICATIONS_OBJECT,
+         "--method", f"{NOTIFICATIONS}.Notify", "--", app, "0", "", summary, body, listed,
+         f"{{'urgency': <byte 1>, 'desktop-entry': <'{entry}'>}}", "0"]
+    )  # fmt: skip
 
 
 def plugin_state(session: Session) -> str | None:
@@ -147,7 +186,6 @@ class Geometry:
     def tile_region(self, index: int) -> tuple[int, int, int, int]:
         x = self.tile_x(index)
         return (x - self.tile // 2, self.y - self.tile // 2, x + self.tile // 2, self.y + self.tile // 2)
-
 
 
 def apps_windows(session: Session, app: str) -> list[dict]:
@@ -221,7 +259,9 @@ def is_shown(session: Session, app: str) -> bool:
 def wait_minimised(session: Session, app: str, want: bool, timeout: float = 10.0) -> None:
     """Waits until the window of `app` is gone from the screen (`want`) or back on it."""
     try:
-        session.wait_until(lambda: apps_windows(session, app) and is_shown(session, app) != want, timeout, f"{app} minimised={want}")
+        session.wait_until(
+            lambda: apps_windows(session, app) and is_shown(session, app) != want, timeout, f"{app} minimised={want}"
+        )
     except TimeoutError:
         session.screenshot(f"{app}-not-minimised-{want}")
         raise TimeoutError(f"{app} is not minimised={want}: {window_properties(session, app)}") from None
@@ -290,7 +330,12 @@ def test_the_tile_goes_when_the_window_of_an_unpinned_app_closes(start):
     smaller = Geometry(session, 2)
     # The tile shrinks away (360 ms, then its slot is gone), and the dock narrows to its two pinned tiles: where the third was,
     # beside the narrower dock, the output is bare again.
-    beside = (int(smaller.left + smaller.surface_width) + 6, int(grown.top), int(grown.left + grown.surface_width), grown.bottom)
+    beside = (
+        int(smaller.left + smaller.surface_width) + 6,
+        int(grown.top),
+        int(grown.left + grown.surface_width),
+        grown.bottom,
+    )
     try:
         session.wait_until(lambda: session.capture().is_blank(beside, spread=3), 20, "gamma's tile to go")
     except TimeoutError:
@@ -316,7 +361,9 @@ def test_the_pointer_over_a_tile_lights_its_plate_and_shows_the_tooltip_after_it
     # The tooltip is not there at once (500 ms), and is when the pointer has rested.
     early = session.capture()
     try:
-        session.wait_until(lambda: session.capture().changed_fraction(idle, above, tolerance=6) > 0.01, 10, "the tooltip")
+        session.wait_until(
+            lambda: session.capture().changed_fraction(idle, above, tolerance=6) > 0.01, 10, "the tooltip"
+        )
     except TimeoutError:
         session.screenshot("no-tooltip")
         raise
@@ -325,7 +372,9 @@ def test_the_pointer_over_a_tile_lights_its_plate_and_shows_the_tooltip_after_it
     assert early.changed_fraction(idle, above, tolerance=6) <= shot.changed_fraction(idle, above, tolerance=6)
     # Leaving takes it away.
     session.move(x, int(geometry.top) - 200, settle=0.2)
-    session.wait_until(lambda: session.capture().changed_fraction(idle, above, tolerance=6) < 0.002, 10, "the tooltip to go")
+    session.wait_until(
+        lambda: session.capture().changed_fraction(idle, above, tolerance=6) < 0.002, 10, "the tooltip to go"
+    )
 
 
 def test_a_click_on_a_tile_with_no_window_starts_the_app_and_a_click_on_its_focused_tile_minimises_then_restores(start):
@@ -334,7 +383,6 @@ def test_a_click_on_a_tile_with_no_window_starts_the_app_and_a_click_on_its_focu
     wait_dock(session, geometry)
     session.click(geometry.tile_x(1), geometry.y)
     session.wait_until(lambda: apps_windows(session, "beta"), 30, "beta's window")
-    window = apps_windows(session, "beta")[0]
     time.sleep(1.0)
     session.click(geometry.tile_x(1), geometry.y)
     wait_minimised(session, "beta", True)
@@ -382,7 +430,60 @@ def test_a_drag_goes_on_when_the_pointer_leaves_the_dock_and_a_release_outside_k
     release(session)
     session.settled(geometry.region)
     assert saved_order(session) == ["alpha", "beta"]
-    assert session.capture().changed_fraction(idle, geometry.region, tolerance=6) < 0.02, "the dock did not return to what it was"
+    assert session.capture().changed_fraction(idle, geometry.region, tolerance=6) < 0.02, (
+        "the dock did not return to what it was"
+    )
+
+
+def test_dragging_the_first_of_three_tiles_past_the_others_puts_it_last_and_saves_the_order(start):
+    session = start(preferences(pinned=("alpha", "beta", "gamma")))
+    geometry = Geometry(session, 3)
+    wait_dock(session, geometry)
+    # The pointer ends in the last tile's slot, 32 px from its middle, so the drag passes over the second tile on its way and rests
+    # on neither middle.
+    drag(session, path((geometry.tile_x(0), geometry.y), (geometry.tile_x(2) + 32, geometry.y), 40))
+    session.screenshot("drag-over-two")
+    release(session)
+    session.wait_until(lambda: saved_order(session) == ["beta", "gamma", "alpha"], 10, "the order to be saved")
+    session.settled(geometry.region)
+    session.screenshot("drag-over-two-settled")
+    assert drawn(session, geometry, 2), "alpha's tile is not in the last slot"
+    session.log_report().assert_clean()
+
+
+def test_a_tile_dragged_off_the_rail_lifts_out_of_the_dock_as_an_icon_that_follows_the_pointer_and_comes_back_with_it(
+    start,
+):
+    session = start()
+    geometry = Geometry(session, 2)
+    idle = wait_dock(session, geometry)
+    x = geometry.tile_x(0)
+    tile = geometry.tile_region(0)
+    other = geometry.tile_region(1)
+    # 35 px off the rail is half a lift (the lift is 0 at 18 px and 1 at 52): the tile in the dock is half gone, the icon half
+    # there, and every other tile dims for the drag (0.65).
+    drag(session, path((x, geometry.y), (x, geometry.y - 35), 10))
+    half = session.settled(geometry.region, timeout=5)
+    session.screenshot("lift-half")
+    assert half.changed_fraction(idle, tile, tolerance=6) > 0.1, "the tile in the dock did not dim as it lifted"
+    assert half.changed_fraction(idle, other, tolerance=6) > 0.1, "the other tile did not dim for the drag"
+    # 90 px off the rail the lift is whole: the icon is under the pointer and the dock's tile is only its plate.
+    session.move(x + 10, geometry.y - 90, settle=0.6)
+    lifted = session.settled((x - 60, geometry.y - 150, x + 80, geometry.y - 30), timeout=5)
+    session.screenshot("lift-whole")
+    around = (x - 50, geometry.y - 140, x + 70, geometry.y - 40)
+    assert lifted.changed_fraction(idle, around, tolerance=6) > 0.05, "no icon is under the pointer"
+    assert lifted.changed_fraction(half, tile, tolerance=6) > 0.02, (
+        "the tile in the dock did not go the rest of the way"
+    )
+    # Back over the rail the icon goes into its tile and a release there changes nothing.
+    session.move(x, geometry.y, settle=0.6)
+    release(session)
+    back = session.settled(geometry.region)
+    session.screenshot("lift-back")
+    assert back.changed_fraction(idle, geometry.region, tolerance=6) < 0.02, "the dock did not return to what it was"
+    assert saved_order(session) == ["alpha", "beta"]
+    session.log_report().assert_clean()
 
 
 # ---- the menus -----------------------------------------------------------------------------------------------------------
@@ -392,7 +493,9 @@ def changed_box(before, after, region, tolerance: int = 6):
     """The bounding box (x0, y0, x1, y1) of what differs between two screenshots inside `region`, or None."""
     x0, y0, x1, y1 = region
     difference = (
-        np.abs(before.pixels[y0:y1, x0:x1, :3].astype(np.int16) - after.pixels[y0:y1, x0:x1, :3].astype(np.int16)).max(axis=-1)
+        np.abs(before.pixels[y0:y1, x0:x1, :3].astype(np.int16) - after.pixels[y0:y1, x0:x1, :3].astype(np.int16)).max(
+            axis=-1
+        )
         > tolerance
     )
     rows, columns = np.where(difference)
@@ -424,7 +527,9 @@ def test_a_right_click_opens_the_app_menu_over_the_tile_and_its_rows_pin_and_sta
     session.screenshot("app-menu")
     width = box[2] - box[0]
     assert 276 <= width <= 290, f"the card is {width} px wide, not 280 (and its outline)"
-    assert abs((box[0] + box[2]) / 2 - x) <= 3, f"the card is centred on {(box[0] + box[2]) / 2}, not on the tile at {x}"
+    assert abs((box[0] + box[2]) / 2 - x) <= 3, (
+        f"the card is centred on {(box[0] + box[2]) / 2}, not on the tile at {x}"
+    )
     assert abs(box[3] - (geometry.y - geometry.tile / 2 - 8)) <= 4, f"the card ends at {box[3]}, 8 px over the tile"
     row = lambda index: box[1] + 1 + 8 + index * 40 + 19  # noqa: E731 - 38 px rows, 2 apart, in a card inset by 8
     # "Launch new..." starts another window of the app.
@@ -435,7 +540,16 @@ def test_a_right_click_opens_the_app_menu_over_the_tile_and_its_rows_pin_and_sta
     idle = session.settled(geometry.region)
     box = open_menu(session, geometry, x, geometry.y, idle)
     session.click(x, box[1] + 1 + 8 + 19)
-    session.wait_until(lambda: tomllib.loads((session.root / "home/.config/bingux/bingux.toml").read_text())["desktop"]["dock_apps"]["pinned_apps"] == ["beta"], 10, "alpha to be unpinned")
+    session.wait_until(
+        lambda: (
+            tomllib.loads((session.root / "home/.config/bingux/bingux.toml").read_text())["desktop"]["dock_apps"][
+                "pinned_apps"
+            ]
+            == ["beta"]
+        ),
+        10,
+        "alpha to be unpinned",
+    )
     session.log_report().assert_clean()
 
 
@@ -453,7 +567,9 @@ def test_the_window_row_of_the_app_menu_has_its_own_menu_that_minimises_and_a_bu
     before = session.capture()
     session.click(*more)
     session.screenshot("window-menu")
-    session.wait_until(lambda: changed_box(before, session.capture(), (0, 0, session.size[2], session.size[3])), 10, "the window menu")
+    session.wait_until(
+        lambda: changed_box(before, session.capture(), (0, 0, session.size[2], session.size[3])), 10, "the window menu"
+    )
     session.settled()
     # The window menu opens upward from the button, its bottom edge at the button's: Minimise is its first row (4 rows and a
     # separator are 185 px, then 1 + 8 + 19 to the middle of the first).
@@ -464,9 +580,9 @@ def test_the_window_row_of_the_app_menu_has_its_own_menu_that_minimises_and_a_bu
 
 def folder_preferences() -> str:
     return (
-        "[desktop]\n\n[desktop.dock_apps]\npinned_apps = [\"alpha\", \"beta\", \"gamma\"]\n"
-        "order = [\"folder:t1\", \"gamma\"]\n\n"
-        "[[desktop.dock_folders]]\nid = \"folder:t1\"\nname = \"Tools\"\ncolor = \"blue\"\napps = [\"alpha\", \"beta\"]\n"
+        '[desktop]\n\n[desktop.dock_apps]\npinned_apps = ["alpha", "beta", "gamma"]\n'
+        'order = ["folder:t1", "gamma"]\n\n'
+        '[[desktop.dock_folders]]\nid = "folder:t1"\nname = "Tools"\ncolor = "blue"\napps = ["alpha", "beta"]\n'
     )
 
 
@@ -478,17 +594,509 @@ def test_a_folder_tile_has_a_menu_whose_ungroup_row_puts_its_apps_back_in_the_do
     x = geometry.tile_x(0)
     session.move(x, geometry.y, settle=0.2)
     session.click(x, geometry.y, button="right", settle=0.6)
-    session.wait_until(lambda: session.capture().changed_fraction(idle, (0, 0, session.size[2], session.size[3])) > 0.01, 15, "the folder menu")
+    session.wait_until(
+        lambda: session.capture().changed_fraction(idle, (0, 0, session.size[2], session.size[3])) > 0.01,
+        15,
+        "the folder menu",
+    )
     shot = session.settled()
     session.screenshot("folder-menu")
     box = changed_box(idle, shot, (0, 0, session.size[2], session.size[3]))
     assert box is not None
-    rows = [box[1] + 1 + 8 + 19 + index * 40 for index in range(4)]  # Open, Rename, Change colour, (separator: 9 px) Ungroup
+    rows = [
+        box[1] + 1 + 8 + 19 + index * 40 for index in range(4)
+    ]  # Open, Rename, Change colour, (separator: 9 px) Ungroup
     ungroup = box[1] + 1 + 8 + 3 * 40 + 9 + 2 + 19
     session.click(box[0] + 40, ungroup)
     session.wait_until(
-        lambda: not tomllib.loads((session.root / "home/.config/bingux/bingux.toml").read_text())["desktop"].get("dock_folders"),
+        lambda: (
+            not tomllib.loads((session.root / "home/.config/bingux/bingux.toml").read_text())["desktop"].get(
+                "dock_folders"
+            )
+        ),
         10,
         "the folder to go",
     )
     assert rows
+
+
+# ---- the folder's card ---------------------------------------------------------------------------------------------------
+
+CELL_W, CELL_H, CARD_SIDE, CARD_HEAD, FOLDER_GAP = 86, 90, 18, 72, 8  # design/surfaces/dock.md, "The folder's card"
+
+
+class FolderCard:
+    """Where the open folder's card and what is in it are, from the page's formulas: centred over its tile, 8 px over the dock."""
+
+    def __init__(self, geometry: Geometry, tile: int, apps: int, pages: int = 1):
+        self.width = 3 * CELL_W + 2 * CARD_SIDE
+        rows = 3 if pages > 1 else max(1, -(-apps // 3))
+        self.height = CARD_HEAD + rows * CELL_H + FOLDER_GAP + (36 if pages > 1 else 16)
+        self.left = round(geometry.tile_x(tile) - self.width / 2)
+        self.bottom = round(geometry.top - FOLDER_GAP)
+        self.top = self.bottom - self.height
+
+    @property
+    def region(self) -> tuple[int, int, int, int]:
+        return (self.left - 4, self.top - 4, self.left + self.width + 4, self.bottom + 4)
+
+    def cell(self, index: int) -> tuple[int, int]:
+        """The middle of the app at `index` of the first page."""
+        return (
+            self.left + CARD_SIDE + (index % 3) * CELL_W + CELL_W // 2,
+            self.top + CARD_HEAD + (index // 3) * CELL_H + CELL_H // 2,
+        )
+
+    @property
+    def name(self) -> tuple[int, int]:
+        return (self.left + CARD_SIDE + 60, self.top + 14 + 18)
+
+    @property
+    def options_button(self) -> tuple[int, int]:
+        return (self.left + self.width - CARD_SIDE - 18, self.top + 14 + 18)
+
+
+def saved_folders(session: Session) -> list[dict]:
+    text = (session.root / "home" / ".config" / "bingux" / "bingux.toml").read_text()
+    return tomllib.loads(text)["desktop"].get("dock_folders", [])
+
+
+def three_app_folder() -> str:
+    return (
+        '[desktop]\n\n[desktop.dock_apps]\npinned_apps = ["alpha", "beta", "gamma", "delta"]\n'
+        'order = ["folder:t1", "delta"]\n\n'
+        '[[desktop.dock_folders]]\nid = "folder:t1"\nname = "Tools"\ncolor = "blue"\napps = ["alpha", "beta", "gamma"]\n'
+    )
+
+
+FOUR_APPS = ("alpha", "beta", "gamma", "delta")
+
+
+def open_folder_card(session: Session, geometry: Geometry, card: FolderCard, idle, tile: int = 0):
+    """A left click on the folder's tile; the screenshot of the card once it is up and has stopped changing."""
+    session.click(geometry.tile_x(tile), geometry.y, settle=0.3)
+    try:
+        session.wait_until(
+            lambda: session.capture().changed_fraction(idle, card.region, tolerance=6) > 0.2, 15, "the folder's card"
+        )
+    except TimeoutError:
+        session.screenshot("folder-card-not-open")
+        raise
+    return session.settled(card.region)
+
+
+def test_a_click_on_a_folder_tile_opens_its_card_over_it_and_a_click_on_an_app_starts_it(start):
+    session = start(three_app_folder(), apps=FOUR_APPS)
+    geometry = Geometry(session, 2)
+    idle = wait_dock(session, geometry)
+    card = FolderCard(geometry, 0, 3)
+    shot = open_folder_card(session, geometry, card, idle)
+    session.screenshot("folder-card")
+    box = changed_box(idle, shot, card.region)
+    assert box is not None
+    assert abs((box[0] + box[2]) / 2 - geometry.tile_x(0)) <= 3, f"the card is centred on {(box[0] + box[2]) / 2}"
+    assert abs(box[2] - box[0] - card.width) <= 4, f"the card is {box[2] - box[0]} px wide, not {card.width}"
+    assert abs(box[3] - card.bottom) <= 4, f"the card ends at {box[3]}, 8 px over the dock at {card.bottom}"
+    assert abs(box[1] - card.top) <= 4, f"the card starts at {box[1]}, not {card.top}"
+    # An app of the card: a click starts it (it has no window) and the card goes.
+    session.click(*card.cell(1), settle=0.3)
+    session.wait_until(lambda: apps_windows(session, "beta"), 30, "beta's window")
+    try:
+        session.wait_until(
+            lambda: (
+                session.capture().changed_fraction(
+                    idle, (card.left + 10, card.top + 10, card.left + card.width - 10, card.bottom - 10), tolerance=6
+                )
+                < 0.05
+            ),
+            15,
+            "the card to close",
+        )
+    except TimeoutError:
+        session.screenshot("folder-card-stayed")
+        raise
+    session.log_report().assert_clean()
+
+
+def test_an_app_dragged_out_of_the_folder_card_leaves_the_folder_and_one_dragged_inside_it_takes_a_new_place(start):
+    session = start(three_app_folder(), apps=FOUR_APPS)
+    geometry = Geometry(session, 2)
+    idle = wait_dock(session, geometry)
+    card = FolderCard(geometry, 0, 3)
+    open_folder_card(session, geometry, card, idle)
+    # Inside the card: the first app onto the third's cell makes it the last.
+    drag(session, path(card.cell(0), card.cell(2), 12))
+    session.screenshot("member-drag-inside")
+    release(session)
+    session.wait_until(
+        lambda: saved_folders(session)[0]["apps"] == ["beta", "gamma", "alpha"], 10, "the folder's order"
+    )
+    # Outside it, far over the dock's reach: the app goes, and the folder keeps the other two.
+    session.settled(card.region)
+    drag(session, path(card.cell(0), (card.cell(0)[0], card.top - 120), 20))
+    shot = session.capture()
+    session.screenshot("member-drag-outside")
+    assert (
+        shot.changed_fraction(idle, (card.left, card.top - 170, card.left + card.width, card.top - 70), tolerance=6)
+        > 0.01
+    ), "no icon follows the pointer out of the card"
+    release(session)
+    session.wait_until(
+        lambda: saved_folders(session)[0]["apps"] == ["gamma", "alpha"], 10, "the app to leave the folder"
+    )
+    session.log_report().assert_clean()
+
+
+def test_the_name_of_the_folder_is_renamed_in_its_card_and_escape_closes_the_card(start):
+    session = start(three_app_folder(), apps=FOUR_APPS)
+    geometry = Geometry(session, 2)
+    idle = wait_dock(session, geometry)
+    card = FolderCard(geometry, 0, 3)
+    open_folder_card(session, geometry, card, idle)
+    session.click(*card.name, settle=0.4)
+    session.screenshot("folder-rename")
+    session.key("Control_L", "a")
+    session.type("Work")
+    session.key("Return")
+    session.wait_until(lambda: saved_folders(session)[0]["name"] == "Work", 10, "the new name")
+    session.key("Escape")
+    session.wait_until(
+        lambda: session.capture().changed_fraction(idle, card.region, tolerance=6) < 0.02, 15, "the card to close"
+    )
+
+
+def test_the_options_of_the_card_recolour_the_folder_and_ungroup_puts_its_apps_back(start):
+    session = start(three_app_folder(), apps=FOUR_APPS)
+    geometry = Geometry(session, 2)
+    idle = wait_dock(session, geometry)
+    card = FolderCard(geometry, 0, 3)
+    open_folder_card(session, geometry, card, idle)
+    session.click(*card.options_button, settle=0.5)
+    session.settled(card.region)
+    session.screenshot("folder-options")
+    footer = 72 + 1 * 90 + 8  # the options start under the grid's one row
+    swatch = (card.left + CARD_SIDE + 2 * 28 + 11, card.top + footer + 8 + 11)
+    session.click(*swatch, settle=0.3)
+    session.wait_until(lambda: saved_folders(session)[0]["color"] == "green", 10, "the folder's colour")
+    session.click(card.left + CARD_SIDE + 40, card.top + footer + 8 + 36 + 17, settle=0.3)
+    session.wait_until(lambda: not saved_folders(session), 10, "the folder to be ungrouped")
+    session.log_report().assert_clean()
+
+
+# ---- notifications and players in the app menu ----------------------------------------------------------------------------
+
+BADGE_RED = np.array([0xE5, 0x2F, 0x3C])
+
+
+def badge_pixels(shot, geometry: Geometry, index: int = 0) -> int:
+    """How many pixels of the tile's top right quarter are the notification badge's red."""
+    x, y = geometry.tile_x(index), geometry.y
+    patch = shot.pixels[y - geometry.tile // 2 : y, x : x + geometry.tile // 2, :3].astype(int)
+    return int((np.abs(patch - BADGE_RED).max(axis=-1) <= 8).sum())
+
+
+def test_a_notification_of_an_app_badges_its_tile_and_has_a_card_in_its_menu(start):
+    session = start(notifications=True)
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    idle = session.settled(geometry.region)
+    assert badge_pixels(idle, geometry) == 0
+    notify(session, "Lunch at one", "Bring the notes.", "Alpha", "alpha")
+    try:
+        session.wait_until(lambda: badge_pixels(session.capture(), geometry) > 50, 20, "the badge on alpha's tile")
+    except TimeoutError:
+        session.screenshot("no-badge")
+        raise
+    session.screenshot("badge")
+    assert badge_pixels(session.capture(), geometry, 1) == 0, "beta's tile has a badge"
+    # The menu is the wider one, and its first card is the notification.
+    badged = session.settled(geometry.region)
+    box = open_menu(session, geometry, geometry.tile_x(0), geometry.y, badged)
+    session.screenshot("app-menu-with-card")
+    width = box[2] - box[0]
+    assert 316 <= width <= 330, f"the card is {width} px wide, not 320 (and its outline)"
+    session.log_report().assert_clean()
+
+
+def card_height(with_card, without_card) -> int:
+    """How tall a card of the app menu is, from the two boxes of the menu with it and without it: the card, a 2 px gap, the 8 px
+    separator and a 2 px gap."""
+    return (with_card[3] - with_card[1]) - (without_card[3] - without_card[1]) - 12
+
+
+def close_menu(session: Session, geometry: Geometry, idle) -> None:
+    """Escape, and the menu has gone from the screen."""
+    session.key("Escape")
+    above = (0, 0, session.size[2], int(geometry.top) - 2)
+    session.wait_until(
+        lambda: session.capture().changed_fraction(idle, above, tolerance=6) < 0.002, 15, "the menu to close"
+    )
+
+
+def test_the_close_button_of_a_notification_card_dismisses_it_and_the_menu_follows_and_the_badge_goes(start):
+    session = start(notifications=True)
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    idle = session.settled(geometry.region)
+    x = geometry.tile_x(0)
+    bare = open_menu(session, geometry, x, geometry.y, idle)
+    close_menu(session, geometry, idle)
+    notify(session, "Lunch at one", "Bring the notes.", "Alpha", "alpha")
+    session.wait_until(lambda: badge_pixels(session.capture(), geometry) > 50, 20, "the badge on alpha's tile")
+    badged = session.settled(geometry.region)
+    box = open_menu(session, geometry, x, geometry.y, badged)
+    height = card_height(box, bare)
+    assert 80 <= height <= 140, f"the card is {height} px tall"
+    left, top = box[0] + 1 + 8, box[1] + 1 + 8
+    # The close button shows while the pointer is on the card: 16 px of padding and the 32 px control's middle in from the right,
+    # 16 px of padding and the middle of the 32 px header down.
+    session.move(left + 100, top + 40, settle=0.4)
+    session.screenshot("card-hovered")
+    session.click(left + 304 - 32, top + 32, settle=0.5)
+    session.screenshot("card-dismissed")
+    try:
+        session.wait_until(lambda: badge_pixels(session.capture(), geometry) == 0, 20, "the badge to go")
+    except TimeoutError:
+        session.screenshot("badge-stayed")
+        raise
+    # The menu is as short as one without the card (it follows over 240 ms).
+    session.wait_until(
+        lambda: card_height(changed_box(idle, session.capture(), (0, 0, session.size[2], int(geometry.top) - 2)) or bare, bare) <= -8,
+        20,
+        "the menu to shrink to its rows",
+    )  # fmt: skip
+    session.log_report().assert_clean()
+
+
+def test_an_action_button_of_a_notification_card_invokes_the_action_and_the_card_stays(start):
+    session = start(notifications=True)
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    idle = session.settled(geometry.region)
+    x = geometry.tile_x(0)
+    bare = open_menu(session, geometry, x, geometry.y, idle)
+    close_menu(session, geometry, idle)
+    monitor = session.spawn(["gdbus", "monitor", "--session", "--dest", NOTIFICATIONS], name="notification-monitor")
+    notify(session, "Re: lunch", "Bring the notes.", "Alpha", "alpha", actions=("reply", "Reply"))
+    session.wait_until(lambda: badge_pixels(session.capture(), geometry) > 50, 20, "the badge on alpha's tile")
+    badged = session.settled(geometry.region)
+    box = open_menu(session, geometry, x, geometry.y, badged)
+    height = card_height(box, bare)
+    left, top = box[0] + 1 + 8, box[1] + 1 + 8
+    # "Reply" is the one button, in the column right of the 32 px icon, 16 px up from the card's foot and 18 px of its 36.
+    reply = (left + 16 + 32 + 8 + 20, top + height - 16 - 18)
+    session.move(*reply, settle=0.4)
+    session.screenshot("card-button-hovered")
+    session.click(*reply, settle=0.5)
+    try:
+        session.wait_until(
+            lambda: "ActionInvoked" in monitor.log.read_text() and "reply" in monitor.log.read_text(), 10, "the action"
+        )
+    except TimeoutError:
+        session.screenshot("no-action")
+        raise
+    assert badge_pixels(session.capture(), geometry) > 50, "an action took the notification away"
+    session.log_report().assert_clean()
+
+
+def test_a_card_that_comes_while_the_menu_is_open_is_added_to_it_and_five_notifications_make_a_list_that_stops_at_320(
+    start,
+):
+    session = start(notifications=True)
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    idle = session.settled(geometry.region)
+    x = geometry.tile_x(0)
+    above = (0, 0, session.size[2], int(geometry.top) - 2)
+    bare = open_menu(session, geometry, x, geometry.y, idle)
+    # A notification comes while it is open: the menu is taller by its card (the menu rebuilt is not what the QML does: it grows).
+    notify(
+        session,
+        "Lunch 0",
+        "Bring the notes, the long agenda and the numbers from the last quarter's report.",
+        "Alpha",
+        "alpha",
+    )
+    session.wait_until(
+        lambda: (box := changed_box(idle, session.capture(), above)) is not None and card_height(box, bare) > 60,
+        20,
+        "the menu to take the card",
+    )
+    one = session.settled(above)
+    one_box = changed_box(idle, one, above)
+    assert one_box is not None
+    session.screenshot("one-card-while-open")
+    for number in range(1, 5):
+        notify(
+            session,
+            f"Lunch {number}",
+            "Bring the notes, the long agenda and the numbers from the last quarter's report.",
+            "Alpha",
+            "alpha",
+        )
+    # Five cards are over 320 px: the list is 320 tall, the card 12 px of gaps and a separator under it.
+    session.wait_until(
+        lambda: (box := changed_box(idle, session.capture(), above)) is not None and abs(card_height(box, bare) - 320) <= 3,
+        20,
+        "the list to stop at 320 px",
+    )  # fmt: skip
+    full = session.settled(above)
+    box = changed_box(idle, full, above)
+    assert box is not None
+    session.screenshot("five-cards")
+    assert abs(card_height(box, bare) - 320) <= 3, f"the list is {card_height(box, bare)} px, not 320"
+    # The wheel over the list takes the cards up; the menu keeps its size.
+    left, top = box[0] + 1 + 8, box[1] + 1 + 8
+    list_box = (left, top, left + 304, top + 320)
+    session.move(left + 100, top + 100, settle=0.3)
+    session.scroll(400, settle=0.8)
+    scrolled = session.settled(above)
+    session.screenshot("five-cards-scrolled")
+    assert scrolled.changed_fraction(full, list_box, tolerance=6) > 0.05, "the wheel did not move the list"
+    after = changed_box(idle, scrolled, above)
+    assert after is not None and abs((after[3] - after[1]) - (box[3] - box[1])) <= 3, (
+        "the menu changed size with the wheel"
+    )
+    session.log_report().assert_clean()
+
+
+def start_player(session: Session, name: str, entry: str, length: int = 240) -> Path:
+    """A fake player that plays nothing (`bxdesktop/mpris.py`); the file it writes the calls it hears in."""
+    source = Path(__file__).resolve().parent.parent / "bxdesktop" / "mpris.py"
+    target = session.root / "tmp" / "bin" / "mpris.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(source, target)
+    log = session.root / "tmp" / "mpris.log"
+    log.write_text("")
+    session.spawn(["python3", "/tmp/bin/mpris.py", name, entry, "A song", str(length), "/tmp/mpris.log"], name="mpris")
+    session.wait_until(
+        lambda: name in session.run(["busctl", "--user", "list", "--no-pager"], check=False).stdout,
+        20,
+        "the player on the bus",
+    )
+    return log
+
+
+def test_the_app_menu_of_a_playing_app_has_its_players_card_and_the_buttons_control_the_player(start):
+    session = start()
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    log = start_player(session, "alpha", "alpha")
+    idle = session.settled(geometry.region)
+    x = geometry.tile_x(0)
+    box = open_menu(session, geometry, x, geometry.y, idle)
+    session.screenshot("app-menu-with-player")
+    width = box[2] - box[0]
+    assert 316 <= width <= 330, f"the card is {width} px wide, not 320 (and its outline)"
+    # The player's card is the first in the menu: 304 px wide inside the card's 8 px and its outline, 180 high; its play button is
+    # the middle of the three 44 px buttons in the transport row, 124 px down.
+    card_left, card_top = box[0] + 1 + 8, box[1] + 1 + 8
+    play = (card_left + 12 + 58 + 8 + 44 + 8 + 22, card_top + 124 + 22)
+    session.click(*play, settle=0.4)
+    session.wait_until(lambda: "Play" in log.read_text().split(), 10, "the player to be asked to play")
+    # The menu stays open and the button now says pause: a second press pauses.
+    session.click(*play, settle=0.6)
+    session.wait_until(lambda: "Pause" in log.read_text().split(), 10, "the player to be asked to pause")
+    session.screenshot("app-menu-player-paused")
+    session.log_report().assert_clean()
+
+
+def test_the_playhead_of_a_playing_card_moves_and_the_seek_bar_asks_the_player_to_go_there(start):
+    session = start()
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    log = start_player(session, "alpha", "alpha", length=20)
+    idle = session.settled(geometry.region)
+    x = geometry.tile_x(0)
+    box = open_menu(session, geometry, x, geometry.y, idle)
+    card_left, card_top = box[0] + 1 + 8, box[1] + 1 + 8
+    play = (card_left + 12 + 58 + 8 + 44 + 8 + 22, card_top + 124 + 22)
+    seek_row = (card_left + 12, card_top + 92, card_left + 304 - 12, card_top + 92 + 24)
+    session.click(*play, settle=0.4)
+    session.wait_until(lambda: "Play" in log.read_text().split(), 10, "the player to play")
+    # Playing: the bar fills and the time moves with the clock, with nothing else said to the player.
+    started = session.settled(seek_row, timeout=3)
+    time.sleep(3.0)
+    later = session.capture()
+    session.screenshot("playhead-3s")
+    assert later.changed_fraction(started, seek_row, tolerance=6) > 0.004, "the playhead did not move in three seconds"
+    # A press on the middle of the bar asks the player for about half the track (the middle of its 20 s).
+    session.click(card_left + 152, card_top + 92 + 12, settle=0.6)
+    session.wait_until(
+        lambda: any(line.startswith(("SetPosition", "Seek")) for line in log.read_text().splitlines()), 10, "the seek"
+    )
+    heard = [line for line in log.read_text().splitlines() if line.startswith(("SetPosition", "Seek"))][-1]
+    assert heard.startswith("SetPosition"), heard
+    seconds = float(heard.split()[1])
+    assert 6.0 <= seconds <= 14.0, f"the bar's middle asked for {seconds} s of 20"
+    session.log_report().assert_clean()
+
+
+def test_the_next_and_previous_buttons_of_a_card_ask_the_player_for_the_next_and_previous_track(start):
+    session = start()
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    log = start_player(session, "alpha", "alpha")
+    idle = session.settled(geometry.region)
+    box = open_menu(session, geometry, geometry.tile_x(0), geometry.y, idle)
+    card_left, card_top = box[0] + 1 + 8, box[1] + 1 + 8
+    # The three 44 px buttons sit 8 px apart in the transport row, which starts 12 px in; the middle is "play".
+    row = card_top + 124 + 22
+    previous = card_left + 12 + 58 + 8 + 22
+    following = card_left + 12 + 58 + 8 + 44 + 8 + 44 + 8 + 22
+    session.click(following, row, settle=0.4)
+    session.wait_until(lambda: "Next" in log.read_text().split(), 10, "the next track")
+    session.click(previous, row, settle=0.4)
+    session.wait_until(lambda: "Previous" in log.read_text().split(), 10, "the previous track")
+    session.log_report().assert_clean()
+
+
+# ---- the window menu's workspaces ------------------------------------------------------------------------------------------
+
+
+def workspace_block() -> Block:
+    """Gnoblin's bundled workspace switcher with two workspaces, so a window has another to go to."""
+    return Block(
+        "workspace-switcher",
+        children=(
+            Block('workspace "one"', (("name", "One"),)),
+            Block('workspace "two"', (("name", "Two"),)),
+        ),
+    )
+
+
+def test_the_window_menu_offers_to_move_a_window_to_the_other_workspace(start):
+    session = start(blocks=(workspace_block(),))
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    session.wait_until(
+        lambda: len(session._gnoblin_json("workspace", "list").get("objects", [])) >= 2, 20, "two workspaces"
+    )
+    idle = session.settled(geometry.region)
+    x = geometry.tile_x(0)
+    box = open_menu(session, geometry, x, geometry.y, idle)
+    window_row = box[1] + 1 + 8 + 38 + 2 + 38 + 2 + 8 + 2 + 21 + 2 + 19
+    more = (box[2] - 1 - 8 - 4 - 28 - 8 - 14, window_row)
+    before = session.capture()
+    session.click(*more)
+    session.wait_until(
+        lambda: changed_box(before, session.capture(), (0, 0, session.size[2], session.size[3])), 10, "the window menu"
+    )
+    session.settled()
+    session.screenshot("window-menu-workspaces")
+    # Minimise, Maximise, Fullscreen, a separator, "Move to ...", a separator and Close: the move row is the fifth.
+    window_before = apps_windows(session, "alpha")[0]
+    session.click(more[0] + 60, more[1] + 1 - 232 + 1 + 8 + 3 * 40 + 9 + 2 + 19)
+    session.wait_until(
+        lambda: apps_windows(session, "alpha")[0].get("workspace") != window_before.get("workspace"),
+        10,
+        "the window to move",
+    )
