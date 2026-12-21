@@ -171,7 +171,13 @@ fn list(scope: Scope) -> Option<Vec<Unit>> {
 fn list_with(program: &str, scope: Scope) -> Option<Vec<Unit>> {
     let output = Command::new("timeout")
         .args(["10s", program, scope.flag()])
-        .args(["list-units", "--type=service", "--all", "--output=json", "--no-pager"])
+        .args([
+            "list-units",
+            "--type=service",
+            "--all",
+            "--output=json",
+            "--no-pager",
+        ])
         .stdin(Stdio::null())
         .output()
         .ok()?;
@@ -187,7 +193,14 @@ fn act(scope: Scope, action: Action, units: &[String]) -> bool {
 
 fn act_with(program: &str, scope: Scope, action: Action, units: &[String]) -> bool {
     Command::new("timeout")
-        .args(["30s", program, scope.flag(), "--no-ask-password", action.verb(), "--"])
+        .args([
+            "30s",
+            program,
+            scope.flag(),
+            "--no-ask-password",
+            action.verb(),
+            "--",
+        ])
         .args(units)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

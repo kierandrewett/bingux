@@ -109,7 +109,10 @@ mod tests {
 
     #[test]
     fn the_helper_reads_each_process_with_its_start_time() {
-        assert_eq!(batch(&[(1, 2), (30, 0)]), "[{\"pid\":1,\"startTime\":2},{\"pid\":30,\"startTime\":0}]\n");
+        assert_eq!(
+            batch(&[(1, 2), (30, 0)]),
+            "[{\"pid\":1,\"startTime\":2},{\"pid\":30,\"startTime\":0}]\n"
+        );
         assert_eq!(batch(&[]), "[]\n");
     }
 }

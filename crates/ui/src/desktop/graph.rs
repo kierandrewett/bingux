@@ -103,10 +103,8 @@ pub fn graph_segments(points: &[(f64, Option<f64>)]) -> Vec<Vec<(f64, f64)>> {
     for &(at, value) in points {
         let value = valid(value);
         let gap = segment.last().is_some_and(|last| at - last.0 > GAP_MS);
-        if value.is_none() || gap {
-            if !segment.is_empty() {
-                result.push(std::mem::take(&mut segment));
-            }
+        if (value.is_none() || gap) && !segment.is_empty() {
+            result.push(std::mem::take(&mut segment));
         }
         if let Some(value) = value {
             segment.push((at, value));
@@ -119,7 +117,11 @@ pub fn graph_segments(points: &[(f64, Option<f64>)]) -> Vec<Vec<(f64, f64)>> {
 }
 
 /// The points inside the window that ends at `end` and lasts `duration` (`History.windowPoints`).
-pub fn graph_window(points: &[(f64, Option<f64>)], end: f64, duration: f64) -> Vec<(f64, Option<f64>)> {
+pub fn graph_window(
+    points: &[(f64, Option<f64>)],
+    end: f64,
+    duration: f64,
+) -> Vec<(f64, Option<f64>)> {
     points
         .iter()
         .copied()
@@ -147,7 +149,10 @@ pub fn graph_peak(points: &[(f64, Option<f64>)]) -> f64 {
 /// The scale of a graph with no fixed maximum: the next power of two above the peak of its series, at least 1024
 /// (`History.rateMaximum`).
 pub fn rate_maximum(series: &[&[(f64, Option<f64>)]]) -> f64 {
-    let top = series.iter().map(|points| graph_peak(points)).fold(1024.0, f64::max);
+    let top = series
+        .iter()
+        .map(|points| graph_peak(points))
+        .fold(1024.0, f64::max);
     2f64.powf(top.log2().ceil())
 }
 
@@ -233,7 +238,8 @@ fn scene(
     let inset = if detailed { 3.0 } else { 1.0 };
     let baseline = height - inset;
     let x = |at: f64| ((at - graph.end + graph.duration) / graph.duration) as f32 * width;
-    let y = |value: f64| baseline - (value / graph.maximum).min(1.0) as f32 * (height - inset * 2.0);
+    let y =
+        |value: f64| baseline - (value / graph.maximum).min(1.0) as f32 * (height - inset * 2.0);
     let mut defs = String::new();
     let mut body = String::new();
     if detailed {
@@ -329,12 +335,13 @@ impl Component for MetricGraph {
         let tokens = use_tokens();
         let mut measured = use_state(|| 0.0_f32);
         let mut pointer = use_state(|| None::<f32>);
-        let width = self.width.unwrap_or_else(|| measured());
+        let width = self.width.unwrap_or_else(&*measured);
         let inspected = if self.detailed && width > 0.0 {
             pointer().and_then(|x| {
                 let first = self.series.first()?;
                 let windowed = graph_window(&first.points, self.end, self.duration);
-                let at = self.end - self.duration + f64::from(x) / f64::from(width.max(1.0)) * self.duration;
+                let at = self.end - self.duration
+                    + f64::from(x) / f64::from(width.max(1.0)) * self.duration;
                 graph_nearest(&windowed, at)
             })
         } else {
@@ -347,10 +354,9 @@ impl Component for MetricGraph {
             }
         });
         let collecting = self.detailed
-            && self
-                .series
-                .first()
-                .is_none_or(|series| graph_window(&series.points, self.end, self.duration).len() < 2);
+            && self.series.first().is_none_or(|series| {
+                graph_window(&series.points, self.end, self.duration).len() < 2
+            });
         let picture: Element = if width > 0.0 {
             let svg = scene(self, &tokens, width, self.height, inspected);
             SvgViewer::new((svg.clone(), Bytes::from(svg)))
@@ -373,7 +379,9 @@ impl Component for MetricGraph {
             .height(Size::px(self.height))
             .maybe(self.width.is_some(), |graph| graph.width(Size::px(width)))
             .maybe(self.width.is_none(), |graph| graph.width(Size::fill()))
-            .on_sized(move |event: Event<SizedEventData>| measured.set_if_modified(event.area.width()))
+            .on_sized(move |event: Event<SizedEventData>| {
+                measured.set_if_modified(event.area.width())
+            })
             .maybe(detailed, |graph| {
                 graph
                     .on_pointer_move(move |event: Event<PointerEventData>| {
@@ -422,13 +430,21 @@ mod tests {
 
     #[test]
     fn a_negative_or_not_a_number_value_is_not_plotted() {
-        let data = points(&[(0.0, Some(-1.0)), (1000.0, Some(f64::NAN)), (2000.0, Some(5.0))]);
+        let data = points(&[
+            (0.0, Some(-1.0)),
+            (1000.0, Some(f64::NAN)),
+            (2000.0, Some(5.0)),
+        ]);
         assert_eq!(graph_segments(&data), [vec![(2000.0, 5.0)]]);
     }
 
     #[test]
     fn the_window_keeps_what_is_inside_it() {
-        let data = points(&[(0.0, Some(1.0)), (50_000.0, Some(2.0)), (70_000.0, Some(3.0))]);
+        let data = points(&[
+            (0.0, Some(1.0)),
+            (50_000.0, Some(2.0)),
+            (70_000.0, Some(3.0)),
+        ]);
         assert_eq!(graph_window(&data, 60_000.0, 60_000.0).len(), 2);
         assert_eq!(graph_window(&data, 60_000.0, 5_000.0).len(), 0);
     }
@@ -446,7 +462,10 @@ mod tests {
         assert_eq!(rate_maximum(&[&points(&[(0.0, Some(10.0))])]), 1024.0);
         assert_eq!(rate_maximum(&[&points(&[(0.0, Some(1025.0))])]), 2048.0);
         assert_eq!(
-            rate_maximum(&[&points(&[(0.0, Some(10.0))]), &points(&[(0.0, Some(3000.0))])]),
+            rate_maximum(&[
+                &points(&[(0.0, Some(10.0))]),
+                &points(&[(0.0, Some(3000.0))])
+            ]),
             4096.0
         );
     }

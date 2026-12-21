@@ -18,7 +18,10 @@ pub fn read(text: &str) -> Vec<Monitor> {
     let mut chosen = DEFAULT_MONITORS.to_vec();
     let mut general = true;
     for line in text.lines().map(str::trim) {
-        if let Some(section) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        if let Some(section) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
             general = section == "General";
             continue;
         }
@@ -46,7 +49,11 @@ pub fn read(text: &str) -> Vec<Monitor> {
 pub fn write(shown: &[Monitor]) -> String {
     let mut text = String::from("[General]\n");
     for monitor in Monitor::ALL {
-        text.push_str(&format!("{}={}\n", monitor.name(), shown.contains(&monitor)));
+        text.push_str(&format!(
+            "{}={}\n",
+            monitor.name(),
+            shown.contains(&monitor)
+        ));
     }
     text
 }
@@ -80,7 +87,10 @@ mod tests {
     #[test]
     fn a_key_in_the_general_section_switches_a_monitor() {
         let text = "[General]\ncpu=false\nreceive=true\nswap=true\n";
-        assert_eq!(read(text), [Monitor::Memory, Monitor::Receive, Monitor::Swap]);
+        assert_eq!(
+            read(text),
+            [Monitor::Memory, Monitor::Receive, Monitor::Swap]
+        );
     }
 
     #[test]
@@ -91,7 +101,10 @@ mod tests {
 
     #[test]
     fn a_file_that_switches_everything_off_is_the_defaults() {
-        assert_eq!(read("[General]\ncpu=false\nmemory=false\n"), [Monitor::Cpu, Monitor::Memory]);
+        assert_eq!(
+            read("[General]\ncpu=false\nmemory=false\n"),
+            [Monitor::Cpu, Monitor::Memory]
+        );
     }
 
     #[test]

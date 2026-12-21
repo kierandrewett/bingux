@@ -54,8 +54,8 @@ mod slide;
 pub use animated_number::{AnimatedNumber, NumberFormat, animated_number};
 pub use dwell::{Dwell, DwellGate, use_dwell};
 pub(crate) use icon_morph::MorphGlyph;
-pub use slide::{SLIDE_DIM, SLIDE_MS, SlidePages, slide_layers, slide_pages};
 pub use icon_morph::{MORPH_SMALLEST, MORPH_TURN, MorphLayer, icon_morph, morph_layers};
+pub use slide::{SLIDE_DIM, SLIDE_MS, SlidePages, slide_layers, slide_pages};
 
 /// The default duration of a motion, in milliseconds, before reduced motion.
 pub const MOVE_MS: u64 = 160;

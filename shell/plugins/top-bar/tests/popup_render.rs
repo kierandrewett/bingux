@@ -8,9 +8,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use bingux_shell_top_bar::config::Config;
-use bingux_shell_top_bar::model::{
-    Gpu, Hardware, Metrics, Model, Point, Process, Sample, Volume,
-};
+use bingux_shell_top_bar::model::{Gpu, Hardware, Metrics, Model, Point, Process, Sample, Volume};
 use bingux_shell_top_bar::ui::metrics::{MetricsPopup, Page};
 use bingux_shell_top_bar::ui::{
     Actions, CalendarCommand, Ctx, MetricsCommand, ServicesCommand, Slot, Tip, TrayClick,
@@ -49,7 +47,8 @@ impl Actions for Recorded {
 
 fn metrics() -> Metrics {
     let now = 1_000_000_i64;
-    let cores: Vec<(u32, Option<f64>)> = (0..8).map(|id| (id, Some(70.0 + f64::from(id)))).collect();
+    let cores: Vec<(u32, Option<f64>)> =
+        (0..8).map(|id| (id, Some(70.0 + f64::from(id)))).collect();
     let history = (0..60)
         .map(|second| Point {
             at: now - (59 - second) * 1000,
@@ -65,7 +64,12 @@ fn metrics() -> Metrics {
             disk_write: Some(900.0),
             cores: cores
                 .iter()
-                .map(|(id, _)| (*id, Some(50.0 + (second as f64 * 0.3 + f64::from(*id)).sin() * 40.0)))
+                .map(|(id, _)| {
+                    (
+                        *id,
+                        Some(50.0 + (second as f64 * 0.3 + f64::from(*id)).sin() * 40.0),
+                    )
+                })
                 .collect(),
             ..Point::default()
         })
@@ -101,7 +105,6 @@ fn metrics() -> Metrics {
             disk_read: Some(2000.0),
             disk_write: Some(900.0),
             cores,
-            ..Sample::default()
         }),
         hardware: Some(Hardware {
             cpu_model: "Example Processor 3000".to_owned(),
@@ -212,7 +215,7 @@ impl Popup {
         };
         let (width, height) = self.root.pixel_size();
         let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
-        for pixel in self.pixels.chunks_exact(4) {
+        for pixel in self.pixels.as_chunks::<4>().0 {
             ppm.extend_from_slice(&pixel[..3]);
         }
         std::fs::write(format!("{dir}/{name}.ppm"), ppm).expect("the shot is written");
@@ -223,9 +226,11 @@ impl Popup {
         let (width, _) = self.root.pixel_size();
         let first = &self.pixels[..4];
         self.pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
-            .filter(|(at, pixel)| rows.contains(&((*at as u32) / width)) && *pixel != first)
+            .filter(|(at, pixel)| rows.contains(&((*at as u32) / width)) && pixel[..] != *first)
             .count()
     }
 }
@@ -285,7 +290,10 @@ fn pressing_a_tab_asks_for_its_page() {
                 1,
                 "one command for the {expected} tab at {scale}x, got {said:?}"
             );
-            assert!(said[0].contains(expected), "{expected} was asked for: {said:?}");
+            assert!(
+                said[0].contains(expected),
+                "{expected} was asked for: {said:?}"
+            );
         }
     }
 }

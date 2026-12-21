@@ -12,12 +12,12 @@ use bingux_ui::desktop::{
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
-use bingux_ui::surface::tokens_now;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
     Align, DeskPaint, Dim, IconSize, Paint, S0, S2, Space, Tw, bg, center, flex_col, flex_row, gap,
     h, items, p,
 };
+use bingux_ui::surface::tokens_now;
 use bingux_ui::typography::TextStyle;
 
 use super::widths;

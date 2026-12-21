@@ -6,14 +6,16 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    AnchorRect, GraphSeries, graph_peak, graph_window, metric_graph, rate_maximum, segment_rail, symbolic_icon,
+    AnchorRect, GraphSeries, graph_peak, graph_window, metric_graph, rate_maximum, segment_rail,
+    symbolic_icon,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
-    Align, DESK_CAPTION, DESK_MICRO, DESK_SMALL, DESK_SMALL_STRONG, DESK_TEXT, DESK_TEXT_MEDIUM, DeskPaint,
-    Dim, IconSize, Line, Paint, Radius, S1, S2, S3, S4, S5, TextSize, Tw, bg, border, desk_readout,
-    flex_col, flex_row, gap, grow_children, h, items, justify, pt, rounded, w_flex, w_full,
+    Align, DESK_CAPTION, DESK_MICRO, DESK_SMALL, DESK_SMALL_STRONG, DESK_TEXT, DESK_TEXT_MEDIUM,
+    DeskPaint, Dim, IconSize, Line, Paint, Radius, S1, S2, S3, S4, S5, TextSize, Tw, bg, border,
+    desk_readout, flex_col, flex_row, gap, grow_children, h, items, justify, pt, rounded, w_flex,
+    w_full,
 };
 use bingux_ui::surface::tokens_now;
 use bingux_ui::typography::{Ink, TextStyle};
@@ -81,7 +83,15 @@ fn rolling_readout(size: TextSize, prefix: &str, value: &str, paint: Paint) -> E
 fn spread(left: Element, right: Element) -> Element {
     let tokens = tokens_now();
     rect()
-        .tw(&tokens, &[flex_row(), items(Align::Center), justify(Align::Between), w_full()])
+        .tw(
+            &tokens,
+            &[
+                flex_row(),
+                items(Align::Center),
+                justify(Align::Between),
+                w_full(),
+            ],
+        )
         .child(left)
         .child(right)
         .into_element()
@@ -247,7 +257,9 @@ impl Component for ProcessorDetails {
             .label(&tokens, clock)
             .into_element(),
         );
-        let cores = sample.map(|sample| sample.cores.clone()).unwrap_or_default();
+        let cores = sample
+            .map(|sample| sample.cores.clone())
+            .unwrap_or_default();
         let summary = if cores.is_empty() {
             "Waiting for per-core readings\u{2026}".to_owned()
         } else {
@@ -256,7 +268,8 @@ impl Component for ProcessorDetails {
         let grid = {
             let mut grid = rect().tw(&tokens, &[flex_col(), gap(S4), w_full()]);
             for row in cores.chunks(CORE_COLUMNS) {
-                let mut line = rect().tw(&tokens, &[flex_row(), gap(S2), w_full(), grow_children()]);
+                let mut line =
+                    rect().tw(&tokens, &[flex_row(), gap(S2), w_full(), grow_children()]);
                 for slot in 0..CORE_COLUMNS {
                     line = line.child(match row.get(slot) {
                         Some((id, _)) => rect()
@@ -383,19 +396,19 @@ impl Component for CoreCell {
                 })
                 .collect(),
         );
-        let graph = metric_graph([GraphSeries::new(points)
-            .ink(Paint::Accent)
-            .filled()])
-        .end(metrics.chart_time as f64)
-        .duration(duration(view))
-        .maximum(100.0)
-        .height(54.0)
-        .detailed(true)
-        .on_inspect(move |at: Option<f64>| inspected.set_if_modified(at));
+        let graph = metric_graph([GraphSeries::new(points).ink(Paint::Accent).filled()])
+            .end(metrics.chart_time as f64)
+            .duration(duration(view))
+            .maximum(100.0)
+            .height(54.0)
+            .detailed(true)
+            .on_inspect(move |at: Option<f64>| inspected.set_if_modified(at));
         rect()
             .tw(&tokens, &[flex_col(), gap(space::CORE_GAP), w_full()])
             .child(spread(
-                DESK_MICRO.label(&tokens, format!("CPU {id}")).into_element(),
+                DESK_MICRO
+                    .label(&tokens, format!("CPU {id}"))
+                    .into_element(),
                 DESK_MICRO
                     .label_in_paint(
                         &tokens,
@@ -441,7 +454,9 @@ impl Component for UsageGraph {
         let point = point_at(&metrics, *inspected.read());
         let title = readout_title(monitor);
         let (used, total) = match (monitor, sample) {
-            (Monitor::Memory, Some(sample)) => (sample.memory_used as f64, sample.memory_total as f64),
+            (Monitor::Memory, Some(sample)) => {
+                (sample.memory_used as f64, sample.memory_total as f64)
+            }
             (Monitor::Swap, Some(sample)) => (
                 sample.swap_used.unwrap_or(0) as f64,
                 sample.swap_total.unwrap_or(0) as f64,
@@ -493,7 +508,10 @@ impl Component for UsageGraph {
             .tw(&tokens, &[flex_col(), gap(space::GRAPH_GAP), w_full()])
             .child(
                 rect()
-                    .tw(&tokens, &[h(Dim::Box7), flex_row(), items(Align::Center), w_full()])
+                    .tw(
+                        &tokens,
+                        &[h(Dim::Box7), flex_row(), items(Align::Center), w_full()],
+                    )
                     .child(DESK_CAPTION.label(&tokens, title)),
             )
             .child(rolling_readout(
@@ -574,7 +592,9 @@ impl Component for TrafficGraph {
         let age = match point {
             Some(point) => format!(
                 "{}s ago",
-                ((metrics.chart_time - point.at) as f64 / 1000.0).round().max(0.0) as i64
+                ((metrics.chart_time - point.at) as f64 / 1000.0)
+                    .round()
+                    .max(0.0) as i64
             ),
             None => "Now".to_owned(),
         };
@@ -587,27 +607,27 @@ impl Component for TrafficGraph {
             .child(
                 rect()
                     .tw(&tokens, &[flex_row(), gap(S4), w_full(), grow_children()])
-                    .child(
-                        rect().tw(&tokens, &[w_flex()]).child(rate(
-                            read_prefix,
-                            at(self.read),
-                            Paint::Accent,
-                        )),
-                    )
-                    .child(
-                        rect().tw(&tokens, &[w_flex()]).child(rate(
-                            write_prefix,
-                            at(self.write),
-                            Paint::Desk(DeskPaint::Muted),
-                        )),
-                    ),
+                    .child(rect().tw(&tokens, &[w_flex()]).child(rate(
+                        read_prefix,
+                        at(self.read),
+                        Paint::Accent,
+                    )))
+                    .child(rect().tw(&tokens, &[w_flex()]).child(rate(
+                        write_prefix,
+                        at(self.write),
+                        Paint::Desk(DeskPaint::Muted),
+                    ))),
             )
             .child(graph)
             .child(spread(
                 DESK_MICRO
                     .label(
                         &tokens,
-                        if view.long { "5 minutes ago" } else { "1 minute ago" },
+                        if view.long {
+                            "5 minutes ago"
+                        } else {
+                            "1 minute ago"
+                        },
                     )
                     .into_element(),
                 DESK_MICRO.label(&tokens, age).into_element(),
@@ -617,9 +637,10 @@ impl Component for TrafficGraph {
 
 /// `number(value, unit, digits)`.
 fn number(value: Option<f64>, unit: &str, digits: usize) -> String {
-    value
-        .filter(|value| value.is_finite())
-        .map_or_else(|| readout::NONE.to_owned(), |value| format!("{value:.digits$}{unit}"))
+    value.filter(|value| value.is_finite()).map_or_else(
+        || readout::NONE.to_owned(),
+        |value| format!("{value:.digits$}{unit}"),
+    )
 }
 
 fn bytes(value: Option<f64>) -> String {
@@ -630,7 +651,10 @@ fn bytes(value: Option<f64>) -> String {
 fn header(icon: &str, title: &str) -> Element {
     let tokens = tokens_now();
     rect()
-        .tw(&tokens, &[flex_row(), items(Align::Center), gap(S2), w_full()])
+        .tw(
+            &tokens,
+            &[flex_row(), items(Align::Center), gap(S2), w_full()],
+        )
         .child(
             symbolic_icon(icon.to_owned())
                 .size(IconSize::Control)
@@ -671,7 +695,14 @@ fn meter(fraction: f64) -> Element {
     // ui-lint: allow(the meter is 3 px high in HardwareDetails.qml and its used part is a share of the row's width)
     rect()
         .height(Size::px(3.0))
-        .tw(&tokens, &[w_full(), rounded(Radius::Mark), bg(Paint::Desk(DeskPaint::Hover))])
+        .tw(
+            &tokens,
+            &[
+                w_full(),
+                rounded(Radius::Mark),
+                bg(Paint::Desk(DeskPaint::Hover)),
+            ],
+        )
         .child(
             // ui-lint: allow(the used part is the share of the meter's width the reading says)
             rect()
@@ -679,7 +710,10 @@ fn meter(fraction: f64) -> Element {
                 .height(Size::fill())
                 .tw(
                     &tokens,
-                    &[rounded(Radius::Mark), bg(usage_paint(Some(fraction * 100.0), Paint::Accent))],
+                    &[
+                        rounded(Radius::Mark),
+                        bg(usage_paint(Some(fraction * 100.0), Paint::Accent)),
+                    ],
                 ),
         )
         .into_element()
@@ -709,7 +743,11 @@ fn gpu_section(hardware: Option<&Hardware>) -> Element {
                     number(gpu.busy_percent, "%", 0),
                     usage_paint(gpu.busy_percent, text),
                 ))
-                .child(reading("Temperature", number(gpu.temperature, "\u{b0}C", 0), text))
+                .child(reading(
+                    "Temperature",
+                    number(gpu.temperature, "\u{b0}C", 0),
+                    text,
+                ))
                 .child(reading(
                     "VRAM",
                     format!("{} / {}", bytes(gpu.memory_used), bytes(gpu.memory_total)),

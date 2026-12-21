@@ -10,12 +10,13 @@ use bingux_ui::desktop::{desk_button, desk_icon_button, symbolic_icon};
 use bingux_ui::embed::view::*;
 use bingux_ui::motion::slide_pages;
 use bingux_ui::prelude::use_tokens;
-use bingux_ui::surface::tokens_now;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
     Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, IconSize, Paint,
-    Radius, S2, S4, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded, w_full,
+    Radius, S2, S4, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded,
+    w_full,
 };
+use bingux_ui::surface::tokens_now;
 
 use super::{Actions, CalendarCommand, Ctx};
 use crate::calendar::Event as Appointment;
@@ -44,7 +45,10 @@ impl Component for Calendar {
         let actions = Rc::clone(self.ctx.actions());
         let today = view.today;
         let heading = rect()
-            .tw(&tokens, &[flex_row(), items(Align::Center), w_full(), grow_children()])
+            .tw(
+                &tokens,
+                &[flex_row(), items(Align::Center), w_full(), grow_children()],
+            )
             .child(
                 rect()
                     .width(Size::flex(1.0))
@@ -198,14 +202,28 @@ impl Component for DayGrid {
             let (selected, today) = (view.selected, view.today);
             move |event: Event<KeyboardEventData>| {
                 let command = match &event.key {
-                    Key::Named(NamedKey::ArrowLeft) => CalendarCommand::Select(selected.add_days(-1)),
-                    Key::Named(NamedKey::ArrowRight) => CalendarCommand::Select(selected.add_days(1)),
+                    Key::Named(NamedKey::ArrowLeft) => {
+                        CalendarCommand::Select(selected.add_days(-1))
+                    }
+                    Key::Named(NamedKey::ArrowRight) => {
+                        CalendarCommand::Select(selected.add_days(1))
+                    }
                     Key::Named(NamedKey::ArrowUp) => CalendarCommand::Select(selected.add_days(-7)),
-                    Key::Named(NamedKey::ArrowDown) => CalendarCommand::Select(selected.add_days(7)),
+                    Key::Named(NamedKey::ArrowDown) => {
+                        CalendarCommand::Select(selected.add_days(7))
+                    }
                     Key::Named(NamedKey::Home) => CalendarCommand::Select(today),
                     Key::Named(key @ (NamedKey::PageUp | NamedKey::PageDown)) => {
-                        let step = if event.modifiers.contains(Modifiers::CONTROL) { 12 } else { 1 };
-                        CalendarCommand::ShiftMonth(if *key == NamedKey::PageUp { -step } else { step })
+                        let step = if event.modifiers.contains(Modifiers::CONTROL) {
+                            12
+                        } else {
+                            1
+                        };
+                        CalendarCommand::ShiftMonth(if *key == NamedKey::PageUp {
+                            -step
+                        } else {
+                            step
+                        })
                     }
                     _ => return,
                 };
@@ -239,7 +257,9 @@ impl DayGrid {
         let tokens = tokens_now();
         let view = &self.view;
         let month = view.month();
-        let start = month.first_of_month().week_start(bingux_ui::calendar::Weekday::Mon);
+        let start = month
+            .first_of_month()
+            .week_start(bingux_ui::calendar::Weekday::Mon);
         let marked: Vec<Date> = (0..42)
             .map(|offset| start.add_days(offset))
             .filter(|day| !view.on_day(*day).is_empty())

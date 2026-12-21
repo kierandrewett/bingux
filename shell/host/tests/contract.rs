@@ -927,7 +927,8 @@ fn a_card_that_takes_no_input_lets_the_pointer_through_and_one_that_does_not_ask
 }
 
 #[test]
-fn the_layer_of_free_cards_takes_no_pointer_so_the_pointer_reaches_what_is_under_and_beside_a_card() {
+fn the_layer_of_free_cards_takes_no_pointer_so_the_pointer_reaches_what_is_under_and_beside_a_card()
+{
     // The layer covers the whole output. The pick skips a node whose `input` is off and still tests its children, so with the
     // layer's own input off a card that asks for none is the only thing in it that could take the pointer, and it takes none
     // either; a card that asks for input is still hit on its own rectangle.
@@ -947,7 +948,10 @@ fn the_layer_of_free_cards_takes_no_pointer_so_the_pointer_reaches_what_is_under
             "the layer covers the output"
         );
         assert!(
-            matches!(rig.comp.value(layer, "input"), Some(MirrorValue::Bool(false))),
+            matches!(
+                rig.comp.value(layer, "input"),
+                Some(MirrorValue::Bool(false))
+            ),
             "the layer takes no pointer: {:?}",
             rig.comp.value(layer, "input")
         );
@@ -1240,7 +1244,11 @@ fn a_request_queued_outside_a_turn_asks_for_one_turn() {
     rig.turn();
     assert!(rig.shell.popup_node(id).is_some(), "the popup opened");
     handle.close_popup(id);
-    assert_eq!(asked.load(Ordering::SeqCst), 2, "and a later request asks again");
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "and a later request asks again"
+    );
 }
 
 #[test]
@@ -1427,7 +1435,11 @@ fn a_thread_started_before_the_shell_wakes_it_and_the_handler_runs_on_the_next_t
     rig.shell.bind(&late);
     rig.start();
     rig.turn();
-    assert_eq!(*ran.borrow(), 0, "a turn nobody asked for does not run the handler");
+    assert_eq!(
+        *ran.borrow(),
+        0,
+        "a turn nobody asked for does not run the handler"
+    );
 
     let from_worker = late.clone();
     std::thread::spawn(move || {
@@ -1436,7 +1448,11 @@ fn a_thread_started_before_the_shell_wakes_it_and_the_handler_runs_on_the_next_t
     })
     .join()
     .expect("the thread ends");
-    assert_eq!(woken.load(Ordering::SeqCst), 1, "the plugin thread is asked once");
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        1,
+        "the plugin thread is asked once"
+    );
     rig.turn();
     assert_eq!(*ran.borrow(), 1, "the handler ran once on that turn");
     rig.turn();

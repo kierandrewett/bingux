@@ -29,7 +29,10 @@ pub fn slide_layers(direction: i32, width: f32, progress: f32) -> ((f32, f32), (
     let side = direction.signum() as f32;
     (
         (-side * width * progress, 1.0 - progress * SLIDE_DIM),
-        (side * width * (1.0 - progress), 1.0 - SLIDE_DIM + progress * SLIDE_DIM),
+        (
+            side * width * (1.0 - progress),
+            1.0 - SLIDE_DIM + progress * SLIDE_DIM,
+        ),
     )
 }
 
@@ -101,8 +104,15 @@ impl Component for SlidePages {
         });
         let progress = slide.get().value();
         let (width, height) = *size.read();
-        let ((out_x, out_opacity), (in_x, in_opacity)) =
-            slide_layers(*direction.read(), width, if outgoing.read().is_some() { progress } else { 1.0 });
+        let ((out_x, out_opacity), (in_x, in_opacity)) = slide_layers(
+            *direction.read(),
+            width,
+            if outgoing.read().is_some() {
+                progress
+            } else {
+                1.0
+            },
+        );
         let incoming = rect()
             .offset_x(in_x)
             .opacity(in_opacity)

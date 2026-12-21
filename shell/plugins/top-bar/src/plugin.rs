@@ -632,9 +632,8 @@ impl Actions for Plugin {
                 let mut view = *state.peek();
                 view.page = page;
                 state.set(view);
-                self.popups.resize(Panel::Metrics, |room| {
-                    crate::ui::metrics::size(view, room)
-                });
+                self.popups
+                    .resize(Panel::Metrics, |room| crate::ui::metrics::size(view, room));
                 if page == crate::ui::metrics::Page::Services {
                     let scope = self.hub.model.services.peek().scope;
                     self.services.send(crate::services::Request::List(scope));

@@ -139,9 +139,9 @@ pub mod prelude {
     };
     pub use crate::list::{ListRow, ListView, SwipeAction, list_row, list_view, swipe_action};
     pub use crate::motion::{
-        AnimatedNumber, Crossfade, NumberFormat, Presence, Reveal, RevealBlock, animated_number,
-        crossfade, presence, reveal, reveal_block, slide_pages, use_presence, use_tween,
-        SlidePages,
+        AnimatedNumber, Crossfade, NumberFormat, Presence, Reveal, RevealBlock, SlidePages,
+        animated_number, crossfade, presence, reveal, reveal_block, slide_pages, use_presence,
+        use_tween,
     };
     pub use crate::nav::{
         Confirmation, Location, ModalKind, Mode, NavModel, Params, PopGuard, RouteKind, RouteTable,

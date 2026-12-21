@@ -242,9 +242,9 @@ fn cells(mode: Mode, record: &Record, tokens: &bingux_ui::theme::Tokens) -> Vec<
                             size: TextSize::Xs,
                             ..DESK_CAPTION
                         }
-                            .label(tokens, record.description.clone())
-                            .max_lines(1)
-                            .text_overflow(TextOverflow::Ellipsis)
+                        .label(tokens, record.description.clone())
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
                     }),
                 ),
         )

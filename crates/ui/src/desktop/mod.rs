@@ -33,8 +33,8 @@ mod osd;
 mod popup;
 mod scope;
 mod slider;
-mod symbolic;
 mod status;
+mod symbolic;
 mod symbolic_set;
 mod table;
 mod tabs;
@@ -55,7 +55,6 @@ pub use graph::{
     GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
     metric_graph, rate_maximum,
 };
-pub use tabs::{PageTabs, page_tabs};
 pub use marquee::{MarqueeText, marquee_text};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
@@ -66,15 +65,16 @@ pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
-pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use status::{
     ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,
     activity_indicator_width, notification_badge, status_indicator,
 };
+pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use table::{
     DeskColumn, DeskHeading, DeskTable, HEADING_HEIGHT, column_widths, desk_table, table_step,
     table_text, table_text_end,
 };
+pub use tabs::{PageTabs, page_tabs};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 
 /// A desktop colour as a [`crate::style::Paint`], for the `bg(..)` and `ink(..)` utilities.

@@ -53,10 +53,8 @@ impl Component for MenuHost {
                     shown.set(true);
                     let mut open = ctx.model().open;
                     open.set(vec![menu.panel]);
-                    overlays.show_desk_menu(
-                        DeskMenuAt::Below(menu.anchor),
-                        build(&menu.kind, &ctx),
-                    );
+                    overlays
+                        .show_desk_menu(DeskMenuAt::Below(menu.anchor), build(&menu.kind, &ctx));
                 }
                 None => overlays.close_desk_menu(),
             }
@@ -141,7 +139,10 @@ fn note(text: String, amber: bool) -> (Element, f32) {
         style.label(&tokens, text)
     };
     let element = rect()
-        .tw(&tokens, &[w_full(), px(S2), py(S1), flex_col(), justify(Align::Center)])
+        .tw(
+            &tokens,
+            &[w_full(), px(S2), py(S1), flex_col(), justify(Align::Center)],
+        )
         .child(label)
         .into_element();
     (element, height)

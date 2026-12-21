@@ -752,10 +752,10 @@ mod tests {
                 let path = entry.path();
                 if path.is_dir() {
                     walk(&path, out);
-                } else if path.extension().is_some_and(|ext| ext == "rs") {
-                    if let Ok(text) = std::fs::read_to_string(&path) {
-                        out.push((path, text));
-                    }
+                } else if path.extension().is_some_and(|ext| ext == "rs")
+                    && let Ok(text) = std::fs::read_to_string(&path)
+                {
+                    out.push((path, text));
                 }
             }
         }

@@ -465,34 +465,36 @@ pub const SWITCH: &[Spec] = &[Spec::live("On, off and disabled", || {
     ]))
 })];
 
-pub const SEGMENTED: &[Spec] = &[Spec::live("Three options", || {
-    let mut mode = use_state(|| "balanced".to_string());
-    on_stage(card(vec![
-        segment_rail(
-            vec![
-                ("saver".into(), "Saver".into()),
-                ("balanced".into(), "Balanced".into()),
-                ("performance".into(), "Performance".into()),
-            ],
-            &mode.read().clone(),
-            move |next: String| mode.set(next),
-        )
-        .into_element(),
-    ]))
-}),
-Spec::live("Compact", || {
-    let mut range = use_state(|| "1m".to_string());
-    on_stage(card(vec![
-        segment_rail(
-            vec![("1m".into(), "1m".into()), ("5m".into(), "5m".into())],
-            &range.read().clone(),
-            move |next: String| range.set(next),
-        )
-        .sized(88.0, 28.0)
-        .small_corners()
-        .into_element(),
-    ]))
-})];
+pub const SEGMENTED: &[Spec] = &[
+    Spec::live("Three options", || {
+        let mut mode = use_state(|| "balanced".to_string());
+        on_stage(card(vec![
+            segment_rail(
+                vec![
+                    ("saver".into(), "Saver".into()),
+                    ("balanced".into(), "Balanced".into()),
+                    ("performance".into(), "Performance".into()),
+                ],
+                &mode.read().clone(),
+                move |next: String| mode.set(next),
+            )
+            .into_element(),
+        ]))
+    }),
+    Spec::live("Compact", || {
+        let mut range = use_state(|| "1m".to_string());
+        on_stage(card(vec![
+            segment_rail(
+                vec![("1m".into(), "1m".into()), ("5m".into(), "5m".into())],
+                &range.read().clone(),
+                move |next: String| range.set(next),
+            )
+            .sized(88.0, 28.0)
+            .small_corners()
+            .into_element(),
+        ]))
+    }),
+];
 
 pub const PAGE_TABS: &[Spec] = &[Spec::live("Three pages", || {
     let mut page = use_state(|| "usage".to_string());
@@ -807,7 +809,10 @@ pub const STATUS_INDICATOR: &[Spec] = &[Spec::live("Shown and hidden", || {
     on_stage(card(vec![
         hstack(S3)
             .tw(&use_tokens(), &[items(Align::Center)])
-            .child(status_indicator("network-wireless-signal-excellent-symbolic", "Wi-Fi"))
+            .child(status_indicator(
+                "network-wireless-signal-excellent-symbolic",
+                "Wi-Fi",
+            ))
             .child(status_indicator("audio-volume-high-symbolic", "Volume").shown(shown()))
             .child(status_indicator("bluetooth-active-symbolic", "Bluetooth").available(false))
             .child(desk_button("Toggle", move |_: ()| shown.set(!shown())))
@@ -829,37 +834,40 @@ pub const NOTIFICATION_BADGE: &[Spec] = &[Spec::live("Counts and the archive pul
     ]))
 })];
 
-pub const ACTIVITY_INDICATOR: &[Spec] = &[Spec::forced("Recording, saving, sharing and the unfilled marks", || {
-    on_stage(card(vec![
-        hstack(S2)
-            .tw(&use_tokens(), &[items(Align::Center)])
-            .child(
-                activity_indicator("0:12  Stop")
-                    .filled(true)
-                    .colour(DeskPaint::RecordingIndicator)
-                    .trailing_icon("media-playback-stop-symbolic")
-                    .on_press(|_: ()| {}),
-            )
-            .child(
-                activity_indicator("Saving\u{2026}")
-                    .filled(true)
-                    .colour(DeskPaint::SavingIndicator)
-                    .trailing_icon("document-save-symbolic"),
-            )
-            .child(
-                activity_indicator("")
-                    .filled(true)
-                    .colour(DeskPaint::PrivacyIndicator)
-                    .icon("screen-shared-symbolic")
-                    .trailing_icon("media-playback-stop-symbolic")
-                    .on_press(|_: ()| {}),
-            )
-            .child(activity_indicator("").icon("camera-web-symbolic"))
-            .child(activity_indicator("").icon("audio-input-microphone-symbolic"))
-            .child(activity_indicator("").icon("find-location-symbolic"))
-            .into_element(),
-    ]))
-})];
+pub const ACTIVITY_INDICATOR: &[Spec] = &[Spec::forced(
+    "Recording, saving, sharing and the unfilled marks",
+    || {
+        on_stage(card(vec![
+            hstack(S2)
+                .tw(&use_tokens(), &[items(Align::Center)])
+                .child(
+                    activity_indicator("0:12  Stop")
+                        .filled(true)
+                        .colour(DeskPaint::RecordingIndicator)
+                        .trailing_icon("media-playback-stop-symbolic")
+                        .on_press(|_: ()| {}),
+                )
+                .child(
+                    activity_indicator("Saving\u{2026}")
+                        .filled(true)
+                        .colour(DeskPaint::SavingIndicator)
+                        .trailing_icon("document-save-symbolic"),
+                )
+                .child(
+                    activity_indicator("")
+                        .filled(true)
+                        .colour(DeskPaint::PrivacyIndicator)
+                        .icon("screen-shared-symbolic")
+                        .trailing_icon("media-playback-stop-symbolic")
+                        .on_press(|_: ()| {}),
+                )
+                .child(activity_indicator("").icon("camera-web-symbolic"))
+                .child(activity_indicator("").icon("audio-input-microphone-symbolic"))
+                .child(activity_indicator("").icon("find-location-symbolic"))
+                .into_element(),
+        ]))
+    },
+)];
 
 pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", || {
     let tokens = use_tokens();

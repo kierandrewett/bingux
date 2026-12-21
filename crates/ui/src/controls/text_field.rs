@@ -950,7 +950,7 @@ impl Component for TextField {
                     .size(button)
                     .radius(nested)
                     .refocus(input_id)
-                    .tooltip(&crate::tr!("ui-field-clear")),
+                    .tooltip(crate::tr!("ui-field-clear")),
                 );
             }
             if self.password {

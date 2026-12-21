@@ -5,8 +5,8 @@
 use freya::prelude::*;
 
 use crate::component::ComponentName;
-use crate::motion::{Focusable, use_tween_curve};
 use crate::controls::press::use_press;
+use crate::motion::{Focusable, use_tween_curve};
 use crate::style::desktop::DeskMotion;
 use crate::style::*;
 use crate::surface::{is_activation_key, use_enabled, use_tokens};

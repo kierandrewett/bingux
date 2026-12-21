@@ -381,13 +381,13 @@ impl Component for Pill {
                     pressing.set(true);
                     press.begin(&event, None);
                 })
-                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
-                        press.moved(&event);
-                    })
-                    .on_global_pointer_up(move |_| {
-                        press.release();
-                        pressing.set_if_modified(false);
-                    })
+                .on_global_pointer_move(move |event: Event<PointerEventData>| {
+                    press.moved(&event);
+                })
+                .on_global_pointer_up(move |_| {
+                    press.release();
+                    pressing.set_if_modified(false);
+                })
             })
             .maybe(on_press.is_some() && enabled, |pill| {
                 pill.on_press(move |event: Event<PressEventData>| {

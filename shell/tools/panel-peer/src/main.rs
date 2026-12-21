@@ -41,7 +41,9 @@ fn main(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
     })?;
     let read = Rc::clone(&heard);
     host.export("peer::requests", move |_| {
-        Ok(Val::Text(read.borrow_mut().drain(..).collect::<Vec<_>>().join("\n")))
+        Ok(Val::Text(
+            read.borrow_mut().drain(..).collect::<Vec<_>>().join("\n"),
+        ))
     })?;
     let counter = host.clone();
     host.export("peer::count", move |args| {
