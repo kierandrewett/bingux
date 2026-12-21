@@ -23,7 +23,7 @@ GIB = 1 << 30
 
 def processes() -> list[dict]:
     return [
-        {"pid": 100 + n, "name": name, "executable": f"/usr/bin/{name}", "cpuPercent": cpu, "memoryBytes": mem * (1 << 20), "threads": 3, "startTime": 1000 + n}
+        {"pid": 100 + n, "name": name, "executable": f"/usr/bin/{name}", "cpuPercent": cpu, "memoryBytes": mem * (1 << 20), "threads": 3, "startTime": 1000 + n, "state": "R" if cpu > 10 else "S"}
         for n, (name, cpu, mem) in enumerate(
             [("gnoblin", 12.5, 310), ("foot", 3.0, 42), ("firefox", 25.0, 1200), ("pipewire", 1.0, 18), ("bash", 0.0, 6)]
         )

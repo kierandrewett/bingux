@@ -310,6 +310,8 @@ pub struct Process {
     pub threads: u32,
     pub start_time: u64,
     pub user: String,
+    /// The state letter of a process (`R`, `S`, `D`, `T`, `Z`, `I`).
+    pub state: String,
 }
 
 /// An input source (a keyboard layout) as the selector shows it.
@@ -417,6 +419,8 @@ pub struct ServicesView {
 pub struct Model {
     pub metrics_view: State<crate::ui::metrics::View>,
     pub services: State<ServicesView>,
+    /// What the last process action said (the line under the Processes table).
+    pub process_note: State<String>,
     pub calendar: State<crate::calendar_state::View>,
     pub tip: State<TipView>,
     pub clock: State<Clock>,
@@ -446,6 +450,7 @@ impl Model {
             )),
             metrics_view: State::create_global(crate::ui::metrics::View::default()),
             services: State::create_global(ServicesView::default()),
+            process_note: State::create_global(String::new()),
             tip: State::create_global(TipView::default()),
             clock: State::create_global(Clock::default()),
             indicators: State::create_global(Indicators::default()),

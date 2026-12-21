@@ -14,9 +14,15 @@ use bingux_ui::style::{
     S4, Tw, bg, flex_col, flex_row, gap, items, p, w_full,
 };
 
+use bingux_ui::icons::Icon;
+use bingux_ui::prelude::menu_item;
+
+use super::process_table::ProcessTable;
 use super::{Actions, Ctx, MetricsCommand};
+use crate::process_action::Action as ProcessAction;
+use crate::records::{Mode, Record};
 use crate::config::Monitor;
-use crate::model::{Metrics, Process, Sample};
+use crate::model::{Metrics, Sample};
 use crate::readout;
 
 /// A monitor's history as a graph plots it.
@@ -146,7 +152,7 @@ fn performance(ctx: &Ctx, metrics: &Metrics, view: View, actions: &Rc<dyn Action
     });
     let body = match view.page {
         Page::Usage => usage(metrics, view, actions),
-        Page::Processes => processes(metrics),
+        Page::Processes => ProcessesPage { ctx: ctx.clone() }.into_element(),
         Page::Services => super::services::ServicesPage { ctx: ctx.clone() }.into_element(),
     };
     rect()
@@ -369,59 +375,96 @@ fn hardware(metrics: &Metrics) -> Element {
     column.into_element()
 }
 
-/// The Processes page: the busiest processes, by processor then memory.
-fn processes(metrics: &Metrics) -> Element {
-    let tokens = tokens_now();
-    let Some(hardware) = metrics.hardware.as_ref() else {
-        return message("No process list yet.").into_element();
-    };
-    let mut rows: Vec<&Process> = hardware.processes.iter().collect();
-    rows.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.total_cmp(&a.memory)));
-    let header = rect()
-        .tw(&tokens, &[flex_row(), w_full(), p(S2)])
-        .child(
-            rect()
-                .width(Size::flex(1.0))
-                .child(DESK_CAPTION.label(&tokens, "Name")),
-        )
-        .child(
-            rect()
-                .width(Size::px(64.0))
-                .child(DESK_CAPTION.label(&tokens, "CPU")),
-        )
-        .child(
-            rect()
-                .width(Size::px(80.0))
-                .child(DESK_CAPTION.label(&tokens, "Memory")),
-        );
-    let body = rows.into_iter().take(20).map(|process| {
+/// The Processes page (`HardwareDetails.qml`, `ProcessTable.qml`): the table of every process, and under it what the last action
+/// said.
+#[derive(Clone, PartialEq)]
+pub struct ProcessesPage {
+    pub ctx: Ctx,
+}
+
+impl Component for ProcessesPage {
+    fn render(&self) -> impl IntoElement {
+        let tokens = tokens_now();
+        let model = self.ctx.model();
+        let metrics = model.metrics.read().clone();
+        let note = model.process_note.read().clone();
+        let actions = Rc::clone(self.ctx.actions());
+        let Some(hardware) = metrics.hardware.as_ref() else {
+            return message("No process list yet.").into_element();
+        };
+        let records: Vec<Record> = hardware
+            .processes
+            .iter()
+            .map(|process| Record {
+                key: format!("{}:{}", process.pid, process.start_time),
+                pid: process.pid,
+                name: process.name.clone(),
+                executable: process.command.clone(),
+                cpu: Some(process.cpu),
+                memory: process.memory,
+                state: process.state.clone(),
+                start_time: process.start_time,
+                ..Record::default()
+            })
+            .collect();
+        let known = Rc::new(records);
+        let by_key = Rc::clone(&known);
+        let menu: super::process_table::MenuFn = Rc::new(move |keys: &[String]| {
+            let chosen: Vec<&Record> = keys
+                .iter()
+                .filter_map(|key| by_key.iter().find(|record| record.key == *key))
+                .collect();
+            let targets: Vec<_> = chosen.iter().map(|r| (r.pid, r.start_time)).collect();
+            let signals = !chosen.is_empty() && chosen.iter().all(|r| r.start_time != 0);
+            let heading = match chosen.as_slice() {
+                [] => String::new(),
+                [one] => format!("{} \u{b7} {}", one.name, one.pid),
+                many => format!("{} processes selected", many.len()),
+            };
+            let many = chosen.len() > 1;
+            let item = |label: &str, icon: Icon, action: ProcessAction, enabled: bool| {
+                let (act, targets) = (Rc::clone(&actions), targets.clone());
+                let item = menu_item(label.to_owned(), move |()| {
+                    act.metrics(MetricsCommand::Process(action, targets.clone()));
+                })
+                .icon(icon);
+                if enabled { item } else { item.disabled() }
+            };
+            vec![
+                menu_item(heading, |()| {}).disabled(),
+                item(
+                    if many { "Copy PIDs" } else { "Copy PID" },
+                    Icon::EditCopy,
+                    ProcessAction::Copy,
+                    true,
+                ),
+                item("Pause", Icon::Pause, ProcessAction::Pause, signals),
+                item("Resume", Icon::MediaPlaybackStart, ProcessAction::Resume, signals),
+                item(
+                    if many { "End processes" } else { "End process" },
+                    Icon::MediaPlaybackStop,
+                    ProcessAction::End,
+                    signals,
+                ),
+                item("Force quit", Icon::DialogError, ProcessAction::Kill, signals),
+            ]
+        });
         rect()
-            .tw(&tokens, &[flex_row(), w_full(), p(S2)])
+            .tw(&tokens, &[flex_col(), gap(S2), w_full()])
             .child(
                 rect()
-                    .width(Size::flex(1.0))
-                    .child(DESK_TEXT.label(&tokens, process.name.clone()).max_lines(1)),
+                    .width(Size::fill())
+                    .height(Size::px(420.0))
+                    .child(ProcessTable {
+                        mode: Mode::Processes,
+                        total: hardware.process_count as usize,
+                        records: known,
+                        menu: Some(menu),
+                    }),
             )
-            .child(
-                rect()
-                    .width(Size::px(64.0))
-                    .child(DESK_TEXT.label(&tokens, format!("{:.0}%", process.cpu))),
-            )
-            .child(
-                rect()
-                    .width(Size::px(80.0))
-                    .child(DESK_TEXT.label(&tokens, readout::format_bytes(process.memory))),
-            )
+            .maybe_child((!note.is_empty()).then(|| DESK_CAPTION.label(&tokens, note)))
             .into_element()
-    });
-    rect()
-        .tw(
-            &tokens,
-            &[flex_col(), w_full(), bg(Paint::Desk(DeskPaint::Elevated))],
-        )
-        .child(header)
-        .children(body)
-        .into_element()
+    }
 }
 
 /// The popup's size: the customise page is a fixed card, the performance page grows to what fits.

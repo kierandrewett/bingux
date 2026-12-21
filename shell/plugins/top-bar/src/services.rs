@@ -7,6 +7,10 @@
 
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
+
+use bingux_shell_host::LateWaker;
+
+use crate::wire;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -113,47 +117,6 @@ pub fn parse(text: &str) -> Option<Vec<Unit>> {
     )
 }
 
-/// The colour class of a state (`stateColor`): what is up, what failed, what is changing and what is just there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Good,
-    Bad,
-    Busy,
-    Quiet,
-}
-
-/// The tone of a process or service state letter or word (`ProcessTable.stateColor`).
-pub fn tone(state: &str) -> Tone {
-    match state {
-        "R" | "running" | "active" | "listening" => Tone::Good,
-        "Z" | "failed" => Tone::Bad,
-        "D" | "T" | "t" | "activating" | "deactivating" | "start" | "start-pre" | "start-post"
-        | "stop" | "stop-sigterm" | "stop-sigkill" | "auto-restart" | "reload" => Tone::Busy,
-        _ => Tone::Quiet,
-    }
-}
-
-/// How a state is written (`stateName`): a process's letter in words, a service's own word as it is.
-pub fn state_name(state: &str) -> String {
-    match state {
-        "R" => "Running",
-        "S" => "Sleeping",
-        "D" => "Waiting",
-        "T" | "t" => "Stopped",
-        "Z" => "Zombie",
-        "I" => "Idle",
-        "" => "Unknown",
-        other => {
-            let mut letters = other.chars();
-            return letters
-                .next()
-                .map(|first| first.to_uppercase().collect::<String>() + letters.as_str())
-                .unwrap_or_default();
-        }
-    }
-    .to_owned()
-}
-
 /// What the plugin holds of the worker.
 pub struct Handle {
     send: Sender<Request>,
@@ -171,9 +134,9 @@ impl Handle {
 }
 
 /// Starts the worker thread.
-pub fn start() -> Handle {
+pub fn start(wake: &LateWaker) -> Handle {
     let (send, commands) = mpsc::channel::<Request>();
-    let (replies, receive) = mpsc::channel::<Message>();
+    let (replies, receive) = wire::channel::<Message>(wake);
     std::thread::spawn(move || {
         while let Ok(command) = commands.recv() {
             let message = match command {
@@ -250,16 +213,5 @@ mod tests {
         assert_eq!(parse("{}"), None);
         assert_eq!(parse("not json"), None);
         assert_eq!(parse("[]"), Some(Vec::new()));
-    }
-
-    #[test]
-    fn states_are_toned_and_named_as_the_table_does() {
-        assert_eq!(tone("running"), Tone::Good);
-        assert_eq!(tone("failed"), Tone::Bad);
-        assert_eq!(tone("auto-restart"), Tone::Busy);
-        assert_eq!(tone("dead"), Tone::Quiet);
-        assert_eq!(state_name("R"), "Running");
-        assert_eq!(state_name("dead"), "Dead");
-        assert_eq!(state_name(""), "Unknown");
     }
 }

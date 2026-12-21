@@ -7,6 +7,10 @@
 
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+
+use bingux_shell_host::LateWaker;
+
+use crate::wire::{self, Outbox};
 use std::time::{Duration, Instant};
 
 use bingux_sni::{Bus, Item, Menu, MenuEvent, Orientation, Tray};
@@ -89,9 +93,9 @@ impl Handle {
 }
 
 /// Starts the worker on the session bus.
-pub fn start() -> Handle {
+pub fn start(wake: &LateWaker) -> Handle {
     let (commands, command_queue) = mpsc::channel();
-    let (sender, messages) = mpsc::channel();
+    let (sender, messages) = wire::channel(wake);
     let _ = std::thread::Builder::new()
         .name("top-bar-tray".to_owned())
         .spawn(move || {
@@ -102,7 +106,7 @@ pub fn start() -> Handle {
     Handle { commands, messages }
 }
 
-fn work(tray: &Tray, commands: &Receiver<Command>, sender: &Sender<Message>) {
+fn work(tray: &Tray, commands: &Receiver<Command>, sender: &Outbox<Message>) {
     let watch = tray.watch().ok();
     let mut items: Vec<Item> = Vec::new();
     let mut due = Instant::now();

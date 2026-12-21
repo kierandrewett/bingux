@@ -26,6 +26,7 @@ from bxdesktop.metricsfeed import MetricsFeed
 pytestmark = pytest.mark.needs_gnoblin
 
 BAR_HEIGHT = 32
+MODE = "1920x1080@60"
 
 # Offsets of each control's middle: from the right edge (negative) or the left edge (positive), and from the output's middle.
 RIGHT = {"bell": 24, "cluster": 78, "keyboard": 135, "metrics": 260}
@@ -54,7 +55,7 @@ class Launcher:
         self.sessions: list[Session] = []
         self.feeds: list[MetricsFeed] = []
 
-    def start(self, label: str, files: dict[str, bytes | str] | None = None) -> Session:
+    def start(self, label: str, files: dict[str, bytes | str] | None = None, scale: float = 1) -> Session:
         bar, peer = self.binaries
         session = Session(
             self.stack,
@@ -79,6 +80,11 @@ class Launcher:
         fake_program(session, "nmcli", "echo wlan0:wifi:connected")
         session.wait_until(lambda: plugin_state(session, "top-bar") == "running", 30, "the top-bar plugin to run")
         session.wait_until(lambda: plugin_state(session, "panel-peer") == "running", 30, "the panel peer to run")
+        # The reference geometry: 1920x1080 at the given scale.
+        output = session._objects("output")[0]["id"]
+        session.gnoblinctl("output", "call", str(output), "apply", f"mode={MODE}", f"scale={scale}")
+        session.relayout()
+        time.sleep(1.0)
         warm(session)
         return session
 
@@ -94,7 +100,7 @@ class Launcher:
 def start(request, plugin_stack, artifact_root, binaries):
     """A function that starts a session with the bar and the peer; every session it made is stopped afterwards."""
     launcher = Launcher(request.config, plugin_stack, artifact_root, binaries)
-    yield lambda name="": launcher.start(f"top-bar-{request.node.name}{name}")
+    yield lambda name="", **options: launcher.start(f"top-bar-{request.node.name}{name}", **options)
     launcher.close()
 
 
@@ -189,7 +195,11 @@ def wait_for_tooltip(session: Session, before, control: str, timeout: float = 6.
         shot = session.capture()
         return shot if shot.changed_fraction(before, region) > 0.01 else None
 
-    return session.wait_until(shown, timeout, f"the tooltip of {control}", interval=0.2)
+    try:
+        return session.wait_until(shown, timeout, f"the tooltip of {control}", interval=0.2)
+    except TimeoutError:
+        session.screenshot(f"no-tooltip-{control}")
+        raise
 
 
 def popup_shot(session: Session, before):

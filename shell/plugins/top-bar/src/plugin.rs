@@ -10,7 +10,9 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bingux_shell_host::embed::EmbedContent;
-use bingux_shell_host::{Anchor, Attach, Band, Content, Edge, Outputs, Rect, Size, SurfaceSpec};
+use bingux_shell_host::{
+    Anchor, Attach, Band, Content, Edge, LateWaker, Outputs, Rect, Size, SurfaceSpec,
+};
 use bingux_ui::desktop::{AnchorRect, desktop_scope};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
@@ -29,12 +31,16 @@ use crate::ui::bar::Bar;
 use crate::ui::{Actions, CalendarCommand, Ctx, Slot, TrayClick};
 use crate::words;
 
+/// How long the confirmation of a finished service action stays on the Services page.
+const STATUS_SHOWN: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// The bar's height, `Theme.barHeight`.
 pub const BAR_HEIGHT: u32 = 32;
 
 /// What the bar's controls ask for, answered with plugin events.
 pub struct Plugin {
     host: Host,
+    me: std::rc::Weak<Plugin>,
     hub: Hub,
     areas: RefCell<HashMap<Slot, AnchorRect>>,
     output: RefCell<String>,
@@ -50,19 +56,26 @@ pub struct Plugin {
     /// Where the monitor choices are kept (`monitors.ini`), if there is a home directory.
     monitors_file: Option<std::path::PathBuf>,
     services: crate::services::Handle,
+    process_actions: crate::process_action::Handle,
     /// When the confirmation of a finished action goes (four seconds after it came).
     status_until: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 impl Plugin {
-    pub fn new(host: Host, hub: Hub, monitors_file: Option<std::path::PathBuf>) -> Rc<Self> {
+    pub fn new(
+        host: Host,
+        hub: Hub,
+        monitors_file: Option<std::path::PathBuf>,
+        wake: &LateWaker,
+    ) -> Rc<Self> {
         let tooltips = Tooltips::new(host.clone(), hub.model);
         let (host_for_notify, hub_model) = (host.clone(), hub.model);
-        Rc::new(Self {
+        Rc::new_cyclic(|me| Self {
             host,
+            me: me.clone(),
             hub,
             tooltips,
-            calendar: crate::calendar::start(),
+            calendar: crate::calendar::start(wake),
             store: RefCell::default(),
             popups: Popups::new(Rc::new(Notifier {
                 host: host_for_notify,
@@ -70,9 +83,10 @@ impl Plugin {
             })),
             ctx: RefCell::default(),
             bar_width: std::cell::Cell::default(),
-            tray: crate::tray::start(),
+            tray: crate::tray::start(wake),
             monitors_file,
-            services: crate::services::start(),
+            services: crate::services::start(wake),
+            process_actions: crate::process_action::start(wake),
             status_until: std::cell::Cell::default(),
             areas: RefCell::default(),
             output: RefCell::default(),
@@ -158,6 +172,7 @@ impl Plugin {
             view.status.clear();
             changed = true;
         }
+        let mut confirmed = false;
         for message in self.services.drain() {
             changed = true;
             match message {
@@ -182,7 +197,8 @@ impl Plugin {
                     if ok {
                         view.status = format!("{} {subject}", action.done());
                         self.status_until
-                            .set(Some(std::time::Instant::now() + std::time::Duration::from_secs(4)));
+                            .set(Some(std::time::Instant::now() + STATUS_SHOWN));
+                        confirmed = true;
                     } else {
                         view.action_error = format!("Could not {} {subject}.", action.verb());
                         view.action_detail = if scope == crate::services::Scope::System {
@@ -197,6 +213,24 @@ impl Plugin {
         }
         if changed {
             state.set(view);
+            self.hub.wake();
+        }
+        if confirmed {
+            // The confirmation goes by itself: one timer, set when it appears.
+            let me = self.me.clone();
+            let _ = self.host.after(STATUS_SHOWN.as_millis() as u32 + 20, move |_| {
+                if let Some(plugin) = me.upgrade() {
+                    plugin.drain_services();
+                }
+            });
+        }
+    }
+
+    /// Takes what the process helper said.
+    pub fn drain_process_actions(&self) {
+        for said in self.process_actions.drain() {
+            let mut note = self.hub.model.process_note;
+            note.set(said);
             self.hub.wake();
         }
     }
@@ -322,7 +356,10 @@ impl Plugin {
             f64::from(anchor.height),
         );
         let _ = slot;
-        let width = self.bar_width.get();
+        let width = self
+            .popups
+            .output()
+            .map_or_else(|| self.bar_width.get(), |output| output.width as f32);
         let card = match panel {
             "overflow" => {
                 let items = crate::ui::bar::overflowed(&ctx.model(), ctx.config().metrics, width);
@@ -532,6 +569,11 @@ impl Actions for Plugin {
                 }
                 state.set(monitors);
             }
+            MetricsCommand::Process(action, targets) => {
+                let mut note = self.hub.model.process_note;
+                note.set(String::new());
+                self.process_actions.send(action, targets);
+            }
         }
         self.hub.wake();
     }
@@ -700,7 +742,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     }
     let model = Model::new(&config);
     let hub = Hub::new(model);
-    let plugin = Plugin::new(host.clone(), hub.clone(), monitors_file);
+    let wake = LateWaker::new();
+    let plugin = Plugin::new(host.clone(), hub.clone(), monitors_file, &wake);
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
     *plugin.ctx.borrow_mut() = Some(ctx.clone());
     tick_clock(&host, &hub, config.clock_seconds);
@@ -712,19 +755,24 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             &format!("top-bar: the services could not be read: {error}"),
         ),
     }
-    {
-        let feed = crate::system::start(crate::system::Controls::from_names(&config.controls));
-        let metrics = crate::metrics::start(crate::metrics::socket_path(
-            std::env::var("XDG_RUNTIME_DIR").ok().as_deref(),
-        ));
+    let take = {
+        let feed = crate::system::start(
+            crate::system::Controls::from_names(&config.controls),
+            &wake,
+        );
+        let metrics = crate::metrics::start(
+            crate::metrics::socket_path(std::env::var("XDG_RUNTIME_DIR").ok().as_deref()),
+            &wake,
+        );
         let hub = hub.clone();
         let mut ingest = crate::sources::MetricsIngest::default();
-        let mut ticks = 0u32;
         let plugin = plugin.clone();
-        host.every(250, move |_| {
+        // What the workers made is read when they wake the loop, never on a timer.
+        move || {
             plugin.drain_tray();
             plugin.drain_calendar();
             plugin.drain_services();
+            plugin.drain_process_actions();
             for update in feed.drain() {
                 crate::sources::apply(&hub, update);
             }
@@ -732,14 +780,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 ingest.apply(&hub, message, now_ms());
             }
             plugin.refresh_tip();
-            ticks += 1;
-            if ticks.is_multiple_of(40) {
-                plugin.refresh_services();
-            }
-            if ticks.is_multiple_of(8) {
-                ingest.tick(&hub, now_ms());
-            }
-        })?;
+        }
+    };
+    // The two timers the QML has: the chart's end moves every two seconds, and the Services page reads again every ten.
+    {
+        let hub = hub.clone();
+        host.every(2000, move |_| crate::sources::MetricsIngest::tick(&hub, now_ms()))?;
+        let plugin = plugin.clone();
+        host.every(10_000, move |_| plugin.refresh_services())?;
     }
     {
         let (count, open) = (model.notifications, model.open);
@@ -780,6 +828,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     }
     bingux_shell_host::start(g, move |shell| {
         hub.attach(shell.waker());
+        shell.bind(&wake);
+        shell.on_wake(take);
+        // Whatever the workers made before the shell existed.
+        wake.wake();
         let mut spec = SurfaceSpec::new(
             "bingux-top-bar",
             Band::Top,
@@ -800,6 +852,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             plugin.bar_width.set(attach.output.width as f32);
             plugin.popups.place(Place {
                 handle: attach.handle.clone(),
+                connector: attach.output.connector.clone(),
                 output: Rect::new(
                     attach.output.x,
                     attach.output.y,
@@ -809,6 +862,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             });
             plugin.tooltips.place(Place {
                 handle: attach.handle.clone(),
+                connector: attach.output.connector.clone(),
                 output: Rect::new(
                     attach.output.x,
                     attach.output.y,
@@ -818,8 +872,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             });
             let width = attach.output.width as f32;
             let ctx = ctx.clone();
+            let live = Rc::clone(&plugin);
             let content = EmbedContent::new(
                 move || {
+                    // The output may have changed its mode since the bar was made.
+                    let width = live
+                        .popups
+                        .output()
+                        .map_or(width, |output| output.width as f32);
                     desktop_scope(
                         Bar {
                             ctx: ctx.clone(),

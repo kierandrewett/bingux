@@ -7,7 +7,11 @@
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::Receiver;
+
+use bingux_shell_host::LateWaker;
+
+use crate::wire::{self, Outbox};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -164,6 +168,7 @@ fn hardware_of(value: &Value) -> Option<Hardware> {
                     .filter(|n| *n >= 0.0)
                     .unwrap_or(0.0) as u64,
                 user: String::new(),
+                state: text(process.get("state"), 64).unwrap_or_default(),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -326,8 +331,8 @@ impl Feed {
 }
 
 /// Starts the worker; it ends when the [`Feed`] is dropped.
-pub fn start(path: Option<PathBuf>) -> Feed {
-    let (sender, receiver) = mpsc::channel();
+pub fn start(path: Option<PathBuf>, wake: &LateWaker) -> Feed {
+    let (sender, receiver) = wire::channel(wake);
     if let Some(path) = path {
         let _ = std::thread::Builder::new()
             .name("top-bar-metrics".to_owned())
@@ -337,7 +342,7 @@ pub fn start(path: Option<PathBuf>) -> Feed {
 }
 
 /// One connection's life: `false` when the plugin is gone.
-fn session(path: &PathBuf, sender: &Sender<Message>, backoff: &mut Duration) -> bool {
+fn session(path: &PathBuf, sender: &Outbox<Message>, backoff: &mut Duration) -> bool {
     let Ok(stream) = UnixStream::connect(path) else {
         return true;
     };
@@ -371,7 +376,7 @@ fn session(path: &PathBuf, sender: &Sender<Message>, backoff: &mut Duration) -> 
     }
 }
 
-fn work(path: &PathBuf, sender: &Sender<Message>) {
+fn work(path: &PathBuf, sender: &Outbox<Message>) {
     let mut backoff = Duration::from_millis(250);
     loop {
         if !session(path, sender, &mut backoff) || sender.send(Message::Down).is_err() {

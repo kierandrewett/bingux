@@ -75,8 +75,19 @@ pub fn card(content: impl IntoElement) -> Element {
 #[derive(Clone)]
 pub struct Place {
     pub handle: Handle,
-    /// The output's rectangle in global logical pixels.
+    /// The output's connector.
+    pub connector: String,
+    /// The output's rectangle in global logical pixels when the bar was made.
     pub output: Rect,
+}
+
+impl Place {
+    /// The output's rectangle now: a mode or scale change moves the edges the cards keep inside.
+    pub fn output_rect(&self) -> Rect {
+        self.handle.output(&self.connector).map_or(self.output, |output| {
+            Rect::new(output.x, output.y, output.width, output.height)
+        })
+    }
 }
 
 /// What the plugin does when the open card changes.
@@ -128,7 +139,7 @@ impl Popups {
 
     /// The output the bar is on, in global logical pixels.
     pub fn output(&self) -> Option<Rect> {
-        self.place.borrow().as_ref().map(|place| place.output)
+        self.place.borrow().as_ref().map(Place::output_rect)
     }
 
     /// Whether `panel`'s card is up.
@@ -153,7 +164,7 @@ impl Popups {
         let Some(place) = self.place.borrow().clone() else {
             return;
         };
-        let rect = layout::popup_rect(place.output, card.anchor, card.align, card.size);
+        let rect = layout::popup_rect(place.output_rect(), card.anchor, card.align, card.size);
         let mut spec = PopupSpec::new("bingux-bar-popup", card.anchor, (rect.width, rect.height));
         spec.rect = Some(rect);
         spec.look = card_look();

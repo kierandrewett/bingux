@@ -23,13 +23,16 @@ pub mod plugin;
 pub mod popups;
 pub mod services;
 pub mod preferences;
+pub mod process_action;
 pub mod readout;
+pub mod records;
 pub mod sources;
 pub mod system;
 pub mod tips;
 pub mod tooltip;
 pub mod tray;
 pub mod ui;
+pub mod wire;
 pub mod words;
 
 pub use plugin::run;

@@ -5,7 +5,11 @@
 //! seconds under a two second timeout, and an answer that is not a success is "unknown", which shows no icon.
 
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::Receiver;
+
+use bingux_shell_host::LateWaker;
+
+use crate::wire::{self, Outbox};
 use std::time::{Duration, Instant};
 
 use bingux_system::bluetooth::Bluetooth;
@@ -189,8 +193,8 @@ impl Feed {
 }
 
 /// Starts the worker. It ends by itself when the [`Feed`] is dropped.
-pub fn start(controls: Controls) -> Feed {
-    let (sender, receiver) = mpsc::channel();
+pub fn start(controls: Controls, wake: &LateWaker) -> Feed {
+    let (sender, receiver) = wire::channel(wake);
     let spawned = std::thread::Builder::new()
         .name("top-bar-system".to_owned())
         .spawn(move || work(&sender, &controls));
@@ -200,7 +204,7 @@ pub fn start(controls: Controls) -> Feed {
     Feed { receiver }
 }
 
-fn work(sender: &Sender<Update>, controls: &Controls) {
+fn work(sender: &Outbox<Update>, controls: &Controls) {
     let bluetooth = Bluetooth::system().ok();
     let bluetooth_watch = bluetooth.as_ref().and_then(|b| b.watch().ok());
     let power = Power::system().ok();

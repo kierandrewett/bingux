@@ -251,7 +251,7 @@ impl MetricsIngest {
     }
 
     /// The two second tick that moves the chart's end (`SystemMetrics.qml`).
-    pub fn tick(&self, hub: &Hub, now_ms: i64) {
+    pub fn tick(hub: &Hub, now_ms: i64) {
         let mut state = hub.model.metrics;
         let mut next = state.peek().clone();
         if next.sample.is_some() {

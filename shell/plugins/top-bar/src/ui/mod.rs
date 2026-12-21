@@ -8,6 +8,7 @@
 pub mod bar;
 pub mod calendar;
 pub mod metrics;
+pub mod process_table;
 pub mod services;
 pub mod widths;
 
@@ -100,6 +101,8 @@ pub enum MetricsCommand {
     Range(bool),
     /// Show or hide a monitor in the bar's pill.
     Show(crate::config::Monitor, bool),
+    /// Do something to the selected processes, named by pid and start time.
+    Process(crate::process_action::Action, Vec<crate::process_action::Target>),
 }
 
 /// What the Services page asks for.

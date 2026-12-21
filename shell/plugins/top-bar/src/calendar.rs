@@ -6,6 +6,10 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
+
+use bingux_shell_host::LateWaker;
+
+use crate::wire::{self, Outbox};
 use std::time::Duration;
 
 use bingux_system::Bus;
@@ -120,9 +124,9 @@ impl Handle {
 }
 
 /// Starts the workers on the session bus.
-pub fn start() -> Handle {
+pub fn start(wake: &LateWaker) -> Handle {
     let (requests, request_queue) = mpsc::channel::<(i64, i64)>();
-    let (sender, messages) = mpsc::channel();
+    let (sender, messages) = wire::channel(wake);
     let signals = sender.clone();
     let _ = std::thread::Builder::new()
         .name("top-bar-calendar".to_owned())
@@ -167,7 +171,7 @@ fn has_calendars(bus: &Bus) -> bool {
         .unwrap_or(false)
 }
 
-fn read_signals(bus: &Bus, sender: &Sender<Message>) {
+fn read_signals(bus: &Bus, sender: &Outbox<Message>) {
     let Ok(rule) = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(SERVICE)

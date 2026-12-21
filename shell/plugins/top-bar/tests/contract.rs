@@ -39,6 +39,7 @@ fn setup() -> (Rig, Rc<Popups>, Rc<Told>) {
     let popups = Popups::new(told.clone());
     popups.place(Place {
         handle: rig.shell.handle(),
+        connector: "DP-1".to_owned(),
         output: Rect::new(0.0, 0.0, 1920.0, 1080.0),
     });
     (rig, popups, told)

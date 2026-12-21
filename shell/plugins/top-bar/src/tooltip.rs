@@ -168,7 +168,7 @@ impl Tooltips {
         } else {
             FIRST_SIZE
         };
-        let at = position(&place.output, anchor, (size.0 as f32, size.1 as f32));
+        let at = position(&place.output_rect(), anchor, (size.0 as f32, size.1 as f32));
         let mut spec = PopupSpec::new("bingux-bar-tooltip", Rect::new(at.0, at.1, 0.0, 0.0), size);
         spec.rect = Some(Rect::new(at.0, at.1, size.0, size.1));
         spec.free = true;
@@ -238,7 +238,7 @@ impl Tooltips {
         } else {
             (FIRST_SIZE.0 as f32, FIRST_SIZE.1 as f32)
         };
-        let at = position(&place.output, state.anchor, size);
+        let at = position(&place.output_rect(), state.anchor, size);
         place
             .handle
             .resize_popup(card, (f64::from(size.0), f64::from(size.1)));
