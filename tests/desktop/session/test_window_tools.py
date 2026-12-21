@@ -206,7 +206,7 @@ class Card:
     @property
     def words(self) -> list[Word]:
         if self._words is None:
-            self._words = self.shot.words(grown(self.box, self.shot), scale=3)
+            self._words = self.shot.words(grown(self.box, self.shot), scale=4)
         return self._words
 
     @property
