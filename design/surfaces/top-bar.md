@@ -132,6 +132,13 @@ Not done: parity, QML removal. The calendar, the metrics popup, the keyboard lay
   lit with the selection fill when the menu opens and the arrows go on from it (`DeskMenu::choice`, the QML's selection
   rectangle); the yellow line is a fixed colour as in the QML. The bar's root hears the right and middle buttons too (the host
   forwards them to it), which is how a tray item gets its menu and its secondary action.
+- **Tray reads**: the worker reads the watcher's list and each item's properties at start, and again when its watch fires (an item
+  registers or goes, `NewIcon`, `NewStatus`, `NewTitle`, `NewToolTip`, `PropertiesChanged`, a menu change) and every 30 s as a safety
+  net; there is no timer after a change. An item that is listed and does not answer keeps what was last read of it, so one failed
+  read does not take an icon out of the bar, and one that never answered is not shown until a later read finds it ready: Quickshell's
+  host does not show an item before its properties came either, and does not read it again (`StatusNotifierItem::onGetAllFailed`,
+  "almost definitely broken"), where this one reads again on any of the signals above. What could not be read, and a tray that
+  could not start or hear changes, is a warning in the plugin's log, once.
 - **Tooltips** follow their words: the plugin asks again whenever its loop is woken (a worker's result, a notification count
   event), and the bubble shows the new text in place (the QML's `text` is a binding).
 - **Calendar**: the month grid slides to the next or previous month over 240 ms along an out cubic (`slide_pages`), and takes
@@ -139,4 +146,9 @@ Not done: parity, QML removal. The calendar, the metrics popup, the keyboard lay
   retraces a reversed slide and coalesces fast clicks; here a new month during a slide starts a fresh slide. The Today button
   fades to 45 % over 120 ms while the selected day is today, as the QML's does. A tray item that names no icon and calls itself
   Tailscale draws the QML's built-in glyph (a stem, a bar and three dots in the accent).
+  The agenda's states (loading, could not load, no calendar connected, no events) are the compact `StateMessage` the popup
+  uses (`emptyAgenda`): a 16 px glyph, or a spinner while loading, left of left-aligned text, the whole block centred in the
+  144 px card with 12 px kept to its edge. A neutral title is muted and a danger one is the text ink. The spinner is bingux-ui's
+  (a comet in the muted ink, one turn in a second); the QML's is a ring with a half arc that turns in 850 ms. The stacked,
+  centred treatment is the sidebar's and is not drawn here.
 - **Free cards** (tooltips) sit in a layer that takes no pointer, so the bar keeps its hover while a tooltip is up.
