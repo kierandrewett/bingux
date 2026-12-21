@@ -1952,3 +1952,54 @@ fn an_icon_made_from_pixels_is_drawn_in_its_colours() {
     }
     assert!(orange >= 100, "the 16 px icon has about 256 orange pixels, found {orange}");
 }
+
+/// A pill that counts the buttons it hears.
+#[derive(Clone)]
+struct Buttons(Rc<Cell<[u32; 3]>>);
+
+impl PartialEq for Buttons {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Component for Buttons {
+    fn render(&self) -> impl IntoElement {
+        let (left, right, middle) = (self.0.clone(), self.0.clone(), self.0.clone());
+        crate::desktop::desktop_scope(
+            crate::desktop::pill([rect().width(Size::px(40.0)).height(Size::px(16.0)).into_element()])
+                .on_press("Pill", move |()| {
+                    let mut heard = left.get();
+                    heard[0] += 1;
+                    left.set(heard);
+                })
+                .on_secondary(move |()| {
+                    let mut heard = right.get();
+                    heard[1] += 1;
+                    right.set(heard);
+                })
+                .on_middle(move |()| {
+                    let mut heard = middle.get();
+                    heard[2] += 1;
+                    middle.set(heard);
+                }),
+        )
+    }
+}
+
+#[test]
+fn a_pill_answers_the_left_the_right_and_the_middle_button_once_each() {
+    let heard = Rc::new(Cell::new([0; 3]));
+    let page = Buttons(heard.clone());
+    let mut root = EmbedRoot::new(move || page.clone().into_element(), (120.0, 40.0), 1.0, appearance());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    root.pointer_move(20.0, 16.0);
+    settle(&mut root, &mut pixels);
+    for button in [PointerButton::Left, PointerButton::Right, PointerButton::Middle] {
+        root.pointer_down(20.0, 16.0, button);
+        root.pointer_up(20.0, 16.0, button);
+        settle(&mut root, &mut pixels);
+    }
+    assert_eq!(heard.get(), [1, 1, 1], "left, right and middle");
+}

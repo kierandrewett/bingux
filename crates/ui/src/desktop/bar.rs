@@ -315,6 +315,17 @@ impl Component for Pill {
         } else {
             surface
         };
+        // What a press does: take it as a tap of the pressed state, run the action and take the focus.
+        let press_handler = EventHandler::new(move |event: Event<PressEventData>| {
+            event.stop_propagation();
+            if press.tap(&event)
+                && let Some(on_press) = &on_press
+            {
+                on_press.call(());
+                a11y_id.request_focus();
+            }
+        });
+        let pointer_press = (self.on_press.is_some() && enabled).then(|| press_handler.clone());
         rect()
             .on_sized(move |event: Event<SizedEventData>| {
                 if let Some(on_area) = &on_area {
@@ -326,25 +337,6 @@ impl Component for Pill {
                 pill.on_wheel(move |event: Event<WheelEventData>| {
                     if let Some(wheel) = &wheel {
                         wheel.call(-event.delta_y);
-                    }
-                })
-            })
-            .maybe(secondary.is_some() || middle.is_some(), |pill| {
-                pill.on_pointer_press(move |event: Event<PointerEventData>| {
-                    match event.data().button() {
-                        Some(MouseButton::Right) => {
-                            if let Some(secondary) = &secondary {
-                                event.stop_propagation();
-                                secondary.call(());
-                            }
-                        }
-                        Some(MouseButton::Middle) => {
-                            if let Some(middle) = &middle {
-                                event.stop_propagation();
-                                middle.call(());
-                            }
-                        }
-                        _ => {}
                     }
                 })
             })
@@ -389,25 +381,58 @@ impl Component for Pill {
                     pressing.set_if_modified(false);
                 })
             })
-            .maybe(on_press.is_some() && enabled, |pill| {
-                pill.on_press(move |event: Event<PressEventData>| {
-                    event.stop_propagation();
-                    if press.tap(&event)
-                        && let Some(on_press) = &on_press
-                    {
-                        on_press.call(());
-                        a11y_id.request_focus();
-                    }
-                })
-                .on_key_down(move |event: Event<KeyboardEventData>| {
-                    if is_activation_key(&event.key)
-                        && let Some(on_press) = &key_press
-                    {
-                        event.stop_propagation();
-                        on_press.call(());
-                    }
-                })
+            .maybe(self.on_press.is_some() && enabled, |pill| {
+                pill.on_press(press_handler.clone())
+                    .on_key_down(move |event: Event<KeyboardEventData>| {
+                        if is_activation_key(&event.key) {
+                            event.stop_propagation();
+                            if let Some(on_press) = &key_press {
+                                on_press.call(());
+                            }
+                        }
+                    })
             })
+            // One handler for every button: `on_press` above has put its own on the same event, and an element keeps one.
+            .maybe(
+                secondary.is_some() || middle.is_some(),
+                |pill| {
+                    pill.on_pointer_press(move |event: Event<PointerEventData>| {
+                        let button = event.data().button();
+                        match button {
+                            Some(MouseButton::Right) => {
+                                if let Some(secondary) = &secondary {
+                                    event.stop_propagation();
+                                    secondary.call(());
+                                }
+                            }
+                            Some(MouseButton::Middle) => {
+                                if let Some(middle) = &middle {
+                                    event.stop_propagation();
+                                    middle.call(());
+                                }
+                            }
+                            _ => {
+                                if let Some(press) = &pointer_press {
+                                    let pressed = event.try_map(|data| match data {
+                                        PointerEventData::Mouse(mouse)
+                                            if mouse.button == Some(MouseButton::Left) =>
+                                        {
+                                            Some(PressEventData::Mouse(mouse))
+                                        }
+                                        PointerEventData::Touch(touch) => {
+                                            Some(PressEventData::Touch(touch))
+                                        }
+                                        _ => None,
+                                    });
+                                    if let Some(pressed) = pressed {
+                                        press.call(pressed);
+                                    }
+                                }
+                            }
+                        }
+                    })
+                },
+            )
             .child(surface)
     }
 }
