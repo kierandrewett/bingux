@@ -408,28 +408,36 @@ impl Switcher {
         if !shown {
             return;
         }
-        let (view, views, rect, popup) = {
+        let (view, views, rect, popup, moved) = {
             let mut state = self.state.borrow_mut();
             let Some(open) = state.as_mut() else {
                 return;
             };
             let (view, views, rect) = self.strip(open);
-            if open.placed.as_ref() == Some(&(views.clone(), rect)) && *self.view.read() == view {
-                return;
+            let moved = open.placed.as_ref() != Some(&(views.clone(), rect));
+            if moved {
+                open.placed = Some((views.clone(), rect));
             }
-            open.placed = Some((views.clone(), rect));
-            (view, views, rect, open.popup)
+            (view, views, rect, open.popup, moved)
         };
         let Some(popup) = popup else {
             return;
         };
         let handle = &self.wiring.handle;
-        handle.resize_popup(popup, (rect.width, rect.height));
-        handle.set_popup_number(popup, "x", rect.x);
-        handle.set_popup_number(popup, "y", rect.y);
-        handle.set_popup_views(popup, views);
-        self.put(view);
-        self.wiring.waker.wake();
+        // The pictures are made again only when they or the strip's place changed: a new title is a change of the cards alone.
+        if moved {
+            handle.resize_popup(popup, (rect.width, rect.height));
+            handle.set_popup_number(popup, "x", rect.x);
+            handle.set_popup_number(popup, "y", rect.y);
+            handle.set_popup_views(popup, views);
+        }
+        let cards_changed = *self.view.read() != view;
+        if cards_changed {
+            self.put(view);
+        }
+        if moved || cards_changed {
+            self.wiring.waker.wake();
+        }
     }
 
     /// The held modifier was let go, or Return: uses the choice.
