@@ -1,0 +1,851 @@
+//! The plugin: the dock's model on the host's surfaces.
+//!
+//! On the output the top bar is on (the primary one) the dock is three surfaces at the top band, none of which the QML had as
+//! such: the **dock** itself, a node exactly as wide as its tiles that the host rounds, outlines and blurs; the **gap**, an
+//! invisible strip under it down to the output's edge that takes the input the QML's input region took there (a click on the
+//! last pixel row still hits a tile); and the **zone**, which draws nothing and reserves the room the QML's layer reserved.
+//! The tooltip, the icon that follows a drag and the icon that grows when an app starts are free cards ([`cards`](crate::cards)).
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use bingux_shell_host::embed::EmbedContent;
+use bingux_shell_host::ready::Ready;
+use bingux_shell_host::{
+    Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Damage, Edge, Frame, Handle,
+    Input, Look, Margin, Outputs, Rect, Rgba, Shell, Size, SurfaceId, SurfaceSpec, Waker,
+};
+use bingux_ui::desktop::{DockChrome, DockStrip, desktop_scope, dock_strip};
+use bingux_ui::embed::Appearance;
+use bingux_ui::embed::view::{State, WritableUtils};
+use bingux_ui::platform::apps::{self, Dirs};
+use bingux_ui::theme::Tokens;
+use gnoblin::{Gnoblin, Host, LogLevel};
+
+use crate::apps::Apps;
+use crate::cards::{self, DragIcon, Tooltip};
+use crate::config::Prefs;
+use crate::dock::Dock;
+use crate::effects::{Effect, Place, TooltipCard};
+use crate::live::{Backend, Live};
+use crate::pointer::Button as DockButton;
+
+/// The role the session manager waits for.
+pub const ROLE: &str = "dock";
+
+/// How often a worker looks at the preferences file and at the applications' directories.
+const POLL: Duration = Duration::from_millis(500);
+const POLL_APPS: Duration = Duration::from_secs(2);
+
+/// Where the surfaces are, as last told to the host.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Applied {
+    width: u32,
+    height: u32,
+    left: u32,
+    bottom: u32,
+    zone: u32,
+}
+
+struct Surfaces {
+    pill: Option<SurfaceId>,
+    gap: Option<SurfaceId>,
+    zone: Option<SurfaceId>,
+    handle: Option<Handle>,
+    node: Option<bingux_shell_host::Nid>,
+    applied: Applied,
+    /// Whether the pill's node is shown.
+    shown: bool,
+}
+
+/// The plugin.
+pub struct Plugin {
+    dock: RefCell<Dock>,
+    backend: Rc<dyn Backend>,
+    host: Host,
+    strip: State<DockStrip>,
+    surfaces: RefCell<Surfaces>,
+    tooltip: RefCell<Option<Rc<Tooltip>>>,
+    drag_icon: RefCell<Option<Rc<DragIcon>>>,
+    caps: Cell<Caps>,
+    /// Whether the flat look has been given to the node.
+    flat: Cell<bool>,
+    /// Whether the dock has been told the first data is in.
+    started: Cell<bool>,
+    ready: Option<Ready>,
+}
+
+thread_local! {
+    /// A program plugin has one thread, so what its workers answer to is a thread-local.
+    static ACTIVE: RefCell<Option<Rc<Plugin>>> = const { RefCell::new(None) };
+}
+
+fn active() -> Option<Rc<Plugin>> {
+    ACTIVE.with(|active| active.borrow().clone())
+}
+
+/// A program the dock started said it could not start the app. Runs on the plugin's thread.
+pub fn launch_failed(group: &str, serial: u64, message: &str) {
+    if let Some(plugin) = active() {
+        plugin
+            .dock
+            .borrow_mut()
+            .launch_failed(group, serial, message, Instant::now());
+        plugin.settle(Instant::now());
+    }
+}
+
+impl Plugin {
+    pub fn new(
+        host: &Host,
+        backend: Rc<dyn Backend>,
+        prefs: Prefs,
+        ready: Option<Ready>,
+    ) -> Rc<Self> {
+        let now = Instant::now();
+        let output = Place {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let dock = Dock::new(output, prefs, false, now);
+        let strip = State::create_global(DockStrip {
+            icon: 56.0,
+            item: 72.0,
+            width: 0.0,
+            height: 88.0,
+            origin: 8.0,
+            tiles: Vec::new(),
+            divider: None,
+            accent: None,
+        });
+        Rc::new(Self {
+            dock: RefCell::new(dock),
+            backend,
+            host: host.clone(),
+            strip,
+            surfaces: RefCell::new(Surfaces {
+                pill: None,
+                gap: None,
+                zone: None,
+                handle: None,
+                node: None,
+                applied: Applied::default(),
+                shown: false,
+            }),
+            tooltip: RefCell::new(None),
+            drag_icon: RefCell::new(None),
+            caps: Cell::new(Caps::default()),
+            flat: Cell::new(false),
+            started: Cell::new(false),
+            ready,
+        })
+    }
+
+    pub fn dock(&self) -> std::cell::RefMut<'_, Dock> {
+        self.dock.borrow_mut()
+    }
+
+    pub fn strip(&self) -> State<DockStrip> {
+        self.strip
+    }
+
+    // ---- what the world tells the dock -------------------------------------------------------------------------------
+
+    pub fn windows_changed(self: &Rc<Self>, windows: Vec<crate::windows::Window>) {
+        let now = Instant::now();
+        self.dock.borrow_mut().set_windows(windows, now);
+        self.settle(now);
+    }
+
+    pub fn set_prefs(self: &Rc<Self>, prefs: Prefs) {
+        let now = Instant::now();
+        self.dock.borrow_mut().set_prefs(prefs, now);
+        self.settle(now);
+    }
+
+    pub fn set_apps(self: &Rc<Self>, apps: Apps) {
+        let now = Instant::now();
+        self.dock.borrow_mut().set_apps(apps, now);
+        self.settle(now);
+    }
+
+    /// The first windows, preferences and applications are in: the dock appears.
+    pub fn start(self: &Rc<Self>) {
+        if self.started.replace(true) {
+            return;
+        }
+        let now = Instant::now();
+        self.dock.borrow_mut().show(now);
+        self.settle(now);
+    }
+
+    // ---- the turn ----------------------------------------------------------------------------------------------------
+
+    /// Runs the model's timers, carries out what it asked for, and puts the surfaces where it now says.
+    pub fn settle(self: &Rc<Self>, now: Instant) {
+        let (effects, strip) = {
+            let mut dock = self.dock.borrow_mut();
+            dock.tick(now);
+            (dock.take_effects(), dock.view(now))
+        };
+        for effect in effects {
+            self.carry_out(effect, now);
+        }
+        let mut state = self.strip;
+        if *state.peek() != strip {
+            state.set(strip);
+        }
+        self.sync_surfaces(now);
+        self.sync_drag_icon(now);
+    }
+
+    fn carry_out(self: &Rc<Self>, effect: Effect, now: Instant) {
+        match effect {
+            Effect::Window(act) => self.backend.act(act),
+            Effect::Launch {
+                group,
+                serial,
+                desktop_id,
+                new_window,
+            } => self.backend.launch(&group, serial, &desktop_id, new_window),
+            Effect::LaunchAction { desktop_id, action } => {
+                self.backend.launch_action(&desktop_id, &action);
+            }
+            Effect::BeginFeedback { group, desktop_id } => {
+                self.backend.begin_feedback(&group, &desktop_id);
+            }
+            Effect::EndFeedback { group } => self.backend.end_feedback(&group),
+            Effect::LaunchGrowth { group } => self.launch_growth(&group, now),
+            Effect::Save(layout) => {
+                let patch = self.dock.borrow().prefs().patch(&layout);
+                self.backend.save(&layout, patch);
+            }
+            Effect::Notify(notice) => self.backend.notify(&notice),
+            Effect::Interacted => self.backend.interacted(),
+            Effect::Tooltip(card) => self.tooltip_card(card),
+            Effect::GrabPointer(grab) => {
+                let surfaces = self.surfaces.borrow();
+                if let (Some(handle), Some(node)) = (&surfaces.handle, surfaces.node) {
+                    if grab {
+                        handle.grab_pointer(node);
+                    } else {
+                        handle.release_pointer();
+                    }
+                }
+            }
+            // The menus and the folder card are the plugin's popups, which belong to their own modules.
+            Effect::AppMenu { .. }
+            | Effect::CloseAppMenu
+            | Effect::FolderMenu { .. }
+            | Effect::Folder(_) => crate::popups::carry_out(self, effect),
+        }
+    }
+
+    fn output_rect(&self) -> Rect {
+        let output = self.dock.borrow().output;
+        Rect::new(output.x, output.y, output.width, output.height)
+    }
+
+    fn tooltip_card(self: &Rc<Self>, card: TooltipCard) {
+        let Some(handle) = self.surfaces.borrow().handle.clone() else {
+            return;
+        };
+        let tooltip = Rc::clone(
+            self.tooltip
+                .borrow_mut()
+                .get_or_insert_with(|| Tooltip::new(handle, self.output_rect())),
+        );
+        match card {
+            TooltipCard::Show { text, tile } | TooltipCard::Move { text, tile } => {
+                let top = self.dock.borrow().surface_rect(Instant::now()).y;
+                tooltip.show(&text, tile.centre(), top);
+            }
+            TooltipCard::Hide => {
+                let generation = tooltip.hide();
+                let tooltip = Rc::clone(&tooltip);
+                let _ = self.host.after(
+                    u32::try_from(cards::TOOLTIP_FADE.as_millis()).unwrap_or(160) + 20,
+                    move |_| tooltip.close(generation),
+                );
+            }
+        }
+    }
+
+    fn launch_growth(&self, group: &str, now: Instant) {
+        let Some(handle) = self.surfaces.borrow().handle.clone() else {
+            return;
+        };
+        let dock = self.dock.borrow();
+        let (Some(place), Some(group)) = (dock.tile_place(group, now), dock.group(group)) else {
+            return;
+        };
+        let icon = dock.icon_size();
+        let name = dock.icon_name(group);
+        let margin = (place.width - icon) / 2.0;
+        cards::launch_growth(
+            &handle,
+            &self.host,
+            &name,
+            place.centre(),
+            place.y + margin + icon,
+            icon,
+        );
+    }
+
+    fn sync_drag_icon(&self, now: Instant) {
+        let Some(handle) = self.surfaces.borrow().handle.clone() else {
+            return;
+        };
+        let icon = self.dock.borrow().drag_icon(now);
+        let card = Rc::clone(
+            self.drag_icon
+                .borrow_mut()
+                .get_or_insert_with(|| DragIcon::new(handle)),
+        );
+        match icon {
+            Some(icon) => card.show(&icon.icon, icon.at, icon.size, icon.opacity),
+            None => card.hide(),
+        }
+    }
+
+    /// Puts the three surfaces where the model says: the dock as wide as its tiles, the gap under it, the zone as high as the
+    /// window the QML's layer was.
+    fn sync_surfaces(&self, now: Instant) {
+        let (rect, metrics, output, visible) = {
+            let dock = self.dock.borrow();
+            (
+                dock.surface_rect(now),
+                dock.metrics(),
+                dock.output,
+                dock.visible(),
+            )
+        };
+        let mut surfaces = self.surfaces.borrow_mut();
+        let Some(handle) = surfaces.handle.clone() else {
+            return;
+        };
+        let width = if visible {
+            rect.width.round().max(1.0) as u32
+        } else {
+            1
+        };
+        let left = (rect.x - output.x).round().max(0.0) as u32;
+        let bottom = (output.y + output.height - (rect.y + rect.height))
+            .round()
+            .max(0.0) as u32;
+        let applied = Applied {
+            width,
+            height: rect.height.round() as u32,
+            left,
+            bottom,
+            zone: metrics.window_height().round() as u32,
+        };
+        if applied != surfaces.applied {
+            let size = Size {
+                width,
+                height: applied.height,
+            };
+            if let Some(pill) = surfaces.pill {
+                handle.set_surface(
+                    pill,
+                    Some(size),
+                    Some(Margin {
+                        left,
+                        bottom,
+                        ..Margin::default()
+                    }),
+                );
+            }
+            if let Some(gap) = surfaces.gap {
+                handle.set_surface(
+                    gap,
+                    Some(Size {
+                        width,
+                        height: bottom,
+                    }),
+                    Some(Margin {
+                        left,
+                        ..Margin::default()
+                    }),
+                );
+            }
+            if let Some(zone) = surfaces.zone
+                && applied.zone != surfaces.applied.zone
+            {
+                handle.set_surface(
+                    zone,
+                    Some(Size {
+                        width: 0,
+                        height: applied.zone,
+                    }),
+                    None,
+                );
+            }
+            surfaces.applied = applied;
+        }
+        if surfaces.shown != visible
+            && let Some(node) = surfaces.node
+        {
+            handle.set_number(node, "opacity", if visible { 1.0 } else { 0.0 });
+            surfaces.shown = visible;
+        }
+    }
+
+    /// A renderer with no blur draws the flat palette, as the QML does under software rendering: an opaque fill.
+    fn flatten(&self, caps: &Caps) {
+        if caps.program || self.flat.replace(true) {
+            return;
+        }
+        let surfaces = self.surfaces.borrow();
+        if let (Some(handle), Some(node)) = (&surfaces.handle, surfaces.node) {
+            let tokens =
+                Tokens::new("blue", bingux_ui::theme::Scheme::PreferDark, false).flat_desktop();
+            handle.set_look(node, Self::look(&tokens));
+        }
+    }
+
+    /// The look of the dock's node: its radius, fill, two outlines and the blur behind it, from [`DockChrome`].
+    pub fn look(tokens: &Tokens) -> Look {
+        let chrome = DockChrome::of(tokens);
+        let colour = |bytes: [u8; 4]| Rgba::new(bytes[0], bytes[1], bytes[2], bytes[3]);
+        Look {
+            radius: f64::from(chrome.radius),
+            background: Some(colour(chrome.surface)),
+            shadows: Vec::new(),
+            borders: vec![
+                Border {
+                    width: 1.0,
+                    offset: 0.0,
+                    colour: colour(chrome.outline),
+                    inset: true,
+                },
+                Border {
+                    width: 1.0,
+                    offset: 0.0,
+                    colour: colour(chrome.outer_outline),
+                    inset: false,
+                },
+            ],
+            blur: chrome.blur.then(Blur::default),
+        }
+    }
+
+    /// Puts the dock's surfaces on `shell`.
+    pub fn install<S: bingux_shell_host::Stage>(self: &Rc<Self>, shell: &mut Shell<S>) {
+        let metrics = self.dock.borrow().metrics();
+        let tokens = Tokens::new("blue", bingux_ui::theme::Scheme::PreferDark, false);
+        let bottom = Anchor {
+            top: false,
+            right: false,
+            bottom: true,
+            left: true,
+        };
+        let mut pill = SurfaceSpec::new(
+            "bingux-dock",
+            Band::Top,
+            bottom,
+            Size {
+                width: 1,
+                height: metrics.surface_height() as u32,
+            },
+        );
+        pill.margin = Margin {
+            bottom: metrics.bottom_gap() as u32,
+            ..Margin::default()
+        };
+        pill.look = Self::look(&tokens);
+        pill.outputs = Outputs::Primary;
+        let plugin = Rc::clone(self);
+        let pill_id = shell.add_surface(
+            pill,
+            Box::new(move |attach: &Attach| -> Box<dyn Content> {
+                plugin.attached(attach);
+                Box::new(DockContent::new(Rc::clone(&plugin)))
+            }),
+        );
+        let mut gap = SurfaceSpec::new(
+            "bingux-dock gap",
+            Band::Top,
+            bottom,
+            Size {
+                width: 1,
+                height: metrics.bottom_gap() as u32,
+            },
+        );
+        gap.draws = false;
+        gap.outputs = Outputs::Primary;
+        let plugin = Rc::clone(self);
+        let gap_id = shell.add_surface(
+            gap,
+            Box::new(move |_: &Attach| -> Box<dyn Content> {
+                Box::new(GapContent {
+                    plugin: Rc::clone(&plugin),
+                })
+            }),
+        );
+        let mut zone = SurfaceSpec::new(
+            "bingux-dock zone",
+            Band::Top,
+            Anchor {
+                top: false,
+                right: true,
+                bottom: true,
+                left: true,
+            },
+            Size {
+                width: 0,
+                height: metrics.window_height() as u32,
+            },
+        );
+        zone.draws = false;
+        zone.input = false;
+        zone.exclusive = Some(Edge::Bottom);
+        zone.outputs = Outputs::Primary;
+        let zone_id = shell.add_surface(
+            zone,
+            Box::new(|_: &Attach| -> Box<dyn Content> { Box::new(Nothing) }),
+        );
+        {
+            let mut surfaces = self.surfaces.borrow_mut();
+            surfaces.pill = Some(pill_id);
+            surfaces.gap = Some(gap_id);
+            surfaces.zone = Some(zone_id);
+        }
+        if let Some(ready) = &self.ready {
+            ready.launched(&[ROLE]);
+        }
+    }
+
+    /// The pill's node exists on its output.
+    fn attached(&self, attach: &Attach) {
+        {
+            let mut surfaces = self.surfaces.borrow_mut();
+            surfaces.handle = Some(attach.handle.clone());
+            surfaces.node = Some(attach.node);
+        }
+        let output = Place {
+            x: attach.output.x,
+            y: attach.output.y,
+            width: attach.output.width,
+            height: attach.output.height,
+        };
+        self.dock.borrow_mut().set_output(output, Instant::now());
+        if let Some(tooltip) = self.tooltip.borrow().as_ref() {
+            tooltip.set_output(Rect::new(output.x, output.y, output.width, output.height));
+        }
+        if let Some(ready) = &self.ready {
+            ready.surface(&attach.output.connector, ROLE, true);
+        }
+    }
+
+    fn input(self: &Rc<Self>, input: &Input, dy: f64) {
+        let now = Instant::now();
+        {
+            let mut dock = self.dock.borrow_mut();
+            match input {
+                Input::PointerEnter { x, y } => dock.pointer_enter(*x, *y + dy, now),
+                Input::PointerLeave => dock.pointer_leave(now),
+                Input::PointerMove { x, y } => dock.pointer_move(*x, *y + dy, now),
+                Input::PointerButton {
+                    x,
+                    y,
+                    button,
+                    pressed,
+                } => {
+                    let button = match button {
+                        Button::Left => DockButton::Left,
+                        Button::Right => DockButton::Right,
+                        Button::Middle => DockButton::Middle,
+                        Button::Other(_) => return,
+                    };
+                    dock.pointer_button(*x, *y + dy, button, *pressed, now);
+                }
+                Input::Scroll { x, y, dx, dy: dyy } => dock.wheel(*x, *y + dy, *dx, *dyy, now),
+                _ => {}
+            }
+        }
+        self.settle(now);
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let dock = self.dock.borrow();
+        let wake = dock.next_wake(now)?;
+        // A motion paints at most 60 times a second.
+        Some(if wake <= now {
+            now + Duration::from_millis(16)
+        } else {
+            wake
+        })
+    }
+}
+
+/// The content of the dock's node: the strip of tiles.
+struct DockContent {
+    plugin: Rc<Plugin>,
+    inner: EmbedContent,
+}
+
+impl DockContent {
+    fn new(plugin: Rc<Plugin>) -> Self {
+        let state = plugin.strip;
+        let inner = EmbedContent::new(
+            move || desktop_scope(dock_strip(state.read().clone())),
+            (1.0, 88.0),
+            1.0,
+            Appearance::default(),
+        );
+        Self { plugin, inner }
+    }
+}
+
+impl Content for DockContent {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.plugin.caps.set(*caps);
+        self.plugin
+            .dock
+            .borrow_mut()
+            .set_reduced_motion(!caps.program || caps.reduced_motion);
+        self.plugin.flatten(caps);
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, input: &Input) {
+        self.plugin.input(input, 0.0);
+        self.inner.input(input);
+    }
+
+    fn tick(&mut self, now: Instant) {
+        self.plugin.settle(now);
+        self.inner.tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        let model = self.plugin.next_frame_due();
+        match (model, self.inner.next_frame_due()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        self.inner.render(frame)
+    }
+
+    fn cursor(&self) -> Cursor {
+        Cursor::Default
+    }
+
+    fn label(&self) -> String {
+        "Dock".to_owned()
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        self.inner.motion_ended(property, completed);
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        self.inner.set_waker(waker);
+    }
+}
+
+/// The strip under the dock down to the output's edge: it takes the input and gives it to the dock, `dy` below its top.
+struct GapContent {
+    plugin: Rc<Plugin>,
+}
+
+impl Content for GapContent {
+    fn resize(&mut self, _: f64, _: f64, _: f64, _: &Caps) {}
+
+    fn input(&mut self, input: &Input) {
+        let dy = self.plugin.dock.borrow().metrics().surface_height();
+        self.plugin.input(input, dy);
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        None
+    }
+
+    fn render(&mut self, _: &mut Frame) -> Damage {
+        Damage::none()
+    }
+}
+
+/// A surface that draws nothing and hears nothing.
+struct Nothing;
+
+impl Content for Nothing {
+    fn resize(&mut self, _: f64, _: f64, _: f64, _: &Caps) {}
+
+    fn input(&mut self, _: &Input) {}
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        None
+    }
+
+    fn render(&mut self, _: &mut Frame) -> Damage {
+        Damage::none()
+    }
+}
+
+/// Reads `bingux.toml`'s dock preferences.
+fn read_prefs() -> Result<Prefs, String> {
+    bingux_config::load()
+        .map(|loaded| Prefs::from_desktop(&loaded.config.desktop))
+        .map_err(|error| error.to_string())
+}
+
+fn stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// The directories applications are installed in, which change when one is.
+fn application_stamp(dirs: &Dirs) -> Vec<Option<std::time::SystemTime>> {
+    std::iter::once(&dirs.data_home)
+        .chain(&dirs.data_dirs)
+        .map(|dir| {
+            std::fs::metadata(dir.join("applications"))
+                .and_then(|meta| meta.modified())
+                .ok()
+        })
+        .collect()
+}
+
+/// Starts the threads that read what the dock waits on: the preferences' changes and the installed applications.
+fn start_workers(host: &Host) {
+    let poster = host.poster();
+    let _ = std::thread::Builder::new()
+        .name("dock-preferences".to_owned())
+        .spawn(move || {
+            let file = bingux_config::config_path();
+            let mut seen = stamp(&file);
+            loop {
+                std::thread::sleep(POLL);
+                let now = stamp(&file);
+                if now == seen {
+                    continue;
+                }
+                seen = now;
+                match read_prefs() {
+                    Ok(prefs) => {
+                        let _ = poster.post(move |_| {
+                            if let Some(plugin) = active() {
+                                plugin.set_prefs(prefs);
+                            }
+                        });
+                    }
+                    Err(error) => poster.log_at(
+                        LogLevel::Warn,
+                        &format!("dock: the preferences could not be read: {error}"),
+                    ),
+                }
+            }
+        });
+    let _ = std::thread::Builder::new()
+        .name("dock-applications".to_owned())
+        .spawn(move || {
+            let dirs = Dirs::from_env();
+            let mut seen: Option<Vec<Option<std::time::SystemTime>>> = None;
+            loop {
+                let now = application_stamp(&dirs);
+                if seen.as_ref() != Some(&now) {
+                    seen = Some(now);
+                    let entries = apps::scan(&dirs);
+                    let _ = poster.post(move |_| {
+                        if let Some(plugin) = active() {
+                            plugin.set_apps(Apps::new(&entries));
+                            plugin.start();
+                        }
+                    });
+                }
+                std::thread::sleep(POLL_APPS);
+            }
+        });
+}
+
+/// Subscribes to the compositor's windows: each change reads them all again, which is cheap and cannot drift.
+fn watch_windows(host: &Host, live: &Rc<Live>) {
+    let again = {
+        let live = Rc::clone(live);
+        move || {
+            if let Some(plugin) = active() {
+                plugin.windows_changed(live.windows());
+            }
+        }
+    };
+    let subscriptions = [
+        host.on_client_created({
+            let again = again.clone();
+            move |_, _| again()
+        }),
+        host.on_client_destroyed({
+            let again = again.clone();
+            move |_, _| again()
+        }),
+        host.on_title_changed({
+            let again = again.clone();
+            move |_, _, _| again()
+        }),
+        host.on_app_id_changed({
+            let again = again.clone();
+            move |_, _, _| again()
+        }),
+    ];
+    for subscription in subscriptions {
+        match subscription {
+            Ok(subscription) => std::mem::forget(subscription),
+            Err(error) => host.log_at(
+                LogLevel::Warn,
+                &format!("dock: the windows could not be watched: {error}"),
+            ),
+        }
+    }
+    for property in ["focused", "minimised", "parent_window"] {
+        let again = again.clone();
+        match host.on_window_property_changed(property, move |_, _, _| again()) {
+            Ok(subscription) => std::mem::forget(subscription),
+            Err(error) => host.log_at(
+                LogLevel::Warn,
+                &format!("dock: {property} could not be watched: {error}"),
+            ),
+        }
+    }
+}
+
+/// The plugin: reads what it needs, installs the surfaces and runs the shell until the compositor stops it.
+///
+/// # Errors
+///
+/// A subscription to the compositor was refused.
+pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    let host = g.host().clone();
+    let prefs = match read_prefs() {
+        Ok(prefs) => prefs,
+        Err(error) => {
+            host.log_at(
+                LogLevel::Warn,
+                &format!("dock: the preferences could not be read: {error}"),
+            );
+            Prefs::default()
+        }
+    };
+    if !prefs.enabled {
+        host.log_at(
+            LogLevel::Info,
+            "dock: desktop.dock is off; the dock is not shown",
+        );
+        return Ok(());
+    }
+    let live = Rc::new(Live::new(g));
+    let plugin = Plugin::new(&host, live.clone(), prefs, Ready::from_env(ROLE));
+    ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));
+    plugin.dock().set_windows(live.windows(), Instant::now());
+    watch_windows(&host, &live);
+    start_workers(&host);
+    let installed = Rc::clone(&plugin);
+    bingux_shell_host::start(g, move |shell| installed.install(shell))
+}

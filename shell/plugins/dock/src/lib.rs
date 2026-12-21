@@ -1,0 +1,35 @@
+//! `dock`: the dock of the Bingux shell, as a Gnoblin program plugin.
+//!
+//! ```kdl
+//! dock {
+//!     path "/path/to/bingux-shell-dock"
+//! }
+//! ```
+//!
+//! The block takes no other key: the dock's behaviour is a Bingux preference (`desktop.dock_*` in `bingux.toml`, which Settings
+//! writes) and its pins, order and folders are saved there too. The behaviour is documented in `design/surfaces/dock.md`.
+
+pub mod apps;
+pub mod cards;
+pub mod config;
+pub mod dock;
+pub mod effects;
+pub mod folderops;
+pub mod folders;
+pub mod groups;
+pub mod indicators;
+pub mod launch;
+pub mod layout;
+pub mod live;
+pub mod matching;
+pub mod motion;
+pub mod plugin;
+pub mod pointer;
+pub mod popups;
+pub mod tips;
+pub mod windows;
+
+pub use plugin::run;
+
+#[cfg(test)]
+mod scenarios;

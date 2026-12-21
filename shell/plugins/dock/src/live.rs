@@ -1,0 +1,366 @@
+//! The dock's hands in a running session: the compositor's windows, the programs it starts and the preferences file.
+//!
+//! [`Backend`] is what the plugin does to the world, so the surfaces' logic runs in tests with a recording backend. [`Live`] is the
+//! backend of a Gnoblin session.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gnoblin::process::Stream;
+use gnoblin::stdlib::ShowOptions;
+use gnoblin::stdlib::prelude::*;
+use gnoblin::{Client, Gnoblin, Host, LaunchOptions, LogLevel, Poster};
+
+use crate::folders::Layout;
+use crate::launch::Notice;
+use crate::windows::{Act, Window, WindowId};
+
+/// What the dock does to the world.
+pub trait Backend {
+    /// Does `act` to a window.
+    fn act(&self, act: Act);
+    /// Starts the application of `desktop_id` (`launch-application.py`).
+    fn launch(&self, group: &str, serial: u64, desktop_id: &str, new_window: bool);
+    /// Starts a desktop action of an application.
+    fn launch_action(&self, desktop_id: &str, action: &str);
+    /// Tells the compositor a launch is on its way; and that it is over.
+    fn begin_feedback(&self, group: &str, desktop_id: &str);
+    fn end_feedback(&self, group: &str);
+    /// Writes the layout to `bingux.toml`.
+    fn save(&self, layout: &Layout, patch: serde_json::Value);
+    /// "Could not open <app>".
+    fn notify(&self, notice: &Notice);
+    /// A tile was used: the search panel closes.
+    fn interacted(&self);
+    /// Logs a line.
+    fn warn(&self, message: &str);
+}
+
+/// The text a launch helper prints before it exits non-zero.
+const ERROR_PREFIX: &str = "BINGUX_LAUNCH_ERROR ";
+
+/// What went wrong in a launch, from what the helper printed: its own message, else the end of its diagnostics.
+pub fn failure_of(code: Option<i32>, stdout: &str, stderr: &str) -> Option<String> {
+    for line in stdout.lines() {
+        if let Some(json) = line.strip_prefix(ERROR_PREFIX)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(json)
+            && let Some(message) = value.get("message").and_then(serde_json::Value::as_str)
+        {
+            return Some(message.to_owned());
+        }
+    }
+    if code == Some(0) {
+        return None;
+    }
+    let tail: String = {
+        let chars: Vec<char> = stderr.trim().chars().collect();
+        chars[chars.len().saturating_sub(2000)..].iter().collect()
+    };
+    Some(if tail.is_empty() {
+        "The application launch service failed.".to_owned()
+    } else {
+        tail
+    })
+}
+
+/// The command that starts an application: the helper of `BINGUX_APP_LAUNCHER_HELPER`, else `launch-application.py` from
+/// `BINGUX_HELPER_DIR` run with `BINGUX_PYTHON`.
+pub fn launch_command(
+    env: &dyn Fn(&str) -> Option<String>,
+    options: &[&str],
+    desktop_id: &str,
+) -> Vec<String> {
+    let mut command: Vec<String> =
+        match env("BINGUX_APP_LAUNCHER_HELPER").filter(|helper| !helper.is_empty()) {
+            Some(helper) => vec![helper],
+            None => {
+                let python = env("BINGUX_PYTHON")
+                    .filter(|python| !python.is_empty())
+                    .unwrap_or_else(|| "python3".to_owned());
+                let directory = env("BINGUX_HELPER_DIR").unwrap_or_default();
+                vec![python, format!("{directory}/launch-application.py")]
+            }
+        };
+    command.extend(options.iter().map(|option| (*option).to_owned()));
+    command.push("--".to_owned());
+    command.push(desktop_id.to_owned());
+    command
+}
+
+/// The dock in a Gnoblin session.
+pub struct Live {
+    g: Gnoblin,
+    host: Host,
+    poster: Poster,
+    /// The launches the compositor is told of, by group.
+    feedback: RefCell<HashMap<String, gnoblin::Launch>>,
+    sequence: RefCell<u64>,
+}
+
+impl Live {
+    pub fn new(g: &Gnoblin) -> Self {
+        let host = g.host().clone();
+        Self {
+            g: g.clone(),
+            poster: host.poster(),
+            host,
+            feedback: RefCell::default(),
+            sequence: RefCell::new(0),
+        }
+    }
+
+    fn client(&self, id: WindowId) -> Option<Client> {
+        let wanted = id.0.to_string();
+        self.g
+            .clients()
+            .ok()?
+            .to_list()
+            .ok()?
+            .into_iter()
+            .find(|client| client.id().is_ok_and(|held| held == wanted))
+    }
+
+    /// Reads every window of the compositor's tree.
+    pub fn windows(&self) -> Vec<Window> {
+        let Ok(windows) = self.host.windows() else {
+            return Vec::new();
+        };
+        windows
+            .iter()
+            .filter_map(|window| {
+                Some(Window {
+                    id: WindowId(window.id().0),
+                    toplevel_id: window.get_text("toplevel_id").unwrap_or_default(),
+                    app_id: window.get_text("app_id").unwrap_or_default(),
+                    title: window.get_text("title").unwrap_or_default(),
+                    focused: window.get_bool("focused").unwrap_or(false),
+                    minimised: window.get_bool("minimised").unwrap_or(false),
+                    child: window.get_node("parent_window").ok().flatten().is_some(),
+                })
+            })
+            .collect()
+    }
+
+    /// Shows the window's workspace, brings the window back, raises it and gives it the keyboard.
+    fn activate(client: &Client) -> gnoblin::Result<()> {
+        if let Some(workspace) = client.workspace()?
+            && !workspace.active()?
+        {
+            workspace.show_with(&ShowOptions {
+                duration: 250.0,
+                progress: 0.0,
+                output: None,
+            })?;
+        }
+        client.raise()?;
+        client.focus()?;
+        Ok(())
+    }
+}
+
+impl Backend for Live {
+    fn act(&self, act: Act) {
+        let (id, result) = match act {
+            Act::Activate(id) => (id, self.client(id).map(|client| Self::activate(&client))),
+            Act::Minimise(id, minimised) => (
+                id,
+                self.client(id)
+                    .map(|client| client.set_minimised(minimised)),
+            ),
+            Act::Close(id) => (id, self.client(id).map(|client| client.close())),
+        };
+        match result {
+            None => self.warn(&format!("window {} is no longer there", id.0)),
+            Some(Err(error)) => self.warn(&format!("a window could not be changed: {error}")),
+            Some(Ok(())) => {}
+        }
+    }
+
+    fn launch(&self, group: &str, serial: u64, desktop_id: &str, new_window: bool) {
+        let options: &[&str] = if new_window {
+            &["--dock-feedback", "--new-window"]
+        } else {
+            &["--dock-feedback"]
+        };
+        let env = |name: &str| std::env::var(name).ok();
+        let command = launch_command(&env, options, desktop_id);
+        let Some((program, arguments)) = command.split_first() else {
+            return;
+        };
+        let poster = self.poster;
+        let group = group.to_owned();
+        let spawn_failed = group.clone();
+        let started = self
+            .host
+            .command(program.as_str())
+            .args(arguments.iter().cloned())
+            .stdout(Stream::Capture)
+            .stderr(Stream::Capture)
+            .on_exit(move |_, exit| {
+                if let Some(message) = failure_of(exit.code, &exit.stdout, &exit.stderr) {
+                    let group = group.clone();
+                    let _ = poster.post(move |_| {
+                        crate::plugin::launch_failed(&group, serial, &message);
+                    });
+                }
+            })
+            .spawn();
+        if let Err(error) = started {
+            self.warn(&format!("the launcher could not be started: {error}"));
+            let message = format!("The application launcher could not be started: {error}");
+            let _ =
+                poster.post(move |_| crate::plugin::launch_failed(&spawn_failed, serial, &message));
+        }
+    }
+
+    fn launch_action(&self, desktop_id: &str, action: &str) {
+        let env = |name: &str| std::env::var(name).ok();
+        let action_option = format!("--action={action}");
+        let command = launch_command(&env, &["--notify-errors", &action_option], desktop_id);
+        let Some((program, arguments)) = command.split_first() else {
+            return;
+        };
+        if let Err(error) = self
+            .host
+            .command(program.as_str())
+            .args(arguments.iter().cloned())
+            .stdout(Stream::Discard)
+            .stderr(Stream::Discard)
+            .spawn()
+        {
+            self.warn(&format!("the launcher could not be started: {error}"));
+        }
+    }
+
+    fn begin_feedback(&self, group: &str, desktop_id: &str) {
+        let Ok(launches) = self.g.launches() else {
+            return;
+        };
+        let token = {
+            let mut sequence = self.sequence.borrow_mut();
+            *sequence += 1;
+            format!("dock-{}-{}", std::process::id(), *sequence)
+        };
+        let options = LaunchOptions {
+            timeout_ms: Some(3000),
+            listener: None,
+        };
+        match launches.begin_with(&token, desktop_id, &options) {
+            Ok(launch) => {
+                self.feedback.borrow_mut().insert(group.to_owned(), launch);
+            }
+            Err(error) => self.warn(&format!("the compositor was not told of a launch: {error}")),
+        }
+    }
+
+    fn end_feedback(&self, group: &str) {
+        if let Some(launch) = self.feedback.borrow_mut().remove(group) {
+            let _ = launch.finish();
+        }
+    }
+
+    fn save(&self, _layout: &Layout, patch: serde_json::Value) {
+        let poster = self.poster;
+        let spawned = std::thread::Builder::new()
+            .name("dock-save".to_owned())
+            .spawn(move || {
+                if let Err(error) = bingux_config::save_tree_patch(&patch) {
+                    poster.log_at(
+                        LogLevel::Warn,
+                        &format!("dock: the layout could not be saved: {error}"),
+                    );
+                }
+            });
+        if let Err(error) = spawned {
+            self.warn(&format!("the layout could not be saved: {error}"));
+        }
+    }
+
+    fn notify(&self, notice: &Notice) {
+        let notification = bingux_ui::platform::notify::Notification::new(format!(
+            "Could not open {}",
+            notice.name
+        ))
+        .body(notice.message.clone())
+        .app_name("Bingux")
+        .icon("dialog-error-symbolic")
+        .category("device.error")
+        .action("retry", "Retry");
+        let poster = self.poster;
+        let spawned = std::thread::Builder::new()
+            .name("dock-notify".to_owned())
+            .spawn(move || {
+                if let Err(error) = bingux_ui::platform::notify::send(&notification) {
+                    poster.log_at(
+                        LogLevel::Warn,
+                        &format!("dock: the notification was not delivered: {error}"),
+                    );
+                }
+            });
+        if let Err(error) = spawned {
+            self.warn(&format!("a notification could not be sent: {error}"));
+        }
+    }
+
+    fn interacted(&self) {
+        let _ = self.host.emit_event("bingux.dock.interacted", &[]);
+    }
+
+    fn warn(&self, message: &str) {
+        self.host
+            .log_at(LogLevel::Warn, &format!("dock: {message}"));
+    }
+}
+
+/// Where the preferences are, for the worker that watches them.
+pub fn preferences_file() -> PathBuf {
+    bingux_config::config_path()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_helper_names_its_own_error_and_a_silent_failure_gets_the_end_of_its_diagnostics() {
+        let json =
+            r#"BINGUX_LAUNCH_ERROR {"name":"X","message":"Application launch was rejected"}"#;
+        assert_eq!(
+            failure_of(Some(1), json, "noise").as_deref(),
+            Some("Application launch was rejected")
+        );
+        assert_eq!(
+            failure_of(Some(1), "", "  broke  ").as_deref(),
+            Some("broke")
+        );
+        assert_eq!(
+            failure_of(Some(1), "", "").as_deref(),
+            Some("The application launch service failed.")
+        );
+        assert_eq!(failure_of(Some(0), "fine", ""), None);
+    }
+
+    #[test]
+    fn the_command_is_the_helper_or_python_with_the_script() {
+        let none = |_: &str| None;
+        assert_eq!(
+            launch_command(&none, &["--dock-feedback"], "a.desktop"),
+            [
+                "python3",
+                "/launch-application.py",
+                "--dock-feedback",
+                "--",
+                "a.desktop"
+            ]
+        );
+        let env = |name: &str| match name {
+            "BINGUX_APP_LAUNCHER_HELPER" => Some("/bin/launch".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            launch_command(&env, &["--new-window"], "b.desktop"),
+            ["/bin/launch", "--new-window", "--", "b.desktop"]
+        );
+    }
+}
