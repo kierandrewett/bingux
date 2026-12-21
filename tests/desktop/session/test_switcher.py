@@ -290,6 +290,16 @@ def open_strip(session: Session, name: str, backwards: bool = False):
     shot = session.settled()
     box = strip_box(session, baseline, shot)
     assert box is not None
+    # A window's picture can arrive a moment after the strip: wait until every window's is there.
+    wanted = len(COLOURS)
+    session.wait_until(
+        lambda: len(picture_boxes(session.capture(), strip_box(session, baseline) or box)) == wanted,
+        15,
+        "a picture of each window in the strip",
+        interval=0.4,
+    )
+    shot = session.settled()
+    box = strip_box(session, baseline, shot) or box
     shot = session.screenshot(name)
     return baseline, box, shot, picture_boxes(shot, box)
 
