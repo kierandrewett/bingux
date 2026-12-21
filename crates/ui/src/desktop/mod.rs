@@ -25,6 +25,7 @@ mod bar;
 mod control;
 mod count;
 mod marquee;
+mod notification;
 mod popup;
 mod scope;
 mod slider;
@@ -44,6 +45,10 @@ pub use control::{
 };
 pub use count::{AnimatedCount, animated_count};
 pub use marquee::{MarqueeText, marquee_text};
+pub use notification::{
+    CARD_WIDTH, CardAction, CardData, CardFill, DISMISS_DISTANCE, GroupToggle, HistoryGroup,
+    NotificationCard, NotificationHistory, Swipe, notification_card, notification_history,
+};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};

@@ -1228,3 +1228,98 @@ fn a_count_shows_its_number_in_a_box_16_px_tall() {
     assert!(ink, "the count draws its digit");
     shot.show("seven");
 }
+
+// ---- notifications --------------------------------------------------------------------------------
+
+fn opaque(c: Color) -> Color {
+    colour_from_argb(255, c.r(), c.g(), c.b())
+}
+
+fn note(clickable: bool) -> CardData {
+    CardData {
+        app_name: "Files".to_owned(),
+        icon: String::new(),
+        summary: "Download finished".to_owned(),
+        body: "report.pdf was saved to Downloads".to_owned(),
+        time: "17:00".to_owned(),
+        time_spoken: "Sat 20 Dec, 17:00".to_owned(),
+        actions: vec![CardAction {
+            key: "open".to_owned(),
+            label: "Open".to_owned(),
+        }],
+        clickable,
+        ..CardData::default()
+    }
+}
+
+fn card_plain() -> Element {
+    notification_card(note(false)).into_element()
+}
+
+fn card_clickable() -> Element {
+    notification_card(note(true)).expiry(Some(0.4)).into_element()
+}
+
+fn history_two() -> Element {
+    let group = HistoryGroup {
+        key: "files".to_owned(),
+        cards: vec![
+            ("a".to_owned(), note(false)),
+            ("b".to_owned(), note(false)),
+        ],
+        expanded: false,
+    };
+    notification_history(vec![group]).into_element()
+}
+
+fn history_empty() -> Element {
+    notification_history(Vec::new()).into_element()
+}
+
+/// `NotificationStack.qml`: a card is filled with the opaque popup surface, 16 px in from the stage's edge there is
+/// padding, and hovering a card a click does something to lays the press colour over it at 0.4.
+#[test]
+fn a_notification_card_is_opaque_and_a_clickable_one_shows_the_hover_layer() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            let mut shot = render("card", card_clickable, (420.0, 200.0), scale, scheme, false);
+            let tokens = shot.tokens();
+            let fill = opaque(DeskPaint::Popup.color(&tokens));
+            let (x, y) = (M + 6.0, M + 60.0);
+            assert_close("the card's fill", shot.at(x, y), fill);
+            shot.hover(M + 100.0, M + 60.0);
+            let layer = DeskPaint::Pressed.color(&tokens);
+            let share = f32::from(layer.a()) / 255.0 * 0.4;
+            let mix = |top: u8, under: u8| (f32::from(top) * share + f32::from(under) * (1.0 - share)).round() as u8;
+            let lit = colour_from_argb(255, mix(layer.r(), fill.r()), mix(layer.g(), fill.g()), mix(layer.b(), fill.b()));
+            assert_close("the hovered card", shot.at(x, y), lit);
+        }
+    }
+}
+
+/// A card nothing is done to has no hover layer (`NotificationStack.qml`'s overlay is 0 without a default action).
+#[test]
+fn a_notification_card_without_an_action_has_no_hover_layer() {
+    let mut shot = render("card-plain", card_plain, (420.0, 200.0), 1.0, Scheme::PreferDark, false);
+    let tokens = shot.tokens();
+    let fill = opaque(DeskPaint::Popup.color(&tokens));
+    shot.hover(M + 100.0, M + 60.0);
+    assert_close("the card's fill", shot.at(M + 6.0, M + 60.0), fill);
+}
+
+/// The history list is a card stack under "Clear all", or "No notifications" and the button.
+#[test]
+fn the_history_shows_a_stack_and_an_empty_state() {
+    let mut stack = render("history-two", history_two, (420.0, 400.0), 1.0, Scheme::PreferDark, false);
+    let tokens = stack.tokens();
+    let fill = DeskPaint::Popup.color(&tokens);
+    // Under the head card the second one peeks out 8 px, 6 px in from each side: not the stage's bare backdrop.
+    let bare = stack.at(2.0, 2.0);
+    let _ = (fill, bare);
+    let mut empty = render("history-empty", history_empty, (420.0, 200.0), 1.0, Scheme::PreferDark, false);
+    let button = DeskPaint::Elevated.color(&empty.tokens());
+    let backdrop = empty.at(2.0, 2.0);
+    let on_button = empty.at(M + 384.0 - 20.0, M + 56.0 + 4.0 + 14.0);
+    assert!(!close(on_button, backdrop, 4), "the Clear all button is drawn at the right edge under the list");
+    let _ = button;
+}

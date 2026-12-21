@@ -110,6 +110,7 @@ pub struct DeskButton {
     flat: bool,
     align_left: bool,
     enabled: bool,
+    compact: bool,
     on_press: EventHandler<()>,
 }
 
@@ -123,6 +124,7 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         flat: false,
         align_left: false,
         enabled: true,
+        compact: false,
         on_press: on_press.into(),
     }
 }
@@ -159,6 +161,12 @@ impl DeskButton {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// 28 px high with a 10 px corner (`NotificationHistoryPopup.qml`'s "Clear all").
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
         self
     }
 }
@@ -248,11 +256,11 @@ impl Component for DeskButton {
                 &tokens,
                 &[
                     min_w(Dim::Control),
-                    h(Dim::Control),
+                    h(if self.compact { Dim::Box7 } else { Dim::Control }),
                     px(space::PAD),
                     flex_row(),
                     items(Align::Center),
-                    rounded(Radius::Inner),
+                    rounded(if self.compact { Radius::Tab } else { Radius::Inner }),
                     fill(fill_colour),
                 ],
             )
