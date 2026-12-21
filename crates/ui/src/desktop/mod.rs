@@ -10,6 +10,9 @@
 //!
 //! - **Density:** every component is laid out at the regular size class. Wrap a desktop tree
 //!   in [`desktop_scope`], which pins it, so a touch on the screen never makes the bar grow.
+//! - **Palette:** one set of dark surfaces in every GNOME colour scheme, as `Theme.qml` has it;
+//!   the scheme only changes the accent ([`Tokens::desktop`]). [`desktop_scope`] provides it, and an
+//!   app keeps its own scheme outside the scope.
 //! - **Glass:** a surface that lets the wallpaper through draws a translucent fill. A host
 //!   that can blur what is behind it (a Gnoblin node with a backdrop effect) does so under
 //!   the card; a host that cannot gets the flat palette ([`Tokens::flat_desktop`]), as the QML
@@ -22,6 +25,7 @@
 //!   rolling number) is repainted by the component along the same tokens.
 //!
 //! [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
+//! [`Tokens::desktop`]: crate::theme::Tokens::desktop
 
 mod bar;
 mod control;

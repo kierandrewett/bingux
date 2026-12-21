@@ -35,17 +35,16 @@ fn card(rows: Vec<Element>) -> Element {
 
 // ---- Tokens ---------------------------------------------------------------
 
-fn tokens_in(scheme: Scheme) -> Tokens {
-    Tokens::new(use_tokens().accent_name, scheme, false)
+/// The desktop's tokens in a session in `scheme`, in the accent the page is showing.
+fn desktop_in(scheme: Scheme, accent: &'static str) -> Tokens {
+    Tokens::new(accent, scheme, false).desktop()
 }
 
-pub const COLOURS: &[Spec] = &[Spec::forced(
-    "Every desktop colour: dark, light, flat",
-    || {
+pub const COLOURS: &[Spec] = &[
+    Spec::forced("Every desktop colour: glass and flat", || {
         let tokens = use_tokens();
-        let dark = tokens_in(Scheme::PreferDark);
-        let light = tokens_in(Scheme::PreferLight);
-        let flat = dark.flat_desktop();
+        let glass = desktop_in(Scheme::PreferDark, tokens.accent_name);
+        let flat = glass.flat_desktop();
         let chip = |colour: Color| {
             rect()
                 .tw(
@@ -54,7 +53,7 @@ pub const COLOURS: &[Spec] = &[Spec::forced(
                         w(Dim::Box7),
                         h(Dim::Box7),
                         rounded(Radius::Mark),
-                        fill(DeskPaint::Stage.color(&dark)),
+                        fill(DeskPaint::Stage.color(&glass)),
                     ],
                 )
                 .child(rect().tw(
@@ -63,7 +62,10 @@ pub const COLOURS: &[Spec] = &[Spec::forced(
                 ))
                 .into_element()
         };
-        let mut column = vstack(S2);
+        let mut column = vstack(S2).child(typography::BODY.in_ink(Ink::Muted).label(
+            &tokens,
+            "One set of surfaces in every GNOME colour scheme (Theme.qml); only the accent changes",
+        ));
         for (name, paint) in PAINTS.iter().filter(|(name, _)| name.starts_with("Desk(")) {
             column = column.child(
                 vstack(S1)
@@ -76,21 +78,72 @@ pub const COLOURS: &[Spec] = &[Spec::forced(
                     .child(
                         hstack(S3)
                             .tw(&tokens, &[items(Align::Center)])
-                            .child(chip(paint.color(&dark)))
-                            .child(chip(paint.color(&light)))
+                            .child(chip(paint.color(&glass)))
                             .child(chip(paint.color(&flat)))
                             .child(
                                 typography::CODE
                                     .in_ink(Ink::Muted)
-                                    .label(&tokens, colour_to_hex(paint.color(&dark)))
+                                    .label(&tokens, colour_to_hex(paint.color(&glass)))
                                     .max_lines(1),
                             ),
                     ),
             );
         }
         column.into_element()
-    },
-)];
+    }),
+    Spec::forced("The accent in each GNOME colour scheme", || {
+        let tokens = use_tokens();
+        let stage = DeskPaint::Stage.color(&desktop_in(Scheme::PreferDark, "blue"));
+        let chip = |colour: Color| {
+            rect()
+                .tw(
+                    &tokens,
+                    &[
+                        w(Dim::Box7),
+                        h(Dim::Box7),
+                        rounded(Radius::Mark),
+                        fill(stage),
+                    ],
+                )
+                .child(rect().tw(
+                    &tokens,
+                    &[w_full(), h_full(), rounded(Radius::Mark), fill(colour)],
+                ))
+                .into_element()
+        };
+        let mut column = vstack(S2).child(
+            typography::BODY.in_ink(Ink::Muted).label(
+                &tokens,
+                "prefer-dark lifts the accent 22 % towards white; default and prefer-light use it as it is (accentColorFor)",
+            ),
+        );
+        for accent in bingux_ui::theme::accent_names() {
+            let dark = desktop_in(Scheme::PreferDark, accent).accent;
+            let light = desktop_in(Scheme::PreferLight, accent).accent;
+            column = column.child(
+                hstack(S3)
+                    .tw(&tokens, &[items(Align::Center)])
+                    .child(
+                        rect()
+                            .tw(&tokens, &[w(Dim::Box14)])
+                            .child(typography::BODY.label(&tokens, accent).max_lines(1)),
+                    )
+                    .child(chip(dark))
+                    .child(chip(light))
+                    .child(
+                        typography::CODE
+                            .in_ink(Ink::Muted)
+                            .label(
+                                &tokens,
+                                format!("{} / {}", colour_to_hex(dark), colour_to_hex(light)),
+                            )
+                            .max_lines(1),
+                    ),
+            );
+        }
+        column.into_element()
+    }),
+];
 
 pub const SIZES: &[Spec] = &[
     Spec::forced("Desktop spaces", || {
@@ -873,7 +926,7 @@ pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", |
     let tokens = use_tokens();
     on_stage(DESK_TEXT.label(
         &tokens,
-        "Everything inside is laid out at the regular size class and a mouse",
+        "Everything inside is laid out at the regular size class and a mouse, in the shell's dark palette",
     ))
 })];
 

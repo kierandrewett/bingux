@@ -3502,8 +3502,9 @@ scheme is right from frame one), the sources are read on the worker pool and
 the tokens change when the answer arrives, and `watch_appearance` follows
 changes afterwards. `load_tokens()` is `current()` turned into `Tokens`.
 `appearance::watch(on_change)` is what listens: the portal's `SettingChanged`
-signal; `gsettings monitor` only when there is no portal to ask; and the folder
-of `bingux.toml`. Each sleeps until something changes, and dropping the
+signal; `gsettings monitor` only when there is no portal to ask (`watch_session` also
+starts it beside the portal, for a shell whose look is GNOME's two keys); and
+the folder of `bingux.toml`. Each sleeps until something changes, and dropping the
 returned `Watch` stops all of them.
 
 `BINGUX_APPEARANCE_SOURCES=config,gsettings` restricts which sources are read
@@ -4644,18 +4645,24 @@ matches its numbers; the doc comment of each cites the QML file and line it took
 
 Four rules hold for all of them:
 
-- The density is pinned. Wrap a desktop tree in `desktop_scope(child)`: it provides the regular
-  size class and a mouse, so a touch on the screen does not grow the bar. Tokens that equal a
+- The density and the palette are pinned. Wrap a desktop tree in `desktop_scope(child)`: it provides
+  the regular size class and a mouse, so a touch on the screen does not grow the bar, and
+  `Tokens::desktop()`, so the shell is dark whatever colour scheme the window or the session is in,
+  with the accent `Theme.accentColorFor` gives for that scheme. Tokens that equal a
   shell value at that class are reused (`Radius::Control` is `Theme.radius`, `Dim::SwitchWidth` is
   `ControlSwitch.qml`'s 36 px); a value that differs is a named token that does not change an app's
   look (`Radius::Bar`, `Dim::Box8`, `TextSize::Dense`).
-- Colour is `DeskPaint`, used as `Paint::Desk(..)` and `Ink::Desk(..)`. `Theme.qml` defines the
-  dark scheme only, over a blurred wallpaper. The dark values are its own. The flat palette
+- Colour is `DeskPaint`, used as `Paint::Desk(..)` and `Ink::Desk(..)`. `Theme.qml` has one set of
+  surfaces, the dark one, over a blurred wallpaper, and its values are `DeskPaint`'s in every
+  GNOME colour scheme. The scheme (`gnomeColorScheme`) only changes the accent: `prefer-dark`
+  lifts the GNOME accent 22 % towards white, and `default` and `prefer-light` leave it as it is
+  (`#3584e4` for blue, not the darker blue an app draws on a light page). `Tokens::desktop()`
+  makes both and `desktop_scope` provides them. The flat palette
   (`Theme.flatSurfaces`, `surfaceColor()`) is `Tokens::reduce_transparency`: each translucent fill is
   composed over the opaque backdrop the QML names for it, there is no shadow and no blur, and
   `Tokens::flat_desktop()` (or `flat_desktop_scope`) also turns motion off as `softwareRendering`
-  does. The light scheme is derived (white glass, black state layers, the app palette's text and
-  status inks) because the QML has none; the tooltip stays dark in both schemes.
+  does. There is no light desktop: the QML has none, and the components draw none. An app keeps its
+  own light and dark outside the scope.
 - Time is `DeskMotion`: every duration of `Theme.qml` with its curve. The QML animates along
   `Easing.OutCubic`, and a `NumberAnimation` or `ColorAnimation` that names no easing is linear in
   Qt, so those are `Curve::Linear`. `DeskMotion::duration(&tokens)` is 0 under reduced motion.
@@ -4727,10 +4734,10 @@ The tokens, by file: `style/desktop.rs` holds `DeskPaint`, `DeskMotion`, `Curve`
 fixed numbers), `POPUP_SHADOW`, `CONTENT_SHADOW`, the desktop spaces and the type styles;
 `style/tokens.rs` holds the new `Radius`, `Dim`, `TextSize` and `IconSize` steps. The taxonomy
 (`Foundations`, "Desktop"; `Controls`, "Desktop bar" and "Desktop controls"; `Containers`, "Desktop
-surfaces") shows each in dark, light and flat.
+surfaces") shows each as glass and flat, and the accent in each GNOME colour scheme.
 
 Each component has a pixel test in `crates/ui/src/desktop/tests.rs` that reads the numbers above
-back from the rendered frame at 1x and 2x, in both schemes and the flat palette. Set
+back from the rendered frame at 1x and 2x, in a dark and a light GNOME scheme (the same surfaces, a different accent) and the flat palette. Set
 `BINGUX_DESKTOP_SHOTS` to a directory and the same tests write their frames there as PNGs.
 
 ## Taxonomy app
@@ -6203,7 +6210,15 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
   popup is open, for a host that gives the keyboard to a bar only then.
 - **Appearance.** `Appearance` is the accent (a name), scheme, reduced motion and the corner
   radius of the host's surfaces (`Radius::Window`, for the whole process). `set_appearance`
-  repaints the root and the popups it opened.
+  repaints the root and the popups it opened; a popup's own root has no tokens, it reads its
+  opener's, so for it the call only draws the next frame again. `Appearance::default()` reads
+  nothing from the system (the environment's pins and the shell's defaults: dark, blue), and
+  `Appearance::session()` reads every source like a window (blocking: call it off the host's
+  thread). `watch_session_appearance(on_change)` says when to read again: the portal, `bingux.toml`, and
+  `gsettings monitor org.gnome.desktop.interface` even where a portal is running, because a
+  Gnoblin session's portal publishes the compositor's own configuration and not GNOME's keys,
+  which are what the shell follows. A host that wants its surfaces to follow the desktop live
+  does not call these itself: `bingux-shell-host` has `follow` (see `design/shell.md`, "Decisions").
 
 ### When the host turns
 

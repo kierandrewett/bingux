@@ -1,5 +1,6 @@
-//! The desktop components, rendered at 1x and 2x in both schemes and the flat palette, with the
-//! numbers of the QML read back from the frame.
+//! The desktop components, rendered at 1x and 2x in the dark and the light GNOME colour scheme and
+//! the flat palette, with the numbers of the QML read back from the frame. The QML has one set of
+//! surfaces: the scheme changes only the accent, and the tests hold the two schemes to that.
 //!
 //! Each test names the QML it matches. Set `BINGUX_DESKTOP_SHOTS` to a directory and every
 //! frame is also written there as `<test>-<scheme>-<scale>x.png`.
@@ -49,9 +50,9 @@ impl Component for Root {
     }
 }
 
-/// The tokens a specimen is drawn with.
+/// The tokens a specimen is drawn with: the desktop's, in a session in `scheme`.
 fn tokens(scheme: Scheme, flat: bool) -> Tokens {
-    let tokens = Tokens::new("blue", scheme, false);
+    let tokens = Tokens::new("blue", scheme, false).desktop();
     if flat { tokens.flat_desktop() } else { tokens }
 }
 
@@ -168,7 +169,7 @@ fn on_stage(tokens: &Tokens, paint: DeskPaint) -> Color {
     over(paint.color(tokens), DeskPaint::Stage.color(tokens))
 }
 
-/// Every look: dark and light, glass and flat, at 1x and 2x.
+/// Every look: a dark and a light GNOME scheme, glass and flat, at 1x and 2x.
 const LOOKS: [(Scheme, bool, f32); 6] = [
     (Scheme::PreferDark, false, 1.0),
     (Scheme::PreferDark, false, 2.0),
@@ -222,17 +223,129 @@ fn the_dark_colours_are_themes() {
     assert_eq!(want(DeskPaint::TooltipSurface), rgba8(31, 31, 33, 0.82));
 }
 
-/// `Theme.accentColorFor("blue")` in the dark scheme: the base lifted 22 % towards white.
+/// `Theme.accentColorFor(name)` for each accent and `gnomeColorScheme`, as 8-bit channels:
+/// `prefer-dark` lifts the base 22 % towards white, the other two schemes leave it as it is.
+/// The numbers are the QML's table (`Theme.qml:276-294`) worked out by hand: `round(c * 255)`.
+const QML_ACCENTS: [(&str, [u8; 3], [u8; 3]); 9] = [
+    ("blue", [53, 132, 228], [97, 159, 234]),
+    ("teal", [33, 144, 164], [82, 168, 184]),
+    ("green", [58, 148, 74], [101, 171, 114]),
+    ("yellow", [200, 136, 0], [212, 162, 56]),
+    ("orange", [237, 91, 0], [241, 127, 56]),
+    ("red", [230, 45, 66], [236, 91, 108]),
+    ("pink", [213, 97, 153], [222, 132, 175]),
+    ("purple", [145, 65, 172], [169, 107, 190]),
+    ("slate", [111, 131, 150], [143, 158, 173]),
+];
+
+/// The desktop's accent is `Theme.accentColorFor` for every accent and colour scheme, exactly,
+/// and the colours drawn from it are the accent at the QML's alpha.
 #[test]
-fn the_accent_is_themes_blue() {
-    let dark = tokens(Scheme::PreferDark, false);
-    let qml = crate::theme::accent_for("blue", true);
-    assert!(
-        close(dark.accent, qml, 1),
-        "the accent is {}, Theme.qml's blue is {}",
-        colour_to_hex(dark.accent),
-        colour_to_hex(qml)
+fn the_accent_is_themes_for_every_accent_and_scheme() {
+    for (name, base, lifted) in QML_ACCENTS {
+        for (scheme, want) in [
+            (Scheme::Default, base),
+            (Scheme::PreferLight, base),
+            (Scheme::PreferDark, lifted),
+        ] {
+            let accent = Tokens::new(name, scheme, false).desktop().accent;
+            assert_eq!(
+                [accent.r(), accent.g(), accent.b(), accent.a()],
+                [want[0], want[1], want[2], 255],
+                "{name} in {scheme:?}: {} is not Theme.qml's colour",
+                colour_to_hex(accent)
+            );
+            for flat in [false, true] {
+                let mut tokens = Tokens::new(name, scheme, false).desktop();
+                if flat {
+                    tokens = tokens.flat_desktop();
+                }
+                let popup = DeskPaint::Popup.color(&tokens);
+                let (r, g, b) = (want[0], want[1], want[2]);
+                let tint = |alpha: f32| {
+                    let glass = Color::from_argb((alpha * 255.0).round() as u8, r, g, b);
+                    if flat { over(glass, popup) } else { glass }
+                };
+                // The colour as the QML has it, to the nearest level of each channel.
+                for (paint, alpha) in [
+                    (DeskPaint::Selection, 0.28),
+                    (DeskPaint::CaptureHighlight, 0.30),
+                ] {
+                    let (got, want) = (paint.color(&tokens), tint(alpha));
+                    assert!(
+                        close(got, want, 1) && got.a().abs_diff(want.a()) <= 1,
+                        "{name} {paint:?} (flat {flat}): {got:?} is not {want:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        QML_ACCENTS.map(|(name, ..)| name),
+        crate::theme::accent_names().collect::<Vec<_>>()[..],
+        "the nine GNOME accents"
     );
+}
+
+/// The desktop tokens do not depend on whose they were made from: the accent follows the
+/// session's scheme, a scope inside a scope changes nothing, and the flat palette and motion
+/// ride along.
+#[test]
+fn the_desktop_tokens_keep_the_accent_of_the_session_through_any_nesting() {
+    for scheme in [Scheme::Default, Scheme::PreferLight, Scheme::PreferDark] {
+        let desk = Tokens::new("teal", scheme, false).desktop();
+        assert_eq!(desk.scheme, Scheme::PreferDark, "the surfaces are dark");
+        assert_eq!(desk.window_scheme, scheme);
+        assert_eq!(desk.desktop(), desk, "a desktop is a desktop");
+        assert_eq!(desk.flat_desktop().desktop(), desk.flat_desktop());
+        assert_eq!(
+            Tokens::new("teal", scheme, false).flat_desktop().desktop(),
+            desk.flat_desktop(),
+            "flat then desktop, or desktop then flat"
+        );
+    }
+    let motionless = Tokens::new("teal", Scheme::PreferLight, true).desktop();
+    assert!(motionless.reduced_motion);
+}
+
+/// `Theme.qml` has one set of surfaces: no desktop colour but the accent's depends on the colour
+/// scheme, glass or flat.
+#[test]
+fn the_surfaces_are_the_same_in_every_colour_scheme() {
+    let accent_dependent = [DeskPaint::Selection, DeskPaint::CaptureHighlight];
+    for flat in [false, true] {
+        let dark = tokens(Scheme::PreferDark, flat);
+        for scheme in [Scheme::Default, Scheme::PreferLight] {
+            let other = tokens(scheme, flat);
+            for (name, paint) in crate::style::catalogue::PAINTS {
+                let Paint::Desk(paint) = paint else {
+                    continue;
+                };
+                if accent_dependent.contains(paint) {
+                    assert_ne!(paint.color(&dark), paint.color(&other), "{name}");
+                } else {
+                    assert_eq!(
+                        paint.color(&dark),
+                        paint.color(&other),
+                        "{name} in {scheme:?} (flat {flat})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A desktop tree draws the same frame in every colour scheme but where it shows the accent:
+/// the window's scheme does not lighten the bar, the card or the text.
+#[test]
+fn a_light_session_draws_the_dark_desktop() {
+    let frame = |scheme: Scheme| {
+        let mut shot = render("card-scheme", card_tree, (400.0, 200.0), 1.0, scheme, false);
+        shot.shot.runner().render()
+    };
+    let dark = frame(Scheme::PreferDark);
+    assert_eq!(dark, frame(Scheme::PreferLight), "prefer-light");
+    assert_eq!(dark, frame(Scheme::Default), "default");
 }
 
 /// `Theme.flatSurfaces`: each translucent fill composed over the backdrop `Theme.qml` names.
@@ -289,10 +402,10 @@ fn the_flat_palette_composes_each_fill_over_its_backdrop() {
     assert!(!PopupChrome::of(&flat).blur);
 }
 
-/// Text and the muted ink read on every desktop surface in both schemes: AA, 4.5:1.
+/// Text and the muted ink read on every desktop surface in every scheme: AA, 4.5:1.
 #[test]
-fn text_reads_on_the_desktop_surfaces_in_both_schemes() {
-    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+fn text_reads_on_the_desktop_surfaces_in_every_scheme() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight, Scheme::Default] {
         for flat in [false, true] {
             let tokens = tokens(scheme, flat);
             let stage = DeskPaint::Stage.color(&tokens);
@@ -320,7 +433,7 @@ fn text_reads_on_the_desktop_surfaces_in_both_schemes() {
 /// A switch's off edge reaches 3:1 on the popup: `Theme.controlOffOutline`'s promise.
 #[test]
 fn the_switch_off_edge_reaches_three_to_one_on_the_popup() {
-    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight, Scheme::Default] {
         let tokens = tokens(scheme, false);
         let popup = on_stage(&tokens, DeskPaint::Popup);
         let edge = DeskPaint::SwitchOffOutline.color(&tokens);

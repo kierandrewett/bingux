@@ -6,7 +6,7 @@
 //!
 //! * the portal's `SettingChanged` signal, when a portal is there;
 //! * `gsettings monitor`, only when there is no portal to ask (the legacy
-//!   Mutter session);
+//!   Mutter session), or always with [`watch_session`];
 //! * the folder of `bingux.toml`, when it exists.
 //!
 //! Dropping the [`Watch`] stops all three: a window that closes leaves no
@@ -85,6 +85,18 @@ impl Drop for Inner {
 /// Start listening. `on_change` runs on a listener's thread, possibly often
 /// for one change: it should only schedule a read.
 pub fn watch(on_change: impl Fn() + Send + Sync + 'static) -> Watch {
+    start(on_change, false)
+}
+
+/// [`watch`], and `gsettings monitor org.gnome.desktop.interface` as well when
+/// there is a portal. For a session whose look is GNOME's settings, which the
+/// portal of a session that publishes its own configuration does not carry:
+/// the shell's colour scheme and accent are those two keys.
+pub fn watch_session(on_change: impl Fn() + Send + Sync + 'static) -> Watch {
+    start(on_change, true)
+}
+
+fn start(on_change: impl Fn() + Send + Sync + 'static, always_gsettings: bool) -> Watch {
     let stop = Arc::new(AtomicBool::new(false));
     let connection: Arc<Mutex<Option<Connection>>> = Arc::default();
     let child: Arc<Mutex<Option<std::process::Child>>> = Arc::default();
@@ -101,10 +113,21 @@ pub fn watch(on_change: impl Fn() + Send + Sync + 'static) -> Watch {
             Arc::clone(&child),
             Arc::clone(&on_change),
         );
+        if always_gsettings {
+            let (stop, child, on_change) = (
+                Arc::clone(&stop),
+                Arc::clone(&child),
+                Arc::clone(&on_change),
+            );
+            std::thread::Builder::new()
+                .name("bingux-gsettings".into())
+                .spawn(move || monitor_gsettings(&stop, &child, &on_change))
+                .ok();
+        }
         std::thread::Builder::new()
             .name("bingux-appearance".into())
             .spawn(move || {
-                if !listen_portal(&stop, &connection, &on_change) {
+                if !listen_portal(&stop, &connection, &on_change) && !always_gsettings {
                     monitor_gsettings(&stop, &child, &on_change);
                 }
             })
@@ -245,5 +268,6 @@ mod tests {
         }
         // Dropping a watch that listens to nothing is harmless.
         drop(watch(|| {}));
+        drop(watch_session(|| {}));
     }
 }
