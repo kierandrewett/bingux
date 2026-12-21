@@ -656,21 +656,24 @@ def crop(shot: Screenshot, box: tuple[int, int, int, int]) -> Screenshot:
     return Screenshot(shot.path, shot.region(box))
 
 
-def slide_frames(session: Session, key: str, presses: int = 8, count: int = 30) -> list[Screenshot]:
-    """`count` pictures of the card taken back to back while `key` is pressed `presses` times, 100 ms apart.
+def picture_between_months(session: Session, key: str, presses: int = 10) -> Screenshot:
+    """A picture of the card taken while the grid is between two months, which no timing can make miss.
 
     A press while the grid slides starts the next slide from the start, so from the first press to 240 ms after the last the grid
-    is never at rest: every picture taken in that second shows it between two months, and a loaded machine that takes a picture
-    in 200 ms still takes five in it. (One press and one picture in the 240 ms of its slide could miss.) The pictures and the
-    presses run in one process in the session, since one screenshot from outside takes a good part of a second. Each picture is
-    a bare PPM of the card's box.
+    is never at rest, and whatever the bar last drew in that time shows it between two months. `key` is pressed `presses` times,
+    100 ms apart, then the bar is stopped (SIGSTOP) so that what it last drew stays on the screen, and the card is photographed
+    once the compositor is idle again: a picture taken while the grid is moving waits for the compositor, and on gles comes
+    after the slide. The bar runs on afterwards. The key presses, the stop and the picture run in one process in the session.
     """
+    pid = session.run(["pgrep", "-x", "bingux-shell-to"]).stdout.split()[0]
     left, top, right, bottom = calendar_box(session)
     region = f"{left},{top} {right - left}x{bottom - top}"
-    frames = f"n=1; while [ $n -le {count} ]; do grim -t ppm -g '{region}' /tmp/slide-$n.ppm; n=$((n+1)); done"
-    presses = f"p=0; while [ $p -lt {presses} ]; do wtype -k {key}; p=$((p+1)); sleep 0.1; done"
-    session.run(["sh", "-c", f"({frames}) & sleep 0.25; {presses}; wait"], display=True)
-    return [Screenshot.open(session.root / "tmp" / f"slide-{n}.ppm") for n in range(1, count + 1)]
+    script = (
+        f"p=0; while [ $p -lt {presses} ]; do wtype -k {key}; p=$((p+1)); sleep 0.1; done; "
+        f"kill -STOP {pid}; sleep 0.6; grim -t ppm -g '{region}' /tmp/between.ppm; kill -CONT {pid}"
+    )
+    session.run(["sh", "-c", script], display=True)
+    return Screenshot.open(session.root / "tmp" / "between.ppm")
 
 
 def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(start):
@@ -683,23 +686,21 @@ def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(start
     # The QML marks no cell for a day chosen by the keys (the ring is for the Tab key): the heading under the grid names the day
     # and the Today button lights, which is all that changes. Measured on gles: 0.0016 of the card's pixels differ.
     assert moved.changed_fraction(opened, card) > DAY_CHANGED, "the arrow moved the selected day"
-    # Page Down is the next month: the grid slides sideways and the new month's days are drawn. Pressed eight times in a row, the
-    # grid is between months for a second, which a picture cannot miss.
-    frames = slide_frames(session, "Next")
+    # Page Down is the next month: the grid slides sideways and the new month's days are drawn. Pressed ten times in a row, the
+    # grid is between months for a second and the bar is held there for the picture.
+    between = picture_between_months(session, "Next")
     settled = session.settled(card, quiet=0.6)
     session.screenshot("popup-calendar-next-month")
-    # Measured on gles: the settled month differs from the one before in 0.0149 of the card's pixels, and the one picture that
-    # fell in the slide (a picture takes about 60 ms, the slide 240) from the first month in 0.0213 and from the last in 0.0155.
+    # Measured on software and gles: the month after the keys differs from the one before in 0.0149 to 0.0157 of the card's pixels,
+    # and the picture between months from both of them in 0.010 to 0.021.
     box = (0, 0, card[2] - card[0], card[3] - card[1])
-    from_before = [frame.changed_fraction(crop(moved, card), box) for frame in frames]
-    from_after = [frame.changed_fraction(crop(settled, card), box) for frame in frames]
+    from_before = between.changed_fraction(crop(moved, card), box)
+    from_after = between.changed_fraction(crop(settled, card), box)
     (session.artefacts / "slide-measure.txt").write_text(
-        f"day {moved.changed_fraction(opened, card):.5f} month {settled.changed_fraction(moved, card):.5f}\n"
-        + "".join(f"{a:.5f} {b:.5f}\n" for a, b in zip(from_before, from_after))
+        f"day {moved.changed_fraction(opened, card):.5f} month {settled.changed_fraction(moved, card):.5f}\n{from_before:.5f} {from_after:.5f}\n"
     )
     assert settled.changed_fraction(moved, card) > MONTH_CHANGED, "the month changed"
-    sliding = [n for n, (a, b) in enumerate(zip(from_before, from_after)) if a > SLIDING and b > SLIDING]
-    assert len(sliding) >= 2, f"two pictures were taken while the grid was between the months, {len(sliding)} were"
+    assert from_before > SLIDING and from_after > SLIDING, "the grid was between the two months in the picture"
     session.key("Escape")
     gone(session, before)
     session.log_report().assert_clean()
