@@ -179,10 +179,19 @@ restart the timeout. Reduced motion skips these animations.
 
 ## Notification ownership
 
-Gnoblin's services role owns `org.freedesktop.Notifications`, and the `notifications` plugin
+Gnoblin's services role owns `org.freedesktop.Notifications`, and the notifications plugin
 (`shell/plugins/notifications`, `design/surfaces/notifications.md`) is its UI: it asks the service to serve with actions, icons
 and persistence, and no markup, hyperlinks, body images or inline replies. A notification is a toast at the top right of the
-primary output and a card of the history centre, which the bar's bell opens.
+primary output and a card of the history centre, which the bar's bell opens. The plugin is configured under the name
+`bingux-notifications`, because `notifications` is Gnoblin's own block for the service, and Gnoblin's bundled toast plugin is
+turned off so that only one draws them:
+
+```kdl
+notification-toasts false
+bingux-notifications {
+    path "/usr/libexec/bingux/bingux-shell-notifications"
+}
+```
 
 The Control Centre uses the shared `ShellPopup` primitive, hosted in the same
 layer window as notifications. Opening it slides the existing notification
@@ -214,6 +223,11 @@ sends new notifications straight to the history. A replaced notification keeps i
 The history is kept in `$XDG_STATE_HOME/bingux/notifications/history.json` without buttons. Cards show the application's icon
 at the left and the name, summary and body at the right, the time at the top right (replaced by a dismiss button while the
 card is hovered) and, in a toast, a ring that fills as the time passes.
+The column of toasts scrolls with the wheel (160 px a notch) when it is taller than the output less 52 px, and
+each toast is cut to its output, so one sliding in from the right edge does not show on a neighbouring output. A toast that
+arrives while you have been away for two minutes stays until you dismiss it. Dragging the head of a collapsed stack sideways
+shows the card under it and rolls the count down by one; the history list scrolls under a maximum height; Clear all slides the
+cards out before it removes them. Clicking a card with no default action raises a window of the application or starts it.
 Other plugins reach it with `notifications::history` and `notifications::dnd` exports and the `bingux.panel.*` and
 `bingux.notifications.*` events. What differs from the Quickshell shell is listed in the surface page.
 Cards resolve the application name and missing icon from its desktop entry, with
