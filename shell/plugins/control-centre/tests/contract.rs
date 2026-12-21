@@ -77,15 +77,16 @@ fn the_card_opens_under_its_control_with_the_right_edges_aligned() {
 }
 
 #[test]
-fn the_card_opens_from_0_9_about_its_top_edge_over_160_ms() {
+fn the_card_opens_from_0_9_about_its_top_edge_over_160_ms_on_one_track() {
     let (mut rig, plugin, _hub) = setup(&one_output());
     rig.comp.clear_sent();
     plugin.open_on(OUTPUT, Some(Rect::new(1800.0, 0.0, 71.0, 32.0)));
     rig.turn();
     let popups = rig.shell.open_popups();
     let node = rig.shell.popup_node(popups[0]).expect("the card's node");
+    let frame = rig.comp.parent_of(node.0).expect("the card's frame");
     let ops = rig.comp.ops();
-    let sets = |key: &str, timed: bool| -> Vec<MirrorValue> {
+    let sets = |target: u64, key: &str, timed: bool| -> Vec<(MirrorValue, Option<f64>)> {
         ops.iter()
             .filter_map(|op| match op {
                 TxOp::Set {
@@ -94,31 +95,47 @@ fn the_card_opens_from_0_9_about_its_top_edge_over_160_ms() {
                     value,
                     seconds,
                     ..
-                } if n == &node.0 && k == key && seconds.is_some() == timed => Some(value.clone()),
+                } if n == &target && k == key && seconds.is_some() == timed => {
+                    Some((value.clone(), *seconds))
+                }
                 _ => None,
             })
             .collect()
     };
-    assert!(
-        sets("scale", false).contains(&MirrorValue::List(vec![0.9, 0.9, 1.0])),
+    assert_eq!(
+        sets(frame, "scale", false),
+        [(MirrorValue::List(vec![0.9, 0.9, 1.0]), None)],
         "it starts at 0.9 of its size"
     );
-    assert!(
-        sets("scale", true).contains(&MirrorValue::List(vec![1.0, 1.0, 1.0])),
-        "and grows to full size"
+    assert_eq!(
+        sets(frame, "scale", true),
+        [(MirrorValue::List(vec![1.0, 1.0, 1.0]), Some(0.16))],
+        "and grows to full size over 160 ms"
     );
+    // The pivot of the compositor's scale is the middle of the frame's rectangle, and that is the card's top edge: nothing else
+    // has to move for the top edge to stay where it is.
     let rect = rig.shell.popup_rect(popups[0]).expect("a placed card");
-    let lift = (1.0 - 0.9) * rect.height / 2.0;
-    assert!(
-        sets("y", false).iter().any(
-            |value| matches!(value, MirrorValue::Double(y) if (*y - (rect.y - lift)).abs() < 1.0)
-        ),
-        "it starts {lift} px above its place, so its top edge does not move"
+    let (frame_y, frame_height) = (
+        rig.comp.number(frame, "y"),
+        rig.comp.number(frame, "height"),
     );
-    assert!(
-        sets("y", true).contains(&MirrorValue::Double(rect.y)),
-        "and comes down to it"
+    assert_eq!(
+        frame_y + frame_height / 2.0,
+        rect.y,
+        "the pivot is the top edge"
     );
+    assert_eq!(
+        frame_y + rig.comp.number(node.0, "y"),
+        rect.y,
+        "where the card is"
+    );
+    for target in [frame, node.0] {
+        assert!(
+            sets(target, "y", true).is_empty() && sets(target, "y", false).len() <= 1,
+            "the card is placed once and never lifted: {:?}",
+            sets(target, "y", false)
+        );
+    }
 }
 
 #[test]
@@ -139,11 +156,10 @@ fn a_renderer_that_cannot_blur_opens_and_closes_the_card_at_once() {
     rig.turn();
     let popups = rig.shell.open_popups();
     let node = rig.shell.popup_node(popups[0]).expect("the card's node");
-    let timed = rig
-        .comp
-        .ops()
-        .into_iter()
-        .any(|op| matches!(op, TxOp::Set { node: n, seconds: Some(_), .. } if n == node.0));
+    let frame = rig.comp.parent_of(node.0).expect("the card's frame");
+    let timed = rig.comp.ops().into_iter().any(
+        |op| matches!(op, TxOp::Set { node: n, seconds: Some(_), .. } if n == node.0 || n == frame),
+    );
     assert!(!timed, "no timed write: it is there at once");
     let hidden = rig.comp.ops().into_iter().any(|op| {
         matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), .. }

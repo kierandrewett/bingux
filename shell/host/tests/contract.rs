@@ -159,6 +159,18 @@ fn rect_of(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
     (n("x"), n("y"), n("width"), n("height"))
 }
 
+/// The group a popup's node sits in: it carries the card's place, the slide and the zoom.
+fn frame_of(rig: &Rig, node: Nid) -> Nid {
+    Nid(rig.comp.parent_of(node.0).expect("a popup's frame"))
+}
+
+/// A popup card's rectangle in its layer's coordinates: its frame's place plus its own offset inside the frame.
+fn card_of(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
+    let (fx, fy, _, _) = rect_of(rig, frame_of(rig, node));
+    let (x, y, width, height) = rect_of(rig, node);
+    (fx + x, fy + y, width, height)
+}
+
 fn picture(rig: &mut Rig, node: Nid) -> support::Written {
     rig.stage()
         .picture(node)
@@ -876,15 +888,26 @@ fn a_popup_is_a_node_over_an_outside_click_catcher_at_the_overlay_band() {
         .expect("the catcher"));
     assert_eq!(rig.comp.parent_of(catcher.0), Some(layer.0));
     assert_eq!(rect_of(rig, catcher), (0.0, 0.0, 1920.0, 1080.0));
+    let frame = frame_of(rig, node);
     assert_eq!(
-        rig.comp.parent_of(node.0),
+        rig.comp.parent_of(frame.0),
         Some(layer.0),
-        "the popup is a child of the layer, over the catcher"
+        "the popup's frame is a child of the layer, over the catcher"
     );
     let children = rig.comp.children(layer.0);
-    assert_eq!(children, [catcher.0, node.0], "stacked after the catcher");
+    assert_eq!(children, [catcher.0, frame.0], "stacked after the catcher");
     assert_eq!(
-        rect_of(rig, node),
+        rig.comp.children(frame.0),
+        [node.0],
+        "and the card is in its frame"
+    );
+    assert_eq!(
+        rig.comp.flag(frame.0, "input"),
+        Some(false),
+        "the frame takes no input"
+    );
+    assert_eq!(
+        card_of(rig, node),
         (100.0, 32.0, 300.0, 200.0),
         "below its anchor, 4 px away, in the layer's coordinates"
     );
@@ -1011,7 +1034,7 @@ fn focus_is_not_taken_back_from_a_window_the_user_chose_meanwhile() {
 }
 
 #[test]
-fn a_popup_that_zooms_scales_about_its_top_edge_by_scaling_and_lifting_along_one_curve() {
+fn a_popup_that_zooms_scales_about_its_top_edge_with_one_scale_track_on_its_frame() {
     let motion = PopupMotion {
         seconds: 0.16,
         curve: Curve::OutCubic,
@@ -1026,39 +1049,58 @@ fn a_popup_that_zooms_scales_about_its_top_edge_by_scaling_and_lifting_along_one
     popups.rig.comp.clear_sent();
     let (_, node) = popups.open();
     let rig = &mut popups.rig;
+    let frame = frame_of(rig, node);
     let ops = rig.comp.ops();
-    let starts_small = ops.iter().any(|op| {
-        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::List(v), seconds: None, .. }
-            if n == &node.0 && key == "scale" && v == &vec![0.9, 0.9, 1.0])
-    });
-    assert!(starts_small, "it starts at 0.9 of its size");
-    // The popup is 200 high and sits at y 32: scaled about its middle its top edge would move down by (1 - 0.9) * 200 / 2 = 10,
-    // so it starts 10 px higher and comes down along the curve the scale grows on.
-    let lifted = ops.iter().any(|op| {
-        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), seconds: None, .. }
-            if n == &node.0 && key == "y" && (*v - 22.0).abs() < 1e-9)
-    });
-    assert!(lifted, "it starts 10 px above its place");
-    let grow = ops.iter().find_map(|op| match op {
-        TxOp::Set {
-            node: n,
-            key,
-            value: MirrorValue::List(v),
-            seconds: Some(seconds),
-            samples,
-            ..
-        } if n == &node.0 && key == "scale" => Some((v.clone(), *seconds, samples.clone())),
-        _ => None,
-    });
-    let (to, seconds, grow_samples) = grow.expect("a timed scale");
-    assert_eq!((to, seconds), (vec![1.0, 1.0, 1.0], 0.16));
-    let down = timed_sets(rig, node, "y");
-    assert_eq!(down.len(), 1);
-    assert_eq!((down[0].0, down[0].1), (32.0, 0.16));
+    let scale_sets = |target: Nid, timed: bool| -> Vec<(Vec<f64>, Option<f64>)> {
+        ops.iter()
+            .filter_map(|op| match op {
+                TxOp::Set {
+                    node: n,
+                    key,
+                    value: MirrorValue::List(v),
+                    seconds,
+                    ..
+                } if n == &target.0 && key == "scale" && seconds.is_some() == timed => {
+                    Some((v.clone(), *seconds))
+                }
+                _ => None,
+            })
+            .collect()
+    };
     assert_eq!(
-        grow_samples.map(|samples| samples.len()),
-        Some(down[0].2.len()),
-        "both are sampled along the same curve"
+        scale_sets(frame, false),
+        [(vec![0.9, 0.9, 1.0], None)],
+        "the frame starts at 0.9 of its size"
+    );
+    assert_eq!(
+        scale_sets(frame, true),
+        [(vec![1.0, 1.0, 1.0], Some(0.16))],
+        "and grows to full size over the motion's time: one track"
+    );
+    assert!(
+        scale_sets(node, false).is_empty() && scale_sets(node, true).is_empty(),
+        "the card itself is not scaled"
+    );
+    // Gnoblin pivots a scale about the middle of a node's rectangle: the middle of the frame is the card's top edge (y 32).
+    let (_, frame_y, _, frame_height) = rect_of(rig, frame);
+    assert_eq!(frame_y + frame_height / 2.0, 32.0, "the pivot");
+    let (_, card_y, _, _) = rect_of(rig, node);
+    assert_eq!(frame_y + card_y, 32.0, "and the card's top edge is there");
+    // No second track plays on the zoom's behalf: no lift, no slide.
+    assert!(timed_sets(rig, frame, "y").is_empty(), "no lift");
+    assert!(timed_sets(rig, node, "y").is_empty(), "no slide");
+    let moved = ops.iter().any(|op| {
+        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), .. }
+            if (n == &node.0 || n == &frame.0) && key == "y" && *v != frame_y && *v != card_y)
+    });
+    assert!(
+        !moved,
+        "the card's top edge is never written to anywhere else"
+    );
+    assert_eq!(
+        timed_sets(rig, node, "opacity").len(),
+        1,
+        "the fade is on the card"
     );
 }
 
@@ -1126,9 +1168,13 @@ fn a_popup_closed_before_its_first_picture_never_plays_its_opening() {
         1,
         "only the fade out"
     );
-    assert!(timed_sets(rig, node, "y").is_empty(), "no slide into place");
+    assert!(
+        timed_sets(rig, frame_of(rig, node), "y").is_empty(),
+        "no slide into place"
+    );
+    let frame = frame_of(rig, node).0;
     let zoomed = rig.comp.ops().into_iter().any(|op| {
-        matches!(op, TxOp::Set { node: n, key, seconds: Some(_), .. } if n == node.0 && key == "scale")
+        matches!(op, TxOp::Set { node: n, key, seconds: Some(_), .. } if n == frame && key == "scale")
     });
     assert!(!zoomed, "and no zoom");
 }
@@ -1159,9 +1205,12 @@ fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_
     let fade = timed_sets(rig, node, "opacity");
     assert_eq!(fade.len(), 1);
     assert_eq!((fade[0].0, fade[0].1), (1.0, 0.18));
-    let slide = timed_sets(rig, node, "y");
+    let slide = timed_sets(rig, frame_of(rig, node), "y");
     assert_eq!(slide.len(), 1, "and slides into place");
-    assert_eq!(slide[0].0, 32.0);
+    assert_eq!(
+        slide[0].0, 31.0,
+        "the frame's top is half its band above the card"
+    );
 
     rig.comp.clear_sent();
     rig.shell.handle().close_popup(id);
@@ -1554,7 +1603,7 @@ fn a_popup_made_by_its_opener_is_built_in_the_hosts_turn_and_goes_where_the_open
     let node = backed.open();
     assert_eq!(*backed.events.borrow(), ["built", "open"]);
     assert_eq!(
-        rect_of(&backed.rig, node),
+        card_of(&backed.rig, node),
         (500.0, 100.0, 200.0, 150.0),
         "exactly the rectangle the opener gave, in the layer's coordinates"
     );
@@ -1615,7 +1664,7 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
     backed.handle.resize_popup(id, (260.0, 180.0));
     backed.rig.turn();
     assert_eq!(
-        rect_of(&backed.rig, node),
+        card_of(&backed.rig, node),
         (500.0, 100.0, 260.0, 180.0),
         "the node follows"
     );

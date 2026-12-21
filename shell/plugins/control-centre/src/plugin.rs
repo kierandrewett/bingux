@@ -80,8 +80,8 @@ pub fn card_look(flat: bool) -> Look {
 pub const OPEN_SCALE: f64 = 0.9;
 
 /// How the card appears and goes: it fades in over 160 ms and out over 120 ms along out cubic (`Theme.popupOpenMotion`,
-/// `Theme.popupCloseMotion`), and on opening it grows from [`OPEN_SCALE`] about the middle of its top edge (the host lifts the
-/// card as Gnoblin's scale about the node's middle would otherwise drop its top edge: `PopupSpec::zoom_from`).
+/// `Theme.popupCloseMotion`), and on opening it grows from [`OPEN_SCALE`] about the middle of its top edge (the host scales the
+/// card's frame, whose own middle is that edge, with one track: `PopupSpec::zoom_from`).
 pub fn card_motion() -> PopupMotion {
     PopupMotion {
         seconds: 0.16,

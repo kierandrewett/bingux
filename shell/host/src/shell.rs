@@ -41,6 +41,12 @@ const MOST_DAMAGE: usize = 64;
 /// How many times one pump lets requests and paints feed each other before it gives up and leaves the rest for the next.
 const MOST_ROUNDS: usize = 4;
 
+/// The height of the band a popup's frame has, in logical pixels. A popup's card sits in a frame, a group `PIVOT_BAND` high
+/// whose top is half the band above the card's top edge: Gnoblin pivots a node's scale about the middle of its rectangle, and
+/// the middle of the band is the card's top edge. Scaling the frame therefore scales the card about the middle of its top edge
+/// with one track, whatever height the card has meanwhile. The band is not empty so that it is an ordinary node of the tree.
+const PIVOT_BAND: f64 = 2.0;
+
 /// A layer of the compositor's stack, from the wallpaper to the overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Band {
@@ -199,9 +205,9 @@ pub struct PopupSpec {
     /// How it appears and goes, if it moves.
     pub motion: Option<PopupMotion>,
     /// The scale it starts at when it opens, about the middle of its top edge, and grows from to 1 along `motion`'s time and
-    /// curve. Gnoblin pivots a node's scale about the node's middle, so the host moves the node up by the amount the
-    /// scale would otherwise shift its top edge down, `(1 - scale) * height / 2`, along the same curve: the two together are
-    /// a scale about the top. It needs `motion`.
+    /// curve. The card sits in a frame whose own middle is its top edge (see [`PIVOT_BAND`]), so the host plays one scale
+    /// track on the frame: the card's top edge stays put in every frame, with no second track to keep in step and whatever
+    /// height the card takes while it grows. It needs `motion`.
     pub zoom_from: Option<f64>,
     /// Whether Escape closes it (after its content has heard the key).
     pub close_on_escape: bool,
@@ -544,7 +550,10 @@ enum Phase {
 
 struct PopupState {
     id: PopupId,
+    /// The card's buffer node: its picture, its input and its fade.
     node: Nid,
+    /// The group the node sits in, in the layer: it carries the card's place, the slide and the zoom (see [`PIVOT_BAND`]).
+    frame: Nid,
     output: Nid,
     spec: Box<PopupSpec>,
     rect: Rect,
@@ -556,10 +565,12 @@ struct PopupState {
 /// What a popup plays when its first picture is written: the fade, the slide into place and the zoom.
 struct Opening {
     motion: PopupMotion,
+    /// The popup's frame, which the slide and the zoom play on.
+    frame: Nid,
     /// The scale it grows from, about the middle of its top edge.
     zoom: Option<f64>,
-    /// Where the node comes to rest, in its layer's coordinates.
-    y: f64,
+    /// Where the frame comes to rest, in its layer's coordinates, when it slides into place.
+    y: Option<f64>,
 }
 
 impl PopupState {
@@ -918,9 +929,13 @@ impl<S: Stage> Shell<S> {
         };
         popup.rect.width = size.0.round();
         popup.rect.height = size.1.round();
-        let (node, rect) = (popup.node, popup.rect);
-        for (property, value) in [("width", rect.width), ("height", rect.height)] {
-            if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+        let (node, frame, rect) = (popup.node, popup.frame, popup.rect);
+        for (target, property, value) in [
+            (node, "width", rect.width),
+            (node, "height", rect.height),
+            (frame, "width", rect.width),
+        ] {
+            if let Err(error) = self.stage.set(target, property, Val::Num(value)) {
                 self.log(
                     Level::Warn,
                     &format!("shell: a popup could not be resized: {error}"),
@@ -1525,7 +1540,10 @@ impl<S: Stage> Shell<S> {
     /// between the request and the turn that serves it) is dropped.
     fn is_ours(&self, node: Nid) -> bool {
         self.panes.contains_key(&node)
-            || self.popups.iter().any(|popup| popup.node == node)
+            || self
+                .popups
+                .iter()
+                .any(|popup| popup.node == node || popup.frame == node)
             || self.surfaces.iter().any(|surface| {
                 surface
                     .slots
@@ -1618,7 +1636,7 @@ impl<S: Stage> Shell<S> {
             return;
         };
         let name = format!("{}#{}", spec.name, id.0);
-        let node = match self.stage.create_buffer(&name) {
+        let frame = match self.stage.create_group(&format!("{name} frame")) {
             Ok(node) => node,
             Err(error) => {
                 self.log(
@@ -1628,20 +1646,36 @@ impl<S: Stage> Shell<S> {
                 return;
             }
         };
+        let node = match self.stage.create_buffer(&name) {
+            Ok(node) => node,
+            Err(error) => {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: {name} could not be made: {error}"),
+                );
+                let _ = self.stage.destroy(frame);
+                return;
+            }
+        };
         let (local_x, local_y) = (rect.x - bounds.x, rect.y - bounds.y);
+        // The frame's top is half the band above the card's top edge, the card half the band into the frame.
+        let rest_y = local_y - PIVOT_BAND / 2.0;
         // With a motion the popup starts invisible and `slide` pixels from its place, toward the side it opened from.
         let (start_y, hidden) = match spec.motion {
-            Some(motion) if rect.y >= spec.anchor.y => (local_y - motion.slide, true),
-            Some(motion) => (local_y + motion.slide, true),
-            None => (local_y, false),
+            Some(motion) if rect.y >= spec.anchor.y => (rest_y - motion.slide, true),
+            Some(motion) => (rest_y + motion.slide, true),
+            None => (rest_y, false),
         };
-        // A scale about the top edge: the scale is about the middle, so the node starts higher by what that moves the top.
         let zoom = spec.motion.and(spec.zoom_from);
-        let start_y = zoom.map_or(start_y, |from| start_y - (1.0 - from) * rect.height / 2.0);
         let made = self
             .stage
-            .set(node, "x", Val::Num(local_x))
-            .and_then(|()| self.stage.set(node, "y", Val::Num(start_y)))
+            .set(frame, "x", Val::Num(local_x))
+            .and_then(|()| self.stage.set(frame, "y", Val::Num(start_y)))
+            .and_then(|()| self.stage.set(frame, "width", Val::Num(rect.width)))
+            .and_then(|()| self.stage.set(frame, "height", Val::Num(PIVOT_BAND)))
+            // The frame draws nothing and takes no input: a click in its band reaches what is under it.
+            .and_then(|()| self.stage.set(frame, "input", Val::Bool(false)))
+            .and_then(|()| self.stage.set(node, "y", Val::Num(PIVOT_BAND / 2.0)))
             .and_then(|()| self.stage.set(node, "width", Val::Num(rect.width)))
             .and_then(|()| self.stage.set(node, "height", Val::Num(rect.height)))
             .and_then(|()| {
@@ -1652,13 +1686,15 @@ impl<S: Stage> Shell<S> {
                 }
             })
             .and_then(|()| spec.look.apply(&mut self.stage, node, &self.caps))
-            .and_then(|()| self.stage.insert_into(node, layer));
+            .and_then(|()| self.stage.insert_into(node, frame))
+            .and_then(|()| self.stage.insert_into(frame, layer));
         if let Err(error) = made {
             self.log(
                 Level::Warn,
                 &format!("shell: {name} could not be set up: {error}"),
             );
             let _ = self.stage.destroy(node);
+            let _ = self.stage.destroy(frame);
             self.drop_layer_if_unused(output.id);
             return;
         }
@@ -1679,12 +1715,14 @@ impl<S: Stage> Shell<S> {
         self.panes.insert(node, pane);
         let opening = spec.motion.map(|motion| Opening {
             motion,
+            frame,
             zoom,
-            y: local_y,
+            y: (motion.slide != 0.0).then_some(rest_y),
         });
         self.popups.push(PopupState {
             id,
             node,
+            frame,
             output: output.id,
             spec,
             rect,
@@ -1877,6 +1915,7 @@ impl<S: Stage> Shell<S> {
         self.deadlines
             .retain(|(_, Deadline::Remove(other))| *other != id);
         self.drop_pane(popup.node);
+        let _ = self.stage.destroy(popup.frame);
         self.refocus();
         self.drop_layer_if_unused(popup.output);
     }
@@ -2047,12 +2086,13 @@ impl<S: Stage> Shell<S> {
         wrote
     }
 
-    /// Starts the opening of a popup whose first picture has just been written.
+    /// Starts the opening of a popup whose first picture has just been written: the fade on its node, the zoom and the slide
+    /// on its frame.
     fn play_opening(&mut self, node: Nid, opening: &Opening) {
         let motion = opening.motion;
         if let Some(from) = opening.zoom {
             self.zoom(
-                node,
+                opening.frame,
                 &Zoom {
                     from,
                     to: 1.0,
@@ -2062,9 +2102,14 @@ impl<S: Stage> Shell<S> {
                 },
             );
         }
-        for (property, to) in [("opacity", 1.0), ("y", opening.y)] {
+        let tracks = [
+            (node, "opacity", Some(1.0)),
+            (opening.frame, "y", opening.y),
+        ];
+        for (target, property, to) in tracks {
+            let Some(to) = to else { continue };
             self.animate(
-                node,
+                target,
                 &Motion {
                     property,
                     to,
