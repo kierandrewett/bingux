@@ -145,13 +145,20 @@ impl Shot {
                 if close(pixel, want, tolerance) {
                     found = Some(match found {
                         None => (x, y, x + 1, y + 1),
-                        Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1)),
+                        Some((x0, y0, x1, y1)) => {
+                            (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1))
+                        }
                     });
                 }
             }
         }
         found.map(|(x0, y0, x1, y1)| {
-            (x0 as f32 / scale, y0 as f32 / scale, x1 as f32 / scale, y1 as f32 / scale)
+            (
+                x0 as f32 / scale,
+                y0 as f32 / scale,
+                x1 as f32 / scale,
+                y1 as f32 / scale,
+            )
         })
     }
 
@@ -2353,6 +2360,15 @@ fn a_menu_is_placed_as_the_shell_places_it() {
         place(DeskMenuAt::Point((1000.0, 1000.0)), size).1,
         1080.0 - 112.0 - 160.0
     );
+    // The room a request keeps clear is applied once, as a slide: a point menu asked for under the bar sits at the bar's 40 px (the
+    // window menu of a title bar click at y 14) and 8 px in from the side. A flip tests the output's own edge, not the kept room:
+    // a card that fits the output but runs into the dock's room slides up instead of going above the point.
+    assert_eq!(place(DeskMenuAt::Point((700.0, 14.0)), size).1, 40.0);
+    assert_eq!(place(DeskMenuAt::Point((2.0, 500.0)), size).0, 8.0);
+    assert_eq!(
+        place(DeskMenuAt::Point((700.0, 900.0)), size).1,
+        1080.0 - 112.0 - 160.0
+    );
     // Under a tray button: its right edge on the button's, 8 px below it.
     let button = super::AnchorRect {
         x: 1480.0,
@@ -2570,10 +2586,14 @@ fn the_flat_menu_card_has_the_colours_and_edges_of_the_reference_session() {
 const WINDOWS: [(f32, f32); 3] = [(1280.0, 720.0), (600.0, 800.0), (0.0, 0.0)];
 
 fn strip_cards() -> Vec<SwitcherCard> {
-    ["Terminal", "Notes", "A window with a rather long title that has to be cut"]
-        .into_iter()
-        .map(|title| SwitcherCard::new(title, "application-x-executable"))
-        .collect()
+    [
+        "Terminal",
+        "Notes",
+        "A window with a rather long title that has to be cut",
+    ]
+    .into_iter()
+    .map(|title| SwitcherCard::new(title, "application-x-executable"))
+    .collect()
 }
 
 fn strip_second() -> Element {
@@ -2586,7 +2606,8 @@ fn strip_second() -> Element {
 /// `WindowSwitcher.qml`: the picture's frame is 120 px tall at its window's aspect (at most 320 wide), a card is 16 px wider and
 /// 44 px taller, the chosen card is on a plate of the hover fill, and the cards are 4 px apart.
 #[test]
-fn the_switcher_strip_has_a_card_for_each_window_with_a_frame_for_its_picture_and_a_plate_under_the_chosen_one() {
+fn the_switcher_strip_has_a_card_for_each_window_with_a_frame_for_its_picture_and_a_plate_under_the_chosen_one()
+ {
     let layout = switcher_layout(&WINDOWS, Some(1920.0));
     assert_eq!(layout.cards.len(), 3);
     for (scheme, flat, scale) in LOOKS {
@@ -2621,17 +2642,24 @@ fn the_switcher_strip_has_a_card_for_each_window_with_a_frame_for_its_picture_an
         }
         let card = layout.cards[0];
         assert_eq!(card.preview.height, 120.0, "the picture is 120 px tall");
-        assert_eq!(card.card.height, card.preview.height + 44.0, "a card is 44 px taller than its picture");
+        assert_eq!(
+            card.card.height,
+            card.preview.height + 44.0,
+            "a card is 44 px taller than its picture"
+        );
         shot.show("second");
     }
 }
 
 fn a_dialog() -> Element {
-    desk_dialog("\u{201c}Notes\u{201d} is not responding", "You can wait for it to respond, or force it to quit.")
-        .danger()
-        .secondary("Wait", |()| {})
-        .primary("Force Quit", |()| {})
-        .into_element()
+    desk_dialog(
+        "\u{201c}Notes\u{201d} is not responding",
+        "You can wait for it to respond, or force it to quit.",
+    )
+    .danger()
+    .secondary("Wait", |()| {})
+    .primary("Force Quit", |()| {})
+    .into_element()
 }
 
 /// `ShellDialogCard.qml`: 420 px wide, the bar's fill, 12 px of padding, a danger primary button on the right 36 px high and the
@@ -2643,18 +2671,33 @@ fn a_dialog_is_420_wide_with_a_secondary_button_and_a_tinted_danger_primary() {
         let tokens = shot.tokens();
         let fill = on_stage(&tokens, DeskPaint::Bar);
         assert_close("the card's fill", shot.at(M + 210.0, M + 6.0), fill);
-        assert_close("beside the 420 px card", shot.at(M + 424.0, M + 6.0), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "beside the 420 px card",
+            shot.at(M + 424.0, M + 6.0),
+            DeskPaint::Stage.color(&tokens),
+        );
         let card = (M, M, M + 420.0, 260.0);
         // The danger button's fill is the danger colour at 20 % over the card.
         let danger = over(
-            Color::from_argb(51, DeskPaint::Danger.color(&tokens).r(), DeskPaint::Danger.color(&tokens).g(), DeskPaint::Danger.color(&tokens).b()),
+            Color::from_argb(
+                51,
+                DeskPaint::Danger.color(&tokens).r(),
+                DeskPaint::Danger.color(&tokens).g(),
+                DeskPaint::Danger.color(&tokens).b(),
+            ),
             fill,
         );
         let primary = shot
             .bounds(danger, 6, (card.0, card.1, card.2, card.3))
             .expect("the danger button is drawn");
-        assert!((primary.3 - primary.1 - 36.0).abs() <= 1.0, "the button is 36 px high: {primary:?}");
-        assert!((card.2 - 12.0 - primary.2).abs() <= 1.0, "it is 12 px from the 420 px card's right edge: {primary:?}");
+        assert!(
+            (primary.3 - primary.1 - 36.0).abs() <= 1.0,
+            "the button is 36 px high: {primary:?}"
+        );
+        assert!(
+            (card.2 - 12.0 - primary.2).abs() <= 1.0,
+            "it is 12 px from the 420 px card's right edge: {primary:?}"
+        );
         shot.show("danger");
     }
 }
@@ -2675,12 +2718,19 @@ fn a_display_label_is_a_number_over_a_name_on_a_card_with_20_px_of_padding() {
             .bounds(fill, 3, (0.0, 0.0, 300.0, 300.0))
             .expect("the card is drawn");
         let (width, height) = (card.2 - card.0, card.3 - card.1);
-        assert!(width >= 40.0 + 20.0, "the card is the padding wider than its content: {width}");
+        assert!(
+            width >= 40.0 + 20.0,
+            "the card is the padding wider than its content: {width}"
+        );
         assert!(
             (160.0..220.0).contains(&height),
             "the card is a 96 px number, a 16 px name and 40 px of padding tall: {height}"
         );
-        let ink = shot.bounds(DeskPaint::Text.color(&tokens), 40, (card.0 + 20.0, card.1 + 20.0, card.2 - 20.0, card.3 - 20.0));
+        let ink = shot.bounds(
+            DeskPaint::Text.color(&tokens),
+            40,
+            (card.0 + 20.0, card.1 + 20.0, card.2 - 20.0, card.3 - 20.0),
+        );
         let ink = ink.expect("the number is drawn in the text colour");
         assert!(ink.3 - ink.1 >= 60.0, "the 96 px number is tall: {ink:?}");
         shot.show("two");
