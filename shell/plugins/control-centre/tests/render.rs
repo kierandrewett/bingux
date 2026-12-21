@@ -413,9 +413,13 @@ fn a_tile_runs_from_the_top_of_its_padding_its_icon_row_first_and_its_labels_und
         .last()
         .expect("the tile's bottom edge");
     assert_eq!(bottom - top + 1, 104, "the tile is 104 px high");
-    let runs = ink_runs(&frame, 32..56, top, bottom, fill);
-    let icon = runs.first().copied().expect("the icon's ink");
-    let centre = f64::from(icon.0 + icon.1) / 2.0 - f64::from(top);
+    // The Wi-Fi glyph's ink is several runs; the icon is everything above the labels.
+    let runs = ink_runs(&frame, 32..56, top, top + 48, fill);
+    let (first, last) = (
+        runs.first().copied().expect("the icon's ink").0,
+        runs.last().copied().expect("the icon's ink").1,
+    );
+    let centre = f64::from(first + last) / 2.0 - f64::from(top);
     assert!(
         (31.0..=33.0).contains(&centre),
         "the icon's ink is centred {centre} px under the tile's top edge, the QML's 32 ({runs:?})"
