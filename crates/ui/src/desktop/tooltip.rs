@@ -1,6 +1,6 @@
 //! The desktop's tooltip bubble: `TooltipBubble.qml`, with the placement of `BarTooltip.qml`.
 //!
-//! The bubble is a dark glass card in both schemes: a 12 px corner, the surface
+//! The bubble is a dark glass card, as every desktop surface is: a 12 px corner, the surface
 //! [`DeskPaint::TooltipSurface`] and a 1 px [`DeskPaint::TooltipOutline`] edge, the text 12 px
 //! from its sides and 10 px from the top and bottom, up to 320 px wide. It holds a line of
 //! text, optionally rows of detail (an application's icon, a label and a value) and a hint
