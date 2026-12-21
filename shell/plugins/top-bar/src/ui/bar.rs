@@ -703,6 +703,33 @@ fn keep_trailing_space(run: &str) -> String {
     format!("{kept}{}", "\u{a0}".repeat(spaces))
 }
 
+/// The built-in glyph of a Tailscale item that names no icon: a 16 px square holding a stem, a bar and three dots in the accent
+/// (`Tray.qml`), as the rectangles it is drawn from, `(x, y, width, height, radius)`.
+fn tray_glyph() -> bingux_ui::embed::view::Element {
+    const PARTS: [(f32, f32, f32, f32, f32); 5] = [
+        (8.0, 4.0, 2.0, 10.0, 0.0),
+        (3.0, 12.0, 12.0, 2.0, 0.0),
+        (7.0, 1.0, 5.0, 5.0, 2.5),
+        (0.0, 11.0, 5.0, 5.0, 2.5),
+        (13.0, 11.0, 5.0, 5.0, 2.5),
+    ];
+    let tokens = tokens_now();
+    let accent = Paint::Accent.color(&tokens);
+    rect()
+        .width(Size::px(16.0))
+        .height(Size::px(16.0))
+        .children(PARTS.map(|(x, y, width, height, radius)| {
+            rect()
+                .position(Position::new_absolute().top(y).left(x))
+                .width(Size::px(width))
+                .height(Size::px(height))
+                .corner_radius(radius)
+                .background(accent)
+                .into_element()
+        }))
+        .into_element()
+}
+
 /// One icon of the tray: a 32 px control that answers the three buttons and the wheel (`Tray.qml`).
 fn tray_item(ctx: &Ctx, item: &TrayItem, selected: bool) -> bingux_ui::embed::view::Element {
     let actions = Rc::clone(ctx.actions());
@@ -714,7 +741,9 @@ fn tray_item(ctx: &Ctx, item: &TrayItem, selected: bool) -> bingux_ui::embed::vi
         Rc::clone(&actions),
     );
     let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key.clone());
-    let glyph = if let Some((width, height, pixels)) = &item.pixmap {
+    let glyph = if item.fallback_glyph {
+        tray_glyph()
+    } else if let Some((width, height, pixels)) = &item.pixmap {
         bingux_ui::app_icon::pixmap_icon(*width, *height, pixels, IconSize::Control).into_element()
     } else if item.icon.is_empty() {
         bingux_ui::app_icon::app_icon("application-x-executable", IconSize::Control).into_element()

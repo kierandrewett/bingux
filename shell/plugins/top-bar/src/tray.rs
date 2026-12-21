@@ -179,11 +179,12 @@ pub fn is_safe_icon(icon: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// Whether the item is Tailscale's, which draws a glyph of its own when it has no icon (`isTailscaleItem`).
+/// Whether the item is Tailscale's, which draws a glyph of its own when it has no icon name (`isTailscaleItem`).
 fn is_tailscale(item: &Item) -> bool {
     let title = item.title.to_lowercase();
     let tooltip = item.tooltip.title.to_lowercase();
-    title == "disconnected" || title.contains("tailscale") || tooltip.contains("tailscale")
+    item.id.starts_with("systray_")
+        && (title == "disconnected" || title.contains("tailscale") || tooltip.contains("tailscale"))
 }
 
 /// An item as the bar shows it.
@@ -210,13 +211,44 @@ pub fn bar_item(item: &Item) -> TrayItem {
             .map(|p| (p.width, p.height, Rc::new(p.to_rgba()))),
         has_menu: item.menu.is_some(),
         only_menu: item.item_is_menu,
-        fallback_glyph: is_tailscale(item) && !usable && pixmap.is_none(),
+        // The QML's icon is empty, or an image the shell serves for pixmaps, when the item names no icon.
+        fallback_glyph: is_tailscale(item) && name.is_empty(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(id: &str, title: &str, icon_name: &str) -> Item {
+        Item {
+            key: ":1.7/StatusNotifierItem".to_owned(),
+            id: id.to_owned(),
+            title: title.to_owned(),
+            category: bingux_sni::Category::ApplicationStatus,
+            status: bingux_sni::Status::Active,
+            icon_name: icon_name.to_owned(),
+            icon_theme_path: String::new(),
+            icon_pixmaps: Vec::new(),
+            overlay_icon_name: String::new(),
+            overlay_icon_pixmaps: Vec::new(),
+            attention_icon_name: String::new(),
+            attention_icon_pixmaps: Vec::new(),
+            tooltip: bingux_sni::Tooltip::default(),
+            item_is_menu: false,
+            menu: None,
+        }
+    }
+
+    #[test]
+    fn a_tailscale_item_without_an_icon_name_draws_the_built_in_glyph() {
+        assert!(bar_item(&item("systray_4711", "Tailscale", "")).fallback_glyph);
+        assert!(bar_item(&item("systray_4711", "Disconnected", "")).fallback_glyph);
+        // Another application, an item whose id is not the library's, and one that names an icon draw their own.
+        assert!(!bar_item(&item("systray_4711", "Mail", "")).fallback_glyph);
+        assert!(!bar_item(&item("tailscale", "Tailscale", "")).fallback_glyph);
+        assert!(!bar_item(&item("systray_4711", "Tailscale", "network-vpn")).fallback_glyph);
+    }
 
     #[test]
     fn only_plain_theme_names_are_looked_up() {

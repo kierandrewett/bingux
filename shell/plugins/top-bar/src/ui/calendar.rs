@@ -8,7 +8,7 @@ use bingux_ui::calendar::Date;
 use bingux_ui::component::ComponentName;
 use bingux_ui::desktop::{desk_button, desk_icon_button, symbolic_icon};
 use bingux_ui::embed::view::*;
-use bingux_ui::motion::slide_pages;
+use bingux_ui::motion::{slide_pages, use_tween};
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
@@ -24,6 +24,8 @@ use crate::calendar_state::{View, event_time};
 
 /// The popup's width (`popupWidth`).
 pub const WIDTH: f64 = 384.0;
+/// `Theme.motion`, in milliseconds.
+const MOTION_MS: u64 = 120;
 /// The agenda card's height (`Theme.calendarAgendaHeight`).
 pub const AGENDA: f32 = 144.0;
 
@@ -80,6 +82,36 @@ impl Component for Calendar {
     }
 }
 
+/// How opaque the Today button is while it has nowhere to go (`CalendarPopup.qml`: `opacity: enabled ? 1 : 0.45`, fading over
+/// `Theme.motion`).
+const TODAY_DISABLED_OPACITY: f32 = 0.45;
+
+/// The Today button: the whole button, fill and label, fades to 45 % when the selected day is today.
+#[derive(Clone, PartialEq)]
+struct TodayButton {
+    enabled: bool,
+    ctx: Ctx,
+}
+
+impl Component for TodayButton {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let go = Rc::clone(self.ctx.actions());
+        let opacity = use_tween(
+            if self.enabled {
+                1.0
+            } else {
+                TODAY_DISABLED_OPACITY
+            },
+            tokens.motion(MOTION_MS),
+        );
+        rect().opacity(opacity).child(
+            desk_button("Today", move |()| go.calendar(CalendarCommand::Today))
+                .enabled(self.enabled),
+        )
+    }
+}
+
 fn month_card(view: &View, ctx: &Ctx) -> Element {
     let actions = ctx.actions();
     let tokens = tokens_now();
@@ -95,10 +127,9 @@ fn month_card(view: &View, ctx: &Ctx) -> Element {
         }
         button
     };
-    let today_button = {
-        let go = Rc::clone(actions);
-        desk_button("Today", move |()| go.calendar(CalendarCommand::Today))
-            .enabled(view.away_from_today())
+    let today_button = TodayButton {
+        enabled: view.away_from_today(),
+        ctx: ctx.clone(),
     };
     let word = ["month", "year", "decade", "century"][usize::from(view.level.min(3))];
     let (previous, next) = {

@@ -1,9 +1,10 @@
 //! A StatusNotifierItem for the session tests of the bar's tray.
 //!
-//! `bingux-test-tray-item LOG` owns `org.example.FakeTray` on the session bus, serves an item with a 22 px orange pixmap and a
-//! dbusmenu (an entry, a separator, a ticked entry that is disabled, and one with a sub entry), registers with the watcher once
+//! `bingux-test-tray-item LOG [--no-icon]` owns `org.example.FakeTray` on the session bus, serves an item with a 22 px orange
+//! pixmap and a dbusmenu (an entry, a separator, a ticked entry, and one with a sub entry), registers with the watcher once
 //! the shell's tray serves it, and appends every call an item or menu receives to the file `LOG`, one line each: `Activate x,y`,
-//! `ContextMenu x,y`, `Scroll delta orientation`, `Event id kind`.
+//! `SecondaryActivate x,y`, `ContextMenu x,y`, `Scroll delta orientation`, `Event id kind`. With `--no-icon` the item names no
+//! icon, has no pixmap and calls itself Tailscale, as the one that draws a glyph of its own.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -89,10 +90,12 @@ fn layout() -> Layout {
 }
 
 fn main() -> ExitCode {
-    let Some(log) = std::env::args().nth(1) else {
-        eprintln!("usage: bingux-test-tray-item LOG");
+    let mut args = std::env::args().skip(1);
+    let Some(log) = args.next() else {
+        eprintln!("usage: bingux-test-tray-item LOG [--no-icon]");
         return ExitCode::from(2);
     };
+    let no_icon = args.next().as_deref() == Some("--no-icon");
     let Ok(bus) = Bus::session() else {
         eprintln!("no session bus");
         return ExitCode::FAILURE;
@@ -109,8 +112,13 @@ fn main() -> ExitCode {
         let _ = writeln!(log.lock().expect("the log"), "{line}");
     };
 
-    fake.set(ITEM, ITEM_IFACE, "Id", "fake-tray".to_owned());
-    fake.set(ITEM, ITEM_IFACE, "Title", "Fake Tray".to_owned());
+    let (id, title) = if no_icon {
+        ("systray_1", "Tailscale")
+    } else {
+        ("fake-tray", "Fake Tray")
+    };
+    fake.set(ITEM, ITEM_IFACE, "Id", id.to_owned());
+    fake.set(ITEM, ITEM_IFACE, "Title", title.to_owned());
     fake.set(ITEM, ITEM_IFACE, "Category", "ApplicationStatus".to_owned());
     fake.set(ITEM, ITEM_IFACE, "Status", "Active".to_owned());
     let pixels: Vec<u8> = (0..SIDE * SIDE)
@@ -124,12 +132,14 @@ fn main() -> ExitCode {
             .build()
             .expect("a pixmap"),
     );
-    fake.set(
-        ITEM,
-        ITEM_IFACE,
-        "IconPixmap",
-        array_of("(iiay)", vec![pixmap]),
-    );
+    if !no_icon {
+        fake.set(
+            ITEM,
+            ITEM_IFACE,
+            "IconPixmap",
+            array_of("(iiay)", vec![pixmap]),
+        );
+    }
     fake.set(ITEM, ITEM_IFACE, "ItemIsMenu", false);
     fake.set(ITEM, ITEM_IFACE, "Menu", object_path(MENU));
     for member in ["Activate", "SecondaryActivate", "ContextMenu"] {
