@@ -123,13 +123,31 @@ hyphens) at x 14, y 3, 12 px semibold `muted`.
 
 Surface: radius 12; selected rows are filled `selection` (accent at 0.28 over the popup surface) with a 1 px `searchSelectionOutline`;
 there is no hover look. Rows are at 0.58 opacity (1 when flat) while `activationEnabled` is false: waiting for results, activating or
-closing. A file or folder row shows the file's own icon (a thumbnail where the system has one), a symbolic name is tinted `muted`,
-the rest is the theme's icon for the name with the defaults of `defaultIcon()` (`SearchResult.qml:248-264`).
+closing. A file or folder row shows the file's own icon (a thumbnail where the system has one, see "File thumbnails"), a symbolic name is
+tinted `muted`, the rest is the theme's icon for the name with the defaults of `defaultIcon()` (`SearchResult.qml:248-264`).
 
 Matches in titles and subtitles are bold in the accent. The mask follows the daemon's lexical rules: the query is trimmed and a leading
 `?` dropped; quoted words are literal; `-word`, `OR`, `AND` and `filetype:` or `ext:` terms are skipped; other words match as
 substrings, else as an ordered run of characters spanning at most twice the word. Paths are shortened to fit by taking out unmatched
 characters in the order: the middle of the file name, the rest of the name, the directory, the root slash, each run one "…".
+
+## File thumbnails (`render-os-icons.py`, `file_preview`, `FileThumbnails`)
+
+A file row, the launch effect of that row and the preview pane's header ask for the picture of the file. The QML did it in a helper
+that used GNOME's thumbnail factory; the plugin does the same with no GNOME library, in `bingux_files::thumbnailer`, on two worker
+threads of the plugin (`thumbs.rs`):
+
+1. The row shows the file type's icon at once.
+2. A worker looks the file up in the freedesktop thumbnail cache (`$XDG_CACHE_HOME/thumbnails/{large,x-large,xx-large}/<md5 of the
+URI>.png`, valid when its `Thumb::MTime` is the file's modified time). A hit replaces the icon.
+3. A file with no cached picture and no earlier failure (`thumbnails/fail/*`) goes to the thumbnailer that claims its type, found in
+   `thumbnailers/*.thumbnailer` under `$XDG_DATA_HOME` and `$XDG_DATA_DIRS` (`Exec` with `%i %u %o %s`, `TryExec`, `MimeType`). The
+   picture is made for the `large` class (256), stopped after 5 s, and put in the cache with `Thumb::URI` and `Thumb::MTime`, as
+   every other program expects. A failure is recorded in `fail/bingux-files`.
+4. At most 2 programs run at once and 40 files wait; a file asked for twice is asked for once.
+
+A directory, a file that cannot be read and a type no program claims keep the icon. The QML's `metadata::custom-icon` (a GIO
+attribute the Files application never sets) is not read.
 
 ## State messages (`StateMessage.qml`, `:1209-1224`)
 
@@ -227,15 +245,16 @@ Behaviour: opened only by the user, follows the selection, closes with the card;
 
 ## Data
 
-| Value             | Source                                                                                                                                                                                                      |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rows              | `bingux-searchd`, protocol v1 (newline-delimited JSON, records up to 64 KiB, unknown fields drop the connection): `query`, `activate`, `cancel` out; `results`, `error`, `activated` in                     |
-| Reconnect         | 250 ms doubling to 5 s, reset on a valid record; none without `XDG_RUNTIME_DIR`                                                                                                                             |
-| Preview           | the worker `preview-document.py serve` (or `$BINGUX_PREVIEW_HELPER serve`): `{op:request,id,args}`, `{op:cancel,id}`, `{op:preload,paths}`; replies `{ready}`, `{id,data}`; restarted 500 ms after it exits |
-| Pinned apps, dock | `bingux.dock.pin` events; the dock plugin owns pinning                                                                                                                                                      |
-| Launch feedback   | `org.gnoblin.LaunchFeedback.Begin` over D-Bus, 3000 ms                                                                                                                                                      |
-| Preferences       | `previews.enabled`, `previews.prewarm`, `previews.max_megabytes` from `bingux-config dump`                                                                                                                  |
-| Accent, scheme    | followed by the host                                                                                                                                                                                        |
+| Value             | Source                                                                                                                                                                                                                                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Rows              | `bingux-searchd`, protocol v1 (newline-delimited JSON, records up to 64 KiB, unknown fields drop the connection): `query`, `activate`, `cancel` out; `results`, `error`, `activated` in                                                                                                                                              |
+| Reconnect         | 250 ms doubling to 5 s, reset on a valid record; none without `XDG_RUNTIME_DIR`                                                                                                                                                                                                                                                      |
+| Preview           | the worker `preview-document.py serve` (or `$BINGUX_PREVIEW_HELPER serve`): `{op:request,id,args}`, `{op:cancel,id}`, `{op:preload,paths}`; replies `{ready}`, `{id,data}`; restarted 500 ms after it exits                                                                                                                          |
+| Pinned apps, dock | the menu reads `desktop.dock_apps.pinned_apps` from `bingux.toml` when it opens and asks the dock plugin with `bingux.dock.pin`, which owns pinning                                                                                                                                                                                  |
+| File pictures     | the freedesktop thumbnail cache and the installed thumbnailers (see "File thumbnails")                                                                                                                                                                                                                                               |
+| Launch feedback   | `org.gnoblin.LaunchFeedback.Begin` over D-Bus, 3000 ms                                                                                                                                                                                                                                                                               |
+| Preferences       | `previews.enabled`, `previews.prewarm` and `previews.max_megabytes` from `bingux.toml`, through `bingux-config`: the card switches previews off, prepares nearby files in advance only with `prewarm`, and leaves out of that those over the megabyte limit (1 to 20). The worker refuses a file over the limit with its own message |
+| Accent, scheme    | followed by the host                                                                                                                                                                                                                                                                                                                 |
 
 ## Plugin events and exports
 
@@ -261,16 +280,30 @@ search-keys {
 
 ## Not ported
 
-| QML                                                                                                                                             | Reason                                                                                                            |
-| ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Chat transcript, quick chat                                                                                                                     | dead code in the QML (`quickChatEnabled: false`)                                                                  |
-| `shortcut-input` handoff                                                                                                                        | a plugin has the keyboard in the turn it opens                                                                    |
-| Chrome reveal over a fullscreen window                                                                                                          | it depends on layer-shell ordering of other plugins' surfaces; Gnoblin orders them by band                        |
-| Application menu (Open, Pin to dock)                                                                                                            | the model asks for it (`Out::AppMenu`) and no popup draws it yet; the right-click and Menu key do nothing visible |
-| Browser focus handoff after a web result                                                                                                        | not written                                                                                                       |
-| Preview of media and databases                                                                                                                  | the pane shows the file's facts and a message instead of the player and the table                                 |
-| Preview noise texture, page-by-page loading beyond the first four pages, horizontal pan of a zoomed page, the 150 ms fade when the file changes | not written                                                                                                       |
-| Rich text in the preview (Markdown, HTML, CSV)                                                                                                  | shown as plain text with the markup removed                                                                       |
-| File thumbnails                                                                                                                                 | rows show the Files app's icon for the file type                                                                  |
-| Clear button tooltip, horizontal wheel scroll of a long path                                                                                    | not written                                                                                                       |
-| Selection colour of the text field                                                                                                              | the field's own selection colour                                                                                  |
+| QML                                             | Reason                                                                                                                           |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Chat transcript, quick chat                     | dead code in the QML (`quickChatEnabled: false`)                                                                                 |
+| `shortcut-input` handoff                        | a plugin has the keyboard in the turn it opens                                                                                   |
+| Chrome reveal over a fullscreen window          | it depends on layer-shell ordering of other plugins' surfaces; Gnoblin orders them by band                                       |
+| Preview of audio and video (`PreviewMedia.qml`) | the pane draws the file's facts and a message in place of the player: bingux-ui has no playback component (see "The media pane") |
+| `metadata::custom-icon` of a file               | a GIO attribute that nothing in Bingux sets                                                                                      |
+| Selection colour of the text field              | the field's own selection colour                                                                                                 |
+
+Everything else of the QML surface is ported: the application menu (Open, Pin to dock), the clear button's tooltip, horizontal
+wheel scrolling of a long path, the browser focus handoff after a web result, the 150 ms fade when the selected file changes, paging
+of pages as the viewport reaches them, horizontal panning of a zoomed page, rich text (Markdown, HTML, CSV, mail, archive lists), the
+database table pane with its chooser, the viewport's noise texture and file thumbnails.
+
+## The media pane
+
+`PreviewMedia.qml` played the selected audio or video file in the pane (a `MediaPlayer` with seek, volume and a poster). The plugin
+shows the facts and a message instead, because bingux-ui draws no moving picture and plays no sound. The ways to close the gap:
+
+| Option                                                            | What it is                                                                                                                                                                                           | For                                                                                                                                                                                                                | Against                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A playback component in bingux-ui over libmpv's software renderer | `bingux_ui::media_view(path)`: an mpv handle (`bingux-media` already wraps one in `crates/media/src/mpv`) rendering into a pixel buffer that the tree draws as an image, with mpv's own audio output | One engine for the Media app and the pane, every codec, seeking and the first-frame code of `crates/media/src/thumbnail.rs` are there; no GL context in the plugin; a general component the other surfaces can use | libmpv and ffmpeg become run-time dependencies of the shell plugin and decode in its process (a hang in a decoder stalls the card); frame pacing needs the embed root to ask its host for a turn per frame; a software render and copy per frame |
+| The same engine in a helper process                               | the preview worker (or a small Rust helper) decodes and sends raw frames over shared memory; the plugin draws them and sends play, pause and seek                                                    | A decoder crash or hang cannot touch the card; the plugin links nothing new                                                                                                                                        | A second protocol to design and keep; audio comes from the helper, so volume and device follow need their own path; more moving parts to start and stop with the card                                                                            |
+| A poster and a button                                             | the first frame (the thumbnail of this document) and "Open in Media"                                                                                                                                 | Small, no new dependency                                                                                                                                                                                           | Not what the QML did: no playback in the pane                                                                                                                                                                                                    |
+| A compositor-side video node                                      | the host places an external texture (dmabuf) in the card, fed by mpv's GL render                                                                                                                     | No copy, best frame pacing                                                                                                                                                                                         | Needs a Gnoblin node type for external textures and its lifetime rules; the largest piece of work                                                                                                                                                |
+
+The first is the closest to the QML at the least cost; the second is the safest if decoders in the shell's process are unacceptable.
