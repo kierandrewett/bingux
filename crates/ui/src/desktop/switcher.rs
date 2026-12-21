@@ -13,15 +13,16 @@
 
 use freya::prelude::*;
 
+use super::paint;
 use super::{ChromeDraw, popup_card};
 use crate::app_icon::app_icon;
 use crate::component::ComponentName;
 use crate::icons::{Icon, icon};
-use super::paint;
+use crate::motion::use_tween_curve;
 use crate::style::desktop::{DESK_TEXT, DESK_TEXT_STRONG};
 use crate::style::*;
 use crate::surface::use_tokens;
-use crate::motion::use_tween_curve;
+use crate::typography::Ink;
 
 /// The room round the strip's grid, and round each card's content: `Theme.gap`
 /// (`WindowSwitcher.qml:41`).
@@ -40,9 +41,8 @@ pub const CARD_MIN_WIDTH: f32 = 124.0;
 const GRID_WIDTH_UNKNOWN: f32 = 496.0;
 /// The aspect of a window that reports no size (`:243`).
 const UNKNOWN_ASPECT: f32 = 16.0 / 9.0;
-/// The app icon in a card's header and the one standing in for a missing picture (`:604,649`).
+/// The app icon in a card's header (`:604`); the one standing in for a missing picture is the app icon size (`:649`).
 const HEADER_ICON: f32 = 24.0;
-const PLACEHOLDER_ICON: f32 = 36.0;
 /// How strongly the stand-in icon shows (`:651`).
 const PLACEHOLDER_OPACITY: f32 = 0.3;
 /// The size of a badge on the header icon (`:605`).
@@ -336,7 +336,10 @@ impl Component for CardView {
         let place = self.place;
         let press = self.on_press.clone();
         let header = rect()
-            .tw(&tokens, &[flex_row(), items(Align::Center), gap(S2), w_full()])
+            .tw(
+                &tokens,
+                &[flex_row(), items(Align::Center), gap(S2), w_full()],
+            )
             // ui-lint: allow(the header is as tall as the QML's row)
             .height(Size::px(HEADER_HEIGHT))
             .child(header_icon(&self.card, &tokens))
@@ -410,7 +413,7 @@ impl Component for CardView {
                     // ui-lint: allow(the content fills the card inside its padding)
                     .width(Size::px(place.card.width))
                     .height(Size::px(place.card.height))
-                    .padding(CARD_PADDING)
+                    .tw(&tokens, &[p(S2)])
                     .child(header)
                     .child(frame),
             )
@@ -427,7 +430,11 @@ fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
             card.notifications.to_string()
         };
         rect()
-            .position(Position::new_absolute().right(-GRID_GAP / 2.0).top(-GRID_GAP / 2.0))
+            .position(
+                Position::new_absolute()
+                    .right(-GRID_GAP / 2.0)
+                    .top(-GRID_GAP / 2.0),
+            )
             .tw(
                 tokens,
                 &[
@@ -441,14 +448,20 @@ fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
             .min_width(Size::px(BADGE))
             .child(
                 DESK_TEXT_STRONG
-                    .label_filled(tokens, text, Color::WHITE)
+                    .in_ink(Ink::OnDanger)
+                    .label(tokens, text)
+                    // ui-lint: allow(the count is 8 px, below the type scale: AppIcon.qml draws it so)
                     .font_size(8.0)
                     .max_lines(1),
             )
     });
     let audio = card.audio.then(|| {
         rect()
-            .position(Position::new_absolute().right(-GRID_GAP / 2.0).bottom(-GRID_GAP / 2.0))
+            .position(
+                Position::new_absolute()
+                    .right(-GRID_GAP / 2.0)
+                    .bottom(-GRID_GAP / 2.0),
+            )
             .tw(
                 tokens,
                 &[center(), rounded(Radius::Pill), bg(Paint::Accent)],

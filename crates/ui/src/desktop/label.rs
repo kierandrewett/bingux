@@ -8,17 +8,23 @@ use freya::prelude::*;
 
 use super::{ChromeDraw, paint};
 use crate::component::ComponentName;
-use crate::style::desktop::{DESK_HEADING, DESK_TEXT, card_frame, space};
+use crate::style::desktop::{DESK_TEXT, DESK_TEXT_STRONG, card_frame, space};
 use crate::style::*;
 use crate::surface::use_tokens;
-use crate::typography::TextStyle;
+use crate::typography::{Ink, TextStyle};
 
 /// The number's style: `Theme.fontDisplay` at the semibold weight with tabular figures
 /// (`IdentifySurface.qml:274-282`).
 const NUMBER: TextStyle = TextStyle {
     size: TextSize::Banner,
-    weight: FontWeight::SEMI_BOLD,
     tabular: true,
+    ..DESK_TEXT_STRONG
+};
+
+/// The connector's name: the heading's size, regular, in the muted colour (`IdentifySurface.qml:266-272`).
+const NAME: TextStyle = TextStyle {
+    size: TextSize::Lg,
+    ink: Ink::Desk(DeskPaint::Muted),
     ..DESK_TEXT
 };
 
@@ -93,13 +99,7 @@ impl Component for DisplayLabel {
                 ],
             )
             .child(NUMBER.label(&tokens, self.number.to_string()).max_lines(1))
-            .child(
-                DESK_HEADING
-                    .label(&tokens, self.name.clone())
-                    .font_weight(FontWeight::NORMAL)
-                    .color(DeskPaint::Muted.color(&tokens))
-                    .max_lines(1),
-            );
+            .child(NAME.label(&tokens, self.name.clone()).max_lines(1));
         match self.draw {
             ChromeDraw::Host => card,
             ChromeDraw::Tree => card_frame(

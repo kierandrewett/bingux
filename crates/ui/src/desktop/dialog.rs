@@ -14,6 +14,7 @@ use crate::component::ComponentName;
 use crate::style::desktop::{DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, card_frame, space};
 use crate::style::*;
 use crate::surface::use_tokens;
+use crate::typography::{Ink, TextStyle};
 
 /// The card's width unless the dialog says another (`ShellDialogCard.qml:402`).
 pub const DIALOG_WIDTH: f32 = 420.0;
@@ -22,6 +23,11 @@ const TITLE_LINES: usize = 2;
 
 /// The width of a shortcut's keys in [`desk_dialog_row`] (`FirstLoginIntro.qml:170`).
 const KEYS_WIDTH: f32 = 160.0;
+/// The body of the card and what a shortcut does: regular, in the muted colour (`ShellDialogCard.qml`, `FirstLoginIntro.qml:178`).
+const BODY: TextStyle = TextStyle {
+    ink: Ink::Desk(DeskPaint::Muted),
+    ..DESK_TEXT
+};
 
 /// A dialog of `title` and `body`; either may be empty and is then left out.
 pub fn desk_dialog(title: impl Into<String>, body: impl Into<String>) -> DeskDialog {
@@ -162,11 +168,7 @@ impl Component for DeskDialog {
                 .text_overflow(TextOverflow::Ellipsis)
                 .a11y_role(AccessibilityRole::Heading)
         });
-        let body = (!self.body.is_empty()).then(|| {
-            DESK_TEXT
-                .paragraph(&tokens, self.body.clone())
-                .color(DeskPaint::Muted.color(&tokens))
-        });
+        let body = (!self.body.is_empty()).then(|| BODY.paragraph(&tokens, self.body.clone()));
         let buttons = (self.primary.is_some() || self.secondary.is_some()).then(|| {
             let secondary = self.secondary.as_ref().map(|(text, on_press)| {
                 desk_button(text.clone(), on_press.clone()).auto_focus(!primary_first)
@@ -269,11 +271,9 @@ impl Component for DeskDialogRow {
                     .child(DESK_TEXT_STRONG.paragraph(&tokens, self.keys.clone())),
             )
             .child(
-                rect().width(Size::flex(1.0)).child(
-                    DESK_TEXT
-                        .paragraph(&tokens, self.text.clone())
-                        .color(DeskPaint::Muted.color(&tokens)),
-                ),
+                rect()
+                    .width(Size::flex(1.0))
+                    .child(BODY.paragraph(&tokens, self.text.clone())),
             )
     }
 }

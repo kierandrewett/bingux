@@ -36,9 +36,10 @@ struct Shown {
 /// The labels on screen.
 struct LabelsUp {
     popups: Vec<PopupId>,
-    /// Bumped by every request, so the hold timer of an older one does nothing.
-    generation: u64,
 }
+
+/// Runs a closure on the plugin's thread after a delay.
+type After = Rc<dyn Fn(Duration, Box<dyn FnOnce()>)>;
 
 /// The window tools.
 pub struct Tools {
@@ -48,7 +49,7 @@ pub struct Tools {
     desktop: Rc<dyn Desktop>,
     carriers: Carriers,
     caps: Rc<dyn Fn() -> Caps>,
-    after: Rc<dyn Fn(Duration, Box<dyn FnOnce()>)>,
+    after: After,
     queue: RefCell<Queue>,
     dialog: RefCell<Option<Shown>>,
     labels: RefCell<Labels>,
@@ -68,7 +69,7 @@ impl Tools {
         desktop: Rc<dyn Desktop>,
         carriers: Carriers,
         caps: Rc<dyn Fn() -> Caps>,
-        after: Rc<dyn Fn(Duration, Box<dyn FnOnce()>)>,
+        after: After,
     ) -> Rc<Self> {
         Rc::new_cyclic(|me| Self {
             me: me.clone(),
@@ -328,7 +329,7 @@ impl Tools {
                 },
             ));
         }
-        *self.labels_up.borrow_mut() = Some(LabelsUp { popups, generation });
+        *self.labels_up.borrow_mut() = Some(LabelsUp { popups });
         let tools = self.me();
         (self.after)(
             identify::HOLD,

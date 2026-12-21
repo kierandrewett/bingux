@@ -20,8 +20,8 @@ use bingux_shell_host::{
 use bingux_ui::desktop::{
     PopupChrome, SwitcherCard, desktop_scope, flat_desktop_scope, switcher_layout, window_switcher,
 };
+use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::{IntoElement, State, WritableUtils};
-use bingux_ui::embed::{Appearance, EmbedRoot};
 use bingux_ui::theme::{Scheme, Tokens};
 
 use crate::apps::{Apps, GENERIC_ICON};
