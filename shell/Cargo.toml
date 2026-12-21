@@ -5,7 +5,7 @@
 # input filter) gets a workspace of its own.
 [workspace]
 resolver = "3"
-members = ["host", "plugins/hello", "plugins/top-bar"]
+members = ["host", "plugins/hello", "plugins/top-bar", "plugins/wallpaper", "tools/output"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,6 +19,7 @@ gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd58
 # Gnoblin's test compositor and the tree client it speaks, for the contract tests.
 gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee" }
 gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee" }
+gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee" }
 gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee" }
 
 [workspace.lints.rust]

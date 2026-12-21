@@ -14,7 +14,7 @@ when it does not. Source: `shell/bingux/Bsm*.qml`, `Bsm*.js`,
 
 Standalone Gnoblin and Bingux (greetd, `ext-session-lock-v1`, `bingux-lock`)
 are not changed by bsm. In a standalone session the integration code is not
-loaded: the two `Loader`s that start it (`shell.qml`, `Wallpaper.qml`) have
+loaded: the `Loader` that starts it (`shell.qml`) has
 `active: BsmMode.integrated`, which is false.
 
 ### Environment
@@ -109,7 +109,7 @@ each as one `component`:
 
 | Component   | Process (`bingux.lua` autostart)        | Required surfaces                                                    |
 | ----------- | ---------------------------------------- | -------------------------------------------------------------------- |
-| `wallpaper` | `bingux-wallpaper` (`WallpaperShell.qml`) | role `wallpaper`, one on every screen                                |
+| `wallpaper` | the `wallpaper` Gnoblin plugin (`shell/plugins/wallpaper`) | not reported: its surfaces are compositor nodes, not layer-shell surfaces; bsm's `wallpaper` role has no reporter yet |
 | `desktop`   | `bingux` (`shell.qml`)                   | role `bar`; role `dock` when the dock is enabled in the preferences  |
 
 Popouts (`bingux-popouts`: search, window switcher, capture, emoji), tooltips,

@@ -22,12 +22,7 @@ session. The top bar includes a clock, tray, metrics, privacy, input, network,
 audio, and power indicators. Run `bingux-config set desktop.clock_seconds true`
 to show seconds; the clock then redraws
 every second. Bingux is not a compositor and does not modify GNOME Shell UI.
-Right-click empty wallpaper for a menu at the pointer with Open Terminal
-(`xdg-terminal-exec`), Bingux Settings, Display Settings, and Change Background….
-Settings items open the matching pages of [Bingux Settings](settings.md).
-Each item checks its program first. If it is missing, the shell shows a notification
-such as "Could not open Terminal" and leaves no menu open. Escape and an outside click
-dismiss the menu, and it opens on the monitor that was clicked.
+The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)).
 Windows, panels and the dock keep their own pointer menus.
 
 The tray uses `QsMenuAnchor` for left and right menu actions. Pixmap-only tray items, including the disconnected Tailscale item in the validation VM, use a visible local glyph fallback when the layer-shell icon provider cannot render the image URL.
@@ -618,6 +613,31 @@ rows, selection checkmarks and one settings footer. Sound uses Output/Input tabs
 Network keeps saved profiles and VPNs behind Other connections; Bluetooth reveals
 nearby devices only after Add a device. The overview omits the title and close button, and
 Display opens system settings directly.
+
+## Wallpaper
+
+The `wallpaper` plugin (`shell/plugins/wallpaper`, facts in `design/surfaces/wallpaper.md`) draws the picture under the
+windows of every output and opens the desktop menu. Switch it on in `~/.config/gnoblin/config.kdl`:
+
+```kdl
+wallpaper {
+    path "/usr/libexec/bingux/bingux-shell-wallpaper"
+}
+```
+
+- Picture: `desktop.wallpaper` in `bingux.toml` (Settings writes it). An absolute path to a PNG, JPEG or WebP file is shown as it
+  is; a path that cannot be read keeps the picture that is on show. An empty setting uses the GNOME background
+  (`picture-uri-dark`, then `picture-uri`), and another format is converted to a cached PNG with `magick`. With no picture
+  Gnoblin's own background shows. A change of the file is picked up within a second.
+- Size: the picture is decoded at the output's own pixels, covering the output and cropped at the middle. An output over
+  Gnoblin's limits on a buffer (8192 pixels on a side, 32 MiB) is drawn in tiles, never made smaller.
+- Motion: the first picture of an output fades in over 900 ms while it zooms from 1.06 to 1 over 1100 ms; a later picture
+  cross-fades over 600 ms. Reduced motion (`BINGUX_REDUCED_MOTION=1`, Gnoblin's `reduced-motion`, or a renderer with no
+  `program` effects) shows the picture at once. `BINGUX_CONTINUING=1` skips the zoom.
+- Menu: right-click empty desktop. Open Terminal runs `xdg-terminal-exec`; Bingux Settings, Display Settings and Change
+  Background… run `bingux-settings` (or `BINGUX_SETTINGS_BIN`) with no page, `display` and `background`. A program that is missing
+  gives a notification such as "Could not open Terminal". Escape and an outside click close the menu, and it opens on the output
+  that was clicked.
 
 ## Not Responding dialog
 
