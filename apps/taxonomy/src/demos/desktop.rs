@@ -476,6 +476,35 @@ pub const SEGMENTED: &[Spec] = &[Spec::live("Three options", || {
         )
         .into_element(),
     ]))
+}),
+Spec::live("Compact", || {
+    let mut range = use_state(|| "1m".to_string());
+    on_stage(card(vec![
+        segment_rail(
+            vec![("1m".into(), "1m".into()), ("5m".into(), "5m".into())],
+            &range.read().clone(),
+            move |next: String| range.set(next),
+        )
+        .sized(88.0, 28.0)
+        .small_corners()
+        .into_element(),
+    ]))
+})];
+
+pub const PAGE_TABS: &[Spec] = &[Spec::live("Three pages", || {
+    let mut page = use_state(|| "usage".to_string());
+    on_stage(card(vec![
+        page_tabs(
+            vec![
+                ("usage".into(), "Overview".into()),
+                ("processes".into(), "Processes".into()),
+                ("services".into(), "Services".into()),
+            ],
+            &page.read().clone(),
+            move |next: String| page.set(next),
+        )
+        .into_element(),
+    ]))
 })];
 
 pub const SEEK_SLIDER: &[Spec] = &[

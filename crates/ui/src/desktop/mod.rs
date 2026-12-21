@@ -33,6 +33,7 @@ mod symbolic;
 mod status;
 mod symbolic_set;
 mod table;
+mod tabs;
 mod tooltip;
 
 #[cfg(all(test, feature = "testing"))]
@@ -47,9 +48,10 @@ pub use control::{
 };
 pub use count::{AnimatedCount, animated_count};
 pub use graph::{
-    GraphSeries, MetricGraph, metric_graph, nearest as graph_nearest, peak as graph_peak,
-    rate_maximum, segments as graph_segments, window as graph_window,
+    GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
+    metric_graph, rate_maximum,
 };
+pub use tabs::{PageTabs, page_tabs};
 pub use marquee::{MarqueeText, marquee_text};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
@@ -60,7 +62,8 @@ pub use status::{
     activity_indicator_width, notification_badge, status_indicator,
 };
 pub use table::{
-    DeskColumn, DeskHeading, DeskTable, HEADING_HEIGHT, column_widths, desk_table, step as table_step, table_text,
+    DeskColumn, DeskHeading, DeskTable, HEADING_HEIGHT, column_widths, desk_table, table_step,
+    table_text, table_text_end,
 };
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 

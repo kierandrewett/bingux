@@ -181,6 +181,9 @@ pub enum Radius {
     Search,
     /// The desktop table's heading row, its rows and the ends of its headings (`DataTable.qml`, `TableRowSurface.qml`): 6 px.
     Table,
+    /// The rail of a compact segmented control (`SegmentedControl.radius` with `buttonRadius: 4`): 6 px, around
+    /// [`Radius::Mark`] segments.
+    Well,
 }
 
 /// Bits of the window corner radius in force (12 px until a host sets one).
@@ -216,6 +219,7 @@ impl Radius {
             Radius::Rail => 9.0,
             Radius::Search => 18.0,
             Radius::Table => 6.0,
+            Radius::Well => 6.0,
         }
     }
 
@@ -260,6 +264,8 @@ pub enum TextSize {
     Lead,
     /// A processor or battery figure (`ProcessorDetails.qml`): 24 px.
     Stat,
+    /// The scale and axis text of a metric graph and a processor core (`SystemPerformance.qml`, `ProcessorDetails.qml`): 10 px.
+    Micro,
     /// A large readout of a metric graph (`SystemPerformance.qml`): 26 px, `RollingNumber`'s
     /// default size.
     Metric,
@@ -292,6 +298,7 @@ impl TextSize {
             TextSize::Dense => (12.0, 12.0),
             TextSize::Search => (19.0, 19.0),
             TextSize::Lead => (20.0, 20.0),
+            TextSize::Micro => (10.0, 10.0),
             TextSize::Stat => (24.0, 24.0),
             TextSize::Metric => (26.0, 26.0),
         }

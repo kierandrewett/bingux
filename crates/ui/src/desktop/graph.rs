@@ -97,7 +97,7 @@ fn valid(value: Option<f64>) -> Option<f64> {
 }
 
 /// The runs of consecutive valid points of `points`, none of them more than [`GAP_MS`] from the last (`History.segments`).
-pub fn segments(points: &[(f64, Option<f64>)]) -> Vec<Vec<(f64, f64)>> {
+pub fn graph_segments(points: &[(f64, Option<f64>)]) -> Vec<Vec<(f64, f64)>> {
     let mut result = Vec::new();
     let mut segment: Vec<(f64, f64)> = Vec::new();
     for &(at, value) in points {
@@ -119,7 +119,7 @@ pub fn segments(points: &[(f64, Option<f64>)]) -> Vec<Vec<(f64, f64)>> {
 }
 
 /// The points inside the window that ends at `end` and lasts `duration` (`History.windowPoints`).
-pub fn window(points: &[(f64, Option<f64>)], end: f64, duration: f64) -> Vec<(f64, Option<f64>)> {
+pub fn graph_window(points: &[(f64, Option<f64>)], end: f64, duration: f64) -> Vec<(f64, Option<f64>)> {
     points
         .iter()
         .copied()
@@ -128,7 +128,7 @@ pub fn window(points: &[(f64, Option<f64>)], end: f64, duration: f64) -> Vec<(f6
 }
 
 /// The time of the point nearest to `at` when it is within [`INSPECT_MS`] (`History.nearest`).
-pub fn nearest(points: &[(f64, Option<f64>)], at: f64) -> Option<f64> {
+pub fn graph_nearest(points: &[(f64, Option<f64>)], at: f64) -> Option<f64> {
     let found = points
         .iter()
         .map(|(time, _)| *time)
@@ -137,7 +137,7 @@ pub fn nearest(points: &[(f64, Option<f64>)], at: f64) -> Option<f64> {
 }
 
 /// The most a series reaches in the window, over valid points (`History.peak`).
-pub fn peak(points: &[(f64, Option<f64>)]) -> f64 {
+pub fn graph_peak(points: &[(f64, Option<f64>)]) -> f64 {
     points
         .iter()
         .filter_map(|(_, value)| valid(*value))
@@ -147,7 +147,7 @@ pub fn peak(points: &[(f64, Option<f64>)]) -> f64 {
 /// The scale of a graph with no fixed maximum: the next power of two above the peak of its series, at least 1024
 /// (`History.rateMaximum`).
 pub fn rate_maximum(series: &[&[(f64, Option<f64>)]]) -> f64 {
-    let top = series.iter().map(|points| peak(points)).fold(1024.0, f64::max);
+    let top = series.iter().map(|points| graph_peak(points)).fold(1024.0, f64::max);
     2f64.powf(top.log2().ceil())
 }
 
@@ -252,10 +252,10 @@ fn scene(
         }
     }
     for (index, series) in graph.series.iter().enumerate() {
-        let windowed = window(&series.points, graph.end, graph.duration);
+        let windowed = graph_window(&series.points, graph.end, graph.duration);
         let colour = series.ink.color(tokens);
         let hex = format!("#{:02x}{:02x}{:02x}", colour.r(), colour.g(), colour.b());
-        for segment in segments(&windowed) {
+        for segment in graph_segments(&windowed) {
             if series.fill && segment.len() > 1 {
                 let id = format!("f{index}");
                 defs.push_str(&linear_gradient_user_space(
@@ -333,9 +333,9 @@ impl Component for MetricGraph {
         let inspected = if self.detailed && width > 0.0 {
             pointer().and_then(|x| {
                 let first = self.series.first()?;
-                let windowed = window(&first.points, self.end, self.duration);
+                let windowed = graph_window(&first.points, self.end, self.duration);
                 let at = self.end - self.duration + f64::from(x) / f64::from(width.max(1.0)) * self.duration;
-                nearest(&windowed, at)
+                graph_nearest(&windowed, at)
             })
         } else {
             None
@@ -350,7 +350,7 @@ impl Component for MetricGraph {
             && self
                 .series
                 .first()
-                .is_none_or(|series| window(&series.points, self.end, self.duration).len() < 2);
+                .is_none_or(|series| graph_window(&series.points, self.end, self.duration).len() < 2);
         let picture: Element = if width > 0.0 {
             let svg = scene(self, &tokens, width, self.height, inspected);
             SvgViewer::new((svg.clone(), Bytes::from(svg)))
@@ -413,7 +413,7 @@ mod tests {
             (6000.0, Some(3.0)),
             (20_000.0, Some(4.0)),
         ]);
-        let runs = segments(&data);
+        let runs = graph_segments(&data);
         assert_eq!(runs.len(), 3);
         assert_eq!(runs[0], [(0.0, 1.0), (2000.0, 2.0)]);
         assert_eq!(runs[1], [(6000.0, 3.0)]);
@@ -423,22 +423,22 @@ mod tests {
     #[test]
     fn a_negative_or_not_a_number_value_is_not_plotted() {
         let data = points(&[(0.0, Some(-1.0)), (1000.0, Some(f64::NAN)), (2000.0, Some(5.0))]);
-        assert_eq!(segments(&data), [vec![(2000.0, 5.0)]]);
+        assert_eq!(graph_segments(&data), [vec![(2000.0, 5.0)]]);
     }
 
     #[test]
     fn the_window_keeps_what_is_inside_it() {
         let data = points(&[(0.0, Some(1.0)), (50_000.0, Some(2.0)), (70_000.0, Some(3.0))]);
-        assert_eq!(window(&data, 60_000.0, 60_000.0).len(), 2);
-        assert_eq!(window(&data, 60_000.0, 5_000.0).len(), 0);
+        assert_eq!(graph_window(&data, 60_000.0, 60_000.0).len(), 2);
+        assert_eq!(graph_window(&data, 60_000.0, 5_000.0).len(), 0);
     }
 
     #[test]
     fn the_pointer_inspects_the_nearest_point_within_two_and_a_half_seconds() {
         let data = points(&[(0.0, Some(1.0)), (5000.0, Some(2.0))]);
-        assert_eq!(nearest(&data, 1000.0), Some(0.0));
-        assert_eq!(nearest(&data, 3000.0), Some(5000.0));
-        assert_eq!(nearest(&points(&[(0.0, Some(1.0))]), 10_000.0), None);
+        assert_eq!(graph_nearest(&data, 1000.0), Some(0.0));
+        assert_eq!(graph_nearest(&data, 3000.0), Some(5000.0));
+        assert_eq!(graph_nearest(&points(&[(0.0, Some(1.0))]), 10_000.0), None);
     }
 
     #[test]

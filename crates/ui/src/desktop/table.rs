@@ -197,7 +197,7 @@ pub fn column_widths(columns: &[DeskColumn], width: f32) -> Vec<f32> {
 }
 
 /// Where the keyboard cursor goes for `key` from `at` among `count` rows, a page being `page` rows.
-pub fn step(at: Option<usize>, count: usize, key: &NamedKey, page: usize) -> Option<usize> {
+pub fn table_step(at: Option<usize>, count: usize, key: &NamedKey, page: usize) -> Option<usize> {
     if count == 0 {
         return None;
     }
@@ -460,7 +460,7 @@ fn key_down<T: 'static>(
         }
         Key::Named(named) => {
             let page = ((view / row_height) as usize).max(1);
-            let Some(to) = step(at, count, named, page) else {
+            let Some(to) = table_step(at, count, named, page) else {
                 return false;
             };
             // The first press of an arrow with no cursor lands on the cursor's start, not one past it.
@@ -801,6 +801,22 @@ pub fn table_text(tokens: &Tokens, style: TextStyle, text: impl Into<String>) ->
         .into()
 }
 
+/// [`table_text`] with the text at the trailing edge, for a numeric column (`ProcessTable.qml`: `Cell`, `Text.AlignRight`).
+pub fn table_text_end(tokens: &Tokens, style: TextStyle, text: impl Into<String>) -> Element {
+    rect()
+        .width(Size::fill())
+        .tw(tokens, &[px(space::TABLE_PAD)])
+        .child(
+            style
+                .label(tokens, text)
+                .width(Size::fill())
+                .text_align(TextAlign::Right)
+                .max_lines(1)
+                .text_overflow(TextOverflow::Ellipsis),
+        )
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -818,11 +834,11 @@ mod tests {
 
     #[test]
     fn the_cursor_stops_at_the_ends_and_pages_by_rows() {
-        assert_eq!(step(Some(2), 5, &NamedKey::ArrowDown, 3), Some(3));
-        assert_eq!(step(Some(4), 5, &NamedKey::ArrowDown, 3), Some(4));
-        assert_eq!(step(Some(0), 5, &NamedKey::ArrowUp, 3), Some(0));
-        assert_eq!(step(Some(1), 5, &NamedKey::End, 3), Some(4));
-        assert_eq!(step(Some(4), 5, &NamedKey::PageUp, 3), Some(1));
-        assert_eq!(step(None, 0, &NamedKey::Home, 3), None);
+        assert_eq!(table_step(Some(2), 5, &NamedKey::ArrowDown, 3), Some(3));
+        assert_eq!(table_step(Some(4), 5, &NamedKey::ArrowDown, 3), Some(4));
+        assert_eq!(table_step(Some(0), 5, &NamedKey::ArrowUp, 3), Some(0));
+        assert_eq!(table_step(Some(1), 5, &NamedKey::End, 3), Some(4));
+        assert_eq!(table_step(Some(4), 5, &NamedKey::PageUp, 3), Some(1));
+        assert_eq!(table_step(None, 0, &NamedKey::Home, 3), None);
     }
 }

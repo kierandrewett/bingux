@@ -132,6 +132,10 @@ impl Applications {
             }
         }
         let first = names.first()?.to_lowercase();
+        // An alias two entries share names neither of them, here as above.
+        if self.index.aliases.contains_key(&first) {
+            return None;
+        }
         match self.index.by_tail.get(&first).map(Vec::as_slice) {
             Some([only]) => Some(only),
             _ => None,

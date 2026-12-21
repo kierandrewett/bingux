@@ -4,10 +4,14 @@
 
 use std::rc::Rc;
 
+use bingux_ui::desktop::segment_rail;
 use bingux_ui::embed::view::*;
 use bingux_ui::icons::Icon;
-use bingux_ui::prelude::{menu_item, segmented, use_tokens};
-use bingux_ui::style::{Align, DESK_HEADING, S3, Tw, flex_col, flex_row, gap, items, w_full};
+use bingux_ui::prelude::{menu_item, use_tokens};
+use bingux_ui::style::{
+    Align, DESK_SMALL_STRONG, S3, Tw, flex_col, flex_row, gap, h_flex, h_full, items, justify,
+    w_full,
+};
 
 use super::process_table::ProcessTable;
 use super::state_message::{StateMessage, Tone};
@@ -40,7 +44,7 @@ impl Component for ServicesPage {
         );
         let scope = {
             let choose = Rc::clone(&actions);
-            segmented(
+            segment_rail(
                 [Scope::User, Scope::System]
                     .into_iter()
                     .map(|scope| (scope.name().to_owned(), scope.name().to_owned()))
@@ -55,14 +59,19 @@ impl Component for ServicesPage {
                     choose.services(ServicesCommand::Scope(scope));
                 },
             )
+            .sized(116.0, 30.0)
         };
         let heading = rect()
-            .tw(&tokens, &[flex_row(), items(Align::Center), w_full()])
-            .child(
-                rect()
-                    .width(Size::flex(1.0))
-                    .child(DESK_HEADING.label(&tokens, "Services")),
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    items(Align::Center),
+                    justify(Align::Between),
+                    w_full(),
+                ],
             )
+            .child(DESK_SMALL_STRONG.label(&tokens, "Services"))
             .child(scope);
         let menu_actions = Rc::clone(&actions);
         let menu: super::process_table::MenuFn = Rc::new(move |units: &[String]| {
@@ -86,8 +95,7 @@ impl Component for ServicesPage {
             let retry = Rc::clone(&actions);
             // A list that could not be read is not an empty list: the message takes the table's place.
             rect()
-                .width(Size::fill())
-                .height(Size::px(360.0))
+                .tw(&tokens, &[w_full(), h_flex()])
                 .child(
                     StateMessage::new(Tone::Danger, "Could not read services")
                         .detail(format!(
@@ -107,8 +115,7 @@ impl Component for ServicesPage {
                 .into_element()
         } else {
             rect()
-                .width(Size::fill())
-                .height(Size::px(360.0))
+                .tw(&tokens, &[w_full(), h_flex()])
                 .child(ProcessTable {
                     mode: Mode::Services,
                     total: view.units.len(),
@@ -119,7 +126,7 @@ impl Component for ServicesPage {
                 .into_element()
         };
         rect()
-            .tw(&tokens, &[flex_col(), gap(S3), w_full()])
+            .tw(&tokens, &[flex_col(), gap(S3), w_full(), h_full()])
             .child(heading)
             .maybe_child((!view.action_error.is_empty()).then(|| {
                 StateMessage::new(Tone::Danger, view.action_error.clone())

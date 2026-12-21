@@ -105,6 +105,8 @@ struct Open {
     id: PopupId,
     /// Where the card's top left is, in global logical pixels.
     origin: (f64, f64),
+    /// The control the card hangs from, in global logical pixels.
+    anchor: Rect,
 }
 
 /// The card that is up, if any.
@@ -211,6 +213,7 @@ impl Popups {
             panel,
             id,
             origin: (rect.x, rect.y),
+            anchor: card.anchor,
         });
         self.notify.opened(panel);
     }
@@ -232,6 +235,20 @@ impl Popups {
             place.handle.close_popup(open.id);
         }
         self.notify.closed(open.panel);
+    }
+
+    /// Gives the open card of `panel` the size `size_for` makes of the room under its control, keeping it where it hangs.
+    pub fn resize(&self, panel: Panel, size_for: impl FnOnce(f64) -> (f64, f64)) {
+        let open = self.open.borrow();
+        let Some(open) = open.as_ref().filter(|open| open.panel == panel) else {
+            return;
+        };
+        let place = self.place.borrow();
+        let Some(place) = place.as_ref() else {
+            return;
+        };
+        let room = layout::max_popup_height(place.output_rect(), open.anchor);
+        place.handle.resize_popup(open.id, size_for(room));
     }
 }
 

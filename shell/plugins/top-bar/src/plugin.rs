@@ -407,12 +407,12 @@ impl Plugin {
                 }
             }
             "metrics" => {
-                let customising = ctx.model().metrics_view.peek().customising;
+                let view = *ctx.model().metrics_view.peek();
                 let room = layout::max_popup_height(
                     place_output(&self.popups).unwrap_or(Rect::new(0.0, 0.0, 1920.0, 1080.0)),
                     global,
                 );
-                let size = crate::ui::metrics::size(customising, room);
+                let size = crate::ui::metrics::size(view, room);
                 Card {
                     panel: Panel::Metrics,
                     name: "metrics",
@@ -557,6 +557,9 @@ impl Actions for Plugin {
                 let mut view = *state.peek();
                 view.page = page;
                 state.set(view);
+                self.popups.resize(Panel::Metrics, |room| {
+                    crate::ui::metrics::size(view, room)
+                });
                 if page == crate::ui::metrics::Page::Services {
                     let scope = self.hub.model.services.peek().scope;
                     self.services.send(crate::services::Request::List(scope));

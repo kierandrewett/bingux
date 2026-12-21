@@ -6,13 +6,13 @@ use std::rc::Rc;
 
 use bingux_ui::app_icon::app_icon;
 use bingux_ui::desktop::{
-    AnchorRect, DeskColumn, DeskHeading, desk_table, symbolic_icon, table_text,
+    AnchorRect, DeskColumn, DeskHeading, desk_table, symbolic_icon, table_text_end,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::{MenuItem, Selection, search_field, use_tokens};
 use bingux_ui::style::{
-    Align, DESK_CAPTION, DESK_TEXT, DeskPaint, IconSize, S2, S3, Tw, flex_col, flex_row, gap,
-    items, w_full,
+    Align, DESK_CAPTION, DESK_SMALL, DeskPaint, IconSize, S2, S3, TextSize, Tw, flex_col, flex_row,
+    gap, grow_children, items, w_full,
 };
 use bingux_ui::typography::{Ink, TextStyle};
 
@@ -165,7 +165,13 @@ impl Component for ProcessTable {
                 rect()
                     .tw(
                         &tokens,
-                        &[flex_row(), items(Align::Center), gap(S2), w_full()],
+                        &[
+                            flex_row(),
+                            items(Align::Center),
+                            gap(S2),
+                            w_full(),
+                            grow_children(),
+                        ],
                     )
                     .child(
                         rect().width(Size::flex(1.0)).child(
@@ -196,7 +202,7 @@ impl Component for ProcessTable {
 fn cells(mode: Mode, record: &Record, tokens: &bingux_ui::theme::Tokens) -> Vec<Element> {
     let numeric = TextStyle {
         tabular: true,
-        ..DESK_TEXT
+        ..DESK_SMALL
     };
     let name = rect()
         .width(Size::fill())
@@ -224,14 +230,17 @@ fn cells(mode: Mode, record: &Record, tokens: &bingux_ui::theme::Tokens) -> Vec<
                 .width(Size::flex(1.0))
                 .spacing(3.0)
                 .child(
-                    DESK_TEXT
+                    DESK_SMALL
                         .label(tokens, record.name.clone())
                         .max_lines(1)
                         .text_overflow(TextOverflow::Ellipsis),
                 )
                 .maybe_child(
                     (mode == Mode::Services && !record.description.is_empty()).then(|| {
-                        DESK_CAPTION
+                        TextStyle {
+                            size: TextSize::Xs,
+                            ..DESK_CAPTION
+                        }
                             .label(tokens, record.description.clone())
                             .max_lines(1)
                             .text_overflow(TextOverflow::Ellipsis)
@@ -257,7 +266,7 @@ fn cells(mode: Mode, record: &Record, tokens: &bingux_ui::theme::Tokens) -> Vec<
                 .width(Size::flex(1.0))
                 .padding((0.0, 0.0, 0.0, 6.0))
                 .child(
-                    DESK_TEXT
+                    DESK_SMALL
                         .in_ink(Ink::Desk(tone_paint(tone)))
                         .label(tokens, records::state_name(&record.state))
                         .max_lines(1)
@@ -269,15 +278,15 @@ fn cells(mode: Mode, record: &Record, tokens: &bingux_ui::theme::Tokens) -> Vec<
         Mode::Services => vec![name, state],
         Mode::Processes => vec![
             name,
-            table_text(
+            table_text_end(
                 tokens,
                 numeric,
                 record
                     .cpu
                     .map_or_else(|| "\u{2014}".to_owned(), |cpu| format!("{cpu:.1}%")),
             ),
-            table_text(tokens, numeric, readout::format_bytes(record.memory)),
-            table_text(tokens, numeric, record.pid.to_string()),
+            table_text_end(tokens, numeric, readout::format_bytes(record.memory)),
+            table_text_end(tokens, numeric, record.pid.to_string()),
             state,
         ],
     }

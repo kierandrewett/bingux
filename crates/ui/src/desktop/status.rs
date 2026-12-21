@@ -352,7 +352,7 @@ impl Component for ActivityIndicator {
             .background(if self.filled {
                 activity
             } else {
-                Color::TRANSPARENT
+                Paint::Transparent.color(&tokens)
             })
             .maybe(focus() == Focus::Keyboard && self.interactive, |face| {
                 // ui-lint: allow(the focus ring is one inner pixel all round in the text colour)

@@ -866,8 +866,11 @@ impl Component for CountingBar {
             .horizontal()
             .child(
                 rect()
+                    // ui-lint: allow(a test box of a fixed size and colour to press)
                     .width(Size::px(60.0))
+                    // ui-lint: allow(a test box of a fixed size and colour to press)
                     .height(Size::px(40.0))
+                    // ui-lint: allow(a test box of a fixed size and colour to press)
                     .background(Color::from_rgb(200, 40, 40))
                     .on_pointer_down(move |_: Event<PointerEventData>| *count.write() += 1),
             )
@@ -1162,11 +1165,13 @@ impl Component for Gauge {
         let width = crate::motion::use_tween(self.0 as f32, 180) * 2.0;
         rect()
             .horizontal()
+            // ui-lint: allow(a test row spaced by a fixed gap)
             .spacing(8.0)
             .child(crate::desktop::animated_count(self.0).format(|count| format!("{count}%")))
             .child(
                 rect()
                     .width(Size::px(width))
+                    // ui-lint: allow(a test bar whose width follows an animation)
                     .height(Size::px(6.0))
                     .tw(&tokens, &[bg(Paint::Accent)]),
             )

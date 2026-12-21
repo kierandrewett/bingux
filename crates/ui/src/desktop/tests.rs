@@ -370,6 +370,11 @@ fn the_sizes_are_themes() {
     assert_eq!(Radius::Search.px(), 18.0, "searchCardRadius");
     assert_eq!(Radius::Table.px(), 6.0, "DataTable heading and row radius");
     assert_eq!(
+        Radius::Well.px(),
+        Radius::Mark.px() + 2.0,
+        "a compact SegmentedControl: buttonRadius 4, radius buttonRadius + 2"
+    );
+    assert_eq!(
         inset_radius(20.0, 12.0),
         Radius::Inner.px(),
         "menuWidgetRadius: insetRadius(cardRadius, padding)"

@@ -8,6 +8,7 @@
 pub mod bar;
 pub mod calendar;
 pub mod metrics;
+pub mod overview;
 pub mod process_table;
 pub mod services;
 pub mod state_message;

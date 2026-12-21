@@ -847,6 +847,7 @@ pub const MOTION: &[Spec] = &[
                     ),
             )
             .child(
+                // ui-lint: allow(a stage of a fixed width to slide pages across)
                 rect().width(Size::px(240.0)).child(
                     slide_pages(
                         page() as u64,
@@ -855,6 +856,7 @@ pub const MOTION: &[Spec] = &[
                             format!("Page {}, with a line of text that fills the width of the box.", page()),
                         ),
                     )
+                    // ui-lint: allow(the slide direction of the pages, not a box's layout direction)
                     .direction(side()),
                 ),
             )
