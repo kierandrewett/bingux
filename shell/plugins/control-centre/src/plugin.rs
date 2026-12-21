@@ -1,0 +1,1217 @@
+//! The plugin: the card, what opens it, the services behind it and the answers to what it asks.
+//!
+//! The card is a popup of the host on the overlay band, opened under the control the bar names in a `bingux.panel.request`. It
+//! is one embed root whose height follows its content: the root reports how tall it turned out and the plugin resizes the
+//! popup. The card is on the output the bar is on (`design/shell.md`, "Decisions").
+
+use std::cell::{Cell, RefCell};
+use std::process::{Child, Command, Stdio};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use bingux_shell_host::embed::EmbedContent;
+use bingux_shell_host::{
+    Attach, Band, Blur, Border, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input,
+    Look, Motion, Nid, Placeholder, PopupId, PopupMotion, PopupSpec, Rect, Rgba, Size, SurfaceSpec,
+    Waker,
+};
+use bingux_ui::desktop::desktop_scope;
+use bingux_ui::embed::Appearance;
+use bingux_ui::embed::view::*;
+use bingux_ui::prelude::use_tokens;
+use bingux_ui::style::{DeskPaint, Paint, Tw, bg, clip};
+use gnoblin::services::Val;
+use gnoblin::{Gnoblin, Host, LogLevel};
+
+use crate::events::{self, Action};
+use crate::model::{Hub, Model, Page, SessionAction};
+use crate::placement;
+use crate::prefs;
+use crate::sources::{self, Services};
+use crate::ui::{Actions, Ctx, MediaAction, Root};
+use crate::work::{self, Queue};
+
+/// How often the plugin looks at what the workers answered and at its timers.
+const TICK_MS: u32 = 50;
+/// How often the network link is read (`SystemIndicators.qml:171`).
+const LINK_EVERY: Duration = Duration::from_secs(5);
+/// How often the optional tiles' services are read while the card is open (`tick`, 4 s).
+const CONTROLS_EVERY: Duration = Duration::from_secs(4);
+/// How often the network page reads again while it is open (`Timer`, 10 s).
+const NETWORK_EVERY: Duration = Duration::from_secs(10);
+/// How often the media position is read while the card is open and something plays.
+const MEDIA_EVERY: Duration = Duration::from_secs(1);
+/// The black overlay of a session action fades in over 300 ms, waits 50 ms and asks (`SessionPower.qml:93-125`).
+const FADE_OUT: Duration = Duration::from_millis(300);
+const FADE_PAUSE: Duration = Duration::from_millis(50);
+/// How long the overlay waits for the session to end before it gives up, and after a suspend.
+const RECOVER: Duration = Duration::from_secs(10);
+const RECOVER_AFTER_SUSPEND: Duration = Duration::from_millis(1500);
+
+/// The look of the card (`ShellPopup.qml`, `PanelOutline.qml`): radius 20, a 1 px outline inside the edge, a 1 px black stroke
+/// outside it, and the blur behind. There is no shadow of the card's own: the QML draws none for the Control Centre.
+pub fn card_look(flat: bool) -> Look {
+    Look {
+        radius: 20.0,
+        background: None,
+        shadows: Vec::new(),
+        borders: vec![
+            Border {
+                width: 1.0,
+                offset: 0.0,
+                colour: Rgba::new(80, 80, 80, 191),
+                inset: true,
+            },
+            Border {
+                width: 1.0,
+                offset: 0.0,
+                colour: Rgba::new(0, 0, 0, 128),
+                inset: false,
+            },
+        ],
+        blur: (!flat).then(Blur::default),
+    }
+}
+
+/// How the card appears and goes: it fades in over 160 ms and out over 120 ms along out cubic (`Theme.popupOpenMotion`,
+/// `Theme.popupCloseMotion`). The QML also scales it from 0.9 about its top middle; Gnoblin has no transform pivot yet, so
+/// the card fades only (see `design/surfaces/control-centre.md`, "Blocked").
+pub fn card_motion() -> PopupMotion {
+    PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: Some((0.12, Curve::OutCubic)),
+    }
+}
+
+/// A host-drawn card around `content`: the translucent fill 1 px inside the edge, clipped to the corners.
+fn card(content: impl IntoElement) -> Element {
+    let tokens = use_tokens();
+    rect()
+        .expanded()
+        .padding(1.0)
+        .child(
+            rect()
+                .expanded()
+                .tw(&tokens, &[clip(), bg(Paint::Desk(DeskPaint::Popup))])
+                .child(content),
+        )
+        .into_element()
+}
+
+/// The card's root as the popup draws it.
+#[derive(Clone, PartialEq)]
+struct Card {
+    ctx: Ctx,
+}
+
+impl Component for Card {
+    fn render(&self) -> impl IntoElement {
+        card(Root {
+            ctx: self.ctx.clone(),
+        })
+    }
+}
+
+struct Open {
+    id: PopupId,
+    output: Rect,
+    anchor: Option<Rect>,
+    height: f64,
+    rect: Rect,
+}
+
+struct Run {
+    action: SessionAction,
+    started: Instant,
+    asked: bool,
+    deadline: Option<Instant>,
+}
+
+/// What the plugin owns.
+pub struct Plugin {
+    host: Option<Host>,
+    hub: Hub,
+    model: Model,
+    queue: Queue,
+    services: RefCell<Services>,
+    handle: RefCell<Option<Handle>>,
+    flat: Cell<bool>,
+    open: RefCell<Option<Open>>,
+    measured: Rc<Cell<f32>>,
+    me: RefCell<Weak<Plugin>>,
+    state_dir: std::path::PathBuf,
+    prefs_configured: Cell<bool>,
+    awake: RefCell<Option<Child>>,
+    scan: RefCell<Option<Arc<AtomicBool>>>,
+    fades: RefCell<Vec<Nid>>,
+    run: RefCell<Option<Run>>,
+    outcome: (Sender<bool>, Receiver<bool>),
+    last: RefCell<Timers>,
+    ctx: RefCell<Option<Ctx>>,
+}
+
+#[derive(Default)]
+struct Timers {
+    link: Option<Instant>,
+    controls: Option<Instant>,
+    network: Option<Instant>,
+    media: Option<Instant>,
+}
+
+fn due(slot: &mut Option<Instant>, every: Duration, now: Instant) -> bool {
+    if slot.is_none_or(|last| now.duration_since(last) >= every) {
+        *slot = Some(now);
+        true
+    } else {
+        false
+    }
+}
+
+impl Plugin {
+    pub fn new(host: Option<Host>, hub: Hub, state_dir: std::path::PathBuf) -> Rc<Self> {
+        let measured = Rc::new(Cell::new(0.0_f32));
+        let plugin = Rc::new(Self {
+            host,
+            model: hub.model,
+            hub,
+            queue: Queue::new(),
+            services: RefCell::default(),
+            handle: RefCell::default(),
+            flat: Cell::new(false),
+            open: RefCell::default(),
+            measured: Rc::clone(&measured),
+            me: RefCell::default(),
+            state_dir,
+            prefs_configured: Cell::new(false),
+            awake: RefCell::default(),
+            scan: RefCell::default(),
+            fades: RefCell::default(),
+            run: RefCell::default(),
+            outcome: channel(),
+            last: RefCell::default(),
+            ctx: RefCell::default(),
+        });
+        *plugin.me.borrow_mut() = Rc::downgrade(&plugin);
+        let actions: Rc<dyn Actions> = plugin.clone();
+        *plugin.ctx.borrow_mut() = Some(Ctx {
+            model: plugin.model,
+            actions,
+            height: measured,
+        });
+        plugin
+    }
+
+    pub fn set_services(&self, services: Services) {
+        *self.services.borrow_mut() = services;
+    }
+
+    /// Reads the preferences into the model.
+    pub fn read_prefs(&self) {
+        let loaded = prefs::load(&self.state_dir);
+        self.prefs_configured.set(loaded.configured);
+        self.hub.data(|data| {
+            data.shown = loaded.shown;
+            data.order = loaded.order;
+            data.awake_available = work::awake_available();
+        });
+    }
+
+    pub fn install<S: bingux_shell_host::Stage>(
+        self: &Rc<Self>,
+        shell: &mut bingux_shell_host::Shell<S>,
+    ) {
+        *self.handle.borrow_mut() = Some(shell.handle());
+        let caps = Caps::read(shell.stage());
+        self.flat.set(!caps.program);
+        self.hub.attach(shell.waker());
+        // The black overlay of a session action: one per output, clear until it is asked to fade in.
+        let mut spec = SurfaceSpec::new(
+            "bingux-session-fade",
+            Band::Overlay,
+            bingux_shell_host::Anchor {
+                top: true,
+                right: true,
+                bottom: true,
+                left: true,
+            },
+            Size::default(),
+        );
+        spec.input = false;
+        let plugin = Rc::clone(self);
+        shell.add_surface(
+            spec,
+            Box::new(move |attach: &Attach| -> Box<dyn Content> {
+                plugin.fades.borrow_mut().push(attach.node);
+                attach.handle.set_number(attach.node, "opacity", 0.0);
+                Box::new(Placeholder::new(
+                    Rgba::new(0, 0, 0, 255),
+                    Vec::new(),
+                    "Session fade",
+                    |_| {},
+                    |_| {},
+                ))
+            }),
+        );
+    }
+
+    fn handle(&self) -> Option<Handle> {
+        self.handle.borrow().clone()
+    }
+
+    fn ctx(&self) -> Ctx {
+        self.ctx
+            .borrow()
+            .clone()
+            .expect("the context is made with the plugin")
+    }
+
+    /// Whether the card is up.
+    pub fn is_open(&self) -> bool {
+        self.open.borrow().is_some()
+    }
+
+    fn emit(&self, name: &str) {
+        let Some(host) = &self.host else { return };
+        if let Err(error) = host.emit_event(name, &events::own()) {
+            host.log_at(
+                LogLevel::Warn,
+                &format!("control-centre: an event could not be sent: {error}"),
+            );
+        }
+    }
+
+    /// The output whose rectangle holds the point, else the primary one.
+    fn output_at(&self, name: &str, anchor: Option<Rect>) -> Option<Rect> {
+        let outputs = self.host.as_ref()?.outputs().ok()?;
+        let rect_of = |output: &gnoblin::tree::Screen| {
+            Rect::new(
+                output.get_f64("x").unwrap_or(0.0),
+                output.get_f64("y").unwrap_or(0.0),
+                output.get_f64("width").unwrap_or(0.0),
+                output.get_f64("height").unwrap_or(0.0),
+            )
+        };
+        if !name.is_empty()
+            && let Some(output) = outputs
+                .iter()
+                .find(|output| output.get_text("name").as_deref().ok() == Some(name))
+        {
+            return Some(rect_of(output));
+        }
+        if let Some(anchor) = anchor
+            && let Some(found) = outputs.iter().map(rect_of).find(|rect| {
+                rect.contains(
+                    anchor.x + anchor.width / 2.0,
+                    anchor.y + anchor.height / 2.0,
+                )
+            })
+        {
+            return Some(found);
+        }
+        let output = outputs
+            .iter()
+            .find(|output| output.get_bool("primary").unwrap_or(false))
+            .or_else(|| outputs.first())?;
+        Some(rect_of(output))
+    }
+
+    /// Opens the card under `anchor`.
+    pub fn open(self: &Rc<Self>, anchor: Option<Rect>, output_name: &str) {
+        if self.is_open() {
+            return;
+        }
+        if let Some(output) = self.output_at(output_name, anchor) {
+            self.open_on(output, anchor);
+        }
+    }
+
+    /// Opens the card on the output whose rectangle is `output`.
+    pub fn open_on(self: &Rc<Self>, output: Rect, anchor: Option<Rect>) {
+        if self.is_open() {
+            return;
+        }
+        let Some(handle) = self.handle() else {
+            return;
+        };
+        self.hub.view(|view| *view = Default::default());
+        let estimate = 553.0;
+        let rect = placement::card(output, anchor, estimate);
+        let ctx = self.ctx();
+        let measured = Rc::clone(&self.measured);
+        measured.set(0.0);
+        let appearance = {
+            let mut appearance = Appearance::default();
+            appearance.reduced_motion |= self.flat.get();
+            appearance
+        };
+        let flat = self.flat.get();
+        let me = self.me.borrow().clone();
+        let build_me = me.clone();
+        let id = handle.open_popup_with(move || {
+            let plugin = build_me.upgrade()?;
+            let mut spec = PopupSpec::new("bingux-controls", rect, (rect.width, rect.height));
+            spec.rect = Some(rect);
+            spec.look = card_look(flat);
+            spec.motion = Some(card_motion());
+            spec.keyboard = true;
+            spec.close_on_escape = false;
+            let dismissed = me.clone();
+            spec.hooks = Hooks {
+                on_open: None,
+                on_dismiss: Some(Rc::new(move || {
+                    if let Some(plugin) = dismissed.upgrade() {
+                        plugin.gone();
+                    }
+                })),
+            };
+            let root_ctx = ctx.clone();
+            let inner = EmbedContent::new(
+                move || {
+                    desktop_scope(Card {
+                        ctx: root_ctx.clone(),
+                    })
+                },
+                (rect.width as f32, rect.height as f32),
+                1.0,
+                appearance.clone(),
+            );
+            let keys = Rc::downgrade(&plugin);
+            let sizes = Rc::downgrade(&plugin);
+            Some((
+                spec,
+                Box::new(Keyed {
+                    inner,
+                    measured: Rc::clone(&measured),
+                    reported: 0.0,
+                    on_key: Box::new(move |key| {
+                        if let Some(plugin) = keys.upgrade() {
+                            plugin.key(key);
+                        }
+                    }),
+                    on_height: Box::new(move |height| {
+                        if let Some(plugin) = sizes.upgrade() {
+                            plugin.resize(f64::from(height));
+                        }
+                    }),
+                }) as Box<dyn Content>,
+            ))
+        });
+        *self.open.borrow_mut() = Some(Open {
+            id,
+            output,
+            anchor,
+            height: estimate,
+            rect,
+        });
+        self.entered();
+        self.emit(events::OPENED);
+    }
+
+    /// The card is up: the services behind it are read at once.
+    fn entered(&self) {
+        let tx = self.queue.sender();
+        work::read_controls(&tx);
+        work::read_link(&tx);
+        let mut last = self.last.borrow_mut();
+        last.controls = Some(Instant::now());
+        last.link = Some(Instant::now());
+        last.media = Some(Instant::now());
+        last.network = None;
+        drop(last);
+        self.read_media();
+    }
+
+    fn read_media(&self) {
+        if let Some(media) = self.services.borrow().media.clone() {
+            sources::read_media(&media, &self.hub);
+        }
+    }
+
+    /// The card's content turned out `content` tall: the popup follows.
+    fn resize(&self, content: f64) {
+        let mut open = self.open.borrow_mut();
+        let Some(open) = open.as_mut() else { return };
+        // The content is the card without the 1 px of fill-edge on each side.
+        let rect = placement::card(open.output, open.anchor, (content + 2.0).ceil());
+        if (rect.height - open.rect.height).abs() < 0.5 && (rect.y - open.rect.y).abs() < 0.5 {
+            return;
+        }
+        open.height = content;
+        open.rect = rect;
+        if let Some(handle) = self.handle() {
+            handle.resize_popup(open.id, (rect.width, rect.height));
+        }
+    }
+
+    /// A key the card heard that its content did not use.
+    pub fn key(&self, key: &str) {
+        match key {
+            "Escape" => {
+                if self.model.view.peek().page.is_some() {
+                    self.page(None, false);
+                } else {
+                    self.close();
+                }
+            }
+            "Left" if self.model.view.peek().page.is_some() => self.page(None, false),
+            _ => {}
+        }
+    }
+
+    /// The host closed the card (an outside click): the plugin only follows.
+    fn gone(&self) {
+        if self.open.borrow_mut().take().is_some() {
+            self.left();
+        }
+    }
+
+    fn left(&self) {
+        self.stop_scan();
+        self.hub.view(|view| {
+            let session = std::mem::take(&mut view.session);
+            *view = Default::default();
+            if session.busy {
+                view.session = session;
+            }
+        });
+        self.emit(events::CLOSED);
+    }
+
+    /// Opens, closes or toggles the card.
+    pub fn request(self: &Rc<Self>, action: Action, anchor: Option<Rect>, output: &str) {
+        match (action, self.is_open()) {
+            (Action::Close, _) | (Action::Toggle, true) => self.close(),
+            (_, true) => {}
+            _ => self.open(anchor, output),
+        }
+    }
+
+    /// Opens the card on a page (`controls page <name>`).
+    pub fn open_page(self: &Rc<Self>, page: Page, input: bool) {
+        if !self.is_open() {
+            self.open(None, "");
+        }
+        Actions::page(self.as_ref(), Some(page), input);
+    }
+
+    /// Another panel opened.
+    pub fn other_opened(&self) {
+        self.close();
+    }
+
+    fn stop_scan(&self) {
+        if let Some(flag) = self.scan.borrow_mut().take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        self.hub.data(|data| data.bluetooth.discovering = false);
+    }
+
+    fn start_scan(&self) {
+        if self.scan.borrow().is_some() {
+            return;
+        }
+        let data = self.model.data.peek().clone();
+        if !data.bluetooth.adapter || !data.bluetooth.powered {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        *self.scan.borrow_mut() = Some(Arc::clone(&stop));
+        self.hub.data(|data| data.bluetooth.discovering = true);
+        let tx = self.queue.sender();
+        work::spawn(&tx, move |tx| {
+            let Ok(bluez) = bingux_system::bluetooth::Bluetooth::system() else {
+                return;
+            };
+            let Ok(_scan) = bluez.scan() else { return };
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(2));
+                work::read_bluetooth(tx);
+            }
+        });
+    }
+
+    /// One turn of the plugin's timers: what the workers answered, the polls and the session action.
+    pub fn tick(self: &Rc<Self>) {
+        let now = Instant::now();
+        let changes = self.queue.drain();
+        if !changes.is_empty() {
+            let mut data = self.model.data.peek().clone();
+            let before = data.clone();
+            for change in changes {
+                change(&mut data);
+            }
+            // The scan keeps `discovering` true while it holds the adapter.
+            if self.scan.borrow().is_some() {
+                data.bluetooth.discovering = true;
+            }
+            if data != before {
+                let mut state = self.model.data;
+                state.set(data);
+                self.hub.wake();
+            }
+        }
+        let tx = self.queue.sender();
+        {
+            let mut last = self.last.borrow_mut();
+            if due(&mut last.link, LINK_EVERY, now) {
+                work::read_link(&tx);
+            }
+            if self.is_open() {
+                if due(&mut last.controls, CONTROLS_EVERY, now) {
+                    work::read_controls(&tx);
+                }
+                let page = self.model.view.peek().page;
+                if page == Some(Page::Network) && due(&mut last.network, NETWORK_EVERY, now) {
+                    work::read_network(&tx);
+                }
+                if due(&mut last.media, MEDIA_EVERY, now) {
+                    drop(last);
+                    self.read_media();
+                }
+            }
+        }
+        self.advance_session(now);
+    }
+
+    fn fade_to(&self, opacity: f64, seconds: f64, curve: Curve) {
+        let Some(handle) = self.handle() else { return };
+        for node in self.fades.borrow().iter() {
+            handle.animate(
+                *node,
+                Motion {
+                    property: "opacity",
+                    to: opacity,
+                    seconds,
+                    delay: 0.0,
+                    curve,
+                },
+            );
+        }
+    }
+
+    fn advance_session(&self, now: Instant) {
+        while let Ok(ok) = self.outcome.1.try_recv() {
+            let mut run = self.run.borrow_mut();
+            let Some(current) = run.as_mut() else {
+                continue;
+            };
+            if ok {
+                current.deadline = Some(
+                    now + if current.action == SessionAction::Suspend {
+                        RECOVER_AFTER_SUSPEND
+                    } else {
+                        RECOVER
+                    },
+                );
+            } else {
+                *run = None;
+                drop(run);
+                self.fade_to(0.0, 0.18, Curve::OutCubic);
+                self.hub.view(|view| {
+                    view.session.busy = false;
+                    view.session.error = "Could not complete this request. Try again.".to_owned();
+                });
+            }
+        }
+        let mut run = self.run.borrow_mut();
+        let Some(current) = run.as_mut() else { return };
+        if !current.asked && now.duration_since(current.started) >= FADE_OUT + FADE_PAUSE {
+            current.asked = true;
+            current.deadline = Some(now + RECOVER);
+            let (tx, action) = (self.outcome.0.clone(), current.action);
+            std::thread::spawn(move || {
+                let ok = Command::new("gnoblinctl")
+                    .args(["session", action.verb()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success());
+                let _ = tx.send(ok);
+            });
+        }
+        if current.deadline.is_some_and(|deadline| now >= deadline) {
+            *run = None;
+            drop(run);
+            self.fade_to(0.0, 0.18, Curve::OutCubic);
+            self.hub.view(|view| {
+                view.session.busy = false;
+                view.session.pending = None;
+            });
+        }
+    }
+
+    fn change_data(&self, change: impl FnOnce(&mut crate::model::Data)) {
+        self.hub.data(change);
+    }
+
+    fn start_program(&self, program: &str, arguments: &[&str]) {
+        let Some(host) = &self.host else { return };
+        let result = host
+            .command(program)
+            .args(arguments.iter().map(|argument| (*argument).to_owned()))
+            .stdout(gnoblin::process::Stream::Discard)
+            .stderr(gnoblin::process::Stream::Discard)
+            .spawn();
+        if let Err(error) = result {
+            host.log_at(
+                LogLevel::Warn,
+                &format!("control-centre: {program} could not be started: {error}"),
+            );
+        }
+    }
+}
+
+impl Actions for Plugin {
+    fn page(&self, page: Option<Page>, input: bool) {
+        let left_bluetooth =
+            self.model.view.peek().page == Some(Page::Bluetooth) && page != Some(Page::Bluetooth);
+        if left_bluetooth {
+            self.stop_scan();
+        }
+        self.hub.view(|view| {
+            view.page = page;
+            view.input = input;
+            if page.is_none() {
+                view.details_open = false;
+            }
+            if page != Some(Page::Session) && !view.session.busy {
+                view.session = Default::default();
+            }
+        });
+        let tx = self.queue.sender();
+        match page {
+            Some(Page::Network) => {
+                self.change_data(|data| {
+                    data.net.error.clear();
+                    data.net.loading_connections = true;
+                    data.net.scanning = true;
+                });
+                self.last.borrow_mut().network = Some(Instant::now());
+                work::read_network(&tx);
+            }
+            Some(Page::Bluetooth) => {
+                work::read_bluetooth(&tx);
+                if let Some(me) = self.me.borrow().upgrade() {
+                    // The scan starts once the adapter state is known.
+                    let weak = Rc::downgrade(&me);
+                    if let Some(host) = &self.host {
+                        let _ = host.after(400, move |_| {
+                            if let Some(plugin) = weak.upgrade() {
+                                plugin.start_scan();
+                            }
+                        });
+                    }
+                }
+            }
+            Some(Page::Vpn) | Some(Page::Power) | Some(Page::Customise) => work::read_controls(&tx),
+            _ => {}
+        }
+    }
+
+    fn settings(&self, panel: &str) {
+        let program = std::env::var("BINGUX_SETTINGS_BIN")
+            .ok()
+            .filter(|program| !program.is_empty())
+            .unwrap_or_else(|| "bingux-settings".to_owned());
+        if panel.is_empty() {
+            self.start_program(&program, &[]);
+        } else {
+            self.start_program(&program, &[panel]);
+        }
+        self.close();
+    }
+
+    fn lock(&self) {
+        self.start_program("bingux-lock", &[]);
+        self.close();
+    }
+
+    fn volume(&self, input: bool, value: f64) {
+        let maximum = if input { 1.0 } else { 1.5 };
+        let value = value.clamp(0.0, maximum);
+        if let Some(device) = self.services.borrow().default_device(input) {
+            let _ = device.set_volume(value);
+            let _ = device.set_muted(false);
+        }
+        self.change_data(|data| {
+            let level = if input {
+                &mut data.input
+            } else {
+                &mut data.output
+            };
+            level.volume = value;
+            level.muted = false;
+        });
+    }
+
+    fn mute(&self, input: bool) {
+        let muted = {
+            let data = self.model.data.peek();
+            if input {
+                data.input.muted
+            } else {
+                data.output.muted
+            }
+        };
+        if let Some(device) = self.services.borrow().default_device(input) {
+            let _ = device.set_muted(!muted);
+        }
+        self.change_data(|data| {
+            let level = if input {
+                &mut data.input
+            } else {
+                &mut data.output
+            };
+            level.muted = !muted;
+        });
+    }
+
+    fn select_device(&self, _input: bool, id: u64) {
+        let services = self.services.borrow();
+        if let (Some(audio), Some(device)) = (services.audio.as_ref(), services.device(id)) {
+            let _ = audio.set_default(&device);
+        }
+    }
+
+    fn wifi_power(&self, on: bool) {
+        self.change_data(|data| {
+            data.net.radio_busy = true;
+            data.net.error.clear();
+        });
+        work::set_wifi(&self.queue.sender(), on);
+    }
+
+    fn connection(&self, uuid: &str, up: bool) {
+        let data = self.model.data.peek().clone();
+        if data.net.pending.is_some() {
+            return;
+        }
+        let Some(connection) = data
+            .net
+            .connections
+            .iter()
+            .find(|connection| connection.uuid == uuid)
+        else {
+            self.change_data(|data| {
+                data.net.error = "Saved connection not found; refresh the network list".to_owned();
+            });
+            return;
+        };
+        if up
+            && connection.kind == "802-11-wireless"
+            && data.net.radio == crate::model::Radio::Disabled
+        {
+            self.change_data(|data| {
+                data.net.error = "Wi-Fi is off. Turn it on before connecting.".to_owned();
+            });
+            return;
+        }
+        if connection.connected == up {
+            return;
+        }
+        let uuid = uuid.to_owned();
+        self.change_data(|data| {
+            data.net.error.clear();
+            data.net.pending = Some((uuid.clone(), up));
+        });
+        work::change_connection(&self.queue.sender(), uuid, up);
+    }
+
+    fn bluetooth_power(&self, on: bool) {
+        self.change_data(|data| {
+            if data.bluetooth.adapter {
+                data.bluetooth.powered = on;
+            }
+        });
+        if !on {
+            self.stop_scan();
+        }
+        work::bluetooth_write(&self.queue.sender(), move |bluez| bluez.set_powered(on));
+        if on
+            && self.model.view.peek().page == Some(Page::Bluetooth)
+            && let Some(me) = self.me.borrow().upgrade()
+        {
+            let weak = Rc::downgrade(&me);
+            if let Some(host) = &self.host {
+                let _ = host.after(600, move |_| {
+                    if let Some(plugin) = weak.upgrade() {
+                        plugin.start_scan();
+                    }
+                });
+            }
+        }
+    }
+
+    fn bluetooth_device(&self, mac: &str, connect: bool) {
+        let owned = mac.to_owned();
+        self.change_data(|data| {
+            if let Some(device) = data
+                .bluetooth
+                .devices
+                .iter_mut()
+                .find(|device| device.mac == owned)
+            {
+                device.busy = Some(connect);
+            }
+        });
+        let mac = mac.to_owned();
+        work::bluetooth_write(&self.queue.sender(), move |bluez| {
+            if connect {
+                bluez.connect(&mac)
+            } else {
+                bluez.disconnect(&mac)
+            }
+        });
+    }
+
+    fn bluetooth_search(&self) {
+        if self.scan.borrow().is_some() {
+            self.stop_scan();
+        } else {
+            self.start_scan();
+        }
+    }
+
+    fn dnd(&self, on: bool) {
+        self.change_data(|data| {
+            data.busy = true;
+            data.dnd = on;
+        });
+        work::set_dnd(&self.queue.sender(), on);
+    }
+
+    fn night_light(&self, on: bool) {
+        self.change_data(|data| {
+            data.busy = true;
+            data.night.enabled = on;
+        });
+        work::set_night_light(&self.queue.sender(), on);
+    }
+
+    fn power_profile(&self, name: &str) {
+        self.change_data(|data| data.busy = true);
+        work::set_profile(&self.queue.sender(), name.to_owned());
+    }
+
+    fn awake(&self) {
+        let on = self.awake.borrow().is_some();
+        if on {
+            if let Some(mut child) = self.awake.borrow_mut().take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            self.change_data(|data| data.awake = false);
+            return;
+        }
+        let Some(mut command) = work::inhibit_command() else {
+            return;
+        };
+        match command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => {
+                *self.awake.borrow_mut() = Some(child);
+                self.change_data(|data| {
+                    data.awake = true;
+                    data.error.clear();
+                });
+            }
+            Err(_) => self.change_data(|data| {
+                data.awake = false;
+                data.error = "Keep Awake could not be started.".to_owned();
+            }),
+        }
+    }
+
+    fn vpn(&self, id: &str, on: bool) {
+        self.change_data(|data| data.busy = true);
+        work::set_vpn(&self.queue.sender(), id.to_owned(), on);
+    }
+
+    fn show_control(&self, name: &str, on: bool) {
+        let mut shown = self.model.data.peek().shown;
+        match name {
+            "vpn" => shown.vpn = on,
+            "dnd" => shown.dnd = on,
+            "nightLight" => shown.night_light = on,
+            "power" => shown.power = on,
+            "awake" => shown.awake = on,
+            _ => return,
+        }
+        let saved = prefs::save(&self.state_dir, self.prefs_configured.get(), shown);
+        self.change_data(|data| {
+            data.shown = shown;
+            data.error = saved.err().unwrap_or_default();
+        });
+    }
+
+    fn public_details(&self, open: bool) {
+        self.hub.view(|view| view.details_open = open);
+        if open
+            && !matches!(
+                self.model.data.peek().public,
+                crate::model::Public::Ready { .. }
+            )
+        {
+            self.change_data(|data| data.public = crate::model::Public::Busy);
+            work::read_public(&self.queue.sender());
+        }
+    }
+
+    fn session_choose(&self, action: Option<SessionAction>) {
+        if self.model.view.peek().session.busy {
+            return;
+        }
+        self.hub.view(|view| {
+            view.session.pending = action;
+            view.session.error.clear();
+        });
+    }
+
+    fn session_run(&self, action: SessionAction) {
+        if self.model.view.peek().session.busy || self.run.borrow().is_some() {
+            return;
+        }
+        self.hub.view(|view| {
+            view.session.busy = true;
+            view.session.error.clear();
+        });
+        self.fade_to(1.0, FADE_OUT.as_secs_f64(), Curve::InOutCubic);
+        *self.run.borrow_mut() = Some(Run {
+            action,
+            started: Instant::now(),
+            asked: false,
+            deadline: None,
+        });
+    }
+
+    fn media(&self, action: MediaAction) {
+        let services = self.services.borrow();
+        let id = self
+            .model
+            .data
+            .peek()
+            .player()
+            .map(|player| player.id.clone());
+        match action {
+            MediaAction::Player(step) => {
+                let data = self.model.data.peek().clone();
+                let count = data.players.len();
+                if count > 0 {
+                    let current = data
+                        .player()
+                        .and_then(|player| {
+                            data.players.iter().position(|other| other.id == player.id)
+                        })
+                        .unwrap_or(0);
+                    let next = (current as i64 + i64::from(step)).rem_euclid(count as i64) as usize;
+                    let chosen = data.players[next].id.clone();
+                    drop(services);
+                    self.change_data(|data| data.selected_player = Some(chosen));
+                }
+            }
+            other => {
+                let Some(player) = id.as_deref().and_then(|id| services.player(id)) else {
+                    return;
+                };
+                match other {
+                    MediaAction::PlayPause => {
+                        let _ = player.toggle();
+                    }
+                    MediaAction::Previous => {
+                        let _ = player.previous();
+                    }
+                    MediaAction::Next => {
+                        let _ = player.next();
+                    }
+                    MediaAction::Seek(position) => {
+                        let _ = player.set_position(position);
+                    }
+                    MediaAction::Player(_) => {}
+                }
+            }
+        }
+    }
+
+    fn close(&self) {
+        let Some(open) = self.open.borrow_mut().take() else {
+            return;
+        };
+        if let Some(handle) = self.handle() {
+            handle.close_popup(open.id);
+        }
+        self.left();
+    }
+}
+
+/// A content that hears the keys the embed root does not use, and reports how tall its tree turned out.
+struct Keyed {
+    inner: EmbedContent,
+    measured: Rc<Cell<f32>>,
+    reported: f32,
+    on_key: Box<dyn Fn(&str)>,
+    on_height: Box<dyn Fn(f32)>,
+}
+
+impl Content for Keyed {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, input: &Input) {
+        self.inner.input(input);
+        if let Input::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            ..
+        } = input
+        {
+            (self.on_key)(key);
+        }
+    }
+
+    fn tick(&mut self, now: Instant) {
+        self.inner.tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        self.inner.next_frame_due()
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        let damage = self.inner.render(frame);
+        let measured = self.measured.get();
+        if measured > 0.0 && (measured - self.reported).abs() > 0.5 {
+            self.reported = measured;
+            (self.on_height)(measured);
+        }
+        damage
+    }
+
+    fn cursor(&self) -> Cursor {
+        self.inner.cursor()
+    }
+
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        self.inner.motion_ended(property, completed);
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        self.inner.set_waker(waker);
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        self.inner.wants_keyboard()
+    }
+}
+
+thread_local! {
+    /// The plugin's one instance: a program plugin has one thread.
+    static ACTIVE: RefCell<Option<Rc<Plugin>>> = const { RefCell::new(None) };
+}
+
+/// The plugin of this process, if it started.
+pub fn active() -> Option<Rc<Plugin>> {
+    ACTIVE.with(|active| active.borrow().clone())
+}
+
+fn rect_of(args: &[Val]) -> Option<Rect> {
+    let request = events::parse(args)?;
+    let [x, y, width, height] = request.anchor;
+    (width > 0.0 || height > 0.0).then(|| Rect::new(x, y, width, height))
+}
+
+/// The plugin.
+///
+/// # Errors
+///
+/// A subscription to the compositor was refused.
+pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    let host = g.host().clone();
+    let hub = Hub::new(Model::new());
+    let plugin = Plugin::new(Some(host.clone()), hub.clone(), prefs::state_dir());
+    plugin.read_prefs();
+    ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));
+    match sources::start(g, &hub) {
+        Ok(started) => {
+            plugin.set_services(started.services.clone());
+            std::mem::forget(started);
+        }
+        Err(error) => host.log_at(
+            LogLevel::Warn,
+            &format!("control-centre: the services could not be read: {error}"),
+        ),
+    }
+    let installing = Rc::clone(&plugin);
+    bingux_shell_host::start(g, move |shell| installing.install(shell))?;
+    {
+        let ticking = Rc::clone(&plugin);
+        host.every(TICK_MS, move |_| ticking.tick())?;
+    }
+    host.on_event(events::REQUEST, move |args| {
+        let (Some(request), Some(plugin)) = (events::parse(args), active()) else {
+            return Ok(());
+        };
+        plugin.request(request.action, rect_of(args), &request.output);
+        Ok(())
+    })?;
+    host.on_event(events::OPENED, move |args| {
+        if events::panel_of(args) != events::PANEL
+            && let Some(plugin) = active()
+        {
+            plugin.other_opened();
+        }
+        Ok(())
+    })?;
+    host.export("controls::panel", move |args| {
+        let Some(plugin) = active() else {
+            return Ok(Val::Text("not running".to_owned()));
+        };
+        let action = match args.first() {
+            Some(Val::Text(text)) => text.as_str(),
+            _ => "toggle",
+        };
+        match action {
+            "open" => plugin.request(Action::Open, None, ""),
+            "close" => plugin.request(Action::Close, None, ""),
+            "status" => {}
+            _ => plugin.request(Action::Toggle, None, ""),
+        }
+        Ok(Val::Text(format!("{{\"open\":{}}}", plugin.is_open())))
+    })?;
+    host.export("controls::page", move |args| {
+        let Some(plugin) = active() else {
+            return Ok(Val::Text("not running".to_owned()));
+        };
+        let name = match args.first() {
+            Some(Val::Text(text)) => text.clone(),
+            _ => String::new(),
+        };
+        let input = matches!(args.get(1), Some(Val::Text(text)) if text == "--input");
+        match Page::parse(&name) {
+            Some(page) if page != Page::Session => {
+                plugin.open_page(page, input);
+                Ok(Val::Text(format!("{{\"open\":{}}}", plugin.is_open())))
+            }
+            _ => Ok(Val::Text(
+                "unknown page: use network, bluetooth, audio, display, vpn, power or customise"
+                    .to_owned(),
+            )),
+        }
+    })?;
+    Ok(())
+}

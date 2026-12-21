@@ -1,0 +1,37 @@
+[package]
+name = "bingux-shell-control-centre"
+description = "The Control Centre of the Bingux shell: quick settings, media, and the network, Bluetooth, sound, VPN, power and session pages, as a Gnoblin program plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_control_centre"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bingux-shell-control-centre"
+path = "src/main.rs"
+
+[dependencies]
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-ui.workspace = true
+# Sound, media and the battery come from Gnoblin's services.
+gnoblin = { workspace = true, features = ["services"] }
+# Network, Bluetooth, VPN, power profiles and night light.
+bingux-system = { path = "../../../crates/system" }
+# `desktop.controlCentre`, `desktop.controlOrder` and `privacy.public_ip_lookup` in `bingux.toml`.
+bingux-config = { path = "../../../crates/config" }
+serde_json = "1"
+
+[dev-dependencies]
+bingux-ui = { workspace = true, features = ["testing"] }
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -1,0 +1,273 @@
+//! What the card is drawn with: bingux-ui components wired to the [`Model`] and to the [`Actions`] the plugin answers with.
+//!
+//! The root reads the model's states and draws the overview or the page on top of it, sliding between them as
+//! `ControlCentre.qml` does (160 ms out cubic, 12 px of travel). What a press asks for goes out through [`Actions`], so the views
+//! know nothing of the host, the compositor or a service, and the tests give them a recording stand-in.
+
+pub mod overview;
+pub mod pages;
+pub mod session;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+pub use bingux_ui::desktop::MediaAction;
+use bingux_ui::desktop::{desk_icon_button, seek_slider, segment_rail, state_message};
+use bingux_ui::embed::view::*;
+use bingux_ui::motion::use_tween_curve;
+use bingux_ui::prelude::use_tokens;
+use bingux_ui::style::{Curve, DESK_CAPTION, DESK_HEADING, DeskPaint, Paint, Tw, bg, w_full};
+
+use crate::model::{Level, Model, Page, SessionAction};
+
+/// The card's content width: `Theme.notificationWidth`.
+pub const CONTENT_WIDTH: f32 = 384.0;
+/// The card's padding: `Theme.popupPadding`.
+pub const PADDING: f32 = 16.0;
+/// The card's width.
+pub const CARD_WIDTH: f64 = 416.0;
+
+/// What the views ask of the plugin.
+pub trait Actions {
+    /// Open a page, or the overview with `None`. `input` picks the microphone tab of the sound page.
+    fn page(&self, page: Option<Page>, input: bool);
+    /// Open Settings on a panel (`""` for none) and close the card.
+    fn settings(&self, panel: &str);
+    fn lock(&self);
+    /// Set the level of the output or the microphone; a move also unmutes.
+    fn volume(&self, input: bool, value: f64);
+    fn mute(&self, input: bool);
+    fn select_device(&self, input: bool, id: u64);
+    fn wifi_power(&self, on: bool);
+    fn connection(&self, uuid: &str, up: bool);
+    fn bluetooth_power(&self, on: bool);
+    fn bluetooth_device(&self, mac: &str, connect: bool);
+    fn bluetooth_search(&self);
+    fn dnd(&self, on: bool);
+    fn night_light(&self, on: bool);
+    fn power_profile(&self, name: &str);
+    fn awake(&self);
+    fn vpn(&self, id: &str, on: bool);
+    fn show_control(&self, name: &str, on: bool);
+    fn public_details(&self, open: bool);
+    /// Choose a session action to confirm, or go back to the list with `None`.
+    fn session_choose(&self, action: Option<SessionAction>);
+    fn session_run(&self, action: SessionAction);
+    fn media(&self, action: MediaAction);
+    /// Close the card.
+    fn close(&self);
+}
+
+/// What every view needs.
+#[derive(Clone)]
+pub struct Ctx {
+    pub model: Model,
+    pub actions: Rc<dyn Actions>,
+    /// Where the root writes how tall it turned out, for the host to size the card by.
+    pub height: Rc<Cell<f32>>,
+}
+
+impl PartialEq for Ctx {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.actions, &other.actions)
+    }
+}
+
+/// The root of the card.
+#[derive(Clone, PartialEq)]
+pub struct Root {
+    pub ctx: Ctx,
+}
+
+impl Component for Root {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let model = self.ctx.model;
+        let data = model.data.read().clone();
+        let view = model.view.read().clone();
+        let mut last = use_state(|| Page::Network);
+        if let Some(page) = view.page {
+            last.set_if_modified(page);
+        }
+        let progress = use_tween_curve(
+            if view.page.is_some() { 1.0 } else { 0.0 },
+            if tokens.reduced_motion { 0 } else { 160 },
+            Curve::OutCubic,
+        );
+        let page = view.page.unwrap_or_else(|| last());
+        let actions = &self.ctx.actions;
+        let overview = (progress < 1.0).then(|| {
+            rect()
+                .width(Size::fill())
+                .opacity(1.0 - progress)
+                .offset_x(-progress * 12.0)
+                .child(overview::overview(&data, actions))
+        });
+        let detail = (progress > 0.0).then(|| {
+            rect()
+                .width(Size::fill())
+                .opacity(progress)
+                .offset_x((1.0 - progress) * 12.0)
+                .child(pages::page(page, &data, &view, actions))
+        });
+        let body = rect()
+            .width(Size::px(CONTENT_WIDTH))
+            .maybe_child(overview)
+            .maybe_child(detail);
+        let height = Rc::clone(&self.ctx.height);
+        rect()
+            .width(Size::px(CARD_WIDTH as f32 - 2.0))
+            .padding(PADDING - 1.0)
+            .on_sized(move |event: Event<SizedEventData>| height.set(event.area.height()))
+            .child(body)
+    }
+}
+
+/// The back button, the title and what sits at the end of the header of a page (`ControlCentreDetails.qml:339-376`).
+pub fn page_header(
+    title: &str,
+    medium: bool,
+    back_label: &str,
+    on_back: Rc<dyn Fn()>,
+    trailing: Option<Element>,
+) -> Element {
+    let tokens = use_tokens();
+    let style = if medium {
+        bingux_ui::prelude::TextStyle {
+            weight: FontWeight::MEDIUM,
+            ..DESK_HEADING
+        }
+    } else {
+        DESK_HEADING
+    };
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .cross_align(Alignment::Center)
+        .spacing(8.0)
+        .child(desk_icon_button(
+            "go-previous-symbolic",
+            back_label,
+            move |()| on_back(),
+        ))
+        .child(
+            rect()
+                .width(Size::flex(1.0))
+                .child(style.label(&tokens, title.to_owned()).max_lines(1)),
+        )
+        .maybe_child(trailing)
+        .into_element()
+}
+
+/// A volume row (`AudioLevel.qml`): the mute button, the slider, the readout and the chevron that opens the sound page.
+pub fn level_row(level: &Level, input: bool, chevron: bool, actions: &Rc<dyn Actions>) -> Element {
+    let tokens = use_tokens();
+    let maximum = if input { 1.0 } else { 1.5 };
+    let icon = if input {
+        if level.muted {
+            "audio-input-microphone-muted-symbolic"
+        } else {
+            "audio-input-microphone-symbolic"
+        }
+    } else {
+        output_icon(level)
+    };
+    let noun = if input { "microphone" } else { "volume" };
+    let mute_label = if level.muted {
+        format!("Unmute {noun}")
+    } else {
+        format!("Mute {noun}")
+    };
+    let readout = if level.ready {
+        format!("{}%", (level.volume * 100.0).round() as i64)
+    } else {
+        "\u{2014}".to_owned()
+    };
+    let (mute, move_to, open) = (Rc::clone(actions), Rc::clone(actions), Rc::clone(actions));
+    let slider = seek_slider(level.volume.min(maximum), move |value: f64| {
+        move_to.volume(input, value);
+    })
+    .range(0.0, maximum)
+    .step(0.05)
+    .muted(level.muted || !level.ready)
+    .enabled(level.ready)
+    .label(if input { "Microphone volume" } else { "Volume" });
+    let slider = if input {
+        slider
+    } else {
+        slider.warning_from(1.0)
+    };
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .height(Size::px(36.0))
+        .cross_align(Alignment::Center)
+        .spacing(8.0)
+        .child(
+            desk_icon_button(icon, mute_label, move |()| mute.mute(input))
+                .highlighted(level.muted)
+                .enabled(level.ready),
+        )
+        .child(rect().width(Size::flex(1.0)).child(slider))
+        .child(
+            rect()
+                .width(Size::px(40.0))
+                .horizontal()
+                .main_align(Alignment::End)
+                .child(DESK_CAPTION.label(&tokens, readout).max_lines(1)),
+        )
+        .maybe_child(chevron.then(|| {
+            desk_icon_button(
+                "go-next-symbolic",
+                if input {
+                    "Input devices"
+                } else {
+                    "Output devices"
+                },
+                move |()| open.page(Some(Page::Audio), input),
+            )
+        }))
+        .into_element()
+}
+
+/// The output's icon by level (`audioIconName`): muted, low under 0.34, medium under 0.67, else high.
+pub fn output_icon(level: &Level) -> &'static str {
+    if level.muted || level.volume <= 0.0 {
+        "audio-volume-muted-symbolic"
+    } else if level.volume < 0.34 {
+        "audio-volume-low-symbolic"
+    } else if level.volume < 0.67 {
+        "audio-volume-medium-symbolic"
+    } else {
+        "audio-volume-high-symbolic"
+    }
+}
+
+/// A one-pixel line in the outline colour at `opacity`.
+pub fn separator(opacity: f32) -> Element {
+    let tokens = use_tokens();
+    rect()
+        .tw(&tokens, &[w_full(), bg(Paint::Desk(DeskPaint::Outline))])
+        .height(Size::px(1.0))
+        .opacity(opacity)
+        .into_element()
+}
+
+/// The output and microphone tabs (`SegmentedControl` with `output` and `input`).
+pub fn audio_tabs(input: bool, actions: &Rc<dyn Actions>) -> Element {
+    let select = Rc::clone(actions);
+    segment_rail(
+        vec![
+            ("output".to_owned(), "Output".to_owned()),
+            ("input".to_owned(), "Input".to_owned()),
+        ],
+        if input { "input" } else { "output" },
+        move |key: String| select.page(Some(Page::Audio), key == "input"),
+    )
+    .into_element()
+}
+
+/// A compact message inside a list.
+pub fn message(title: &str) -> Element {
+    state_message(title.to_owned()).compact().into_element()
+}
