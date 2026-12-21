@@ -490,10 +490,12 @@ impl Component for ControlRow {
             } else {
                 TILE_PAD
             };
+            // `ControlRow.qml:87-130`: a grid from the top of the padded box, the icon and the controls on its first row and
+            // the labels (title and subtitle, 1 px apart) on its second, 8 px below. The tile does not centre its content: a
+            // taller face runs over the bottom padding.
             rect()
                 .expanded()
                 .padding(pad)
-                .main_align(Alignment::Center)
                 .spacing(8.0)
                 .child(
                     rect()
@@ -505,19 +507,20 @@ impl Component for ControlRow {
                         .child(trailing),
                 )
                 .child(
-                    rect().width(Size::fill()).child(
-                        marquee_text(self.title.clone())
-                            .style(title_style)
-                            .active(active),
-                    ),
+                    rect()
+                        .width(Size::fill())
+                        .spacing(1.0)
+                        .child(
+                            marquee_text(self.title.clone())
+                                .style(title_style)
+                                .active(active),
+                        )
+                        .maybe_child((!self.subtitle.is_empty()).then(|| {
+                            marquee_text(self.subtitle.clone())
+                                .style(DESK_CAPTION)
+                                .active(active)
+                        })),
                 )
-                .maybe_child((!self.subtitle.is_empty()).then(|| {
-                    rect().width(Size::fill()).child(
-                        marquee_text(self.subtitle.clone())
-                            .style(DESK_CAPTION)
-                            .active(active),
-                    )
-                }))
                 .into_element()
         } else {
             rect()

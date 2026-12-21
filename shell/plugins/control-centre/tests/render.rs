@@ -369,6 +369,71 @@ fn the_tiles_sit_where_the_reference_has_them() {
     );
 }
 
+/// The rows (logical px, from `from`) of the card where a pixel in the columns `xs` differs from `fill`, as runs of `(first, last)`.
+fn ink_runs(
+    frame: &Frame,
+    xs: std::ops::Range<u32>,
+    from: u32,
+    to: u32,
+    fill: [u8; 3],
+) -> Vec<(u32, u32)> {
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for y in from..to {
+        let ink = xs.clone().any(|x| {
+            let pixel = frame.at(x as f32, y as f32);
+            pixel[..3]
+                .iter()
+                .zip(fill)
+                .map(|(a, b)| u32::from(a.abs_diff(b)))
+                .sum::<u32>()
+                > 60
+        });
+        match (ink, runs.last_mut()) {
+            (true, Some(run)) if run.1 + 1 == y => run.1 = y,
+            (true, _) => runs.push((y, y)),
+            _ => {}
+        }
+    }
+    runs
+}
+
+#[test]
+fn a_tile_runs_from_the_top_of_its_padding_its_icon_row_first_and_its_labels_under_it() {
+    // `ControlRow.qml:87-130`: a grid from the top of the padded box (16 px), the icon and the controls on a 32 px row and the
+    // labels 8 px under it. The reference's capture has the Wi-Fi icon's ink centred 32 px under the tile's top edge and the
+    // title's ink from 60 px (Noto Sans) under it; nothing is centred.
+    let frame = frame(reference(), View::default(), &LOOKS[1], 1.0);
+    let fill = [0x34, 0x34, 0x36];
+    let x = 16.0 + 100.0;
+    let top = (100..400)
+        .find(|y| frame.at(x, *y as f32)[..3] == fill)
+        .expect("the tile's top edge");
+    let bottom = (top..400)
+        .take_while(|y| frame.at(x, *y as f32)[..3] == fill)
+        .last()
+        .expect("the tile's bottom edge");
+    assert_eq!(bottom - top + 1, 104, "the tile is 104 px high");
+    let runs = ink_runs(&frame, 32..56, top, bottom, fill);
+    let icon = runs.first().copied().expect("the icon's ink");
+    let centre = f64::from(icon.0 + icon.1) / 2.0 - f64::from(top);
+    assert!(
+        (31.0..=33.0).contains(&centre),
+        "the icon's ink is centred {centre} px under the tile's top edge, the QML's 32 ({runs:?})"
+    );
+    let labels = ink_runs(&frame, 32..120, top + 48, bottom, fill);
+    let title = labels.first().copied().expect("the title's ink");
+    assert!(
+        (57..=63).contains(&(title.0 - top)),
+        "the title's ink starts {} px under the tile's top edge, the QML's 60 ({labels:?})",
+        title.0 - top
+    );
+    let subtitle = labels.get(1).copied().expect("the subtitle's ink");
+    assert!(
+        subtitle.0 - title.1 <= 12,
+        "the subtitle is one line under the title ({labels:?})"
+    );
+}
+
 #[test]
 fn pressing_the_tiles_and_buttons_asks_for_what_the_qml_asks_for() {
     let mut frame = frame(reference(), View::default(), &LOOKS[1], 1.0);

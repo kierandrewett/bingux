@@ -10,6 +10,7 @@ pub fn capped_scroll(content: impl Into<Element>, max: f32) -> CappedScroll {
     CappedScroll {
         content: content.into(),
         max,
+        tail: 0.0,
     }
 }
 
@@ -17,6 +18,15 @@ pub fn capped_scroll(content: impl Into<Element>, max: f32) -> CappedScroll {
 pub struct CappedScroll {
     content: Element,
     max: f32,
+    tail: f32,
+}
+
+impl CappedScroll {
+    /// Room below the content, inside the scrolled area (`contentHeight: sections.implicitHeight + 8`).
+    pub fn tail(mut self, px: f32) -> Self {
+        self.tail = px;
+        self
+    }
 }
 
 /// The content is an element, which cannot be compared: the view draws again whenever its owner does.
@@ -34,7 +44,8 @@ impl Component for CappedScroll {
             .on_sized(move |event: Event<SizedEventData>| {
                 measured.set_if_modified(event.area.height())
             })
-            .child(self.content.clone());
+            .child(self.content.clone())
+            .child(rect().width(Size::fill()).height(Size::px(self.tail)));
         let height = if measured() > 0.0 {
             measured().min(self.max)
         } else {

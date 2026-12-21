@@ -18,7 +18,7 @@ use bingux_shell_host::{
     Look, Motion, Nid, Placeholder, PopupId, PopupMotion, PopupSpec, Rect, Rgba, Size, SurfaceSpec,
     Waker,
 };
-use bingux_ui::desktop::desktop_scope;
+use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
@@ -377,9 +377,15 @@ impl Plugin {
             let root_ctx = ctx.clone();
             let inner = EmbedContent::new(
                 move || {
-                    desktop_scope(Card {
+                    // A renderer that cannot blur draws the flat palette (`Theme.softwareRendering`): opaque surfaces.
+                    let card = Card {
                         ctx: root_ctx.clone(),
-                    })
+                    };
+                    if flat {
+                        flat_desktop_scope(card).into_element()
+                    } else {
+                        desktop_scope(card).into_element()
+                    }
                 },
                 (rect.width as f32, rect.height as f32),
                 1.0,

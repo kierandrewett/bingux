@@ -313,6 +313,7 @@ pub fn audio_tabs(input: bool, actions: &Rc<dyn Actions>) -> Element {
         if input { "input" } else { "output" },
         move |key: String| select.page(Some(Page::Audio), key == "input"),
     )
+    .fill()
     .into_element()
 }
 

@@ -2616,7 +2616,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "State message and list section",
         category: Category::Feedback,
         page: "Desktop controls",
-        api: "state_message(title).detail(text).icon(\"name\").tone(Tone::Danger | Warning | Success).loading().compact().fill().action(label, f): StateMessage.qml; list_section(title, rows): the titled run of rows of a detail page; capped_scroll(content, max): a column as tall as its content up to a limit",
+        api: "state_message(title).detail(text).icon(\"name\").tone(Tone::Danger | Warning | Success).loading().compact().fill().action(label, f): StateMessage.qml; list_section(title, rows): the titled run of rows of a detail page; capped_scroll(content, max).tail(px): a column as tall as its content up to a limit, with room below it",
         doc: "desktop-components",
         covers: &[
             "StateMessage",

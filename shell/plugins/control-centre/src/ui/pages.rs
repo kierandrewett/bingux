@@ -111,14 +111,27 @@ pub fn page(page: Page, data: &Data, view: &View, actions: &Rc<dyn Actions>) -> 
             .tone(bingux_ui::desktop::Tone::Danger)
             .into_element()
     });
-    let list = capped_scroll(
-        rect()
-            .width(Size::fill())
-            .spacing(12.0)
-            .children(sections)
-            .maybe_child(error),
-        LIST_CAP,
+    // The details pages (`ControlCentreDetails.qml`) space their sections 12 px apart and leave 8 px under the last; the extras
+    // pages (`ControlCentreExtras.qml`) space their rows 4 px apart and leave nothing.
+    let details = matches!(
+        page,
+        Page::Network | Page::Bluetooth | Page::Audio | Page::Display
     );
+    let list: Element = if sections.is_empty() && error.is_none() {
+        // A list with no rows (no power profiles) is as tall as its content: nothing.
+        rect().width(Size::fill()).into_element()
+    } else {
+        capped_scroll(
+            rect()
+                .width(Size::fill())
+                .spacing(if details { 12.0 } else { 4.0 })
+                .children(sections)
+                .maybe_child(error),
+            LIST_CAP,
+        )
+        .tail(if details { 8.0 } else { 0.0 })
+        .into_element()
+    };
     column = column.child(list);
     if let Some((label, panel)) = footer(page) {
         let open = Rc::clone(actions);
