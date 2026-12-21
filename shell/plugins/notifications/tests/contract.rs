@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use bingux_shell_host::{Caps, Rect};
+use bingux_shell_host::{Caps, Rect, Stage};
 use bingux_shell_notifications::hub::{Backend, Hub, Out};
 use bingux_shell_notifications::model::{Action, Entry, Incoming};
 use bingux_shell_notifications::view::Cmd;
@@ -200,6 +200,73 @@ fn the_history_is_a_popup_over_a_catcher_and_leaving_it_archives_the_toasts() {
     s.hub.close_history(s.rig.now);
     assert!(!s.hub.history_open());
     assert!(s.backend.outs.borrow().contains(&Out::History(false)));
+}
+
+/// The node of the history's popup, by the name the host gives it.
+fn history_node(s: &Setup) -> bingux_shell_host::Nid {
+    let popups = s.rig.shell.open_popups();
+    assert_eq!(popups.len(), 1, "the history is the one popup");
+    s.rig
+        .node(&format!("bingux-notifications-history#{}", popups[0].0))
+}
+
+#[test]
+fn the_history_is_open_only_once_its_popup_has_the_keyboard_so_escape_pressed_then_closes_it() {
+    let mut s = setup();
+    s.hub.open_history(s.rig.now);
+    // The host makes the popup in its next turn, and a key pressed before then goes to whatever else has the keyboard: until
+    // it is made the history is not open, whatever has been asked.
+    assert!(
+        !s.hub.history_open(),
+        "the popup is asked for, not made: an Escape now would be lost"
+    );
+    s.rig.advance(Duration::from_millis(10));
+    assert!(s.hub.history_open(), "the popup is made");
+    let node = history_node(&s);
+    assert_eq!(
+        s.rig.stage().focus(),
+        Some(node),
+        "the moment the history is open, its popup has the keyboard"
+    );
+    // Escape the instant the history reports open: no turn of the clock in between.
+    s.rig.comp.key(node.0, "Escape", "", true);
+    s.rig.comp.key(node.0, "Escape", "", false);
+    s.rig.turn();
+    assert!(!s.hub.history_open(), "Escape closed it");
+    assert!(s.backend.outs.borrow().contains(&Out::History(false)));
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+}
+
+#[test]
+fn a_second_request_before_the_popup_is_made_adds_none_and_a_toggle_then_closes_it() {
+    let mut s = setup();
+    s.hub.open_history(s.rig.now);
+    s.hub.open_history(s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    assert_eq!(
+        s.rig.shell.open_popups().len(),
+        1,
+        "two requests, one popup"
+    );
+    assert!(s.hub.history_open());
+
+    let mut s = setup();
+    s.hub.open_history(s.rig.now);
+    s.hub.toggle_history(s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    assert!(
+        !s.hub.history_open(),
+        "a toggle before the popup is made closes what was asked for"
+    );
+    let at = s.rig.now + Duration::from_millis(400);
+    s.rig.now = at;
+    s.hub.advance(at);
+    s.rig.advance(Duration::from_millis(50));
+    assert!(
+        s.rig.shell.open_popups().is_empty(),
+        "the popup is gone after its slide"
+    );
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
 }
 
 #[test]

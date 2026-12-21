@@ -114,6 +114,9 @@ struct History {
     view: Shared<HistoryView>,
     height: f64,
     closing: bool,
+    /// The host has made the popup and given it the keyboard. Until then it is only asked for: the host makes it in its next
+    /// turn, and a key pressed before that goes to whatever else has the keyboard.
+    ready: bool,
 }
 
 struct Core {
@@ -265,7 +268,18 @@ impl Hub {
         self.core.borrow().model.entries.len()
     }
 
+    /// Whether the history is open: its popup is up and has the keyboard, so Escape closes it. It is not while the popup is only
+    /// asked for (the host makes it in its next turn), and not once it is closing.
     pub fn history_open(&self) -> bool {
+        self.core
+            .borrow()
+            .history
+            .as_ref()
+            .is_some_and(|h| h.ready && !h.closing)
+    }
+
+    /// Whether the history was asked for and is not on its way out: what a second request to open it, or a toggle, goes by.
+    fn history_requested(&self) -> bool {
         self.core
             .borrow()
             .history
@@ -1038,7 +1052,7 @@ impl Hub {
     }
 
     pub fn toggle_history(&self, now: Instant) {
-        if self.history_open() {
+        if self.history_requested() {
             self.close_history(now)
         } else {
             self.open_history(now)
@@ -1047,7 +1061,7 @@ impl Hub {
 
     pub fn open_history(&self, now: Instant) {
         self.wake();
-        if self.history_open() {
+        if self.history_requested() {
             return;
         }
         let archived = self.core.borrow_mut().model.archive_toasts();
@@ -1070,6 +1084,8 @@ impl Hub {
         );
         let build_view = view.clone();
         let cell = height.clone();
+        let asked_as = Rc::new(Cell::new(None::<PopupId>));
+        let ready_as = asked_as.clone();
         let popup = handle.open_popup_with({
             let me = me.clone();
             move || {
@@ -1081,8 +1097,13 @@ impl Hub {
                 spec.rect = Some(rect);
                 spec.look = Look::default();
                 let dismiss_me = me.clone();
+                let ready_me = me.clone();
                 spec.hooks = Hooks {
-                    on_open: None,
+                    on_open: Some(Rc::new(move || {
+                        if let (Some(hub), Some(popup)) = (ready_me.upgrade(), ready_as.get()) {
+                            hub.history_ready(popup);
+                        }
+                    })),
                     on_dismiss: Some(Rc::new(move || {
                         if let Some(hub) = dismiss_me.upgrade() {
                             hub.history_gone(Instant::now());
@@ -1144,17 +1165,32 @@ impl Hub {
                 },
             );
         }
+        asked_as.set(Some(popup));
         core.history = Some(History {
             popup,
             view,
             height: 120.0,
             closing: false,
+            ready: false,
         });
         let backend = core.backend.clone();
         drop(core);
         backend.out(Out::History(true));
         if !archived.is_empty() {
             self.apply(archived, now);
+        }
+    }
+
+    /// The host made the history's popup and gave it the keyboard.
+    fn history_ready(&self, popup: PopupId) {
+        if let Some(history) = self
+            .core
+            .borrow_mut()
+            .history
+            .as_mut()
+            .filter(|h| h.popup == popup)
+        {
+            history.ready = true;
         }
     }
 

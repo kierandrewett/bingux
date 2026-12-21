@@ -20,6 +20,7 @@ reference states and the hub's behaviour is covered by `shell/plugins/notificati
 
 from __future__ import annotations
 
+import json
 import time
 
 import numpy as np
@@ -101,7 +102,17 @@ def state(session: Session) -> str | None:
 
 def serving(session: Session) -> bool:
     done = session.run(
-        ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", OBJECT, "--method", f"{NOTIFICATIONS}.GetServerInformation"],
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            NOTIFICATIONS,
+            "--object-path",
+            OBJECT,
+            "--method",
+            f"{NOTIFICATIONS}.GetServerInformation",
+        ],
         check=False,
     )
     return done.returncode == 0 and "gnoblin" in done.stdout.lower()
@@ -121,7 +132,9 @@ def notify(
 ) -> int:
     """Send one notification over the session bus as an application does; return its id. `timeout_ms` 0 never expires."""
     listing = "[" + ", ".join(f"'{a}'" for a in actions) + "]" if actions else "@as []"
-    hints = f"{{'urgency': <byte {urgency}>" + (f", 'desktop-entry': <'{desktop_entry}'>" if desktop_entry else "") + "}"
+    hints = (
+        f"{{'urgency': <byte {urgency}>" + (f", 'desktop-entry': <'{desktop_entry}'>" if desktop_entry else "") + "}"
+    )
     reply = session.run(
         ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", OBJECT, "--method", f"{NOTIFICATIONS}.Notify", "--",
          app, str(replaces), "", summary, body, listing, hints, str(timeout_ms)]
@@ -130,7 +143,21 @@ def notify(
 
 
 def close_notification(session: Session, identifier: int) -> None:
-    session.run(["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", OBJECT, "--method", f"{NOTIFICATIONS}.CloseNotification", "--", str(identifier)])
+    session.run(
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            NOTIFICATIONS,
+            "--object-path",
+            OBJECT,
+            "--method",
+            f"{NOTIFICATIONS}.CloseNotification",
+            "--",
+            str(identifier),
+        ]
+    )
 
 
 def call(session: Session, *args: str) -> str:
@@ -138,8 +165,6 @@ def call(session: Session, *args: str) -> str:
 
 
 def history(session: Session) -> dict:
-    import json
-
     return json.loads(call(session, "notifications::history", "status"))
 
 
@@ -181,7 +206,9 @@ def cards(shot, base, box=COLUMN, minimum_height=48, tolerance=30) -> list[tuple
             if y - top >= minimum_height:
                 columns = np.nonzero(mask[top:y].sum(axis=0) > (y - top) // 2)[0]
                 if len(columns):
-                    found.append((box[0] + int(columns.min()), box[1] + top, box[0] + int(columns.max()) + 1, box[1] + y))
+                    found.append(
+                        (box[0] + int(columns.min()), box[1] + top, box[0] + int(columns.max()) + 1, box[1] + y)
+                    )
             top = None
     return found
 
@@ -219,7 +246,9 @@ def buttons_in(shot, card, rows: tuple[int, int]) -> list[tuple[int, int]]:
     left, top, right, _ = card
     band = shot.pixels[top + rows[0] : top + rows[1], left + 8 : right - 8].astype(np.int16)
     reference = band[:, 2:3]  # the card's own fill, at its left edge
-    differs = (np.abs(band - reference).max(axis=2) > 3).mean(axis=0) > 0.5  # a button's fill is 5 levels off the card's
+    differs = (np.abs(band - reference).max(axis=2) > 3).mean(
+        axis=0
+    ) > 0.5  # a button's fill is 5 levels off the card's
     runs, start = [], None
     for x, on in enumerate([*differs, False]):
         if on and start is None:
@@ -309,7 +338,11 @@ def test_a_toast_with_actions_and_a_critical_one(start):
     found = buttons_in(shot, mail, (mail[3] - mail[1] - 44, mail[3] - mail[1] - 20))
     assert len(found) == 2, (found, boxes)
     session.click((found[1][0] + found[1][1]) // 2, mail[3] - 28)
-    session.wait_until(lambda: "ActionInvoked" in signals(monitor) and "archive" in signals(monitor), 20, "the sender to hear 'archive'")
+    session.wait_until(
+        lambda: "ActionInvoked" in signals(monitor) and "archive" in signals(monitor),
+        20,
+        "the sender to hear 'archive'",
+    )
     wait_cards(session, base, 1, name="toast")
     session.log_report().assert_clean()
 
@@ -386,7 +419,11 @@ def test_the_wheel_scrolls_a_column_of_toasts_taller_than_the_output(start):
         notify(session, f"Message {number}", "\n".join(f"line {line} of toast {number}" for line in range(count)))
     wait_count(session, len(lines))
     # The history knows a toast before its window is on screen: wait for the column to fill the output's height.
-    session.wait_until(lambda: session.capture().changed_fraction(base, COLUMN, tolerance=12) > 0.3, 60, "the column of toasts to be drawn")
+    session.wait_until(
+        lambda: session.capture().changed_fraction(base, COLUMN, tolerance=12) > 0.3,
+        60,
+        "the column of toasts to be drawn",
+    )
     # The pointer goes on a toast (the gaps between toasts are not part of any window).
     left, top, right, bottom = cards(session.settled(COLUMN), base)[1]
     session.move((left + right) // 2, (top + bottom) // 2)
@@ -415,19 +452,29 @@ def test_a_click_on_a_card_with_no_default_action_raises_the_applications_window
     notify(session, "Build finished", "nothing to do here", app="bx-wanted", desktop_entry="bx-wanted")
     _, boxes = wait_cards(session, base, 1, name="toast")
     session.click(boxes[0][0] + 150, boxes[0][1] + 70)
-    session.wait_until(lambda: next(w for w in session.windows() if w["id"] == wanted.window["id"])["focused"], 10, "the application's window to be raised")
+    session.wait_until(
+        lambda: next(w for w in session.windows() if w["id"] == wanted.window["id"])["focused"],
+        10,
+        "the application's window to be raised",
+    )
     other.close()
     wanted.close()
 
 
 def test_a_click_on_a_card_of_an_application_that_is_not_running_starts_it(start):
-    entry = "[Desktop Entry]\nType=Application\nName=Bx Launch\nExec=/bin/sh -c 'touch /tmp/bx-launched'\nTerminal=false\n"
+    entry = (
+        "[Desktop Entry]\nType=Application\nName=Bx Launch\nExec=/bin/sh -c 'touch /tmp/bx-launched'\nTerminal=false\n"
+    )
     session = start(files={".local/share/applications/bx-launch.desktop": entry})
     base = baseline(session)
     notify(session, "Ready", "start me", app="Bx Launch", desktop_entry="bx-launch")
     _, boxes = wait_cards(session, base, 1, name="toast")
     session.click(boxes[0][0] + 150, boxes[0][1] + 70)
-    session.wait_until(lambda: session.run(["test", "-e", "/tmp/bx-launched"], check=False).returncode == 0, 20, "the application to start")
+    session.wait_until(
+        lambda: session.run(["test", "-e", "/tmp/bx-launched"], check=False).returncode == 0,
+        20,
+        "the application to start",
+    )
 
 
 @pytest.mark.slow
@@ -483,9 +530,7 @@ def test_the_bars_request_event_opens_closes_and_toggles_the_history(start):
     session.wait_until(lambda: not history(session)["open"], 20, "the history to close on the event")
     request(session, "open")
     session.wait_until(lambda: history(session)["open"], 20, "the history to open")
-    # The flag is set when the popup is asked for; the keyboard is the popup's once the compositor has drawn it.
-    session.settled(COLUMN)
-    session.key("Escape")
+    session.key("Escape")  # at once: the history reports open only when its popup has the keyboard
     session.wait_until(lambda: not history(session)["open"], 20, "Escape to close it")
     request(session, "open")
     session.wait_until(lambda: history(session)["open"], 20, "the history to open")
@@ -569,6 +614,10 @@ def test_a_stack_of_one_application_shows_the_next_card_when_its_head_is_dragged
     save(held, session, "stack-dragged")
     session.release()
     time.sleep(0.8)
-    assert held.changed_fraction(resting, (left, top, right, bottom), tolerance=12) > 0.03, "dragging the head shows what is under it"
+    assert held.changed_fraction(resting, (left, top, right, bottom), tolerance=12) > 0.03, (
+        "dragging the head shows what is under it"
+    )
     back = session.settled(COLUMN)
-    assert back.changed_fraction(resting, COLUMN, tolerance=12) < 0.02, "a drag that is not far enough puts the head back"
+    assert back.changed_fraction(resting, COLUMN, tolerance=12) < 0.02, (
+        "a drag that is not far enough puts the head back"
+    )
