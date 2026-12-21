@@ -13,9 +13,12 @@
 //!   monitor exists, the DisplayConfig layout is applied and the bsm configure
 //!   is acknowledged. `a` counts configured outputs, `b` known outputs.
 //! * `bingux_launched` needs `launched` from every required component.
-//! * A surface counts as mapped on an output only when Bingux said so **and**
-//!   Gnoblin's layer list holds a mapped layer surface with the role's
-//!   namespace on that output's monitor.
+//! * A surface counts as mapped on an output only when Bingux said so **and**,
+//!   for a role that is a layer-shell surface (the bar, the dock), Gnoblin's
+//!   layer list holds a mapped layer surface with the role's namespace on that
+//!   output's monitor. The wallpaper is a plugin's compositor nodes, not a
+//!   layer-shell surface, so the plugin's word is all the evidence there is
+//!   for it; bsm's own frame check still decides what is revealed.
 //! * `desktop_ready` needs `ready` from every required component, every
 //!   required surface confirmed on every output, and is sent once.
 
@@ -43,12 +46,13 @@ impl Role {
         }
     }
 
-    /// `zwlr_layer_surface_v1` namespace Bingux uses for this role.
-    pub fn namespace(self) -> &'static str {
+    /// `zwlr_layer_surface_v1` namespace Bingux uses for this role, or `None` for a role that is not a layer-shell surface:
+    /// the wallpaper is made of a Gnoblin plugin's nodes, which Gnoblin's layer list does not hold.
+    pub fn namespace(self) -> Option<&'static str> {
         match self {
-            Role::Wallpaper => "bingux-wallpaper",
-            Role::Bar => "bingux-top-bar",
-            Role::Dock => "bingux-dock",
+            Role::Wallpaper => None,
+            Role::Bar => Some("bingux-top-bar"),
+            Role::Dock => Some("bingux-dock"),
         }
     }
 }
@@ -291,10 +295,10 @@ impl Readiness {
     }
 
     /// Is a layer surface with `role`'s namespace listed by Gnoblin on `output`
-    /// (mapped or not)?
+    /// (mapped or not)? Never for a role that has no namespace.
     fn listed(&self, output: &str, role: Role) -> bool {
-        let Some(connector) = self.connectors.get(output) else { return false };
-        self.layers.iter().any(|l| l.namespace == role.namespace() && l.connector == *connector)
+        let (Some(connector), Some(namespace)) = (self.connectors.get(output), role.namespace()) else { return false };
+        self.layers.iter().any(|l| l.namespace == namespace && l.connector == *connector)
     }
 
     /// Has Bingux declared (by any `surface` line) that it puts `role` on `output`?
@@ -327,7 +331,7 @@ impl Readiness {
             .all(|r| self.configured.iter().any(|o| self.declared(o, r) || self.listed(o, r)))
     }
 
-    /// Is `role` mapped on `output`, by Bingux's word and by Gnoblin's list?
+    /// Is `role` mapped on `output`, by Bingux's word and, for a layer-shell role, by Gnoblin's list?
     fn confirmed(&self, output: &str, role: Role) -> bool {
         let connector = self.connectors.get(output).map(String::as_str);
         let said = |name: &str| self.surfaces.get(&(name.to_owned(), role)).copied().unwrap_or(false);
@@ -335,10 +339,9 @@ impl Readiness {
         if !bingux_says {
             return false;
         }
+        let Some(namespace) = role.namespace() else { return true };
         let Some(connector) = connector else { return false };
-        self.layers
-            .iter()
-            .any(|l| l.mapped && l.namespace == role.namespace() && l.connector == connector)
+        self.layers.iter().any(|l| l.mapped && l.namespace == namespace && l.connector == connector)
     }
 
     fn evaluate(&mut self) -> Vec<Report> {
@@ -460,11 +463,13 @@ mod tests {
     }
 
     fn layer(role: Role, connector: &str) -> LayerSurface {
-        LayerSurface { namespace: role.namespace().into(), connector: connector.into(), mapped: true }
+        let namespace = role.namespace().expect("a layer-shell role");
+        LayerSurface { namespace: namespace.into(), connector: connector.into(), mapped: true }
     }
 
+    /// Gnoblin's layer list when the bar and the dock are up: the wallpaper is not in it.
     fn all_layers(connector: &str) -> Vec<LayerSurface> {
-        Role::ALL.iter().map(|r| layer(*r, connector)).collect()
+        [Role::Bar, Role::Dock].iter().map(|r| layer(*r, connector)).collect()
     }
 
     fn configured_session() -> Readiness {
@@ -526,8 +531,8 @@ mod tests {
         r.ready_line(&line(Some("wallpaper"), "ready"));
         let reports = r.ready_line(&line(Some("desktop"), "ready"));
         assert!(!reports.contains(&Report::DesktopReady { a: 1, b: 1 }), "{reports:?}");
-        // Gnoblin sees only two of the three surfaces.
-        let reports = r.set_layers(vec![layer(Role::Wallpaper, "Meta-0"), layer(Role::Bar, "Meta-0")]);
+        // Gnoblin sees the bar but not the dock.
+        let reports = r.set_layers(vec![layer(Role::Bar, "Meta-0")]);
         assert!(!reports.contains(&Report::DesktopReady { a: 1, b: 1 }));
         let reports = r.set_layers(all_layers("Meta-0"));
         assert_eq!(reports.last(), Some(&Report::DesktopReady { a: 1, b: 1 }));
@@ -568,7 +573,7 @@ mod tests {
         // Only the wallpaper declared and ready: bar (baseline) is still missing.
         r.ready_line(&surface("wallpaper", "Meta-0", "wallpaper", true));
         ready_both(&mut r);
-        let reports = r.set_layers(vec![layer(Role::Wallpaper, "Meta-0")]);
+        let reports = r.set_layers(vec![]);
         assert!(!reports.contains(&Report::DesktopReady { a: 1, b: 1 }), "{reports:?}");
     }
 
@@ -586,8 +591,7 @@ mod tests {
         ready_both(&mut r);
         // Gnoblin has a dock on Virtual-2 (unmapped) that Bingux says nothing about.
         let mut layers = all_layers("Virtual-1");
-        layers.push(layer(Role::Wallpaper, "Virtual-2"));
-        layers.push(LayerSurface { namespace: Role::Dock.namespace().into(), connector: "Virtual-2".into(), mapped: false });
+        layers.push(LayerSurface { namespace: "bingux-dock".into(), connector: "Virtual-2".into(), mapped: false });
         let reports = r.set_layers(layers.clone());
         assert!(reports.contains(&Report::SurfacesMapped { output: "B".into(), a: 1, b: 2 }), "{reports:?}");
         assert!(!reports.contains(&Report::DesktopReady { a: 2, b: 2 }));
@@ -602,7 +606,7 @@ mod tests {
             r.ready_line(&surface(c, "Meta-0", role, true));
         }
         ready_both(&mut r);
-        let reports = r.set_layers(vec![layer(Role::Wallpaper, "Meta-0"), layer(Role::Bar, "Meta-0")]);
+        let reports = r.set_layers(vec![layer(Role::Bar, "Meta-0")]);
         assert_eq!(reports.last(), Some(&Report::DesktopReady { a: 1, b: 1 }), "{reports:?}");
     }
 
@@ -646,10 +650,8 @@ mod tests {
         }
         r.ready_line(&line(Some("wallpaper"), "ready"));
         r.ready_line(&line(Some("desktop"), "ready"));
-        let mut layers = all_layers("Virtual-1");
-        layers.push(layer(Role::Wallpaper, "Virtual-2"));
-        let reports = r.set_layers(layers);
-        assert!(reports.contains(&Report::SurfacesMapped { output: "B".into(), a: 1, b: 1 }), "{reports:?}");
+        let reports = r.set_layers(all_layers("Virtual-1"));
+        assert!(reports.contains(&Report::SurfacesMapped { output: "A".into(), a: 3, b: 3 }), "{reports:?}");
         assert_eq!(reports.last(), Some(&Report::DesktopReady { a: 2, b: 2 }));
     }
 
@@ -673,11 +675,11 @@ mod tests {
         drive_to_ready(&mut r);
         let mut r = configured_session();
         launch_both(&mut r);
-        r.ready_line(&surface("wallpaper", "Meta-0", "wallpaper", true));
+        r.ready_line(&surface("desktop", "Meta-0", "bar", true));
         let mut layers = all_layers("Meta-0");
         layers[0].mapped = false;
         let reports = r.set_layers(layers);
-        assert!(reports.iter().all(|x| !matches!(x, Report::SurfacesMapped { a: 1, .. })));
+        assert!(reports.contains(&Report::SurfacesMapped { output: "HDMI-A-1".into(), a: 0, b: 3 }), "{reports:?}");
     }
 
     #[test]
@@ -687,10 +689,51 @@ mod tests {
         for role in ["wallpaper", "bar", "dock"] {
             r.ready_line(&surface(component_of(role), "Meta-0", role, true));
         }
+        // Only the wallpaper, which has no layer to look for, is confirmed.
         let reports = r.set_layers(all_layers("Meta-1"));
-        assert!(reports.iter().all(|x| !matches!(x, Report::SurfacesMapped { a: 1.., .. })), "{reports:?}");
+        assert!(reports.iter().all(|x| !matches!(x, Report::SurfacesMapped { a: 2.., .. })), "{reports:?}");
         ready_both(&mut r);
         assert!(!r.set_layers(all_layers("Meta-1")).contains(&Report::DesktopReady { a: 1, b: 1 }));
+    }
+
+    #[test]
+    fn the_wallpaper_needs_no_layer_but_must_be_reported_on_every_output() {
+        let mut r = Readiness::new("7");
+        r.output_added("A");
+        r.output_added("B");
+        r.set_gnoblin_ready(true);
+        r.output_configured("A", "Meta-0");
+        r.output_configured("B", "Meta-1");
+        launch_both(&mut r);
+        r.set_layers(all_layers("Meta-0"));
+        for role in ["bar", "dock"] {
+            r.ready_line(&surface("desktop", "Meta-0", role, true));
+        }
+        // The wallpaper reports the first output only: the second still holds the reveal back.
+        r.ready_line(&surface("wallpaper", "Meta-0", "wallpaper", true));
+        ready_both(&mut r);
+        let reports = r.ready_line(&surface("wallpaper", "Meta-1", "wallpaper", false));
+        assert!(!reports.contains(&Report::DesktopReady { a: 2, b: 2 }), "{reports:?}");
+        // Its plugin maps it and says it is ready: nothing in Gnoblin's layer list is looked for, and the reveal is released.
+        let reports = r.ready_line(&surface("wallpaper", "Meta-1", "wallpaper", true));
+        assert!(reports.contains(&Report::SurfacesMapped { output: "B".into(), a: 1, b: 1 }), "{reports:?}");
+        let reports = r.ready_line(&line(Some("wallpaper"), "ready"));
+        assert_eq!(reports.last(), Some(&Report::DesktopReady { a: 2, b: 2 }), "{reports:?}");
+    }
+
+    #[test]
+    fn a_wallpaper_surface_that_is_not_mapped_holds_the_reveal() {
+        let mut r = configured_session();
+        launch_both(&mut r);
+        all_surfaces(&mut r, "Meta-0");
+        r.set_layers(all_layers("Meta-0"));
+        // It was mapped, and is withdrawn (a picture is being shown again from nothing): its `ready` goes with it.
+        r.ready_line(&surface("wallpaper", "Meta-0", "wallpaper", false));
+        ready_both(&mut r);
+        let reports = r.set_layers(all_layers("Meta-0"));
+        assert!(!reports.contains(&Report::DesktopReady { a: 1, b: 1 }), "{reports:?}");
+        let reports = r.ready_line(&surface("wallpaper", "Meta-0", "wallpaper", true));
+        assert_eq!(reports.last(), Some(&Report::DesktopReady { a: 1, b: 1 }), "{reports:?}");
     }
 
     #[test]
