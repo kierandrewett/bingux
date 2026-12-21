@@ -328,7 +328,7 @@ being built on Vivarium's `feat/url-primitives`. Gecko paths come from `api-pari
 ### Sketches
 
 All sketches follow the ABI rules in `vivarium_base.h`: a `struct_size` first field, UTF-8 `vv_str`, an engine
-handle, and a Rust wrapper in the matching module of `crates/vivarium`.
+handle, and a Rust wrapper in the matching module of `bindings/rust/vivarium`.
 
 ```c
 /* P1: what typed text means. The engine already does this inside vv_session_load. */
@@ -353,7 +353,7 @@ VV_API vv_status vv_url_with_query(vv_engine*, vv_str template_url /* %s */, vv_
 ```
 
 ```rust
-// crates/vivarium/src/navigation/fixup.rs and url.rs
+// bindings/rust/vivarium/src/navigation/fixup.rs and url.rs
 impl Engine {
     pub fn fixup(&self, text: &str, flags: FixupFlags) -> Result<Fixup>;      // Fixup { kind, url, terms, flags }
     pub fn parse_url(&self, url: &str) -> Result<UrlInfo>;                    // base_domain, host_display, display ...

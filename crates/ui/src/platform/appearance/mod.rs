@@ -45,7 +45,7 @@ mod gtk;
 mod portal;
 mod watch;
 
-pub use watch::{Watch, watch};
+pub use watch::{Watch, watch, watch_session};
 
 use crate::theme::Scheme;
 

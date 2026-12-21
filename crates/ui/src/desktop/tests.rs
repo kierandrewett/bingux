@@ -1,5 +1,6 @@
-//! The desktop components, rendered at 1x and 2x in both schemes and the flat palette, with the
-//! numbers of the QML read back from the frame.
+//! The desktop components, rendered at 1x and 2x in the dark and the light GNOME colour scheme and
+//! the flat palette, with the numbers of the QML read back from the frame. The QML has one set of
+//! surfaces: the scheme changes only the accent, and the tests hold the two schemes to that.
 //!
 //! Each test names the QML it matches. Set `BINGUX_DESKTOP_SHOTS` to a directory and every
 //! frame is also written there as `<test>-<scheme>-<scale>x.png`.
@@ -17,6 +18,7 @@ use crate::snapshot::Snapshot;
 use crate::style::*;
 use crate::surface::over;
 use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
+use crate::typography::TextStyle;
 
 /// The room a specimen has round it on the stage: `stage`'s default margin, `S4`.
 const M: f32 = 16.0;
@@ -77,9 +79,9 @@ impl Component for ScopedRoot {
     }
 }
 
-/// The tokens a specimen is drawn with.
+/// The tokens a specimen is drawn with: the desktop's, in a session in `scheme`.
 fn tokens(scheme: Scheme, flat: bool) -> Tokens {
-    let tokens = Tokens::new("blue", scheme, false);
+    let tokens = Tokens::new("blue", scheme, false).desktop();
     if flat { tokens.flat_desktop() } else { tokens }
 }
 
@@ -275,7 +277,7 @@ fn on_stage(tokens: &Tokens, paint: DeskPaint) -> Color {
     over(paint.color(tokens), DeskPaint::Stage.color(tokens))
 }
 
-/// Every look: dark and light, glass and flat, at 1x and 2x.
+/// Every look: a dark and a light GNOME scheme, glass and flat, at 1x and 2x.
 const LOOKS: [(Scheme, bool, f32); 6] = [
     (Scheme::PreferDark, false, 1.0),
     (Scheme::PreferDark, false, 2.0),
@@ -329,17 +331,129 @@ fn the_dark_colours_are_themes() {
     assert_eq!(want(DeskPaint::TooltipSurface), rgba8(31, 31, 33, 0.82));
 }
 
-/// `Theme.accentColorFor("blue")` in the dark scheme: the base lifted 22 % towards white.
+/// `Theme.accentColorFor(name)` for each accent and `gnomeColorScheme`, as 8-bit channels:
+/// `prefer-dark` lifts the base 22 % towards white, the other two schemes leave it as it is.
+/// The numbers are the QML's table (`Theme.qml:276-294`) worked out by hand: `round(c * 255)`.
+const QML_ACCENTS: [(&str, [u8; 3], [u8; 3]); 9] = [
+    ("blue", [53, 132, 228], [97, 159, 234]),
+    ("teal", [33, 144, 164], [82, 168, 184]),
+    ("green", [58, 148, 74], [101, 171, 114]),
+    ("yellow", [200, 136, 0], [212, 162, 56]),
+    ("orange", [237, 91, 0], [241, 127, 56]),
+    ("red", [230, 45, 66], [236, 91, 108]),
+    ("pink", [213, 97, 153], [222, 132, 175]),
+    ("purple", [145, 65, 172], [169, 107, 190]),
+    ("slate", [111, 131, 150], [143, 158, 173]),
+];
+
+/// The desktop's accent is `Theme.accentColorFor` for every accent and colour scheme, exactly,
+/// and the colours drawn from it are the accent at the QML's alpha.
 #[test]
-fn the_accent_is_themes_blue() {
-    let dark = tokens(Scheme::PreferDark, false);
-    let qml = crate::theme::accent_for("blue", true);
-    assert!(
-        close(dark.accent, qml, 1),
-        "the accent is {}, Theme.qml's blue is {}",
-        colour_to_hex(dark.accent),
-        colour_to_hex(qml)
+fn the_accent_is_themes_for_every_accent_and_scheme() {
+    for (name, base, lifted) in QML_ACCENTS {
+        for (scheme, want) in [
+            (Scheme::Default, base),
+            (Scheme::PreferLight, base),
+            (Scheme::PreferDark, lifted),
+        ] {
+            let accent = Tokens::new(name, scheme, false).desktop().accent;
+            assert_eq!(
+                [accent.r(), accent.g(), accent.b(), accent.a()],
+                [want[0], want[1], want[2], 255],
+                "{name} in {scheme:?}: {} is not Theme.qml's colour",
+                colour_to_hex(accent)
+            );
+            for flat in [false, true] {
+                let mut tokens = Tokens::new(name, scheme, false).desktop();
+                if flat {
+                    tokens = tokens.flat_desktop();
+                }
+                let popup = DeskPaint::Popup.color(&tokens);
+                let (r, g, b) = (want[0], want[1], want[2]);
+                let tint = |alpha: f32| {
+                    let glass = Color::from_argb((alpha * 255.0).round() as u8, r, g, b);
+                    if flat { over(glass, popup) } else { glass }
+                };
+                // The colour as the QML has it, to the nearest level of each channel.
+                for (paint, alpha) in [
+                    (DeskPaint::Selection, 0.28),
+                    (DeskPaint::CaptureHighlight, 0.30),
+                ] {
+                    let (got, want) = (paint.color(&tokens), tint(alpha));
+                    assert!(
+                        close(got, want, 1) && got.a().abs_diff(want.a()) <= 1,
+                        "{name} {paint:?} (flat {flat}): {got:?} is not {want:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        QML_ACCENTS.map(|(name, ..)| name),
+        crate::theme::accent_names().collect::<Vec<_>>()[..],
+        "the nine GNOME accents"
     );
+}
+
+/// The desktop tokens do not depend on whose they were made from: the accent follows the
+/// session's scheme, a scope inside a scope changes nothing, and the flat palette and motion
+/// ride along.
+#[test]
+fn the_desktop_tokens_keep_the_accent_of_the_session_through_any_nesting() {
+    for scheme in [Scheme::Default, Scheme::PreferLight, Scheme::PreferDark] {
+        let desk = Tokens::new("teal", scheme, false).desktop();
+        assert_eq!(desk.scheme, Scheme::PreferDark, "the surfaces are dark");
+        assert_eq!(desk.window_scheme, scheme);
+        assert_eq!(desk.desktop(), desk, "a desktop is a desktop");
+        assert_eq!(desk.flat_desktop().desktop(), desk.flat_desktop());
+        assert_eq!(
+            Tokens::new("teal", scheme, false).flat_desktop().desktop(),
+            desk.flat_desktop(),
+            "flat then desktop, or desktop then flat"
+        );
+    }
+    let motionless = Tokens::new("teal", Scheme::PreferLight, true).desktop();
+    assert!(motionless.reduced_motion);
+}
+
+/// `Theme.qml` has one set of surfaces: no desktop colour but the accent's depends on the colour
+/// scheme, glass or flat.
+#[test]
+fn the_surfaces_are_the_same_in_every_colour_scheme() {
+    let accent_dependent = [DeskPaint::Selection, DeskPaint::CaptureHighlight];
+    for flat in [false, true] {
+        let dark = tokens(Scheme::PreferDark, flat);
+        for scheme in [Scheme::Default, Scheme::PreferLight] {
+            let other = tokens(scheme, flat);
+            for (name, paint) in crate::style::catalogue::PAINTS {
+                let Paint::Desk(paint) = paint else {
+                    continue;
+                };
+                if accent_dependent.contains(paint) {
+                    assert_ne!(paint.color(&dark), paint.color(&other), "{name}");
+                } else {
+                    assert_eq!(
+                        paint.color(&dark),
+                        paint.color(&other),
+                        "{name} in {scheme:?} (flat {flat})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A desktop tree draws the same frame in every colour scheme but where it shows the accent:
+/// the window's scheme does not lighten the bar, the card or the text.
+#[test]
+fn a_light_session_draws_the_dark_desktop() {
+    let frame = |scheme: Scheme| {
+        let mut shot = render("card-scheme", card_tree, (400.0, 200.0), 1.0, scheme, false);
+        shot.shot.runner().render()
+    };
+    let dark = frame(Scheme::PreferDark);
+    assert_eq!(dark, frame(Scheme::PreferLight), "prefer-light");
+    assert_eq!(dark, frame(Scheme::Default), "default");
 }
 
 /// `Theme.flatSurfaces`: each translucent fill composed over the backdrop `Theme.qml` names.
@@ -396,10 +510,10 @@ fn the_flat_palette_composes_each_fill_over_its_backdrop() {
     assert!(!PopupChrome::of(&flat).blur);
 }
 
-/// Text and the muted ink read on every desktop surface in both schemes: AA, 4.5:1.
+/// Text and the muted ink read on every desktop surface in every scheme: AA, 4.5:1.
 #[test]
-fn text_reads_on_the_desktop_surfaces_in_both_schemes() {
-    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+fn text_reads_on_the_desktop_surfaces_in_every_scheme() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight, Scheme::Default] {
         for flat in [false, true] {
             let tokens = tokens(scheme, flat);
             let stage = DeskPaint::Stage.color(&tokens);
@@ -427,7 +541,7 @@ fn text_reads_on_the_desktop_surfaces_in_both_schemes() {
 /// A switch's off edge reaches 3:1 on the popup: `Theme.controlOffOutline`'s promise.
 #[test]
 fn the_switch_off_edge_reaches_three_to_one_on_the_popup() {
-    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight, Scheme::Default] {
         let tokens = tokens(scheme, false);
         let popup = on_stage(&tokens, DeskPaint::Popup);
         let edge = DeskPaint::SwitchOffOutline.color(&tokens);
@@ -1676,6 +1790,441 @@ fn a_row_with_a_subtitle_is_56_px_and_lights_under_the_pointer() {
         );
         shot.show("hover");
     }
+}
+
+// ---- The on-screen display card -------------------------------------------
+
+use crate::style::desktop::OsdPalette;
+
+fn osd_volume() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-medium-symbolic",
+        "Speakers",
+        0.63,
+        1.0,
+    ))
+    .into_element()
+}
+fn osd_muted() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-muted-symbolic",
+        "Speakers",
+        0.0,
+        1.0,
+    ))
+    .into_element()
+}
+fn osd_status() -> Element {
+    osd_card(OsdReading::status("display-brightness-symbolic", "")).into_element()
+}
+fn osd_amplified() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-overamplified-symbolic",
+        "Speakers",
+        1.25,
+        1.5,
+    ))
+    .into_element()
+}
+fn osd_host() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-medium-symbolic",
+        "Speakers",
+        0.63,
+        1.0,
+    ))
+    .draw(ChromeDraw::Host)
+    .into_element()
+}
+fn osd_session() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-high-symbolic",
+        "Speakers",
+        0.5,
+        1.0,
+    ))
+    .palette(OsdPalette::session())
+    .into_element()
+}
+
+const OSD_SIZE: (f32, f32) = (400.0, 140.0);
+
+/// Whether any pixel of the rectangle (card coordinates) is within `tolerance` of `colour`.
+fn osd_has(
+    shot: &mut Shot,
+    from: (f32, f32),
+    to: (f32, f32),
+    colour: Color,
+    tolerance: u8,
+) -> bool {
+    let mut x = from.0;
+    while x <= to.0 {
+        let mut y = from.1;
+        while y <= to.1 {
+            if close(shot.at(M + x, M + y), colour, tolerance) {
+                return true;
+            }
+            y += 1.0;
+        }
+        x += 1.0;
+    }
+    false
+}
+
+/// `OsdCard.qml`: 360 by 100 px, radius 24, the tile 48 px at 16 px in, the track 8 px tall and
+/// 328 px wide 12 px under the row, filled with the accent to the level.
+#[test]
+fn the_osd_card_is_360_by_100_with_a_tile_a_track_and_a_fill() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("osd", osd_volume, OSD_SIZE, scale, scheme, flat);
+        let tokens = shot.tokens();
+        let palette = OsdPalette::desktop(&tokens);
+        let stage = DeskPaint::Stage.color(&tokens);
+        let card = over(palette.surface, stage);
+        assert_close("card fill", shot.at(M + 180.0, M + 6.0), card);
+        // The card ends at 360 and 100: its outline is the last pixel, the stage is past it.
+        assert_close("right of the card", shot.at(M + 362.0, M + 50.0), stage);
+        assert_close("under the card", shot.at(M + 180.0, M + 102.5), stage);
+        // The tile is 48 px at 16, 16 (the column is 68 tall, centred in 100): its corner
+        // regions show the elevated fill, 8 px rounded.
+        let tile = over(palette.tile, card);
+        assert_close("tile", shot.at(M + 18.0, M + 40.0), tile);
+        assert_close(
+            "the tile's rounded corner",
+            shot.at(M + 16.5, M + 16.5),
+            card,
+        );
+        // The track runs 16 to 344 at 76 to 84; the fill is 63% of 328 and ends at 222.6.
+        let track = over(palette.track, card);
+        assert_close("track", shot.at(M + 300.0, M + 80.0), track);
+        assert_close("fill", shot.at(M + 100.0, M + 80.0), palette.accent);
+        assert_close("fill end", shot.at(M + 221.0, M + 80.0), palette.accent);
+        assert_close("past the fill", shot.at(M + 225.0, M + 80.0), track);
+        assert_close("above the track", shot.at(M + 100.0, M + 74.0), card);
+        // The percentage sits at the right, inside the card: ink in the last 60 px of the row.
+        assert!(
+            osd_has(&mut shot, (290.0, 24.0), (343.0, 56.0), palette.ink, 40),
+            "the percentage is drawn inside the card"
+        );
+        shot.show("volume");
+    }
+}
+
+/// A device whose name is far longer than the card: the detail line is elided, and the
+/// percentage keeps its place.
+fn osd_long_name() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-medium-symbolic",
+        "Built-in Audio Analog Stereo, front panel headphone jack",
+        0.63,
+        1.0,
+    ))
+    .into_element()
+}
+
+/// The boxes the layout gave the parts of the card's row, in logical px.
+struct OsdRow {
+    card: freya::torin::prelude::Area,
+    row: freya::torin::prelude::Area,
+    text: freya::torin::prelude::Area,
+    count: freya::torin::prelude::Area,
+    percent: freya::torin::prelude::Area,
+}
+
+/// Reads the card's row from the laid-out frame: the card, the row, the text column (the child of
+/// the row that holds the title), the percentage's `AnimatedCount` and its label.
+fn osd_row(shot: &mut Shot, title: &str, percent: &str) -> OsdRow {
+    use crate::inspector::snapshot::{Node, Snapshot as Tree};
+    fn component<'a>(tree: &'a Tree, name: &str) -> &'a Node {
+        tree.nodes
+            .iter()
+            .find(|node| node.a11y.component.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the frame has no {name}"))
+    }
+    fn label<'a>(tree: &'a Tree, text: &str) -> &'a Node {
+        tree.nodes
+            .iter()
+            .find(|node| node.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("the frame has no label {text:?}"))
+    }
+    let tree = Tree::capture_headless(shot.shot.runner(), shot.scale);
+    let area = |node: &Node| node.area.expect("the node was laid out");
+    let count = component(&tree, "AnimatedCount");
+    let row = tree
+        .node(count.parent.expect("the count is in a row"))
+        .expect("the row is in the tree");
+    let mut text = label(&tree, title);
+    while text.parent != Some(row.id) {
+        text = tree
+            .node(text.parent.expect("the title is in the row"))
+            .expect("the parent is in the tree");
+    }
+    OsdRow {
+        card: area(component(&tree, "OsdCard")),
+        row: area(row),
+        text: area(text),
+        count: area(count),
+        percent: area(label(&tree, percent)),
+    }
+}
+
+/// `OsdCard.qml`'s row is a `RowLayout`: the tile (48), the text column (`fillWidth`) and the
+/// percentage, 12 apart, in the card's 328 px content box (16 in from each edge). The column
+/// takes what the tile and the percentage leave, and the percentage ends at the content edge:
+/// the box the layout gives it lies inside the card at every scale and in every look.
+///
+/// The test prints what it measures (`cargo test -- --nocapture`): the widths of the card, the
+/// row, the text column and the count, the label's box and the width of the text on its own.
+#[test]
+fn the_osd_percentage_ends_at_the_content_edge_of_the_card() {
+    const EPS: f32 = 0.51;
+    type Reading = (fn() -> Element, &'static str);
+    let readings: [Reading; 3] = [
+        (osd_volume, "63%"),
+        (osd_amplified, "125%"),
+        (osd_long_name, "63%"),
+    ];
+    for (scheme, flat, scale) in LOOKS {
+        for (build, percent) in readings {
+            let mut shot = render("osd-row", build, OSD_SIZE, scale, scheme, flat);
+            let parts = osd_row(&mut shot, "Volume", percent);
+            let measured = crate::controls::text_width(percent, super::osd::PERCENT_STYLE);
+            let proportional = crate::controls::text_width(
+                percent,
+                TextStyle {
+                    tabular: false,
+                    ..super::osd::PERCENT_STYLE
+                },
+            );
+            println!(
+                "[osd row] {scale}x dark={} flat={flat} {percent}: card {:.1}, row {:.1}, text column {:.1} \
+                 (x {:.1} to {:.1}), count {:.1} (x {:.1} to {:.1}), label {:.1}, text_width {measured:.1} \
+                 (proportional figures {proportional:.1}), \
+                 content box x {:.1} to {:.1}",
+                scheme.is_dark(),
+                parts.card.width(),
+                parts.row.width(),
+                parts.text.width(),
+                parts.text.min_x(),
+                parts.text.max_x(),
+                parts.count.width(),
+                parts.count.min_x(),
+                parts.count.max_x(),
+                parts.percent.width(),
+                parts.card.min_x() + 16.0,
+                parts.card.max_x() - 16.0,
+            );
+            let (left, right) = (parts.card.min_x() + 16.0, parts.card.max_x() - 16.0);
+            let what = format!(
+                "{percent} at {scale}x, dark {}, flat {flat}",
+                scheme.is_dark()
+            );
+            assert!(
+                (parts.card.width() - 360.0).abs() <= EPS,
+                "{what}: the card is 360 wide"
+            );
+            assert!(
+                (parts.row.width() - 328.0).abs() <= EPS,
+                "{what}: the row is the content box"
+            );
+            assert!(
+                (parts.count.width() - measured).abs() <= 1.0,
+                "{what}: the count is as wide as its text ({measured:.1}), it is {:.1}",
+                parts.count.width()
+            );
+            assert!(
+                parts.percent.min_x() >= left - EPS && parts.percent.max_x() <= right + EPS,
+                "{what}: the percentage's box is x {:.1} to {:.1}, outside the content box {left:.1} to {right:.1}",
+                parts.percent.min_x(),
+                parts.percent.max_x()
+            );
+            assert!(
+                (parts.count.max_x() - right).abs() <= EPS,
+                "{what}: the count ends at {:.1}, not the content edge {right:.1}",
+                parts.count.max_x()
+            );
+            // The column is what is left of the row after the tile (48), the count and the two gaps (12).
+            let column = parts.row.width() - 48.0 - parts.count.width() - 24.0;
+            assert!(
+                (parts.text.width() - column).abs() <= EPS,
+                "{what}: the text column is {:.1} wide, the room left is {column:.1}",
+                parts.text.width()
+            );
+            assert!(
+                parts.text.max_x() + 12.0 <= parts.count.min_x() + EPS,
+                "{what}: the text column ends at {:.1}, the count starts at {:.1}",
+                parts.text.max_x(),
+                parts.count.min_x()
+            );
+        }
+    }
+}
+
+/// A muted reading draws its icon in the muted ink and has a track with no fill.
+#[test]
+fn a_muted_osd_has_a_dim_icon_and_an_empty_track() {
+    let mut shot = render(
+        "osd-muted",
+        osd_muted,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    assert!(
+        !osd_has(&mut shot, (16.0, 16.0), (64.0, 64.0), palette.accent, 12),
+        "no accent in a muted icon"
+    );
+    assert!(
+        osd_has(&mut shot, (16.0, 16.0), (64.0, 64.0), palette.muted, 30),
+        "the muted icon is drawn in the muted ink"
+    );
+    let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+    assert_close(
+        "empty track",
+        shot.at(M + 20.0, M + 80.0),
+        over(palette.track, card),
+    );
+    shot.show("muted");
+}
+
+/// The live icon is the accent.
+#[test]
+fn a_live_osd_icon_is_the_accent() {
+    let mut shot = render(
+        "osd-icon",
+        osd_volume,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    assert!(osd_has(
+        &mut shot,
+        (28.0, 28.0),
+        (52.0, 52.0),
+        palette.accent,
+        12
+    ));
+}
+
+/// A status has no bar and no number, and keeps the card's height: the row sits in the middle.
+#[test]
+fn a_status_osd_has_no_bar_and_centres_its_row() {
+    let mut shot = render(
+        "osd-status",
+        osd_status,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+    // The row is 48 tall at 26 to 74; the old track's place is the card.
+    assert_close("no track", shot.at(M + 300.0, M + 80.0), card);
+    assert_close("no track at the left", shot.at(M + 20.0, M + 80.0), card);
+    assert_close(
+        "the tile is centred",
+        shot.at(M + 18.0, M + 50.0),
+        over(palette.tile, card),
+    );
+    assert_close("above the tile", shot.at(M + 18.0, M + 22.0), card);
+    assert!(
+        osd_has(&mut shot, (28.0, 38.0), (52.0, 62.0), palette.accent, 12),
+        "a status icon is the accent"
+    );
+    shot.show("status");
+}
+
+/// An amplified bar draws a 2 px notch in the card's colour at the normal level and fills to
+/// the level over the maximum.
+#[test]
+fn an_amplified_osd_has_a_notch_at_the_normal_level() {
+    let mut shot = render(
+        "osd-amplified",
+        osd_amplified,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    // 1.25 / 1.5 of 328 is 273: the fill reaches 289; the notch is at 328 / 1.5 = 218.7 + 16.
+    assert_close("fill", shot.at(M + 200.0, M + 80.0), palette.accent);
+    let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+    let notch = shot.at(M + 235.2, M + 80.0);
+    assert!(
+        !close(notch, palette.accent, 12),
+        "the notch breaks the fill, drew {}",
+        colour_to_hex(notch)
+    );
+    assert_close(
+        "fill after the notch",
+        shot.at(M + 260.0, M + 80.0),
+        palette.accent,
+    );
+    assert_close(
+        "track after the fill",
+        shot.at(M + 300.0, M + 80.0),
+        over(palette.track, card),
+    );
+    shot.show("amplified");
+}
+
+/// Drawn by a host, the tree paints a square fill and leaves the 1 px ring clear.
+#[test]
+fn a_host_drawn_osd_card_is_square_with_a_clear_ring() {
+    let mut shot = render(
+        "osd-host",
+        osd_host,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    let stage = DeskPaint::Stage.color(&tokens);
+    let card = over(palette.surface, stage);
+    assert_close("square corner", shot.at(M + 2.0, M + 2.0), card);
+    assert_close("ring", shot.at(M + 0.3, M + 50.0), stage);
+    shot.show("host");
+}
+
+/// The lock screen's palette: translucent black, white ink and a white fill.
+#[test]
+fn the_lock_screens_osd_is_white_on_translucent_black() {
+    let mut shot = render(
+        "osd-session",
+        osd_session,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::session();
+    let stage = DeskPaint::Stage.color(&tokens);
+    let card = over(palette.surface, stage);
+    assert_close("fill", shot.at(M + 180.0, M + 6.0), card);
+    assert_close(
+        "white bar fill",
+        shot.at(M + 100.0, M + 80.0),
+        over(palette.accent, card),
+    );
+    assert_close(
+        "track",
+        shot.at(M + 300.0, M + 80.0),
+        over(palette.track, card),
+    );
+    shot.show("session");
 }
 
 // ---- The shell's menu ------------------------------------------------------------------------

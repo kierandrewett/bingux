@@ -909,7 +909,9 @@ impl Core {
         if self.frame_wanted() {
             Some(self.last_render.map_or(self.clock, |last| last + FRAME))
         } else if self.work_pending {
-            let since = self.last_render.map_or(self.clock, |last| last.max(self.clock));
+            let since = self
+                .last_render
+                .map_or(self.clock, |last| last.max(self.clock));
             Some(since + FRAME)
         } else {
             None

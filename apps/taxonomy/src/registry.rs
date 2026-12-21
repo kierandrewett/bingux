@@ -2528,7 +2528,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Desktop colours",
         category: Category::Foundations,
         page: "Desktop",
-        api: "Paint::Desk(DeskPaint::Popup) / bg(Paint::Desk(..)) / Ink::Desk(..): the shell's glass in dark (Theme.qml), derived light, and the flat palette of Tokens::flat_desktop(); usage_paint(percent, normal); inset_radius(outer, padding)",
+        api: "Paint::Desk(DeskPaint::Popup) / bg(Paint::Desk(..)) / Ink::Desk(..): the shell's glass, which is dark in every GNOME colour scheme (Theme.qml: the scheme only changes the accent, prefer-dark lifting it 22 % towards white; Tokens::desktop() has it), and the flat palette of Tokens::flat_desktop(); usage_paint(percent, normal); inset_radius(outer, padding)",
         doc: "desktop-components",
         covers: &["DeskPaint", "usage_paint", "inset_radius"],
         body: Body::States(desktop::COLOURS),
@@ -2744,6 +2744,15 @@ pub static ENTRIES: &[Entry] = &[
         body: Body::States(desktop::POPUP),
     },
     Entry {
+        name: "On-screen display card",
+        category: Category::Containers,
+        page: "Desktop surfaces",
+        api: "osd_card(OsdReading::new(icon, label, level, max_level) | OsdReading::status(icon, label)).palette(OsdPalette).width(px).draw(ChromeDraw::Tree | Host).animate_level(bool): OsdCard.qml, 360 by 100 px; the title and detail come from the icon's name, the bar and the percentage from the level",
+        doc: "desktop-components",
+        covers: &["OsdCard", "OsdReading", "OsdPalette", "osd_card"],
+        body: Body::States(desktop::OSD),
+    },
+    Entry {
         name: "Desktop menu",
         category: Category::Containers,
         page: "Desktop surfaces",
@@ -2791,7 +2800,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Desktop scope",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "desktop_scope(child) pins the regular density; flat_desktop_scope(child) draws the flat palette; stage(child).room(Space) is a wallpaper stand-in for specimens",
+        api: "desktop_scope(child) pins the regular density and the shell's palette (Tokens::desktop()); flat_desktop_scope(child) draws the flat palette; stage(child).room(Space) is a wallpaper stand-in for specimens",
         doc: "desktop-components",
         covers: &[
             "DesktopScope",

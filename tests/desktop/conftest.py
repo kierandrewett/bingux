@@ -94,7 +94,7 @@ def desktop_session(request, stack, artifact_root, host_before):
     }
     yield session
     session.stop()
-    assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+    session.assert_ended()
 
 
 @pytest.fixture
@@ -138,16 +138,23 @@ def plugin_desktop(request, plugin_stack, artifact_root, host_before):
     """
     hello = plugin_stack.shell_binary("bingux-shell-hello")
     if hello is None:
-        pytest.skip("bingux-shell-hello is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
+        pytest.skip(
+            "bingux-shell-hello is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
+        )
     config = SessionConfig(
         renderer=request.config.getoption("--renderer"),
         plugins=(Block("safe-areas", switch=True), program_plugin("hello", hello)),
     )
     session = Session(
-        plugin_stack, artifact_root / "plugins", name="plugins", gpu=request.config.getoption("--gpu"),
-        desktop="plugins", config=config, services=(),
+        plugin_stack,
+        artifact_root / "plugins",
+        name="plugins",
+        gpu=request.config.getoption("--gpu"),
+        desktop="plugins",
+        config=config,
+        services=(),
     )
     session.start()
     yield session
     session.stop()
-    assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+    session.assert_ended()

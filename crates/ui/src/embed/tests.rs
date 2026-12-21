@@ -1093,6 +1093,60 @@ fn a_new_accent_repaints_the_root() {
     assert_ne!(before, pixels, "the accent box changed colour");
 }
 
+/// The tree reads a value the host owns: a write renders the root again, an equal write does not,
+/// and a root that is gone is no longer written to.
+#[test]
+fn a_shared_value_the_host_writes_renders_the_root_again() {
+    let shared = Shared::new(false);
+    let reader = shared.clone();
+    let mut root = EmbedRoot::new(
+        move || {
+            let on = reader.use_value();
+            rect()
+                .expanded()
+                .background(if on { Color::WHITE } else { Color::BLACK })
+        },
+        (40.0, 40.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    let dark = pixels.clone();
+    assert!(!shared.set(false), "an equal value changes nothing");
+    root.tick(Instant::now());
+    assert!(root.render(&mut pixels).is_empty(), "and renders nothing");
+    assert!(shared.set(true));
+    let damage = settle(&mut root, &mut pixels);
+    assert!(!damage.is_empty(), "a new value renders");
+    assert_ne!(dark, pixels);
+    drop(root);
+    assert!(
+        shared.set(false),
+        "a value is still settable with no reader"
+    );
+}
+
+/// A host gives a popup's root the new appearance as it gives its opener: the opener's tokens change,
+/// and the card, drawn by a root of its own that reads them, is drawn again in the new scheme.
+#[test]
+fn a_new_scheme_repaints_the_popup_of_the_root_that_opened_it() {
+    let (mut root, mut pixels, mut popup, mut popup_pixels, _host) = open_page_menu();
+    let before = popup_pixels.clone();
+    let mut other = appearance();
+    other.scheme = if other.scheme == Scheme::PreferLight {
+        Scheme::PreferDark
+    } else {
+        Scheme::PreferLight
+    };
+    root.set_appearance(other.clone());
+    popup.set_appearance(other);
+    settle(&mut root, &mut pixels);
+    let damage = settle(&mut popup, &mut popup_pixels);
+    assert!(!damage.is_empty(), "the popup was drawn again");
+    assert_ne!(before, popup_pixels, "the card changed colour");
+}
+
 // ---- The shell's menu (`desktop::desk_menu`) through the host's popups ----------------------
 
 mod desk_menu {
@@ -1473,7 +1527,6 @@ mod desk_menu {
         assert!(open.log.borrow().is_empty());
     }
 }
-
 
 #[test]
 fn preparing_the_thread_is_harmless_to_repeat_and_to_follow_with_a_root() {

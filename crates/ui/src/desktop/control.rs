@@ -14,7 +14,6 @@ use crate::style::desktop::space;
 use crate::style::*;
 use crate::surface::{is_activation_key, over, use_enabled, use_tokens};
 use crate::theme::Tokens;
-use crate::typography::Ink;
 
 /// What a control surface shows (`ControlCentreButtonSurface.qml`'s `control` and `selected`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,11 +229,8 @@ impl Component for DeskButton {
             DeskPaint::Muted.color(&tokens)
         } else {
             match self.tone {
-                // The QML's ink is the accent darkened 4.5 times, which reads on the lifted
-                // dark-scheme accent. The light scheme is derived, and its accent needs the
-                // palette's own on-accent ink to reach 4.5:1 (pixel-check CL-04).
-                ButtonTone::Primary if tokens.scheme.is_dark() => qt_darker(accent, 4.5),
-                ButtonTone::Primary => Ink::OnAccent.color(&tokens),
+                // `Theme.accent` darkened 4.5 times, as `ActionButton.qml` has it.
+                ButtonTone::Primary => qt_darker(accent, 4.5),
                 ButtonTone::Danger => DeskPaint::DangerInk.color(&tokens),
                 ButtonTone::Quiet => DeskPaint::Text.color(&tokens),
             }
