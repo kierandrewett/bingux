@@ -22,7 +22,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 from PIL import Image
 
@@ -85,7 +84,9 @@ def capture_bar(context, shot=None):
     }
     base.pop("DISPLAY", None)
     base.pop("WAYLAND_DISPLAY", None)
-    sway = subprocess.Popen(["sway", "-c", str(sway_config)], env=base, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sway = subprocess.Popen(
+        ["sway", "-c", str(sway_config)], env=base, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
     client = None
     try:
         if not baseline.wait_for(lambda: any(not p.name.endswith(".lock") for p in runtime.glob("wayland-*"))):
@@ -102,7 +103,9 @@ def capture_bar(context, shot=None):
         client = subprocess.Popen([QS, "-p", str(qml)], env=environment, stdout=handle, stderr=subprocess.STDOUT)
         full = baseline.settled_desktop(environment, work, log)
         if not baseline.wait_for(lambda: "PARITYRECTS_END" in log.read_text(errors="replace")):
-            raise SystemExit("status-bar-parity: harness did not report its desktop-only rects\n" + log.read_text(errors="replace"))
+            raise SystemExit(
+                "status-bar-parity: harness did not report its desktop-only rects\n" + log.read_text(errors="replace")
+            )
         rects = parse_rects(log.read_text(errors="replace"))
         if shot:
             full.save(shot)
@@ -120,7 +123,9 @@ def capture_bar(context, shot=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--shot", metavar="PATH", help="also save the full harness frame to PATH")
-    parser.add_argument("--context", default="desktop", choices=CONTEXTS, help="session context to draw (default desktop)")
+    parser.add_argument(
+        "--context", default="desktop", choices=CONTEXTS, help="session context to draw (default desktop)"
+    )
     baseline.ensure_hermetic()
     arguments = parser.parse_args()
     if not REFERENCE.is_file():
@@ -134,7 +139,9 @@ def main():
         actual = mask_rects(actual, rects)
     fraction, count = baseline.changed_fraction(reference, actual)
     status = "ok  " if fraction <= baseline.FRACTION_TOLERANCE else "FAIL"
-    print(f"{status} top-bar [{arguments.context}]: {count} px changed ({fraction:.5%}, tolerance {baseline.FRACTION_TOLERANCE:.3%})")
+    print(
+        f"{status} top-bar [{arguments.context}]: {count} px changed ({fraction:.5%}, tolerance {baseline.FRACTION_TOLERANCE:.3%})"
+    )
     if fraction > baseline.FRACTION_TOLERANCE:
         raise SystemExit("status-bar-parity: StatusBar drifted from the desktop top bar")
 
