@@ -311,10 +311,7 @@ impl Component for DeskButton {
             .a11y_role(AccessibilityRole::Button)
             .a11y_auto_focus(self.auto_focus && enabled)
             .a11y_alt(self.text.clone())
-            // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high. The face is a column holding
-            // the row of content: a minimum width on a row is added to what is in it (the layout takes the box to
-            // the minimum first and then stacks the children onto that, so a 36 px minimum made a 12 px padded button
-            // 12 px wider than its label and padding), and a column takes the wider of its minimum and its content.
+            // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high.
             .maybe(wrapped.is_none(), |button| match self.height {
                 Some(height) => button.height(Size::px(height)),
                 None => button.tw(
@@ -332,11 +329,11 @@ impl Component for DeskButton {
             .tw(
                 &tokens,
                 &[
-                    flex_col(),
+                    flex_row(),
                     min_w(Dim::Control),
                     px(self.padding),
-                    justify(Align::Center),
-                    items(if self.align_left {
+                    items(Align::Center),
+                    justify(if self.align_left {
                         Align::Start
                     } else {
                         Align::Center

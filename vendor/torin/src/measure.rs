@@ -578,6 +578,23 @@ where
     ) {
         let initial_area = *inner_area;
 
+        // The children are added up on the main axis from the node's own padding and margin. `parent_area` arrives
+        // with the minimum size already applied, and adding the children to that made an auto-sized node its
+        // minimum plus its content; the minimum is applied again to the sum afterwards, and is kept as the floor
+        // the alignments below work in.
+        let floor = parent_area.size;
+        match parent_node.direction {
+            Direction::Horizontal if parent_node.width.inner_sized() => {
+                parent_area.size.width =
+                    parent_node.padding.horizontal() + parent_node.margin.horizontal();
+            }
+            Direction::Vertical if parent_node.height.inner_sized() => {
+                parent_area.size.height =
+                    parent_node.padding.vertical() + parent_node.margin.vertical();
+            }
+            _ => {}
+        }
+
         // Indexed by the position of the child.
         let mut initial_phase_flex_grows: Vec<Option<Length>> = Vec::new();
         let mut initial_phase_sizes: Vec<Option<Size2D>> = Vec::new();
@@ -825,6 +842,18 @@ where
                     }
                     _ => {}
                 }
+            }
+        }
+
+        // Alignment is done in the room of the node: its content, or its minimum size when that is more.
+        if needs_initial_phase {
+            if matches!(parent_node.width, Size::Inner) {
+                initial_phase_parent_area.size.width =
+                    initial_phase_parent_area.size.width.max(floor.width);
+            }
+            if matches!(parent_node.height, Size::Inner) {
+                initial_phase_parent_area.size.height =
+                    initial_phase_parent_area.size.height.max(floor.height);
             }
         }
 
