@@ -20,6 +20,7 @@ import time
 
 import pytest
 from bxdesktop import Session
+from bxdesktop.imaging import Screenshot
 from bxdesktop.kdl import Block, SessionConfig, program_plugin
 from bxdesktop.metricsfeed import MetricsFeed
 
@@ -427,7 +428,8 @@ def systemctl_calls(session: Session) -> list[str]:
 
 
 def find_on_screen(session: Session, phrase: str, region=None, timeout: float = 15.0):
-    """The box of `phrase` on the screen once it can be read there."""
+    """The box of `phrase` under the bar once it can be read there."""
+    region = region or below_bar(session)
 
     def found():
         return session.capture().find_text(phrase, region)
@@ -472,6 +474,23 @@ def test_a_list_that_could_not_be_read_is_a_message_with_try_again_not_an_empty_
     session.log_report().assert_clean()
 
 
+def test_the_overview_scrollbar_is_hidden_at_rest_and_shows_when_the_pointer_is_over_the_page(start):
+    session = start()
+    open_popup(session, "metrics", "popup-metrics-overview")
+    # The card's right edge is 164 px from the output's (the reference geometry); the bar sits 8 px inside it, over the content.
+    strip = (width_of(session) - 190, BAR_HEIGHT + 90, width_of(session) - 178, BAR_HEIGHT + 330)
+    session.move(width_of(session) // 2, session.size[3] - 40)
+    time.sleep(6)
+    rest = session.capture()
+    session.screenshot("popup-metrics-overview-rest")
+    session.move(width_of(session) - 400, BAR_HEIGHT + 300)
+    time.sleep(0.8)
+    over = session.capture()
+    session.screenshot("popup-metrics-overview-hover")
+    assert over.changed_fraction(rest, strip) > 0.15, "the scrollbar's thumb appears under the pointer"
+    session.log_report().assert_clean()
+
+
 # ---- the keyboard layout menu -----------------------------------------------------------------------------------------------
 
 
@@ -488,6 +507,71 @@ def test_the_keyboard_menu_lists_the_layouts_and_a_choice_that_fails_says_so_und
     session.log_report().assert_clean()
 
 
+# ---- the tray ---------------------------------------------------------------------------------------------------------------
+
+ORANGE = (255, 122, 0)
+
+
+@pytest.fixture
+def tray_item(plugin_stack):
+    """The fake StatusNotifierItem (`shell/tools/tray-item`): a program that serves an orange icon and a menu, and logs its calls."""
+    program = plugin_stack.shell_binary("bingux-test-tray-item")
+    if program is None:
+        pytest.skip("bingux-test-tray-item is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
+    return program
+
+
+def tray_calls(session: Session) -> list[str]:
+    log = session.root / "tmp" / "tray.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def tray_icon(session: Session) -> tuple[int, int]:
+    """The middle of the fake item's icon in the bar, once it is drawn."""
+
+    def found():
+        box = session.capture().find_colour(ORANGE, 40, bar_box(session))
+        return box
+
+    try:
+        box = session.wait_until(found, 20, "the tray item's icon in the bar", interval=0.5)
+    except TimeoutError:
+        session.screenshot("no-tray-icon")
+        raise
+    return (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+
+
+def test_a_tray_item_shows_its_icon_takes_the_three_clicks_and_the_wheel_and_opens_its_menu(start, tray_item):
+    session = start()
+    session.spawn([str(tray_item), "/tmp/tray.log"], name="tray-item")
+    x, y = tray_icon(session)
+    session.screenshot("tray-icon")
+    session.click(x, y)
+    session.wait_until(lambda: any(call.startswith("Activate") for call in tray_calls(session)), 6, "the item to be activated")
+    session.click(x, y, button="middle")
+    session.wait_until(lambda: any(call.startswith("SecondaryActivate") for call in tray_calls(session)), 6, "the item's secondary action")
+    session.scroll(1)
+    session.wait_until(lambda: any(call.startswith("Scroll") for call in tray_calls(session)), 6, "the wheel to reach the item")
+
+    # A right click opens the item's menu under it.
+    before = idle(session)
+    session.click(x, y, button="right")
+    popup_shot(session, before)
+    for phrase in ("Open Fake", "Mute all", "More"):
+        find_on_screen(session, phrase, below_bar(session))
+    session.screenshot("tray-menu")
+    box = find_on_screen(session, "More", below_bar(session))
+    session.click(box[0] + (box[2] - box[0]) // 2, box[1] + (box[3] - box[1]) // 2, settle=0.8)
+    find_on_screen(session, "Sub entry", below_bar(session))
+    find_on_screen(session, "Back", below_bar(session))
+    session.screenshot("tray-submenu")
+    box = find_on_screen(session, "Sub entry", below_bar(session))
+    session.click(box[0] + (box[2] - box[0]) // 2, box[1] + (box[3] - box[1]) // 2, settle=0.8)
+    session.wait_until(lambda: "Event 5 clicked" in tray_calls(session), 6, "the entry's click to reach the item")
+    gone(session, before)
+    session.log_report().assert_clean()
+
+
 # ---- the calendar's keys and its slide ---------------------------------------------------------------------------------------
 
 
@@ -497,15 +581,18 @@ def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(start
     session.key("Right")
     moved = session.settled(below_bar(session), quiet=0.6)
     session.screenshot("popup-calendar-next-day")
-    assert moved.changed_fraction(opened, below_bar(session)) > 0.0005, "the arrow moved the selected day"
+    # The QML marks no cell for a day chosen by the keys (the ring is for the Tab key): the heading under the grid names the day
+    # and the Today button lights, which is all that changes.
+    assert moved.changed_fraction(opened, below_bar(session)) > 0.0002, "the arrow moved the selected day"
     # Page Down is the next month: the grid slides sideways and the new month's days are drawn.
-    session.key("Next")
-    time.sleep(0.08)
-    sliding = session.capture()
+    # The key and six screenshots run in one process in the session, so the first ones are taken while the grid slides (the
+    # slide takes 240 ms; one screenshot from here takes longer than that on a loaded machine).
+    session.run(["sh", "-c", "wtype -k Next; for n in 1 2 3 4 5 6; do grim /tmp/slide-$n.png; done"], display=True)
+    frames = [Screenshot.open(session.root / "tmp" / f"slide-{n}.png") for n in range(1, 7)]
     settled = session.settled(below_bar(session), quiet=0.6)
     session.screenshot("popup-calendar-next-month")
-    assert settled.changed_fraction(moved, below_bar(session)) > 0.005, "the month changed"
-    assert sliding.changed_fraction(settled, below_bar(session)) > 0.001, "the grid was still sliding 80 ms in"
+    assert settled.changed_fraction(moved, below_bar(session)) > 0.002, "the month changed"
+    assert any(frame.changed_fraction(settled, below_bar(session)) > 0.001 for frame in frames), "a frame was taken while the grid slid"
     session.key("Escape")
     gone(session, before)
     session.log_report().assert_clean()

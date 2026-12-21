@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 Box = tuple[int, int, int, int]  # left, top, right, bottom; right and bottom are exclusive
 
@@ -85,10 +85,33 @@ class Screenshot:
 
     # -- reading text --------------------------------------------------------
 
-    def words(self, box: Box | None = None, scale: int = 2, min_confidence: float = 40.0) -> list[Word]:
+    def content_box(self, box: Box | None = None, pad: int = 6) -> Box | None:
+        """The part of `box` that is not the background (its most common colour), or None when it is all background.
+
+        Tesseract loses small text on a large empty region, so a search reads this part first.
+        """
+        left, top, right, bottom = box or (0, 0, *self.size)
+        region = self.pixels[top:bottom, left:right].astype(np.int16)
+        packed = (region[..., 0] << 16) | (region[..., 1] << 8) | region[..., 2]
+        values, counts = np.unique(packed, return_counts=True)
+        background = region.reshape(-1, 3)[np.flatnonzero(packed.ravel() == values[counts.argmax()])[0]]
+        ys, xs = np.nonzero(np.abs(region - background).max(axis=2) > 6)
+        if not len(xs):
+            return None
+        return (
+            max(left, left + int(xs.min()) - pad),
+            max(top, top + int(ys.min()) - pad),
+            min(right, left + int(xs.max()) + 1 + pad),
+            min(bottom, top + int(ys.max()) + 1 + pad),
+        )
+
+    def words(
+        self, box: Box | None = None, scale: int = 2, min_confidence: float = 40.0, invert: bool = False
+    ) -> list[Word]:
         """The words Tesseract reads in a region, with their boxes in screenshot coordinates.
 
-        The region is enlarged first: Tesseract reads 11 px interface text poorly at 1x.
+        The region is enlarged first: Tesseract reads 11 px interface text poorly at 1x. `invert` swaps light and dark, which
+        Tesseract reads better for light text on a dark card.
         """
         tesseract = shutil.which("tesseract")
         if tesseract is None:
@@ -96,6 +119,8 @@ class Screenshot:
         left, top, right, bottom = box or (0, 0, *self.size)
         crop = Image.fromarray(self.pixels[top:bottom, left:right])
         crop = crop.resize((crop.width * scale, crop.height * scale), Image.LANCZOS)
+        if invert:
+            crop = ImageOps.invert(crop)
         with tempfile.TemporaryDirectory(prefix="bxocr-") as directory:
             source = Path(directory) / "crop.png"
             crop.save(source)
@@ -115,20 +140,25 @@ class Screenshot:
         return " ".join(word.text for word in self.words(box, scale))
 
     def find_text(self, phrase: str, box: Box | None = None, scale: int = 2) -> Box | None:
-        """The box of the first run of words that spells `phrase` (case-insensitive), or None."""
-        wanted = phrase.lower().split()
-        found = self.words(box, scale)
-        for start in range(len(found)):
-            if [w.text.lower().strip(".,:;") for w in found[start : start + len(wanted)]] == [
-                t.strip(".,:;") for t in wanted
-            ]:
-                run = found[start : start + len(wanted)]
-                return (
-                    min(w.box[0] for w in run),
-                    min(w.box[1] for w in run),
-                    max(w.box[2] for w in run),
-                    max(w.box[3] for w in run),
-                )
+        """The box of the first run of words that spells `phrase` (case-insensitive), or None.
+
+        The part of the region that is not background is read first, then the region as it is, then each with light and dark
+        swapped: Tesseract finds small light text on a dark card only when it is not lost in a large empty area.
+        """
+        wanted = [t.strip(".,:;") for t in phrase.lower().split()]
+        tight = self.content_box(box)
+        regions = [tight, box] if tight is not None and tight != box else [box]
+        for region, invert in [(r, i) for r in regions for i in (False, True)]:
+            found = self.words(region, scale, invert=invert)
+            for start in range(len(found)):
+                if [w.text.lower().strip(".,:;") for w in found[start : start + len(wanted)]] == wanted:
+                    run = found[start : start + len(wanted)]
+                    return (
+                        min(w.box[0] for w in run),
+                        min(w.box[1] for w in run),
+                        max(w.box[2] for w in run),
+                        max(w.box[3] for w in run),
+                    )
         return None
 
 
