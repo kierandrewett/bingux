@@ -20,7 +20,6 @@ import time
 
 import pytest
 from bxdesktop import Session
-from bxdesktop.imaging import Screenshot
 from bxdesktop.kdl import Block, SessionConfig, program_plugin
 from bxdesktop.metricsfeed import MetricsFeed
 
@@ -212,6 +211,25 @@ def wait_for_tooltip(session: Session, before, control: str, timeout: float = 6.
         raise
 
 
+def wait_for_pill(session: Session, control: str, above: float, margin: float = 3.0, timeout: float = 6.0):
+    """A screenshot once the pill behind `control` is lighter than `above` by more than `margin`.
+
+    The pill fades in over 120 ms, and a picture of a loaded session waits for the compositor, so when it shows depends on the
+    machine: on gles the first hover of a session took 0.3 to 0.55 s to show in three runs on the busy box, and a fixed sleep of
+    0.4 s missed it once in four.
+    """
+
+    def lit():
+        shot = session.capture()
+        return shot if pill_level(shot, session, control) > above + margin else None
+
+    try:
+        return session.wait_until(lit, timeout, f"the pill behind {control}", interval=0.1)
+    except TimeoutError:
+        session.screenshot(f"no-pill-{control}")
+        raise
+
+
 def popup_shot(session: Session, before):
     """A screenshot once something has appeared under the bar, and stopped moving."""
 
@@ -255,12 +273,8 @@ def test_hovering_a_control_lights_its_pill_and_shows_its_tooltip_where_the_qml_
     before = idle(session)
     x, y = centre(session, control)
     session.move(x, y)
-    time.sleep(0.4)
-    lit = session.capture()
+    wait_for_pill(session, control, pill_level(before, session, control))
     session.screenshot(f"hover-{control}")
-    assert pill_level(lit, session, control) > pill_level(before, session, control) + 3, (
-        "the pill appears behind the control"
-    )
     if TOOLTIPS[control]:
         shot = wait_for_tooltip(session, before, control)
         shot = session.settled(below_bar(session), quiet=0.6)
@@ -282,19 +296,14 @@ def test_pressing_a_control_lightens_its_pill_further(shared, control):
     before = idle(session)
     x, y = centre(session, control)
     session.move(x, y)
-    time.sleep(0.4)
-    hovered = session.capture()
+    hovered = wait_for_pill(session, control, pill_level(before, session, control))
     session._pointer.send("press left")
-    time.sleep(0.4)
-    pressed = session.capture()
+    wait_for_pill(session, control, pill_level(hovered, session, control), margin=1.0)
     session.screenshot(f"pressed-{control}")
     # Let go away from the control, so nothing opens.
     session.move(width_of(session) // 2, session.size[3] // 2)
     session._pointer.send("release left")
     time.sleep(0.5)
-    level = lambda shot: pill_level(shot, session, control)  # noqa: E731
-    assert level(hovered) > level(before) + 3
-    assert level(pressed) > level(hovered) + 1, "the pill is lighter pressed than hovered"
     session.log_report().assert_clean()
 
 
@@ -639,11 +648,10 @@ def test_a_tray_item_that_names_no_icon_and_calls_itself_tailscale_draws_the_bui
 
 # ---- the calendar's keys and its slide ---------------------------------------------------------------------------------------
 
-# Fractions of the card's pixels (differing by more than 8 in a channel): what the checks below ask at least, each under a third to
-# a half of what was measured (see the comments at the checks).
+# Fractions of the card's pixels (differing by more than 8 in a channel): what the checks below ask at least, each under half of
+# what was measured on software and gles (see the comments at the checks).
 DAY_CHANGED = 0.0005
 MONTH_CHANGED = 0.007
-SLIDING = 0.005
 
 
 def calendar_box(session: Session) -> tuple[int, int, int, int]:
@@ -652,31 +660,7 @@ def calendar_box(session: Session) -> tuple[int, int, int, int]:
     return (middle - 192, BAR_HEIGHT + 2, middle + 192, session.size[3])
 
 
-def crop(shot: Screenshot, box: tuple[int, int, int, int]) -> Screenshot:
-    return Screenshot(shot.path, shot.region(box))
-
-
-def picture_between_months(session: Session, key: str, presses: int = 10) -> Screenshot:
-    """A picture of the card taken while the grid is between two months, which no timing can make miss.
-
-    A press while the grid slides starts the next slide from the start, so from the first press to 240 ms after the last the grid
-    is never at rest, and whatever the bar last drew in that time shows it between two months. `key` is pressed `presses` times,
-    100 ms apart, then the bar is stopped (SIGSTOP) so that what it last drew stays on the screen, and the card is photographed
-    once the compositor is idle again: a picture taken while the grid is moving waits for the compositor, and on gles comes
-    after the slide. The bar runs on afterwards. The key presses, the stop and the picture run in one process in the session.
-    """
-    pid = session.run(["pgrep", "-x", "bingux-shell-to"]).stdout.split()[0]
-    left, top, right, bottom = calendar_box(session)
-    region = f"{left},{top} {right - left}x{bottom - top}"
-    script = (
-        f"p=0; while [ $p -lt {presses} ]; do wtype -k {key}; p=$((p+1)); sleep 0.1; done; "
-        f"kill -STOP {pid}; sleep 0.6; grim -t ppm -g '{region}' /tmp/between.ppm; kill -CONT {pid}"
-    )
-    session.run(["sh", "-c", script], display=True)
-    return Screenshot.open(session.root / "tmp" / "between.ppm")
-
-
-def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(request, start):
+def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(start):
     session = start()
     before, opened = open_popup(session, "clock", "popup-calendar")
     card = calendar_box(session)
@@ -686,26 +670,13 @@ def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(reque
     # The QML marks no cell for a day chosen by the keys (the ring is for the Tab key): the heading under the grid names the day
     # and the Today button lights, which is all that changes. Measured on gles: 0.0016 of the card's pixels differ.
     assert moved.changed_fraction(opened, card) > DAY_CHANGED, "the arrow moved the selected day"
-    # Page Down is the next month: the grid slides sideways and the new month's days are drawn. Pressed ten times in a row, the
-    # grid is between months for a second and the bar is held there for the picture.
-    between = picture_between_months(session, "Next")
+    # Page Down is the next month: the grid slides sideways and the new month's days are drawn. Measured on software and gles:
+    # the settled month differs from the one before in 0.0149 to 0.0157 of the card's pixels. The slide itself, frame by frame,
+    # is held to `shell/plugins/top-bar/tests/calendar_motion.rs`: a picture of a session cannot be timed to fall inside 240 ms.
+    session.key("Next")
     settled = session.settled(card, quiet=0.6)
     session.screenshot("popup-calendar-next-month")
-    # Measured on software and gles: the month after the keys differs from the one before in 0.0149 to 0.0157 of the card's pixels,
-    # and the picture between months from both of them in 0.010 to 0.021.
-    box = (0, 0, card[2] - card[0], card[3] - card[1])
-    from_before = between.changed_fraction(crop(moved, card), box)
-    from_after = between.changed_fraction(crop(settled, card), box)
-    (session.artefacts / "slide-measure.txt").write_text(
-        f"day {moved.changed_fraction(opened, card):.5f} month {settled.changed_fraction(moved, card):.5f}\n{from_before:.5f} {from_after:.5f}\n"
-    )
     assert settled.changed_fraction(moved, card) > MONTH_CHANGED, "the month changed"
-    # On gles no picture of the bar between months can be had: the compositor answers a capture only when it is idle, and the bar
-    # stopped mid-slide still shows its last frame as the end of the slide (three runs on gles: the picture equalled the last
-    # month every time), so the slide is held to what the component test draws frame by frame (`tests/calendar_motion.rs`) and, on software,
-    # to this picture (ten runs of ten: the picture differed from both months by 0.010 to 0.021).
-    if request.config.getoption("--renderer") == "software":
-        assert from_before > SLIDING and from_after > SLIDING, "the grid was between the two months in the picture"
     session.key("Escape")
     gone(session, before)
     session.log_report().assert_clean()
