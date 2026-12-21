@@ -1219,6 +1219,31 @@ fn closing_a_popup_closes_the_popups_opened_from_it() {
 }
 
 #[test]
+fn a_request_queued_outside_a_turn_asks_for_one_turn() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&asked);
+    rig.shell.set_notify(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    rig.start();
+    rig.turn();
+    let handle = rig.shell.handle();
+    // A timer callback opens a popup and resizes it: the plugin thread is asked once, and the popup appears on that turn.
+    let id = handle.open_popup(
+        PopupSpec::new("menu", Rect::new(10.0, 10.0, 50.0, 20.0), (100.0, 100.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    handle.resize_popup(id, (120.0, 100.0));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    rig.turn();
+    assert!(rig.shell.popup_node(id).is_some(), "the popup opened");
+    handle.close_popup(id);
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "and a later request asks again");
+}
+
+#[test]
 fn a_popup_whose_output_goes_away_is_removed() {
     let mut rig = two_outputs();
     let seen = Rc::new(RefCell::new(Seen::default()));
@@ -1381,6 +1406,41 @@ fn a_content_woken_from_another_thread_is_ticked_without_any_input() {
         ticks + 1,
         "the next turn gave the content its frame"
     );
+}
+
+#[test]
+fn a_thread_started_before_the_shell_wakes_it_and_the_handler_runs_on_the_next_turn() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    let late = bingux_shell_host::LateWaker::new();
+    // Before it is bound a wake is not an error, and asks for nothing.
+    late.wake();
+    let woken = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&woken);
+    rig.shell.set_notify(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    let ran = Rc::new(RefCell::new(0usize));
+    let count = Rc::clone(&ran);
+    rig.shell.on_wake(move || *count.borrow_mut() += 1);
+    rig.shell.bind(&late);
+    rig.start();
+    rig.turn();
+    assert_eq!(*ran.borrow(), 0, "a turn nobody asked for does not run the handler");
+
+    let from_worker = late.clone();
+    std::thread::spawn(move || {
+        from_worker.wake();
+        from_worker.wake();
+    })
+    .join()
+    .expect("the thread ends");
+    assert_eq!(woken.load(Ordering::SeqCst), 1, "the plugin thread is asked once");
+    rig.turn();
+    assert_eq!(*ran.borrow(), 1, "the handler ran once on that turn");
+    rig.turn();
+    assert_eq!(*ran.borrow(), 1, "and not again on the next");
 }
 
 #[test]
