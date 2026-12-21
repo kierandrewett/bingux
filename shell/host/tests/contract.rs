@@ -923,6 +923,36 @@ impl Popups {
 }
 
 #[test]
+fn the_content_of_a_popup_can_keep_the_pointer_and_give_it_back() {
+    let mut popups = with_popup(plain_popup);
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    assert!(rig.comp.claimed().is_empty());
+
+    rig.shell.handle().grab_popup_pointer(id);
+    rig.turn();
+    assert_eq!(rig.comp.claimed(), ["pointer"], "one pointer grab");
+    assert_eq!(
+        rig.comp.borrow().claims[0].second,
+        i64::try_from(node.0).expect("an id"),
+        "for the popup's node"
+    );
+
+    rig.shell.handle().release_pointer();
+    rig.turn();
+    assert!(rig.comp.claimed().is_empty(), "given back");
+
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    rig.shell.handle().grab_popup_pointer(id);
+    rig.turn();
+    assert!(
+        rig.comp.claimed().is_empty(),
+        "a popup that is not open is not grabbed"
+    );
+}
+
+#[test]
 fn a_popup_is_a_node_over_an_outside_click_catcher_at_the_overlay_band() {
     let mut popups = with_popup(plain_popup);
     assert!(

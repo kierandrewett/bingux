@@ -109,6 +109,10 @@ The table is the starting map; each surface's agent reads its QML in full and co
   the exact lists.
 - A card that floats over the desktop (a toast) is a free card of the host: its own node, with no click catcher under it,
   moved and animated by id. A menu is a popup with a catcher.
+- A pointer press that starts a drag keeps the pointer for the node that took it, so the drag goes on outside the node
+  (`Handle::grab_pointer` for a surface's node, `Handle::grab_popup_pointer` for a popup's, `Handle::release_pointer` to give
+  it back): the content hears the motion and the release in its own coordinates, which then lie outside it. One grab at a
+  time on the seat. The dock's tiles use the first, an app carried out of a folder's card the second.
 - Every surface follows the desktop's colour scheme and accent live, as `Theme.qml` does, and a plugin does nothing for it.
   `bingux-shell-host`'s `follow` (started by `start`) reads the two keys at start-up and again each time
   `gsettings monitor org.gnome.desktop.interface`, the portal or `bingux.toml` says one may have changed (listeners

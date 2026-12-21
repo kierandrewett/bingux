@@ -338,6 +338,7 @@ enum Request {
         margin: Option<Margin>,
     },
     GrabPointer(Nid),
+    GrabPopupPointer(PopupId),
     ReleasePointer,
     Repaint(Nid),
     Set {
@@ -510,6 +511,12 @@ impl Handle {
     /// dropped.
     pub fn grab_pointer(&self, node: Nid) {
         self.push(Request::GrabPointer(node));
+    }
+
+    /// As [`grab_pointer`](Self::grab_pointer), for the content of a popup: an app dragged out of a card goes on being heard
+    /// where the card ends. Nothing happens when the popup is not open.
+    pub fn grab_popup_pointer(&self, id: PopupId) {
+        self.push(Request::GrabPopupPointer(id));
     }
 
     /// Gives the pointer back (see [`grab_pointer`](Self::grab_pointer)). Nothing happens when it is not held.
@@ -1609,6 +1616,16 @@ impl<S: Stage> Shell<S> {
                     margin,
                 } => self.set_surface(surface, size, margin),
                 Request::GrabPointer(node) => self.grab_pointer(node),
+                Request::GrabPopupPointer(id) => {
+                    if let Some(node) = self
+                        .popups
+                        .iter()
+                        .find(|popup| popup.id == id && popup.is_open())
+                        .map(|popup| popup.node)
+                    {
+                        self.grab_pointer(node);
+                    }
+                }
                 Request::ReleasePointer => self.release_pointer(),
                 Request::Repaint(node) => {
                     if let Some(pane) = self.panes.get_mut(&node) {
