@@ -11,6 +11,7 @@ use freya::prelude::*;
 
 use super::*;
 use crate::controls::{icon_button, segmented, switch};
+use crate::focus::ring_check::Drawn;
 use crate::icons::Icon;
 use crate::snapshot::Snapshot;
 use crate::style::*;
@@ -20,11 +21,18 @@ use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
 /// The room a specimen has round it on the stage: `stage`'s default margin, `S4`.
 const M: f32 = 16.0;
 
-#[derive(PartialEq)]
 struct Root {
     build: fn() -> Element,
     scheme: Scheme,
     flat: bool,
+}
+
+impl PartialEq for Root {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.build, other.build)
+            && self.scheme == other.scheme
+            && self.flat == other.flat
+    }
 }
 
 impl Component for Root {
@@ -1065,8 +1073,15 @@ fn a_popup_card_is_320_wide_rounded_20_and_drawn_by_the_tree_or_the_host() {
             colour_to_hex(corner)
         );
         // The inner outline blends over the backdrop, not over the fill: `ShellPopup.qml`.
-        let ring = over(DeskPaint::Outline.color(&tokens), DeskPaint::Stage.color(&tokens));
-        assert_close("the outline over the backdrop", shot.at(M + 160.0, M + 0.3), ring);
+        let ring = over(
+            DeskPaint::Outline.color(&tokens),
+            DeskPaint::Stage.color(&tokens),
+        );
+        assert_close(
+            "the outline over the backdrop",
+            shot.at(M + 160.0, M + 0.3),
+            ring,
+        );
         shot.show("tree");
 
         let mut shot = render("card-host", card_host, (400.0, 200.0), scale, scheme, flat);
@@ -1227,4 +1242,737 @@ fn a_count_shows_its_number_in_a_box_16_px_tall() {
     }
     assert!(ink, "the count draws its digit");
     shot.show("seven");
+}
+
+// ---- The shell's menu ------------------------------------------------------------------------
+
+fn tray_menu() -> DeskMenu {
+    desk_menu(vec![
+        desk_menu_item("Open Mail", |_| {}),
+        desk_menu_item("Preferences...", |_| {}),
+        desk_menu_separator(),
+        desk_menu_item("Do not disturb", |_| {}).checked(true),
+        desk_submenu(
+            "Share",
+            vec![
+                desk_menu_item("Mail", |_| {}),
+                desk_menu_item("Messages", |_| {}),
+            ],
+        ),
+        desk_menu_item("Unavailable action", |_| {}).disabled(),
+        desk_menu_separator(),
+        desk_menu_item("Quit", |_| {}),
+    ])
+}
+
+fn tray_card() -> Element {
+    desk_menu_card(tray_menu()).into_element()
+}
+
+fn tray_card_lit() -> Element {
+    desk_menu_card(tray_menu())
+        .at(vec![], Some(1))
+        .into_element()
+}
+
+fn tray_card_page() -> Element {
+    desk_menu_card(tray_menu()).at(vec![4], None).into_element()
+}
+
+fn compact_card() -> Element {
+    desk_menu_card(
+        desk_menu(vec![
+            desk_menu_item("Open Terminal", |_| {}),
+            desk_menu_item("Pinned", |_| {}).checked(true),
+        ])
+        .compact(),
+    )
+    .into_element()
+}
+
+fn dock_menu() -> DeskMenu {
+    desk_menu(vec![
+        desk_menu_item("Unpin from dock", |_| {}),
+        desk_menu_item("Launch new...", |_| {}),
+        desk_menu_separator(),
+        desk_menu_section("Open windows"),
+        desk_menu_item("A window", |_| {})
+            .selected(true)
+            .button(desk_row_button(RowGlyph::More, "Window actions", |_| {}))
+            .button(desk_row_button(RowGlyph::Close, "Close", |_| {})),
+        desk_menu_item("Loading...", |_| {}).loading(true),
+    ])
+    .stack()
+    .compact()
+    .fixed_width(280.0)
+}
+
+fn dock_card() -> Element {
+    desk_menu_card(dock_menu()).into_element()
+}
+
+fn dock_card_lit() -> Element {
+    desk_menu_card(dock_menu())
+        .at(vec![], Some(0))
+        .into_element()
+}
+
+/// One row of a list: 38 px, and rows 2 px apart.
+const ROW: f32 = 38.0;
+
+/// `TrayMenu.qml`: the card is 220 wide at least and as tall as its rows, a separator row of 9,
+/// 2 px between rows and 8 px of inset; its rows are 38 px.
+#[test]
+fn a_menu_card_is_220_wide_and_its_rows_38_px_high_2_apart_8_px_in() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("menu", tray_card, (320.0, 340.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let card = on_stage(&tokens, DeskPaint::Popup);
+        // 6 rows, 2 separators and 7 gaps of 2, inside 8 px of card: 276.
+        assert_close("inside the card", shot.at(M + 110.0, M + 274.0), card);
+        assert_close("between two rows", shot.at(M + 110.0, M + 47.0), card);
+        if flat {
+            assert_close(
+                "right of the card",
+                shot.at(M + 224.0, M + 100.0),
+                DeskPaint::Stage.color(&tokens),
+            );
+        }
+        assert!(
+            !close(shot.at(M + 110.0, M + 280.0), card, 2),
+            "the card ends at 276"
+        );
+        assert!(
+            close(shot.at(M + 217.0, M + 120.0), card, 3),
+            "and is 220 wide"
+        );
+        // The separator row of 9 holds a 1 px `Outline` line in its middle.
+        let line = over(DeskPaint::Outline.color(&tokens), card);
+        assert_close(
+            "the separator line",
+            shot.at(M + 110.0, M + 8.0 + 2.0 * (ROW + 2.0) + 4.2),
+            line,
+        );
+        assert_close(
+            "above the separator line",
+            shot.at(M + 110.0, M + 8.0 + 2.0 * (ROW + 2.0) + 1.5),
+            card,
+        );
+        // 6 px shorter than the row on each side.
+        assert_close(
+            "the line's start",
+            shot.at(M + 8.0 + 7.0, M + 8.0 + 2.0 * (ROW + 2.0) + 4.2),
+            line,
+        );
+        assert_close(
+            "before the line",
+            shot.at(M + 8.0 + 4.0, M + 8.0 + 2.0 * (ROW + 2.0) + 4.2),
+            card,
+        );
+        shot.show("rows");
+    }
+}
+
+/// `TrayMenu.qml:233`: `Theme.hover` under the pointer, `Theme.pressed` while down, and nothing
+/// on a disabled row or a separator.
+#[test]
+fn a_row_lights_under_the_pointer_and_presses_and_a_disabled_row_does_not() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("menu-hover", tray_card, (320.0, 340.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let card = on_stage(&tokens, DeskPaint::Popup);
+        let hover = over(DeskPaint::Hover.color(&tokens), card);
+        let pressed = over(DeskPaint::Pressed.color(&tokens), card);
+        // The right end of "Preferences...": past its text.
+        let (x, y) = (M + 160.0, M + 8.0 + (ROW + 2.0) + 19.0);
+        shot.hover(x, y);
+        assert_close("the hovered row", shot.at(x, y), hover);
+        assert_close("the row above stays", shot.at(x, M + 8.0 + 19.0), card);
+        shot.show("hover");
+        shot.press(x, y);
+        assert_close("the pressed row", shot.at(x, y), pressed);
+        shot.release(x, y);
+        // "Unavailable action" is disabled.
+        let (dx, dy) = (M + 190.0, M + 8.0 + 171.0 + 19.0);
+        shot.hover(dx, dy);
+        assert_close("a disabled row", shot.at(dx, dy), card);
+    }
+}
+
+/// `MenuNavigator.keyboardNavigation`: the keyboard's row has the hover fill in a list.
+#[test]
+fn the_keyboards_row_has_the_hover_fill_in_a_list() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "menu-key",
+            tray_card_lit,
+            (320.0, 340.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let card = on_stage(&tokens, DeskPaint::Popup);
+        let hover = over(DeskPaint::Hover.color(&tokens), card);
+        assert_close(
+            "the lit row",
+            shot.at(M + 160.0, M + 8.0 + (ROW + 2.0) + 19.0),
+            hover,
+        );
+        assert_close("the first row", shot.at(M + 160.0, M + 8.0 + 19.0), card);
+        shot.show("lit");
+    }
+}
+
+/// `TrayMenu.qml:273-282`: a submenu is a page of the same card: a Back button of 36 px over
+/// the rows, 4 px apart, 40 px more than the rows need.
+#[test]
+fn a_submenu_is_a_page_with_a_back_button_over_the_rows() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "menu-page",
+            tray_card_page,
+            (320.0, 200.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let card = on_stage(&tokens, DeskPaint::Popup);
+        let back = over(DeskPaint::Elevated.color(&tokens), card);
+        assert_close("the back button", shot.at(M + 190.0, M + 8.0 + 18.0), back);
+        assert_close("under it", shot.at(M + 190.0, M + 8.0 + 38.0), card);
+        // Two rows, a gap, the back button and its 4 px, inside 8 px: 134.
+        assert_close("the last pixel row", shot.at(M + 110.0, M + 132.0), card);
+        assert!(
+            !close(shot.at(M + 110.0, M + 138.0), card, 2),
+            "the card ends at 134"
+        );
+        shot.hover(M + 190.0, M + 8.0 + 36.0 + 4.0 + 19.0);
+        assert_close(
+            "the first row of the page",
+            shot.at(M + 190.0, M + 8.0 + 40.0 + 19.0),
+            over(DeskPaint::Hover.color(&tokens), card),
+        );
+        shot.show("page");
+    }
+}
+
+/// `TrayMenu.qml:224-265`: a compact row is 10 px in and ticks after its label.
+#[test]
+fn a_compact_menu_ticks_after_the_label_and_keeps_no_check_column() {
+    let mut shot = render(
+        "menu-compact",
+        compact_card,
+        (320.0, 120.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    shot.show("compact");
+    let tokens = shot.tokens();
+    let accent = Paint::Accent.color(&tokens);
+    let mut found = false;
+    for y in 0..38 {
+        for x in 0..40 {
+            if close(
+                shot.at(M + 8.0 + 10.0 + x as f32, M + 8.0 + 40.0 + y as f32),
+                accent,
+                25,
+            ) {
+                found = true;
+            }
+        }
+    }
+    assert!(!found, "no tick in the check column of a compact row");
+    let mut tick = false;
+    for y in 0..38 {
+        for x in 160..215 {
+            if close(shot.at(M + x as f32, M + 8.0 + 40.0 + y as f32), accent, 25) {
+                tick = true;
+            }
+        }
+    }
+    assert!(tick, "the tick is after the label, in the accent colour");
+    shot.show("compact");
+}
+
+/// `DockAppMenu.qml`: 280 px wide, rows of 38, the section header, the ring of the keyboard
+/// and the buttons.
+#[test]
+fn a_dock_menu_is_a_stack_with_a_ring_for_the_keyboard_and_buttons_on_a_window_row() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("menu-dock", dock_card, (360.0, 320.0), scale, scheme, flat);
+        shot.show("dock");
+        let tokens = shot.tokens();
+        let card = on_stage(&tokens, DeskPaint::Popup);
+        assert_close("inside the card", shot.at(M + 270.0, M + 60.0), card);
+        assert!(
+            !close(shot.at(M + 284.0, M + 60.0), card, 2),
+            "the card is 280 wide"
+        );
+        // The separator of a stack is 8 px, its line 12 px in at 0.8.
+        let top = M + 8.0 + 2.0 * (ROW + 2.0);
+        // Its centre is on a half pixel: the line is spread over two rows at 1x.
+        assert!(
+            !close(shot.at(M + 110.0, top + 3.75), card, 1),
+            "the stack's separator is drawn"
+        );
+        // The section's text is 12 px at 1.21 and 4 px more; the window row follows it.
+        let row = top + 8.0 + 2.0 + 12.0 * 1.21 + 4.0 + 2.0;
+        // The close button ends the window row, 4 px from its edge: a 28 px box in its middle.
+        let (bx, by) = (M + 280.0 - 8.0 - 4.0 - 14.0, row + 19.0);
+        shot.hover(bx, by);
+        let hover = over(DeskPaint::Hover.color(&tokens), card);
+        assert_close(
+            "the button over its row",
+            shot.at(bx, by - 12.0),
+            over(DeskPaint::Pressed.color(&tokens), hover),
+        );
+        shot.show("dock");
+
+        let mut shot = render(
+            "menu-dock-key",
+            dock_card_lit,
+            (360.0, 320.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let accent = Paint::Accent.color(&tokens);
+        assert_close(
+            "the ring, inside the row's top edge",
+            shot.at(M + 140.0, M + 8.0 + 0.9),
+            accent,
+        );
+        assert_close("2 px thick", shot.at(M + 140.0, M + 8.0 + 1.2), accent);
+        assert_close("and no more", shot.at(M + 140.0, M + 8.0 + 3.0), card);
+        shot.show("dock-key");
+    }
+}
+
+fn dock_card_button_lit() -> Element {
+    desk_menu_card(dock_menu())
+        .at(vec![], Some(4))
+        .button(1)
+        .into_element()
+}
+
+/// How each kind of menu shows the keyboard: a list lights the row with the hover fill and
+/// draws no border (`TrayMenu.qml:233`); the dock's app menu draws a 2 px accent border inside
+/// the focused row or button and no fill (`ActionButton.qml:34-38`, `DockAppMenu.qml:292`,
+/// `:337-342`, `:372-377`). A row the keyboard is not on shows neither.
+#[test]
+fn the_keyboard_is_shown_as_each_kind_of_menu_shows_it_and_an_unfocused_row_shows_nothing() {
+    for (scheme, flat, scale) in LOOKS {
+        let top = |row: f32| M + 8.0 + row * (ROW + 2.0);
+
+        // A list, nothing lit: the second row is the card.
+        let mut shot = render(
+            "menu-key-none",
+            tray_card,
+            (320.0, 340.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let card = on_stage(&tokens, DeskPaint::Popup);
+        let hover = over(DeskPaint::Hover.color(&tokens), card);
+        let accent = Paint::Accent.color(&tokens);
+        assert_close(
+            "an unlit list row",
+            shot.at(M + 160.0, top(1.0) + 19.0),
+            card,
+        );
+        assert!(
+            shot.shot.focus_rings().is_empty(),
+            "nothing is lit: nothing to measure"
+        );
+
+        // A list, the second row lit: the hover fill to its very edge, no border, neighbours bare.
+        let mut shot = render(
+            "menu-key",
+            tray_card_lit,
+            (320.0, 340.0),
+            scale,
+            scheme,
+            flat,
+        );
+        assert_close("the lit row", shot.at(M + 160.0, top(1.0) + 19.0), hover);
+        assert_close("its top edge", shot.at(M + 160.0, top(1.0) + 0.6), hover);
+        assert_close(
+            "its left edge",
+            shot.at(M + 8.0 + 0.6, top(1.0) + 19.0),
+            hover,
+        );
+        assert!(
+            !close(shot.at(M + 160.0, top(1.0) + 0.6), accent, 20),
+            "a list row has no border"
+        );
+        assert_close("the row above", shot.at(M + 160.0, top(0.0) + 19.0), card);
+        shot.show("lit");
+        let rings = shot.shot.focus_rings();
+        assert_eq!(
+            rings.len(),
+            1,
+            "the lit row is the one node measured: {rings:?}"
+        );
+        assert_eq!(rings[0].drawn, Some(Drawn::Fill));
+        assert!(rings[0].drawn_shown, "{rings:?}");
+
+        // A stack, nothing lit: no ring on any row.
+        let mut shot = render(
+            "menu-dock-none",
+            dock_card,
+            (360.0, 320.0),
+            scale,
+            scheme,
+            flat,
+        );
+        assert_close(
+            "an unlit stack row",
+            shot.at(M + 140.0, top(0.0) + 1.2),
+            card,
+        );
+        assert_close("and the next", shot.at(M + 140.0, top(1.0) + 1.2), card);
+        assert!(shot.shot.focus_rings().is_empty());
+
+        // A stack, the first row lit: a 2 px accent border and no fill; the next row bare.
+        let mut shot = render(
+            "menu-dock-key",
+            dock_card_lit,
+            (360.0, 320.0),
+            scale,
+            scheme,
+            flat,
+        );
+        assert_close("the ring's top", shot.at(M + 140.0, top(0.0) + 1.2), accent);
+        assert_close(
+            "the ring's left",
+            shot.at(M + 8.0 + 1.2, top(0.0) + 19.0),
+            accent,
+        );
+        assert_close("no fill inside", shot.at(M + 140.0, top(0.0) + 19.0), card);
+        assert_close(
+            "the next row's top",
+            shot.at(M + 140.0, top(1.0) + 1.2),
+            card,
+        );
+        let rings = shot.shot.focus_rings();
+        assert_eq!(rings.len(), 1, "{rings:?}");
+        assert_eq!(rings[0].drawn, Some(Drawn::Border));
+        assert!(rings[0].drawn_shown, "{rings:?}");
+
+        // A stack, a button lit: its border, and neither its row nor its sibling.
+        let mut shot = render(
+            "menu-dock-button",
+            dock_card_button_lit,
+            (360.0, 320.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The window row follows two rows, a separator of 8 and the section header.
+        let row = top(2.0) + 8.0 + 2.0 + 12.0 * 1.21 + 4.0 + 2.0;
+        let (bx, by) = (M + 280.0 - 8.0 - 4.0 - 14.0, row + 19.0);
+        shot.show("dock-button");
+        // Read the ring off the pixels along a line through where it must be: the accent's share
+        // of each pixel over the card, summed, is its thickness (2 px, on whole or half pixels).
+        let distance = |a: Color, b: Color| {
+            let d = |x: u8, y: u8| f32::from(x.abs_diff(y));
+            (d(a.r(), b.r()).powi(2) + d(a.g(), b.g()).powi(2) + d(a.b(), b.b()).powi(2)).sqrt()
+        };
+        let thick = |shot: &mut Shot, from: (f32, f32), to: (f32, f32)| {
+            let steps = (12.0 * scale) as usize;
+            let share: f32 = (0..steps)
+                .map(|n| {
+                    let t = n as f32 / steps as f32;
+                    let at = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                    (distance(shot.at(at.0, at.1), card) / distance(accent, card)).min(1.0)
+                })
+                .sum();
+            share / scale
+        };
+        let ring = thick(&mut shot, (bx, by - 20.0), (bx, by - 8.0));
+        assert!(
+            (ring - 2.0).abs() <= 0.6,
+            "the close button's top is {ring} px of accent"
+        );
+        let ring = thick(&mut shot, (bx - 20.0, by), (bx - 8.0, by));
+        assert!(
+            (ring - 2.0).abs() <= 0.6,
+            "the close button's left is {ring} px of accent"
+        );
+        let other = thick(&mut shot, (bx - 36.0, by - 20.0), (bx - 36.0, by - 8.0));
+        assert!(other < 0.2, "the other button is not lit: {other}");
+        let row_edge = thick(&mut shot, (M + 140.0, row - 4.0), (M + 140.0, row + 8.0));
+        assert!(
+            row_edge < 0.2,
+            "the row is not ringed while its button is: {row_edge}"
+        );
+        let rings = shot.shot.focus_rings();
+        assert_eq!(rings.len(), 1, "{rings:?}");
+        assert!(rings[0].drawn_shown, "{rings:?}");
+    }
+}
+
+/// The QML's numbers for where each kind of menu goes (`ShellPopup.qml:243-246`,
+/// `DockPointMenu.qml:12-16`, `DockAppMenu.qml:40-44`) on a 1920 x 1080 output.
+#[test]
+fn a_menu_is_placed_as_the_shell_places_it() {
+    use crate::popup_windows::place::resolve;
+    use crate::shell::panel::PanelRect;
+    let output = PanelRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+    };
+    let place = |at: DeskMenuAt, size: (f32, f32)| {
+        let card = resolve(&at.request(size), (0.0, 0.0), output);
+        (card.x, card.y)
+    };
+    let size = (220.0, 160.0);
+    // The desktop's: the corner at the pointer, slid from the edges, never flipped.
+    assert_eq!(
+        place(DeskMenuAt::Desktop((700.0, 500.0)), size),
+        (700.0, 500.0)
+    );
+    assert_eq!(
+        place(DeskMenuAt::Desktop((1900.0, 500.0)), size).0,
+        1920.0 - 8.0 - 220.0
+    );
+    assert_eq!(
+        place(DeskMenuAt::Desktop((1000.0, 1000.0)), size).1,
+        1080.0 - 112.0 - 160.0
+    );
+    assert_eq!(
+        place(DeskMenuAt::Desktop((1000.0, 10.0)), size).1,
+        40.0,
+        "below the bar"
+    );
+    assert_eq!(place(DeskMenuAt::Desktop((2.0, 500.0)), size).0, 8.0);
+    // A point menu keeps 1 px from the point and flips to the other side at an edge.
+    assert_eq!(
+        place(DeskMenuAt::Point((700.0, 500.0)), size),
+        (701.0, 501.0)
+    );
+    assert_eq!(
+        place(DeskMenuAt::Point((1900.0, 500.0)), size).0,
+        1900.0 - 1.0 - 220.0
+    );
+    assert_eq!(
+        place(DeskMenuAt::Point((1000.0, 1000.0)), size).1,
+        1080.0 - 112.0 - 160.0
+    );
+    // Under a tray button: its right edge on the button's, 8 px below it.
+    let button = super::AnchorRect {
+        x: 1480.0,
+        y: 0.0,
+        width: 32.0,
+        height: 32.0,
+    };
+    assert_eq!(
+        place(DeskMenuAt::Below(button), size),
+        (1512.0 - 220.0, 40.0)
+    );
+    // Over a dock tile (the reference session's Settings tile, 728 to 800 at 984): centred, 8 px above.
+    let tile = super::AnchorRect {
+        x: 728.0,
+        y: 984.0,
+        width: 72.0,
+        height: 72.0,
+    };
+    let card = resolve(
+        &DeskMenuAt::Above(tile).request((280.0, 94.0)),
+        (0.0, 0.0),
+        output,
+    );
+    assert_eq!((card.x, card.y), (764.0 - 140.0, 984.0 - 8.0 - 94.0));
+}
+
+thread_local! {
+    static SIZES: std::cell::RefCell<Vec<(f32, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The sizes a menu is measured at, from inside a render: the labels are measured by the text
+/// engine of the tree that draws them.
+fn measured_sizes() -> Element {
+    let mut sizes = Vec::new();
+    let output = (1920.0, 1080.0);
+    let menu = tray_menu();
+    sizes.push(menu.card_size(&[], None, output));
+    let long = desk_menu(vec![desk_menu_item(
+        "A label that is a great deal longer than any two hundred pixels of room can hold, really",
+        |_| {},
+    )]);
+    sizes.push(long.card_size(&[], None, output));
+    sizes.push(long.card_size(&[], None, (1000.0, 700.0)));
+    // A page under a Back button: 40 px more.
+    sizes.push(menu.card_size(&[4], None, output));
+    // Tall menus stop at 620 and scroll.
+    let tall = desk_menu(
+        (0..40)
+            .map(|n| desk_menu_item(format!("Row {n}"), |_| {}))
+            .collect(),
+    );
+    sizes.push(tall.card_size(&[], None, output));
+    // A stack has the width it was given.
+    sizes.push(dock_menu().card_size(&[], None, output));
+    SIZES.with(|all| *all.borrow_mut() = sizes);
+    rect().into_element()
+}
+
+/// A card's size from its rows: `TrayMenu.qml:24-37`.
+#[test]
+fn a_menu_card_is_as_wide_as_its_widest_label_between_220_and_30_percent_of_the_output() {
+    let _ = render(
+        "menu-size",
+        measured_sizes,
+        (100.0, 100.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let sizes = SIZES.with(|all| all.borrow().clone());
+    assert_eq!(sizes[0], (220.0, 276.0));
+    assert_eq!(sizes[1].0, 576.0, "30 % of 1920");
+    assert_eq!(sizes[2].0, 300.0, "30 % of 1000");
+    assert_eq!(sizes[3].1, 2.0 * 38.0 + 2.0 + 16.0 + 40.0);
+    assert_eq!(sizes[4].1, 620.0);
+    assert_eq!(sizes[5].0, 280.0);
+}
+
+/// `ShellPopup.qml:141-169`: open from 0.9 and 0, close by fading; 80 ms at a point; none when
+/// motion is reduced. A host with no pivot fades only.
+#[test]
+fn a_menu_opens_in_160_ms_from_0_9_about_its_origin_and_closes_by_fading() {
+    let tokens = tokens(Scheme::PreferDark, false);
+    let menu = tray_menu();
+    let motion = menu.motion(
+        &tokens,
+        DeskMenuAt::Below(super::AnchorRect::default()),
+        (220.0, 276.0),
+    );
+    assert_eq!(motion.origin, (110.0, 0.0), "the middle of the top edge");
+    assert_eq!((motion.open_ms, motion.close_ms), (160, 120));
+    assert_eq!(
+        motion.open_at(0.0),
+        Reveal {
+            scale: 0.9,
+            opacity: 0.0
+        }
+    );
+    assert_eq!(
+        motion.open_at(160.0),
+        Reveal {
+            scale: 1.0,
+            opacity: 1.0
+        }
+    );
+    let half = motion.open_at(80.0);
+    assert!(
+        (half.scale - 0.9875).abs() < 1e-4 && (half.opacity - 0.875).abs() < 1e-4,
+        "{half:?}"
+    );
+    assert_eq!(motion.close_at(60.0).scale, 1.0, "closing does not scale");
+    assert!((motion.close_at(60.0).opacity - 0.125).abs() < 1e-4);
+    assert_eq!(motion.without_pivot().open_at(0.0).scale, 1.0);
+    let at_point = menu.motion(&tokens, DeskMenuAt::Point((0.0, 0.0)), (220.0, 276.0));
+    assert_eq!((at_point.open_ms, at_point.origin), (80, (0.0, 0.0)));
+    let over_dock = menu.motion(
+        &tokens,
+        DeskMenuAt::Above(super::AnchorRect::default()),
+        (280.0, 94.0),
+    );
+    assert_eq!(over_dock.origin, (140.0, 94.0));
+    let still = menu.motion(
+        &Tokens::new("blue", Scheme::PreferDark, true),
+        DeskMenuAt::Point((0.0, 0.0)),
+        (1.0, 1.0),
+    );
+    assert_eq!((still.open_ms, still.close_ms), (0, 0));
+}
+
+fn desktop_menu_card() -> Element {
+    desk_menu_card(
+        desk_menu(vec![
+            desk_menu_item("Open Terminal", |_| {}),
+            desk_menu_item("Bingux Settings", |_| {}),
+            desk_menu_item("Display Settings", |_| {}),
+            desk_menu_item("Change Background...", |_| {}),
+        ])
+        .compact(),
+    )
+    .into_element()
+}
+
+fn dock_settings_card() -> Element {
+    desk_menu_card(
+        desk_menu(vec![
+            desk_menu_item("Unpin from dock", |_| {}),
+            desk_menu_item("Launch new...", |_| {}),
+        ])
+        .stack()
+        .fixed_width(280.0),
+    )
+    .into_element()
+}
+
+/// The flat look of the Quickshell session, read off its screenshot of the tray menu: the fill
+/// is rgb 44, the inner edge 71 and the stroke outside it 11. The card's height is the
+/// session's 276.
+#[test]
+fn the_flat_menu_card_has_the_colours_and_edges_of_the_reference_session() {
+    let mut shot = render(
+        "menu-flat",
+        tray_card,
+        (320.0, 340.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let rgb = |c: Color| (c.r(), c.g(), c.b());
+    assert_eq!(rgb(shot.at(M + 110.0, M + 47.0)), (44, 44, 44), "the fill");
+    assert_eq!(
+        rgb(shot.at(M + 110.0, M + 0.2)),
+        (71, 71, 71),
+        "the inner edge"
+    );
+    assert_eq!(
+        rgb(shot.at(M + 110.0, M - 0.8)),
+        (11, 11, 11),
+        "the stroke outside"
+    );
+    assert_eq!(
+        rgb(shot.at(M + 110.0, M + 275.2)),
+        (71, 71, 71),
+        "the card is 276 high"
+    );
+    assert_eq!(
+        rgb(shot.at(M + 219.2, M + 120.0)),
+        (71, 71, 71),
+        "and 220 wide"
+    );
+    shot.show("parity");
+    let mut shot = render(
+        "menu-desktop",
+        desktop_menu_card,
+        (320.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    shot.hover(M + 100.0, M + 8.0 + 40.0 + 19.0);
+    shot.show("parity-hover-2");
+    let mut shot = render(
+        "menu-dock-settings",
+        dock_settings_card,
+        (360.0, 160.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    shot.show("parity");
 }
