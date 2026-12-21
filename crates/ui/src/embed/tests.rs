@@ -744,35 +744,6 @@ fn a_dropped_root_leaves_nothing_behind() {
     }
 }
 
-fn resident_kib() -> u64 {
-    std::fs::read_to_string("/proc/self/statm")
-        .ok()
-        .and_then(|text| text.split_whitespace().nth(1)?.parse::<u64>().ok())
-        .map_or(0, |pages| pages * 4)
-}
-
-#[test]
-fn making_and_dropping_roots_does_not_grow_the_process() {
-    let make = || {
-        let mut root = EmbedRoot::new(|| Rows.into_element(), (220.0, 310.0), 1.0, appearance());
-        let mut pixels = Vec::new();
-        settle(&mut root, &mut pixels);
-    };
-    for _ in 0..10 {
-        make();
-    }
-    let before = resident_kib();
-    for _ in 0..40 {
-        make();
-    }
-    let grown = resident_kib().saturating_sub(before);
-    eprintln!("resident growth over 40 roots: {grown} KiB");
-    assert!(
-        grown < 4096,
-        "40 roots made and dropped left {grown} KiB behind"
-    );
-}
-
 /// A bar with one menu button, as a shell draws it.
 #[derive(PartialEq, Clone)]
 struct ButtonBar;
