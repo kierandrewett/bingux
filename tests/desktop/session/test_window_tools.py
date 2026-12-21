@@ -600,11 +600,13 @@ def test_a_label_goes_by_itself_after_five_seconds(start):
     session = start()
     name = connector(session)
     before = blank(session)
+    # The hold starts when the plugin handles the request, so it is measured from before the request: a busy machine only
+    # delays when the test first sees the label, never when the label goes.
+    asked = time.monotonic()
     call(session, "window-tools::identify", json.dumps([name]))
     card = appear(session, before, [name], middle(session, 400, 300), timeout=20)
-    shown = time.monotonic()
     session.wait_until(lambda: card.gone(session), 15, "the label to go on its own")
-    assert time.monotonic() - shown >= 3.0, "it stayed for some seconds"
+    assert time.monotonic() - asked >= 5.0, "it stays the 5 s the QML holds it (IdentifyState.qml holdDuration)"
 
 
 # ---- the first-login card ------------------------------------------------------------------------------------------------------

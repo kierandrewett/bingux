@@ -633,12 +633,18 @@ def test_the_history_lists_the_cards_scrolls_and_clears(start):
     time.sleep(0.8)
     end = session.settled(COLUMN)
     save(end, session, "history-bottom")
-    # "Clear all" is 28 px high at the list's right edge, under the last card: the changed pixels in the strip below the cards.
-    strip = (1700, 860, 1920, 960)
+    # "Clear all" is 28 px high at the list's right edge, under the last card. The strip can also hold the last card's bottom
+    # edge, so the button is the lowest run of changed rows in it, and its middle is found in those rows only.
+    strip = (1700, 840, 1920, 960)
     mask = changed(end, base, strip, 8)
-    ys, xs = np.nonzero(mask)
+    rows = np.flatnonzero(mask.any(axis=1))
+    assert rows.size, "the Clear all button is drawn under the list"
+    gaps = np.flatnonzero(np.diff(rows) > 1)
+    button_rows = rows[gaps[-1] + 1 :] if gaps.size else rows
+    ys, xs = np.nonzero(mask[button_rows[0] : button_rows[-1] + 1])
     assert len(xs) > 500, "the Clear all button is drawn under the list"
-    session.click(strip[0] + int(xs.min() + xs.max()) // 2, strip[1] + int(ys.min() + ys.max()) // 2)
+    top = strip[1] + int(button_rows[0])
+    session.click(strip[0] + int(xs.min() + xs.max()) // 2, top + int(ys.min() + ys.max()) // 2)
     session.wait_until(lambda: history(session)["count"] == 0, 20, "Clear all to remove the cards")
     time.sleep(1.0)
     save(session.capture(), session, "history-cleared")

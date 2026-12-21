@@ -121,6 +121,9 @@ The table is the starting map; each surface's agent reads its QML in full and co
   root made later starts with them. Only the scheme and accent are followed: `Theme.qml` follows nothing else of GNOME
   (its reduced motion is `BINGUX_REDUCED_MOTION` or software rendering, fixed for the run, and it has no text scale). The
   desktop's surfaces are dark in every scheme and the scheme changes only the accent (`desktop_scope`).
+- Every embed root, a surface's, a card's or a popup's, is drawn at the desktop's regular density with a mouse, whatever its
+  width: a 220 px menu card is not a phone, so its 14 px text stays 14 px. `EmbedRoot` pins it once for the root and for the
+  popups that grow from it; a plugin adds no scope for it (`desktop_scope` and `flat_desktop_scope` are for the palette).
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
