@@ -695,3 +695,98 @@ pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", |
         "Everything inside is laid out at the regular size class and a mouse",
     ))
 })];
+
+pub const CONTROL_ROW: &[Spec] = &[
+    Spec::live("Rows", || {
+        on_stage(card(vec![
+            control_row("Output").icon("audio-speakers-symbolic").selected(true).into_element(),
+            control_row("Speakers")
+                .subtitle("Built-in audio")
+                .icon("audio-speakers-symbolic")
+                .chevron()
+                .into_element(),
+            control_row("Shut Down")
+                .icon("system-shutdown-symbolic")
+                .destructive()
+                .into_element(),
+            control_row("Pair with this device")
+                .icon("bluetooth-active-symbolic")
+                .action("Pair\u{2026}", |()| {})
+                .into_element(),
+        ]))
+    }),
+    Spec::live("Tiles", || {
+        on_stage(card(vec![
+            hstack(S2)
+                .child(
+                    control_row("Bluetooth")
+                        .subtitle("On")
+                        .icon("bluetooth-active-symbolic")
+                        .shape(RowShape::Tile)
+                        .passive()
+                        .toggle(true, |_: bool| {})
+                        .chevron(),
+                )
+                .child(
+                    control_row("Do Not Disturb")
+                        .icon("notifications-disabled-symbolic")
+                        .shape(RowShape::CompactTile)
+                        .passive()
+                        .toggle(false, |_: bool| {}),
+                )
+                .into_element(),
+            control_row("VPN")
+                .subtitle("Disconnected")
+                .icon("network-vpn-symbolic")
+                .surface()
+                .passive()
+                .chevron()
+                .into_element(),
+        ]))
+    }),
+];
+
+pub const STATE_MESSAGE: &[Spec] = &[Spec::live("Empty, loading and failed", || {
+    on_stage(card(vec![
+        state_message("No paired devices").compact().into_element(),
+        state_message("Looking for networks\u{2026}")
+            .loading()
+            .compact()
+            .into_element(),
+        state_message("Could not load connections")
+            .detail("Open Network settings to manage them.")
+            .tone(Tone::Danger)
+            .action("Try again", |()| {})
+            .into_element(),
+    ]))
+})];
+
+pub const MEDIA_CARD: &[Spec] = &[
+    Spec::live("Nothing playing", || {
+        on_stage(card(vec![
+            media_card(MediaState::default(), |_: MediaAction| {}).into_element(),
+        ]))
+    }),
+    Spec::live("Playing", || {
+        on_stage(card(vec![
+            media_card(
+                MediaState {
+                    title: "A track".to_owned(),
+                    artist: "An artist".to_owned(),
+                    identity: "Music".to_owned(),
+                    playing: true,
+                    position: 42.0,
+                    length: Some(180.0),
+                    can_play: true,
+                    can_previous: true,
+                    can_next: true,
+                    can_seek: true,
+                    ..MediaState::default()
+                },
+                |_: MediaAction| {},
+            )
+            .players(2, 0)
+            .into_element(),
+        ]))
+    }),
+];

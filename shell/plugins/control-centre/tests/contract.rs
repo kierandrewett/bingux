@@ -47,7 +47,7 @@ fn each_output_has_a_clear_session_overlay_on_the_overlay_band() {
     ]);
     for output in ["DP-1", "DP-2"] {
         let node = rig.node(&format!("bingux-session-fade {output}"));
-        assert_eq!(rig.comp.number(node, "opacity"), 0.0, "{output}: clear at rest");
+        assert_eq!(rig.comp.number(node.0, "opacity"), 0.0, "{output}: clear at rest");
     }
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
