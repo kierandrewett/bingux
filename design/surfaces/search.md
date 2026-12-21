@@ -7,8 +7,17 @@ bare Super tap); it replaces `SearchOverlay.qml`, `SearchHost.qml`, `SearchShell
 `PreviewSpinner.qml` and `DocumentPreviewRequest.qml` of the Quickshell shell. File and line numbers below are from `shell/bingux`
 before the removal.
 
-The data is not the plugin's: `bingux-searchd` (`services/searchd`) answers queries over `$XDG_RUNTIME_DIR/bingux/search-v1.sock`
-and the Python preview worker (`preview-document.py serve`) prepares previews. Both keep running as they are.
+The data is not the plugin's. Two helpers stay separate processes, each for a reason the plugin thread cannot meet:
+
+- `bingux-searchd` (`services/searchd`) answers queries over `$XDG_RUNTIME_DIR/bingux/search-v1.sock`. It walks and indexes the
+  home directory and the desktop entries, which is unbounded disk and CPU work that must not run on the compositor's plugin thread
+  (every surface shares it, with a per-turn time budget). A crash or a stuck index must also leave the compositor and the card
+  running: the card shows its offline state and reconnects.
+- The Python preview worker (`preview-document.py serve`, or `$BINGUX_PREVIEW_HELPER serve`) prepares previews. It decodes
+  untrusted files (documents, archives, pictures, databases) with third-party libraries, which can crash, hang or allocate without
+  bound; in the compositor's process any of those takes the desktop down. The plugin restarts it 500 ms after it exits.
+
+Everything else of the surface (the card, the pane, the menu, the launch effect) lives in the plugin.
 
 ## Corrections to the design table
 
