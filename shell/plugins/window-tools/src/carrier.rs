@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups, Placement};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
 use bingux_shell_host::{
     Attach, Caps, Content, Curve, Damage, Frame, Input, Nid, OutputInfo, PopupMotion, Waker,
 };
@@ -25,10 +25,6 @@ use bingux_ui::prelude::use_overlays;
 
 use crate::rows::{Action, Row};
 use crate::style::{Style, card_style};
-
-/// The room popups keep clear of the output's edges: the bar and the gap under it at the top, the dock's room and the gap above
-/// it at the bottom, the gap at each side (`ShellPopup.qml`: `popupSafeTop`, `popupDockSafeBottom`, the 8 px side margin).
-const SAFE: [f32; 4] = [40.0, 8.0, 112.0, 8.0];
 
 /// How long the window menu takes to open: `WindowMenu.qml:16`.
 const OPEN_SECONDS: f64 = 0.08;
@@ -146,10 +142,6 @@ impl Carrier {
             close: Some((0.12, Curve::OutCubic)),
         });
         let popups = EmbedPopups::new(self.shared.attach.handle.clone(), look, motion);
-        popups.set_placement(Placement {
-            safe: SAFE,
-            flip: true,
-        });
         let menu = OpenMenu {
             request: Rc::clone(&self.request),
             output: Rc::clone(&self.output),

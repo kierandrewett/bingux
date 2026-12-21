@@ -106,12 +106,20 @@ impl Scheme {
     }
 }
 
+/// The tokens derived so far, by accent, whether the scheme is dark and whether contrast is increased: deriving
+/// searches lightness, so each is made once.
+type DerivedCache = std::sync::Mutex<std::collections::HashMap<(&'static str, bool, bool), Tokens>>;
+
 /// Resolved colours and motion settings for one accent and scheme.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     pub accent: Color,
     pub accent_name: &'static str,
     pub scheme: Scheme,
+    /// The colour scheme of the window, or of the GNOME session, these tokens were made in:
+    /// `scheme` itself, except in the tokens of [`Tokens::desktop`], whose `scheme` is always
+    /// dark and whose accent still follows this one.
+    pub window_scheme: Scheme,
     pub reduced_motion: bool,
     /// Increase contrast is on: the palette was derived for it (text at 7:1,
     /// edges that show), and control fills draw an outline.
@@ -239,9 +247,7 @@ impl Tokens {
     ) -> Self {
         // Deriving the contrast-safe colours searches lightness, so each
         // accent, scheme and contrast is derived once.
-        static DERIVED: std::sync::OnceLock<
-            std::sync::Mutex<std::collections::HashMap<(&'static str, bool, bool), Tokens>>,
-        > = std::sync::OnceLock::new();
+        static DERIVED: std::sync::OnceLock<DerivedCache> = std::sync::OnceLock::new();
         let key = (accent_name, scheme.is_dark(), access.high_contrast);
         let cache = DERIVED.get_or_init(Default::default);
         let cached = cache.lock().ok().and_then(|map| map.get(&key).copied());
@@ -254,8 +260,51 @@ impl Tokens {
         });
         Self {
             scheme,
+            window_scheme: scheme,
             reduced_motion: access.reduced_motion,
             reduce_transparency: access.reduce_transparency,
+            ..derived
+        }
+    }
+
+    /// These tokens as the shell's desktop draws with them (`Theme.qml`): the surfaces are the
+    /// dark ones in every colour scheme, and the colour scheme only changes the accent, which is
+    /// the GNOME accent as it is, and lifted 22 % towards white under `prefer-dark`
+    /// (`accentColorFor`). So `scheme` is always dark, `accent` is exactly the QML's colour for
+    /// this accent and [`window_scheme`](Self::window_scheme), and the colours made from the
+    /// accent (`on_accent`, `focus_ring`, ..) are made for it on the dark palette. The accent is
+    /// not nudged for contrast against a light layer, as an app's is: no light layer is drawn.
+    ///
+    /// Motion and transparency are kept as they are, and it is idempotent, so a desktop scope
+    /// may sit inside another or inside [`Tokens::flat_desktop`]'s.
+    /// [`crate::desktop::desktop_scope`] provides it to a desktop tree.
+    pub fn desktop(&self) -> Self {
+        static DERIVED: std::sync::OnceLock<DerivedCache> = std::sync::OnceLock::new();
+        let key = (
+            self.accent_name,
+            self.window_scheme.is_dark(),
+            self.high_contrast,
+        );
+        let cache = DERIVED.get_or_init(Default::default);
+        let cached = cache.lock().ok().and_then(|map| map.get(&key).copied());
+        let derived = cached.unwrap_or_else(|| {
+            let accent = accent_for(self.accent_name, self.window_scheme.is_dark());
+            let fresh = Self::derive_for(
+                self.accent_name,
+                Scheme::PreferDark,
+                false,
+                self.high_contrast,
+                Some(accent),
+            );
+            if let Ok(mut map) = cache.lock() {
+                map.insert(key, fresh);
+            }
+            fresh
+        });
+        Self {
+            window_scheme: self.window_scheme,
+            reduced_motion: self.reduced_motion,
+            reduce_transparency: self.reduce_transparency,
             ..derived
         }
     }
@@ -265,6 +314,18 @@ impl Tokens {
         scheme: Scheme,
         reduced_motion: bool,
         high_contrast: bool,
+    ) -> Self {
+        Self::derive_for(accent_name, scheme, reduced_motion, high_contrast, None)
+    }
+
+    /// [`derive`](Self::derive), with `exact_accent` as the accent when there is one: the colour
+    /// as given, not moved for contrast against the layers.
+    fn derive_for(
+        accent_name: &'static str,
+        scheme: Scheme,
+        reduced_motion: bool,
+        high_contrast: bool,
+        exact_accent: Option<Color>,
     ) -> Self {
         let accent = accent_for(accent_name, scheme.is_dark());
         let p = match (scheme.is_dark(), high_contrast) {
@@ -279,13 +340,14 @@ impl Tokens {
         // hue stays; only lightness moves, and only where it has to.
         let layers = p.layers();
         let fill = |colour: Color| fit_fill(ensure_contrast(colour, &layers, AA_LARGE), &p);
-        let accent = fill(accent);
+        let accent = exact_accent.unwrap_or_else(|| fill(accent));
         let (success, warning, danger) = (fill(p.success), fill(p.warning), fill(p.danger));
         let outline = ensure_contrast(p.outline, &layers, p.edge_min());
         Self {
             accent,
             accent_name,
             scheme,
+            window_scheme: scheme,
             reduced_motion,
             high_contrast,
             reduce_transparency: false,

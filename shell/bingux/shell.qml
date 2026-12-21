@@ -341,21 +341,9 @@ ShellRoot {
         state: notificationState
     }
 
-    OsdState {
-        id: osdState
-    }
-
     NotRespondingDialog {}
 
     FirstLoginIntro {}
-
-    OsdSurface {
-        state: osdState
-        dockSafeInset: dock.dockTopFromBottom + Theme.dockPadding
-        sidebarScreen: terminalSidebar.screen
-        leftInset: terminalSidebar.leftInset
-        rightInset: terminalSidebar.rightInset
-    }
 
     WorkspaceChangeState {
         id: workspaceChange

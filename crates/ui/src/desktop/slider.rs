@@ -630,7 +630,14 @@ impl Component for SessionSlider {
                         rect()
                             .width(Size::px(handle))
                             .height(Size::px(handle))
-                            .tw(&tokens, &[rounded(Radius::Pill), bg(fill_paint), border(Line::Hairline)])
+                            .tw(
+                                &tokens,
+                                &[
+                                    rounded(Radius::Pill),
+                                    bg(fill_paint),
+                                    border(Line::Hairline),
+                                ],
+                            )
                             .focusable(focus())
                             .position(
                                 Position::new_absolute()

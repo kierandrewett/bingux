@@ -123,11 +123,15 @@ each logical monitor from the compositor's monitor list and sends none while the
 compositor is unavailable. There is no producer for display or keyboard
 brightness: Gnoblin binds no brightness keys and reads no backlight.
 
-The OSD card is one component, `OsdCard.qml`. The desktop surface places it on
-each output above the dock. The lock screen places its own copy in the middle of
-each lock surface and handles the volume keys itself, because the desktop
-surface is hidden behind the lock and Gnoblin's key bindings do not run while
-locked. See [Volume keys and feedback](locking.md#volume-keys-and-feedback).
+The desktop's OSD is the Gnoblin plugin `shell/plugins/osd` (see `design/surfaces/osd.md`). It does not read the status
+daemon's socket: it follows the default output and input of Gnoblin's audio service by the same rule (a level step of more
+than 0.004 or a mute flip on the same default device, gathered over 50 ms), and shows one card on every output for 1.5 seconds. Other
+plugins and shortcuts ask for a card with the export `osd::show ICON LABEL [LEVEL [MAX]]`. It does not show the compositor's own
+OSD requests, which have no Gnoblin equivalent. The card is `bingux_ui::desktop::osd_card`.
+
+The lock screen still places its own copy of `OsdCard.qml` in the middle of each lock surface, fed by the status daemon's socket
+above, and handles the volume keys itself, because the desktop plugin is hidden behind the lock and Gnoblin's key bindings do not
+run while locked. See [Volume keys and feedback](locking.md#volume-keys-and-feedback).
 
 OSD records are transient. The daemon does not cache them. A new socket client
 receives only requests that arrive after its connection. The socket directory
@@ -163,20 +167,19 @@ uses `level / maxLevel`; the percentage uses `level * 100`, so amplified volume
 can correctly show values above 100%. A tick marks normal volume on amplified
 ranges. Negative levels or maxima represent status-only requests.
 
-The shell keeps one request per monitor and replaces it when the next request
-for that monitor arrives. It expires every request after 1.5 seconds, including
-a request whose output is not currently connected. The OSD surface has no
-keyboard focus and an empty pointer region. It cannot block an application
-input event.
+The lock screen keeps one request per monitor and replaces it when the next request for that monitor arrives. It expires every
+request after 1.5 seconds, including a request whose output is not currently connected. Its OSD has no keyboard focus and an
+empty pointer region, so it cannot block an application input event.
 
-The card sits above the dock and uses the shell's surface, radius, and accent.
-It is centred in the desktop area remaining beside the sidebar on that output,
-including while the sidebar opens or closes. Percentages use the same sliding
-counter as dock badges, rolling in the direction of the value change.
-It separates the control name, optional device or mute detail, percentage, and
-level bar. Opening uses the shared scale and fade motion; closing retains the
-content while fading without scaling. Repeated requests replace the content and
-restart the timeout. Reduced motion skips these animations.
+The lock screen's card (`OsdCard.qml`) uses the shell's surface, radius and accent. Percentages use the same sliding counter as
+the dock's badges, rolling in the direction of the value change. It separates the control name, optional device or mute detail,
+percentage and level bar. Opening uses the shared scale and fade motion; closing retains the content while fading without scaling.
+Repeated requests replace the content and restart the timeout. Reduced motion skips these animations.
+
+The desktop's card, the `osd` plugin, is the same design. It is 360 by 100 logical pixels, 120 px above the bottom edge of every
+output (the dock and the sidebar are not plugins yet, so it does not move for them). A card shown while another is up keeps the
+same card: its bar slides to the new level over 120 ms and its count rolls, and the 1.5 second clock restarts. It takes no input:
+a click goes through it. `design/surfaces/osd.md` has the geometry, tokens, motion and the differences from the QML that remain.
 
 ## Notification ownership
 
@@ -637,7 +640,8 @@ wallpaper {
   `program` effects) shows the picture at once. `BINGUX_CONTINUING=1` skips the zoom.
 - Menu: right-click empty desktop. Open Terminal runs `xdg-terminal-exec`; Bingux Settings, Display Settings and Change
   Background… run `bingux-settings` (or `BINGUX_SETTINGS_BIN`) with no page, `display` and `background`. A program that is missing
-  gives a notification such as "Could not open Terminal". Escape and an outside click close the menu, and it opens on the output
+  gives a notification such as "Could not open Terminal". The card is the shell's menu (`bingux_ui::desktop::desk_menu`): Down
+  and Up light the rows, Enter or Space starts the lit one, Escape and an outside click close it, and it opens on the output
   that was clicked.
 
 ## Window switcher

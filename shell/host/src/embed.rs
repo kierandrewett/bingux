@@ -16,15 +16,15 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use bingux_ui::embed::{
-    Appearance, EmbedRoot, Insets, KeyEvent, Modifiers as UiModifiers, OpenRequest, Parent,
-    PointerButton, PopupBackend, PopupEvent, PopupRequest, Rect as UiRect, ScrollPhase, ScrollUnit,
-    Token, resolve_popup,
+    Appearance, EmbedRoot, KeyEvent, Modifiers as UiModifiers, OpenRequest, Parent, PointerButton,
+    PopupBackend, PopupEvent, Rect as UiRect, ScrollPhase, ScrollUnit, Token, resolve_popup,
 };
 
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
 use crate::blur::Blur;
+use crate::follow;
 use crate::look::{Border, Caps, Look, Shadow};
 use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
@@ -145,6 +145,10 @@ pub struct EmbedContent {
     restore: Option<Vec<u8>>,
     /// The backend whose pool this content keeps tidy (a surface's content: it is ticked when a kept root has idled too long).
     popups: Option<EmbedPopups>,
+    /// How the root looks now, when it has an appearance of its own: a popup's root reads its opener's.
+    appearance: Option<Appearance>,
+    /// How many appearances of the follower ([`crate::follow`]) the root has taken.
+    seen: u64,
 }
 
 impl EmbedContent {
@@ -156,9 +160,14 @@ impl EmbedContent {
         scale: f64,
         appearance: Appearance,
     ) -> Self {
-        let mut root = EmbedRoot::new(app, size, scale, appearance);
+        let seen = follow::generation();
+        let appearance = follow::overlay(appearance);
+        let mut root = EmbedRoot::new(app, size, scale, appearance.clone());
         root.settle(SETTLE);
-        Self::from_root(root)
+        let mut content = Self::from_root(root);
+        content.appearance = Some(appearance);
+        content.seen = seen;
+        content
     }
 
     /// A root that was made elsewhere (a popup's).
@@ -170,6 +179,35 @@ impl EmbedContent {
             painted: Vec::new(),
             restore: None,
             popups: None,
+            appearance: None,
+            seen: follow::generation(),
+        }
+    }
+
+    /// Gives the root the scheme and accent the follower has read since this content last looked ([`crate::follow`]). The
+    /// popups a kept root would show again are dropped with their stale frames.
+    fn take_appearance(&mut self) {
+        let Some((generation, live)) = follow::since(self.seen) else {
+            return;
+        };
+        self.seen = generation;
+        match &mut self.appearance {
+            Some(current) => {
+                if current.scheme != live.scheme || current.accent != live.accent {
+                    follow::take_followed(current, &live);
+                    self.root.set_appearance(current.clone());
+                }
+            }
+            // A popup's root reads its opener's tokens: it only has to draw again, once the opener has changed.
+            None => self.root.set_appearance(live),
+        }
+        self.restore = None;
+        self.painted.clear();
+        if let Some(inner) = self.pool.upgrade() {
+            inner.pool.borrow_mut().clear();
+        }
+        if let Some(popups) = &self.popups {
+            popups.inner.pool.borrow_mut().clear();
         }
     }
 
@@ -265,6 +303,7 @@ impl Content for EmbedContent {
     }
 
     fn tick(&mut self, now: Instant) {
+        self.take_appearance();
         self.root.tick(now);
         if let Some(popups) = &self.popups {
             popups.inner.prune(now);
@@ -348,46 +387,6 @@ struct PopupInfo {
 /// Decorates the content of a popup before the host takes it.
 type Wrap = Box<dyn Fn(Box<dyn Content>) -> Box<dyn Content>>;
 
-/// How a backend keeps its popups on the output: the room it leaves clear at each edge, and whether a popup that does not fit on
-/// the side it asked for goes to the other side of what it opens from (the default) or only slides along the edge.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Placement {
-    /// The room kept clear at the top, right, bottom and left of the output, in logical pixels.
-    pub safe: [f32; 4],
-    /// Whether a popup flips to the opposite side before it slides.
-    pub flip: bool,
-}
-
-impl Default for Placement {
-    fn default() -> Self {
-        Self {
-            safe: [0.0; 4],
-            flip: true,
-        }
-    }
-}
-
-/// The card of a popup that asked for the place `asked` from a root whose top left corner is at `origin`, on `output`.
-///
-/// The card keeps clear of what the request says (`keep_clear`: a menu of the bar or the desktop asks for the bar's and the dock's
-/// room) and of `placement.safe`, whichever is larger at each edge, counted once. A flip tests the output's own edge, as
-/// `ShellPopup.qml` does, and what is then still out of the kept room is slid in; a backend that does not flip never flips.
-fn place_card(placement: Placement, asked: &PopupRequest, origin: (f32, f32), output: UiRect) -> UiRect {
-    let [top, right, bottom, left] = placement.safe;
-    let mut asked = *asked;
-    asked.keep_clear = Insets {
-        left: asked.keep_clear.left.max(left),
-        top: asked.keep_clear.top.max(top),
-        right: asked.keep_clear.right.max(right),
-        bottom: asked.keep_clear.bottom.max(bottom),
-    };
-    if !placement.flip {
-        asked.adjust.flip_x = false;
-        asked.adjust.flip_y = false;
-    }
-    resolve_popup(&asked, origin, output)
-}
-
 /// The root of a popup that closed, with when it did.
 struct Kept {
     root: EmbedRoot,
@@ -418,7 +417,6 @@ struct Inner {
     roots: RefCell<HashMap<u64, RootInfo>>,
     popups: RefCell<HashMap<Token, PopupInfo>>,
     next: Cell<Token>,
-    placement: Cell<Placement>,
     /// Decorates the content of each popup the backend makes (a probe, for example).
     wrap: RefCell<Option<Wrap>>,
     /// The roots of popups that closed, in the order they closed: a menu that opens again takes its own back.
@@ -445,7 +443,6 @@ impl EmbedPopups {
                 popups: RefCell::default(),
                 next: Cell::new(1),
                 wrap: RefCell::new(None),
-                placement: Cell::new(Placement::default()),
                 pool: RefCell::default(),
             }),
         }
@@ -454,11 +451,6 @@ impl EmbedPopups {
     /// Makes `wrap` decorate the content of each popup this backend makes.
     pub fn set_wrap(&self, wrap: impl Fn(Box<dyn Content>) -> Box<dyn Content> + 'static) {
         *self.inner.wrap.borrow_mut() = Some(Box::new(wrap));
-    }
-
-    /// Keeps this backend's popups inside `placement`'s safe room, and flips them or not as it says.
-    pub fn set_placement(&self, placement: Placement) {
-        self.inner.placement.set(placement);
     }
 
     /// Says where the root `root_id` (of an [`EmbedContent`]) is: the node it draws in, and the output.
@@ -559,16 +551,16 @@ impl Inner {
             let info = roots.get(&root_id)?;
             (info.node, info.output.clone())
         };
-        let card = place_card(
-            self.placement.get(),
+        let bounds = UiRect {
+            x: output.x as f32,
+            y: output.y as f32,
+            width: output.width as f32,
+            height: output.height as f32,
+        };
+        let card = resolve_popup(
             request.placement(),
             (origin.0 as f32, origin.1 as f32),
-            UiRect {
-                x: output.x as f32,
-                y: output.y as f32,
-                width: output.width as f32,
-                height: output.height as f32,
-            },
+            bounds,
         );
         let rect = Rect::new(
             f64::from(card.x),
@@ -674,103 +666,5 @@ impl PopupBackend for EmbedPopups {
         if let Some(info) = info {
             self.inner.handle.close_popup(info.id);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use bingux_ui::embed::{Adjust, Edge};
-
-    use super::*;
-
-    const OUTPUT: UiRect = UiRect {
-        x: 0.0,
-        y: 0.0,
-        width: 1024.0,
-        height: 768.0,
-    };
-
-    /// The room a shell with a bar on top and a dock below keeps: top, right, bottom, left.
-    const SAFE: [f32; 4] = [40.0, 8.0, 112.0, 8.0];
-
-    /// A menu at a point, as `DeskMenuAt::Point` asks for it: 1 px clear of the point on whichever side has room.
-    fn menu_at(point: (f32, f32), keep_clear: Insets) -> PopupRequest {
-        PopupRequest {
-            anchor: UiRect {
-                x: point.0 - 1.0,
-                y: point.1 - 1.0,
-                width: 2.0,
-                height: 2.0,
-            },
-            edge: Edge::BottomRight,
-            gravity: Edge::BottomRight,
-            adjust: Adjust::ALL,
-            size: (220.0, 275.0),
-            keep_clear,
-        }
-    }
-
-    const SAFE_ROOM: Insets = Insets {
-        left: 8.0,
-        top: 40.0,
-        right: 8.0,
-        bottom: 112.0,
-    };
-
-    #[test]
-    fn a_card_under_the_bar_is_slid_to_the_bars_edge_once() {
-        let placement = Placement {
-            safe: SAFE,
-            flip: true,
-        };
-        // The request asks for the same room as the backend: the room is not added twice.
-        let card = place_card(placement, &menu_at((100.0, 14.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
-        assert_eq!((card.x, card.y), (101.0, 40.0));
-        let card = place_card(placement, &menu_at((2.0, 60.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
-        assert_eq!((card.x, card.y), (8.0, 61.0), "the side room is kept once too");
-    }
-
-    #[test]
-    fn a_request_that_keeps_nothing_clear_gets_the_backends_room() {
-        let placement = Placement {
-            safe: SAFE,
-            flip: true,
-        };
-        let card = place_card(placement, &menu_at((100.0, 14.0), Insets::NONE), (0.0, 0.0), OUTPUT);
-        assert_eq!((card.x, card.y), (101.0, 40.0));
-    }
-
-    #[test]
-    fn a_request_that_keeps_more_clear_than_the_backend_keeps_its_own_room() {
-        let placement = Placement {
-            safe: [10.0, 0.0, 0.0, 0.0],
-            flip: true,
-        };
-        let card = place_card(placement, &menu_at((100.0, 14.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
-        assert_eq!(card.y, 40.0);
-    }
-
-    #[test]
-    fn a_flip_tests_the_outputs_edge_and_the_slide_then_keeps_the_room() {
-        let flipping = Placement {
-            safe: SAFE,
-            flip: true,
-        };
-        // At 1000 px there is no room right of the point on a 1024 px output: the card goes to its left, 1 px clear.
-        let card = place_card(flipping, &menu_at((1000.0, 300.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
-        assert_eq!((card.x, card.y), (779.0, 301.0));
-        // At 700 px there is no room below the point: the card goes above it, then up to the dock's room.
-        let card = place_card(flipping, &menu_at((100.0, 700.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
-        assert_eq!((card.x, card.y), (101.0, 381.0));
-    }
-
-    #[test]
-    fn a_backend_that_does_not_flip_only_slides() {
-        let sliding = Placement {
-            safe: SAFE,
-            flip: false,
-        };
-        let card = place_card(sliding, &menu_at((1000.0, 300.0), SAFE_ROOM), (0.0, 0.0), OUTPUT);
-        assert_eq!((card.x, card.y), (796.0, 301.0));
     }
 }

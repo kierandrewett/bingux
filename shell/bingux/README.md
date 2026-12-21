@@ -13,12 +13,10 @@ Nested rectangular backgrounds use `Theme.insetRadius(outerRadius, padding)`:
 For example, a 20px popup with 8px padding gives its menu rows a 12px radius.
 Circular indicators, slider handles and pills retain their circular geometry.
 Top bar controls use full-height hit targets and hover-only backgrounds.
-Volume and microphone changes, and compositor requests such as privacy-screen
-and tablet-pad feedback, show a temporary OSD above the dock. It uses the shared
-shell styling, displays the device name when available, eases the level bar,
-and fades away without scaling. `bingux-statusd` supplies the volume and
-microphone records. Display and keyboard brightness have no producer yet. Bingux
-disables Gnoblin's native OSD and installs a compatibility event
+Volume and microphone changes show a temporary OSD above the dock. On the desktop it is the `osd` Gnoblin plugin
+(`shell/plugins/osd`); on the lock screen it is the shell's own `OsdCard`, fed by `bingux-statusd`'s volume and microphone
+records, with the same styling: the device name when available, an eased level bar, and a fade without scaling. Display and
+keyboard brightness have no producer yet. Bingux disables Gnoblin's native OSD and installs a compatibility event
 bridge for running compositors that predate the native OSD signal.
 Dock buttons are square, with icons centred independently of their indicators.
 Pinned apps come first, followed by unpinned running apps after a divider.
