@@ -379,9 +379,12 @@ def vertical_shift(first, second, box, limit=500) -> tuple[int, float]:
 def test_the_wheel_scrolls_a_column_of_toasts_taller_than_the_output(start):
     session = start()
     base = baseline(session)
-    for number in range(14):
-        notify(session, f"Message {number}", "a toast that stays")
-    wait_count(session, 14)
+    # Bodies of one to three lines in no repeating order, so that a picture of the column matches itself at one shift only
+    # (equal toasts 92 px apart match at every multiple of 92).
+    lines = [1, 3, 2, 1, 1, 3, 2, 3, 1, 2, 2, 1, 3, 2]
+    for number, count in enumerate(lines):
+        notify(session, f"Message {number}", "\n".join(f"line {line} of toast {number}" for line in range(count)))
+    wait_count(session, len(lines))
     time.sleep(1.5)
     session.move(1700, 400)
     before = session.settled(COLUMN)
@@ -391,7 +394,7 @@ def test_the_wheel_scrolls_a_column_of_toasts_taller_than_the_output(start):
     after = session.settled(COLUMN)
     save(after, session, "column-scrolled")
     shift, error = vertical_shift(before, after, (1500, 60, 1920, 1000))
-    assert abs(shift) in range(100, 200) and error < 6, (shift, error)
+    assert abs(abs(shift) - 160) <= 2 and error < 6, f"a notch moves the column 160 px: {shift} (left over {error})"
     session.scroll(-1)
     time.sleep(0.5)
     back = session.settled(COLUMN)
@@ -492,7 +495,13 @@ def test_an_empty_history_says_so(start):
     session.wait_until(lambda: history(session)["open"], 20, "the history to open")
     shot = session.settled(COLUMN)
     save(shot, session, "history-empty")
-    assert shot.changed_fraction(base, COLUMN) > 0.01, "the empty state is drawn"
+    # `NotificationHistoryPopup.qml` has `surfaceVisible: false`: no card, only the text 48 px down the popup and the "Clear all"
+    # button at its right end under it. So the column changes in those two places and nowhere else (the changed share of
+    # the whole column is under 1 %, which is why it is not what is measured).
+    text, button = (1600, 74, 1830, 102), (1820, 100, 1910, 130)
+    assert shot.changed_fraction(base, text, tolerance=30) > 0.02, "the text is drawn"
+    assert shot.changed_fraction(base, button, tolerance=12) > 0.3, "the Clear all button is drawn"
+    assert shot.changed_fraction(base, COLUMN, tolerance=12) < 0.02, "there is no card behind them"
     session.log_report().assert_clean()
 
 

@@ -459,9 +459,12 @@ impl Component for NotificationHistory {
             DeskMotion::NotificationEnter.curve(),
         );
         let body = if empty {
+            // `NotificationHistoryPopup.qml` centres the text in the whole popup, which is the list's 56 px and 40 more: the
+            // text sits 48 px down, 20 px under the middle of the 56 px this body takes.
             rect()
                 .width(Size::px(CARD_WIDTH))
                 .height(Size::px(56.0))
+                .padding(Gaps::new(40.0, 0.0, 0.0, 0.0))
                 .center()
                 .child(DESK_TEXT.label_filled(
                     &tokens,

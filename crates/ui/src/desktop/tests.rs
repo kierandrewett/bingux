@@ -1958,3 +1958,38 @@ fn the_flat_menu_card_has_the_colours_and_edges_of_the_reference_session() {
     );
     shot.show("parity");
 }
+
+thread_local! {
+    static DISMISSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ACTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn card_with_buttons() -> Element {
+    notification_card(note(true))
+        .on_dismiss(|()| DISMISSED.with(|n| n.set(n.get() + 1)))
+        .on_action(|key: String| ACTED.with(|keys| keys.borrow_mut().push(key)))
+        .into_element()
+}
+
+/// A press and a release on the card's close button or an action button reach that button, not the card.
+#[test]
+fn a_card_buttons_take_the_click() {
+    DISMISSED.with(|n| n.set(0));
+    ACTED.with(|keys| keys.borrow_mut().clear());
+    let mut shot = render("card-buttons", card_with_buttons, (420.0, 200.0), 1.0, Scheme::PreferDark, false);
+    shot.show("rest");
+    // The close button: 16 px in from the right of a 384 px card, centred in the 32 px header under 16 px of padding.
+    let close = (M + CARD_WIDTH - 32.0, M + 32.0);
+    shot.hover(M + 100.0, M + 40.0);
+    shot.show("hovered");
+    shot.hover(close.0, close.1);
+    shot.press(close.0, close.1);
+    shot.release(close.0, close.1);
+    assert_eq!(DISMISSED.with(std::cell::Cell::get), 1, "the close button was clicked");
+    // "Open", the one action: 36 px in under the icon column, in the row under the body.
+    let open = (M + 96.0, M + 114.0);
+    shot.hover(open.0, open.1);
+    shot.press(open.0, open.1);
+    shot.release(open.0, open.1);
+    assert_eq!(ACTED.with(|keys| keys.borrow().clone()), ["open"], "the action button was clicked");
+}

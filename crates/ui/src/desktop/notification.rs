@@ -364,8 +364,8 @@ impl Component for NotificationCard {
                 ],
             )
             .opacity(if hovered { 1.0 } else { 0.0 })
-            .on_pointer_enter(move |_| closing.set(true))
-            .on_pointer_leave(move |_| {
+            .on_pointer_over(move |_| closing.set(true))
+            .on_pointer_out(move |_| {
                 closing.set(false);
                 closing_down.set_if_modified(false);
             })
@@ -568,8 +568,8 @@ impl Component for NotificationCard {
                     ],
                 )
                 .corner_radius(14.0)
-                .on_pointer_enter(move |_| toggling.set(true))
-                .on_pointer_leave(move |_| {
+                .on_pointer_over(move |_| toggling.set(true))
+                .on_pointer_out(move |_| {
                     toggling.set(false);
                     toggling_down.set_if_modified(false);
                 })
@@ -692,13 +692,15 @@ impl Component for NotificationCard {
             .a11y_alt(format!("{}: {}", data.app_name, data.summary))
             .width(Size::px(self.width))
             .tw(&tokens, &[p(space::EDGE)])
-            .on_pointer_enter(move |_| {
+            // `over` and `out`, not `enter` and `leave`: those fire for the card's own area only, so the pointer going onto the
+            // close button or an action would count as leaving the card, hide the close button and drop the click.
+            .on_pointer_over(move |_| {
                 hovering.set(true);
                 if let Some(handler) = &hover_in {
                     handler.call(true);
                 }
             })
-            .on_pointer_leave(move |_| {
+            .on_pointer_out(move |_| {
                 hovering.set(false);
                 if !swiping() {
                     pressing.set_if_modified(false);
