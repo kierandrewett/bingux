@@ -82,6 +82,7 @@ pub mod request;
 pub mod selection;
 pub mod sort;
 pub mod stat;
+pub mod thumbnailer;
 pub mod thumbs;
 pub mod volumes;
 pub mod watch;
