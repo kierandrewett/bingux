@@ -351,6 +351,23 @@ def test_live_pictures_of_the_windows_are_drawn_in_the_strip(start):
     release_alt(session)
 
 
+def test_a_picture_has_the_frames_5_px_corners(start):
+    """A picture is rounded as its frame is (`Theme.barControlRadius`, 5 px): it is not rounded by more, or by none."""
+    session = start()
+    _, _, shot, pictures = open_strip(session, "corners")
+    release_alt(session)
+
+    def inset(name: str, row: int) -> int:
+        """How many pixels in from its left edge the picture's hue starts, on `row` rows below its top."""
+        left, top, right, _ = pictures[name]
+        pixels = shot.pixels[top + row, left:right, :3]
+        return next((x for x, pixel in enumerate(pixels) if hue_of(pixel) == name), right - left)
+
+    for name in pictures:
+        assert inset(name, 0) >= 2, f"{name}: the top row is rounded off"
+        assert inset(name, 6) <= 1, f"{name}: below the 5 px corner the picture is as wide as its frame"
+
+
 def test_the_pictures_are_the_windows_own_colours(request, start):
     """A picture is the window as the compositor draws it: its mean colour is the window's, within what a scaled copy changes.
 
