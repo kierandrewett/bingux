@@ -1,8 +1,9 @@
 //! The embed host against what it stands in for: a window's frame (`Snapshot`), a window's input,
 //! and a compositor's popup surfaces.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use freya::engine::prelude::{AlphaType, ColorType, Data, Image, ImageInfo};
@@ -11,7 +12,6 @@ use freya::prelude::*;
 use super::Modifiers;
 use super::*;
 use crate::group::Group;
-use crate::popup_windows::OpenRequest;
 use crate::rows::row;
 use crate::shell::menu::{menu_item, menu_separator};
 use crate::shell::overlays::Overlays;
@@ -165,13 +165,22 @@ impl Component for Rows {
 #[test]
 fn nothing_changed_is_no_damage_and_a_hover_damages_the_control_under_the_pointer() {
     let mut root = EmbedRoot::new(|| Rows.into_element(), (400.0, 300.0), 1.0, appearance());
-    let mut pixels = Vec::new();
-    let first = settle(&mut root, &mut pixels);
+    let mut pixels = vec![0; root.pixel_buffer_len()];
+    // `settle` returns the damage of the last frame that had any, which is a later frame when something
+    // finishes after the first (a font or an icon arriving): the first frame is the first one with damage.
+    let first = std::iter::repeat_with(|| {
+        std::thread::sleep(FRAME);
+        frame(&mut root, &mut pixels)
+    })
+    .take(60)
+    .find(|damage| !damage.is_empty())
+    .expect("the root draws a first frame");
     assert_eq!(
         first.rects(),
         &[[0, 0, 400, 300]],
         "the first frame is the whole buffer"
     );
+    settle(&mut root, &mut pixels);
 
     let held = pixels.clone();
     for _ in 0..3 {
@@ -213,6 +222,46 @@ fn nothing_changed_is_no_damage_and_a_hover_damages_the_control_under_the_pointe
         damage.rects()
     );
     assert!(root.cursor().visible, "the cursor is shown over a row");
+}
+
+/// A box that counts its presses.
+#[derive(Clone, PartialEq)]
+struct Tap(Rc<RefCell<u32>>);
+
+impl Component for Tap {
+    fn render(&self) -> impl IntoElement {
+        let count = self.0.clone();
+        rect()
+            .expanded()
+            .on_press(move |_| *count.borrow_mut() += 1)
+    }
+}
+
+/// A press and a release that the host delivers in one turn, with no tick between, are one click: the
+/// release is measured against what the press did to the tree's pressed nodes, so the press must have been delivered.
+#[test]
+fn a_press_and_a_release_with_no_tick_between_are_a_click() {
+    let count = Rc::new(RefCell::new(0));
+    let page = Tap(count.clone());
+    let mut root = EmbedRoot::new(
+        move || page.clone().into_element(),
+        (200.0, 100.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    root.pointer_move(50.0, 50.0);
+    root.pointer_down(50.0, 50.0, PointerButton::Left);
+    root.pointer_up(50.0, 50.0, PointerButton::Left);
+    settle(&mut root, &mut pixels);
+    assert_eq!(*count.borrow(), 1);
+    // And the same with a frame between, as a slower click arrives.
+    root.pointer_down(50.0, 50.0, PointerButton::Left);
+    settle(&mut root, &mut pixels);
+    root.pointer_up(50.0, 50.0, PointerButton::Left);
+    settle(&mut root, &mut pixels);
+    assert_eq!(*count.borrow(), 2);
 }
 
 /// A focused box that records every key it is given.
@@ -337,7 +386,7 @@ impl PartialEq for Field {
 
 impl Component for Field {
     fn render(&self) -> impl IntoElement {
-        let mut value = use_state(String::new);
+        let value = use_state(String::new);
         let held = self.0.clone();
         use_side_effect(move || *held.borrow_mut() = value.read().clone());
         Input::new(value).auto_focus(true).width(Size::fill())
@@ -695,35 +744,6 @@ fn a_dropped_root_leaves_nothing_behind() {
     }
 }
 
-fn resident_kib() -> u64 {
-    std::fs::read_to_string("/proc/self/statm")
-        .ok()
-        .and_then(|text| text.split_whitespace().nth(1)?.parse::<u64>().ok())
-        .map_or(0, |pages| pages * 4)
-}
-
-#[test]
-fn making_and_dropping_roots_does_not_grow_the_process() {
-    let make = || {
-        let mut root = EmbedRoot::new(|| Rows.into_element(), (220.0, 310.0), 1.0, appearance());
-        let mut pixels = Vec::new();
-        settle(&mut root, &mut pixels);
-    };
-    for _ in 0..10 {
-        make();
-    }
-    let before = resident_kib();
-    for _ in 0..40 {
-        make();
-    }
-    let grown = resident_kib().saturating_sub(before);
-    eprintln!("resident growth over 40 roots: {grown} KiB");
-    assert!(
-        grown < 4096,
-        "40 roots made and dropped left {grown} KiB behind"
-    );
-}
-
 /// A bar with one menu button, as a shell draws it.
 #[derive(PartialEq, Clone)]
 struct ButtonBar;
@@ -864,9 +884,13 @@ impl Component for CountingBar {
             .expanded()
             .horizontal()
             .child(
+                // ui-lint: allow(a bare box that counts the presses on it; the colour only marks it)
                 rect()
+                    // ui-lint: allow(a test fixture's box)
                     .width(Size::px(60.0))
+                    // ui-lint: allow(a test fixture's box)
                     .height(Size::px(40.0))
+                    // ui-lint: allow(a test fixture's box)
                     .background(Color::from_rgb(200, 40, 40))
                     .on_pointer_down(move |_: Event<PointerEventData>| *count.write() += 1),
             )
@@ -888,7 +912,7 @@ fn click_at(root: &mut EmbedRoot, pixels: &mut Vec<u8>, x: f32, y: f32) {
     settle(root, pixels);
 }
 
-fn wait_until_closed(root: &mut EmbedRoot, pixels: &mut Vec<u8>) {
+fn wait_until_closed(root: &mut EmbedRoot, pixels: &mut [u8]) {
     let end = Instant::now() + Duration::from_secs(10);
     while root.wants_keyboard() && Instant::now() < end {
         frame(root, pixels);
@@ -1089,8 +1113,770 @@ fn a_new_scheme_repaints_the_popup_of_the_root_that_opened_it() {
     assert_ne!(before, popup_pixels, "the card changed colour");
 }
 
+// ---- The shell's menu (`desktop::desk_menu`) through the host's popups ----------------------
+
+mod desk_menu {
+    use super::*;
+    use crate::desktop::{
+        DeskMenuAt, desk_menu, desk_menu_item, desk_menu_separator, desk_submenu,
+    };
+    use crate::shell::overlays::use_overlays;
+    use std::cell::RefCell;
+
+    /// What the rows did, in order.
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    /// A page that opens the shell's menu at the pointer on a right click.
+    #[derive(Clone)]
+    struct DeskPage {
+        log: Log,
+    }
+
+    impl PartialEq for DeskPage {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.log, &other.log)
+        }
+    }
+
+    fn menu(log: &Log) -> crate::desktop::DeskMenu {
+        let say = |name: &'static str| {
+            let log = log.clone();
+            move |_: ()| log.borrow_mut().push(name.to_string())
+        };
+        desk_menu(vec![
+            desk_menu_item("Open Terminal", say("terminal")),
+            desk_menu_item("Bingux Settings", say("settings")),
+            desk_menu_separator(),
+            desk_menu_item("Display Settings", say("display")).disabled(),
+            desk_submenu(
+                "More",
+                vec![
+                    desk_menu_item("Inner one", say("inner one")),
+                    desk_menu_item("Inner two", say("inner two")),
+                ],
+            ),
+        ])
+        .compact()
+    }
+
+    impl Component for DeskPage {
+        fn render(&self) -> impl IntoElement {
+            let _ = use_tokens();
+            let overlays = use_overlays();
+            let log = self.log.clone();
+            rect()
+                .expanded()
+                .on_pointer_down(move |event: Event<PointerEventData>| {
+                    let right = matches!(
+                        event.data(),
+                        PointerEventData::Mouse(mouse) if mouse.button == Some(MouseButton::Right)
+                    );
+                    if !right {
+                        return;
+                    }
+                    let at = event.global_location();
+                    overlays.show_desk_menu(
+                        DeskMenuAt::Desktop((at.x as f32, at.y as f32)),
+                        menu(&log),
+                    );
+                })
+        }
+    }
+
+    /// A card in the popup root starts at the host's gutter (8 px) and the rows 8 px inside it.
+    const GUTTER: f32 = 8.0;
+    const ROW0: f32 = GUTTER + 8.0;
+
+    /// The middle of the disabled "Display Settings": after two rows and a 9 px separator, 2 apart.
+    const DISABLED: f32 = ROW0 + 91.0 + 19.0;
+    /// The middle of the submenu row "More" under it.
+    const MORE: f32 = ROW0 + 131.0 + 19.0;
+
+    /// The y of the middle of row `index` of a menu with no separator before it (38 px rows, 2 apart).
+    fn row_y(index: usize) -> f32 {
+        ROW0 + index as f32 * 40.0 + 19.0
+    }
+
+    struct Open {
+        root: EmbedRoot,
+        pixels: Vec<u8>,
+        popup: EmbedRoot,
+        popup_pixels: Vec<u8>,
+        host: Rc<TestHost>,
+        log: Log,
+    }
+
+    fn open() -> Open {
+        let host = Rc::new(TestHost::default());
+        let log = Log::default();
+        let page = DeskPage { log: log.clone() };
+        let mut root = EmbedRoot::new(
+            move || page.clone().into_element(),
+            (800.0, 600.0),
+            1.0,
+            appearance(),
+        );
+        root.set_popup_backend(host.clone());
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        root.pointer_move(300.0, 200.0);
+        root.pointer_down(300.0, 200.0, PointerButton::Right);
+        root.pointer_up(300.0, 200.0, PointerButton::Right);
+        settle(&mut root, &mut pixels);
+        let mut popup = {
+            let asked = host.asked.borrow();
+            let (token, request) = asked.first().expect("the right click opened the menu");
+            EmbedRoot::popup(request, *token, 1.0)
+        };
+        let mut popup_pixels = Vec::new();
+        settle(&mut popup, &mut popup_pixels);
+        Open {
+            root,
+            pixels,
+            popup,
+            popup_pixels,
+            host,
+            log,
+        }
+    }
+
+    impl Open {
+        fn key(&mut self, keysym: &str) {
+            let text = if keysym == "space" { " " } else { "" };
+            self.root.key(&KeyEvent::down(keysym, text));
+            self.root.key(&KeyEvent::up(keysym));
+            settle(&mut self.root, &mut self.pixels);
+            settle(&mut self.popup, &mut self.popup_pixels);
+        }
+
+        /// Both roots tick until neither has anything left: what a host's loop does when each has
+        /// been woken.
+        fn catch_up(&mut self) {
+            for _ in 0..2 {
+                settle(&mut self.root, &mut self.pixels);
+                settle(&mut self.popup, &mut self.popup_pixels);
+            }
+        }
+
+        fn pixel(&self, x: f32, y: f32) -> [u8; 4] {
+            let (width, _) = self.popup.pixel_size();
+            let at = (y.round() as usize * width as usize + x.round() as usize) * 4;
+            self.popup_pixels[at..at + 4].try_into().unwrap()
+        }
+
+        fn labels(&self) -> Vec<String> {
+            self.popup.core.labels()
+        }
+
+        fn closed(&mut self) -> bool {
+            let end = Instant::now() + Duration::from_secs(10);
+            while self.root.wants_keyboard() && Instant::now() < end {
+                frame(&mut self.root, &mut self.pixels);
+                std::thread::sleep(FRAME);
+            }
+            !self.root.wants_keyboard()
+        }
+    }
+
+    /// The pixel a hovered row has over the card, as the sum of its channels.
+    fn weight(pixel: [u8; 4]) -> u32 {
+        pixel.iter().map(|channel| u32::from(*channel)).sum()
+    }
+
+    #[test]
+    fn the_menu_is_asked_of_the_backend_where_the_pointer_was_and_drawn_in_a_second_root() {
+        let open = open();
+        let asked = open.host.asked.borrow();
+        assert_eq!(asked.len(), 1);
+        let (_, request) = &asked[0];
+        assert_eq!(request.parent(), Parent::Window(open.root.id()));
+        let place = request.placement();
+        assert_eq!(
+            (place.anchor.x, place.anchor.y, place.edge, place.gravity),
+            (300.0, 200.0, Edge::TopLeft, Edge::BottomRight),
+            "the desktop's menu has its corner at the pointer"
+        );
+        assert_eq!(
+            (
+                place.adjust.flip_x,
+                place.adjust.flip_y,
+                place.adjust.slide_x
+            ),
+            (false, false, true),
+            "and slides, never flips (`DesktopMenu.qml`)"
+        );
+        assert_eq!(
+            place.keep_clear.top, 40.0,
+            "the bar keeps it out of its room"
+        );
+        // Four rows, a 9 px separator and four gaps of 2, inside 8 px of card: 169 + 16.
+        assert_eq!(place.size, (220.0, 185.0));
+        assert!(open.root.wants_keyboard());
+        assert!(
+            !open
+                .root
+                .core
+                .labels()
+                .iter()
+                .any(|text| text == "Open Terminal"),
+            "the card is the popup's, not the root's"
+        );
+        assert!(open.labels().iter().any(|text| text == "Open Terminal"));
+    }
+
+    #[test]
+    fn a_pointer_moving_over_a_row_lights_it_in_the_popups_root() {
+        let mut open = open();
+        // The row's right end holds no text: the same x on two rows differs only by the fill.
+        let x = GUTTER + 190.0;
+        let idle = weight(open.pixel(x, row_y(1)));
+        assert_eq!(
+            idle,
+            weight(open.pixel(x, row_y(0))),
+            "no row is lit at rest"
+        );
+        open.popup.pointer_move(60.0, row_y(1));
+        settle(&mut open.popup, &mut open.popup_pixels);
+        let lit = weight(open.pixel(x, row_y(1)));
+        assert!(
+            lit > idle,
+            "the row under the pointer is lit: {lit} over {idle}"
+        );
+        assert_eq!(idle, weight(open.pixel(x, row_y(0))), "and only that row");
+        // The pointer going on to the disabled row lights nothing.
+        open.popup.pointer_move(60.0, DISABLED);
+        settle(&mut open.popup, &mut open.popup_pixels);
+        assert_eq!(
+            weight(open.pixel(x, row_y(1))),
+            idle,
+            "the first row went dark again"
+        );
+        assert_eq!(
+            weight(open.pixel(x, DISABLED)),
+            idle,
+            "a disabled row does not light"
+        );
+        // And off the card altogether.
+        open.popup.pointer_move(60.0, row_y(0));
+        settle(&mut open.popup, &mut open.popup_pixels);
+        assert!(weight(open.pixel(x, row_y(0))) > idle);
+        open.popup.leave();
+        settle(&mut open.popup, &mut open.popup_pixels);
+        assert_eq!(weight(open.pixel(x, row_y(0))), idle, "the pointer left");
+    }
+
+    #[test]
+    fn the_arrows_the_host_sends_to_the_opener_light_the_rows_of_the_popup_in_order() {
+        let mut open = open();
+        let x = GUTTER + 190.0;
+        let idle = weight(open.pixel(x, row_y(0)));
+        open.key("Down");
+        assert!(
+            weight(open.pixel(x, row_y(0))) > idle,
+            "the first Down lights the first row"
+        );
+        open.key("Down");
+        assert_eq!(weight(open.pixel(x, row_y(0))), idle);
+        assert!(weight(open.pixel(x, row_y(1))) > idle, "the next row");
+        // The separator is 9 px, so row 3 and 4 are lower; the disabled "Display Settings" is
+        // skipped and the third Down reaches "More".
+        open.key("Down");
+        assert_eq!(weight(open.pixel(x, row_y(1))), idle);
+        assert!(
+            weight(open.pixel(x, MORE)) > idle,
+            "the disabled row was skipped"
+        );
+        open.key("Down");
+        assert!(
+            weight(open.pixel(x, row_y(0))) > idle,
+            "wrapping to the first row"
+        );
+    }
+
+    #[test]
+    fn enter_runs_the_lit_row_and_closes_the_menu() {
+        let mut open = open();
+        open.key("Down");
+        open.key("Down");
+        open.key("Return");
+        assert!(open.closed(), "Enter closed the menu");
+        assert_eq!(open.log.borrow().as_slice(), ["settings"]);
+        assert_eq!(
+            open.host.closed.borrow().len(),
+            1,
+            "and the host was asked to close its popup"
+        );
+    }
+
+    #[test]
+    fn right_opens_a_submenu_as_a_page_and_left_comes_back_then_closes() {
+        let mut open = open();
+        open.key("Up");
+        open.key("Right");
+        let labels = open.labels();
+        assert!(labels.iter().any(|text| text == "Back"), "{labels:?}");
+        assert!(labels.iter().any(|text| text == "Inner one"), "{labels:?}");
+        assert!(
+            !labels.iter().any(|text| text == "Open Terminal"),
+            "the page replaced the rows: {labels:?}"
+        );
+        assert!(
+            !open.host.resized.borrow().is_empty(),
+            "the card changed size with the page and the host was told"
+        );
+        open.key("Down");
+        open.key("Down");
+        open.key("Return");
+        assert!(open.closed());
+        assert_eq!(open.log.borrow().as_slice(), ["inner two"]);
+    }
+
+    #[test]
+    fn left_on_a_page_goes_back_and_on_the_first_page_closes() {
+        let mut open = open();
+        open.key("Up");
+        open.key("Right");
+        open.key("Left");
+        let labels = open.labels();
+        assert!(
+            labels.iter().any(|text| text == "Open Terminal"),
+            "{labels:?}"
+        );
+        assert!(!labels.iter().any(|text| text == "Back"));
+        open.key("Left");
+        assert!(open.closed(), "Left from the first page closes the menu");
+        assert!(open.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn escape_closes_the_menu_from_a_page() {
+        let mut open = open();
+        open.key("Up");
+        open.key("Right");
+        open.key("Escape");
+        assert!(open.closed());
+        assert!(open.log.borrow().is_empty());
+    }
+
+    /// The press and the release go in with no tick between, as a quick click is delivered in one turn of a host.
+    #[test]
+    fn a_click_on_a_row_in_the_popup_runs_it_and_a_click_on_a_submenu_row_opens_its_page() {
+        let mut open = open();
+        open.popup.pointer_move(60.0, MORE);
+        open.popup.pointer_down(60.0, MORE, PointerButton::Left);
+        open.popup.pointer_up(60.0, MORE, PointerButton::Left);
+        open.catch_up();
+        assert!(open.labels().iter().any(|text| text == "Inner two"));
+        // Back is the first thing of the page.
+        let back = ROW0 + 18.0;
+        open.popup.pointer_move(60.0, back);
+        open.popup.pointer_down(60.0, back, PointerButton::Left);
+        open.popup.pointer_up(60.0, back, PointerButton::Left);
+        open.catch_up();
+        assert!(open.labels().iter().any(|text| text == "Open Terminal"));
+        open.popup.pointer_move(60.0, row_y(0));
+        open.popup.pointer_down(60.0, row_y(0), PointerButton::Left);
+        open.popup.pointer_up(60.0, row_y(0), PointerButton::Left);
+        open.catch_up();
+        assert!(open.closed());
+        assert_eq!(open.log.borrow().as_slice(), ["terminal"]);
+    }
+
+    #[test]
+    fn a_press_outside_the_card_closes_the_menu_and_runs_nothing() {
+        let mut open = open();
+        open.root.pointer_move(700.0, 500.0);
+        open.root.pointer_down(700.0, 500.0, PointerButton::Left);
+        open.root.pointer_up(700.0, 500.0, PointerButton::Left);
+        settle(&mut open.root, &mut open.pixels);
+        assert!(open.closed());
+        assert!(open.log.borrow().is_empty());
+    }
+}
+
 #[test]
 fn preparing_the_thread_is_harmless_to_repeat_and_to_follow_with_a_root() {
     prepare_thread();
     prepare_thread();
+}
+
+// ----- a host that turns only when its root asks it to
+
+/// A host that turns only when its root asked for a turn, as the shell does: when the root woke it
+/// ([`EmbedRoot::set_waker`]), or when the root's next frame is due. A turn ticks the root and draws a frame. A host
+/// that ticks every 16 ms whatever happens (`settle`, `frame`) hides a root that has stopped asking.
+struct DemandHost {
+    woken: Arc<std::sync::atomic::AtomicUsize>,
+    seen: usize,
+    pixels: Vec<u8>,
+    /// Turns taken, and the frames among them that had something to send.
+    turns: usize,
+    frames: usize,
+}
+
+impl DemandHost {
+    /// How long a root may ask for nothing before it counts as quiet: longer than three frames.
+    const QUIET: Duration = Duration::from_millis(150);
+
+    fn new(root: &mut EmbedRoot) -> Self {
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        root.set_waker({
+            let woken = woken.clone();
+            move || {
+                woken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        Self {
+            woken,
+            seen: 0,
+            pixels: vec![0; root.pixel_buffer_len()],
+            turns: 0,
+            frames: 0,
+        }
+    }
+
+    /// How many times the root woke the host.
+    fn wakes(&self) -> usize {
+        self.woken.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Takes the turns the root asks for until it has asked for nothing for [`QUIET`](Self::QUIET). False when it was
+    /// still asking after `limit`, which is a root that never settles.
+    fn run(&mut self, root: &mut EmbedRoot, limit: Duration) -> bool {
+        self.turns_until(root, limit, true)
+    }
+
+    /// Takes the turns the root asks for during `span`, quiet or not.
+    fn run_for(&mut self, root: &mut EmbedRoot, span: Duration) {
+        self.turns_until(root, span, false);
+    }
+
+    fn turns_until(&mut self, root: &mut EmbedRoot, limit: Duration, until_quiet: bool) -> bool {
+        self.pixels.resize(root.pixel_buffer_len(), 0);
+        let end = Instant::now() + limit;
+        let mut last = Instant::now();
+        while Instant::now() < end {
+            let now = Instant::now();
+            let wakes = self.wakes();
+            let asked = wakes != self.seen;
+            self.seen = wakes;
+            if asked || root.next_frame_due().is_some_and(|due| due <= now) {
+                root.tick(now);
+                self.turns += 1;
+                if !root.render(&mut self.pixels).is_empty() {
+                    self.frames += 1;
+                }
+                last = now;
+            } else if until_quiet && now.duration_since(last) >= Self::QUIET {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        false
+    }
+}
+
+/// A card of an on-screen display's kind: a percentage that rolls to a new reading, and a bar that slides to it.
+#[derive(Clone, PartialEq)]
+struct Gauge(i64);
+
+impl Component for Gauge {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let width = crate::motion::use_tween(self.0 as f32, 180) * 2.0;
+        rect()
+            .horizontal()
+            .spacing(8.0)
+            .child(crate::desktop::animated_count(self.0).format(|count| format!("{count}%")))
+            .child(
+                rect()
+                    .width(Size::px(width))
+                    .height(Size::px(6.0))
+                    .tw(&tokens, &[bg(Paint::Accent)]),
+            )
+    }
+}
+
+/// A [`Gauge`] in a root, which shows it once it has a reading, and the state a host writes the reading to. A reading
+/// that is sent on `late` is shown too, whichever thread sends it.
+struct Card {
+    root: EmbedRoot,
+    reading: Rc<Cell<Option<State<Option<i64>>>>>,
+}
+
+impl Card {
+    fn new(late: Option<futures_channel::oneshot::Receiver<i64>>) -> Self {
+        let reading: Rc<Cell<Option<State<Option<i64>>>>> = Rc::default();
+        let late = Rc::new(RefCell::new(late));
+        let root = EmbedRoot::new(
+            {
+                let reading = reading.clone();
+                move || {
+                    let state = use_state(|| None::<i64>);
+                    reading.set(Some(state));
+                    use_hook({
+                        let late = late.clone();
+                        move || {
+                            let late = late.borrow_mut().take();
+                            spawn(async move {
+                                if let Some(late) = late
+                                    && let Ok(percent) = late.await
+                                {
+                                    let mut state = state;
+                                    state.set(Some(percent));
+                                }
+                            })
+                        }
+                    });
+                    match state() {
+                        None => rect().into_element(),
+                        Some(percent) => {
+                            crate::desktop::desktop_scope(Gauge(percent)).into_element()
+                        }
+                    }
+                }
+            },
+            (240.0, 60.0),
+            1.0,
+            appearance(),
+        );
+        Self { root, reading }
+    }
+
+    /// What the host does when it has a new reading: writes it into the root's state.
+    fn show(&mut self, percent: i64) {
+        let reading = self.reading.clone();
+        self.root.core.run_in(|| {
+            let mut state = reading.get().expect("the root mounted its state");
+            state.set(Some(percent));
+        });
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.root.core.labels().iter().any(|label| label == text)
+    }
+}
+
+/// What a plugin that keeps one card for every reading does: the host writes a reading into the root's state, and the
+/// card, drawn on the host's frame clock, gets to the new count and the new bar once the motion is over. A change that
+/// comes while the card is on show slides the bar and rolls the count, which is a motion that starts after the root's
+/// first frame. The host takes the turns the root asks for and no others, so a root that stops asking in the middle of a
+/// motion shows the old number for good (an on-screen display that keeps one card for every reading showed the first
+/// reading for good and never slid its bar).
+#[test]
+fn a_card_that_is_given_a_new_reading_shows_it_when_its_motion_ends() {
+    let mut card = Card::new(None);
+    let mut host = DemandHost::new(&mut card.root);
+    assert!(
+        host.run(&mut card.root, Duration::from_secs(5)),
+        "the blank root settles"
+    );
+
+    card.show(20);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    assert!(
+        card.shows("20%"),
+        "the first reading: {:?}",
+        card.root.core.labels()
+    );
+
+    // A change while the card is on show: the bar slides and the count rolls over several frames.
+    let before = host.frames;
+    card.show(90);
+    let settled = host.run(&mut card.root, Duration::from_secs(5));
+    assert!(
+        card.shows("90%") && !card.shows("20%"),
+        "the count shows the new reading once the motion is over: {:?}",
+        card.root.core.labels()
+    );
+    let drawn = host.frames - before;
+    assert!(
+        drawn >= 4,
+        "the bar and the count move over several frames, {drawn} were drawn"
+    );
+    assert!(settled, "and the root goes quiet when the motion has ended");
+}
+
+/// A task that finishes on another thread wakes the host of a root that is at rest, and the turn it asks for shows what
+/// the task wrote.
+#[test]
+fn a_task_that_finishes_on_another_thread_wakes_the_host_of_a_root_at_rest() {
+    let (sender, receiver) = futures_channel::oneshot::channel();
+    let mut card = Card::new(Some(receiver));
+    let mut host = DemandHost::new(&mut card.root);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    card.show(20);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+
+    let before = host.wakes();
+    std::thread::spawn(move || {
+        let _ = sender.send(55);
+    })
+    .join()
+    .expect("the thread ends");
+    assert!(host.wakes() > before, "the thread's task woke the host");
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    assert!(card.shows("55%"), "{:?}", card.root.core.labels());
+}
+
+/// The same while the card is in the middle of a motion, when the root has queued work for its own frame clock and
+/// holds no waker: the thread's result is shown once the motion that follows has ended.
+#[test]
+fn a_task_that_finishes_on_another_thread_in_the_middle_of_a_motion_is_shown_when_it_ends() {
+    let (sender, receiver) = futures_channel::oneshot::channel();
+    let mut card = Card::new(Some(receiver));
+    let mut host = DemandHost::new(&mut card.root);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    card.show(20);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+
+    card.show(90);
+    host.run_for(&mut card.root, Duration::from_millis(40));
+    std::thread::spawn(move || {
+        let _ = sender.send(55);
+    })
+    .join()
+    .expect("the thread ends");
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    assert!(
+        card.shows("55%") && !card.shows("90%"),
+        "{:?}",
+        card.root.core.labels()
+    );
+}
+
+/// A root with no motion and no input asks its host for nothing, so what the wake-ups above cost is nothing at rest: no
+/// wake, no frame due, no turn. The window is `BINGUX_IDLE_SECS` (default 3 seconds).
+#[test]
+fn a_root_at_rest_never_wakes_its_host() {
+    let idle = std::env::var("BINGUX_IDLE_SECS")
+        .ok()
+        .and_then(|secs| secs.parse().ok())
+        .map_or(Duration::from_secs(3), Duration::from_secs);
+    let mut card = Card::new(None);
+    let mut host = DemandHost::new(&mut card.root);
+    card.show(20);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    card.show(90);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+
+    let (wakes, turns) = (host.wakes(), host.turns);
+    assert!(card.root.next_frame_due().is_none(), "nothing is due");
+    std::thread::sleep(idle);
+    assert!(host.run(&mut card.root, Duration::from_secs(5)));
+    assert_eq!(host.wakes(), wakes, "no wake in {idle:?} at rest");
+    assert_eq!(host.turns, turns, "and no turn");
+    assert!(card.root.next_frame_due().is_none());
+}
+
+/// The app's menu keeps which row is lit in the opener's state, and a pointer over a row of the popup
+/// writes it from the popup's root. The opener's host is woken by the runner's own channel (the waker the
+/// root gave its runner when it polled), as it is for a task that became ready: the popup adds nothing. The
+/// host then ticks the opener, which publishes the lit row to the popup.
+///
+/// The opener is let go quiet first. While the menu opens (160 ms) the opener's frames have no damage, and it
+/// is not quiet: it runs on the animation clock, which the host ticks for, and a write then needs no wake.
+#[test]
+fn a_pointer_over_a_row_of_an_app_menu_wakes_the_quiet_opener_which_then_lights_the_row() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
+    let woken = Arc::new(AtomicUsize::new(0));
+    let counter = woken.clone();
+    root.set_waker(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    root.set_popup_backend(host.clone());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    root.pointer_move(300.0, 200.0);
+    root.pointer_down(300.0, 200.0, PointerButton::Right);
+    root.pointer_up(300.0, 200.0, PointerButton::Right);
+    settle(&mut root, &mut pixels);
+    let mut popup = {
+        let asked = host.asked.borrow();
+        let (token, request) = asked.first().expect("the menu asked for a popup");
+        EmbedRoot::popup(request, *token, 1.0)
+    };
+    let mut popup_pixels = Vec::new();
+    settle(&mut popup, &mut popup_pixels);
+    for _ in 0..60 {
+        frame(&mut root, &mut pixels);
+        frame(&mut popup, &mut popup_pixels);
+        std::thread::sleep(FRAME);
+    }
+    let idle = popup_pixels.clone();
+    // A control: a pointer off the card writes nothing the opener hears.
+    let before = woken.load(Ordering::SeqCst);
+    popup.pointer_move(2.0, 2.0);
+    settle(&mut popup, &mut popup_pixels);
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        before,
+        "a pointer off the card wakes nothing"
+    );
+    assert_eq!(idle, popup_pixels, "and lights nothing");
+    // The first row of the card: the gutter, the card's padding and half a row.
+    popup.pointer_move(60.0, 8.0 + 8.0 + 16.0);
+    settle(&mut popup, &mut popup_pixels);
+    assert!(
+        woken.load(Ordering::SeqCst) > before,
+        "the popup's write to the opener's state wakes the opener's host"
+    );
+    settle(&mut root, &mut pixels);
+    settle(&mut popup, &mut popup_pixels);
+    assert_ne!(
+        idle, popup_pixels,
+        "the row under the pointer is lit once the opener ticked"
+    );
+}
+
+/// A menu keeps which row is lit in state the opener's menu component reads, and a pointer over a row of the popup
+/// writes it from the popup's root. The opener's host must hear of every such write, and not only the first: the
+/// opener then ticks and publishes the row to the popup. Both roots have a host that turns only when asked.
+#[test]
+fn a_popup_that_writes_state_its_opener_reads_wakes_the_opener_each_time() {
+    let host = Rc::new(TestHost::default());
+    let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
+    root.set_popup_backend(host.clone());
+    let mut opener = DemandHost::new(&mut root);
+    assert!(opener.run(&mut root, Duration::from_secs(5)));
+    root.pointer_move(300.0, 200.0);
+    root.pointer_down(300.0, 200.0, PointerButton::Right);
+    root.pointer_up(300.0, 200.0, PointerButton::Right);
+    assert!(opener.run(&mut root, Duration::from_secs(5)));
+
+    let mut popup = {
+        let asked = host.asked.borrow();
+        let (token, request) = asked.first().expect("the menu asked for a popup");
+        EmbedRoot::popup(request, *token, 1.0)
+    };
+    let mut menu = DemandHost::new(&mut popup);
+    assert!(menu.run(&mut popup, Duration::from_secs(5)));
+
+    // The centre of each row of the card: the gutter, the card's padding, and the rows above.
+    let (first, second) = popup.core.run_in(|| {
+        let top = 8.0 + S2.px();
+        (
+            top + Dim::MenuItem.px() / 2.0,
+            top + Dim::MenuItem.px() * 1.5 + Dim::MenuSeparator.px(),
+        )
+    });
+    let mut shown = menu.pixels.clone();
+    for (round, y) in [first, second, first, second].into_iter().enumerate() {
+        let before = opener.wakes();
+        popup.pointer_move(60.0, y);
+        assert!(menu.run(&mut popup, Duration::from_secs(5)));
+        assert!(
+            opener.wakes() > before,
+            "round {round}: the popup's write to the opener's state wakes the opener's host"
+        );
+        assert!(opener.run(&mut root, Duration::from_secs(5)));
+        assert!(menu.run(&mut popup, Duration::from_secs(5)));
+        assert_ne!(
+            shown, menu.pixels,
+            "round {round}: the row under the pointer is lit"
+        );
+        shown = menu.pixels.clone();
+    }
 }

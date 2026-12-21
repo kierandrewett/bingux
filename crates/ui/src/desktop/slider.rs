@@ -269,7 +269,7 @@ impl Component for SeekSlider {
         let (preview_left, preview_span) = span(0.0, preview);
         let ends = if rtl { Corners::Left } else { Corners::Right };
         let boost_limit = warning.filter(|limit| *limit < 1.0);
-        let row = rect()
+        rect()
             .component("SeekSlider")
             .a11y_id(a11y_id)
             .a11y_focusable(enabled)
@@ -416,8 +416,7 @@ impl Component for SeekSlider {
                         .top(centre - handle / 2.0)
                         .left(handle_left),
                 )
-            });
-        row
+            })
     }
 }
 

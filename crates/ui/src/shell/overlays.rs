@@ -13,6 +13,8 @@ use freya::prelude::*;
 use freya_core::current_context::CurrentContext;
 
 use crate::component::ComponentName;
+use crate::desktop::menu::{DeskMenuLayer, DeskMenuOpen, DeskNav};
+use crate::desktop::{DeskMenu, DeskMenuAt};
 use crate::focus::owner::{OverlayPhase, Restore, keeps_focus, restore_on_close};
 use crate::motion::use_presence;
 use crate::nav::try_router;
@@ -105,6 +107,12 @@ pub struct Overlays {
     /// The stack entry the open menu was opened on. A menu belongs to that
     /// page, so the window stops drawing it once the page changes.
     menu_page: State<Option<u64>>,
+    /// The shell's menu ([`crate::desktop::desk_menu`]) and where its keyboard is.
+    desk_menu: State<Option<DeskMenuOpen>>,
+    desk_closing: State<bool>,
+    pub(crate) desk_nav: State<DeskNav>,
+    /// The focus node of the shell's open menu: the opener keeps the keyboard for it.
+    pub(crate) desk_panel: AccessibilityId,
     toasts: State<Vec<(u64, Toast)>>,
     toast_closing: State<Option<u64>>,
     next_toast: State<u64>,
@@ -129,6 +137,10 @@ impl Overlays {
             menu_panel: AccessibilityId::new_unique(),
             menu_nav: State::create_in_scope(MenuNav::default(), scope),
             menu_page: State::create_in_scope(None, scope),
+            desk_menu: State::create_in_scope(None, scope),
+            desk_closing: State::create_in_scope(false, scope),
+            desk_nav: State::create_in_scope(DeskNav::default(), scope),
+            desk_panel: AccessibilityId::new_unique(),
             toasts: State::create_in_scope(Vec::new(), scope),
             toast_closing: State::create_in_scope(None, scope),
             next_toast: State::create_in_scope(0, scope),
@@ -170,7 +182,7 @@ impl Overlays {
     /// Whether a menu is open or fading out. A hover tooltip stays hidden
     /// meanwhile, so it never covers the menu.
     pub(crate) fn menu_open(self) -> bool {
-        self.menu.read().is_some()
+        self.menu.read().is_some() || self.desk_menu.read().is_some()
     }
 
     /// Close the open dialog. It animates out before it leaves the window.
@@ -221,6 +233,37 @@ impl Overlays {
             .set(try_router().map(|router| router.current_id()));
         self.menu_nav.set(MenuNav::new(owner, &items, keyboard));
         self.menu.set(Some(Menu { trigger, items }));
+    }
+
+    /// Opens the shell's `menu` at `at`, a point or a rectangle in this window's coordinates (see
+    /// [`DeskMenuAt`]). It closes when a row is chosen, on Escape and on a press outside it, and
+    /// replaces a menu that is open. Rows light under the pointer and the arrows walk them; the
+    /// card is drawn by a popup of the root's backend when it has one.
+    pub fn show_desk_menu(mut self, at: DeskMenuAt, menu: DeskMenu) {
+        self.desk_closing.set(false);
+        self.desk_nav.set(DeskNav::default());
+        self.desk_menu.set(Some(DeskMenuOpen { at, menu }));
+    }
+
+    /// Closes the shell's menu: it fades out, then is gone.
+    pub fn close_desk_menu(mut self) {
+        if self.desk_menu.read().is_some() && !*self.desk_closing.read() {
+            self.desk_closing.set(true);
+        }
+    }
+
+    /// Whether the shell's menu is open or fading out.
+    pub fn desk_menu_open(self) -> bool {
+        self.desk_menu.read().is_some()
+    }
+
+    pub(crate) fn finish_desk_menu(mut self) {
+        if !*self.desk_closing.read() {
+            return;
+        }
+        self.desk_menu.set(None);
+        self.desk_nav.set(DeskNav::default());
+        self.desk_closing.set(false);
     }
 
     /// Whether the open menu was opened by the control `owner`.
@@ -304,6 +347,11 @@ impl Overlays {
     /// Drop the open menu at once, with no exit animation. The window's address
     /// moved on, so the page the menu opened on is gone.
     fn forget_menu(mut self) {
+        if self.desk_menu.peek().is_some() {
+            self.desk_menu.set(None);
+            self.desk_nav.set(DeskNav::default());
+            self.desk_closing.set(false);
+        }
         if self.menu.peek().is_none() {
             return;
         }
@@ -391,7 +439,7 @@ impl Component for OverlayHost {
         // A host that gives the keyboard to a surface only while it needs it asks whether a menu
         // or dialog is open.
         if let Some(OverlayProbe(open)) = try_consume_root_context::<OverlayProbe>() {
-            open.set(overlays.dialog_open() || overlays.menu_open());
+            open.set(overlays.dialog_open() || overlays.menu_open() || overlays.desk_menu_open());
         }
         // A vetoed pop asks its question through these overlays.
         use_hook(move || {
@@ -487,6 +535,8 @@ impl Component for OverlayLayers {
             OverlayStack::Popup => true,
         });
         let menu_closing = *overlays.menu_closing.read();
+        let desk = overlays.desk_menu.read().clone();
+        let desk_closing = *overlays.desk_closing.read();
 
         rect()
             .position(Position::new_absolute().top(0.0).left(0.0))
@@ -508,6 +558,12 @@ impl Component for OverlayLayers {
                 overlays,
                 menu,
                 closing: menu_closing,
+                layer: stack.menu_layer(over_dialog),
+            }))
+            .maybe_child(desk.map(|open| DeskMenuLayer {
+                overlays,
+                open,
+                closing: desk_closing,
                 layer: stack.menu_layer(over_dialog),
             }))
     }

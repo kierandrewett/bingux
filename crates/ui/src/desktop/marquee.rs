@@ -98,7 +98,7 @@ impl Component for MarqueeText {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let mut width = use_state(|| 0.0_f32);
-        let mut revealed = use_state(|| false);
+        let revealed = use_state(|| false);
         let generation = use_state(|| 0_u64);
         let measured = text_width(&self.text, self.style);
         let overflow = (measured - width()).max(0.0);
