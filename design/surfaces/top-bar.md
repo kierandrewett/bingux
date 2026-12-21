@@ -128,12 +128,15 @@ Not done: parity, QML removal. The calendar, the metrics popup, the keyboard lay
   and a menu with nothing to choose is not opened. Choosing an entry tells the item (`Event` with `clicked`). The layouts menu
   is a compact list 260 px wide: the heading "Keyboard layout", a row for each layout with a tick on the one in use, and under
   them "Could not change keyboard layout" in amber after a choice that failed. A choice always fails for now (see "Blocked on
-  Gnoblin"): the menu opens again with that line, which is what the QML shows when its command fails. Differences from the
-  QML: the keyboard's row is lit by the hover fill and only after an arrow key (the QML also lights the layout in use when
-  the menu opens), and the yellow line is a fixed colour as in the QML.
+  Gnoblin"): the menu opens again with that line, which is what the QML shows when its command fails. The layout in use is
+  lit with the selection fill when the menu opens and the arrows go on from it (`DeskMenu::choice`, the QML's selection
+  rectangle); the yellow line is a fixed colour as in the QML. The bar's root hears the right and middle buttons too (the host
+  forwards them to it), which is how a tray item gets its menu and its secondary action.
 - **Tooltips** follow their words: the plugin asks again whenever its loop is woken (a worker's result, a notification count
   event), and the bubble shows the new text in place (the QML's `text` is a binding).
 - **Calendar**: the month grid slides to the next or previous month over 240 ms along an out cubic (`slide_pages`), and takes
   the keyboard when the popup opens: arrows move the day, Home goes to today, Page Up/Down a month (with Ctrl a year). The QML
-  retraces a reversed slide and coalesces fast clicks; here a new month during a slide starts a fresh slide.
+  retraces a reversed slide and coalesces fast clicks; here a new month during a slide starts a fresh slide. The Today button
+  fades to 45 % over 120 ms while the selected day is today, as the QML's does. A tray item that names no icon and calls itself
+  Tailscale draws the QML's built-in glyph (a stem, a bar and three dots in the accent).
 - **Free cards** (tooltips) sit in a layer that takes no pointer, so the bar keeps its hover while a tooltip is up.

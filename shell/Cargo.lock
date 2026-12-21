@@ -530,6 +530,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-test-tray-item"
+version = "0.1.0"
+dependencies = [
+ "bingux-system",
+ "zbus",
+]
+
+[[package]]
 name = "bingux-text"
 version = "0.1.0"
 dependencies = [

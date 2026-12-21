@@ -497,7 +497,12 @@ def test_the_overview_scrollbar_is_hidden_at_rest_and_shows_when_the_pointer_is_
 def test_the_keyboard_menu_lists_the_layouts_and_a_choice_that_fails_says_so_under_them(start):
     session = start()
     open_popup(session, "keyboard", "popup-keyboard")
-    for phrase in ("Keyboard layout", "English (US)", "English (UK)", "German"):
+    # The heading is read on its own: the layout in use is lit under it with the selection fill, which Tesseract reads the
+    # heading's small muted text badly against, and so is the lit row's label: each is read in its own band.
+    x, _ = centre(session, "keyboard")
+    find_on_screen(session, "Keyboard layout", (x - 260, BAR_HEIGHT + 2, x + 130, BAR_HEIGHT + 52))
+    find_on_screen(session, "English (US)", (x - 260, BAR_HEIGHT + 52, x + 130, BAR_HEIGHT + 102))
+    for phrase in ("English (UK)", "German"):
         find_on_screen(session, phrase, below_bar(session))
     box = find_on_screen(session, "German", below_bar(session))
     session.click(box[0] + (box[2] - box[0]) // 2, box[1] + (box[3] - box[1]) // 2, settle=1.0)
@@ -546,6 +551,10 @@ def test_a_tray_item_shows_its_icon_takes_the_three_clicks_and_the_wheel_and_ope
     session.spawn([str(tray_item), "/tmp/tray.log"], name="tray-item")
     x, y = tray_icon(session)
     session.screenshot("tray-icon")
+    # Resting on the icon shows the item's title under it.
+    session.move(x, y)
+    find_on_screen(session, "Fake Tray", below_bar(session))
+    session.screenshot("tray-tooltip")
     session.click(x, y)
     session.wait_until(lambda: any(call.startswith("Activate") for call in tray_calls(session)), 6, "the item to be activated")
     session.click(x, y, button="middle")
@@ -572,27 +581,92 @@ def test_a_tray_item_shows_its_icon_takes_the_three_clicks_and_the_wheel_and_ope
     session.log_report().assert_clean()
 
 
+def test_a_tray_item_that_names_no_icon_and_calls_itself_tailscale_draws_the_built_in_glyph(start, tray_item):
+    session = start()
+    before = idle(session)
+    session.spawn([str(tray_item), "/tmp/tray.log", "--no-icon"], name="tray-item")
+    session.wait_until(
+        lambda: session.capture().changed_fraction(before, bar_box(session)) > 0.001, 20, "the item's glyph in the bar", interval=0.5
+    )
+    shot = session.settled(bar_box(session), quiet=0.6)
+    session.screenshot("tray-glyph")
+    # The glyph is a 16 px square of five accent shapes (a stem, a bar and three dots; the dots reach 18 px), not an orange icon.
+    # It is the left-most coloured thing right of the clock: the tray comes first in the right zone.
+    left, top, right, bottom = bar_box(session)
+    pixels = shot.pixels[top:bottom, (left + right) // 2 : right].astype(int)
+    coloured = (pixels.max(axis=2) - pixels.min(axis=2)) > 80
+    columns = coloured.any(axis=0).nonzero()[0]
+    start_at = columns[0]
+    end_at = start_at
+    for column in columns:
+        if column - end_at > 3:
+            break
+        end_at = column
+    rows = coloured[:, start_at : end_at + 1].any(axis=1).nonzero()[0]
+    assert 14 <= end_at - start_at + 1 <= 20, f"the glyph is about 16 px wide, its columns are {start_at} to {end_at}"
+    assert 14 <= rows.max() - rows.min() + 1 <= 20, f"the glyph is about 16 px high, its rows are {rows.min()} to {rows.max()}"
+    assert shot.find_colour(ORANGE, 40, bar_box(session)) is None, "no orange icon"
+    session.log_report().assert_clean()
+
+
 # ---- the calendar's keys and its slide ---------------------------------------------------------------------------------------
+
+# Fractions of the card's pixels (differing by more than 8 in a channel): what the checks below ask at least, each under what was
+# measured (see the comments at the checks).
+DAY_CHANGED = 0.0005
+MONTH_CHANGED = 0.007
+SLIDING = 0.005
+
+
+def calendar_box(session: Session) -> tuple[int, int, int, int]:
+    """The calendar card: 384 px wide under the middle of the bar, the whole height below the bar."""
+    middle = width_of(session) // 2
+    return (middle - 192, BAR_HEIGHT + 2, middle + 192, session.size[3])
+
+
+def crop(shot: Screenshot, box: tuple[int, int, int, int]) -> Screenshot:
+    return Screenshot(shot.path, shot.region(box))
+
+
+def slide_frames(session: Session, key: str, count: int = 24) -> list[Screenshot]:
+    """`count` pictures of the card taken back to back, the first ones before `key` is pressed (so one falls in the slide).
+
+    The pictures and the key run in one process in the session, because one screenshot from outside takes about as long as the
+    slide (240 ms). Each picture is a bare PPM of the card's box, which takes about 60 ms under load.
+    """
+    left, top, right, bottom = calendar_box(session)
+    region = f"{left},{top} {right - left}x{bottom - top}"
+    frames = f"n=1; while [ $n -le {count} ]; do grim -t ppm -g '{region}' /tmp/slide-$n.ppm; n=$((n+1)); done"
+    session.run(["sh", "-c", f"({frames}) & sleep 0.25; wtype -k {key}; wait"], display=True)
+    return [Screenshot.open(session.root / "tmp" / f"slide-{n}.ppm") for n in range(1, count + 1)]
 
 
 def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(start):
     session = start()
     before, opened = open_popup(session, "clock", "popup-calendar")
+    card = calendar_box(session)
     session.key("Right")
-    moved = session.settled(below_bar(session), quiet=0.6)
+    moved = session.settled(card, quiet=0.6)
     session.screenshot("popup-calendar-next-day")
     # The QML marks no cell for a day chosen by the keys (the ring is for the Tab key): the heading under the grid names the day
-    # and the Today button lights, which is all that changes.
-    assert moved.changed_fraction(opened, below_bar(session)) > 0.0002, "the arrow moved the selected day"
+    # and the Today button lights, which is all that changes. Measured on gles: 0.0027 of the card's pixels differ.
+    assert moved.changed_fraction(opened, card) > DAY_CHANGED, "the arrow moved the selected day"
     # Page Down is the next month: the grid slides sideways and the new month's days are drawn.
-    # The key and six screenshots run in one process in the session, so the first ones are taken while the grid slides (the
-    # slide takes 240 ms; one screenshot from here takes longer than that on a loaded machine).
-    session.run(["sh", "-c", "wtype -k Next; for n in 1 2 3 4 5 6; do grim /tmp/slide-$n.png; done"], display=True)
-    frames = [Screenshot.open(session.root / "tmp" / f"slide-{n}.png") for n in range(1, 7)]
-    settled = session.settled(below_bar(session), quiet=0.6)
+    frames = slide_frames(session, "Next")
+    settled = session.settled(card, quiet=0.6)
     session.screenshot("popup-calendar-next-month")
-    assert settled.changed_fraction(moved, below_bar(session)) > 0.002, "the month changed"
-    assert any(frame.changed_fraction(settled, below_bar(session)) > 0.001 for frame in frames), "a frame was taken while the grid slid"
+    # Measured on gles: the settled month differs from the one before in 0.044 of the card's pixels, and a frame in the slide
+    # from both of them in 0.02 to 0.04.
+    box = (0, 0, card[2] - card[0], card[3] - card[1])
+    from_before = [frame.changed_fraction(crop(moved, card), box) for frame in frames]
+    from_after = [frame.changed_fraction(crop(settled, card), box) for frame in frames]
+    (session.artefacts / "slide-measure.txt").write_text(
+        f"day {moved.changed_fraction(opened, card):.5f} month {settled.changed_fraction(moved, card):.5f}\n"
+        + "".join(f"{a:.5f} {b:.5f}\n" for a, b in zip(from_before, from_after))
+    )
+    assert settled.changed_fraction(moved, card) > MONTH_CHANGED, "the month changed"
+    sliding = [n for n, (a, b) in enumerate(zip(from_before, from_after)) if a > SLIDING and b > SLIDING]
+    assert sliding, "a picture was taken while the grid was between the two months"
     session.key("Escape")
     gone(session, before)
     session.log_report().assert_clean()
