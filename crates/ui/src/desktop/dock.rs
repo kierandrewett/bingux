@@ -300,7 +300,13 @@ impl Component for DockTile {
             Body::App(app) => app_element(app, self.icon, self.item, accent, &tokens),
             Body::Folder(folder) => folder_element(folder, self.item, &tokens),
         };
-        let indicators = indicators_element(&tile.indicators, self.item, accent, &tokens);
+        let indicators = indicators_at(
+            &tile.indicators,
+            (self.item - tile.indicators.width) / 2.0,
+            self.item + 3.0 - 8.0,
+            accent,
+            &tokens,
+        );
         rect()
             .component("DockTile")
             .width(Size::px(self.item))
@@ -317,7 +323,7 @@ impl Component for DockTile {
 }
 
 /// A box at `left`, `top` inside its tile, `width` by `height`.
-fn at(left: f32, top: f32, width: f32, height: f32) -> Rect {
+pub(super) fn at(left: f32, top: f32, width: f32, height: f32) -> Rect {
     rect()
         .position(Position::new_absolute().left(left).top(top))
         .width(Size::px(width))
@@ -452,7 +458,7 @@ fn contrast(a: Color, b: Color) -> f32 {
 }
 
 /// A translucent fill composed over `base` when the surface is flat, as `Theme.surfaceColor` does.
-fn surface(colour: Color, base: Color, tokens: &Tokens) -> Color {
+pub(super) fn surface(colour: Color, base: Color, tokens: &Tokens) -> Color {
     if tokens.reduce_transparency {
         over(colour, base)
     } else {
@@ -555,9 +561,16 @@ fn folder_element(folder: &FolderBody, item: f32, tokens: &Tokens) -> Rect {
         .maybe_child(outside)
 }
 
-fn indicators_element(strip: &Indicators, item: f32, accent: Color, tokens: &Tokens) -> Rect {
+/// The strip of window dots under a tile or an app, its top left corner at (`left`, `top`) in the box it hangs in.
+pub(super) fn indicators_at(
+    strip: &Indicators,
+    left: f32,
+    top: f32,
+    accent: Color,
+    tokens: &Tokens,
+) -> Rect {
     let width = strip.width;
-    let holder = at((item - width) / 2.0, item + 3.0 - 8.0, width.max(0.0), 8.0);
+    let holder = at(left, top, width.max(0.0), 8.0);
     if width <= 0.0 {
         return holder;
     }

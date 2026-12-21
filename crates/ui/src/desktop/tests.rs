@@ -10,6 +10,7 @@ use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
 
 use super::*;
+use super::Tile;
 use crate::controls::{icon_button, segmented, switch};
 use crate::focus::ring_check::Drawn;
 use crate::icons::Icon;
@@ -1975,4 +1976,162 @@ fn the_flat_menu_card_has_the_colours_and_edges_of_the_reference_session() {
         true,
     );
     shot.show("parity");
+}
+
+// ---- The dock's strip ---------------------------------------------------------
+
+fn dock_tile_at(index: usize, plate: Plate, indicators: Indicators, badges: Badges) -> Tile {
+    Tile {
+        id: format!("tile-{index}"),
+        x: index as f32 * 76.0,
+        slot: 72.0,
+        shift: 0.0,
+        slide: 0.0,
+        opacity: 1.0,
+        scale: 1.0,
+        plate,
+        ring: 0.0,
+        body: Body::App(AppBody {
+            icon: "application-x-executable".to_owned(),
+            show_icon: true,
+            label: None,
+            faded: false,
+            badges,
+        }),
+        indicators,
+        name: format!("tile {index}"),
+        description: String::new(),
+    }
+}
+
+/// `n` dots 6 px wide with the `focused`th a 16 px pill (`DockWindowIndicators.qml`).
+fn dots_of(n: usize, focused: usize) -> Indicators {
+    let mut x = 0.0;
+    let dots: Vec<Dot> = (0..n)
+        .map(|index| {
+            let on = index == focused;
+            let slot = if on { 20.0 } else { 10.0 };
+            let dot = Dot {
+                x,
+                slot,
+                width: if on { 16.0 } else { 6.0 },
+                mix: if on { 1.0 } else { 0.0 },
+                opacity: 1.0,
+                scale: 1.0,
+            };
+            x += slot;
+            dot
+        })
+        .collect();
+    Indicators {
+        width: x,
+        pill: None,
+        dots_opacity: 1.0,
+        dots,
+        viewport: (0.0, x),
+        scroll: 0.0,
+        more_before: 0.0,
+        more_after: 0.0,
+        label: String::new(),
+    }
+}
+
+fn dock_specimen() -> Element {
+    dock_strip(DockStrip {
+        icon: 56.0,
+        item: 72.0,
+        width: 252.0,
+        height: 88.0,
+        origin: 8.0,
+        tiles: vec![
+            dock_tile_at(
+                0,
+                Plate::Active,
+                dots_of(1, 0),
+                Badges {
+                    notifications: (7, 1.0),
+                    ..Badges::default()
+                },
+            ),
+            dock_tile_at(1, Plate::Hover, dots_of(3, 1), Badges::default()),
+            dock_tile_at(2, Plate::Clear, Indicators::default(), Badges::default()),
+        ],
+        divider: None,
+        accent: None,
+    })
+    .into_element()
+}
+
+/// `Dock.qml:2245-2253`, `DockWindowIndicators.qml`, `DockBadge.qml`: a tile is 72 px in a surface 88 high, its plate is the
+/// elevated card for the focused app, the hover fill under the pointer and nothing else; the focused window is a 16 by 6 accent
+/// pill 3 px under the tile and the others 6 px muted dots; a notification badge is the red circle 24 px across at the icon's corner.
+#[test]
+fn the_dock_strip_draws_plates_dots_and_the_notification_badge_in_the_qml_s_numbers() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("dock-strip", dock_specimen, (284.0, 120.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        // The strip starts at the stage's margin; its tiles are 8 down and 8 across (`origin`), 76 apart.
+        let tile = |index: usize| (M + 8.0 + index as f32 * 76.0, M + 8.0);
+        let (x0, y0) = tile(0);
+        assert_close(
+            "the focused app's plate",
+            shot.at(x0 + 6.0, y0 + 36.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        let (x1, y1) = tile(1);
+        assert_close(
+            "the plate under the pointer",
+            shot.at(x1 + 6.0, y1 + 36.0),
+            on_stage(&tokens, DeskPaint::Hover),
+        );
+        let (x2, y2) = tile(2);
+        assert_close("a clear tile", shot.at(x2 + 6.0, y2 + 36.0), stage);
+        assert_close(
+            "the plate ends with its tile: 72 px",
+            shot.at(x1 + 74.0, y1 + 36.0),
+            stage,
+        );
+        // The focused window: an accent pill 16 by 6, its top 68 px down the tile, in the middle of the tile.
+        let accent = tokens.accent;
+        assert_close(
+            "the focused dot's middle",
+            shot.at(x0 + 36.0, y0 + 71.0),
+            accent,
+        );
+        assert_close(
+            "the pill's end, 6 px from its middle",
+            shot.at(x0 + 36.0 + 6.0, y0 + 71.0),
+            accent,
+        );
+        assert_close(
+            "and past it",
+            shot.at(x0 + 36.0 + 9.5, y0 + 71.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        // Three windows: dots of 6 px at 5, 20 + 10 and 40 - 5 of a 40 px strip, the middle one focused.
+        let strip_left = x1 + 36.0 - 20.0;
+        assert_close(
+            "an unfocused dot is muted",
+            shot.at(strip_left + 5.0, y1 + 71.0),
+            DeskPaint::Muted.color(&tokens),
+        );
+        assert_close(
+            "the focused one is the accent",
+            shot.at(strip_left + 20.0, y1 + 71.0),
+            accent,
+        );
+        // The badge: a circle 24 across, its middle 12 in from the icon's top right corner less 4.
+        assert_close(
+            "the notification badge",
+            shot.at(x0 + 47.0, y0 + 16.0),
+            DeskPaint::NotificationBadge.color(&tokens),
+        );
+        assert_close(
+            "and not past its edge",
+            shot.at(x0 + 69.0, y0 + 16.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        shot.show("tiles");
+    }
 }

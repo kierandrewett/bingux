@@ -3,6 +3,7 @@
 //! [`desktop_scope`] that pins the shell's density, as the shell's own surfaces are.
 
 use bingux_ui::desktop::*;
+use bingux_ui::desktop::Tile;
 use bingux_ui::prelude::*;
 use bingux_ui::style::catalogue::PAINTS;
 use bingux_ui::style::desktop::space;
@@ -870,5 +871,234 @@ pub const MENU: &[Spec] = &[
             column = column.child(typography::CODE.label(&tokens, line));
         }
         column.into_element()
+    }),
+];
+
+// ---- The dock's tiles --------------------------------------------------------
+
+/// A tile at `index` of the row: 72 px slots, 4 apart, with a section's 12 px added after `after_divider` tiles.
+fn dock_tile(
+    id: &str,
+    index: usize,
+    after_divider: bool,
+    plate: Plate,
+    body: Body,
+    indicators: Indicators,
+) -> Tile {
+    Tile {
+        id: id.to_owned(),
+        x: index as f32 * 76.0 + if after_divider { 12.0 } else { 0.0 },
+        slot: 72.0,
+        shift: 0.0,
+        slide: 0.0,
+        opacity: 1.0,
+        scale: 1.0,
+        plate,
+        ring: 0.0,
+        body,
+        indicators,
+        name: id.to_owned(),
+        description: String::new(),
+    }
+}
+
+fn dock_app(icon: &str, badges: Badges) -> Body {
+    Body::App(AppBody {
+        icon: icon.to_owned(),
+        show_icon: true,
+        label: None,
+        faded: false,
+        badges,
+    })
+}
+
+/// The dots of an app with `windows` windows, the `active`th one focused (`DockWindowIndicators.qml`).
+fn dock_dots(windows: usize, active: usize) -> Indicators {
+    let mut x = 0.0;
+    let dots: Vec<Dot> = (0..windows)
+        .map(|index| {
+            let focused = index == active;
+            let slot = if focused { 20.0 } else { 10.0 };
+            let dot = Dot {
+                x,
+                slot,
+                width: if focused { 16.0 } else { 6.0 },
+                mix: if focused { 1.0 } else { 0.0 },
+                opacity: 1.0,
+                scale: 1.0,
+            };
+            x += slot;
+            dot
+        })
+        .collect();
+    Indicators {
+        width: x,
+        pill: None,
+        dots_opacity: 1.0,
+        dots,
+        viewport: (0.0, x),
+        scroll: 0.0,
+        more_before: 0.0,
+        more_after: 0.0,
+        label: format!("{windows} windows"),
+    }
+}
+
+/// The strip in its surface: the host draws the fill, so the specimen does.
+fn dock_surface(tiles: Vec<Tile>, divider: Option<(f32, f32)>) -> Element {
+    let tokens = use_tokens();
+    let chrome = DockChrome::of(&tokens);
+    let width = tiles.last().map_or(0.0, |tile| tile.x + tile.slot) + 16.0;
+    let strip = dock_strip(DockStrip {
+        icon: 56.0,
+        item: 72.0,
+        width,
+        height: 88.0,
+        origin: 8.0,
+        tiles,
+        divider,
+        accent: None,
+    });
+    rect()
+        .width(Size::px(width))
+        .height(Size::px(88.0))
+        .corner_radius(chrome.radius)
+        .background(Color::from_argb(
+            chrome.surface[3],
+            chrome.surface[0],
+            chrome.surface[1],
+            chrome.surface[2],
+        ))
+        .child(strip)
+        .into_element()
+}
+
+fn dock_row(plates: [Plate; 3]) -> Element {
+    let [first, second, third] = plates;
+    dock_surface(
+        vec![
+            dock_tile(
+                "files",
+                0,
+                false,
+                first,
+                dock_app("system-file-manager", Badges::default()),
+                dock_dots(1, 0),
+            ),
+            dock_tile(
+                "terminal",
+                1,
+                false,
+                second,
+                dock_app("utilities-terminal", Badges::default()),
+                dock_dots(3, 1),
+            ),
+            dock_tile(
+                "browser",
+                2,
+                true,
+                third,
+                dock_app("web-browser", Badges::default()),
+                Indicators::default(),
+            ),
+        ],
+        Some((152.0 + 6.0, 1.0)),
+    )
+}
+
+pub const DOCK_STRIP: &[Spec] = &[
+    Spec::live("Pinned and running apps: dots under the running ones, a divider", || {
+        on_stage(dock_row([Plate::Active, Plate::Clear, Plate::Clear]))
+    }),
+    Spec::forced("A tile's plate: hover, held down, the focused app's", || {
+        on_stage(dock_row([Plate::Hover, Plate::Pressed, Plate::Active]))
+    }),
+    Spec::forced("Badges: notifications, sound, a failed launch, a pin", || {
+        on_stage(dock_surface(
+            vec![
+                dock_tile(
+                    "mail",
+                    0,
+                    false,
+                    Plate::Clear,
+                    dock_app(
+                        "mail-unread",
+                        Badges {
+                            notifications: (7, 1.0),
+                            ..Badges::default()
+                        },
+                    ),
+                    Indicators::default(),
+                ),
+                dock_tile(
+                    "music",
+                    1,
+                    false,
+                    Plate::Clear,
+                    dock_app(
+                        "multimedia-player",
+                        Badges {
+                            audio: 1.0,
+                            ..Badges::default()
+                        },
+                    ),
+                    dock_dots(1, 0),
+                ),
+                dock_tile(
+                    "broken",
+                    2,
+                    false,
+                    Plate::Clear,
+                    Body::App(AppBody {
+                        icon: "application-x-executable".to_owned(),
+                        show_icon: true,
+                        label: None,
+                        faded: true,
+                        badges: Badges {
+                            failure: 1.0,
+                            ..Badges::default()
+                        },
+                    }),
+                    Indicators::default(),
+                ),
+                dock_tile(
+                    "new",
+                    3,
+                    false,
+                    Plate::Clear,
+                    dock_app(
+                        "text-editor",
+                        Badges {
+                            pin: 1.0,
+                            ..Badges::default()
+                        },
+                    ),
+                    Indicators::default(),
+                ),
+            ],
+            None,
+        ))
+    }),
+    Spec::forced("A tile that is a text label and an icon", || {
+        on_stage(dock_surface(
+            vec![dock_tile(
+                "files",
+                0,
+                false,
+                Plate::Clear,
+                Body::App(AppBody {
+                    icon: "system-file-manager".to_owned(),
+                    show_icon: true,
+                    label: Some("Files".to_owned()),
+                    faded: false,
+                    badges: Badges::default(),
+                }),
+                Indicators::default(),
+            )],
+            None,
+        ))
+    }),
+    Spec::forced("Flat palette: the software renderer's opaque dock", || {
+        on_flat_stage(dock_row([Plate::Active, Plate::Hover, Plate::Clear]))
     }),
 ];
