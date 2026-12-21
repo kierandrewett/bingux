@@ -902,6 +902,31 @@ fn a_popup_is_a_node_over_an_outside_click_catcher_at_the_overlay_band() {
 }
 
 #[test]
+fn a_card_that_takes_no_input_lets_the_pointer_through_and_one_that_does_not_ask_takes_it() {
+    for (input, expected) in [(false, Some(false)), (true, None)] {
+        let mut popups = with_popup(move || {
+            let mut spec = plain_popup();
+            spec.free = true;
+            spec.input = input;
+            spec
+        });
+        let (_, node) = popups.open();
+        let got = popups.rig.comp.value(node.0, "input");
+        match expected {
+            Some(false) => assert!(
+                matches!(got, Some(MirrorValue::Bool(false))),
+                "input off: {got:?}"
+            ),
+            _ => assert!(
+                !matches!(got, Some(MirrorValue::Bool(false))),
+                "input on: {got:?}"
+            ),
+        }
+        assert_eq!(popups.rig.warnings(), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn a_popup_takes_the_keyboard_and_escape_gives_it_back() {
     let mut popups = with_popup(plain_popup);
     let (_, node) = popups.open();
