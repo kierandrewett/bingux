@@ -22,7 +22,8 @@ session. The top bar includes a clock, tray, metrics, privacy, input, network,
 audio, and power indicators. Run `bingux-config set desktop.clock_seconds true`
 to show seconds; the clock then redraws
 every second. Bingux is not a compositor and does not modify GNOME Shell UI.
-The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)).
+The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)). The Control Centre is the
+`control-centre` Gnoblin plugin ([Control Centre](#control-centre-plugin)).
 Windows, panels and the dock keep their own pointer menus.
 
 The tray uses `QsMenuAnchor` for left and right menu actions. Pixmap-only tray items, including the disconnected Tailscale item in the validation VM, use a visible local glyph fallback when the layer-shell icon provider cannot render the image URL.
@@ -638,6 +639,31 @@ wallpaper {
   Background… run `bingux-settings` (or `BINGUX_SETTINGS_BIN`) with no page, `display` and `background`. A program that is missing
   gives a notification such as "Could not open Terminal". Escape and an outside click close the menu, and it opens on the output
   that was clicked.
+
+## Control Centre plugin
+
+The `control-centre` plugin (`shell/plugins/control-centre`, facts in `design/surfaces/control-centre.md`) is the quick-settings
+card and the pages behind it. Switch it on in `~/.config/gnoblin/config.kdl`:
+
+```kdl
+control-centre {
+    path "/usr/libexec/bingux/bingux-shell-control-centre"
+}
+```
+
+- Opening: the bar's Control Centre control emits `bingux.panel.request` with the control's rectangle, and the card opens under
+  it with its right edge on the control's. `gnoblinctl plugin call controls::panel open|close|toggle|status` and
+  `gnoblinctl plugin call controls::page network|bluetooth|audio|display|vpn|power|customise [--input]` open it with no control
+  (at the right, under the bar). Escape goes back a page, then closes; an outside click closes; another panel opening closes it.
+- Data: sound, media and the battery from Gnoblin's services; network, Bluetooth, VPN, power modes and night light from
+  `bingux-system`; Do Not Disturb from `org.gnome.desktop.notifications show-banners`; the public address from `curl` when
+  `privacy.public_ip_lookup` is on; Keep Awake holds `gnome-session-inhibit` (or `BINGUX_SESSION_INHIBIT`, or `systemd-inhibit`).
+- Tiles: `desktop.control_centre` (the five optional tiles) and `desktop.control_order` in `bingux.toml`; while the first is unset
+  the Customise page writes `controls.json` in `$XDG_STATE_HOME/bingux/control-centre`.
+- Power options: Suspend, Log Out, Restart and Shut Down ask for a confirmation, then fade each output to black over 300 ms,
+  wait 50 ms and run `gnoblinctl session <suspend|logout|reboot|poweroff>`. A refused request brings the screen back and says
+  "Could not complete this request. Try again."
+- Motion: the card fades in over 160 ms and out over 120 ms; pages slide 12 px over 160 ms. `BINGUX_REDUCED_MOTION=1` skips both.
 
 ## Not Responding dialog
 

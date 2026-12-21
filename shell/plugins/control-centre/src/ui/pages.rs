@@ -3,7 +3,9 @@
 
 use std::rc::Rc;
 
-use bingux_ui::desktop::{ControlRow, control_row, control_switch, list_section, state_message};
+use bingux_ui::desktop::{
+    ControlRow, capped_scroll, control_row, control_switch, list_section, state_message,
+};
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::prelude::{Ink, TextStyle};
@@ -103,16 +105,14 @@ pub fn page(page: Page, data: &Data, view: &View, actions: &Rc<dyn Actions>) -> 
             .tone(bingux_ui::desktop::Tone::Danger)
             .into_element()
     });
-    let list = ScrollView::new()
-        .width(Size::fill())
-        .max_height(Size::px(LIST_CAP))
-        .child(
-            rect()
-                .width(Size::fill())
-                .spacing(12.0)
-                .children(sections)
-                .maybe_child(error),
-        );
+    let list = capped_scroll(
+        rect()
+            .width(Size::fill())
+            .spacing(12.0)
+            .children(sections)
+            .maybe_child(error),
+        LIST_CAP,
+    );
     column = column.child(list);
     if let Some((label, panel)) = footer(page) {
         let open = Rc::clone(actions);
@@ -587,6 +587,7 @@ fn public_details(public: &Public) -> Element {
     let line = |label: &str, value: String| {
         rect()
             .horizontal()
+            .content(Content::Flex)
             .width(Size::fill())
             .spacing(16.0)
             .child(DESK_CAPTION.label(&tokens, label.to_owned()))

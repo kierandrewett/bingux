@@ -110,6 +110,7 @@ pub struct DeskButton {
     flat: bool,
     align_left: bool,
     enabled: bool,
+    height: Option<f32>,
     on_press: EventHandler<()>,
 }
 
@@ -123,6 +124,7 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         flat: false,
         align_left: false,
         enabled: true,
+        height: None,
         on_press: on_press.into(),
     }
 }
@@ -159,6 +161,13 @@ impl DeskButton {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// A height other than the 36 px of `ActionButton.qml`: the control centre's "Customise controls..." is 28 px
+    /// (`ControlCentreOverview.qml:508`) and its battery button 32.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 }
@@ -256,6 +265,9 @@ impl Component for DeskButton {
                     fill(fill_colour),
                 ],
             )
+            .maybe(self.height.is_some(), |button| {
+                button.height(Size::px(self.height.unwrap_or_default()))
+            })
             .maybe(self.align_left, |button| {
                 button.tw(&tokens, &[justify(Align::Start)])
             })

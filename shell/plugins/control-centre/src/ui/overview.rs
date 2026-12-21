@@ -7,7 +7,8 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    ControlRow, MediaState, RowShape, control_row, desk_button, desk_icon_button, media_card,
+    ControlRow, MediaState, RowShape, Tone, control_row, desk_button, desk_icon_button, media_card,
+    state_message,
 };
 use bingux_ui::embed::view::*;
 
@@ -32,6 +33,11 @@ pub fn overview(data: &Data, actions: &Rc<dyn Actions>) -> Element {
         .child(tiles(data, actions))
         .child(media(data, actions))
         .child(customise(actions))
+        .maybe_child((!data.error.is_empty()).then(|| {
+            state_message(data.error.clone())
+                .compact()
+                .tone(Tone::Danger)
+        }))
         .into_element()
 }
 
@@ -46,6 +52,7 @@ fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
     );
     rect()
         .horizontal()
+        .content(Content::Flex)
         .width(Size::fill())
         .height(Size::px(32.0))
         .cross_align(Alignment::Center)
@@ -62,6 +69,7 @@ fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
             })
             .icon(data.battery.icon())
             .flat()
+            .height(32.0)
         }))
         .child(desk_icon_button(
             "preferences-system-symbolic",
@@ -91,7 +99,11 @@ fn tiles(data: &Data, actions: &Rc<dyn Actions>) -> Element {
         .map_or(0, |last| last + 1);
     let mut column = rect().width(Size::fill()).spacing(8.0);
     for row in 0..rows {
-        let mut line = rect().horizontal().width(Size::fill()).spacing(8.0);
+        let mut line = rect()
+            .horizontal()
+            .content(Content::Flex)
+            .width(Size::fill())
+            .spacing(8.0);
         for cell in cells.iter().filter(|cell| cell.row == row) {
             let width = if cell.span == 2 {
                 Size::fill()
@@ -182,18 +194,13 @@ fn tile(cell: Cell, data: &Data, actions: &Rc<dyn Actions>) -> Element {
         }
         "dnd" => {
             let toggle = Rc::clone(actions);
-            let mut row = control_row("Do Not Disturb")
+            let row = control_row("Do Not Disturb")
                 .icon("notifications-disabled-symbolic")
                 .passive()
                 .toggle(data.dnd, move |on: bool| toggle.dnd(on))
                 .toggle_enabled(data.dnd_available && !data.busy)
                 .selected(data.dnd);
-            row = if cell.span == 1 {
-                row.shape(RowShape::CompactTile)
-            } else {
-                row.surface()
-            };
-            row
+            row.shape(RowShape::CompactTile)
         }
         "nightLight" => {
             let toggle = Rc::clone(actions);
@@ -204,19 +211,14 @@ fn tile(cell: Cell, data: &Data, actions: &Rc<dyn Actions>) -> Element {
             } else {
                 ""
             };
-            let mut row = control_row("Night Light")
+            let row = control_row("Night Light")
                 .subtitle(subtitle)
                 .icon("night-light-symbolic")
                 .passive()
                 .toggle(data.night.enabled, move |on: bool| toggle.night_light(on))
                 .toggle_enabled(data.night.available && !data.busy)
                 .selected(data.night.enabled);
-            row = if cell.span == 1 {
-                row.shape(RowShape::CompactTile)
-            } else {
-                row.surface()
-            };
-            row
+            row.shape(RowShape::CompactTile)
         }
         "power" => control_row("Power mode")
             .subtitle(power_subtitle(&data.power))
@@ -282,10 +284,11 @@ fn customise(actions: &Rc<dyn Actions>) -> Element {
         .width(Size::fill())
         .main_align(Alignment::End)
         .child(
-            desk_button("Customise controls\u{2026}", move |()| {
+            desk_button("Customise controls...", move |()| {
                 open.page(Some(Page::Customise), false)
             })
-            .flat(),
+            .flat()
+            .height(28.0),
         )
         .into_element()
 }

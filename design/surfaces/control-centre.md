@@ -785,3 +785,71 @@ The reference shots are at 1920×1080, scale 1. "gpu" means `gpu/`, "flat" means
 ## Outputs (decision)
 
 The QML shell shows this surface on one output only, the one the top bar is on (`Dock { screen: topBar.screen }`, `shell.qml`). The port matches that. The wallpaper is the only surface on every output.
+
+# Plugin
+
+`shell/plugins/control-centre` draws the card with `bingux_ui::desktop` components and opens it as a popup of the host.
+
+## Wiring
+
+| Fact | Value |
+| --- | --- |
+| Node | `bingux-controls`, a popup on the overlay band, 416 px wide, as tall as its content (`+ 2` for the outline) |
+| Output | the output the control that opened it is on (the primary one when opened with no control); the QML has one card on the bar's output |
+| Placement | `placement::card`: right edge on the control's, 8 px under it, 8 px from the sides, 40 px from the top, above the dock's room (104 px and 8 px); 80 % of the output at most |
+| Opening | `bingux.panel.request` (panel `controls`: `toggle`, `open`, `close`, with the control's rectangle and the output), `controls::panel` and `controls::page` exports of `gnoblinctl plugin call` |
+| Closing | Escape (one page back first), an outside click, another panel's `bingux.panel.opened`, Lock and the Settings buttons |
+| Events out | `bingux.panel.opened` and `bingux.panel.closed` with `controls` |
+| Keyboard | the popup takes it; Left goes back a page |
+| Motion | the card fades in over 160 ms and out over 120 ms (out cubic); pages slide 12 px over 160 ms inside the root |
+| Session fade | one `bingux-session-fade` node per output on the overlay band, black, no input, opacity 0 at rest; 300 ms in-out cubic to 1, 50 ms pause, then `gnoblinctl session <verb>`; 10 s recovery (1.5 s after a suspend), 180 ms out cubic back on a refusal |
+
+## Data
+
+| Value | Source in the plugin |
+| --- | --- |
+| Output and microphone level, mute, device lists | Gnoblin `Audio` (`sources.rs`), written back with `set_volume`, `set_muted`, `set_default` |
+| Media | Gnoblin `Media`: the selected player, else the first playing, else the first; the position is read every second while the card is open |
+| Battery | Gnoblin `Power` |
+| Network link (every 5 s), connections, Wi-Fi radio and networks in range (every 10 s on the page), connecting and disconnecting (10 s wait) | `bingux-system` `NetworkManager` in place of the QML's `nmcli` calls; the same texts and intervals |
+| Bluetooth | `bingux-system` BlueZ; the scan runs while the page is open and the adapter is on |
+| VPN rows and toggles | `bingux-system` `Vpns` (Mullvad, Tailscale, NetworkManager profiles) |
+| Power modes | `bingux-system` `Power` |
+| Night light | `bingux-system` `NightLight`, with `NightLightActive` from the colour service |
+| Do Not Disturb | `gsettings org.gnome.desktop.notifications show-banners`, inverted |
+| Public address | `curl https://ipapi.co/json/` only when `privacy.public_ip_lookup` is on |
+| Keep Awake | a child process: `gnome-session-inhibit`, `$BINGUX_SESSION_INHIBIT` or `systemd-inhibit`, not persisted |
+| Tiles shown, tile order | `desktop.control_centre`, `desktop.control_order`; the state file `controls.json` while the first is unset |
+
+Blocking reads run on threads of their own and answer with a closure the plugin applies on its own thread (`work.rs`), so no write
+to the model happens anywhere else.
+
+## Blocked and not done
+
+Blocked on Gnoblin, listed rather than worked around:
+
+- The open animation scales the card from 0.9 about the middle of its top edge. Gnoblin pivots a node's scale about its middle only, so
+  the card fades and does not scale.
+- The card's height follows its content at once. The QML animates `controlsHeight` over 180 ms; a host popup has no timed size.
+- The soft fade of the device lists' top and bottom edges (a layer mask, GPU only) needs a mask effect on a part of a buffer.
+
+Not done, with the reason:
+
+- The Tailscale page (tabs, devices, exit nodes, settings) behind the Tailscale VPN row: a data table and a search field of its own;
+  the row's chevron is not shown.
+- The system monitors popup (`SystemMetricsPopup.qml`): the top-bar plugin owns it (`design/surfaces/top-bar.md`).
+- The account picture: the symbolic avatar is shown.
+- Tooltips on the header buttons (`BarTooltip` has no host surface in this plugin yet).
+- The keyboard hand-off to the back button when a page opens from the keyboard, and back to the tile on close.
+- The restricted contexts (lock, greeter, kiosk) and the integrated session manager's requests ("Switch User", the phase label): those
+  surfaces are not plugins of the desktop session.
+- The layout editor and the saved placement of controls in other zones: the QML has no way to turn the editor on (§0).
+
+## Tests
+
+- `cargo test -p bingux-shell-control-centre`: unit tests (tile layout, placement, network sections, preferences, events, VPN
+  words), `tests/contract.rs` (Gnoblin's test compositor: overlay nodes, card place, Escape, the session fade and a refused
+  request) and `tests/render.rs` (the card drawn at 1x and 2x, glass and flat, every page; `BINGUX_CC_SHOTS=<dir>` writes the frames).
+- `crates/ui`: `desktop::tests` for the row, the tile and the hover layer.
+- `tests/desktop/session/test_control_centre.py`: the card in a headless Gnoblin session.
+- `tests/desktop/parity-control-centre.py`: the pairs under `~/.cache/bingux-shell-port/parity/control-centre/`.

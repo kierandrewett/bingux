@@ -18,7 +18,7 @@ use bingux_shell_host::{
     Look, Motion, Nid, Placeholder, PopupId, PopupMotion, PopupSpec, Rect, Rgba, Size, SurfaceSpec,
     Waker,
 };
-use bingux_ui::desktop::desktop_scope;
+use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
@@ -105,8 +105,8 @@ fn card(content: impl IntoElement) -> Element {
 
 /// The card's root as the popup draws it.
 #[derive(Clone, PartialEq)]
-struct Card {
-    ctx: Ctx,
+pub struct Card {
+    pub ctx: Ctx,
 }
 
 impl Component for Card {

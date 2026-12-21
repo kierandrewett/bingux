@@ -22,6 +22,7 @@
 //! [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
 
 mod bar;
+mod capped_scroll;
 mod control;
 mod count;
 mod marquee;
@@ -40,6 +41,7 @@ mod tests;
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
+pub use capped_scroll::{CappedScroll, capped_scroll};
 pub use control::{
     ButtonTone, ControlState, DeskButton, control_surface, control_switch, desk_button,
     segment_rail, state_fill,

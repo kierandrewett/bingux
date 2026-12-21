@@ -278,6 +278,7 @@ impl Component for RowAction {
             .a11y_focusable(true)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.accessible.clone())
+            .width(Size::px(crate::controls::text_width(&self.label, DESK_CAPTION) + 2.0 * 12.0))
             .height(Size::px(32.0))
             .on_pointer_enter(move |_| hovering.set(true))
             .on_pointer_leave(move |_| {
@@ -346,13 +347,12 @@ impl Component for ControlRow {
             enabled: enabled && interactive,
             focused,
         };
-        let mut face = rect()
-            .expanded()
-            .corner_radius(CornerRadius::new_all(self.radius()))
-            .tw(&tokens, &[fill(state_fill(&tokens, base, state))]);
-        if state.enabled && state.focused {
-            face = face.tw(&tokens, &[border(Line::Edge(Paint::Accent))]);
-        }
+        let surface_fill = if has_surface {
+            state_fill(&tokens, base, state)
+        } else {
+            Color::TRANSPARENT
+        };
+        let ring = state.enabled && state.focused;
 
         let active = hovering() || focused;
         let icon_paint = if self.destructive {
@@ -509,6 +509,7 @@ impl Component for ControlRow {
             rect()
                 .expanded()
                 .horizontal()
+                .content(Content::Flex)
                 .cross_align(Alignment::Center)
                 .spacing(10.0)
                 .maybe_child(icon_element)
@@ -537,6 +538,9 @@ impl Component for ControlRow {
             .a11y_alt(accessible)
             .width(Size::fill())
             .height(Size::px(self.height()))
+            .corner_radius(CornerRadius::new_all(self.radius()))
+            .tw(&tokens, &[fill(surface_fill)])
+            .maybe(ring, |it| it.tw(&tokens, &[border(Line::Edge(Paint::Accent))]))
             .on_pointer_enter(move |_| hovering.set(true))
             .on_pointer_leave(move |_| {
                 hovering.set(false);
@@ -569,13 +573,7 @@ impl Component for ControlRow {
                     }
                 })
             })
-            .maybe(has_surface, |it| it.child(face))
-            .child(
-                rect()
-                    .position(Position::new_absolute().top(0.0).left(0.0))
-                    .expanded()
-                    .child(body),
-            )
+            .child(body)
     }
 }
 
@@ -757,6 +755,7 @@ impl Component for StateMessage {
         let layout = if self.compact {
             rect()
                 .horizontal()
+                .content(Content::Flex)
                 .width(Size::fill())
                 .spacing(8.0)
                 .maybe_child(glyph)

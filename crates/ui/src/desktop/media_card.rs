@@ -200,7 +200,6 @@ impl Component for MediaCard {
         let tokens = use_tokens();
         let mut expanded = use_state(|| false);
         let state = &self.state;
-        let has_player = !state.identity.is_empty() || !state.title.is_empty();
         let title = if !state.title.is_empty() {
             state.title.clone()
         } else if !state.identity.is_empty() {
@@ -231,7 +230,17 @@ impl Component for MediaCard {
             .width(Size::px(48.0))
             .height(Size::px(48.0))
             .on_press(move |_| expanded.set(!expanded()))
-            .child(artwork(state.art.clone(), title.clone()).side(48.0));
+            .corner_radius(CornerRadius::new_all(12.0))
+            .background(DeskPaint::Bar.color(&tokens))
+            .main_align(Alignment::Center)
+            .cross_align(Alignment::Center)
+            .child(if state.art.is_some() {
+                artwork(state.art.clone(), title.clone()).side(48.0).into_element()
+            } else {
+                symbolic_icon("audio-x-generic-symbolic")
+                    .paint(Paint::Desk(DeskPaint::Text))
+                    .into_element()
+            });
         let heading = TextStyle {
             weight: FontWeight::SEMI_BOLD,
             ink: Ink::Desk(DeskPaint::Text),
@@ -239,6 +248,7 @@ impl Component for MediaCard {
         };
         let head = rect()
             .horizontal()
+            .content(Content::Flex)
             .width(Size::fill())
             .cross_align(Alignment::Center)
             .spacing(12.0)
@@ -266,23 +276,24 @@ impl Component for MediaCard {
                 .range(0.0, length)
                 .label("Position")
             });
-        let elapsed = DESK_CAPTION.label(&tokens, "").max_lines(1);
-        let _ = elapsed;
-        let time = |value: f64| {
+                let time = |value: f64| {
             animated_count(value.max(0.0).round() as i64)
                 .style(DESK_CAPTION)
                 .format(seconds)
                 .step_values(false)
         };
+        let timed = state.length.is_some();
         let transport = rect()
             .horizontal()
+            .content(Content::Flex)
+            .spacing(8.0)
             .width(Size::fill())
             .cross_align(Alignment::Center)
             .child(
                 rect()
                     .width(Size::flex(1.0))
                     .horizontal()
-                    .child(time(state.position)),
+                    .maybe_child(timed.then(|| time(state.position))),
             )
             .child(button(
                 "media-skip-backward-symbolic",
@@ -320,6 +331,7 @@ impl Component for MediaCard {
             let ident = TextStyle { ..DESK_CAPTION };
             rect()
                 .horizontal()
+                .content(Content::Flex)
                 .width(Size::fill())
                 .height(Size::px(32.0))
                 .cross_align(Alignment::Center)
@@ -359,7 +371,6 @@ impl Component for MediaCard {
                 .height(Size::px(360.0))
                 .child(artwork(state.art.clone(), title.clone()).side(360.0))
         });
-        let _ = has_player;
         rect()
             .component("MediaCard")
             .width(Size::fill())

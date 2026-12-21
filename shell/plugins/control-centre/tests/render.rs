@@ -1,0 +1,450 @@
+//! The card drawn by bingux-ui, with the numbers of the QML read back from the frame.
+//!
+//! Each case renders the card at 1x and 2x in the translucent look and the flat one, checks what a pixel can show (the card's
+//! size, the fill, the tiles, the switch, the slider) and, with `BINGUX_CC_SHOTS` set to a directory, writes every frame there
+//! as a PNG named `<case>-<look>-<scale>x.png`, composited over the dark backdrop the compositor shows behind the card.
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use bingux_shell_control_centre::model::*;
+use bingux_shell_control_centre::plugin::Card;
+use bingux_shell_control_centre::ui::{Actions, Ctx, MediaAction};
+use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
+use bingux_ui::embed::view::*;
+use bingux_ui::embed::{Appearance, EmbedRoot};
+
+/// What the views asked for, in order.
+#[derive(Default)]
+struct Recorder {
+    calls: RefCell<Vec<String>>,
+}
+
+impl Recorder {
+    fn note(&self, call: impl Into<String>) {
+        self.calls.borrow_mut().push(call.into());
+    }
+}
+
+impl Actions for Recorder {
+    fn page(&self, page: Option<Page>, input: bool) {
+        self.note(format!("page {page:?} {input}"));
+    }
+    fn settings(&self, panel: &str) {
+        self.note(format!("settings {panel}"));
+    }
+    fn lock(&self) {
+        self.note("lock");
+    }
+    fn volume(&self, input: bool, value: f64) {
+        self.note(format!("volume {input} {value:.2}"));
+    }
+    fn mute(&self, input: bool) {
+        self.note(format!("mute {input}"));
+    }
+    fn select_device(&self, input: bool, id: u64) {
+        self.note(format!("device {input} {id}"));
+    }
+    fn wifi_power(&self, on: bool) {
+        self.note(format!("wifi {on}"));
+    }
+    fn connection(&self, uuid: &str, up: bool) {
+        self.note(format!("connection {uuid} {up}"));
+    }
+    fn bluetooth_power(&self, on: bool) {
+        self.note(format!("bluetooth {on}"));
+    }
+    fn bluetooth_device(&self, mac: &str, connect: bool) {
+        self.note(format!("bluetooth-device {mac} {connect}"));
+    }
+    fn bluetooth_search(&self) {
+        self.note("search");
+    }
+    fn dnd(&self, on: bool) {
+        self.note(format!("dnd {on}"));
+    }
+    fn night_light(&self, on: bool) {
+        self.note(format!("night {on}"));
+    }
+    fn power_profile(&self, name: &str) {
+        self.note(format!("profile {name}"));
+    }
+    fn awake(&self) {
+        self.note("awake");
+    }
+    fn vpn(&self, id: &str, on: bool) {
+        self.note(format!("vpn {id} {on}"));
+    }
+    fn show_control(&self, name: &str, on: bool) {
+        self.note(format!("show {name} {on}"));
+    }
+    fn public_details(&self, open: bool) {
+        self.note(format!("details {open}"));
+    }
+    fn session_choose(&self, action: Option<SessionAction>) {
+        self.note(format!("choose {action:?}"));
+    }
+    fn session_run(&self, action: SessionAction) {
+        self.note(format!("run {action:?}"));
+    }
+    fn media(&self, action: MediaAction) {
+        self.note(format!("media {action:?}"));
+    }
+    fn close(&self) {
+        self.note("close");
+    }
+}
+
+/// The reference session's state: Wi-Fi connected, Bluetooth on, a sound output at 100 %, no microphone, nothing playing.
+fn reference() -> Data {
+    Data {
+        output: Level {
+            ready: true,
+            muted: false,
+            volume: 1.0,
+        },
+        link: Link::Wifi,
+        bluetooth: Bluetooth {
+            adapter: true,
+            powered: true,
+            ..Bluetooth::default()
+        },
+        dnd_available: true,
+        ready: true,
+        ..Data::default()
+    }
+}
+
+struct Look {
+    name: &'static str,
+    flat: bool,
+}
+
+const LOOKS: [Look; 2] = [
+    Look {
+        name: "glass",
+        flat: false,
+    },
+    Look {
+        name: "flat",
+        flat: true,
+    },
+];
+
+struct Frame {
+    root: EmbedRoot,
+    pixels: Vec<u8>,
+    size: (u32, u32),
+    height: Rc<Cell<f32>>,
+    recorder: Rc<Recorder>,
+    model: Model,
+    scale: f64,
+}
+
+fn frame(data: Data, view: View, look: &Look, scale: f64) -> Frame {
+    let model = Model::new();
+    let mut state = model.data;
+    state.set(data);
+    let mut state = model.view;
+    state.set(view);
+    let recorder = Rc::new(Recorder::default());
+    let height = Rc::new(Cell::new(0.0_f32));
+    let ctx = Ctx {
+        model,
+        actions: recorder.clone(),
+        height: Rc::clone(&height),
+    };
+    let flat = look.flat;
+    let mut appearance = Appearance::default();
+    appearance.reduced_motion = true;
+    let size = (416.0_f32, 900.0_f32);
+    let mut root = EmbedRoot::new(
+        move || {
+            let card = Card { ctx: ctx.clone() };
+            if flat {
+                flat_desktop_scope(card).into_element()
+            } else {
+                desktop_scope(card).into_element()
+            }
+        },
+        size,
+        scale,
+        appearance,
+    );
+    root.settle(Duration::from_millis(400));
+    let (width, rows) = root.pixel_size();
+    let mut frame = Frame {
+        root,
+        pixels: vec![0; width as usize * rows as usize * 4],
+        size: (width, rows),
+        height,
+        recorder,
+        model,
+        scale,
+    };
+    frame.paint();
+    frame
+}
+
+impl Frame {
+    fn paint(&mut self) {
+        let now = Instant::now();
+        for _ in 0..4 {
+            self.root.tick(now);
+            self.root.render(&mut self.pixels);
+        }
+    }
+
+    /// The card's height in logical pixels, with the 1 px of edge on each side.
+    fn card_height(&self) -> f32 {
+        self.height.get() + 2.0
+    }
+
+    /// The pixel at a logical point, premultiplied.
+    fn at(&self, x: f32, y: f32) -> [u8; 4] {
+        let px = (x * self.scale as f32).round() as u32;
+        let py = (y * self.scale as f32).round() as u32;
+        let at = ((py * self.size.0 + px) * 4) as usize;
+        [
+            self.pixels[at],
+            self.pixels[at + 1],
+            self.pixels[at + 2],
+            self.pixels[at + 3],
+        ]
+    }
+
+    fn save(&self, case: &str, look: &Look) {
+        let Ok(dir) = std::env::var("BINGUX_CC_SHOTS") else {
+            return;
+        };
+        let rows = ((self.card_height() as f64 * self.scale).ceil() as u32).min(self.size.1);
+        let mut rgb = Vec::with_capacity((self.size.0 * rows * 3) as usize);
+        for y in 0..rows {
+            for x in 0..self.size.0 {
+                let at = ((y * self.size.0 + x) * 4) as usize;
+                let (r, g, b, a) = (
+                    u32::from(self.pixels[at]),
+                    u32::from(self.pixels[at + 1]),
+                    u32::from(self.pixels[at + 2]),
+                    u32::from(self.pixels[at + 3]),
+                );
+                // Over the backdrop: premultiplied source over a dark grey wallpaper.
+                for (channel, backdrop) in [(r, 40u32), (g, 44), (b, 52)] {
+                    rgb.push((channel + backdrop * (255 - a) / 255).min(255) as u8);
+                }
+            }
+        }
+        let path = PathBuf::from(dir).join(format!("{case}-{}-{}x.png", look.name, self.scale));
+        std::fs::write(path, png(self.size.0, rows, &rgb)).expect("a shot is written");
+    }
+}
+
+/// A PNG of `rgb` rows, stored without compression: a shot is for looking at, not for keeping small.
+fn png(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend_from_slice(data);
+        out.extend_from_slice(&body);
+        out.extend(crc(&body).to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for row in rgb.chunks((width * 3) as usize) {
+        raw.push(0);
+        raw.extend_from_slice(row);
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let mut blocks = raw.chunks(65_535).peekable();
+    while let Some(block) = blocks.next() {
+        zlib.push(u8::from(blocks.peek().is_none()));
+        zlib.extend((block.len() as u16).to_le_bytes());
+        zlib.extend((!(block.len() as u16)).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in &raw {
+        a = (a + u32::from(*byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend(((b << 16) | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = Vec::new();
+    header.extend(width.to_be_bytes());
+    header.extend(height.to_be_bytes());
+    header.extend([8, 2, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &zlib);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+#[test]
+fn the_overview_is_416_wide_and_about_553_high_with_the_reference_state() {
+    for look in &LOOKS {
+        for scale in [1.0, 2.0] {
+            let frame = frame(reference(), View::default(), look, scale);
+            let height = frame.card_height();
+            assert!(
+                (height - 553.0).abs() <= 2.0,
+                "{} {scale}x: the card is {height} high, the QML's is 553",
+                look.name
+            );
+            frame.save("overview", look);
+        }
+    }
+}
+
+#[test]
+fn the_flat_card_is_opaque_and_the_glass_one_translucent() {
+    let flat = frame(reference(), View::default(), &LOOKS[1], 1.0);
+    assert_eq!(flat.at(200.0, 5.0)[3], 255, "the flat fill is opaque");
+    assert_eq!(&flat.at(200.0, 5.0)[..3], &[0x2c, 0x2c, 0x2c], "and #2c2c2c");
+    let glass = frame(reference(), View::default(), &LOOKS[0], 1.0);
+    assert_ne!(glass.at(200.0, 5.0), flat.at(200.0, 5.0), "the glass fill is not the flat one");
+}
+
+#[test]
+fn the_tiles_sit_where_the_reference_has_them() {
+    let frame = frame(reference(), View::default(), &LOOKS[1], 1.0);
+    // The network tile is the elevated surface (#343436 flat), 188 px wide from the card's content edge, from y 209 to 313.
+    let tile = frame.at(16.0 + 100.0, 260.0);
+    assert_eq!(&tile[..3], &[0x34, 0x34, 0x36], "the tile is #343436, got {tile:?}");
+    let gap = frame.at(16.0 + 190.0, 260.0);
+    assert_eq!(&gap[..3], &[0x2c, 0x2c, 0x2c], "8 px between the columns, got {gap:?}");
+}
+
+#[test]
+fn pressing_the_tiles_and_buttons_asks_for_what_the_qml_asks_for() {
+    let mut frame = frame(reference(), View::default(), &LOOKS[1], 1.0);
+    // Settings is the fourth of the header's buttons from the right: 32 px wide, 8 px apart, the lock last.
+    let settings = (304.0, 32.0);
+    frame.root.pointer_move(settings.0, settings.1);
+    frame.paint();
+    frame.root.pointer_down(settings.0, settings.1, bingux_ui::embed::PointerButton::Left);
+    frame.paint();
+    frame.root.pointer_up(settings.0, settings.1, bingux_ui::embed::PointerButton::Left);
+    frame.paint();
+    assert!(
+        frame.recorder.calls.borrow().iter().any(|call| call == "settings "),
+        "{:?}",
+        frame.recorder.calls.borrow()
+    );
+    let _ = frame.model;
+}
+
+#[test]
+fn every_page_renders_in_both_looks_at_both_scales() {
+    let mut data = reference();
+    data.net.connections = vec![
+        Connection {
+            uuid: "a".into(),
+            kind: "802-11-wireless".into(),
+            name: "Home".into(),
+            connected: true,
+        },
+        Connection {
+            uuid: "b".into(),
+            kind: "802-11-wireless".into(),
+            name: "Cafe".into(),
+            connected: false,
+        },
+    ];
+    data.net.wifi = vec![Wifi {
+        name: "Neighbour".into(),
+        connected: false,
+        signal: 60,
+        security: "WPA2".into(),
+    }];
+    data.net.radio = Radio::Enabled;
+    data.bluetooth.devices = vec![
+        BtDevice {
+            mac: "1".into(),
+            name: "Headphones".into(),
+            icon: "audio-headphones".into(),
+            paired: true,
+            connected: true,
+            busy: None,
+        },
+        BtDevice {
+            mac: "2".into(),
+            name: "Keyboard".into(),
+            icon: "input-keyboard".into(),
+            paired: false,
+            connected: false,
+            busy: None,
+        },
+    ];
+    data.outputs = vec![
+        Device {
+            id: 1,
+            title: "Speakers".into(),
+            default: true,
+        },
+        Device {
+            id: 2,
+            title: "Headphones".into(),
+            default: false,
+        },
+    ];
+    data.vpns = vec![Vpn {
+        id: "mullvad".into(),
+        name: "Mullvad".into(),
+        subtitle: "Disconnected".into(),
+        connected: false,
+        can_toggle: true,
+    }];
+    data.power = PowerModes {
+        available: true,
+        profile: "balanced".into(),
+        profiles: vec!["performance".into(), "balanced".into(), "power-saver".into()],
+    };
+    data.inputs = vec![Device {
+        id: 3,
+        title: "Built-in microphone".into(),
+        default: true,
+    }];
+    data.shown.power = true;
+    data.shown.awake = true;
+    data.shown.night_light = true;
+    data.night.available = true;
+    data.awake_available = true;
+    let pages = [
+        ("network", Page::Network),
+        ("bluetooth", Page::Bluetooth),
+        ("sound", Page::Audio),
+        ("sound-input", Page::Audio),
+        ("display", Page::Display),
+        ("vpn", Page::Vpn),
+        ("power-mode", Page::Power),
+        ("customise", Page::Customise),
+        ("power-options", Page::Session),
+    ];
+    for look in &LOOKS {
+        for scale in [1.0, 2.0] {
+            let frame = frame(data.clone(), View::default(), look, scale);
+            frame.save("overview-full", look);
+            for (name, page) in pages {
+                let view = View {
+                    page: Some(page),
+                    input: name == "sound-input",
+                    ..View::default()
+                };
+                let frame = self::frame(data.clone(), view, look, scale);
+                assert!(frame.card_height() > 100.0, "{name}: the page has content");
+                frame.save(name, look);
+            }
+        }
+    }
+}

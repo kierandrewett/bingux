@@ -142,6 +142,7 @@ pub fn page_header(
     };
     rect()
         .horizontal()
+        .content(Content::Flex)
         .width(Size::fill())
         .cross_align(Alignment::Center)
         .spacing(8.0)
@@ -199,6 +200,7 @@ pub fn level_row(level: &Level, input: bool, chevron: bool, actions: &Rc<dyn Act
     };
     rect()
         .horizontal()
+        .content(Content::Flex)
         .width(Size::fill())
         .height(Size::px(36.0))
         .cross_align(Alignment::Center)
