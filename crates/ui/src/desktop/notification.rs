@@ -492,7 +492,8 @@ impl Component for NotificationCard {
                         handler.call(key.clone());
                     }
                 })
-                .horizontal_padding(S2);
+                .horizontal_padding(S2)
+                .wrap_label(column_width);
                 if let Some(icon) = action_icon(&action.key) {
                     button = button.icon(icon);
                 }

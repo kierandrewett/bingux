@@ -347,6 +347,31 @@ def test_a_toast_with_actions_and_a_critical_one(start):
     session.log_report().assert_clean()
 
 
+LONG_ACTION = "Reply to everyone and archive the whole conversation"
+
+
+def test_a_button_whose_label_is_longer_than_the_card_wraps_it_and_takes_the_columns_width(start):
+    session = start()
+    base = baseline(session)
+    first = notify(session, "Ada Lovelace", "Lunch at noon?", app="Mail", actions=("reply", "Reply"))
+    shot, boxes = wait_cards(session, base, 1, name="toast")
+    short_card = boxes[0]
+    short = buttons_in(shot, short_card, (short_card[3] - short_card[1] - 40, short_card[3] - short_card[1] - 30))
+    assert len(short) == 1 and short[0][1] - short[0][0] < 100, "a label that fits makes a button that fits it"
+    close_notification(session, first)
+    wait_cards(session, base, 0, name="toasts")
+    notify(session, "Ada Lovelace", "Lunch at noon?", app="Mail", actions=("reply", LONG_ACTION))
+    shot, boxes = wait_cards(session, base, 1, name="toast")
+    session.screenshot("long-action-label")
+    card = boxes[0]
+    tall = card[3] - card[1]
+    assert tall - (short_card[3] - short_card[1]) >= 14, "the second line of the label makes the card taller"
+    # The button is the column wide (308 px), and 50 px high: 2 lines of 17 px and 16 px of room.
+    found = buttons_in(shot, card, (tall - 60, tall - 44))
+    assert len(found) == 1 and 304 <= found[0][1] - found[0][0] <= 312, found
+    session.log_report().assert_clean()
+
+
 def test_a_toast_stays_while_the_pointer_is_over_it_and_goes_when_it_leaves(start):
     session = start()
     base = baseline(session)

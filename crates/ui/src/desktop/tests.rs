@@ -1687,6 +1687,101 @@ fn the_history_shows_a_stack_and_an_empty_state() {
     let _ = button;
 }
 
+const LONG_ACTION: &str = "Reply to everyone and archive the whole conversation";
+
+fn card_long_action() -> Element {
+    let mut data = note(false);
+    data.actions = vec![
+        CardAction {
+            key: "reply".to_owned(),
+            label: LONG_ACTION.to_owned(),
+        },
+        CardAction {
+            key: "archive".to_owned(),
+            label: "Archive".to_owned(),
+        },
+    ];
+    notification_card(data).into_element()
+}
+
+/// `NotificationStack.qml:1189-1199` and `ActionButton.qml:30-31, 58-71` (`wrapLabel`): a button of a notification is as wide as
+/// its label and 8 px of padding either side, but at most the column's 308 px. A label that does not fit wraps, each line
+/// centred, with no limit on the lines, and the button is the text's height plus 16 px (at least 36). A label that fits stays one
+/// line of a 36 px button.
+#[test]
+fn a_card_button_whose_label_does_not_fit_wraps_it_in_the_columns_width_and_a_short_one_does_not() {
+    for scale in [1.0_f32, 2.0] {
+        let mut shot = render(
+            "card-long-action",
+            card_long_action,
+            (420.0, 360.0),
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let tree = shot.tree();
+        let buttons: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("DeskButton"))
+            .filter_map(|node| node.area)
+            .collect();
+        assert_eq!(
+            buttons.len(),
+            2,
+            "{scale}x: two buttons:\n{}",
+            tree.outline()
+        );
+        let (long, short) = (buttons[0], buttons[1]);
+        let text = area_of(&tree, None, Some(LONG_ACTION));
+        assert!(
+            (long.width() - 308.0).abs() < 0.05,
+            "{scale}x: the long button is {} wide, the column is 308:\n{}",
+            long.width(),
+            tree.outline()
+        );
+        assert!(
+            (text.width() - 292.0).abs() < 0.05,
+            "{scale}x: the text has the button less 2 x 8 px: {}",
+            text.width()
+        );
+        assert!(
+            text.height() > 2.0 * 16.0,
+            "{scale}x: the label wraps onto at least two lines: {} px high",
+            text.height()
+        );
+        assert!(
+            (long.height() - (text.height() + 16.0)).abs() < 0.05,
+            "{scale}x: the button is {} high, the text {} and 16 px of room",
+            long.height(),
+            text.height()
+        );
+        let archive = area_of(&tree, None, Some("Archive"));
+        assert!(
+            (short.width() - (archive.width() + 16.0)).abs() < 0.05
+                && (short.height() - 36.0).abs() < 0.05,
+            "{scale}x: a label that fits is one line of a 36 px button: {} x {}",
+            short.width(),
+            short.height()
+        );
+        // The last line is centred in the button, as `horizontalAlignment: Text.AlignHCenter` has it.
+        let bitmap = shot.bitmap();
+        let face = bitmap.at(long.min_x() + 4.0, long.min_y() + long.height() / 2.0);
+        let last = text.max_y() - 8.0;
+        let ink = bitmap
+            .extent(last, long.min_x() + 1.0, long.max_x() - 1.0, |c| {
+                !close(c, face, 40)
+            })
+            .expect("the last line has ink");
+        let middle = (ink.0 + ink.1) / 2.0;
+        let centre = long.min_x() + long.width() / 2.0;
+        assert!(
+            ink.1 - ink.0 < long.width() - 60.0 && (middle - centre).abs() <= 3.0,
+            "{scale}x: the last line spans {ink:?}, its middle {middle} where the button's is {centre}"
+        );
+    }
+}
+
 fn toast_card() -> Element {
     notification_card(note(false))
         .draw(ChromeDraw::Host)
