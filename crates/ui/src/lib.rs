@@ -116,7 +116,7 @@ pub mod prelude {
     };
     pub use crate::about::{AppInfo, app_menu};
     pub use crate::app::{Application, Title};
-    pub use crate::app_icon::{AppChoice, AppIcon, app_icon};
+    pub use crate::app_icon::{AppChoice, AppIcon, PixmapIcon, app_icon, pixmap_icon};
     pub use crate::charts::{
         Curve, Segment, Series, Unit, bar_chart, compass, day_arc, donut, line_chart, range_bar,
         ring, sparkline,

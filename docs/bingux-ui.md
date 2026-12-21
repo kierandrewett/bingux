@@ -3785,7 +3785,8 @@ load)` loads a `Resource<T>` in the background: it is `Loading`, then
   inherits, `hicolor`, then `/usr/share/pixmaps`; an absolute path is used as
   it is. Sizes are `IconSize::AppSmall` (20, in a dropdown), `IconSize::App`
   (32, in a row) and `IconSize::AppLarge` (64, at the head of a page). An icon that is not
-  found draws a tile with the generic application glyph.
+  found draws a tile with the generic application glyph. An icon an application hands over as pixels (a tray item's
+  pixmap) is `pixmap_icon(width, height, rgba, size)`: straight-alpha RGBA, row by row, drawn at the size's pixels.
 - **A subpage** is a route (`.route("network/wifi")` in the app's
   [route table](#navigation)), opened with `router.push(&location)`. The header
   shows a Back button and the route's title; Alt+Left, Escape over a menu and

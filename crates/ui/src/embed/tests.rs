@@ -1916,3 +1916,39 @@ fn a_popup_that_writes_state_its_opener_reads_wakes_the_opener_each_time() {
         shown = menu.pixels.clone();
     }
 }
+
+/// A page of one icon drawn from pixels.
+#[derive(PartialEq, Clone)]
+struct PixmapPage;
+
+impl Component for PixmapPage {
+    fn render(&self) -> impl IntoElement {
+        let pixels = [0xff, 0x7a, 0x00, 0xff].repeat(22 * 22);
+        crate::app_icon::pixmap_icon(22, 22, &pixels, IconSize::Control)
+    }
+}
+
+#[test]
+fn an_icon_made_from_pixels_is_drawn_in_its_colours() {
+    let mut root = EmbedRoot::new(
+        || PixmapPage.into_element(),
+        (40.0, 40.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    let mut orange = 0;
+    for _ in 0..100 {
+        settle(&mut root, &mut pixels);
+        // The buffer is BGRA or RGBA: orange is 255, 122, 0 read either way round.
+        orange = pixels
+            .chunks_exact(4)
+            .filter(|p| p[1] == 0x7a && ((p[0], p[2]) == (0, 0xff) || (p[0], p[2]) == (0xff, 0)))
+            .count();
+        if orange > 0 {
+            break;
+        }
+        std::thread::sleep(FRAME);
+    }
+    assert!(orange >= 100, "the 16 px icon has about 256 orange pixels, found {orange}");
+}

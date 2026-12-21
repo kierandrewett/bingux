@@ -714,7 +714,9 @@ fn tray_item(ctx: &Ctx, item: &TrayItem, selected: bool) -> bingux_ui::embed::vi
         Rc::clone(&actions),
     );
     let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key.clone());
-    let glyph = if item.icon.is_empty() {
+    let glyph = if let Some((width, height, pixels)) = &item.pixmap {
+        bingux_ui::app_icon::pixmap_icon(*width, *height, pixels, IconSize::Control).into_element()
+    } else if item.icon.is_empty() {
         bingux_ui::app_icon::app_icon("application-x-executable", IconSize::Control).into_element()
     } else {
         bingux_ui::app_icon::app_icon(item.icon.clone(), IconSize::Control).into_element()

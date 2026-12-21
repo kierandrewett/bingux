@@ -1266,9 +1266,16 @@ pub static ENTRIES: &[Entry] = &[
         name: "Application icons",
         category: Category::Icons,
         page: "Application icons",
-        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon; row(..).leading_app(name)",
+        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon; pixmap_icon(width, height, rgba, size) -> PixmapIcon; row(..).leading_app(name)",
         doc: "icons",
-        covers: &["AppIcon", "app_icon", "IconFile", "resolve"],
+        covers: &[
+            "AppIcon",
+            "app_icon",
+            "IconFile",
+            "resolve",
+            "PixmapIcon",
+            "pixmap_icon",
+        ],
         body: Body::States(icon_set::APP_ICON),
     },
     // ---- Containers --------------------------------------------------------
