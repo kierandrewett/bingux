@@ -13,7 +13,7 @@ use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
     Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, Paint, Radius, S2,
-    S3, S4, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded, w_full,
+    S3, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded, w_full,
 };
 use bingux_ui::surface::tokens_now;
 
@@ -28,6 +28,10 @@ pub const WIDTH: f64 = 384.0;
 const MOTION_MS: u64 = 120;
 /// The agenda card's height (`Theme.calendarAgendaHeight`).
 pub const AGENDA: f32 = 144.0;
+/// The row of weekday names (`DayOfWeekRow`: its 12 px text and the 6 px its style pads above and below).
+const WEEKDAYS: f32 = 27.0;
+/// The date heading: the weekday over the day and month, 12 px and 24 px text 4 px apart (`dateHeading`).
+const HEADING: f32 = 49.0;
 
 /// Names a month and a weekday the way the person's locale writes them.
 fn month_name(month: u8) -> String {
@@ -47,6 +51,7 @@ impl Component for Calendar {
         let actions = Rc::clone(self.ctx.actions());
         let today = view.today;
         let heading = rect()
+            .height(Size::px(HEADING))
             .tw(
                 &tokens,
                 &[flex_row(), items(Align::Center), w_full(), grow_children()],
@@ -107,6 +112,8 @@ impl Component for TodayButton {
         );
         rect().opacity(opacity).child(
             desk_button("Today", move |()| go.calendar(CalendarCommand::Today))
+                .short()
+                .horizontal_padding(S2)
                 .enabled(self.enabled),
         )
     }
@@ -117,9 +124,12 @@ fn month_card(view: &View, ctx: &Ctx) -> Element {
     let tokens = tokens_now();
     let period = {
         let broaden = Rc::clone(actions);
+        // `implicitHeight: 32` and `horizontalPadding: 8` on the heading and Today.
         let mut button = desk_button(view.title(&month_name(view.selected.month)), move |()| {
             broaden.calendar(CalendarCommand::Broaden)
         })
+        .short()
+        .horizontal_padding(S2)
         .flat()
         .align_left();
         if view.level >= 3 {
@@ -179,7 +189,7 @@ fn month_card(view: &View, ctx: &Ctx) -> Element {
                 flex_col(),
                 gap(S2),
                 w_full(),
-                p(S4),
+                p(S3),
                 clip(),
                 rounded(Radius::Card),
                 bg(Paint::Desk(DeskPaint::Elevated)),
@@ -225,6 +235,7 @@ impl Component for DayGrid {
             .children((0..7).map(|column| {
                 rect()
                     .width(Size::flex(1.0))
+                    .height(Size::px(WEEKDAYS))
                     .tw(&tokens, &[bingux_ui::style::center()])
                     .child(DESK_CAPTION.label(&tokens, first.plus(column).short()))
                     .into_element()
@@ -487,7 +498,7 @@ fn period_grid(view: &View, actions: &Rc<dyn Actions>) -> Element {
     rect()
         .tw(&tokens, &[flex_col(), w_full()])
         .spacing(6.0)
-        .height(Size::px(240.0 + 20.0))
+        .height(Size::px(240.0 + WEEKDAYS + 8.0))
         .children(rows)
         .into_element()
 }
@@ -637,25 +648,27 @@ impl Component for EventRow {
 pub fn size(view: &View) -> (f64, f64) {
     let _ = (space::POPUP_PAD, DESK_HEADING);
     let _ = view;
-    // padding 16; date heading 52; month card 16 + 32 + 8 + (18 + 8 + 240) + 16; agenda heading 36 (`controlHeight` and `spaceSmall`);
+    // padding 16; date heading 49; month card 12 + 32 + 8 + 27 + 8 + 240 + 12; agenda heading 36 (`controlHeight` and `spaceSmall`);
     // agenda card 144; a gap of 12 (`Theme.padding`) between the four parts.
     let height = 16.0
-        + 52.0
+        + HEADING
         + 12.0
-        + (16.0 + 32.0 + 8.0 + 18.0 + 8.0 + 240.0 + 16.0)
+        + (12.0 + 32.0 + 8.0 + WEEKDAYS + 8.0 + 240.0 + 12.0)
         + 12.0
         + 36.0
         + 12.0
-        + 144.0
+        + AGENDA
         + 16.0;
-    (WIDTH, height)
+    (WIDTH, f64::from(height))
 }
 
-/// The popup's inset: 16 px round the content.
+/// The popup's inset: 16 px from the popup's outer edge to the content, of which the card's own 1 px edge is the first (`contentPadding`
+/// is measured from the outline in `ShellPopup.qml`).
 pub fn padded(content: impl IntoElement) -> Element {
     let tokens = tokens_now();
     rect()
-        .tw(&tokens, &[p(space::POPUP_PAD), w_full()])
+        .tw(&tokens, &[w_full()])
+        .padding(space::POPUP_PAD.fixed_px() - space::EDGE.fixed_px())
         .child(content)
         .into_element()
 }

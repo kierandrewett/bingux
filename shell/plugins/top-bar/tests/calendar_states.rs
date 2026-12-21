@@ -9,15 +9,14 @@ use bingux_ui::embed::Scheme;
 mod common;
 use common::Calendar;
 
-/// The agenda card inside the popup, as the layout puts it: the card's 1 px edge and the popup's 16 px padding in from the popup's
-/// sides, 350 px wide and 144 px high, under the date heading (52 px), the month card (338 px) and the agenda heading (36 px), each
-/// followed by a 12 px gap (`ui::calendar::size`).
-const EDGE: usize = 1;
+/// The agenda card inside the popup, as the layout puts it: 16 px in from the popup's sides (the card's 1 px edge and 15 px of
+/// padding), 352 px wide and 144 px high, under the date heading (49 px), the month card (339 px) and the agenda heading (36 px),
+/// each followed by a 12 px gap (`ui::calendar::size`).
 const POPUP_PAD: usize = 16;
-const CARD_X: usize = EDGE + POPUP_PAD;
+const CARD_X: usize = POPUP_PAD;
 const CARD_WIDTH: usize = 384 - 2 * CARD_X;
 const CARD_HEIGHT: usize = 144;
-const CARD_TOP: usize = EDGE + POPUP_PAD + (52 + 12) + (338 + 12) + (36 + 12);
+const CARD_TOP: usize = POPUP_PAD + (49 + 12) + (339 + 12) + (36 + 12);
 
 /// How far a pixel's three channels, added up, differ from the card's own colour for it to count as drawn.
 const INK: i32 = 90;
@@ -162,7 +161,7 @@ fn an_empty_agenda_is_a_row_with_the_glyph_left_of_left_aligned_text() {
                 "{state} in {name}: glyph columns {:?} rows {:?}, text columns {:?}, lines {:?}, peaks glyph {:?} lines {:?}",
                 m.glyph, m.glyph_rows, m.text, m.lines, m.glyph_peak, m.line_peaks
             );
-            // The spinner is a comet that turns: only the glyphs that stand still are measured for their box and their colour.
+            // The spinner's half arc turns: only the glyphs that stand still are measured for their box and their colour.
             let turns = state == "loading";
             if !turns {
                 // 12 px from the card's edge to the glyph's box, the glyph 16 px wide and drawn inside it.
