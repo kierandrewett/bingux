@@ -1052,6 +1052,10 @@ pub const SWITCHER: &[Spec] = &[
     }),
 ];
 
+/// A dialog specimen's width: the page's column leaves 383 px inside the stage, and the shell's dialog is 420 (480 for the
+/// introduction), so the specimens are narrower than the card is.
+const DIALOG_SPECIMEN_WIDTH: f32 = 380.0;
+
 pub const DIALOG: &[Spec] = &[
     Spec::forced("A danger dialog: the safe button has the keyboard", || {
         on_stage(
@@ -1062,16 +1066,23 @@ pub const DIALOG: &[Spec] = &[
             .danger()
             .secondary("Wait", |()| {})
             .primary("Force Quit", |()| {})
+            // ui-lint: allow(the specimen fits the page's column)
+            .width(DIALOG_SPECIMEN_WIDTH)
             .draw(ChromeDraw::Tree),
         )
     }),
     Spec::forced("A disabled primary button", || {
         on_stage(
-            desk_dialog("Save the changes?", "They are lost if you close without saving.")
-                .secondary("Cancel", |()| {})
-                .primary("Save", |()| {})
-                .primary_enabled(false)
-                .draw(ChromeDraw::Tree),
+            desk_dialog(
+                "Save the changes?",
+                "They are lost if you close without saving.",
+            )
+            .secondary("Cancel", |()| {})
+            .primary("Save", |()| {})
+            .primary_enabled(false)
+            // ui-lint: allow(the specimen fits the page's column)
+            .width(DIALOG_SPECIMEN_WIDTH)
+            .draw(ChromeDraw::Tree),
         )
     }),
     Spec::forced("A list of shortcuts, as the first-login card has", || {
@@ -1087,25 +1098,33 @@ pub const DIALOG: &[Spec] = &[
             ])
             .secondary("Open Settings", |()| {})
             .primary("Got it", |()| {})
-            .width(480.0)
+            // ui-lint: allow(the specimen fits the page's column, 383 px inside the stage, the card is 420 or 480 in the shell)
+            .width(DIALOG_SPECIMEN_WIDTH)
             .draw(ChromeDraw::Tree),
         )
     }),
-    Spec::forced("A title and a body and no buttons: the move and resize hint", || {
-        on_stage(
-            desk_dialog(
-                "Move",
-                "Arrow keys move the window. Return keeps it, Escape puts it back.",
+    Spec::forced(
+        "A title and a body and no buttons: the move and resize hint",
+        || {
+            on_stage(
+                desk_dialog(
+                    "Move",
+                    "Arrow keys move the window. Return keeps it, Escape puts it back.",
+                )
+                // ui-lint: allow(the specimen fits the page's column)
+                .width(DIALOG_SPECIMEN_WIDTH)
+                .draw(ChromeDraw::Tree),
             )
-            .draw(ChromeDraw::Tree),
-        )
-    }),
+        },
+    ),
     Spec::forced("Flat palette: opaque, no shadow", || {
         on_flat_stage(
             desk_dialog("Quit the application?", "Unsaved work is lost.")
                 .danger()
                 .secondary("Wait", |()| {})
                 .primary("Force Quit", |()| {})
+                // ui-lint: allow(the specimen fits the page's column)
+                .width(DIALOG_SPECIMEN_WIDTH)
                 .draw(ChromeDraw::Tree),
         )
     }),

@@ -230,6 +230,42 @@ ALLOWED: list[dict] = [
         "why": "A menu is at most 30 % of its output wide and at least 220 px in this component (TrayMenu.qml:24-31); the phone window's 30 % is 117 px, so the card is 220 px and the longest label of the window menu is cut by the row's ElideRight (TrayMenu.qml:255).",
     },
     {
+        "rule": "value-ellipsised",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r'Label #\d+ "A window with a rather long title',
+        "why": "The switcher specimen of a title longer than its card: the card is as wide as its picture and the title is cut with an ellipsis on one line (WindowSwitcher.qml:604), on purpose.",
+    },
+    {
+        "rule": "outside-parent",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r"DeskDialog #\d+ ",
+        "why": "The dialog is a desktop card (380 px as a specimen, 420 in the shell, ShellDialogCard.qml:402) and the page's column in these windows is narrower than the card: the column clips what hangs out of it.",
+    },
+    {
+        "rule": "value-ellipsised",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r"DeskDialog",
+        "why": "The same: the dialog's text and buttons are laid out for the card's width, and the part that hangs out of a narrower column is clipped by it.",
+    },
+    {
+        "rule": "hidden-label",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r"DeskButton",
+        "why": "The same: a dialog button at the card's far end lies beyond a narrower column's edge and is clipped away.",
+    },
+    {
+        "rule": "radius-concentric",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r"DeskDialog > DeskButton",
+        "why": "ShellDialogCard.qml has a 24 px card, 12 px of padding and ActionButton.qml's 8 px buttons: the QML's numbers, which are not concentric (12 would be).",
+    },
+    {
+        "rule": "off-scale-spacing",
+        "capture": r"^taxonomy:containers_desktop-surfaces\.phone",
+        "where": r"DisplayLabel",
+        "why": "The display label is 20 px of padding on every side (IdentifySurface.qml:246); the page pins the desktop's regular density, where 20 is a Space step, and only the lint's phone capture reads it at compact density.",
+    },
+    {
         "rule": "dead-space",
         "capture": r"^popup-sound-effects",
         "where": r'Dialog #\d+ "Effects"',
