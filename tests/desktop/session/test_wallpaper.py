@@ -71,9 +71,17 @@ def covered(picture: Path, width: int, height: int) -> np.ndarray:
     return np.asarray(scaled.crop((left, top, left + width, top + height)))
 
 
-def difference(shot, expected: np.ndarray) -> float:
-    """The mean absolute difference per channel, in levels, between a screenshot and what it should show."""
-    pixels = shot.pixels[..., :3].astype(np.int16)
+def difference(shot, expected: np.ndarray, at: tuple[int, int] | None = None) -> float:
+    """The mean absolute difference per channel, in levels, between what a screenshot shows and what it should show.
+
+    By default `expected` is the whole screenshot, and a screenshot of another size is as far from it as can be. With `at` (x, y)
+    it is the part of the screenshot whose top left corner is there: one output of several."""
+    pixels = shot.pixels[..., :3]
+    if at is not None:
+        left, top = at
+        height, width = expected.shape[:2]
+        pixels = pixels[top : top + height, left : left + width]
+    pixels = pixels.astype(np.int16)
     if pixels.shape != expected.shape:
         return 255.0
     return float(np.abs(pixels - expected.astype(np.int16)).mean())
@@ -139,14 +147,19 @@ def physical(session: Session, scale: float = 1.0) -> tuple[int, int]:
 
 
 def wait_for_picture(
-    session: Session, expected: np.ndarray, tolerance: float = 3.0, timeout: float = 30.0, what: str = "the picture"
+    session: Session,
+    expected: np.ndarray,
+    tolerance: float = 3.0,
+    timeout: float = 30.0,
+    what: str = "the picture",
+    at: tuple[int, int] | None = None,
 ):
-    """Poll screenshots until one is within `tolerance` levels of `expected`; return it."""
+    """Poll screenshots until one is within `tolerance` levels of `expected` (at `at`, see `difference`); return it."""
     latest = {}
 
     def close():
         shot = session.capture()
-        latest["difference"] = difference(shot, expected)
+        latest["difference"] = difference(shot, expected, at)
         latest["shot"] = shot
         return shot if latest["difference"] <= tolerance else None
 
@@ -464,14 +477,16 @@ def test_a_second_output_gets_the_picture_and_its_own_menu(start, plugin_stack):
     session.run([str(tool), "add", "800", "600", "100"])
     session.wait_until(lambda: len(session._objects("output")) == 2, 20, "the second output")
     session.relayout()
-    time.sleep(2.0)
-    left, top, width, height = session.size
-    shot = session.capture()
+    shot = wait_for_picture(
+        session,
+        covered(pictures / "a.png", 800, 600),
+        tolerance=4.0,
+        timeout=60.0,
+        what="the picture on the second output",
+        at=(first_width, 0),
+    )
     session.screenshot("two-outputs")
-    second = shot.pixels[:, first_width:, :3]
-    assert second.shape[1] == 800 and not (second.std() < 3.0), "the second output shows a picture"
-    expected = covered(pictures / "a.png", 800, 600)
-    assert float(np.abs(second[:600].astype(np.int16) - expected.astype(np.int16)).mean()) <= 4.0
+    assert shot.size[0] == first_width + 800, "the second output is beside the first"
 
     before = session.settled()
     box, _ = open_menu(session, before, first_width + 200, 150)
