@@ -971,7 +971,7 @@ mod tab_tests {
 
     /// The editor's focusable surface, outside the dialog's trap. A dialog's
     /// result callback focuses it, as the editor does after a file is chosen.
-    const EDITOR: AccessibilityId = AccessibilityId(0x0ED1_70);
+    const EDITOR: AccessibilityId = AccessibilityId(0x000E_D170);
 
     /// Root for the result test: it provides the tokens the window host reads.
     #[derive(PartialEq)]

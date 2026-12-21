@@ -327,7 +327,7 @@ impl Component for MediaCard {
                     .width(Size::flex(1.0))
                     .horizontal()
                     .main_align(Alignment::End)
-                    .maybe_child(state.length.map(|length| time(length))),
+                    .maybe_child(state.length.map(time)),
             );
         let selector = (self.players > 1).then(|| {
             let ident = TextStyle { ..DESK_CAPTION };

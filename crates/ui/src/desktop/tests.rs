@@ -58,10 +58,15 @@ enum Scoping {
     Flat,
 }
 
-#[derive(PartialEq)]
 struct ScopedRoot {
     build: fn() -> Element,
     scoping: Scoping,
+}
+
+impl PartialEq for ScopedRoot {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.build, other.build) && self.scoping == other.scoping
+    }
 }
 
 impl Component for ScopedRoot {
@@ -157,28 +162,6 @@ impl Shot {
     /// The layout the frame was drawn from: the area of each node in logical pixels.
     fn tree(&mut self) -> crate::inspector::snapshot::Snapshot {
         crate::inspector::snapshot::Snapshot::capture_headless(self.shot.runner(), self.scale)
-    }
-
-    /// The frame as rows of RGB, with its width and height in device pixels.
-    fn frame(&mut self) -> (usize, usize, Vec<[u8; 3]>) {
-        let png = self.shot.runner().render();
-        let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
-        let mut surface =
-            raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
-        surface.canvas().draw_image(&image, (0, 0), None);
-        let info = surface.canvas().image_info();
-        let row = info.min_row_bytes();
-        let mut bytes = vec![0u8; info.compute_byte_size(row)];
-        assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
-        let (width, height) = (image.width() as usize, image.height() as usize);
-        let mut pixels = Vec::with_capacity(width * height);
-        for y in 0..height {
-            for x in 0..width {
-                let at = y * row + x * 4;
-                pixels.push([bytes[at + 2], bytes[at + 1], bytes[at]]);
-            }
-        }
-        (width, height, pixels)
     }
 
     fn hover(&mut self, x: f32, y: f32) {
@@ -1477,9 +1460,26 @@ fn area_of(
 /// 73 px wide with its ink 11 px in from each edge; here the text engine's own width of the label adds to the same 24 px.
 #[test]
 fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
-    let cases: [(&str, fn() -> Element, &str, f32, f32, f32); 5] = [
-        ("clear all", button_clear_all, "Clear all", 12.0, 0.0, 36.0),
-        (
+    /// One button of the table: what it is, how to make it, its label, its padding on each side, the glyphs' room and its height.
+    struct Case {
+        what: &'static str,
+        build: fn() -> Element,
+        text: &'static str,
+        padding: f32,
+        glyphs: f32,
+        height: f32,
+    }
+    let case = |what, build, text, padding, glyphs, height| Case {
+        what,
+        build,
+        text,
+        padding,
+        glyphs,
+        height,
+    };
+    let cases = [
+        case("clear all", button_clear_all, "Clear all", 12.0, 0.0, 36.0),
+        case(
             "reply with 8 px of padding",
             button_reply,
             "Reply",
@@ -1487,7 +1487,7 @@ fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
             0.0,
             36.0,
         ),
-        (
+        case(
             "refresh with an icon",
             button_refresh,
             "Refresh",
@@ -1495,8 +1495,8 @@ fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
             24.0,
             36.0,
         ),
-        ("primary", button_primary, "Connect", 12.0, 0.0, 36.0),
-        (
+        case("primary", button_primary, "Connect", 12.0, 0.0, 36.0),
+        case(
             "the control centre's primary button",
             button_customise,
             "Customise controls\u{2026}",
@@ -1505,7 +1505,15 @@ fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
             36.0,
         ),
     ];
-    for (what, build, text, padding, glyphs, height) in cases {
+    for Case {
+        what,
+        build,
+        text,
+        padding,
+        glyphs,
+        height,
+    } in cases
+    {
         for scale in [1.0_f32, 2.0] {
             let mut shot = render(
                 "button-width",
