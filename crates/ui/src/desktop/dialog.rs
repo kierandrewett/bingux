@@ -34,6 +34,7 @@ pub fn desk_dialog(title: impl Into<String>, body: impl Into<String>) -> DeskDia
         primary_enabled: true,
         focus_primary: None,
         content: None,
+        rows: Vec::new(),
         width: DIALOG_WIDTH,
         draw: ChromeDraw::Host,
         on_dismiss: EventHandler::new(|_: ()| {}),
@@ -52,6 +53,7 @@ pub struct DeskDialog {
     primary_enabled: bool,
     focus_primary: Option<bool>,
     content: Option<Element>,
+    rows: Vec<(String, String)>,
     width: f32,
     draw: ChromeDraw,
     on_dismiss: EventHandler<()>,
@@ -98,6 +100,18 @@ impl DeskDialog {
     /// Content between the body and the buttons.
     pub fn content(mut self, content: impl Into<Element>) -> Self {
         self.content = Some(content.into());
+        self
+    }
+
+    /// A list of shortcuts under the body, one [`desk_dialog_row`] for each `(keys, what they do)`, after the content.
+    pub fn rows(
+        mut self,
+        rows: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>,
+    ) -> Self {
+        self.rows = rows
+            .into_iter()
+            .map(|(keys, text)| (keys.into(), text.into()))
+            .collect();
         self
     }
 
@@ -181,6 +195,15 @@ impl Component for DeskDialog {
                 rect()
                     .tw(&tokens, &[w_full(), flex_col(), gap(S2)])
                     .child(content)
+            }))
+            .maybe_child((!self.rows.is_empty()).then(|| {
+                rect()
+                    .tw(&tokens, &[w_full(), flex_col(), gap(S2)])
+                    .children(
+                        self.rows
+                            .iter()
+                            .map(|(keys, text)| desk_dialog_row(keys.clone(), text.clone()).into_element()),
+                    )
             }))
             .maybe_child(buttons);
         let card = rect()
