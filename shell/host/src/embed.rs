@@ -629,3 +629,66 @@ impl PopupBackend for EmbedPopups {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use bingux_ui::embed::view::{
+        ChildrenExt, ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData,
+        Size, rect,
+    };
+
+    use super::*;
+
+    /// The buttons a root heard, by the name freya gives them.
+    fn heard(secondary: bool, pressed: &[Button]) -> Vec<String> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&log);
+        let mut content = EmbedContent::new(
+            move || {
+                let sink = Rc::clone(&sink);
+                rect()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .on_pointer_down(move |event: Event<PointerEventData>| {
+                        sink.borrow_mut()
+                            .push(format!("{:?}", event.data().button()));
+                    })
+                    .into_element()
+            },
+            (100.0, 100.0),
+            1.0,
+            Appearance::default(),
+        );
+        content.forward_secondary_buttons(secondary);
+        let caps = Caps::default();
+        content.resize(100.0, 100.0, 1.0, &caps);
+        let mut frame = Frame::new(100, 100);
+        content.render(&mut frame);
+        for button in pressed {
+            content.input(&Input::PointerMove { x: 50.0, y: 50.0 });
+            content.input(&Input::PointerButton {
+                x: 50.0,
+                y: 50.0,
+                button: *button,
+                pressed: true,
+            });
+            content.tick(Instant::now());
+        }
+        let heard = log.borrow().clone();
+        heard
+    }
+
+    #[test]
+    fn a_root_that_asks_for_them_hears_the_right_and_middle_buttons() {
+        let heard = heard(true, &[Button::Left, Button::Right, Button::Middle]);
+        assert_eq!(heard, ["Some(Left)", "Some(Right)", "Some(Middle)"]);
+    }
+
+    #[test]
+    fn a_root_that_does_not_ask_hears_the_primary_button_only() {
+        let heard = heard(false, &[Button::Left, Button::Right, Button::Middle]);
+        assert_eq!(heard, ["Some(Left)"]);
+    }
+}
