@@ -197,7 +197,7 @@ def path(start: tuple[int, int], end: tuple[int, int], steps: int = 24) -> list[
 
 
 def window_properties(session: Session, app: str) -> dict | None:
-    """The first window of `app` as `gnoblinctl window get` shows it (its list entry has no minimised flag)."""
+    """The first window of `app` as `gnoblinctl window get` shows it."""
     for item in session._gnoblin_json("window", "list").get("objects", []):
         if item.get("properties", {}).get("app_id") == app:
             full = session._gnoblin_json("window", "get", str(item["id"]))
@@ -205,15 +205,25 @@ def window_properties(session: Session, app: str) -> dict | None:
     return None
 
 
-def is_minimised(session: Session, app: str) -> bool:
+def is_shown(session: Session, app: str) -> bool:
+    """Whether the first window of `app` is on the screen: its top left (title bar and the first rows) is not one flat colour.
+
+    The window's properties do not say whether it is minimised (`gnoblinctl window get` has no such key), so this looks at the
+    pixels, as a person would; a minimised window leaves the empty desktop behind."""
     properties = window_properties(session, app)
-    return bool(properties and (properties.get("minimized") or properties.get("minimised")))
+    if properties is None:
+        return False
+    x, y = int(properties["x"]), int(properties["y"])
+    box = (x, max(0, y - 28), x + min(int(properties["width"]), 300), y + 60)
+    return not session.capture().is_blank(box, spread=6)
 
 
 def wait_minimised(session: Session, app: str, want: bool, timeout: float = 10.0) -> None:
+    """Waits until the window of `app` is gone from the screen (`want`) or back on it."""
     try:
-        session.wait_until(lambda: apps_windows(session, app) and is_minimised(session, app) == want, timeout, f"{app} minimised={want}")
+        session.wait_until(lambda: apps_windows(session, app) and is_shown(session, app) != want, timeout, f"{app} minimised={want}")
     except TimeoutError:
+        session.screenshot(f"{app}-not-minimised-{want}")
         raise TimeoutError(f"{app} is not minimised={want}: {window_properties(session, app)}") from None
 
 
@@ -440,11 +450,11 @@ def test_the_window_row_of_the_app_menu_has_its_own_menu_that_minimises_and_a_bu
     session.click(*more)
     session.screenshot("window-menu")
     session.wait_until(lambda: changed_box(before, session.capture(), (0, 0, session.size[2], session.size[3])), 10, "the window menu")
-    shot = session.settled()
-    # "Minimise" is its first row.
-    menu_box = changed_box(before, shot, (0, 0, session.size[2], int(geometry.top)))
-    assert menu_box is not None
-    session.click((menu_box[0] + menu_box[2]) // 2, menu_box[1] + 1 + 8 + 19)
+    session.settled()
+    # The window menu opens upward from the button, its bottom edge at the button's: Minimise is its first row (4 rows and a
+    # separator are 185 px, then 1 + 8 + 19 to the middle of the first).
+    session.screenshot("window-menu-open")
+    session.click(more[0] + 60, more[1] + 1 - 185 + 1 + 8 + 19)
     wait_minimised(session, "alpha", True)
 
 
