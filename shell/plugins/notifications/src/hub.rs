@@ -2,11 +2,12 @@
 //!
 //! A toast is a free card of the host ([`PopupSpec::free`]): its own node, tight to the card, over the desktop with
 //! nothing round it, so a click beside it reaches the window beneath. Sliding in and out and re-flowing are the
-//! compositor's timed writes on the node; the expiry ring, hover and swipe are the card's own. The history centre is one
-//! modal popup with the list in it.
+//! compositor's timed writes on the node; the expiry ring, hover and swipe are the card's own. The toasts sit in a column
+//! under the bar that scrolls when it is taller than the output allows: each toast is cut to the column's viewport
+//! ([`PopupSpec::clip`]) and the wheel moves them all. The history centre is one modal popup with the list in it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ use bingux_ui::theme::Tokens;
 
 use crate::model::{Change, Entry, Incoming, Model};
 use crate::view::{
-    Cmd, HistoryView, Measured, Sink, ToastView, card_data, history_root, toast_root,
+    Cmd, HistoryView, Measured, Sink, ToastView, Wheel, card_data, history_root, toast_root,
 };
 
 /// The card's width and the gap to the screen edge, `Theme.notificationWidth` and `Theme.padding`.
@@ -45,6 +46,15 @@ pub const RING_TICK: Duration = Duration::from_millis(40);
 pub const HISTORY_GUTTER: f64 = 12.0;
 pub const HISTORY_WIDTH: f64 = CARD + 2.0 * HISTORY_GUTTER;
 const GUESS: f64 = 115.0;
+/// The room under the last toast of the column (`NotificationStack.bottomInset`).
+const BOTTOM_INSET: f64 = 16.0;
+/// What the column leaves of the output's height: the bar and its gap above, `Theme.padding` below.
+const STACK_ROOM: f64 = 52.0;
+/// How far the wheel moves the column or the list per notch, and how long the column takes to get there.
+pub const WHEEL_NOTCH: f64 = 160.0;
+pub const WHEEL_MOTION: Duration = Duration::from_millis(110);
+/// What the compositor's scroll axis reports for one notch of a wheel.
+const AXIS_PER_NOTCH: f64 = 15.0;
 
 /// What the hub tells the rest of the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +79,13 @@ pub trait Backend {
     fn output(&self) -> Option<Rect>;
     /// Wants `hub.advance` called at `at` (replaces the last wish); `None` when nothing is due.
     fn wake_at(&self, at: Option<Instant>);
+    /// Whether a click on the card of `entry` can raise a window of its application or start the application, so that a
+    /// card with no default action of its own still does something.
+    fn can_activate(&self, entry: &Entry) -> bool;
+    /// Gives the keyboard focus to a window of the application of `entry` and raises it; whether there was one.
+    fn raise(&self, entry: &Entry) -> bool;
+    /// Starts the application of `entry`; whether it is known.
+    fn launch(&self, entry: &Entry) -> bool;
 }
 
 /// How the shell's motion is: the compositor's reduced-motion setting and the renderer's palette are known when the first
@@ -84,7 +101,9 @@ struct Toast {
     popup: PopupId,
     view: Shared<ToastView>,
     height: f64,
-    /// Where its top is, once placed.
+    /// Its top in the column, once placed: the first toast is at 0.
+    pos: f64,
+    /// Where its top is on the output (the bar, then the column, less what the column is scrolled), once placed.
     y: Option<f64>,
     leaving: bool,
     offset: f32,
@@ -108,6 +127,14 @@ struct Core {
     next_ring: Option<Instant>,
     look: Motion_,
     appearance: Appearance,
+    /// Whether a click on a card does something, by key: refreshed when the cards change and when the pointer comes over one.
+    clickable: HashMap<String, bool>,
+    /// How far the column of toasts is scrolled: where its top will be once the wheel's motion ends.
+    scroll: f64,
+    /// The rectangle the toasts are cut to, as last told to the host.
+    clip: Option<Rect>,
+    /// "Clear all" was pressed: when the cards have slid out and are removed.
+    clearing_until: Option<Instant>,
     me: std::rc::Weak<Hub>,
 }
 
@@ -159,6 +186,16 @@ pub fn toast_look(appearance: &Appearance, flat: bool) -> Look {
     }
 }
 
+/// How many pixels the tree scrolls per notch (`BINGUX_WHEEL_STEP`, 64 by default), which sets how much the history's wheel
+/// is scaled to move [`WHEEL_NOTCH`].
+fn tree_wheel_step() -> f64 {
+    std::env::var("BINGUX_WHEEL_STEP")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map_or(64.0, |v| v.clamp(8.0, 400.0))
+}
+
 impl Hub {
     pub fn new(session: &str, backend: Rc<dyn Backend>, appearance: Appearance) -> Rc<Self> {
         Rc::new_cyclic(|me| Self {
@@ -176,9 +213,24 @@ impl Hub {
                     flat: false,
                 },
                 appearance,
+                clickable: HashMap::new(),
+                scroll: 0.0,
+                clip: None,
+                clearing_until: None,
                 me: me.clone(),
             }),
         })
+    }
+
+    /// The popups of the toasts that are not leaving, newest first.
+    pub fn toast_popups(&self) -> Vec<PopupId> {
+        self.core
+            .borrow()
+            .toasts
+            .iter()
+            .filter(|t| !t.leaving)
+            .map(|t| t.popup)
+            .collect()
     }
 
     /// The host is up: cards can be opened.
@@ -210,6 +262,11 @@ impl Hub {
 
     pub fn do_not_disturb(&self) -> bool {
         self.core.borrow().model.do_not_disturb
+    }
+
+    /// The user has been idle for two minutes, or is back: what arrives while they are away stays on screen.
+    pub fn set_away(&self, away: bool) {
+        self.core.borrow_mut().model.set_away(away);
     }
 
     /// The keys of the toasts on screen, newest first.
@@ -252,6 +309,7 @@ impl Hub {
     pub fn dismiss_all(&self, now: Instant) {
         let (ids, changes) = {
             let mut core = self.core.borrow_mut();
+            core.clearing_until = None;
             let keys: Vec<String> = core.model.entries.iter().map(|e| e.key.clone()).collect();
             let mut ids = Vec::new();
             let mut changes = Vec::new();
@@ -274,9 +332,46 @@ impl Hub {
         }
     }
 
+    /// "Clear all": the cards slide out, and are removed when they are gone.
+    fn clear_all(&self, now: Instant) {
+        {
+            let mut core = self.core.borrow_mut();
+            if core.model.entries.is_empty() || core.clearing_until.is_some() {
+                return;
+            }
+            if !core.look.reduced {
+                core.clearing_until = Some(now + TOAST_MOTION);
+            }
+        }
+        if self.core.borrow().clearing_until.is_none() {
+            self.dismiss_all(now);
+            return;
+        }
+        self.refresh_history();
+        self.schedule(now);
+    }
+
     // ---- toasts -----------------------------------------------------------------------------------------------------
 
+    /// Whether a click on `entry`'s card does something: the sender's default action, or a window to raise, or an
+    /// application to start.
+    fn clickable_of(core: &Core, entry: &Entry) -> bool {
+        entry.default_action || core.backend.can_activate(entry)
+    }
+
+    fn refresh_clickable(&self) {
+        let mut core = self.core.borrow_mut();
+        let fresh: HashMap<String, bool> = core
+            .model
+            .entries
+            .iter()
+            .map(|e| (e.key.clone(), Self::clickable_of(&core, e)))
+            .collect();
+        core.clickable = fresh;
+    }
+
     fn apply(&self, changes: Vec<Change>, now: Instant) {
+        self.refresh_clickable();
         for change in changes {
             match change {
                 Change::Toast(key) => self.show_toast(&key, now),
@@ -288,7 +383,7 @@ impl Hub {
                 Change::Updated(key) => self.refresh_toast(&key, now),
             }
         }
-        self.relayout(now);
+        self.relayout();
         self.refresh_history();
         let (count, text) = {
             let core = self.core.borrow();
@@ -306,7 +401,10 @@ impl Hub {
     fn toast_view(core: &Core, entry: &Entry, offset: f32, now: Instant) -> ToastView {
         ToastView {
             key: entry.key.clone(),
-            data: card_data(entry),
+            data: card_data(
+                entry,
+                core.clickable.get(&entry.key).copied().unwrap_or(false),
+            ),
             elapsed: entry.elapsed(now),
             offset,
             flat: core.look.flat,
@@ -321,7 +419,7 @@ impl Hub {
         if let Some(at) = core.toasts.iter().position(|t| t.key == key) {
             // Sent again: the same card, new text, and its time starts over.
             let offset = core.toasts[at].offset;
-            if let Some(view) = Self::toast_view_of(&core.model, key, offset, core.look.flat, now) {
+            if let Some(view) = Self::toast_view_of(&core, key, offset, now) {
                 core.toasts[at].view.set(view);
             }
             return;
@@ -341,7 +439,6 @@ impl Hub {
             let build_key = key_owned.clone();
             let cell = height.clone();
             handle.open_popup_with({
-                let handle = handle.clone();
                 let me = me.clone();
                 move || {
                     let hub = me.upgrade()?;
@@ -349,6 +446,7 @@ impl Hub {
                     let mut spec = PopupSpec::new("bingux-toast", rect, (rect.width, rect.height));
                     spec.rect = Some(rect);
                     spec.free = true;
+                    spec.clip = hub.clip_now();
                     spec.keyboard = false;
                     spec.close_on_escape = false;
                     spec.look = look;
@@ -360,7 +458,7 @@ impl Hub {
                     );
                     let report_me = me.clone();
                     let report_key = build_key.clone();
-                    let _ = handle;
+                    let wheel_me = me.clone();
                     Some((
                         spec,
                         Box::new(Measured {
@@ -373,6 +471,11 @@ impl Hub {
                                 }
                             }),
                             on_key: None,
+                            wheel: Wheel::Taken(Box::new(move |axis| {
+                                if let Some(hub) = wheel_me.upgrade() {
+                                    hub.wheel(axis);
+                                }
+                            })),
                         }) as Box<dyn Content>,
                     ))
                 }
@@ -385,35 +488,25 @@ impl Hub {
                 popup,
                 view,
                 height: GUESS,
+                pos: 0.0,
                 y: None,
                 leaving: false,
                 offset: 0.0,
             },
         );
+        // The new card is cut to the whole room until the next layout narrows every card to the column.
+        core.clip = None;
     }
 
-    fn toast_view_of(
-        model: &Model,
-        key: &str,
-        offset: f32,
-        flat: bool,
-        now: Instant,
-    ) -> Option<ToastView> {
-        let entry = model.get(key)?;
-        Some(ToastView {
-            key: key.to_owned(),
-            data: card_data(entry),
-            elapsed: entry.elapsed(now),
-            offset,
-            flat,
-        })
+    fn toast_view_of(core: &Core, key: &str, offset: f32, now: Instant) -> Option<ToastView> {
+        let entry = core.model.get(key)?;
+        Some(Self::toast_view(core, entry, offset, now))
     }
 
     fn refresh_toast(&self, key: &str, now: Instant) {
         let core = self.core.borrow();
         if let Some(toast) = core.toasts.iter().find(|t| t.key == key)
-            && let Some(view) =
-                Self::toast_view_of(&core.model, key, toast.offset, core.look.flat, now)
+            && let Some(view) = Self::toast_view_of(&core, key, toast.offset, now)
         {
             toast.view.set(view);
         }
@@ -433,9 +526,9 @@ impl Hub {
         ))
     }
 
-    /// Where a toast's top is in a stack of the toasts that are not leaving.
+    /// Where a toast's top is on the output, in a column of the toasts that are not leaving, as scrolled now.
     fn stack_y(core: &Core, key: &str) -> f64 {
-        let mut y = TOP;
+        let mut y = TOP - core.scroll;
         for toast in core.toasts.iter().filter(|t| !t.leaving) {
             if toast.key == key {
                 return y;
@@ -445,9 +538,70 @@ impl Hub {
         y
     }
 
+    // ---- the column's viewport and scroll ---------------------------------------------------------------------------
+
+    /// The height of the column of the toasts that stay and the room under it (`contentHeight`).
+    fn content_height(core: &Core) -> f64 {
+        let staying: Vec<&Toast> = core.toasts.iter().filter(|t| !t.leaving).collect();
+        let column: f64 = staying.iter().map(|t| t.height).sum::<f64>()
+            + GAP * staying.len().saturating_sub(1) as f64;
+        column + BOTTOM_INSET
+    }
+
+    /// What the output leaves the column below the bar.
+    fn room(out: &Rect) -> f64 {
+        (out.height - STACK_ROOM).max(0.0)
+    }
+
+    /// How far the column can be scrolled.
+    fn max_scroll(core: &Core, out: &Rect) -> f64 {
+        (Self::content_height(core) - Self::room(out)).max(0.0)
+    }
+
+    /// The rectangle the toasts are cut to: the column's viewport, 396 px wide at the output's right edge, as tall as the
+    /// column up to what the output leaves it. A toast that is leaving may reach below the column.
+    fn clip_rect(core: &Core, out: &Rect) -> Rect {
+        let room = Self::room(out);
+        let leaving = core
+            .toasts
+            .iter()
+            .filter(|t| t.leaving)
+            .map(|t| t.pos + t.height + BOTTOM_INSET - core.scroll)
+            .fold(0.0_f64, f64::max);
+        let height = Self::content_height(core).min(room).max(leaving.min(room));
+        Rect::new(out.x + out.width - SLIDE, out.y + TOP, SLIDE, height)
+    }
+
+    /// The clip for a toast that is being made: the whole room, which the next layout narrows to the column.
+    fn clip_now(&self) -> Option<Rect> {
+        let out = self.core.borrow().backend.output()?;
+        Some(Rect::new(
+            out.x + out.width - SLIDE,
+            out.y + TOP,
+            SLIDE,
+            Self::room(&out),
+        ))
+    }
+
+    /// The wheel turned over a toast by `axis` (positive down): the column scrolls, a notch at a time.
+    pub fn wheel(&self, axis: f64) {
+        {
+            let mut core = self.core.borrow_mut();
+            let Some(out) = core.backend.output() else {
+                return;
+            };
+            let max = Self::max_scroll(&core, &out);
+            let next = (core.scroll + axis / AXIS_PER_NOTCH * WHEEL_NOTCH).clamp(0.0, max);
+            if (next - core.scroll).abs() < f64::EPSILON {
+                return;
+            }
+            core.scroll = next;
+        }
+        self.relayout_with(WHEEL_MOTION);
+    }
+
     /// The toast's card turned out `height` tall.
     fn measured(&self, key: &str, height: f64) {
-        let now = Instant::now();
         {
             let mut core = self.core.borrow_mut();
             let Some(toast) = core.toasts.iter_mut().find(|t| t.key == key) else {
@@ -455,12 +609,11 @@ impl Hub {
             };
             toast.height = height;
             let (popup, handle) = (toast.popup, core.handle.clone());
-            if let (Some(handle), Some(out)) = (handle, core.backend.output()) {
+            if let (Some(handle), Some(_)) = (handle, core.backend.output()) {
                 handle.resize_popup(popup, (CARD, height));
-                let _ = out;
             }
         }
-        self.relayout(now);
+        self.relayout();
     }
 
     /// Slides a toast out and closes it when it is gone.
@@ -477,13 +630,12 @@ impl Hub {
             return;
         };
         toast.leaving = true;
-        let (popup, from) = (toast.popup, f64::from(toast.offset));
+        let popup = toast.popup;
         let x = out.x + out.width - CARD - EDGE_GAP;
         if reduced {
             handle.close_popup(popup);
             core.closes.push((now, popup, false));
         } else {
-            let _ = from;
             handle.animate_popup(
                 popup,
                 Motion {
@@ -498,42 +650,64 @@ impl Hub {
         }
     }
 
-    /// Moves the toasts that stay to where the stack puts them.
-    fn relayout(&self, _now: Instant) {
+    /// Moves the toasts that stay to where the column puts them.
+    fn relayout(&self) {
+        self.relayout_with(REFLOW_MOTION);
+    }
+
+    /// Moves the toasts that stay to where the column puts them, taking `motion` to get there.
+    fn relayout_with(&self, motion: Duration) {
         let mut core = self.core.borrow_mut();
         let Some(handle) = core.handle.clone() else {
             return;
         };
+        let Some(out) = core.backend.output() else {
+            return;
+        };
         let reduced = core.look.reduced;
-        let mut y = TOP;
-        let origin = core.backend.output().map_or(0.0, |o| o.y);
+        // The column shrinks and grows; the view never scrolls past its ends.
+        let max = Self::max_scroll(&core, &out);
+        core.scroll = core.scroll.clamp(0.0, max);
+        let scroll = core.scroll;
+        let mut pos = 0.0;
         let mut plan = Vec::new();
         for toast in core.toasts.iter().filter(|t| !t.leaving) {
-            plan.push((toast.key.clone(), toast.popup, y, toast.y));
-            y += toast.height + GAP;
+            plan.push((toast.key.clone(), toast.popup, pos, toast.y));
+            pos += toast.height + GAP;
         }
-        for (key, popup, to, placed) in plan {
+        for (key, popup, pos, placed) in plan {
+            let to = TOP + pos - scroll;
             match placed {
-                None => {}
-                Some(at) if (at - to).abs() < 0.5 => continue,
-                Some(_) if reduced => handle.set_popup_number(popup, "y", origin + to),
-                Some(_) => handle.animate_popup(
+                Some(at) if (at - to).abs() >= 0.5 && reduced => {
+                    handle.set_popup_number(popup, "y", out.y + to);
+                }
+                Some(at) if (at - to).abs() >= 0.5 => handle.animate_popup(
                     popup,
                     Motion {
                         property: "y",
-                        to: origin + to,
-                        seconds: REFLOW_MOTION.as_secs_f64(),
+                        to: out.y + to,
+                        seconds: motion.as_secs_f64(),
                         delay: 0.0,
                         curve: Curve::OutCubic,
                     },
                 ),
+                _ => {}
             }
-            let first = placed.is_none();
             if let Some(toast) = core.toasts.iter_mut().find(|t| t.key == key) {
-                toast.y = Some(to);
-                if first {
-                    Self::slide_in(&handle, popup, core.backend.output(), reduced);
+                toast.pos = pos;
+                if placed.is_none_or(|at| (at - to).abs() >= 0.5) {
+                    toast.y = Some(to);
                 }
+                if placed.is_none() {
+                    Self::slide_in(&handle, popup, Some(out), reduced);
+                }
+            }
+        }
+        let clip = Self::clip_rect(&core, &out);
+        if core.clip != Some(clip) {
+            core.clip = Some(clip);
+            for toast in &core.toasts {
+                handle.set_popup_clip(toast.popup, clip);
             }
         }
     }
@@ -568,7 +742,7 @@ impl Hub {
 
     // ---- the clock --------------------------------------------------------------------------------------------------
 
-    /// Runs what is due: expiry, closing popups, the ring.
+    /// Runs what is due: expiry, closing popups, the ring, "Clear all".
     pub fn advance(&self, now: Instant) {
         let changes = self.core.borrow_mut().model.expire(now);
         let due: Vec<(PopupId, bool)> = {
@@ -598,6 +772,14 @@ impl Hub {
         if !changes.is_empty() {
             self.apply(changes, now);
         }
+        let cleared = self
+            .core
+            .borrow()
+            .clearing_until
+            .is_some_and(|at| at <= now);
+        if cleared {
+            self.dismiss_all(now);
+        }
         self.repaint_rings(now);
         self.schedule(now);
     }
@@ -605,9 +787,7 @@ impl Hub {
     fn repaint_rings(&self, now: Instant) {
         let core = self.core.borrow();
         for toast in core.toasts.iter().filter(|t| !t.leaving) {
-            if let Some(view) =
-                Self::toast_view_of(&core.model, &toast.key, toast.offset, core.look.flat, now)
-            {
+            if let Some(view) = Self::toast_view_of(&core, &toast.key, toast.offset, now) {
                 toast.view.set(view);
             }
         }
@@ -625,6 +805,7 @@ impl Hub {
         let due = [
             core.model.next_deadline(),
             core.closes.iter().map(|c| c.0).min(),
+            core.clearing_until,
             ring,
         ]
         .into_iter()
@@ -652,24 +833,20 @@ impl Hub {
     pub fn command(&self, cmd: Cmd, toast: bool, now: Instant) {
         match cmd {
             Cmd::Hover(key, inside) => {
-                self.core.borrow_mut().model.set_paused(&key, inside, now);
-                self.schedule(now);
-            }
-            Cmd::Activate(key) => {
-                let target = self
-                    .core
-                    .borrow()
-                    .model
-                    .get(&key)
-                    .filter(|e| e.default_action)
-                    .and_then(|e| e.id);
-                if let Some(id) = target {
-                    self.core.borrow().backend.invoke(id, "default");
-                    if !toast {
-                        self.close_history(now);
+                {
+                    let mut core = self.core.borrow_mut();
+                    core.model.set_paused(&key, inside, now);
+                    if inside && let Some(entry) = core.model.get(&key).cloned() {
+                        let clickable = Self::clickable_of(&core, &entry);
+                        core.clickable.insert(key.clone(), clickable);
                     }
                 }
+                if inside {
+                    self.refresh_toast(&key, now);
+                }
+                self.schedule(now);
             }
+            Cmd::Activate(key) => self.activate(&key, now),
             Cmd::Action(key, action) => {
                 let target = self
                     .core
@@ -699,7 +876,33 @@ impl Hub {
                 self.refresh_history();
             }
             Cmd::Swipe(key, swipe) => self.swipe(&key, swipe, now),
-            Cmd::Clear => self.dismiss_all(now),
+            Cmd::Clear => self.clear_all(now),
+        }
+    }
+
+    /// A click on a card (`NotificationState.activate`): with a default action the application's window is raised and the
+    /// sender told; without one a window of the application is raised, or the application started, and the toast goes to
+    /// the history. The history centre closes.
+    fn activate(&self, key: &str, now: Instant) {
+        let Some(entry) = self.core.borrow().model.get(key).cloned() else {
+            return;
+        };
+        let backend = self.core.borrow().backend.clone();
+        let done = if entry.default_action
+            && let Some(id) = entry.id
+        {
+            backend.raise(&entry);
+            backend.invoke(id, "default");
+            true
+        } else if backend.raise(&entry) || backend.launch(&entry) {
+            let changes = self.core.borrow_mut().model.archive(key);
+            self.apply(changes, now);
+            true
+        } else {
+            false
+        };
+        if done {
+            self.close_history(now);
         }
     }
 
@@ -770,7 +973,19 @@ impl Hub {
 
     // ---- the history centre -----------------------------------------------------------------------------------------
 
-    fn history_view(core: &Core, max_list: f32) -> HistoryView {
+    /// The tallest the history's list grows before it scrolls (`NotificationHistoryPopup.listHeight`): 80 % of the output
+    /// less the bar and the button, and what the output leaves above the dock.
+    fn history_max_list(core: &Core) -> f32 {
+        let Some(out) = core.backend.output() else {
+            return 0.0;
+        };
+        // The dock reserves `dockHeight + 2 * dockPadding` at the bottom (`Theme.dockExclusiveHeight`).
+        let dock = 104.0;
+        let list = (out.height * 0.8 - 40.0).min(out.height - dock - 8.0 - TOP - 40.0);
+        list.max(0.0) as f32
+    }
+
+    fn history_view(core: &Core) -> HistoryView {
         let groups = core
             .model
             .groups()
@@ -780,13 +995,19 @@ impl Hub {
                 key,
                 cards: cards
                     .iter()
-                    .map(|e| (e.key.clone(), card_data(e)))
+                    .map(|e| {
+                        (
+                            e.key.clone(),
+                            card_data(e, core.clickable.get(&e.key).copied().unwrap_or(false)),
+                        )
+                    })
                     .collect(),
             })
             .collect();
         HistoryView {
             groups,
-            max_list,
+            max_list: Self::history_max_list(core),
+            clearing: core.clearing_until.is_some(),
             flat: core.look.flat,
         }
     }
@@ -794,7 +1015,7 @@ impl Hub {
     fn refresh_history(&self) {
         let core = self.core.borrow();
         if let Some(history) = &core.history {
-            history.view.set(Self::history_view(&core, 0.0));
+            history.view.set(Self::history_view(&core));
         }
     }
 
@@ -811,11 +1032,12 @@ impl Hub {
             return;
         }
         let archived = self.core.borrow_mut().model.archive_toasts();
+        self.refresh_clickable();
         let mut core = self.core.borrow_mut();
         let (Some(handle), Some(out)) = (core.handle.clone(), core.backend.output()) else {
             return;
         };
-        let view = Shared::new(Self::history_view(&core, 0.0));
+        let view = Shared::new(Self::history_view(&core));
         let height = Rc::new(Cell::new(0.0_f32));
         let sink = Self::sink_of(core.me.clone(), false);
         let appearance = core.appearance.clone();
@@ -874,6 +1096,7 @@ impl Hub {
                                 hub.close_history(Instant::now());
                             }
                         })),
+                        wheel: Wheel::Scaled(WHEEL_NOTCH / tree_wheel_step()),
                     }) as Box<dyn Content>,
                 ))
             }
@@ -927,16 +1150,10 @@ impl Hub {
 
     /// The host closed the history (an outside click): it only needs the hub's state to follow.
     fn history_gone(&self, now: Instant) {
-        let (popup, reduced) = {
-            let mut core = self.core.borrow_mut();
-            let reduced = core.look.reduced;
-            match core.history.take() {
-                Some(history) => (history.popup, reduced),
-                None => return,
-            }
-        };
-        let _ = (popup, reduced);
-        self.left_history(now);
+        let taken = self.core.borrow_mut().history.take();
+        if taken.is_some() {
+            self.left_history(now);
+        }
     }
 
     pub fn close_history(&self, now: Instant) {

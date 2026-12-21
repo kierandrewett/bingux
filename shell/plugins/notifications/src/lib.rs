@@ -29,6 +29,7 @@
 //! | `bingux.notifications.count`  | event out | the number of notifications held, for the bell's badge       |
 //! | `bingux.notifications.archived` | event out | a toast went to the history, for the badge's echo          |
 
+pub mod apps;
 pub mod clock;
 pub mod hub;
 pub mod model;
@@ -92,6 +93,12 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         host.log_at(
             LogLevel::Warn,
             &format!("notifications: the notification service is not available: {error}"),
+        );
+    }
+    if let Err(error) = live.watch_away() {
+        host.log_at(
+            LogLevel::Warn,
+            &format!("notifications: idle time is not available, so nothing stays on screen while you are away: {error}"),
         );
     }
     exports(g)?;

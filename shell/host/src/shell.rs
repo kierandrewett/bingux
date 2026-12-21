@@ -214,6 +214,11 @@ pub struct PopupSpec {
     /// by [`Handle::close_all_popups`], and keeps its place while menus open and close. A toast is one. A free card is
     /// moved and animated by [`Handle::set_popup_number`] and [`Handle::animate_popup`].
     pub free: bool,
+    /// A free card's clip, in global logical pixels: the card sits in a clipping group of its own at this rectangle, so
+    /// nothing of it shows outside (a toast sliding in from past the edge of its output, a stack scrolled under its
+    /// viewport). The rectangle should lie within one output. [`Handle::set_popup_clip`] changes it; a card's `x` and `y`
+    /// stay in global pixels. Without it a free card is cut to its output.
+    pub clip: Option<Rect>,
 }
 
 impl PopupSpec {
@@ -236,6 +241,7 @@ impl PopupSpec {
             key_target: None,
             hooks: Hooks::default(),
             free: false,
+            clip: None,
         }
     }
 }
@@ -344,6 +350,10 @@ enum Request {
     PopupAnimate {
         id: PopupId,
         motion: Motion,
+    },
+    PopupClip {
+        id: PopupId,
+        rect: Rect,
     },
 }
 
@@ -486,6 +496,12 @@ impl Handle {
     pub fn animate_popup(&self, id: PopupId, motion: Motion) {
         self.push(Request::PopupAnimate { id, motion });
     }
+
+    /// Moves and resizes the clip of a free card (see [`PopupSpec::clip`]). When only its size changes the card does not
+    /// move; when its origin changes the card is written again at its place, which ends a motion that is playing on it.
+    pub fn set_popup_clip(&self, id: PopupId, rect: Rect) {
+        self.push(Request::PopupClip { id, rect });
+    }
 }
 
 /// Makes a surface's content for one output.
@@ -568,6 +584,10 @@ struct PopupState {
     output: Nid,
     spec: Box<PopupSpec>,
     rect: Rect,
+    /// The origin of the clipping group the card sits in, in global pixels: `x` and `y` are written relative to it.
+    clip_origin: Option<(f64, f64)>,
+    /// The clipping group, if the card has one.
+    wrapper: Option<Nid>,
     phase: Phase,
 }
 
@@ -1501,17 +1521,19 @@ impl<S: Stage> Shell<S> {
                     property,
                     value,
                 } => self.popup_number(id, property, value),
+                Request::PopupClip { id, rect } => self.popup_clip(id, rect),
                 Request::PopupAnimate { id, mut motion } => {
                     let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open())
                     else {
                         continue;
                     };
                     let node = popup.node;
-                    let origin = self
-                        .outputs
-                        .iter()
-                        .find(|o| o.id == popup.output)
-                        .map_or((0.0, 0.0), |o| (o.x, o.y));
+                    let origin = popup.clip_origin.unwrap_or_else(|| {
+                        self.outputs
+                            .iter()
+                            .find(|o| o.id == popup.output)
+                            .map_or((0.0, 0.0), |o| (o.x, o.y))
+                    });
                     match motion.property {
                         "x" => {
                             popup.rect.x = motion.to;
@@ -1679,7 +1701,15 @@ impl<S: Stage> Shell<S> {
                 return;
             }
         };
-        let (local_x, local_y) = (rect.x - bounds.x, rect.y - bounds.y);
+        // A card with a clip sits in a clipping group of its own, and its place is the group's.
+        let wrapper = spec.clip.filter(|_| spec.free).and_then(|clip| {
+            self.make_clip(&name, clip, bounds, layer)
+                .map(|group| (group, clip))
+        });
+        let container = wrapper.map_or(layer, |(group, _)| group);
+        let clip_origin = wrapper.map(|(_, clip)| (clip.x, clip.y));
+        let origin = clip_origin.unwrap_or((bounds.x, bounds.y));
+        let (local_x, local_y) = (rect.x - origin.0, rect.y - origin.1);
         // With a motion the popup starts invisible and `slide` pixels from its place, toward the side it opened from.
         let (start_y, hidden) = match spec.motion {
             Some(motion) if rect.y >= spec.anchor.y => (local_y - motion.slide, true),
@@ -1700,13 +1730,16 @@ impl<S: Stage> Shell<S> {
                 }
             })
             .and_then(|()| spec.look.apply(&mut self.stage, node, &self.caps))
-            .and_then(|()| self.stage.insert_into(node, layer));
+            .and_then(|()| self.stage.insert_into(node, container));
         if let Err(error) = made {
             self.log(
                 Level::Warn,
                 &format!("shell: {name} could not be set up: {error}"),
             );
             let _ = self.stage.destroy(node);
+            if let Some((group, _)) = wrapper {
+                let _ = self.stage.destroy(group);
+            }
             self.drop_layer_if_unused(output.id);
             return;
         }
@@ -1732,6 +1765,8 @@ impl<S: Stage> Shell<S> {
             output: output.id,
             spec,
             rect,
+            clip_origin,
+            wrapper: wrapper.map(|(group, _)| group),
             phase: Phase::Open,
         });
         if let Some(motion) = motion {
@@ -1764,11 +1799,12 @@ impl<S: Stage> Shell<S> {
             return;
         };
         let node = popup.node;
-        let origin = self
-            .outputs
-            .iter()
-            .find(|o| o.id == popup.output)
-            .map_or((0.0, 0.0), |o| (o.x, o.y));
+        let origin = popup.clip_origin.unwrap_or_else(|| {
+            self.outputs
+                .iter()
+                .find(|o| o.id == popup.output)
+                .map_or((0.0, 0.0), |o| (o.x, o.y))
+        });
         let value = match property {
             "x" => {
                 popup.rect.x = value;
@@ -1785,6 +1821,70 @@ impl<S: Stage> Shell<S> {
                 Level::Warn,
                 &format!("shell: {property} of a popup could not be written: {error}"),
             );
+        }
+    }
+
+    /// A clipping group for the free card `name` at `clip` (global pixels), in `layer` on the output at `bounds`.
+    fn make_clip(&mut self, name: &str, clip: Rect, bounds: Rect, layer: Nid) -> Option<Nid> {
+        let group = match self.stage.create_group(&format!("{name} clip")) {
+            Ok(group) => group,
+            Err(error) => {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: the clip of {name} could not be made: {error}"),
+                );
+                return None;
+            }
+        };
+        let local = Rect::new(
+            clip.x - bounds.x,
+            clip.y - bounds.y,
+            clip.width,
+            clip.height,
+        );
+        let made = self
+            .stage
+            .set(group, "clip", Val::Bool(true))
+            .map(|()| self.place_node(group, local))
+            .and_then(|()| self.stage.insert_into(group, layer));
+        if let Err(error) = made {
+            self.log(
+                Level::Warn,
+                &format!("shell: the clip of {name} could not be set up: {error}"),
+            );
+            let _ = self.stage.destroy(group);
+            return None;
+        }
+        Some(group)
+    }
+
+    /// Moves and resizes the clip of a free card.
+    fn popup_clip(&mut self, id: PopupId, clip: Rect) {
+        let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
+            return;
+        };
+        let (Some(group), Some(old)) = (popup.wrapper, popup.clip_origin) else {
+            return;
+        };
+        let (node, rect) = (popup.node, popup.rect);
+        popup.clip_origin = Some((clip.x, clip.y));
+        let bounds = self
+            .outputs
+            .iter()
+            .find(|o| o.id == popup.output)
+            .map_or((0.0, 0.0), |o| (o.x, o.y));
+        self.place_node(
+            group,
+            Rect::new(
+                clip.x - bounds.0,
+                clip.y - bounds.1,
+                clip.width,
+                clip.height,
+            ),
+        );
+        if old != (clip.x, clip.y) {
+            let _ = self.stage.set(node, "x", Val::Num(rect.x - clip.x));
+            let _ = self.stage.set(node, "y", Val::Num(rect.y - clip.y));
         }
     }
 
@@ -1812,6 +1912,7 @@ impl<S: Stage> Shell<S> {
         let made = self
             .stage
             .set(group, "band", Val::from(Band::Overlay.name()))
+            .and_then(|()| self.stage.set(group, "clip", Val::Bool(true)))
             .map(|()| self.place_node(group, rect))
             .and_then(|()| self.stage.insert_top(group));
         if let Err(error) = made {
@@ -2034,6 +2135,9 @@ impl<S: Stage> Shell<S> {
         self.deadlines
             .retain(|(_, Deadline::Remove(other))| *other != id);
         self.drop_pane(popup.node);
+        if let Some(group) = popup.wrapper {
+            let _ = self.stage.destroy(group);
+        }
         self.refocus();
         self.drop_layer_if_unused(popup.output);
     }

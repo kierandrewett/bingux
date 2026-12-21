@@ -31,8 +31,9 @@ pub enum Cmd {
 /// Where commands go.
 pub type Sink = Rc<dyn Fn(Cmd)>;
 
-/// The card data of an entry.
-pub fn card_data(entry: &Entry) -> CardData {
+/// The card data of an entry. `clickable` is whether a click on the card does something: the sender's default action, or a
+/// window of the application to raise, or the application to start.
+pub fn card_data(entry: &Entry, clickable: bool) -> CardData {
     CardData {
         app_name: if entry.app_name.is_empty() {
             entry.desktop_entry.clone()
@@ -57,7 +58,7 @@ pub fn card_data(entry: &Entry) -> CardData {
                 label: a.label.clone(),
             })
             .collect(),
-        clickable: entry.default_action,
+        clickable,
     }
 }
 
@@ -75,8 +76,10 @@ pub struct ToastView {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryView {
     pub groups: Vec<HistoryGroup>,
-    /// The tallest the list grows before it scrolls.
+    /// The tallest the list grows, with the room under its last card, before it scrolls; 0 for no limit.
     pub max_list: f32,
+    /// "Clear all" was pressed: the cards slide out before they are removed.
+    pub clearing: bool,
     pub flat: bool,
 }
 
@@ -150,6 +153,8 @@ pub fn history_root(
         );
         let height = height.clone();
         let list = notification_history(v.groups.clone())
+            .max_height((v.max_list > 0.0).then_some(v.max_list))
+            .clearing(v.clearing)
             .on_activate(move |key: String| activate(Cmd::Activate(key)))
             .on_dismiss(move |key: String| dismiss(Cmd::Dismiss(key)))
             .on_action(move |(key, id): (String, String)| action(Cmd::Action(key, id)))
@@ -167,13 +172,27 @@ pub fn history_root(
     }
 }
 
+/// What a content does with a key it hears.
+pub type KeyHandler = Box<dyn Fn(&str)>;
+
 /// A content that reports how tall its tree turned out each time it paints, and what keys and pointer events it heard.
 pub struct Measured {
     pub inner: EmbedContent,
     pub height: Rc<Cell<f32>>,
     pub reported: f32,
     pub on_height: Box<dyn Fn(f32)>,
-    pub on_key: Option<Box<dyn Fn(&str)>>,
+    pub on_key: Option<KeyHandler>,
+    pub wheel: Wheel,
+}
+
+/// What a content does with the wheel.
+pub enum Wheel {
+    /// The tree scrolls by it.
+    Tree,
+    /// The tree scrolls by `factor` times as much: a notch moves it as far as the QML's list did.
+    Scaled(f64),
+    /// The caller scrolls something else (the stack of toasts) by the vertical delta, and the tree does not hear it.
+    Taken(Box<dyn Fn(f64)>),
 }
 
 impl Content for Measured {
@@ -182,6 +201,24 @@ impl Content for Measured {
     }
 
     fn input(&mut self, input: &Input) {
+        if let Input::Scroll { x, y, dx, dy } = input {
+            match &self.wheel {
+                Wheel::Tree => {}
+                Wheel::Scaled(factor) => {
+                    self.inner.input(&Input::Scroll {
+                        x: *x,
+                        y: *y,
+                        dx: dx * factor,
+                        dy: dy * factor,
+                    });
+                    return;
+                }
+                Wheel::Taken(take) => {
+                    take(*dy);
+                    return;
+                }
+            }
+        }
         if let (
             Some(on_key),
             Input::Key {

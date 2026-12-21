@@ -1,0 +1,505 @@
+//! The history centre's list (`NotificationHistoryPopup.qml`) and the swipe of its cards (`NotificationStack.qml`).
+//!
+//! [`notification_history`] lays groups of cards out as the history centre does: a single card, a collapsed stack (the
+//! head card with up to three cards peeking out under it) or an expanded group on a backdrop, and under them the
+//! "Clear all" button, or "No notifications" when there are none. A list taller than [`NotificationHistory::max_height`]
+//! scrolls. A card follows a swipe to the right; dragging the head of a collapsed stack reveals the card under it.
+
+use freya::prelude::*;
+
+use super::control::desk_button;
+use super::notification::{
+    CARD_WIDTH, CardData, CardFill, DISMISS_DISTANCE, GAP, GROUP_PAD, GroupToggle,
+    NotificationCard, STACK_CARDS, STACK_DOWN, STACK_IN, Swipe, notification_card, outlined_frame,
+};
+use crate::component::ComponentName;
+use crate::motion::use_tween_curve;
+use crate::style::*;
+use crate::surface::use_tokens;
+use crate::theme::Tokens;
+
+/// The room under the last card of the list (`NotificationStack.bottomInset`).
+const LIST_INSET: f32 = 16.0;
+
+/// One group of the history: the cards of an application, newest first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryGroup {
+    /// The key that says which group a toggle belongs to.
+    pub key: String,
+    /// The cards, newest first, each with a key of its own.
+    pub cards: Vec<(String, CardData)>,
+    /// Whether all the cards are shown.
+    pub expanded: bool,
+}
+
+/// How far down the `depth`th card of a collapsed stack sits, in steps of the stack's offset (`stackDepth`).
+fn stack_depth(depth: usize) -> f32 {
+    match depth {
+        0 => 0.0,
+        1 | 2 => depth as f32,
+        _ => 2.0 + 2.0 * (1.0 - 0.65_f32.powi(depth as i32 - 2)),
+    }
+}
+
+/// How much of a card behind the head shows through, by its depth (`depthOpacity`).
+fn depth_opacity(depth: usize) -> f32 {
+    (1.0 - depth as f32 * 0.12).max(0.45)
+}
+
+/// How far the card under the head is revealed when the head is `travel` px to the right: an out cubic over the first
+/// 35 % of the card's width (`NotificationStack.dragProgress`).
+fn reveal_of(travel: f32) -> f32 {
+    let fraction = (travel / (CARD_WIDTH * 0.35)).clamp(0.0, 1.0);
+    1.0 - (1.0 - fraction).powi(3)
+}
+
+/// The history centre's list (`NotificationHistoryPopup.qml`): the groups, then "Clear all", or "No notifications".
+pub fn notification_history(groups: Vec<HistoryGroup>) -> NotificationHistory {
+    NotificationHistory {
+        groups,
+        max_height: None,
+        clearing: false,
+        on_activate: None,
+        on_dismiss: None,
+        on_action: None,
+        on_toggle: None,
+        on_clear: None,
+    }
+}
+
+/// See [`notification_history`].
+#[derive(PartialEq)]
+pub struct NotificationHistory {
+    groups: Vec<HistoryGroup>,
+    max_height: Option<f32>,
+    clearing: bool,
+    on_activate: Option<EventHandler<String>>,
+    on_dismiss: Option<EventHandler<String>>,
+    on_action: Option<EventHandler<(String, String)>>,
+    on_toggle: Option<EventHandler<String>>,
+    on_clear: Option<EventHandler<()>>,
+}
+
+impl NotificationHistory {
+    /// The tallest the list grows, with the room under its last card, before it scrolls
+    /// (`NotificationHistoryPopup.listHeight`).
+    pub fn max_height(mut self, max_height: Option<f32>) -> Self {
+        self.max_height = max_height;
+        self
+    }
+
+    /// Every card slides out to the right (what "Clear all" does before the cards are removed).
+    pub fn clearing(mut self, clearing: bool) -> Self {
+        self.clearing = clearing;
+        self
+    }
+
+    /// A card was clicked: its key.
+    pub fn on_activate(mut self, handler: impl Into<EventHandler<String>>) -> Self {
+        self.on_activate = Some(handler.into());
+        self
+    }
+
+    /// A card was dismissed, by its close button or by a swipe, and has slid out: its key.
+    pub fn on_dismiss(mut self, handler: impl Into<EventHandler<String>>) -> Self {
+        self.on_dismiss = Some(handler.into());
+        self
+    }
+
+    /// An action button was pressed: the card's key and the action's.
+    pub fn on_action(mut self, handler: impl Into<EventHandler<(String, String)>>) -> Self {
+        self.on_action = Some(handler.into());
+        self
+    }
+
+    /// A group's toggle was pressed: its key.
+    pub fn on_toggle(mut self, handler: impl Into<EventHandler<String>>) -> Self {
+        self.on_toggle = Some(handler.into());
+        self
+    }
+
+    pub fn on_clear(mut self, handler: impl Into<EventHandler<()>>) -> Self {
+        self.on_clear = Some(handler.into());
+        self
+    }
+}
+
+/// How long a card takes to slide out or back (`Theme.notificationMotion`).
+fn slide_ms(tokens: &Tokens) -> u64 {
+    DeskMotion::NotificationEnter.duration(tokens)
+}
+
+/// Where a card of the history is in its swipe (`NotificationStack.qml`'s `dragOffset`, `snapBack` and `dismissAnimated`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Slide {
+    /// In its place.
+    Resting,
+    /// Following the pointer, this far to the right.
+    Dragging(f32),
+    /// Let go short of [`DISMISS_DISTANCE`]: sliding back from this far.
+    Returning(f32),
+    /// Let go past it, or dismissed with the close button: sliding out from this far.
+    Leaving(f32),
+    /// Slid out and dismissed; the list removes it.
+    Gone,
+}
+
+impl Slide {
+    /// Whether a motion is playing, which the tween's progress drives.
+    fn plays(self) -> bool {
+        matches!(self, Slide::Returning(_) | Slide::Leaving(_))
+    }
+
+    /// How far to the right the card is, `progress` (0 to 1) of the way through the motion that is playing.
+    fn offset(self, progress: f32) -> f32 {
+        let out = CARD_WIDTH + 12.0;
+        match self {
+            Slide::Resting => 0.0,
+            Slide::Dragging(offset) => offset,
+            Slide::Returning(from) => from * (1.0 - progress),
+            Slide::Leaving(from) => from + (out - from) * progress,
+            Slide::Gone => out,
+        }
+    }
+
+    /// The pointer moved a swipe to `offset`. A card that is leaving cannot be taken back.
+    fn moved(self, offset: f32) -> Self {
+        match self {
+            Slide::Leaving(_) | Slide::Gone => self,
+            _ => Slide::Dragging(offset),
+        }
+    }
+
+    /// The pointer was let go.
+    fn released(self) -> Self {
+        match self {
+            Slide::Dragging(offset) if offset >= DISMISS_DISTANCE => Slide::Leaving(offset),
+            Slide::Dragging(offset) => Slide::Returning(offset),
+            other => other,
+        }
+    }
+}
+
+/// A card of the history with the swipe of `NotificationStack.qml`: it follows the pointer to the right; let go past
+/// [`DISMISS_DISTANCE`] it slides out and is dismissed, short of it it slides back. The close button slides it out too.
+#[derive(Clone, PartialEq)]
+struct HistoryCard {
+    card: NotificationCard,
+    on_dismiss: Option<EventHandler<()>>,
+    /// Told how far the card is to the right, each time that changes.
+    on_travel: Option<EventHandler<f32>>,
+}
+
+impl Component for HistoryCard {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let mut slide = use_state(|| Slide::Resting);
+        let playing = slide().plays();
+        let progress = use_tween_curve(
+            if playing { 1.0 } else { 0.0 },
+            if playing { slide_ms(&tokens) } else { 0 },
+            DeskMotion::NotificationEnter.curve(),
+        );
+        let shown = slide().offset(progress);
+
+        let dismiss = self.on_dismiss.clone();
+        use_side_effect_with_deps(
+            &(progress.to_bits(), playing),
+            move |&(bits, playing): &(u32, bool)| {
+                if !playing || f32::from_bits(bits) < 0.999 {
+                    return;
+                }
+                let current = *slide.peek();
+                match current {
+                    Slide::Returning(_) => slide.set(Slide::Resting),
+                    Slide::Leaving(_) => {
+                        slide.set(Slide::Gone);
+                        if let Some(handler) = &dismiss {
+                            handler.call(());
+                        }
+                    }
+                    _ => {}
+                }
+            },
+        );
+        let travel = self.on_travel.clone();
+        use_side_effect_with_deps(&shown.to_bits(), move |&bits: &u32| {
+            if let Some(handler) = &travel {
+                handler.call(f32::from_bits(bits));
+            }
+        });
+
+        let card = self
+            .card
+            .clone()
+            .offset(shown)
+            .on_dismiss(move |()| {
+                let current = *slide.peek();
+                if !matches!(current, Slide::Leaving(_) | Slide::Gone) {
+                    slide.set(Slide::Leaving(shown));
+                }
+            })
+            .on_swipe(move |swipe: Swipe| {
+                let current = *slide.peek();
+                slide.set(match swipe {
+                    Swipe::Moved(offset) => current.moved(offset),
+                    Swipe::Released => current.released(),
+                });
+            });
+        rect().offset_x(shown).child(card)
+    }
+}
+
+/// A collapsed stack: the head card, and the cards behind it peeking out below. Dragging the head to the right reveals the
+/// card under it and moves the ones behind it up a step (`NotificationStack.qml`'s `stackAdvance`).
+#[derive(PartialEq)]
+struct CardStack {
+    head: NotificationCard,
+    on_dismiss: Option<EventHandler<()>>,
+    /// The card under the head, which is revealed by a drag.
+    next: Option<NotificationCard>,
+    /// How many cards the group has.
+    count: usize,
+    /// How many card backs are drawn.
+    behind: usize,
+}
+
+impl Component for CardStack {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let mut height = use_state(|| 0.0_f32);
+        let mut travel = use_state(|| 0.0_f32);
+        let advance = reveal_of(travel());
+        let reach = stack_depth(self.behind) * STACK_DOWN;
+        let mut stack = rect()
+            .width(Size::px(CARD_WIDTH))
+            .padding(Gaps::new(0.0, 0.0, reach, 0.0));
+        for depth in (1..=self.behind).rev() {
+            let step = stack_depth(depth);
+            let ahead = step - stack_depth(depth - 1);
+            let inset = (step - ahead * advance).max(0.0) * STACK_IN;
+            let top = (step - ahead * advance) * STACK_DOWN;
+            let opacity =
+                depth_opacity(depth) + (depth_opacity(depth - 1) - depth_opacity(depth)) * advance;
+            let width = CARD_WIDTH - 2.0 * inset;
+            let revealed = (depth == 1).then(|| self.next.clone()).flatten();
+            let back = outlined_frame(
+                rect()
+                    .width(Size::px(width))
+                    .height(Size::px(height()))
+                    .background(DeskPaint::Popup.color(&tokens)),
+                Desk::NOTIFICATION_RADIUS,
+                DeskPaint::Outline.color(&tokens),
+                Some(DeskPaint::OuterOutline.color(&tokens)),
+            );
+            let mut layer = rect()
+                .width(Size::px(width))
+                .height(Size::px(height()))
+                .overflow(Overflow::Clip)
+                .child(back);
+            if let Some(next) = revealed
+                && advance > 0.0
+            {
+                // The card under the head fades its contents in as it is uncovered, and shows the group's toggle
+                // with the count rolling down by one when the group has more than two.
+                let toggle = (self.count > 2).then_some(GroupToggle {
+                    count: self.count,
+                    expanded: false,
+                    roll: advance,
+                });
+                layer = layer.child(
+                    rect()
+                        .position(Position::new_absolute().top(0.0).left(0.0))
+                        .opacity(advance)
+                        .child(next.width(width).group(toggle)),
+                );
+            }
+            stack = stack.child(
+                rect()
+                    .position(Position::new_absolute().top(top).left(inset))
+                    .opacity(opacity)
+                    .child(layer),
+            );
+        }
+        let on_travel = EventHandler::new(move |offset: f32| {
+            travel.set_if_modified(offset);
+        });
+        stack.child(
+            rect()
+                .on_sized(move |event: Event<SizedEventData>| {
+                    height.set_if_modified(event.area.height())
+                })
+                .child(HistoryCard {
+                    card: self.head.clone(),
+                    on_dismiss: self.on_dismiss.clone(),
+                    on_travel: Some(on_travel),
+                }),
+        )
+    }
+}
+
+impl Component for NotificationHistory {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let make = |key: &str, data: &CardData| {
+            let (activate, action) = (self.on_activate.clone(), self.on_action.clone());
+            let (card_key, action_key) = (key.to_owned(), key.to_owned());
+            notification_card(data.clone())
+                .history(true)
+                .on_activate(move |()| {
+                    if let Some(handler) = &activate {
+                        handler.call(card_key.clone());
+                    }
+                })
+                .on_action(move |action_id: String| {
+                    if let Some(handler) = &action {
+                        handler.call((action_key.clone(), action_id));
+                    }
+                })
+        };
+        let dismiss_of = |key: &str| {
+            let (dismiss, key) = (self.on_dismiss.clone(), key.to_owned());
+            EventHandler::new(move |()| {
+                if let Some(handler) = &dismiss {
+                    handler.call(key.clone());
+                }
+            })
+        };
+        let mut list = rect()
+            .width(Size::px(CARD_WIDTH))
+            .padding(Gaps::new(0.0, 0.0, LIST_INSET, 0.0))
+            .tw(&tokens, &[flex_col(), gap(Space::new(GAP, GAP))]);
+        for group in &self.groups {
+            let Some((head_key, head)) = group.cards.first() else {
+                continue;
+            };
+            let count = group.cards.len();
+            let toggle_key = group.key.clone();
+            let toggle = self.on_toggle.clone();
+            let toggle_handler = move |()| {
+                if let Some(handler) = &toggle {
+                    handler.call(toggle_key.clone());
+                }
+            };
+            if count == 1 {
+                list = list.child(rect().key(head_key).child(HistoryCard {
+                    card: make(head_key, head),
+                    on_dismiss: Some(dismiss_of(head_key)),
+                    on_travel: None,
+                }));
+            } else if group.expanded {
+                let mut inner = rect()
+                    .width(Size::px(CARD_WIDTH))
+                    .tw(
+                        &tokens,
+                        &[
+                            flex_col(),
+                            gap(Space::new(GAP, GAP)),
+                            p(Space::new(GROUP_PAD, GROUP_PAD)),
+                        ],
+                    )
+                    .corner_radius(Desk::NOTIFICATION_RADIUS + 4.0)
+                    .background(DeskPaint::Elevated.color(&tokens).with_af32(0.55));
+                for (index, (key, data)) in group.cards.iter().enumerate() {
+                    let card = make(key, data)
+                        .width(CARD_WIDTH - 2.0 * GROUP_PAD)
+                        .expanded(true);
+                    let card = if index == 0 {
+                        card.group(Some(GroupToggle {
+                            count,
+                            expanded: true,
+                            roll: 0.0,
+                        }))
+                        .on_toggle(toggle_handler.clone())
+                    } else {
+                        card
+                    };
+                    inner = inner.child(rect().key(key).child(HistoryCard {
+                        card,
+                        on_dismiss: Some(dismiss_of(key)),
+                        on_travel: None,
+                    }));
+                }
+                list = list.child(rect().key(&group.key).child(inner));
+            } else {
+                // The head card with the ones behind it peeking out below.
+                let behind = (count - 1).min(STACK_CARDS - 1);
+                let head_card = make(head_key, head)
+                    .group(Some(GroupToggle {
+                        count,
+                        expanded: false,
+                        roll: 0.0,
+                    }))
+                    .on_toggle(toggle_handler.clone());
+                let next = group.cards.get(1).map(|(_, data)| {
+                    let mut data = data.clone();
+                    data.clickable = false;
+                    notification_card(data)
+                        .history(true)
+                        .fill(CardFill::Translucent)
+                });
+                list = list.child(rect().key((&group.key, head_key)).child(CardStack {
+                    head: head_card,
+                    on_dismiss: Some(dismiss_of(head_key)),
+                    next,
+                    count,
+                    behind,
+                }));
+            }
+        }
+        let empty = self.groups.iter().all(|group| group.cards.is_empty());
+        // "Clear all" slides every card out together before they are removed.
+        let leaving = use_tween_curve(
+            if self.clearing {
+                CARD_WIDTH + 12.0
+            } else {
+                0.0
+            },
+            if self.clearing { slide_ms(&tokens) } else { 0 },
+            DeskMotion::NotificationEnter.curve(),
+        );
+        let body = if empty {
+            rect()
+                .width(Size::px(CARD_WIDTH))
+                .height(Size::px(56.0))
+                .center()
+                .child(DESK_TEXT.label_filled(
+                    &tokens,
+                    crate::tr!("ui-notification-empty"),
+                    DeskPaint::Muted.color(&tokens),
+                ))
+                .into_element()
+        } else {
+            let sliding = rect().offset_x(leaving).child(list);
+            match self.max_height {
+                Some(max) => ScrollView::new()
+                    .width(Size::px(CARD_WIDTH))
+                    .height(Size::auto())
+                    .max_height(Size::px(max))
+                    .show_scrollbar(true)
+                    .child(sliding)
+                    .into_element(),
+                None => sliding.into_element(),
+            }
+        };
+        let on_clear = self.on_clear.clone();
+        rect()
+            .component("NotificationHistory")
+            .width(Size::px(CARD_WIDTH))
+            .tw(&tokens, &[flex_col(), gap(Space::new(4.0, 4.0))])
+            .child(body)
+            .child(
+                rect()
+                    .width(Size::px(CARD_WIDTH))
+                    .main_align(Alignment::End)
+                    .child(
+                        desk_button(crate::tr!("ui-notification-clear-all"), move |()| {
+                            if let Some(handler) = &on_clear {
+                                handler.call(());
+                            }
+                        })
+                        .compact(),
+                    ),
+            )
+    }
+}

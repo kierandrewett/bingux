@@ -80,6 +80,9 @@ pub struct Entry {
     pub paused: bool,
     /// The service still holds the notification, so its buttons work.
     pub open: bool,
+    /// The toast stays until it is dismissed: the sender asked for no timeout, or it arrived while the user was away
+    /// (`NotificationState.qml`'s `persistent`), and an update keeps it.
+    pub persistent: bool,
 }
 
 impl Entry {
@@ -182,6 +185,8 @@ pub enum Change {
 pub struct Model {
     pub entries: Vec<Entry>,
     pub do_not_disturb: bool,
+    /// The user has been away for two minutes (`SessionActivity.qml`): what arrives now stays on screen.
+    pub away: bool,
     session: String,
     next_synthetic: i64,
 }
@@ -192,6 +197,7 @@ impl Model {
         Self {
             entries: Vec::new(),
             do_not_disturb: false,
+            away: false,
             session: session.to_owned(),
             next_synthetic: -1,
         }
@@ -214,10 +220,14 @@ impl Model {
         let (default_action, actions) = project_actions(&incoming.actions);
         let summary = bounded(&incoming.summary, 256);
         let body = bounded(&incoming.body, 2048);
-        let timeout = timeout_for(&summary, &body, incoming.expire_ms);
+        let sender_timeout = timeout_for(&summary, &body, incoming.expire_ms);
         let previous = self
             .position_of_id(incoming.id)
             .map(|at| self.entries.remove(at));
+        let persistent = sender_timeout.is_none()
+            || self.away
+            || previous.as_ref().is_some_and(|p| p.persistent);
+        let timeout = if persistent { None } else { sender_timeout };
         let toast =
             !self.do_not_disturb && previous.as_ref().is_none_or(|p| p.toast || p.id.is_some());
         let entry = Entry {
@@ -245,6 +255,7 @@ impl Model {
             },
             remaining: timeout.unwrap_or_default(),
             paused: previous.as_ref().is_some_and(|p| p.paused),
+            persistent,
             open: true,
         };
         let mut entry = entry;
@@ -309,6 +320,11 @@ impl Model {
             vec![Change::Removed(entry.key)],
             entry.id.filter(|_| entry.open),
         ))
+    }
+
+    /// The session has been idle for two minutes, or the user is back. Toasts already on screen are not changed.
+    pub fn set_away(&mut self, away: bool) {
+        self.away = away;
     }
 
     /// Do Not Disturb changed. Turning it on hides every toast.
@@ -409,6 +425,7 @@ impl Model {
                 remaining: Duration::ZERO,
                 paused: false,
                 open: false,
+                persistent: false,
             });
             self.next_synthetic -= 1;
         }
@@ -656,5 +673,35 @@ mod tests {
         assert!(large_image("x", "Screen recording saved", ""));
         assert!(large_image("x", "y", "org.kde.spectacle"));
         assert!(!large_image("Mail", "Hi", "mail"));
+    }
+
+    #[test]
+    fn a_notification_that_arrives_while_the_user_is_away_stays_and_so_does_its_update() {
+        let now = Instant::now();
+        let mut model = Model::new("s");
+        model.set_away(true);
+        model.received(incoming(1, "Hi"), 0, now);
+        assert!(model.entries[0].persistent && model.entries[0].timeout.is_none());
+        assert!(model.expire(now + Duration::from_secs(600)).is_empty());
+        assert_eq!(model.entries[0].elapsed(now), None, "no ring");
+        model.set_away(false);
+        model.received(incoming(1, "Hi again"), 0, now);
+        assert!(
+            model.entries[0].persistent,
+            "the update keeps what the first one was"
+        );
+        model.received(incoming(2, "New"), 0, now);
+        assert!(!model.get("s:2").is_some_and(|e| e.persistent));
+    }
+
+    #[test]
+    fn a_sender_that_asks_for_no_timeout_stays() {
+        let now = Instant::now();
+        let mut model = Model::new("s");
+        let mut stays = incoming(1, "Hi");
+        stays.expire_ms = 0;
+        model.received(stays, 0, now);
+        assert!(model.entries[0].persistent);
+        assert!(model.expire(now + Duration::from_secs(600)).is_empty());
     }
 }

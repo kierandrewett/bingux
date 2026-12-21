@@ -7,39 +7,112 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bingux_shell_host::Rect;
+use gnoblin::objects::Client;
 use gnoblin::services::notifications::{
     CloseReason, Notification, Notifications, ServerOptions, Urgency as ServiceUrgency,
 };
 use gnoblin::services::prelude::ObjectsServicesExt as _;
-use gnoblin::{Gnoblin, Host, LogLevel, Poster, Subscription};
+use gnoblin::{
+    Gnoblin, Host, IdleListener, IdleListenerHandlers, IdleWatch, LogLevel, Poster, Subscription,
+};
 
+use crate::apps::{Catalogue, Identity, plain};
 use crate::clock::now_ms;
 use crate::hub::{Backend, Hub, Out};
-use crate::model::{Action, Incoming, Urgency};
+use crate::model::{Action, Entry, Incoming, Urgency};
+
+/// How long the user must have given no input before they count as away (`SessionActivity.idleThresholdMs`).
+const AWAY_MS: f64 = 120_000.0;
 
 /// What the hub asks of Gnoblin.
 pub struct Live {
+    gnoblin: Gnoblin,
     host: Host,
     poster: Poster,
     state: PathBuf,
     held: RefCell<HashMap<u32, Notification>>,
     timer: RefCell<Option<Subscription>>,
+    apps: RefCell<Catalogue>,
+    /// The watch for the user being away and the listener it tells, kept for as long as the plugin runs.
+    away: RefCell<Option<(IdleWatch, IdleListener)>>,
 }
 
 impl Live {
     pub fn new(g: &Gnoblin, state: PathBuf) -> Rc<Self> {
         Rc::new(Self {
+            gnoblin: g.clone(),
             host: g.host().clone(),
             poster: g.host().poster(),
             state,
             held: RefCell::new(HashMap::new()),
             timer: RefCell::new(None),
+            apps: RefCell::new(Catalogue::default()),
+            away: RefCell::new(None),
         })
     }
 
     fn warn(&self, text: &str) {
         self.host
             .log_at(LogLevel::Warn, &format!("notifications: {text}"));
+    }
+
+    /// Tells the hub when the user has had no input for two minutes and when they are back, so that what arrives while they
+    /// are away stays on screen.
+    ///
+    /// # Errors
+    ///
+    /// The compositor refused the watch.
+    pub fn watch_away(&self) -> gnoblin::Result<()> {
+        let tell = |away: bool| {
+            move |_: &Gnoblin, _: IdleWatch| {
+                if let Some(hub) = crate::active() {
+                    hub.set_away(away);
+                }
+                Ok(())
+            }
+        };
+        let objects = self.gnoblin.objects()?;
+        let listener = IdleListenerHandlers {
+            on_idle: Some(Box::new(tell(true))),
+            on_resume: Some(Box::new(tell(false))),
+            ..Default::default()
+        }
+        .implement(&objects)?;
+        let watch = self.gnoblin.idle()?.watch_with(AWAY_MS, &listener)?;
+        if watch.is_idle().unwrap_or(false)
+            && let Some(hub) = crate::active()
+        {
+            hub.set_away(true);
+        }
+        *self.away.borrow_mut() = Some((watch, listener));
+        Ok(())
+    }
+
+    /// Who the notification of `entry` is from.
+    fn identity(&self, entry: &Entry) -> Identity {
+        self.apps
+            .borrow_mut()
+            .identify(&entry.desktop_entry, &entry.app_name)
+    }
+
+    /// A window of the application: the focused one if several are open (`activationTarget`).
+    fn window_of(&self, identity: &Identity) -> Option<Client> {
+        if identity.window_ids.is_empty() {
+            return None;
+        }
+        let clients = self.gnoblin.clients().ok()?.to_list().ok()?;
+        let mut found: Option<Client> = None;
+        for client in clients {
+            let id = plain(&client.app_id().unwrap_or_default());
+            if !identity.window_ids.contains(&id) {
+                continue;
+            }
+            if client.focused().unwrap_or(false) {
+                return Some(client);
+            }
+            found.get_or_insert(client);
+        }
+        found
     }
 }
 
@@ -49,7 +122,7 @@ impl Backend for Live {
             return;
         };
         let key = action.to_owned();
-        let poster = self.poster.clone();
+        let poster = self.poster;
         match notification.invoke(&key) {
             Ok(operation) => {
                 let _ = operation.catch(move |g, error, code| {
@@ -118,6 +191,57 @@ impl Backend for Live {
             Ok(subscription) => *self.timer.borrow_mut() = Some(subscription),
             Err(error) => self.warn(&format!("the timer could not be armed: {error}")),
         }
+    }
+
+    fn can_activate(&self, entry: &Entry) -> bool {
+        let identity = self.identity(entry);
+        identity.app.is_some() || self.window_of(&identity).is_some()
+    }
+
+    fn raise(&self, entry: &Entry) -> bool {
+        let identity = self.identity(entry);
+        let Some(window) = self.window_of(&identity) else {
+            return false;
+        };
+        if let Err(error) = window.focus().and_then(|()| window.raise()) {
+            self.warn(&format!("a window could not be raised: {error}"));
+        }
+        true
+    }
+
+    fn launch(&self, entry: &Entry) -> bool {
+        let Some(app) = self.identity(entry).app else {
+            return false;
+        };
+        // Launch feedback: the dock and the compositor know an application is starting.
+        if let Ok(launches) = self.gnoblin.launches() {
+            let _ = launches.begin(
+                &format!("notification-{}", entry.key),
+                &format!("{}.desktop", app.id),
+            );
+        }
+        let name = app.name.clone();
+        let started = self
+            .host
+            .command("gio")
+            .args(["launch", &app.path.to_string_lossy()])
+            .on_exit(move |host, exit| {
+                if exit.code != Some(0) {
+                    host.log_at(
+                        LogLevel::Warn,
+                        &format!(
+                            "notifications: {name} could not be started: {}",
+                            exit.stderr.trim()
+                        ),
+                    );
+                }
+            })
+            .stderr(gnoblin::process::Stream::Capture)
+            .spawn();
+        if let Err(error) = &started {
+            self.warn(&format!("{} could not be started: {error}", app.name));
+        }
+        started.is_ok()
     }
 }
 

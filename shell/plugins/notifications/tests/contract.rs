@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use bingux_shell_host::{Caps, Rect};
 use bingux_shell_notifications::hub::{Backend, Hub, Out};
-use bingux_shell_notifications::model::Incoming;
+use bingux_shell_notifications::model::{Action, Entry, Incoming};
+use bingux_shell_notifications::view::Cmd;
 use bingux_ui::embed::Appearance;
 use support::Rig;
 
@@ -23,6 +24,11 @@ struct Fake {
     invoked: RefCell<Vec<(u32, String)>>,
     dismissed: RefCell<Vec<u32>>,
     wake: RefCell<Option<Instant>>,
+    /// The applications that have a window open, and the ones a click can start.
+    windows: RefCell<Vec<String>>,
+    startable: RefCell<Vec<String>>,
+    raised: RefCell<Vec<String>>,
+    launched: RefCell<Vec<String>>,
 }
 
 impl Backend for Fake {
@@ -47,6 +53,27 @@ impl Backend for Fake {
     fn wake_at(&self, at: Option<Instant>) {
         *self.wake.borrow_mut() = at;
     }
+
+    fn can_activate(&self, entry: &Entry) -> bool {
+        self.windows.borrow().contains(&entry.app_name)
+            || self.startable.borrow().contains(&entry.app_name)
+    }
+
+    fn raise(&self, entry: &Entry) -> bool {
+        let has = self.windows.borrow().contains(&entry.app_name);
+        if has {
+            self.raised.borrow_mut().push(entry.app_name.clone());
+        }
+        has
+    }
+
+    fn launch(&self, entry: &Entry) -> bool {
+        let has = self.startable.borrow().contains(&entry.app_name);
+        if has {
+            self.launched.borrow_mut().push(entry.app_name.clone());
+        }
+        has
+    }
 }
 
 struct Setup {
@@ -58,8 +85,10 @@ struct Setup {
 fn setup() -> Setup {
     let mut rig = Rig::new(&[(10, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
     let backend = Rc::new(Fake::default());
-    let mut appearance = Appearance::default();
-    appearance.reduced_motion = false;
+    let appearance = Appearance {
+        reduced_motion: false,
+        ..Appearance::default()
+    };
     let hub = Hub::new("test", backend.clone(), appearance);
     rig.start();
     let caps: Caps = rig.shell.caps();
@@ -183,4 +212,174 @@ fn clear_all_removes_the_cards_and_tells_the_senders() {
     let mut told = s.backend.dismissed.borrow().clone();
     told.sort_unstable();
     assert_eq!(told, [1, 2]);
+}
+
+/// The rectangle of each toast, newest first.
+fn toast_rects(s: &Setup) -> Vec<Rect> {
+    s.hub
+        .toast_popups()
+        .iter()
+        .map(|p| s.rig.shell.popup_rect(*p).expect("a toast has a rectangle"))
+        .collect()
+}
+
+#[test]
+fn a_column_taller_than_the_output_scrolls_a_notch_at_a_time_and_stops_at_its_ends() {
+    let mut s = setup();
+    for id in 1..=14 {
+        s.hub
+            .received(message(id, &format!("Message {id}")), 0, s.rig.now);
+        s.rig.advance(Duration::from_millis(10));
+    }
+    let before = toast_rects(&s);
+    assert_eq!(before.len(), 14);
+    assert_eq!(before[0].y, 40.0, "the newest is at the top");
+    // One notch of the wheel is the axis value 15; the column moves 160 px.
+    s.hub.wheel(15.0);
+    s.rig.advance(Duration::from_millis(10));
+    assert_eq!(toast_rects(&s)[0].y, 40.0 - 160.0);
+    s.hub.wheel(-150.0);
+    s.rig.advance(Duration::from_millis(10));
+    assert_eq!(
+        toast_rects(&s)[0].y,
+        40.0,
+        "it never scrolls above its start"
+    );
+    s.hub.wheel(15.0 * 500.0);
+    s.rig.advance(Duration::from_millis(10));
+    let last = *toast_rects(&s).last().expect("toasts");
+    assert_eq!(
+        last.y + last.height,
+        1080.0 - 12.0 - 16.0,
+        "the last toast ends 16 px above the viewport's bottom"
+    );
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+}
+
+#[test]
+fn a_column_that_fits_does_not_scroll() {
+    let mut s = setup();
+    s.hub.received(message(1, "Only"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    s.hub.wheel(15.0 * 3.0);
+    s.rig.advance(Duration::from_millis(10));
+    assert_eq!(toast_rects(&s)[0].y, 40.0);
+}
+
+#[test]
+fn every_toast_is_cut_to_the_columns_viewport_at_the_outputs_right_edge() {
+    let mut s = setup();
+    s.hub.received(message(1, "Hello"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(50));
+    let popup = s.hub.toast_popups()[0];
+    let group = s
+        .rig
+        .comp
+        .named(&format!("bingux-toast#{} clip", popup.0))
+        .expect("the toast sits in a clipping group");
+    let card = toast_rects(&s)[0];
+    let (x, y, w, h) = (
+        s.rig.comp.number(group, "x"),
+        s.rig.comp.number(group, "y"),
+        s.rig.comp.number(group, "width"),
+        s.rig.comp.number(group, "height"),
+    );
+    assert_eq!((x, y, w), (1920.0 - 396.0, 40.0, 396.0));
+    assert_eq!(h, card.height + 16.0, "as tall as the column and its room");
+}
+
+#[test]
+fn a_click_on_a_card_with_no_default_action_raises_the_window_or_starts_the_application() {
+    let mut s = setup();
+    s.backend.windows.borrow_mut().push("Files".to_owned());
+    s.hub.received(message(1, "Done"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    s.hub
+        .command(Cmd::Activate("test:1".to_owned()), true, s.rig.now);
+    assert_eq!(*s.backend.raised.borrow(), ["Files"]);
+    assert!(s.backend.launched.borrow().is_empty());
+    assert!(
+        s.hub.toast_keys().is_empty(),
+        "the toast goes to the history"
+    );
+    assert_eq!(s.hub.count(), 1);
+    assert!(
+        s.backend.invoked.borrow().is_empty(),
+        "no sender action to call"
+    );
+
+    s.backend.windows.borrow_mut().clear();
+    s.backend.startable.borrow_mut().push("Mail".to_owned());
+    let mut mail = message(2, "New mail");
+    mail.app_name = "Mail".to_owned();
+    s.hub.received(mail, 1, s.rig.now);
+    s.hub
+        .command(Cmd::Activate("test:2".to_owned()), true, s.rig.now);
+    assert_eq!(*s.backend.launched.borrow(), ["Mail"]);
+
+    let mut nobody = message(3, "Nobody");
+    nobody.app_name = "Nobody".to_owned();
+    s.hub.received(nobody, 2, s.rig.now);
+    s.hub
+        .command(Cmd::Activate("test:3".to_owned()), true, s.rig.now);
+    assert_eq!(
+        s.hub.toast_keys(),
+        ["test:3"],
+        "nothing to do: the toast stays"
+    );
+}
+
+#[test]
+fn a_click_on_a_card_with_a_default_action_raises_the_window_and_tells_the_sender() {
+    let mut s = setup();
+    s.backend.windows.borrow_mut().push("Files".to_owned());
+    let mut with_default = message(1, "Done");
+    with_default.actions = vec![Action {
+        key: "default".to_owned(),
+        label: "Open".to_owned(),
+    }];
+    s.hub.received(with_default, 0, s.rig.now);
+    s.hub
+        .command(Cmd::Activate("test:1".to_owned()), true, s.rig.now);
+    assert_eq!(*s.backend.raised.borrow(), ["Files"]);
+    assert_eq!(*s.backend.invoked.borrow(), [(1, "default".to_owned())]);
+}
+
+#[test]
+fn what_arrives_while_the_user_is_away_stays_until_it_is_dismissed() {
+    let mut s = setup();
+    s.hub.received(message(1, "Before"), 0, s.rig.now);
+    s.hub.set_away(true);
+    s.hub.received(message(2, "While away"), 1, s.rig.now);
+    let later = s.rig.now + Duration::from_secs(60);
+    s.rig.now = later;
+    s.hub.advance(later);
+    assert_eq!(
+        s.hub.toast_keys(),
+        ["test:2"],
+        "the first expired, the second stays"
+    );
+    // The same notification sent again keeps staying, even after the user is back.
+    s.hub.set_away(false);
+    s.hub.received(message(2, "While away, again"), 1, later);
+    let much_later = later + Duration::from_secs(60);
+    s.hub.advance(much_later);
+    assert_eq!(s.hub.toast_keys(), ["test:2"]);
+}
+
+#[test]
+fn clear_all_slides_the_cards_out_before_it_removes_them() {
+    let mut s = setup();
+    s.hub.received(message(1, "One"), 0, s.rig.now);
+    s.hub.received(message(2, "Two"), 1, s.rig.now);
+    s.hub.open_history(s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    s.hub.command(Cmd::Clear, false, s.rig.now);
+    assert_eq!(s.hub.count(), 2, "the cards are sliding out");
+    assert!(s.backend.dismissed.borrow().is_empty());
+    let due = s.rig.now + Duration::from_millis(430);
+    s.rig.now = due;
+    s.hub.advance(due);
+    assert_eq!(s.hub.count(), 0);
+    assert_eq!(s.backend.dismissed.borrow().len(), 2);
 }

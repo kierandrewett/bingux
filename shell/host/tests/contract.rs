@@ -1553,3 +1553,78 @@ fn a_free_card_is_moved_by_id_in_global_pixels() {
     assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.x), Some(1600.0));
     assert_eq!(popups.rig.stage().number(node, "x"), 1600.0);
 }
+
+fn clipped_card() -> PopupSpec {
+    let mut spec = free_card();
+    spec.clip = Some(Rect::new(1524.0, 40.0, 396.0, 300.0));
+    spec
+}
+
+#[test]
+fn a_clipped_card_sits_in_a_clipping_group_and_is_still_placed_in_global_pixels() {
+    let mut popups = with_popup(clipped_card);
+    let (id, node) = popups.open();
+    let group = Nid(popups
+        .rig
+        .comp
+        .named(&format!("card#{} clip", id.0))
+        .expect("a group of its own"));
+    assert_eq!(
+        rect_of(&popups.rig, group),
+        (1524.0, 40.0, 396.0, 300.0),
+        "the group is the clip"
+    );
+    assert_eq!(
+        popups.rig.comp.value(group.0, "clip"),
+        Some(MirrorValue::Bool(true))
+    );
+    assert_eq!(
+        popups.rig.stage().number(node, "x"),
+        1500.0 - 1524.0,
+        "the card's place is the group's"
+    );
+    popups.rig.shell.handle().set_popup_number(id, "y", 60.0);
+    popups.rig.turn();
+    assert_eq!(popups.rig.stage().number(node, "y"), 60.0 - 40.0);
+    assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.y), Some(60.0));
+}
+
+#[test]
+fn a_clip_that_only_changes_size_leaves_the_card_and_one_that_moves_writes_it_again() {
+    let mut popups = with_popup(clipped_card);
+    let (id, node) = popups.open();
+    let group = Nid(popups
+        .rig
+        .comp
+        .named(&format!("card#{} clip", id.0))
+        .expect("a group of its own"));
+    let handle = popups.rig.shell.handle();
+    handle.set_popup_clip(id, Rect::new(1524.0, 40.0, 396.0, 120.0));
+    popups.rig.turn();
+    assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 120.0));
+    assert_eq!(popups.rig.stage().number(node, "x"), -24.0);
+    handle.set_popup_clip(id, Rect::new(1500.0, 30.0, 420.0, 120.0));
+    popups.rig.turn();
+    assert_eq!(popups.rig.stage().number(node, "x"), 0.0);
+    assert_eq!(popups.rig.stage().number(node, "y"), 10.0);
+}
+
+#[test]
+fn the_clipping_group_goes_with_its_card_and_every_free_group_clips_to_its_output() {
+    let mut popups = with_popup(clipped_card);
+    let (id, _) = popups.open();
+    let name = format!("card#{} clip", id.0);
+    let cards = popups
+        .rig
+        .comp
+        .named("bingux-cards DP-1")
+        .expect("the cards' group");
+    assert_eq!(
+        popups.rig.comp.value(cards, "clip"),
+        Some(MirrorValue::Bool(true)),
+        "a card never shows past its output"
+    );
+    popups.rig.shell.close_popup(id, popups.rig.now);
+    popups.rig.turn();
+    assert!(popups.rig.comp.named(&name).is_none());
+}

@@ -2428,10 +2428,10 @@ ui-notification-dismiss = Dismiss notification
 ui-notification-received = Received at { $time }
 # Name of the ring that shows how long a toast stays. $percent (Integer) - how much of the time has passed.
 ui-notification-timeout = Notification timeout, { NUMBER($percent, useGrouping: "false") }% elapsed
-# The toggle under the newest notification of a group. $count (Integer) - how many the group has.
-ui-notification-group-more = { NUMBER($count, useGrouping: "false") } notifications · Show more
-# The toggle of an open group.
-ui-notification-group-less = { NUMBER($count, useGrouping: "false") } notifications · Show less
+# What follows the count on the toggle under the newest notification of a group.
+ui-notification-group-more = notifications · Show more
+# What follows the count on the toggle of an open group.
+ui-notification-group-less = notifications · Show less
 # Spoken name of the toggle of a closed group. $count (Integer) - how many the group has.
 ui-notification-group-expand = Show all { NUMBER($count, useGrouping: "false") } notifications
 # Spoken name of the toggle of an open group.

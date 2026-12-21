@@ -11,9 +11,11 @@ Differences from the QML shell that remain (parity shots: `~/.cache/bingux-shell
 its reason, are listed in `design/surfaces/notifications.md`, "Differences from the QML, and what blocks them":
 
 * a notification that the service expired has no buttons in the history, and the service, not the toast, ends a notification's
-  life at the sender's timeout (blocked on a plugin-owned expiry in Gnoblin's notification service);
-* no AFK-persistent toasts (no idle service in the SDK), no window raise or launch for a card without a default action;
-* no scrolling of a toast stack or of the history list, and no drag-reveal of the next card of a stack.
+  life at the sender's timeout (blocked on a plugin-owned expiry in Gnoblin's notification service).
+
+These scenarios have not been run against a real headless Gnoblin yet, and the scenarios for scrolling, the swipe and drag-reveal,
+activation of a card with no default action and the AFK toast are not written: `tests/desktop/parity-notifications.py` drives the
+reference states and the hub's behaviour is covered by `shell/plugins/notifications/tests/contract.rs`.
 """
 
 from __future__ import annotations
