@@ -280,6 +280,20 @@ to right frame, which a cached, already mirrored place is not in), and a node me
 partial relayout is mirrored in its mirrored parent (`Torin::measure`), so every relayout matches a layout
 from scratch (`a_subtree_measured_again_from_a_root_below_a_mirrored_parent_...`).
 
+`torin/src/measure.rs` (`measure_children`): **a minimum size is a floor, not an addition.** The children of an
+auto-sized node are stacked onto `parent_area`, which `measure_node` hands in already taken to the node's minimum
+size, and along the stacking axis each child's size is added to it. An auto-width row with a 36 px minimum and 12 px
+of padding either side came out the minimum plus its content wide where the larger of the minimum and its padding
+plus its content was meant: a 12 px padded button 12 px wider than its label. (A column was right: across its
+children it takes the widest with `max`.) `measure_children` now starts the main axis of an `inner_sized()` node from
+its own padding and margin, so the sum is `padding + content`, and `measure_node` applies the minimum to that sum as it
+already did. The size the node had on entry is kept as `floor` for the alignments of the initial phase, which work in
+the room of a `Size::Inner` node (`max(content, minimum)`), so a row with a minimum width and `justify(Align::End)`
+still ends at the end of the minimum. The change is 29 lines in that one function; its tests are in
+`tests/size.rs` (`a_minimum_size_is_the_floor_of_an_auto_sized_parent`,
+`a_minimum_size_inside_an_auto_sized_row_adds_up_as_the_floor`, `content_is_aligned_inside_a_minimum_size`), and
+`bingux-ui`'s `min_width_tests` hold the same for `min_w` and `ActionButton`.
+
 `freya-core` carries the other half: an inherited `TextDirection` (`.text_direction(..)`), the
 `Node::rtl` flag synced from it by `Tree` (also for a replaced element, `set_scale_factor` and a
 changed direction), paragraphs shaped and laid out in that direction (`elements/text_layout.rs`), the
