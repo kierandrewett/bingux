@@ -1,0 +1,33 @@
+# The search overlay's input hook: a native Gnoblin plugin, so a workspace of its own. Cargo unifies features within one build,
+# and `shell/Cargo.toml` builds `gnoblin` with `program`, which a native plugin must not have.
+[workspace]
+
+[package]
+name = "bingux-search-keys"
+description = "The bare Super tap that opens search, as a native Gnoblin plugin."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "bingux_search_keys"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "05f620cdd581394d86de816caf209b892b8ba8ee", default-features = false }
+bingux-search-wire = { path = "../../plugins/search-wire" }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+# A panic in the filter must unwind to the SDK's guard, which logs it.
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"
