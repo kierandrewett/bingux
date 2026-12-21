@@ -260,6 +260,8 @@ pub enum TextSize {
     /// A large readout of a metric graph (`SystemPerformance.qml`): 26 px, `RollingNumber`'s
     /// default size.
     Metric,
+    /// A number set large on a card of its own (`Theme.fontDisplay`, the display label's number): 96 px.
+    Banner,
 }
 
 impl TextSize {
@@ -291,6 +293,7 @@ impl TextSize {
             TextSize::Lead => (20.0, 20.0),
             TextSize::Stat => (24.0, 24.0),
             TextSize::Metric => (26.0, 26.0),
+            TextSize::Banner => (96.0, 96.0),
         }
     }
 }

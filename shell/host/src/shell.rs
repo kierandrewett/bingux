@@ -157,6 +157,20 @@ impl PopupMotion {
     }
 }
 
+/// A live picture of a window inside a card: a `view` node of the window, scaled to fit `rect`. The compositor draws it, so
+/// it stays current and sharp on every output; the card's own pixels are under it, and fading the card fades it too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowView {
+    /// The window's node.
+    pub window: Nid,
+    /// How much of the window is shown: its width and height in logical pixels from its top left.
+    pub size: (f64, f64),
+    /// Where the picture goes, in the card's own logical pixels. The window is scaled by `rect.width / size.0`.
+    pub rect: Rect,
+    /// The corner radius of the picture, in the card's pixels.
+    pub radius: f64,
+}
+
 /// What a popup tells its opener, when the opener is not the plugin's own code (a toolkit root that asked for it).
 #[derive(Clone, Default)]
 pub struct Hooks {
@@ -214,6 +228,8 @@ pub struct PopupSpec {
     /// by [`Handle::close_all_popups`], and keeps its place while menus open and close. A toast is one. A free card is
     /// moved and animated by [`Handle::set_popup_number`] and [`Handle::animate_popup`].
     pub free: bool,
+    /// Live pictures of windows drawn inside the card, over its pixels (a window switcher's thumbnails).
+    pub views: Vec<WindowView>,
 }
 
 impl PopupSpec {
@@ -236,6 +252,7 @@ impl PopupSpec {
             key_target: None,
             hooks: Hooks::default(),
             free: false,
+            views: Vec::new(),
         }
     }
 }
@@ -309,6 +326,10 @@ enum Request {
         id: PopupId,
         size: (f64, f64),
     },
+    PopupViews {
+        id: PopupId,
+        views: Vec<WindowView>,
+    },
     Animate {
         node: Nid,
         motion: Motion,
@@ -356,6 +377,7 @@ struct Queue {
 #[derive(Clone)]
 pub struct Handle {
     queue: Rc<RefCell<Queue>>,
+    caps: Rc<std::cell::Cell<Caps>>,
 }
 
 impl std::fmt::Debug for Handle {
@@ -371,7 +393,14 @@ impl Handle {
                 requests: Vec::new(),
                 next_popup: 1,
             })),
+            caps: Rc::new(std::cell::Cell::new(Caps::default())),
         }
+    }
+
+    /// What the renderer draws and whether the user asked for reduced motion, as the shell read it at its start (all
+    /// false until then): a plugin that opens cards from events reads it to choose its motion and its flat palette.
+    pub fn caps(&self) -> Caps {
+        self.caps.get()
     }
 
     fn push(&self, request: Request) {
@@ -416,6 +445,11 @@ impl Handle {
     /// Gives a popup's card a new size, in logical pixels.
     pub fn resize_popup(&self, id: PopupId, size: (f64, f64)) {
         self.push(Request::ResizePopup { id, size });
+    }
+
+    /// Replaces the window views of an open popup: its old views go and the new ones are made.
+    pub fn set_popup_views(&self, id: PopupId, views: Vec<WindowView>) {
+        self.push(Request::PopupViews { id, views });
     }
 
     /// Closes a popup and the popups opened from it.
@@ -569,6 +603,8 @@ struct PopupState {
     spec: Box<PopupSpec>,
     rect: Rect,
     phase: Phase,
+    /// The nodes of its window views (a holder and its view for each), made after the popup's node.
+    views: Vec<Nid>,
 }
 
 impl PopupState {
@@ -714,6 +750,7 @@ impl<S: Stage> Shell<S> {
     /// Reads what the renderer can draw and puts every surface on every output.
     pub fn start(&mut self, now: Instant) {
         self.caps = Caps::read(&mut self.stage);
+        self.handle.caps.set(self.caps);
         self.started = true;
         self.reconcile();
         self.pump(now);
@@ -1474,6 +1511,7 @@ impl<S: Stage> Shell<S> {
                     }
                 }
                 Request::ResizePopup { id, size } => self.resize_popup(id, size),
+                Request::PopupViews { id, views } => self.apply_views(id, &views),
                 Request::Animate { node, motion } => self.animate(node, &motion),
                 Request::SetLook { node, look } => {
                     if let Err(error) = look.apply(&mut self.stage, node, &self.caps) {
@@ -1682,9 +1720,11 @@ impl<S: Stage> Shell<S> {
         let (local_x, local_y) = (rect.x - bounds.x, rect.y - bounds.y);
         // With a motion the popup starts invisible and `slide` pixels from its place, toward the side it opened from.
         let (start_y, hidden) = match spec.motion {
-            Some(motion) if rect.y >= spec.anchor.y => (local_y - motion.slide, true),
-            Some(motion) => (local_y + motion.slide, true),
-            None => (local_y, false),
+            Some(motion) if motion.seconds > 0.0 && rect.y >= spec.anchor.y => {
+                (local_y - motion.slide, true)
+            }
+            Some(motion) if motion.seconds > 0.0 => (local_y + motion.slide, true),
+            _ => (local_y, false),
         };
         let made = self
             .stage
@@ -1725,7 +1765,8 @@ impl<S: Stage> Shell<S> {
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
-        let motion = spec.motion;
+        let motion = spec.motion.filter(|motion| motion.seconds > 0.0);
+        let spec_views = spec.views.clone();
         self.popups.push(PopupState {
             id,
             node,
@@ -1733,7 +1774,9 @@ impl<S: Stage> Shell<S> {
             spec,
             rect,
             phase: Phase::Open,
+            views: Vec::new(),
         });
+        self.apply_views(id, &spec_views);
         if let Some(motion) = motion {
             for (property, to) in [("opacity", 1.0), ("y", local_y)] {
                 self.animate(
@@ -2026,6 +2069,86 @@ impl<S: Stage> Shell<S> {
         }
     }
 
+    /// Replaces the window views of popup `id` with `views`: a holder node scaled to the view's place, and under it a `view`
+    /// of the window. A node of no size scales about its corner, so the window's top left stays at the place's.
+    fn apply_views(&mut self, id: PopupId, views: &[WindowView]) {
+        let Some(at) = self.popups.iter().position(|p| p.id == id && p.is_open()) else {
+            return;
+        };
+        let parent = self.popups[at].node;
+        for node in std::mem::take(&mut self.popups[at].views).iter().rev() {
+            let _ = self.stage.destroy(*node);
+        }
+        let mut made = Vec::new();
+        for (index, view) in views.iter().enumerate() {
+            match self.make_view(parent, index, view) {
+                Ok(nodes) => made.extend(nodes),
+                Err(error) => self.log(
+                    Level::Warn,
+                    &format!("shell: a window view could not be made: {error}"),
+                ),
+            }
+        }
+        if let Some(popup) = self.popups.iter_mut().find(|p| p.id == id) {
+            popup.views = made;
+        }
+    }
+
+    fn make_view(
+        &mut self,
+        parent: Nid,
+        index: usize,
+        view: &WindowView,
+    ) -> crate::stage::Result<[Nid; 2]> {
+        let scale = if view.size.0 > 0.0 {
+            view.rect.width / view.size.0
+        } else {
+            1.0
+        };
+        let holder = self
+            .stage
+            .create_group(&format!("bingux-window-view {index}"))?;
+        let shown = self
+            .stage
+            .set(holder, "x", Val::Num(view.rect.x))
+            .and_then(|()| self.stage.set(holder, "y", Val::Num(view.rect.y)))
+            .and_then(|()| {
+                self.stage
+                    .set(holder, "scale", Val::List(vec![scale, scale, 1.0]))
+            })
+            .and_then(|()| self.stage.set(holder, "input", Val::Bool(false)))
+            .and_then(|()| self.stage.insert_into(holder, parent));
+        if let Err(error) = shown {
+            let _ = self.stage.destroy(holder);
+            return Err(error);
+        }
+        let picture = match self.stage.create_view(&format!("bingux-window {index}")) {
+            Ok(picture) => picture,
+            Err(error) => {
+                let _ = self.stage.destroy(holder);
+                return Err(error);
+            }
+        };
+        let set = self
+            .stage
+            .set(picture, "width", Val::Num(view.size.0))
+            .and_then(|()| self.stage.set(picture, "height", Val::Num(view.size.1)))
+            .and_then(|()| self.stage.set(picture, "source", Val::Node(view.window)))
+            .and_then(|()| {
+                self.stage
+                    .set(picture, "corner_radius", Val::Num(view.radius / scale))
+            })
+            .and_then(|()| self.stage.set(picture, "transparent", Val::Bool(true)))
+            .and_then(|()| self.stage.set(picture, "input", Val::Bool(false)))
+            .and_then(|()| self.stage.insert_into(picture, holder));
+        if let Err(error) = set {
+            let _ = self.stage.destroy(picture);
+            let _ = self.stage.destroy(holder);
+            return Err(error);
+        }
+        Ok([holder, picture])
+    }
+
     fn finish_close(&mut self, id: PopupId) {
         let Some(at) = self.popups.iter().position(|p| p.id == id) else {
             return;
@@ -2033,6 +2156,9 @@ impl<S: Stage> Shell<S> {
         let popup = self.popups.remove(at);
         self.deadlines
             .retain(|(_, Deadline::Remove(other))| *other != id);
+        for node in popup.views.iter().rev() {
+            let _ = self.stage.destroy(*node);
+        }
         self.drop_pane(popup.node);
         self.refocus();
         self.drop_layer_if_unused(popup.output);

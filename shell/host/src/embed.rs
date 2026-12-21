@@ -23,10 +23,11 @@ use bingux_ui::embed::{
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
-use crate::look::{Caps, Look};
+use crate::blur::Blur;
+use crate::look::{Border, Caps, Look, Shadow};
 use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
-use crate::stage::{Nid, OutputInfo};
+use crate::stage::{Nid, OutputInfo, Rgba};
 
 /// How many units of the compositor's scroll value are one wheel notch (libinput's 15 per click).
 const SCROLL_PER_NOTCH: f64 = 15.0;
@@ -50,6 +51,47 @@ fn ui_modifiers(modifiers: Modifiers) -> UiModifiers {
         ctrl: modifiers.ctrl,
         alt: modifiers.alt,
         logo: modifiers.logo,
+    }
+}
+
+/// The look a card of `chrome` has as node effects: its corner radius, the inner outline over the backdrop, the black stroke
+/// outside it, the shadow layers and the blur, each only when the chrome has it (a flat chrome has no shadow and no blur). The
+/// buffer stays tight to the card and the tree paints only the fill, as [`ChromeDraw::Host`] says.
+///
+/// [`ChromeDraw::Host`]: bingux_ui::desktop::ChromeDraw::Host
+pub fn chrome_look(chrome: &bingux_ui::desktop::PopupChrome) -> Look {
+    let colour = |c: [u8; 4]| Rgba::new(c[0], c[1], c[2], c[3]);
+    let mut borders = vec![Border {
+        width: 1.0,
+        offset: 0.0,
+        colour: colour(chrome.outline),
+        inset: true,
+    }];
+    if chrome.outer_outline[3] > 0 {
+        borders.push(Border {
+            width: 1.0,
+            offset: 0.0,
+            colour: colour(chrome.outer_outline),
+            inset: false,
+        });
+    }
+    Look {
+        radius: f64::from(chrome.radius),
+        background: None,
+        shadows: chrome
+            .shadows
+            .iter()
+            .map(|layer| Shadow {
+                offset_x: f64::from(layer.x),
+                offset_y: f64::from(layer.y),
+                blur: f64::from(layer.blur),
+                spread: f64::from(layer.spread),
+                colour: Rgba::new(0, 0, 0, (layer.opacity * 255.0).round() as u8),
+                inset: false,
+            })
+            .collect(),
+        borders,
+        blur: chrome.blur.then(Blur::default),
     }
 }
 
