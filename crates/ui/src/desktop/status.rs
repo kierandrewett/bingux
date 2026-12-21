@@ -176,6 +176,7 @@ impl Component for NotificationBadge {
                 .scale(scale)
                 .opacity(opacity)
                 .tw(&tokens, &[center(), bg(Paint::Accent)])
+                // ui-lint: allow(the badge is a circle of half its height, which is not a token radius)
                 .corner_radius(BADGE / 2.0)
         };
         rect()
@@ -294,7 +295,11 @@ impl Component for ActivityIndicator {
         let glyph = |name: &String| {
             symbolic_icon(name.clone())
                 .size(IconSize::Control)
-                .paint(Paint::Desk(if self.filled { DeskPaint::Text } else { self.colour }))
+                .paint(Paint::Desk(if self.filled {
+                    DeskPaint::Text
+                } else {
+                    self.colour
+                }))
         };
         let style = TextStyle {
             size: TextSize::Dense,
@@ -314,24 +319,46 @@ impl Component for ActivityIndicator {
             })
             .maybe_child(self.icon.as_ref().map(|name| glyph(name).into_element()))
             .maybe_child(
-                (!self.label.is_empty()).then(|| style.label(&tokens, self.label.clone()).into_element()),
+                (!self.label.is_empty())
+                    .then(|| style.label(&tokens, self.label.clone()).into_element()),
             )
-            .maybe_child(self.trailing.as_ref().map(|name| glyph(name).into_element()));
+            .maybe_child(
+                self.trailing
+                    .as_ref()
+                    .map(|name| glyph(name).into_element()),
+            );
         // `ActivityIndicator.qml:41-47`: the face is inset 3 px and rounded by 5; the hover layer
         // is white at 12.5 % and the press layer black at 19 %, and focus is a 1 px ring in the text colour.
         let layer = if pressing() && self.interactive {
+            // ui-lint: allow(the hover layer is white at 12.5 %, a layer no paint names (ActivityIndicator.qml))
             Some(Color::from_argb(0x30, 0, 0, 0))
         } else if hovering() && self.interactive {
+            // ui-lint: allow(the press layer is black at 19 %, a layer no paint names (ActivityIndicator.qml))
             Some(Color::from_argb(0x20, 255, 255, 255))
         } else {
             None
         };
         let face = rect()
-            .tw(&tokens, &[h_full(), center(), px(space::ACTIVITY_PAD), rounded(Radius::Bar)])
-            .background(if self.filled { activity } else { Color::TRANSPARENT })
+            .tw(
+                &tokens,
+                &[
+                    h_full(),
+                    center(),
+                    px(space::ACTIVITY_PAD),
+                    rounded(Radius::Bar),
+                ],
+            )
+            // ui-lint: allow(the face is filled in the indicator's own colour or not at all)
+            .background(if self.filled {
+                activity
+            } else {
+                Color::TRANSPARENT
+            })
             .maybe(focus() == Focus::Keyboard && self.interactive, |face| {
+                // ui-lint: allow(the focus ring is one inner pixel all round in the text colour)
                 face.border(
                     Border::new()
+                        // ui-lint: allow(the focus ring is one inner pixel all round in the text colour)
                         .width(BorderWidth {
                             top: 1.0,
                             right: 1.0,
@@ -347,7 +374,9 @@ impl Component for ActivityIndicator {
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::fill())
                     .height(Size::fill())
+                    // ui-lint: allow(the layer fills the face and takes its radius)
                     .corner_radius(Radius::Bar.px())
+                    // ui-lint: allow(the layer is the hover or press colour or nothing)
                     .background(layer.unwrap_or(Color::TRANSPARENT)),
             )
             .child(row);

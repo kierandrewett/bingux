@@ -53,6 +53,8 @@ pub mod space {
     pub const POPUP_PAD: Space = Space::new(16.0, 16.0);
     /// `Theme.paddingLarge`: 20 px.
     pub const PAD_LARGE: Space = Space::new(20.0, 20.0);
+    /// The side padding of a cell and of a heading of the desktop table (`DataTable.qml`): 6 px.
+    pub const TABLE_PAD: Space = Space::new(6.0, 6.0);
     /// `Theme.barControlPadding`, the side padding of a bar control: 6 px.
     pub const BAR_PAD: Space = Space::new(6.0, 6.0);
     /// `Theme.barPrimaryPadding`, the side padding of the clock, the metrics and the controls pill: 16 px.

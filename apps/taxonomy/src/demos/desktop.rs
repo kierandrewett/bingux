@@ -569,6 +569,7 @@ pub const METRIC_GRAPH: &[Spec] = &[Spec::forced("A filled line, a gap and two s
             .child(
                 metric_graph([GraphSeries::new(line(1.0, 0.0)).ink(Paint::Accent).filled()])
                     .end(59_000.0)
+                    // ui-lint: allow(a specimen's own height: the graph is as tall as its caller says)
                     .height(40.0),
             )
             .child(
@@ -577,6 +578,7 @@ pub const METRIC_GRAPH: &[Spec] = &[Spec::forced("A filled line, a gap and two s
                     GraphSeries::new(line(0.5, 2.0)).ink(Paint::Desk(DeskPaint::Muted)),
                 ])
                 .end(59_000.0)
+                // ui-lint: allow(a specimen's own height: the graph is as tall as its caller says)
                 .height(40.0),
             ),
     )

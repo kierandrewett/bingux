@@ -368,6 +368,7 @@ fn the_sizes_are_themes() {
         "notificationRadius"
     );
     assert_eq!(Radius::Search.px(), 18.0, "searchCardRadius");
+    assert_eq!(Radius::Table.px(), 6.0, "DataTable heading and row radius");
     assert_eq!(
         inset_radius(20.0, 12.0),
         Radius::Inner.px(),
@@ -1065,8 +1066,15 @@ fn a_popup_card_is_320_wide_rounded_20_and_drawn_by_the_tree_or_the_host() {
             colour_to_hex(corner)
         );
         // The inner outline blends over the backdrop, not over the fill: `ShellPopup.qml`.
-        let ring = over(DeskPaint::Outline.color(&tokens), DeskPaint::Stage.color(&tokens));
-        assert_close("the outline over the backdrop", shot.at(M + 160.0, M + 0.3), ring);
+        let ring = over(
+            DeskPaint::Outline.color(&tokens),
+            DeskPaint::Stage.color(&tokens),
+        );
+        assert_close(
+            "the outline over the backdrop",
+            shot.at(M + 160.0, M + 0.3),
+            ring,
+        );
         shot.show("tree");
 
         let mut shot = render("card-host", card_host, (400.0, 200.0), scale, scheme, flat);

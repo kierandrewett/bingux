@@ -15,11 +15,13 @@ use std::rc::Rc;
 
 use freya::prelude::*;
 
+use super::tooltip::AnchorRect;
 use crate::component::ComponentName;
 use crate::controls::press::point_of;
 use crate::selection::{Gesture, Selection, SelectionMode};
 use crate::shell::panel::{PanelRect, PanelTrigger};
 use crate::shell::{MenuItem, Overlays};
+use crate::style::desktop::space;
 use crate::style::*;
 use crate::surface::use_tokens;
 use crate::theme::Tokens;
@@ -76,6 +78,8 @@ pub struct DeskHeading {
 }
 
 type MenuFn = Rc<dyn Fn(&[String]) -> Vec<MenuItem>>;
+/// The pointer reached a row (its key and where the row is, in the surface's coordinates) or left it (`None`).
+type RowHover = EventHandler<Option<(String, AnchorRect)>>;
 type CellsFn<T> = Rc<dyn Fn(&T, &Tokens) -> Vec<Element>>;
 
 /// A table of `rows`, one `cells` element per column. See the module's page for what it does.
@@ -95,6 +99,7 @@ pub fn desk_table<T: 'static>(
         selection: None,
         menu: None,
         on_sort: EventHandler::new(|_: usize| {}),
+        on_row_hover: None,
         label: String::new(),
     }
 }
@@ -110,6 +115,7 @@ pub struct DeskTable<T> {
     selection: Option<State<Selection<String>>>,
     menu: Option<MenuFn>,
     on_sort: EventHandler<usize>,
+    on_row_hover: Option<RowHover>,
     label: String,
 }
 
@@ -124,6 +130,7 @@ impl<T> PartialEq for DeskTable<T> {
             && self.selection == other.selection
             && self.menu.as_ref().map(Rc::as_ptr) == other.menu.as_ref().map(Rc::as_ptr)
             && self.on_sort == other.on_sort
+            && self.on_row_hover == other.on_row_hover
             && self.label == other.label
     }
 }
@@ -156,6 +163,16 @@ impl<T: 'static> DeskTable<T> {
     /// The menu of the selection, given the keys of the selected rows in the order shown.
     pub fn row_menu(mut self, menu: impl Fn(&[String]) -> Vec<MenuItem> + 'static) -> Self {
         self.menu = Some(Rc::new(menu));
+        self
+    }
+
+    /// Told which row the pointer is on and where that row is, in the coordinates of the surface the table is drawn on, and
+    /// `None` when it leaves: what a host needs to hang a tooltip on a row.
+    pub fn on_row_hover(
+        mut self,
+        handler: impl Into<EventHandler<Option<(String, AnchorRect)>>>,
+    ) -> Self {
+        self.on_row_hover = Some(handler.into());
         self
     }
 
@@ -205,6 +222,7 @@ struct Shared<T> {
     cursor: State<Option<usize>>,
     dragging: State<bool>,
     menu: Option<MenuFn>,
+    hover: Option<RowHover>,
     overlays: Option<Overlays>,
     owner: AccessibilityId,
 }
@@ -217,9 +235,9 @@ impl<T: 'static> Shared<T> {
     fn select(&self, index: usize, gesture: Gesture) {
         let mut selection = self.selection;
         let mut next = selection.peek().clone();
-        let anchor = next
-            .anchor()
-            .and_then(|anchor| (0..self.rows.len()).find(|&i| self.key_at(i).as_ref() == Some(anchor)));
+        let anchor = next.anchor().and_then(|anchor| {
+            (0..self.rows.len()).find(|&i| self.key_at(i).as_ref() == Some(anchor))
+        });
         if next.apply(
             SelectionMode::Multiple,
             gesture,
@@ -277,6 +295,7 @@ impl<T: 'static> Component for DeskTable<T> {
             cursor,
             dragging,
             menu: self.menu.clone(),
+            hover: self.on_row_hover.clone(),
             overlays,
             owner: a11y_id,
         };
@@ -287,10 +306,16 @@ impl<T: 'static> Component for DeskTable<T> {
         let held = selection.read().clone();
 
         let headings = rect()
-            .tw(&tokens, &[flex_row(), w_full()])
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    w_full(),
+                    rounded(Radius::Table),
+                    bg(Paint::Desk(DeskPaint::Elevated)),
+                ],
+            )
             .height(Size::px(HEADING_HEIGHT))
-            .corner_radius(CORNER)
-            .background(DeskPaint::Elevated.color(&tokens))
             .children(self.columns.iter().enumerate().map(|(at, column)| {
                 let heading = self.headings.get(at).cloned().unwrap_or(DeskHeading {
                     label: String::new(),
@@ -344,6 +369,30 @@ impl<T: 'static> Component for DeskTable<T> {
         .initial_size(viewport.peek().size)
         .on_sized(move |event: Event<SizedEventData>| viewport.set_if_modified(event.area));
 
+        // Columns that do not fit make the table as wide as they are and scroll it sideways (`DataTable.qml`: a Flickable with
+        // `contentWidth: tableWidth`); the heading row and the rows move together.
+        let total: f32 = widths.iter().sum();
+        let sideways = width > 0.0 && total > width + 0.5;
+        let table = rect()
+            .tw(&tokens, &[flex_col(), h_full(), gap(S2)])
+            .width(if sideways {
+                Size::px(total)
+            } else {
+                Size::fill()
+            })
+            .child(headings)
+            .child(rect().tw(&tokens, &[w_full(), h_flex()]).child(body));
+        let content: Element = if sideways {
+            ScrollView::new()
+                // ui-lint: allow(the scroll view's own axis, not a box style)
+                .direction(Direction::Horizontal)
+                .scroll_with_arrows(false)
+                .child(table)
+                .into_element()
+        } else {
+            table.into_element()
+        };
+
         let label = self.label.clone();
         let keys = shared.clone();
         rect()
@@ -365,8 +414,7 @@ impl<T: 'static> Component for DeskTable<T> {
                     event.prevent_default();
                 }
             })
-            .child(headings)
-            .child(rect().tw(&tokens, &[w_full(), h_flex()]).child(body))
+            .child(content)
     }
 }
 
@@ -428,9 +476,18 @@ fn key_down<T: 'static>(
             if wanted < top {
                 scroll.scroll_to_y(-((to as f32) * row_height) as i32);
             } else if wanted > bottom {
-                scroll.scroll_to_y(-(((to as f32) - (view / row_height).floor() + 1.0) * row_height) as i32);
+                scroll.scroll_to_y(
+                    -(((to as f32) - (view / row_height).floor() + 1.0) * row_height) as i32,
+                );
             }
-            shared.select(to, if shift { Gesture::Extend } else { Gesture::Replace });
+            shared.select(
+                to,
+                if shift {
+                    Gesture::Extend
+                } else {
+                    Gesture::Replace
+                },
+            );
             true
         }
         _ => false,
@@ -439,7 +496,10 @@ fn key_down<T: 'static>(
 
 fn keyboard_trigger<T: 'static>(shared: &Shared<T>, row: usize, row_height: f32) -> PanelTrigger {
     let _ = shared;
-    let area = Area::new((24.0, row as f32 * row_height).into(), (240.0, row_height).into());
+    let area = Area::new(
+        (24.0, row as f32 * row_height).into(),
+        (240.0, row_height).into(),
+    );
     PanelTrigger::Keyboard(PanelRect::from_area(&area))
 }
 
@@ -489,6 +549,7 @@ impl<T> Clone for Shared<T> {
             cursor: self.cursor,
             dragging: self.dragging,
             menu: self.menu.clone(),
+            hover: self.hover.clone(),
             overlays: self.overlays,
             owner: self.owner,
         }
@@ -534,16 +595,20 @@ impl Component for Heading {
             DeskPaint::Muted
         }));
         let (first, last) = (self.first, self.last);
-        let (left, right) = (if first { CORNER } else { 0.0 }, if last { CORNER } else { 0.0 });
+        let (left, right) = (
+            if first { CORNER } else { 0.0 },
+            if last { CORNER } else { 0.0 },
+        );
         let radius = CornerRadius::new(left, right, right, left);
         let on_sort = self.on_sort.clone();
         let index = self.index;
         rect()
             .width(Size::px(self.width))
             .height(Size::px(HEADING_HEIGHT))
+            // ui-lint: allow(only the two ends of the heading row are rounded: a per-corner radius no token names)
             .corner_radius(radius)
             .maybe(hovering(), |this| {
-                this.background(DeskPaint::Hover.color(&tokens))
+                this.tw(&tokens, &[bg(Paint::Desk(DeskPaint::Hover))])
             })
             .a11y_role(AccessibilityRole::ColumnHeader)
             .a11y_alt(self.heading.label.clone())
@@ -557,7 +622,7 @@ impl Component for Heading {
                     } else {
                         Align::Start
                     }),
-                    px(S1),
+                    px(space::TABLE_PAD),
                 ],
             )
             .on_pointer_enter(move |_| hovering.set(true))
@@ -618,21 +683,20 @@ impl<T: 'static> Component for Row<T> {
         let index = self.row;
         let shared = self.shared.clone();
         let fill = if self.selected {
-            DeskPaint::Selection.color(&tokens)
+            Paint::Desk(DeskPaint::Selection)
         } else if hovering() {
-            DeskPaint::Hover.color(&tokens)
+            Paint::Desk(DeskPaint::Hover)
         } else {
-            Color::TRANSPARENT
+            Paint::Transparent
         };
         let ring = self.focused;
         rect()
             .component("DeskTableRow")
             .height(Size::px(self.height))
             .width(Size::fill())
-            .corner_radius(CORNER)
-            .background(fill)
+            .tw(&tokens, &[rounded(Radius::Table), bg(fill)])
             .maybe(ring, |this| {
-                this.border(Border::new().fill(tokens.accent).width(1.0))
+                this.tw(&tokens, &[border(Line::Edge(Paint::Accent))])
             })
             .a11y_role(AccessibilityRole::Row)
             .a11y_builder({
@@ -642,14 +706,36 @@ impl<T: 'static> Component for Row<T> {
             .horizontal()
             .on_pointer_enter({
                 let shared = self.shared.clone();
-                move |_| {
+                let (width, height) = (self.widths.iter().sum::<f32>(), self.height);
+                move |event: Event<PointerEventData>| {
                     hovering.set(true);
                     if *shared.dragging.peek() {
                         shared.select(index, Gesture::Extend);
                     }
+                    if let (Some(hover), Some(key)) = (&shared.hover, shared.key_at(index)) {
+                        // The row's own corner: where the pointer is in the surface less where it is in the row.
+                        let (surface, within) = (event.global_location(), event.element_location());
+                        hover.call(Some((
+                            key,
+                            AnchorRect {
+                                x: (surface.x - within.x) as f32,
+                                y: (surface.y - within.y) as f32,
+                                width,
+                                height,
+                            },
+                        )));
+                    }
                 }
             })
-            .on_pointer_leave(move |_| hovering.set_if_modified(false))
+            .on_pointer_leave({
+                let hover = self.shared.hover.clone();
+                move |_| {
+                    hovering.set_if_modified(false);
+                    if let Some(hover) = &hover {
+                        hover.call(None);
+                    }
+                }
+            })
             .on_pointer_down(move |event: Event<PointerEventData>| {
                 let PointerEventData::Mouse(mouse) = event.data() else {
                     return;
@@ -659,7 +745,10 @@ impl<T: 'static> Component for Row<T> {
                     Some(MouseButton::Left) => {
                         let mut dragging = shared.dragging;
                         dragging.set_if_modified(true);
-                        shared.select(index, Gesture::from_modifiers(crate::input::held_modifiers()));
+                        shared.select(
+                            index,
+                            Gesture::from_modifiers(crate::input::held_modifiers()),
+                        );
                     }
                     Some(MouseButton::Right) => {
                         event.stop_propagation();
@@ -673,13 +762,18 @@ impl<T: 'static> Component for Row<T> {
                 rect()
                     .width(Size::px(self.widths[at]))
                     .height(Size::fill())
-                    .horizontal()
-                    .cross_align(Alignment::Center)
-                    .main_align(if column.align_end {
-                        Alignment::End
-                    } else {
-                        Alignment::Start
-                    })
+                    .tw(
+                        &tokens,
+                        &[
+                            flex_row(),
+                            items(Align::Center),
+                            justify(if column.align_end {
+                                Align::End
+                            } else {
+                                Align::Start
+                            }),
+                        ],
+                    )
                     .child(cell)
                     .into_element()
             }))
@@ -697,7 +791,7 @@ impl<T: 'static> Shared<T> {
 pub fn table_text(tokens: &Tokens, style: TextStyle, text: impl Into<String>) -> Element {
     rect()
         .width(Size::fill())
-        .padding((0.0, 6.0))
+        .tw(tokens, &[px(space::TABLE_PAD)])
         .child(
             style
                 .label(tokens, text)
