@@ -28,8 +28,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from bsm_harness import HEAD_COUNT, MONITOR_LOG, BsmVm  # noqa: E402
-from bsm_security_frames import MARKER_COLOURS, MarkerSampler  # noqa: E402
+from bsm_harness import MONITOR_LOG, BsmVm  # noqa: E402
+from bsm_security_frames import MARKER_COLOURS  # noqa: E402
 
 GUEST_PROBE_SOURCE = Path(__file__).with_name("bsm_guest_probe.py")
 GUEST_PROBE = "/tmp/bsm_guest_probe.py"
@@ -226,7 +226,7 @@ def put_file(vm, remote, data, chunk=2800):
     blob = base64.b64encode(data).decode()
     vm.run(f": > {remote}.b64", 20)
     for index in range(0, len(blob), chunk):
-        vm.run(f"printf '%s' '{blob[index:index + chunk]}' >> {remote}.b64", 30)
+        vm.run(f"printf '%s' '{blob[index : index + chunk]}' >> {remote}.b64", 30)
     vm.run(f"base64 -d {remote}.b64 > {remote} && rm -f {remote}.b64", 30)
 
 
@@ -487,7 +487,11 @@ systemctl restart bsm
         not in `before` is the new conversation; when the account was already selected the
         existing child is the conversation. The first prompt needs a moment to arrive.
         """
-        found = self.wait_until(lambda: [p for p in self.pids("bsm-auth") if p not in before] or (before and self.pids("bsm-auth")), timeout, poll=1.0)
+        found = self.wait_until(
+            lambda: [p for p in self.pids("bsm-auth") if p not in before] or (before and self.pids("bsm-auth")),
+            timeout,
+            poll=1.0,
+        )
         if not found:
             return False
         time.sleep(2.0)
@@ -530,9 +534,13 @@ systemctl restart bsm
             if last and last[1].get("success"):
                 time.sleep(2.0)
                 return last
-            print(f"login of {user} did not finish ({last[1] if last else 'no result'}); retry {attempt + 1}", flush=True)
+            print(
+                f"login of {user} did not finish ({last[1] if last else 'no result'}); retry {attempt + 1}", flush=True
+            )
             self.clear_greeter_failure(user)
-        raise Blocked(f"{user} could not sign in after {attempts} attempts: {last[1] if last else 'no operation result'}")
+        raise Blocked(
+            f"{user} could not sign in after {attempts} attempts: {last[1] if last else 'no operation result'}"
+        )
 
     def unlock(self, user):
         entry = self.session(user)
@@ -663,7 +671,9 @@ systemctl restart bsm
 
     def key_log(self, user):
         out = self.sh(f"cat {self.keylog(user)} 2>/dev/null", 10)
-        return [line.split()[-1] for line in out.splitlines() if line.strip() and line.split()[0].replace(".", "").isdigit()]
+        return [
+            line.split()[-1] for line in out.splitlines() if line.strip() and line.split()[0].replace(".", "").isdigit()
+        ]
 
     # ---- evidence helpers --------------------------------------------------------------------------
 
@@ -675,7 +685,8 @@ systemctl restart bsm
             "bsmctl outputs": self.ctl("outputs")[1],
             "loginctl list-sessions": self.sh("loginctl list-sessions --no-pager --no-legend", 20),
             "ps (bsm, greeter, helper, gnoblin, bsm-host)": self.sh(
-                "ps -eo pid,ppid,user:12,etimes,comm,args --sort=pid | grep -E 'bsm|greeter|gnoblin|bingux-shell' | grep -v grep | cut -c1-180", 20
+                "ps -eo pid,ppid,user:12,etimes,comm,args --sort=pid | grep -E 'bsm|greeter|gnoblin|bingux-shell' | grep -v grep | cut -c1-180",
+                20,
             ),
         }
         ev.text(f"{label}-state.txt", "\n\n".join(f"## {k}\n{v}" for k, v in parts.items()))
