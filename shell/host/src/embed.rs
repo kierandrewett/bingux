@@ -41,9 +41,14 @@ const KEEP: Duration = Duration::from_secs(60);
 
 /// How many popup roots are kept at most (one per menu that was opened lately).
 const KEEP_AT_MOST: usize = 4;
-/// The root hears the primary button only.
-fn ui_button(button: Button) -> Option<PointerButton> {
-    matches!(button, Button::Left).then_some(PointerButton::Left)
+/// The root hears the primary button, and the others only when its content was told to forward them.
+fn ui_button(button: Button, secondary: bool) -> Option<PointerButton> {
+    match button {
+        Button::Left => Some(PointerButton::Left),
+        Button::Right if secondary => Some(PointerButton::Right),
+        Button::Middle if secondary => Some(PointerButton::Middle),
+        _ => None,
+    }
 }
 
 fn ui_modifiers(modifiers: Modifiers) -> UiModifiers {
@@ -143,6 +148,8 @@ pub struct EmbedContent {
     painted: Vec<u8>,
     /// What a kept root painted when it was kept: its first frame is this again if the tree shows the same.
     restore: Option<Vec<u8>>,
+    /// Whether the right and middle buttons reach the root (a bar's tray item answers them).
+    secondary: bool,
     /// The backend whose pool this content keeps tidy (a surface's content: it is ticked when a kept root has idled too long).
     popups: Option<EmbedPopups>,
     /// How the root looks now, when it has an appearance of its own: a popup's root reads its opener's.
@@ -178,6 +185,7 @@ impl EmbedContent {
             pool: Weak::new(),
             painted: Vec::new(),
             restore: None,
+            secondary: false,
             popups: None,
             appearance: None,
             seen: follow::generation(),
@@ -209,6 +217,12 @@ impl EmbedContent {
         if let Some(popups) = &self.popups {
             popups.inner.pool.borrow_mut().clear();
         }
+    }
+
+    /// Lets the root hear the right and middle buttons too. Components that answer only the primary button ignore them; a
+    /// root that has none that act on them is better left without, as a menu is.
+    pub fn forward_secondary_buttons(&mut self, forward: bool) {
+        self.secondary = forward;
     }
 
     /// The root's id, which the popups it opens name it by ([`Parent::Window`]).
@@ -254,7 +268,7 @@ impl Content for EmbedContent {
                 button,
                 pressed,
             } => {
-                let Some(button) = ui_button(*button) else {
+                let Some(button) = ui_button(*button, self.secondary) else {
                     return;
                 };
                 let (x, y) = (*x as f32, *y as f32);
@@ -549,7 +563,9 @@ impl Inner {
         let (node, output) = {
             let roots = self.roots.borrow();
             let info = roots.get(&root_id)?;
-            (info.node, info.output.clone())
+            // The output as it is now: a mode change after the root was made moves the edges a popup is kept inside.
+            let live = self.handle.output(&info.output.connector);
+            (info.node, live.unwrap_or_else(|| info.output.clone()))
         };
         let bounds = UiRect {
             x: output.x as f32,
@@ -672,6 +688,11 @@ impl PopupBackend for EmbedPopups {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
+    use bingux_ui::embed::view::{
+        ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, Size, rect,
+    };
     use bingux_ui::embed::{Adjust, Edge, Insets, PopupRequest};
 
     use super::*;
@@ -751,5 +772,55 @@ mod tests {
         };
         let request = menu_at((1000.0, 300.0), SAFE_ROOM, slide);
         assert_eq!(card(&request), (796.0, 301.0));
+    }
+
+    /// The buttons a root heard, by the name freya gives them.
+    fn heard(secondary: bool, pressed: &[Button]) -> Vec<String> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&log);
+        let mut content = EmbedContent::new(
+            move || {
+                let sink = Rc::clone(&sink);
+                rect()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .on_pointer_down(move |event: Event<PointerEventData>| {
+                        sink.borrow_mut()
+                            .push(format!("{:?}", event.data().button()));
+                    })
+                    .into_element()
+            },
+            (100.0, 100.0),
+            1.0,
+            Appearance::default(),
+        );
+        content.forward_secondary_buttons(secondary);
+        let caps = Caps::default();
+        content.resize(100.0, 100.0, 1.0, &caps);
+        let mut frame = Frame::new(100, 100);
+        content.render(&mut frame);
+        for button in pressed {
+            content.input(&Input::PointerMove { x: 50.0, y: 50.0 });
+            content.input(&Input::PointerButton {
+                x: 50.0,
+                y: 50.0,
+                button: *button,
+                pressed: true,
+            });
+            content.tick(Instant::now());
+        }
+        log.borrow().clone()
+    }
+
+    #[test]
+    fn a_root_that_asks_for_them_hears_the_right_and_middle_buttons() {
+        let heard = heard(true, &[Button::Left, Button::Right, Button::Middle]);
+        assert_eq!(heard, ["Some(Left)", "Some(Right)", "Some(Middle)"]);
+    }
+
+    #[test]
+    fn a_root_that_does_not_ask_hears_the_primary_button_only() {
+        let heard = heard(false, &[Button::Left, Button::Right, Button::Middle]);
+        assert_eq!(heard, ["Some(Left)"]);
     }
 }

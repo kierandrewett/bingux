@@ -1,0 +1,41 @@
+[package]
+name = "bingux-shell-top-bar"
+description = "The top bar of the Bingux shell: search, clock and calendar, metrics, keyboard layout, tray, privacy, notifications and Control Centre buttons, as a Gnoblin program plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_top_bar"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bingux-shell-top-bar"
+path = "src/main.rs"
+
+[dependencies]
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-ui.workspace = true
+# Battery, audio, privacy and the notification count come from Gnoblin's services.
+gnoblin = { workspace = true, features = ["services"] }
+# The tray (StatusNotifierItem and dbusmenu) and the system state the controls pill shows.
+bingux-sni = { path = "../../../crates/sni" }
+bingux-system = { path = "../../../crates/system" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+# The calendar service's signals carry the events, so the bus is read directly.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[dev-dependencies]
+bingux-system = { path = "../../../crates/system", features = ["testing"] }
+bingux-ui = { workspace = true, features = ["testing"] }
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

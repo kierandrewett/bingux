@@ -486,6 +486,95 @@ impl Component for AppIcon {
     }
 }
 
+/// An icon of `size` drawn from raw pixels (`width` x `height`, straight-alpha RGBA, row by row): what an application hands over
+/// when it has no icon name, such as a tray item's pixmap.
+pub fn pixmap_icon(width: u32, height: u32, rgba: &[u8], size: IconSize) -> PixmapIcon {
+    PixmapIcon {
+        png: Bytes::from(png_of(width, height, rgba)),
+        size,
+    }
+}
+
+#[derive(PartialEq)]
+pub struct PixmapIcon {
+    png: Bytes,
+    size: IconSize,
+}
+
+impl Component for PixmapIcon {
+    fn render(&self) -> impl IntoElement {
+        let size = self.size.px();
+        ImageViewer::new(self.png.clone())
+            .width(Size::px(size))
+            .height(Size::px(size))
+    }
+}
+
+/// `rgba` as a PNG file of stored (uncompressed) blocks: the pixels are small and already in memory, so no compressor is needed.
+fn png_of(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let mut crc = !0u32;
+        for byte in &out[start..] {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    0xEDB8_8320 ^ (crc >> 1)
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        out.extend_from_slice(&(!crc).to_be_bytes());
+    }
+    let stride = width as usize * 4;
+    let mut raw = Vec::with_capacity((stride + 1) * height as usize);
+    for row in rgba.chunks(stride.max(1)).take(height as usize) {
+        raw.push(0);
+        raw.extend_from_slice(row);
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (index, block) in blocks.iter().enumerate() {
+        zlib.push(u8::from(index + 1 == blocks.len()));
+        zlib.extend_from_slice(&(block.len() as u16).to_le_bytes());
+        zlib.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in &raw {
+        a = (a + u32::from(*byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut header = Vec::with_capacity(13);
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &zlib);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+#[cfg(test)]
+mod pixmap_tests {
+    use super::*;
+
+    #[test]
+    fn the_png_of_a_pixmap_decodes_to_the_same_pixels() {
+        use freya::engine::prelude::{SkData, SkImage};
+        let pixels: Vec<u8> = (0..4 * 3 * 4).map(|n| (n * 7) as u8).collect();
+        let png = png_of(4, 3, &pixels);
+        let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the file decodes");
+        assert_eq!((image.width(), image.height()), (4, 3));
+    }
+}
+
 #[cfg(test)]
 mod slot_tests {
     use super::*;

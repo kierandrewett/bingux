@@ -1676,11 +1676,13 @@ impl Component for Gauge {
         let width = crate::motion::use_tween(self.0 as f32, 180) * 2.0;
         rect()
             .horizontal()
+            // ui-lint: allow(a test row spaced by a fixed gap)
             .spacing(8.0)
             .child(crate::desktop::animated_count(self.0).format(|count| format!("{count}%")))
             .child(
                 rect()
                     .width(Size::px(width))
+                    // ui-lint: allow(a test bar whose width follows an animation)
                     .height(Size::px(6.0))
                     .tw(&tokens, &[bg(Paint::Accent)]),
             )
@@ -1969,4 +1971,107 @@ fn a_popup_that_writes_state_its_opener_reads_wakes_the_opener_each_time() {
         );
         shown = menu.pixels.clone();
     }
+}
+
+/// A page of one icon drawn from pixels.
+#[derive(PartialEq, Clone)]
+struct PixmapPage;
+
+impl Component for PixmapPage {
+    fn render(&self) -> impl IntoElement {
+        let pixels = [0xff, 0x7a, 0x00, 0xff].repeat(22 * 22);
+        crate::app_icon::pixmap_icon(22, 22, &pixels, IconSize::Control)
+    }
+}
+
+#[test]
+fn an_icon_made_from_pixels_is_drawn_in_its_colours() {
+    let mut root = EmbedRoot::new(
+        || PixmapPage.into_element(),
+        (40.0, 40.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    let mut orange = 0;
+    for _ in 0..100 {
+        settle(&mut root, &mut pixels);
+        // The buffer is BGRA or RGBA: orange is 255, 122, 0 read either way round.
+        orange = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[1] == 0x7a && ((p[0], p[2]) == (0, 0xff) || (p[0], p[2]) == (0xff, 0)))
+            .count();
+        if orange > 0 {
+            break;
+        }
+        std::thread::sleep(FRAME);
+    }
+    assert!(
+        orange >= 100,
+        "the 16 px icon has about 256 orange pixels, found {orange}"
+    );
+}
+
+/// A pill that counts the buttons it hears.
+#[derive(Clone)]
+struct Buttons(Rc<Cell<[u32; 3]>>);
+
+impl PartialEq for Buttons {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Component for Buttons {
+    fn render(&self) -> impl IntoElement {
+        let (left, right, middle) = (self.0.clone(), self.0.clone(), self.0.clone());
+        crate::desktop::desktop_scope(
+            crate::desktop::pill([rect()
+                .tw_layout(&[w(Dim::Box14), h(Dim::Box1)])
+                .into_element()])
+            .on_press("Pill", move |()| {
+                let mut heard = left.get();
+                heard[0] += 1;
+                left.set(heard);
+            })
+            .on_secondary(move |()| {
+                let mut heard = right.get();
+                heard[1] += 1;
+                right.set(heard);
+            })
+            .on_middle(move |()| {
+                let mut heard = middle.get();
+                heard[2] += 1;
+                middle.set(heard);
+            }),
+        )
+    }
+}
+
+#[test]
+fn a_pill_answers_the_left_the_right_and_the_middle_button_once_each() {
+    let heard = Rc::new(Cell::new([0; 3]));
+    let page = Buttons(heard.clone());
+    let mut root = EmbedRoot::new(
+        move || page.clone().into_element(),
+        (120.0, 40.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    root.pointer_move(20.0, 16.0);
+    settle(&mut root, &mut pixels);
+    for button in [
+        PointerButton::Left,
+        PointerButton::Right,
+        PointerButton::Middle,
+    ] {
+        root.pointer_down(20.0, 16.0, button);
+        root.pointer_up(20.0, 16.0, button);
+        settle(&mut root, &mut pixels);
+    }
+    assert_eq!(heard.get(), [1, 1, 1], "left, right and middle");
 }
