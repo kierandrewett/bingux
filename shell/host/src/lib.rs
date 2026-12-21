@@ -25,7 +25,8 @@ pub mod curve;
 pub mod embed;
 mod gnoblin_stage;
 pub mod input;
-pub mod look;
+pub mod late_waker;
+mod look;
 pub mod place;
 pub mod placeholder;
 pub mod ready;
@@ -40,6 +41,7 @@ pub use gnoblin_stage::GnoblinStage;
 pub use look::{Border, Caps, Look, Shadow};
 pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
+pub use late_waker::LateWaker;
 pub use run::start;
 pub use shell::{
     Band, Factory, Handle, Hooks, Motion, Outputs, PopupId, PopupMotion, PopupSpec, Shell,
