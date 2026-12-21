@@ -9,10 +9,11 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::{
-    Content, Curve, Handle, Hooks, Motion, OutputInfo, PopupId, PopupMotion, PopupSpec, Rect, Waker,
+    Content, Curve, Handle, Hooks, Look, Motion, OutputInfo, PopupId, PopupMotion, PopupSpec, Rect,
+    Waker,
 };
 use bingux_ui::desktop::{FieldAction, RowIcon, burst_edge};
-use bingux_ui::embed::Shared;
+use bingux_ui::embed::{Appearance, Shared};
 use gnoblin::Val;
 
 use crate::browser::Focus;
@@ -21,6 +22,7 @@ use crate::daemon::{Daemon, Event};
 use crate::events;
 use crate::feedback::Feedback;
 use crate::layout::{self, Area};
+use crate::look;
 use crate::model::{Key, Launched, Model, Out};
 use crate::preview_card::{Controller, PaneData};
 use crate::protocol::SearchResult;
@@ -297,6 +299,7 @@ impl Core {
         };
         self.model.set_area(area);
         self.model.open(&mut self.daemon);
+        self.menu.set(None);
         self.output = Some(output.clone());
         let rect = self.target(0.0);
         self.shown = Some(rect);
@@ -319,10 +322,17 @@ impl Core {
         )
     }
 
+    /// The look of the card and of the preview beside it (`SearchOverlay.qml:984-1000`): the buffers are tight to the card, so the
+    /// radius, outlines, shadow and blur are the node's effects, and a renderer without the blur gets the flat palette's.
+    fn card_look(&self) -> Look {
+        look::card(&Appearance::default(), !self.handle.caps().program)
+    }
+
     /// The popup was asked for with this spec.
     pub fn spec(&self, rect: Rect) -> PopupSpec {
         let mut spec = PopupSpec::new("bingux-search", rect, (rect.width, rect.height));
         spec.rect = Some(rect);
+        spec.look = self.card_look();
         spec.close_on_escape = false;
         spec.keyboard = true;
         spec.motion = Some(PopupMotion {
@@ -492,6 +502,10 @@ impl Core {
             return;
         }
         self.model.set_menu_open(open);
+        if !open {
+            // The ask is spent: a card opened later builds a new tree, which would open the menu again for an ask that is still there.
+            self.menu.set(None);
+        }
         if !open && self.model.is_open() {
             self.act(FieldAction::Focus);
         }
@@ -709,6 +723,7 @@ impl Core {
         let start = Rect::new(rect.x - slide, rect.y, rect.width, rect.height);
         let mut spec = PopupSpec::new("bingux-search-preview", start, (rect.width, rect.height));
         spec.rect = Some(start);
+        spec.look = self.card_look();
         spec.keyboard = false;
         spec.close_on_escape = false;
         spec.parent = Some(parent);
@@ -818,12 +833,12 @@ impl Core {
     pub fn hooks(core: &Rc<RefCell<Core>>) -> Hooks {
         let core = Rc::clone(core);
         Hooks {
-            on_open: None,
             on_dismiss: Some(Rc::new(move || {
                 if let Ok(mut core) = core.try_borrow_mut() {
                     core.dismissed();
                 }
             })),
+            ..Hooks::default()
         }
     }
 }
