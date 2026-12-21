@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use freya::prelude::*;
 
-use super::backend::{Call, Parent};
+use super::backend::Parent;
+use super::fake::Call;
 use super::{FakeBackend, reset, set_backend};
 use crate::shell::menu::{menu_item, menu_separator};
 use crate::shell::overlays::{OverlayHost, Overlays};
@@ -186,7 +187,6 @@ mod stacking {
             origin: (0.0, 0.0),
             on_event: Rc::new(|_| {}),
             gutter: 0.0,
-            opener_wake: None,
         })
     }
 

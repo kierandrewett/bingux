@@ -185,7 +185,6 @@ impl PopupBackend for WaylandBackend {
             origin,
             on_event,
             gutter: _,
-            opener_wake: _,
         } = request;
 
         // A popup is made by the event loop, a moment after it is asked for. The task is not

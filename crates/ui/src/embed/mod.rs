@@ -406,7 +406,9 @@ impl EmbedRoot {
     /// `saved` into `pixels` instead of painting again, and reports the whole buffer as damaged. `None` when the tree
     /// shows something other than it did (or `saved` is of another size): [`render`](Self::render) then.
     pub fn restore_frame(&mut self, pixels: &mut [u8], saved: &[u8]) -> Option<Damage> {
-        self.core.restore(pixels, saved).map(|rects| Damage { rects })
+        self.core
+            .restore(pixels, saved)
+            .map(|rects| Damage { rects })
     }
 
     /// The id the host knows this root by: `Parent::Window(id)` of the popups it opens.
@@ -474,11 +476,7 @@ impl EmbedRoot {
     /// before the first [`tick`](Self::tick): a panel decides how to draw when it renders.
     pub fn set_popup_backend(&mut self, backend: Rc<dyn PopupBackend>) {
         let tracked: Rc<dyn PopupBackend> =
-            Rc::new(popup::Tracked::new(
-                backend,
-                self.open_popups.clone(),
-                self.core.waker_fn(),
-            ));
+            Rc::new(popup::Tracked::new(backend, self.open_popups.clone()));
         self.core
             .runner
             .provide_root_context(|| InstalledBackend(tracked));
@@ -590,14 +588,8 @@ impl EmbedRoot {
     /// Runs what is ready at `now`: tasks and timers, animation steps, queued input, and the layout
     /// of what changed. Cheap when nothing is.
     pub fn tick(&mut self, now: Instant) {
-        let input = self.core.input_queued();
         self.core.clock(now);
         self.core.pump();
-        // A popup's rows write the opener's state (the row that is lit, the page a menu shows):
-        // the opener's host is woken to draw it, as it is for a task that became ready.
-        if input && let Some(wake) = self.popup.as_ref().and_then(popup::PopupMount::opener_wake) {
-            wake();
-        }
     }
 
     /// Ticks until the root has been quiet for a few frames or `limit` has passed, so what a

@@ -6216,9 +6216,12 @@ menus, 8 px at the sides, 40 under the bar and 112 over the dock for the shell's
 side. The host makes a surface of the card's size plus `gutter` on each side, places it, and draws
 it with `EmbedRoot::popup(&request, token, scale)`: a second root in the same process that
 renders the card with the opener's tokens and state, so a row highlighted in the popup is
-highlighted in the state the opener reads. A popup root that has had input wakes the host of the root
-it grew from (the waker given to `set_waker`), because what its rows write is the opener's state and
-the opener has to be ticked to publish it; tick the root that was woken as well as the popup. Do not make it inside `open`, which runs inside a
+highlighted in the state the opener reads. What a popup's rows write is the opener's state, and the
+opener's runner wakes the opener's host through the waker given to `set_waker`, as it does for a task that
+became ready: tick the root that was woken as well as the popup, and the popup draws what it published.
+While a menu is opening (160 ms) the opener is animating and is ticked on the clock, so a write then needs
+no wake. A press and its release may arrive in one turn of the host: the root delivers each event before it
+measures the next, so the release is a click. Do not make the popup's root inside `open`, which runs inside a
 render: make it from the host's loop.
 
 The opener keeps the keyboard and dismissal: send the keys a popup surface gets to the root the

@@ -200,7 +200,6 @@ impl NativePopup {
             origin,
             on_event,
             gutter: backend.gutter(),
-            opener_wake: None,
         });
         // A backend that answered at once (the fake one) has already said what became of it.
         if matches!(inner.phase.get(), Phase::Opening | Phase::Open) {

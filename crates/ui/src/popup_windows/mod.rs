@@ -47,6 +47,8 @@
 //! popup on a press anywhere that is not part of the app.
 
 pub mod backend;
+#[cfg(test)]
+mod fake;
 pub mod place;
 pub(crate) mod portal;
 #[cfg(feature = "winit")]
@@ -59,9 +61,9 @@ use std::rc::Rc;
 mod route_tests;
 use freya::prelude::*;
 
+use backend::PopupBackend;
 #[cfg(test)]
-pub(crate) use backend::FakeBackend;
-pub use backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
+pub(crate) use fake::FakeBackend;
 #[cfg(feature = "winit")]
 pub(crate) use wayland::WaylandBackend;
 
@@ -94,8 +96,9 @@ thread_local! {
     static REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Installs `backend` for this thread. A test installs a [`FakeBackend`]; the app never calls
+/// Installs `backend` for this thread. A test installs a `FakeBackend`; the app never calls
 /// this, [`backend`] makes the Wayland one on first use.
+#[cfg(test)]
 pub(crate) fn set_backend(backend: Option<Rc<dyn PopupBackend>>) {
     BACKEND.with(|slot| *slot.borrow_mut() = backend);
 }
@@ -132,11 +135,6 @@ pub(crate) fn is_ambient(backend: &Rc<dyn PopupBackend>) -> bool {
             .as_ref()
             .is_some_and(|ambient| Rc::ptr_eq(ambient, backend))
     })
-}
-
-/// The backend whether or not popups are being refused, to close what it opened.
-pub(crate) fn raw_backend() -> Option<Rc<dyn PopupBackend>> {
-    BACKEND.with(|slot| slot.borrow().clone())
 }
 
 /// A compositor that refuses a popup refuses the next one: the rest of the session draws them

@@ -12,7 +12,6 @@ use freya::prelude::*;
 use super::Modifiers;
 use super::*;
 use crate::group::Group;
-use crate::popup_windows::OpenRequest;
 use crate::rows::row;
 use crate::shell::menu::{menu_item, menu_separator};
 use crate::shell::overlays::Overlays;
@@ -166,13 +165,22 @@ impl Component for Rows {
 #[test]
 fn nothing_changed_is_no_damage_and_a_hover_damages_the_control_under_the_pointer() {
     let mut root = EmbedRoot::new(|| Rows.into_element(), (400.0, 300.0), 1.0, appearance());
-    let mut pixels = Vec::new();
-    let first = settle(&mut root, &mut pixels);
+    let mut pixels = vec![0; root.pixel_buffer_len()];
+    // `settle` returns the damage of the last frame that had any, which is a later frame when something
+    // finishes after the first (a font or an icon arriving): the first frame is the first one with damage.
+    let first = std::iter::repeat_with(|| {
+        std::thread::sleep(FRAME);
+        frame(&mut root, &mut pixels)
+    })
+    .take(60)
+    .find(|damage| !damage.is_empty())
+    .expect("the root draws a first frame");
     assert_eq!(
         first.rects(),
         &[[0, 0, 400, 300]],
         "the first frame is the whole buffer"
     );
+    settle(&mut root, &mut pixels);
 
     let held = pixels.clone();
     for _ in 0..3 {
@@ -214,6 +222,46 @@ fn nothing_changed_is_no_damage_and_a_hover_damages_the_control_under_the_pointe
         damage.rects()
     );
     assert!(root.cursor().visible, "the cursor is shown over a row");
+}
+
+/// A box that counts its presses.
+#[derive(Clone, PartialEq)]
+struct Tap(Rc<RefCell<u32>>);
+
+impl Component for Tap {
+    fn render(&self) -> impl IntoElement {
+        let count = self.0.clone();
+        rect()
+            .expanded()
+            .on_press(move |_| *count.borrow_mut() += 1)
+    }
+}
+
+/// A press and a release that the host delivers in one turn, with no tick between, are one click: the
+/// release is measured against what the press did to the tree's pressed nodes, so the press must have been delivered.
+#[test]
+fn a_press_and_a_release_with_no_tick_between_are_a_click() {
+    let count = Rc::new(RefCell::new(0));
+    let page = Tap(count.clone());
+    let mut root = EmbedRoot::new(
+        move || page.clone().into_element(),
+        (200.0, 100.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    root.pointer_move(50.0, 50.0);
+    root.pointer_down(50.0, 50.0, PointerButton::Left);
+    root.pointer_up(50.0, 50.0, PointerButton::Left);
+    settle(&mut root, &mut pixels);
+    assert_eq!(*count.borrow(), 1);
+    // And the same with a frame between, as a slower click arrives.
+    root.pointer_down(50.0, 50.0, PointerButton::Left);
+    settle(&mut root, &mut pixels);
+    root.pointer_up(50.0, 50.0, PointerButton::Left);
+    settle(&mut root, &mut pixels);
+    assert_eq!(*count.borrow(), 2);
 }
 
 /// A focused box that records every key it is given.
@@ -338,7 +386,7 @@ impl PartialEq for Field {
 
 impl Component for Field {
     fn render(&self) -> impl IntoElement {
-        let mut value = use_state(String::new);
+        let value = use_state(String::new);
         let held = self.0.clone();
         use_side_effect(move || *held.borrow_mut() = value.read().clone());
         Input::new(value).auto_focus(true).width(Size::fill())
@@ -583,30 +631,64 @@ fn press_key(
 fn the_keys_a_host_sends_to_the_opener_move_the_highlight_in_the_menus_popup_root() {
     let (mut root, mut pixels, mut popup, mut popup_pixels, _host) = open_page_menu();
     let idle = popup_pixels.clone();
-    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Down");
+    press_key(
+        &mut root,
+        &mut pixels,
+        &mut popup,
+        &mut popup_pixels,
+        "Down",
+    );
     assert_ne!(
         idle, popup_pixels,
         "Down highlights the first row of the card the popup root draws"
     );
     let first = popup_pixels.clone();
-    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Down");
+    press_key(
+        &mut root,
+        &mut pixels,
+        &mut popup,
+        &mut popup_pixels,
+        "Down",
+    );
     assert_ne!(first, popup_pixels, "Down again moves it to the next row");
-    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Home");
+    press_key(
+        &mut root,
+        &mut pixels,
+        &mut popup,
+        &mut popup_pixels,
+        "Home",
+    );
     assert_eq!(first, popup_pixels, "Home goes back to the first row");
 }
 
 #[test]
 fn enter_chooses_the_highlighted_row_and_closes_the_menu() {
     let (mut root, mut pixels, mut popup, mut popup_pixels, host) = open_page_menu();
-    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Down");
-    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Return");
+    press_key(
+        &mut root,
+        &mut pixels,
+        &mut popup,
+        &mut popup_pixels,
+        "Down",
+    );
+    press_key(
+        &mut root,
+        &mut pixels,
+        &mut popup,
+        &mut popup_pixels,
+        "Return",
+    );
     let end = Instant::now() + Duration::from_secs(10);
     while root.wants_keyboard() && Instant::now() < end {
         frame(&mut root, &mut pixels);
         std::thread::sleep(FRAME);
     }
     assert!(!root.wants_keyboard(), "Enter closed the menu");
-    assert_eq!(host.closed.borrow().len(), 1, "and the host was asked to close its popup");
+    assert_eq!(
+        host.closed.borrow().len(),
+        1,
+        "and the host was asked to close its popup"
+    );
 }
 
 #[test]
@@ -712,7 +794,12 @@ impl Component for ButtonBar {
 #[test]
 fn a_menu_opened_by_a_click_on_its_button_takes_the_arrow_keys() {
     let host = Rc::new(TestHost::default());
-    let mut root = EmbedRoot::new(|| ButtonBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    let mut root = EmbedRoot::new(
+        || ButtonBar.into_element(),
+        (400.0, 40.0),
+        1.0,
+        appearance(),
+    );
     root.set_popup_backend(host.clone());
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
@@ -728,21 +815,41 @@ fn a_menu_opened_by_a_click_on_its_button_takes_the_arrow_keys() {
     let mut popup_pixels = Vec::new();
     settle(&mut popup, &mut popup_pixels);
     let idle = popup_pixels.clone();
-    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Down");
+    press_key(
+        &mut root,
+        &mut pixels,
+        &mut popup,
+        &mut popup_pixels,
+        "Down",
+    );
     assert_ne!(idle, popup_pixels, "Down highlights a row of the menu");
-    press_key(&mut root, &mut pixels, &mut popup, &mut popup_pixels, "Return");
+    press_key(
+        &mut root,
+        &mut pixels,
+        &mut popup,
+        &mut popup_pixels,
+        "Return",
+    );
     let end = Instant::now() + Duration::from_secs(10);
     while root.wants_keyboard() && Instant::now() < end {
         frame(&mut root, &mut pixels);
         std::thread::sleep(FRAME);
     }
-    assert!(!root.wants_keyboard(), "Enter chose the row and closed the menu");
+    assert!(
+        !root.wants_keyboard(),
+        "Enter chose the row and closed the menu"
+    );
 }
 
 #[test]
 fn a_popup_root_that_was_kept_shows_the_next_open_of_its_menu_as_a_new_one_does() {
     let host = Rc::new(TestHost::default());
-    let mut root = EmbedRoot::new(|| ButtonBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    let mut root = EmbedRoot::new(
+        || ButtonBar.into_element(),
+        (400.0, 40.0),
+        1.0,
+        appearance(),
+    );
     root.set_popup_backend(host.clone());
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
@@ -772,7 +879,9 @@ fn a_popup_root_that_was_kept_shows_the_next_open_of_its_menu_as_a_new_one_does(
 
     click(&mut root, &mut pixels);
     let asked = host.asked.borrow();
-    let (token, request) = asked.get(1).expect("the second click opened the menu again");
+    let (token, request) = asked
+        .get(1)
+        .expect("the second click opened the menu again");
     assert!(
         kept.reopen_popup(request, *token),
         "the root of the same menu, opened at the same place, can show it"
@@ -832,7 +941,7 @@ fn click_at(root: &mut EmbedRoot, pixels: &mut Vec<u8>, x: f32, y: f32) {
     settle(root, pixels);
 }
 
-fn wait_until_closed(root: &mut EmbedRoot, pixels: &mut Vec<u8>) {
+fn wait_until_closed(root: &mut EmbedRoot, pixels: &mut [u8]) {
     let end = Instant::now() + Duration::from_secs(10);
     while root.wants_keyboard() && Instant::now() < end {
         frame(root, pixels);
@@ -884,7 +993,12 @@ fn reopen_and_compare(host: &TestHost, kept: &mut EmbedRoot, saved: &[u8]) -> (V
 #[test]
 fn a_kept_root_shows_a_menu_whose_rows_changed_between_opens_as_a_new_root_does() {
     let host = Rc::new(TestHost::default());
-    let mut root = EmbedRoot::new(|| CountingBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    let mut root = EmbedRoot::new(
+        || CountingBar.into_element(),
+        (400.0, 40.0),
+        1.0,
+        appearance(),
+    );
     root.set_popup_backend(host.clone());
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
@@ -902,13 +1016,21 @@ fn a_kept_root_shows_a_menu_whose_rows_changed_between_opens_as_a_new_root_does(
     assert_eq!(host.asked.borrow().len(), 2, "the menu opened again");
 
     let (fresh, _) = reopen_and_compare(&host, &mut kept, &saved);
-    assert_ne!(saved, fresh, "the new menu is not the saved one: the test changed a row");
+    assert_ne!(
+        saved, fresh,
+        "the new menu is not the saved one: the test changed a row"
+    );
 }
 
 #[test]
 fn a_kept_root_whose_last_frame_had_a_lit_row_shows_no_lit_row_when_it_opens_again() {
     let host = Rc::new(TestHost::default());
-    let mut root = EmbedRoot::new(|| ButtonBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    let mut root = EmbedRoot::new(
+        || ButtonBar.into_element(),
+        (400.0, 40.0),
+        1.0,
+        appearance(),
+    );
     root.set_popup_backend(host.clone());
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
@@ -932,7 +1054,12 @@ fn a_kept_root_whose_last_frame_had_a_lit_row_shows_no_lit_row_when_it_opens_aga
 #[test]
 fn a_kept_root_of_a_menu_closed_by_choosing_a_row_shows_it_at_rest_when_it_opens_again() {
     let host = Rc::new(TestHost::default());
-    let mut root = EmbedRoot::new(|| ButtonBar.into_element(), (400.0, 40.0), 1.0, appearance());
+    let mut root = EmbedRoot::new(
+        || ButtonBar.into_element(),
+        (400.0, 40.0),
+        1.0,
+        appearance(),
+    );
     root.set_popup_backend(host.clone());
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
@@ -1179,16 +1306,28 @@ mod desk_menu {
             "the desktop's menu has its corner at the pointer"
         );
         assert_eq!(
-            (place.adjust.flip_x, place.adjust.flip_y, place.adjust.slide_x),
+            (
+                place.adjust.flip_x,
+                place.adjust.flip_y,
+                place.adjust.slide_x
+            ),
             (false, false, true),
             "and slides, never flips (`DesktopMenu.qml`)"
         );
-        assert_eq!(place.keep_clear.top, 40.0, "the bar keeps it out of its room");
+        assert_eq!(
+            place.keep_clear.top, 40.0,
+            "the bar keeps it out of its room"
+        );
         // Four rows, a 9 px separator and four gaps of 2, inside 8 px of card: 169 + 16.
         assert_eq!(place.size, (220.0, 185.0));
         assert!(open.root.wants_keyboard());
         assert!(
-            !open.root.core.labels().iter().any(|text| text == "Open Terminal"),
+            !open
+                .root
+                .core
+                .labels()
+                .iter()
+                .any(|text| text == "Open Terminal"),
             "the card is the popup's, not the root's"
         );
         assert!(open.labels().iter().any(|text| text == "Open Terminal"));
@@ -1200,21 +1339,32 @@ mod desk_menu {
         // The row's right end holds no text: the same x on two rows differs only by the fill.
         let x = GUTTER + 190.0;
         let idle = weight(open.pixel(x, row_y(1)));
-        assert_eq!(idle, weight(open.pixel(x, row_y(0))), "no row is lit at rest");
-        open.popup.pointer_move(60.0, row_y(1));
-        settle(&mut open.popup, &mut open.popup_pixels);
-        let lit = weight(open.pixel(x, row_y(1)));
-        assert!(lit > idle, "the row under the pointer is lit: {lit} over {idle}");
         assert_eq!(
             idle,
             weight(open.pixel(x, row_y(0))),
-            "and only that row"
+            "no row is lit at rest"
         );
+        open.popup.pointer_move(60.0, row_y(1));
+        settle(&mut open.popup, &mut open.popup_pixels);
+        let lit = weight(open.pixel(x, row_y(1)));
+        assert!(
+            lit > idle,
+            "the row under the pointer is lit: {lit} over {idle}"
+        );
+        assert_eq!(idle, weight(open.pixel(x, row_y(0))), "and only that row");
         // The pointer going on to the disabled row lights nothing.
         open.popup.pointer_move(60.0, DISABLED);
         settle(&mut open.popup, &mut open.popup_pixels);
-        assert_eq!(weight(open.pixel(x, row_y(1))), idle, "the first row went dark again");
-        assert_eq!(weight(open.pixel(x, DISABLED)), idle, "a disabled row does not light");
+        assert_eq!(
+            weight(open.pixel(x, row_y(1))),
+            idle,
+            "the first row went dark again"
+        );
+        assert_eq!(
+            weight(open.pixel(x, DISABLED)),
+            idle,
+            "a disabled row does not light"
+        );
         // And off the card altogether.
         open.popup.pointer_move(60.0, row_y(0));
         settle(&mut open.popup, &mut open.popup_pixels);
@@ -1230,7 +1380,10 @@ mod desk_menu {
         let x = GUTTER + 190.0;
         let idle = weight(open.pixel(x, row_y(0)));
         open.key("Down");
-        assert!(weight(open.pixel(x, row_y(0))) > idle, "the first Down lights the first row");
+        assert!(
+            weight(open.pixel(x, row_y(0))) > idle,
+            "the first Down lights the first row"
+        );
         open.key("Down");
         assert_eq!(weight(open.pixel(x, row_y(0))), idle);
         assert!(weight(open.pixel(x, row_y(1))) > idle, "the next row");
@@ -1238,7 +1391,10 @@ mod desk_menu {
         // skipped and the third Down reaches "More".
         open.key("Down");
         assert_eq!(weight(open.pixel(x, row_y(1))), idle);
-        assert!(weight(open.pixel(x, MORE)) > idle, "the disabled row was skipped");
+        assert!(
+            weight(open.pixel(x, MORE)) > idle,
+            "the disabled row was skipped"
+        );
         open.key("Down");
         assert!(
             weight(open.pixel(x, row_y(0))) > idle,
@@ -1254,7 +1410,11 @@ mod desk_menu {
         open.key("Return");
         assert!(open.closed(), "Enter closed the menu");
         assert_eq!(open.log.borrow().as_slice(), ["settings"]);
-        assert_eq!(open.host.closed.borrow().len(), 1, "and the host was asked to close its popup");
+        assert_eq!(
+            open.host.closed.borrow().len(),
+            1,
+            "and the host was asked to close its popup"
+        );
     }
 
     #[test]
@@ -1287,7 +1447,10 @@ mod desk_menu {
         open.key("Right");
         open.key("Left");
         let labels = open.labels();
-        assert!(labels.iter().any(|text| text == "Open Terminal"), "{labels:?}");
+        assert!(
+            labels.iter().any(|text| text == "Open Terminal"),
+            "{labels:?}"
+        );
         assert!(!labels.iter().any(|text| text == "Back"));
         open.key("Left");
         assert!(open.closed(), "Left from the first page closes the menu");
@@ -1304,11 +1467,8 @@ mod desk_menu {
         assert!(open.log.borrow().is_empty());
     }
 
-    // Open: the pointer's button events (down, press) do not reach the rows of a popup root in this
-    // harness, though its hover does (the test above); the cause is not found yet. The rows' handlers
-    // are the ones `desktop::tests` presses and releases in a window, where they run.
+    /// The press and the release go in with no tick between, as a quick click is delivered in one turn of a host.
     #[test]
-    #[ignore = "pointer button events do not reach a popup root's rows here; hover and keys do"]
     fn a_click_on_a_row_in_the_popup_runs_it_and_a_click_on_a_submenu_row_opens_its_page() {
         let mut open = open();
         open.popup.pointer_move(60.0, MORE);
@@ -1343,11 +1503,15 @@ mod desk_menu {
     }
 }
 
-/// The app's menu keeps which row is lit in the opener's state: a pointer over a row of the popup
-/// writes it from the popup's root, so the opener must be ticked before the popup can draw the
-/// lit row. The host does that when the opener's waker fires, which this test counts.
+/// The app's menu keeps which row is lit in the opener's state, and a pointer over a row of the popup
+/// writes it from the popup's root. The opener's host is woken by the runner's own channel (the waker the
+/// root gave its runner when it polled), as it is for a task that became ready: the popup adds nothing. The
+/// host then ticks the opener, which publishes the lit row to the popup.
+///
+/// The opener is let go quiet first. While the menu opens (160 ms) the opener's frames have no damage, and it
+/// is not quiet: it runs on the animation clock, which the host ticks for, and a write then needs no wake.
 #[test]
-fn a_pointer_over_a_row_of_an_app_menu_lights_it_once_the_opener_is_woken_and_ticked() {
+fn a_pointer_over_a_row_of_an_app_menu_wakes_the_quiet_opener_which_then_lights_the_row() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let host = Rc::new(TestHost::default());
     let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
@@ -1370,23 +1534,33 @@ fn a_pointer_over_a_row_of_an_app_menu_lights_it_once_the_opener_is_woken_and_ti
     };
     let mut popup_pixels = Vec::new();
     settle(&mut popup, &mut popup_pixels);
+    for _ in 0..60 {
+        frame(&mut root, &mut pixels);
+        frame(&mut popup, &mut popup_pixels);
+        std::thread::sleep(FRAME);
+    }
     let idle = popup_pixels.clone();
+    // A control: a pointer off the card writes nothing the opener hears.
     let before = woken.load(Ordering::SeqCst);
-    // A control: a pointer off the card changes nothing in either root.
     popup.pointer_move(2.0, 2.0);
     settle(&mut popup, &mut popup_pixels);
-    settle(&mut root, &mut pixels);
-    settle(&mut popup, &mut popup_pixels);
-    assert_eq!(idle, popup_pixels, "a pointer off the card lights nothing");
-    let before = woken.load(Ordering::SeqCst);
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        before,
+        "a pointer off the card wakes nothing"
+    );
+    assert_eq!(idle, popup_pixels, "and lights nothing");
     // The first row of the card: the gutter, the card's padding and half a row.
     popup.pointer_move(60.0, 8.0 + 8.0 + 16.0);
     settle(&mut popup, &mut popup_pixels);
-    let lit_alone = popup_pixels != idle;
-    let _ = lit_alone;
-    let woke = woken.load(Ordering::SeqCst) > before;
+    assert!(
+        woken.load(Ordering::SeqCst) > before,
+        "the popup's write to the opener's state wakes the opener's host"
+    );
     settle(&mut root, &mut pixels);
     settle(&mut popup, &mut popup_pixels);
-    assert_ne!(idle, popup_pixels, "the row under the pointer is lit");
-    assert!(woke, "the popup's write to the opener's state wakes the opener's host");
+    assert_ne!(
+        idle, popup_pixels,
+        "the row under the pointer is lit once the opener ticked"
+    );
 }

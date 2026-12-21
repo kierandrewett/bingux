@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, Wake, Waker};
+use std::task::{Context, Wake, Waker};
 use std::time::Instant;
 
 use accesskit::Role;
@@ -436,17 +436,6 @@ impl Core {
         self.invalidate();
     }
 
-    /// This core's wake-up as a function, for a popup root that must wake the host of its opener.
-    pub(crate) fn waker_fn(&self) -> Arc<dyn Fn() + Send + Sync> {
-        let hook = self.wake.clone();
-        Arc::new(move || hook.wake_by_ref())
-    }
-
-    /// Whether input has been queued that [`pump`](Self::pump) has not yet run.
-    pub(crate) fn input_queued(&self) -> bool {
-        self.input_pending
-    }
-
     pub(crate) fn set_wake(&self, hook: Arc<dyn Fn() + Send + Sync>) {
         self.wake.set(hook);
     }
@@ -531,7 +520,16 @@ impl Core {
         CursorPoint::new(f64::from(x) * self.scale, f64::from(y) * self.scale)
     }
 
+    /// Measures `event` against the tree as it is and queues the result for the next [`pump`](Self::pump).
+    ///
+    /// What the earlier events measured is delivered first. The measuring reads the nodes' pressed and hovered
+    /// state, which delivery writes: a press and its release sent in one turn of the host, with no tick between,
+    /// would otherwise be measured against a state that has not seen the press, and the release would not be a
+    /// click (a button is pressed when it is released over a node that was pressed).
     pub(crate) fn send(&mut self, event: PlatformEvent) {
+        if self.process_chunks() {
+            self.activity = true;
+        }
         self.input_pending = true;
         let processed = EventsMeasurerAdapter {
             tree: &mut self.tree.borrow_mut(),
