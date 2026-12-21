@@ -801,8 +801,8 @@ The QML shell shows this surface on one output only, the one the top bar is on (
 | Closing | Escape (one page back first), an outside click, another panel's `bingux.panel.opened`, Lock and the Settings buttons |
 | Events out | `bingux.panel.opened` and `bingux.panel.closed` with `controls` |
 | Keyboard | the popup takes it; Left goes back a page |
-| Motion | the card fades in over 160 ms and out over 120 ms (out cubic); pages slide 12 px over 160 ms inside the root |
-| Session fade | one `bingux-session-fade` node per output on the overlay band, black, no input, opacity 0 at rest; 300 ms in-out cubic to 1, 50 ms pause, then `gnoblinctl session <verb>`; 10 s recovery (1.5 s after a suspend), 180 ms out cubic back on a refusal |
+| Motion | the card fades in over 160 ms while it grows from 0.9 about the middle of its top edge (`PopupSpec::zoom_from`), and fades out over 120 ms (out cubic); pages slide 12 px over 160 ms inside the root; the card's height follows its page over 180 ms (out cubic) once it has opened |
+| Session fade | one `bingux-session-fade` node per output on the overlay band, black, no input, opacity 0 at rest; a session action raises it over the card (a popup is made after it and would stay over it), then 300 ms in-out cubic to 1, 50 ms pause, then `gnoblinctl session <verb>` (the program `BINGUX_GNOBLINCTL` names, if set); 10 s recovery (1.5 s after a suspend), 180 ms out cubic back on a refusal |
 
 ## Data
 
@@ -828,19 +828,13 @@ to the model happens anywhere else.
 
 Blocked on Gnoblin, listed rather than worked around:
 
-- The open animation scales the card from 0.9 about the middle of its top edge. Gnoblin pivots a node's scale about its middle only, so
-  the card fades and does not scale.
-- The card's height follows its content at once. The QML animates `controlsHeight` over 180 ms; a host popup has no timed size.
 - The soft fade of the device lists' top and bottom edges (a layer mask, GPU only) needs a mask effect on a part of a buffer.
 
 Not done, with the reason:
 
-- The Tailscale page (tabs, devices, exit nodes, settings) behind the Tailscale VPN row: a data table and a search field of its own;
-  the row's chevron is not shown.
-- The system monitors popup (`SystemMetricsPopup.qml`): the top-bar plugin owns it (`design/surfaces/top-bar.md`).
-- The account picture: the symbolic avatar is shown.
 - Tooltips on the header buttons (`BarTooltip` has no host surface in this plugin yet).
 - The keyboard hand-off to the back button when a page opens from the keyboard, and back to the tile on close.
+- The system monitors popup (`SystemMetricsPopup.qml`): the top-bar plugin owns it (`design/surfaces/top-bar.md`).
 - The restricted contexts (lock, greeter, kiosk) and the integrated session manager's requests ("Switch User", the phase label): those
   surfaces are not plugins of the desktop session.
 - The layout editor and the saved placement of controls in other zones: the QML has no way to turn the editor on (§0).
@@ -851,5 +845,9 @@ Not done, with the reason:
   words), `tests/contract.rs` (Gnoblin's test compositor: overlay nodes, card place, Escape, the session fade and a refused
   request) and `tests/render.rs` (the card drawn at 1x and 2x, glass and flat, every page; `BINGUX_CC_SHOTS=<dir>` writes the frames).
 - `crates/ui`: `desktop::tests` for the row, the tile and the hover layer.
-- `tests/desktop/session/test_control_centre.py`: the card in a headless Gnoblin session.
+- `tests/desktop/session/test_control_centre.py`: the card in a headless Gnoblin session with real input: opening and closing,
+  every page by its chevron and back, the toggles, slider drags against a private PipeWire daemon, the power options with their
+  confirmation, the black overlay and a refused request (a stand-in for `gnoblinctl session`, named by `BINGUX_GNOBLINCTL`), the
+  open motion and the animated height (glass look, `--renderer gles`: the flat look has no transitions), and the full-output
+  captures the parity pairs are made of.
 - `tests/desktop/parity-control-centre.py`: the pairs under `~/.cache/bingux-shell-port/parity/control-centre/`.

@@ -6,9 +6,11 @@ pointer. The card is opened the way the bar opens it, with `bingux.panel.request
 that is real input: clicks on the chevrons, toggles and buttons, a drag on a slider, keys. What is checked is read from
 screenshots of the whole output, and each test saves the ones a person should look at (`session.screenshot`).
 
-A fake `gnoblinctl` and a fake `tailscale` stand in the session's `PATH` (`/tmp/bin`, first). The first answers `session ...` by
-writing the request to a file and passes everything else to the real program, so no session action ever runs; the second prints
-a fixed `tailscale status --json` document, which is what makes the VPN row, the VPN tile and the Tailscale page appear.
+A stand-in for the session request and a fake `tailscale` are in the session's `PATH` (`/tmp/bin`, first). The plugin runs the
+program `BINGUX_GNOBLINCTL` names (the Gnoblin prefix leads the plugin's own search path, so a fake `gnoblinctl` in `/tmp/bin`
+would never be found first): it writes the request to a file and exits with the code a test chose, so no session action ever
+runs. The fake `tailscale` prints a fixed `tailscale status --json` document, which is what makes the VPN row, the VPN tile and
+the Tailscale page appear.
 
 Where the QML's card is reached by something other than a control (the Display page has no control that opens it: the QML opens
 it through `binguxctl control-centre page display` only), the test uses the export that is the same request (`controls::page`).
@@ -22,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import threading
 import time
 from pathlib import Path
 
@@ -36,7 +39,15 @@ pytestmark = pytest.mark.needs_gnoblin
 DIFFERENCES = [
     "The plugin side of a parity pair is the card in its own session over the compositor's plain background; the reference "
     "session had a wallpaper behind the glass, so glass pairs differ in the card's backdrop and nothing else.",
-    "Data differs: the reference session has no network list, no Bluetooth devices and no sinks, so page pairs compare layout.",
+    "Data differs: the reference session had Wi-Fi connected, Bluetooth on, a Speakers output at 100 %, a saved network, a power "
+    "profile service and two nearby Bluetooth devices; the plugin session has no NetworkManager, BlueZ, power daemon or "
+    "PipeWire (the volume and power-mode tests start their own), so its tiles say Unavailable and its lists are empty. Pages are "
+    "compared for layout; rows with data are drawn by the render tests.",
+    "Fonts differ: the reference machine has no Adwaita Sans, so Qt drew it in Noto Sans, whose lines are about 1.36 times the size "
+    "(the shell's face: 1.21). Wrapped and stacked text is 2 to 4 px taller there, and a row under it sits that much lower, as the "
+    "subtitle of a tile and the paragraph of the Display page do. (Setting `appearance.font_family` to Noto Sans in the plugin "
+    "session does not help: `theme::font_files` keeps the first four files by name, which for that family are the Black and Bold "
+    "ones, so every line comes out bold.)",
 ]
 
 CARD_WIDTH = 416
@@ -106,7 +117,7 @@ def emitter_binary(plugin_stack):
 def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_binary):
     """A function that starts a session with the plugins; every session it made is stopped afterwards.
 
-    `tailscale=True` puts the fake `tailscale` in the PATH; `config` is the `[desktop.control_centre]` table of `bingux.toml`.
+    `tailscale=True` puts the fake `tailscale` in the PATH; `shown` is the `[desktop.control_centre]` table of `bingux.toml`.
     """
     sessions: list[Session] = []
 
@@ -118,10 +129,14 @@ def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_b
         audio: bool = False,
         motion: bool = False,
         mode: str | None = None,
+        session_exit: int = 0,
     ) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(program_plugin("event-emitter", emitter_binary), program_plugin("control-centre", control_centre_binary)),
+            plugins=(
+                program_plugin("event-emitter", emitter_binary),
+                program_plugin("control-centre", control_centre_binary),
+            ),
         )
         label = f"control-centre-{request.node.name}{name}"
         path = f"/tmp/bin:{plugin_stack.gnoblin_prefix}/bin:/usr/local/bin:/usr/bin:/bin"
@@ -138,16 +153,15 @@ def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_b
             desktop="plugins",
             config=config,
             services=(),
-            env=({} if motion else {"BINGUX_REDUCED_MOTION": "1"}) | {"PATH": path},
+            env=({} if motion else {"BINGUX_REDUCED_MOTION": "1"})
+            | {"PATH": path, "BINGUX_GNOBLINCTL": "/tmp/bin/gnoblinctl-session"},
             home_files=files,
         )
         sessions.append(session)
         session.start()
-        fake_program(
-            session,
-            "gnoblinctl",
-            f'if [ "$1" = session ]; then echo "$@" > /tmp/session-request; exit 0; fi\nexec {plugin_stack.gnoblin_prefix}/bin/gnoblinctl "$@"',
-        )
+        # The plugin's search path starts with the Gnoblin prefix, so the stand-in for the session request is named by
+        # `BINGUX_GNOBLINCTL`: it records the request and answers with `session_exit`.
+        fake_program(session, "gnoblinctl-session", f'echo "$@" > /tmp/session-request; exit {session_exit}')
         if tailscale:
             fake_program(session, "tailscale", FAKE_TAILSCALE.split("\n", 1)[1])
         if audio:
@@ -196,7 +210,7 @@ def start_audio(session: Session) -> None:
     (session.root / "tmp" / "pipewire.conf").write_text(PIPEWIRE_CONFIG)
     session.spawn(["pipewire", "-c", "/tmp/pipewire.conf"], name="pipewire")
     session.wait_until(
-        lambda: "Found \"default\" metadata" in pw(session, "pw-metadata", "-n", "default"),
+        lambda: 'Found "default" metadata' in pw(session, "pw-metadata", "-n", "default"),
         20,
         "the PipeWire daemon to serve its metadata",
     )
@@ -298,6 +312,19 @@ def test_the_card_opens_on_the_bars_request_and_closes_on_the_same(start):
     assert later(session, box, gone).changed_fraction(empty, box) > 0.3
     request(session, "close")
     assert later(session, box, shown).changed_fraction(empty, box, tolerance=12) < 0.02
+    session.log_report().assert_clean()
+
+
+def test_the_card_is_opaque_when_the_renderer_cannot_blur_and_translucent_when_it_can(start):
+    """The software renderer draws the flat palette (`Theme.softwareRendering`): the card's fill is the opaque #2c2c2c, whatever is behind it."""
+    session = start()
+    _, shown = open_card(session)
+    x, y = card_origin(session)
+    fill = tuple(int(value) for value in shown.pixels[y + 300, x + 8, :3])
+    if session.config.renderer == "software":
+        assert fill == (44, 44, 44), f"the flat card's fill is #2c2c2c, got {fill}"
+    else:
+        assert fill != (44, 44, 44), f"the glass card shows what is behind it, got {fill}"
     session.log_report().assert_clean()
 
 
@@ -429,9 +456,8 @@ RESTART_ROW = (200, 168)
 CONFIRM_ROW = (200, 138)
 
 
-def test_a_session_action_asks_to_confirm_fades_the_screen_to_black_and_asks_for_it(start):
-    session = start()
-    record = session.root / "tmp" / "session-request"
+def confirm_restart(session: Session):
+    """Opens the card, the power options and the Restart confirmation, and presses its Restart row; returns the card box and the confirmation screen."""
     box = card_box(session)
     empty = session.settled()
     request(session, "open")
@@ -443,15 +469,35 @@ def test_a_session_action_asks_to_confirm_fades_the_screen_to_black_and_asks_for
     confirm = later(session, box, options)
     session.screenshot("confirm")
     assert confirm.changed_fraction(options, box) > 0.05, "the confirmation replaces the list"
-    assert not record.exists(), "choosing a row asks for nothing yet"
+    assert not (session.root / "tmp" / "session-request").exists(), "choosing a row asks for nothing yet"
     press(session, CONFIRM_ROW)
+    return box, confirm
+
+
+def test_a_session_action_asks_to_confirm_fades_the_screen_to_black_and_asks_for_it(start):
+    """The overlay comes over the card too, so the whole screen goes black; the request follows; the screen comes back after the recovery wait."""
+    session = start()
+    record = session.root / "tmp" / "session-request"
+    confirm_restart(session)
     session.wait_until(lambda: black(session.capture()), 5, "the screen to go black")
     session.screenshot("black")
     session.wait_until(record.exists, 5, "the request to be made")
     assert record.read_text().split() == ["session", "reboot"]
-    # The session does not end under the fake request: the screen comes back after the recovery wait.
+    # The session does not end under the stand-in: the screen comes back after the recovery wait.
     session.wait_until(lambda: not black(session.capture()), 20, "the screen to come back")
     time.sleep(0.2)
+    session.log_report().assert_clean()
+
+
+def test_a_refused_session_request_brings_the_screen_back_and_says_so(start):
+    session = start(session_exit=1)
+    record = session.root / "tmp" / "session-request"
+    box, confirm = confirm_restart(session)
+    session.wait_until(record.exists, 5, "the request to be made")
+    session.wait_until(lambda: not black(session.capture()), 5, "the screen to come back")
+    refused = session.settled(box)
+    session.screenshot("refused")
+    assert refused.changed_fraction(confirm, box) > 0.01, "the confirmation says the request could not be completed"
     session.log_report().assert_clean()
 
 
@@ -477,7 +523,9 @@ def drag(session: Session, start: tuple[int, int], end: tuple[int, int], steps: 
     session._pointer.send("press left")
     time.sleep(0.1)
     for step in range(1, steps + 1):
-        session.move(start[0] + (end[0] - start[0]) * step // steps, start[1] + (end[1] - start[1]) * step // steps, settle=0.05)
+        session.move(
+            start[0] + (end[0] - start[0]) * step // steps, start[1] + (end[1] - start[1]) * step // steps, settle=0.05
+        )
     session._pointer.send("release left")
     time.sleep(0.3)
 
@@ -531,11 +579,27 @@ def card_extent(shot, session: Session) -> tuple[int, int]:
     return (rows[0], rows[-1]) if rows else (0, 0)
 
 
-def frames(session: Session, seconds: float) -> list:
-    """Screenshots taken back to back for `seconds`."""
-    shots, until = [], time.monotonic() + seconds
-    while time.monotonic() < until:
-        shots.append(session.capture())
+def frames_around(session: Session, action, seconds: float) -> list:
+    """Screenshots taken back to back from before `action` runs until `seconds` after it returned.
+
+    A screenshot takes about as long as a tenth of a motion, and starting one after the action has returned (a click or a
+    `gnoblinctl` call takes as long again, more on a loaded machine) misses the motion; a thread that is already capturing does not.
+    """
+    shots: list = []
+    done = threading.Event()
+
+    def grab() -> None:
+        while not done.is_set():
+            shots.append(session.capture())
+
+    thread = threading.Thread(target=grab)
+    thread.start()
+    try:
+        action()
+        time.sleep(seconds)
+    finally:
+        done.set()
+        thread.join()
     return shots
 
 
@@ -546,7 +610,9 @@ ATTEMPTS = 6
 def glass(request) -> None:
     """Skips a test on the software renderer, the flat look, whose transitions are immediate (the QML under `BINGUX_SOFTWARE_RENDERING=1`)."""
     if request.config.getoption("--renderer") == "software":
-        pytest.skip("the flat look (the software renderer) has no transitions; the glass look is tested on --renderer gles")
+        pytest.skip(
+            "the flat look (the software renderer) has no transitions; the glass look is tested on --renderer gles"
+        )
 
 
 def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
@@ -567,13 +633,15 @@ def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
     for _ in range(ATTEMPTS):
         request(session, "close")
         gone = later(session, box, final)
-        request(session, "open")
-        shots = frames(session, 1.2)
+        shots = frames_around(session, lambda: request(session, "open"), 1.0)
         later(session, box, gone)
-        seen = [(t, b) for t, b in (card_extent(shot, session) for shot in shots) if b > t and (b - t) < (bottom - top) - 6]
+        extents = [card_extent(shot, session) for shot in shots]
+        seen = [(t, b) for t, b in extents if b > t and (b - t) < (bottom - top) - 6]
         if seen:
             break
-    assert seen, f"no frame in {ATTEMPTS} openings shows the card part-grown"
+    assert seen, (
+        f"no frame in {ATTEMPTS} openings shows the card part-grown (the last opening's frames: {extents}; the card ends at {(top, bottom)})"
+    )
     for t, b in seen:
         assert abs(t - top) <= 12, f"the top edge stays where it ends ({top}); a part-grown frame has it at {t}"
 
@@ -589,8 +657,7 @@ def test_the_card_follows_a_page_s_height_by_animating_it(start, glass):
     heights: list[int] = []
     page_bottom = bottom
     for attempt in range(ATTEMPTS):
-        press(session, NETWORK_CHEVRON, settle=0.0)
-        shots = frames(session, 1.0)
+        shots = frames_around(session, lambda: press(session, NETWORK_CHEVRON, settle=0.0), 1.0)
         page = later(session, box, overview)
         _, page_bottom = card_extent(page, session)
         assert page_bottom < bottom - 20, "the Network page is shorter than the overview"
@@ -600,7 +667,9 @@ def test_the_card_follows_a_page_s_height_by_animating_it(start, glass):
         press(session, BACK, settle=0.0)
         overview = later(session, box, page)
     else:
-        raise AssertionError(f"no frame in {ATTEMPTS} page changes is between the two heights ({page_bottom}, {bottom}); last {heights}")
+        raise AssertionError(
+            f"no frame in {ATTEMPTS} page changes is between the two heights ({page_bottom}, {bottom}); last {heights}"
+        )
     assert min(heights) >= page_bottom - 4, f"it never goes below the page's height {page_bottom}: {heights}"
 
 
