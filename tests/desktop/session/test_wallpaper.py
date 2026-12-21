@@ -123,7 +123,10 @@ def start(request, plugin_stack, artifact_root, wallpaper_binary):
             desktop="plugins",
             config=config,
             services=(),
-            env=env or {},
+            # The session points `BINGUX_SETTINGS_BIN` at a built `bingux-settings` when the Cargo target holds one, and the menu
+            # starts what that names. The tests that look at what a row starts put a stand-in on the session's PATH, so the menu
+            # is told to look the program up there, as it does when nothing names it, whatever the machine has built.
+            env={"BINGUX_SETTINGS_BIN": "bingux-settings", **(env or {})},
             home_files=files or {},
         )
         sessions.append(session)
@@ -134,7 +137,7 @@ def start(request, plugin_stack, artifact_root, wallpaper_binary):
     yield start
     for session in sessions:
         session.stop()
-        assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+        session.assert_ended()
 
 
 def plugin_state(session: Session) -> str | None:
