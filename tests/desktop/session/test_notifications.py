@@ -219,7 +219,7 @@ def buttons_in(shot, card, rows: tuple[int, int]) -> list[tuple[int, int]]:
     left, top, right, _ = card
     band = shot.pixels[top + rows[0] : top + rows[1], left + 8 : right - 8].astype(np.int16)
     reference = band[:, 2:3]  # the card's own fill, at its left edge
-    differs = (np.abs(band - reference).max(axis=2) > 6).mean(axis=0) > 0.5
+    differs = (np.abs(band - reference).max(axis=2) > 3).mean(axis=0) > 0.5  # a button's fill is 5 levels off the card's
     runs, start = [], None
     for x, on in enumerate([*differs, False]):
         if on and start is None:
@@ -306,7 +306,7 @@ def test_a_toast_with_actions_and_a_critical_one(start):
     shot, boxes = wait_cards(session, base, 2, name="toasts")
     session.screenshot("actions-and-critical")
     mail = boxes[1]
-    found = buttons_in(shot, mail, (mail[3] - mail[1] - 44, mail[3] - mail[1] - 10))
+    found = buttons_in(shot, mail, (mail[3] - mail[1] - 44, mail[3] - mail[1] - 20))
     assert len(found) == 2, (found, boxes)
     session.click((found[1][0] + found[1][1]) // 2, mail[3] - 28)
     session.wait_until(lambda: "ActionInvoked" in signals(monitor) and "archive" in signals(monitor), 20, "the sender to hear 'archive'")
@@ -385,7 +385,8 @@ def test_the_wheel_scrolls_a_column_of_toasts_taller_than_the_output(start):
     for number, count in enumerate(lines):
         notify(session, f"Message {number}", "\n".join(f"line {line} of toast {number}" for line in range(count)))
     wait_count(session, len(lines))
-    time.sleep(1.5)
+    # The history knows a toast before its window is on screen: wait for the column to fill the output's height.
+    session.wait_until(lambda: session.capture().changed_fraction(base, COLUMN, tolerance=12) > 0.3, 60, "the column of toasts to be drawn")
     session.move(1700, 400)
     before = session.settled(COLUMN)
     save(before, session, "column-top")
@@ -505,10 +506,6 @@ def test_an_empty_history_says_so(start):
     session.log_report().assert_clean()
 
 
-def history_buttons(shot, base):
-    return cards(shot, base, minimum_height=20, tolerance=18)
-
-
 def test_the_history_lists_the_cards_scrolls_and_clears(start):
     session = start()
     base = baseline(session)
@@ -533,10 +530,12 @@ def test_the_history_lists_the_cards_scrolls_and_clears(start):
     time.sleep(0.8)
     end = session.settled(COLUMN)
     save(end, session, "history-bottom")
-    runs = history_buttons(end, base)
-    assert runs, "something is drawn"
-    button = runs[-1]
-    session.click((button[0] + button[2]) // 2, (button[1] + button[3]) // 2)
+    # "Clear all" is 28 px high at the list's right edge, under the last card: the changed pixels in the strip below the cards.
+    strip = (1700, 860, 1920, 960)
+    mask = changed(end, base, strip, 8)
+    ys, xs = np.nonzero(mask)
+    assert len(xs) > 500, "the Clear all button is drawn under the list"
+    session.click(strip[0] + int(xs.min() + xs.max()) // 2, strip[1] + int(ys.min() + ys.max()) // 2)
     session.wait_until(lambda: history(session)["count"] == 0, 20, "Clear all to remove the cards")
     time.sleep(1.0)
     save(session.capture(), session, "history-cleared")
