@@ -13,7 +13,7 @@ use bingux_shell_host::{Caps, Handle, PopupId, Waker};
 use bingux_ui::desktop::{desk_dialog, display_label};
 use bingux_ui::embed::view::IntoElement;
 
-use crate::cards::{self, Kind, Place};
+use crate::cards::{self, Card, Kind, Place};
 use crate::carrier::{Carriers, MenuRequest};
 use crate::identify::{self, Labels};
 use crate::intro::{self, Decision, Paths};
@@ -212,9 +212,11 @@ impl Tools {
             &self.handle,
             &(self.caps)(),
             carrier.output(),
-            Kind::Hint,
-            Place::Corner(HINT_AT, HINT_AT),
-            "bingux-move-hint",
+            Card {
+                kind: Kind::Hint,
+                place: Place::Corner(HINT_AT, HINT_AT),
+                name: "bingux-move-hint",
+            },
             self.on_card_gone(),
             move |size| {
                 desk_dialog(title, body)
@@ -286,9 +288,11 @@ impl Tools {
                 &self.handle,
                 &(self.caps)(),
                 carrier.output(),
-                Kind::Dialog,
-                Place::Middle,
-                "bingux-not-responding",
+                Card {
+                    kind: Kind::Dialog,
+                    place: Place::Middle,
+                    name: "bingux-not-responding",
+                },
                 self.on_card_gone(),
                 move |size| {
                     let (wait, quit, dismiss) =
@@ -354,9 +358,11 @@ impl Tools {
                 &self.handle,
                 &caps,
                 &output,
-                Kind::Label,
-                Place::Middle,
-                "bingux-identify",
+                Card {
+                    kind: Kind::Label,
+                    place: Place::Middle,
+                    name: "bingux-identify",
+                },
                 self.on_card_gone(),
                 move |size| {
                     display_label(number, name.clone())
@@ -425,9 +431,11 @@ impl Tools {
             &self.handle,
             &(self.caps)(),
             carrier.output(),
-            Kind::Dialog,
-            Place::Middle,
-            "bingux-introduction",
+            Card {
+                kind: Kind::Dialog,
+                place: Place::Middle,
+                name: "bingux-introduction",
+            },
             self.on_card_gone(),
             move |size| {
                 let (settings, dismiss, escape) =
