@@ -122,6 +122,41 @@ fn the_card_opens_from_0_9_about_its_top_edge_over_160_ms() {
 }
 
 #[test]
+fn a_renderer_that_cannot_blur_opens_and_closes_the_card_at_once() {
+    // The software renderer has no `program` effect: the QML's `Theme.reducedMotion` is then on, with no open or close motion.
+    let mut rig = Rig::with_kinds(&one_output(), &support::SOFTWARE_KINDS);
+    let hub = Hub::new(Model::new());
+    let plugin = Plugin::new(
+        None,
+        hub.clone(),
+        std::env::temp_dir().join("bingux-cc-contract"),
+    );
+    plugin.install(&mut rig.shell);
+    rig.start();
+    rig.turn();
+    rig.comp.clear_sent();
+    plugin.open_on(OUTPUT, Some(Rect::new(1800.0, 0.0, 71.0, 32.0)));
+    rig.turn();
+    let popups = rig.shell.open_popups();
+    let node = rig.shell.popup_node(popups[0]).expect("the card's node");
+    let timed = rig
+        .comp
+        .ops()
+        .into_iter()
+        .any(|op| matches!(op, TxOp::Set { node: n, seconds: Some(_), .. } if n == node.0));
+    assert!(!timed, "no timed write: it is there at once");
+    let hidden = rig.comp.ops().into_iter().any(|op| {
+        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), .. }
+            if n == node.0 && key == "opacity" && v == 0.0)
+    });
+    assert!(!hidden, "and it never starts invisible");
+    plugin.key("Escape");
+    rig.turn();
+    assert!(!rig.comp.exists(node.0), "and goes at once");
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
 fn escape_goes_back_a_page_and_then_closes_the_card() {
     let (mut rig, plugin, hub) = setup(&one_output());
     plugin.open_on(OUTPUT, None);

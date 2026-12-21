@@ -354,6 +354,8 @@ impl Plugin {
             appearance
         };
         let flat = self.flat.get();
+        // `Theme.reducedMotion` is on for the preference and for the software renderer: the card then appears and goes at once.
+        let animated = !appearance.reduced_motion;
         let me = self.me.borrow().clone();
         let build_me = me.clone();
         let id = handle.open_popup_with(move || {
@@ -361,8 +363,10 @@ impl Plugin {
             let mut spec = PopupSpec::new("bingux-controls", rect, (rect.width, rect.height));
             spec.rect = Some(rect);
             spec.look = card_look(flat);
-            spec.motion = Some(card_motion());
-            spec.zoom_from = Some(OPEN_SCALE);
+            if animated {
+                spec.motion = Some(card_motion());
+                spec.zoom_from = Some(OPEN_SCALE);
+            }
             spec.keyboard = true;
             spec.close_on_escape = false;
             let dismissed = me.clone();
