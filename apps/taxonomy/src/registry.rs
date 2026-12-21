@@ -2696,6 +2696,8 @@ pub static ENTRIES: &[Entry] = &[
         covers: &[
             "NotificationCard",
             "NotificationHistory",
+            "CARD_WIDTH",
+            "DISMISS_DISTANCE",
             "CardData",
             "CardAction",
             "CardFill",
@@ -2755,7 +2757,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Desktop scope",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "desktop_scope(child) pins the regular density; flat_desktop_scope(child) draws the flat palette; stage(child).room(Space) is a wallpaper stand-in for specimens",
+        api: "desktop_scope(child) pins the regular density; flat_desktop_scope(child) draws the flat palette and pins the same density; stage(child).room(Space) is a wallpaper stand-in for specimens",
         doc: "desktop-components",
         covers: &[
             "DesktopScope",

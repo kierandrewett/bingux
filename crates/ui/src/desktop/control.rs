@@ -7,8 +7,8 @@ use crate::component::ComponentName;
 
 use super::symbolic::symbolic_icon;
 use crate::controls::press::use_press;
-use crate::motion::Focusable;
 use crate::controls::{Segmented, Switch};
+use crate::motion::Focusable;
 use crate::style::desktop::space;
 use crate::style::*;
 use crate::surface::{is_activation_key, over, use_enabled, use_tokens};
@@ -111,6 +111,7 @@ pub struct DeskButton {
     align_left: bool,
     enabled: bool,
     compact: bool,
+    padding: Space,
     on_press: EventHandler<()>,
 }
 
@@ -125,6 +126,7 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         align_left: false,
         enabled: true,
         compact: false,
+        padding: space::PAD,
         on_press: on_press.into(),
     }
 }
@@ -167,6 +169,13 @@ impl DeskButton {
     /// 28 px high with a 10 px corner (`NotificationHistoryPopup.qml`'s "Clear all").
     pub fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+
+    /// The room left and right of the content, `horizontalPadding` (12 px, `space::PAD`, by default; a notification's
+    /// buttons take `S2`, `Theme.gap`, as `NotificationStack.qml:1199` does).
+    pub fn horizontal_padding(mut self, padding: Space) -> Self {
+        self.padding = padding;
         self
     }
 }
@@ -251,25 +260,35 @@ impl Component for DeskButton {
             .a11y_enabled(enabled)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.text.clone())
-            // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high.
+            // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high. The face is a column holding
+            // the row of content: a minimum width on a row is added to what is in it (the layout takes the box to
+            // the minimum first and then stacks the children onto that, so a 36 px minimum made a 12 px padded button
+            // 12 px wider than its label and padding), and a column takes the wider of its minimum and its content.
             .tw(
                 &tokens,
                 &[
+                    flex_col(),
                     min_w(Dim::Control),
-                    h(if self.compact { Dim::Box7 } else { Dim::Control }),
-                    px(space::PAD),
-                    flex_row(),
-                    items(Align::Center),
-                    rounded(if self.compact { Radius::Tab } else { Radius::Inner }),
+                    h(if self.compact {
+                        Dim::Box7
+                    } else {
+                        Dim::Control
+                    }),
+                    px(self.padding),
+                    justify(Align::Center),
+                    items(if self.align_left {
+                        Align::Start
+                    } else {
+                        Align::Center
+                    }),
+                    rounded(if self.compact {
+                        Radius::Tab
+                    } else {
+                        Radius::Inner
+                    }),
                     fill(fill_colour),
                 ],
             )
-            .maybe(self.align_left, |button| {
-                button.tw(&tokens, &[justify(Align::Start)])
-            })
-            .maybe(!self.align_left, |button| {
-                button.tw(&tokens, &[justify(Align::Center)])
-            })
             .maybe(enabled, |button| {
                 button
                     .on_pointer_enter(move |_| hovering.set(true))

@@ -61,6 +61,35 @@ impl Component for BareRoot {
     }
 }
 
+/// How a specimen is scoped: by nothing but the window, by [`desktop_scope`], or by [`flat_desktop_scope`].
+#[derive(Clone, Copy, PartialEq)]
+enum Scoping {
+    Window,
+    Desktop,
+    Flat,
+}
+
+#[derive(PartialEq)]
+struct ScopedRoot {
+    build: fn() -> Element,
+    scoping: Scoping,
+}
+
+impl Component for ScopedRoot {
+    fn render(&self) -> impl IntoElement {
+        let _ = provide_tokens();
+        // What a window as narrow as a phone gives its tree: the compact class and a finger.
+        use_provide_context(|| WindowDensity::new(SizeClass::Compact, PointerKind::Touch));
+        let inner = (self.build)();
+        let inner = match self.scoping {
+            Scoping::Window => inner,
+            Scoping::Desktop => desktop_scope(inner).into_element(),
+            Scoping::Flat => flat_desktop_scope(inner).into_element(),
+        };
+        scheme_scope(Scheme::PreferDark, inner)
+    }
+}
+
 /// The tokens a specimen is drawn with.
 fn tokens(scheme: Scheme, flat: bool) -> Tokens {
     let tokens = Tokens::new("blue", scheme, false);
@@ -107,7 +136,8 @@ fn render(
 }
 
 fn render_bare(name: &str, build: fn() -> Element, size: (f32, f32), scheme: Scheme) -> Shot {
-    let mut shot = Snapshot::with_scale(move || BareRoot { build, scheme }.into_element(), size, 1.0);
+    let mut shot =
+        Snapshot::with_scale(move || BareRoot { build, scheme }.into_element(), size, 1.0);
     shot.settle(Duration::from_millis(400));
     Shot {
         shot,
@@ -125,6 +155,11 @@ impl Shot {
 
     /// The pixel at a logical point, opaque.
     fn at(&mut self, x: f32, y: f32) -> Color {
+        self.bitmap().at(x, y)
+    }
+
+    /// The frame as pixels, for reading many of them from one render.
+    fn bitmap(&mut self) -> Bitmap {
         let png = self.shot.runner().render();
         let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
         let mut surface =
@@ -134,10 +169,18 @@ impl Shot {
         let row = info.min_row_bytes();
         let mut bytes = vec![0u8; info.compute_byte_size(row)];
         assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
-        let px = ((x * self.scale).round() as usize).min(image.width() as usize - 1);
-        let py = ((y * self.scale).round() as usize).min(image.height() as usize - 1);
-        let at = py * row + px * 4;
-        colour_from_argb(255, bytes[at + 2], bytes[at + 1], bytes[at])
+        Bitmap {
+            bytes,
+            row,
+            width: image.width() as usize,
+            height: image.height() as usize,
+            scale: self.scale,
+        }
+    }
+
+    /// The layout the frame was drawn from: the area of each node in logical pixels.
+    fn tree(&mut self) -> crate::inspector::snapshot::Snapshot {
+        crate::inspector::snapshot::Snapshot::capture_headless(self.shot.runner(), self.scale)
     }
 
     fn hover(&mut self, x: f32, y: f32) {
@@ -168,6 +211,50 @@ impl Shot {
         };
         let file = format!("{dir}/{}-{state}-{scheme}-{}x.png", self.name, self.scale);
         self.shot.save(file);
+    }
+}
+
+/// A decoded frame. Coordinates are logical pixels, as the QML's numbers are.
+struct Bitmap {
+    bytes: Vec<u8>,
+    row: usize,
+    width: usize,
+    height: usize,
+    scale: f32,
+}
+
+impl Bitmap {
+    fn at(&self, x: f32, y: f32) -> Color {
+        let px = ((x * self.scale).round() as usize).min(self.width - 1);
+        let py = ((y * self.scale).round() as usize).min(self.height - 1);
+        self.pixel(px, py)
+    }
+
+    /// The pixel at a device pixel.
+    fn pixel(&self, px: usize, py: usize) -> Color {
+        let at = py * self.row + px * 4;
+        colour_from_argb(255, self.bytes[at + 2], self.bytes[at + 1], self.bytes[at])
+    }
+
+    /// The first and last place on row `y` between logical `from` and `to` where `wanted` holds: the left edge of the
+    /// first pixel and the right edge of the last, in logical x.
+    fn extent(
+        &self,
+        y: f32,
+        from: f32,
+        to: f32,
+        wanted: impl Fn(Color) -> bool,
+    ) -> Option<(f32, f32)> {
+        let py = ((y * self.scale).round() as usize).min(self.height - 1);
+        let first = (from * self.scale).ceil().max(0.0) as usize;
+        let last = ((to * self.scale).floor() as usize).min(self.width);
+        let hits: Vec<usize> = (first..last)
+            .filter(|px| wanted(self.pixel(*px, py)))
+            .collect();
+        Some((
+            *hits.first()? as f32 / self.scale,
+            (*hits.last()? + 1) as f32 / self.scale,
+        ))
     }
 }
 
@@ -1236,6 +1323,198 @@ fn a_primary_button_is_the_accent_36_px_high() {
     }
 }
 
+fn button_clear_all() -> Element {
+    desk_button("Clear all", |_: ()| {}).into_element()
+}
+
+fn button_clear_all_compact() -> Element {
+    desk_button("Clear all", |_: ()| {})
+        .compact()
+        .into_element()
+}
+
+fn button_reply() -> Element {
+    desk_button("Reply", |_: ()| {})
+        .horizontal_padding(S2)
+        .into_element()
+}
+
+fn button_customise() -> Element {
+    desk_button("Customise controls\u{2026}", |_: ()| {})
+        .tone(ButtonTone::Primary)
+        .into_element()
+}
+
+fn button_refresh() -> Element {
+    desk_button("Refresh", |_: ()| {})
+        .icon("view-refresh-symbolic")
+        .into_element()
+}
+
+/// The area of the first node of `component` in a layout, and of the first label with `text` in it.
+fn area_of(
+    tree: &crate::inspector::snapshot::Snapshot,
+    component: Option<&str>,
+    text: Option<&str>,
+) -> freya::torin::prelude::Area {
+    tree.nodes
+        .iter()
+        .find(|node| {
+            component.is_none_or(|name| node.a11y.component.as_deref() == Some(name))
+                && text.is_none_or(|text| node.text.as_deref() == Some(text))
+        })
+        .and_then(|node| node.area)
+        .unwrap_or_else(|| panic!("no node for {component:?} {text:?}:\n{}", tree.outline()))
+}
+
+/// `ActionButton.qml:28-29`: a button is as wide as its label plus `horizontalPadding` on each side (12 px; the buttons of
+/// a notification take 8, `NotificationStack.qml:1199`) plus a 16 px glyph and an 8 px gap for each icon, and 36 px
+/// high (28 for "Clear all"). Read from the layout and from the pixels at 1x and 2x: the fill's edges against the label's box,
+/// and the ink of the text against the fill's edges. The QML draws "Clear all" 73 px wide with its ink 11 px in from each
+/// edge; here the text engine's own width of the label adds to the same 24 px.
+#[test]
+fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
+    let cases: [(&str, fn() -> Element, &str, f32, f32, f32); 6] = [
+        ("clear all", button_clear_all, "Clear all", 12.0, 0.0, 36.0),
+        (
+            "clear all, compact",
+            button_clear_all_compact,
+            "Clear all",
+            12.0,
+            0.0,
+            28.0,
+        ),
+        (
+            "reply with the notification's padding",
+            button_reply,
+            "Reply",
+            8.0,
+            0.0,
+            36.0,
+        ),
+        (
+            "refresh with an icon",
+            button_refresh,
+            "Refresh",
+            12.0,
+            24.0,
+            36.0,
+        ),
+        ("primary", button_primary, "Connect", 12.0, 0.0, 36.0),
+        (
+            "the control centre's primary button",
+            button_customise,
+            "Customise controls\u{2026}",
+            12.0,
+            0.0,
+            36.0,
+        ),
+    ];
+    for (what, build, text, padding, glyphs, height) in cases {
+        for scale in [1.0_f32, 2.0] {
+            let mut shot = render(
+                "button-width",
+                build,
+                (240.0, 80.0),
+                scale,
+                Scheme::PreferDark,
+                false,
+            );
+            let tree = shot.tree();
+            let button = area_of(&tree, Some("DeskButton"), None);
+            let label = area_of(&tree, None, Some(text));
+            let at = format!("{what} at {scale}x");
+            let width = |area: freya::torin::prelude::Area| area.width();
+            assert!(
+                (width(button) - (width(label) + 2.0 * padding + glyphs)).abs() < 0.05,
+                "{at}: the button is {} wide, its label {}, so the room round it is {} where the QML's is {}:\n{}",
+                width(button),
+                width(label),
+                width(button) - width(label),
+                2.0 * padding + glyphs,
+                tree.outline()
+            );
+            assert!(
+                (button.height() - height).abs() < 0.05,
+                "{at}: {} high, the QML's is {height}",
+                button.height()
+            );
+            // The same on the pixels: the fill's edges at mid height, then the ink between them.
+            let tokens = shot.tokens();
+            let face = if matches!(text, "Connect" | "Customise controls\u{2026}") {
+                tokens.accent
+            } else {
+                on_stage(&tokens, DeskPaint::Elevated)
+            };
+            let bitmap = shot.bitmap();
+            let middle = M + height / 2.0;
+            let (left, right) = bitmap
+                .extent(middle, 0.0, 240.0, |c| close(c, face, 3))
+                .unwrap_or_else(|| panic!("{at}: no fill on the middle row"));
+            assert!(
+                ((right - left) - width(button)).abs() <= 1.5 / scale,
+                "{at}: the fill is {} px wide, the layout says {}",
+                right - left,
+                width(button)
+            );
+            let mut ink: Option<(f32, f32)> = None;
+            for row in [-4.0, -2.0, 0.0, 2.0, 4.0] {
+                let inside = bitmap.extent(middle + row, left + 1.0, right - 1.0, |c| {
+                    !close(c, face, 40)
+                });
+                if let Some((first, last)) = inside {
+                    ink = Some(ink.map_or((first, last), |(a, b)| (a.min(first), b.max(last))));
+                }
+            }
+            let (first, last) = ink.unwrap_or_else(|| panic!("{at}: no ink between the edges"));
+            for (side, gap) in [("left", first - left), ("right", right - last)] {
+                assert!(
+                    (padding - 2.0..=padding + 4.0).contains(&gap),
+                    "{at}: the ink is {gap} px from the {side} edge, {padding} px of padding and a glyph's own margin allow {}..{}",
+                    padding - 2.0,
+                    padding + 4.0
+                );
+            }
+        }
+    }
+}
+
+/// Both scopes pin the shell's density. A window as narrow as a phone is the compact size class, whose body text is 15 px
+/// where the shell's is 14, and a popup of a plugin is that narrow: the plugin wraps its tree in one of the two scopes by its
+/// renderer and gets 14 px from either. The window alone (the control, given the density of a narrow window) reads 15.
+#[test]
+fn both_desktop_scopes_hold_the_shell_text_at_14_px_in_a_window_as_narrow_as_a_phone() {
+    let width_of_label = |scoping: Scoping| {
+        let mut shot = Snapshot::with_scale(
+            move || {
+                ScopedRoot {
+                    build: button_clear_all,
+                    scoping,
+                }
+                .into_element()
+            },
+            (384.0, 120.0),
+            1.0,
+        );
+        shot.settle(Duration::from_millis(400));
+        let tree = crate::inspector::snapshot::Snapshot::capture_headless(shot.runner(), 1.0);
+        area_of(&tree, None, Some("Clear all")).width()
+    };
+    let (window, desktop, flat) = (
+        width_of_label(Scoping::Window),
+        width_of_label(Scoping::Desktop),
+        width_of_label(Scoping::Flat),
+    );
+    assert!(
+        window > desktop * 1.04,
+        "the control: with no scope a 384 px window is compact and its label {window} px wide is wider than {desktop} px"
+    );
+    assert!(
+        (flat - desktop).abs() < 0.05,
+        "flat_desktop_scope is as wide as desktop_scope: {flat} px against {desktop} px"
+    );
+}
+
 fn count_specimen() -> Element {
     animated_count(7).into_element()
 }
@@ -1297,16 +1576,15 @@ fn card_plain() -> Element {
 }
 
 fn card_clickable() -> Element {
-    notification_card(note(true)).expiry(Some(0.4)).into_element()
+    notification_card(note(true))
+        .expiry(Some(0.4))
+        .into_element()
 }
 
 fn history_two() -> Element {
     let group = HistoryGroup {
         key: "files".to_owned(),
-        cards: vec![
-            ("a".to_owned(), note(false)),
-            ("b".to_owned(), note(false)),
-        ],
+        cards: vec![("a".to_owned(), note(false)), ("b".to_owned(), note(false))],
         expanded: false,
     };
     notification_history(vec![group]).into_element()
@@ -1330,8 +1608,15 @@ fn a_notification_card_is_opaque_and_a_clickable_one_shows_the_hover_layer() {
             shot.hover(M + 100.0, M + 60.0);
             let layer = DeskPaint::Pressed.color(&tokens);
             let share = f32::from(layer.a()) / 255.0 * 0.4;
-            let mix = |top: u8, under: u8| (f32::from(top) * share + f32::from(under) * (1.0 - share)).round() as u8;
-            let lit = colour_from_argb(255, mix(layer.r(), fill.r()), mix(layer.g(), fill.g()), mix(layer.b(), fill.b()));
+            let mix = |top: u8, under: u8| {
+                (f32::from(top) * share + f32::from(under) * (1.0 - share)).round() as u8
+            };
+            let lit = colour_from_argb(
+                255,
+                mix(layer.r(), fill.r()),
+                mix(layer.g(), fill.g()),
+                mix(layer.b(), fill.b()),
+            );
             assert_close("the hovered card", shot.at(x, y), lit);
         }
     }
@@ -1340,7 +1625,14 @@ fn a_notification_card_is_opaque_and_a_clickable_one_shows_the_hover_layer() {
 /// A card nothing is done to has no hover layer (`NotificationStack.qml`'s overlay is 0 without a default action).
 #[test]
 fn a_notification_card_without_an_action_has_no_hover_layer() {
-    let mut shot = render("card-plain", card_plain, (420.0, 200.0), 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "card-plain",
+        card_plain,
+        (420.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     let fill = opaque(DeskPaint::Popup.color(&tokens));
     shot.show("rest");
@@ -1352,22 +1644,41 @@ fn a_notification_card_without_an_action_has_no_hover_layer() {
 /// The history list is a card stack under "Clear all", or "No notifications" and the button.
 #[test]
 fn the_history_shows_a_stack_and_an_empty_state() {
-    let mut stack = render("history-two", history_two, (420.0, 400.0), 1.0, Scheme::PreferDark, false);
+    let mut stack = render(
+        "history-two",
+        history_two,
+        (420.0, 400.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = stack.tokens();
     let fill = DeskPaint::Popup.color(&tokens);
     // Under the head card the second one peeks out 8 px, 6 px in from each side: not the stage's bare backdrop.
     let bare = stack.at(2.0, 2.0);
     let _ = (fill, bare);
-    let mut empty = render("history-empty", history_empty, (420.0, 200.0), 1.0, Scheme::PreferDark, false);
+    let mut empty = render(
+        "history-empty",
+        history_empty,
+        (420.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let button = DeskPaint::Elevated.color(&empty.tokens());
     let backdrop = empty.at(2.0, 2.0);
     let on_button = empty.at(M + 384.0 - 20.0, M + 56.0 + 4.0 + 14.0);
-    assert!(!close(on_button, backdrop, 4), "the Clear all button is drawn at the right edge under the list");
+    assert!(
+        !close(on_button, backdrop, 4),
+        "the Clear all button is drawn at the right edge under the list"
+    );
     let _ = button;
 }
 
 fn toast_card() -> Element {
-    notification_card(note(false)).draw(ChromeDraw::Host).into_element()
+    notification_card(note(false))
+        .draw(ChromeDraw::Host)
+        .into_element()
 }
 
 /// A toast is a card in a window that is exactly its width and as tall as the window happens to be at first: the card is as
@@ -1380,7 +1691,10 @@ fn a_card_in_a_bare_window_is_as_tall_as_its_content_and_its_header_ends_16_px_i
     let fill = opaque(DeskPaint::Popup.color(&tokens));
     assert_close("the card's fill near its top", shot.at(300.0, 4.0), fill);
     let backdrop = shot.at(300.0, 235.0);
-    assert!(!close(backdrop, fill, 4), "the card does not fill a window taller than it needs to be");
+    assert!(
+        !close(backdrop, fill, 4),
+        "the card does not fill a window taller than it needs to be"
+    );
     // The time, in the header's last 32 px, ends before the 16 px of padding: nothing is drawn right of it.
     let mut right_edge = 0.0_f32;
     for x in (300..380).rev() {
@@ -1389,7 +1703,10 @@ fn a_card_in_a_bare_window_is_as_tall_as_its_content_and_its_header_ends_16_px_i
             break;
         }
     }
-    assert!(right_edge > 330.0 && right_edge <= 370.0, "the header's last pixel is at {right_edge}, not 16 px in from 384");
+    assert!(
+        right_edge > 330.0 && right_edge <= 370.0,
+        "the header's last pixel is at {right_edge}, not 16 px in from 384"
+    );
 }
 
 // ---- The shell's menu ------------------------------------------------------------------------
@@ -1976,7 +2293,14 @@ fn card_with_buttons() -> Element {
 fn a_card_buttons_take_the_click() {
     DISMISSED.with(|n| n.set(0));
     ACTED.with(|keys| keys.borrow_mut().clear());
-    let mut shot = render("card-buttons", card_with_buttons, (420.0, 200.0), 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "card-buttons",
+        card_with_buttons,
+        (420.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     shot.show("rest");
     // The close button: 16 px in from the right of a 384 px card, centred in the 32 px header under 16 px of padding.
     let close = (M + CARD_WIDTH - 32.0, M + 32.0);
@@ -1985,11 +2309,19 @@ fn a_card_buttons_take_the_click() {
     shot.hover(close.0, close.1);
     shot.press(close.0, close.1);
     shot.release(close.0, close.1);
-    assert_eq!(DISMISSED.with(std::cell::Cell::get), 1, "the close button was clicked");
+    assert_eq!(
+        DISMISSED.with(std::cell::Cell::get),
+        1,
+        "the close button was clicked"
+    );
     // "Open", the one action: 36 px in under the icon column, in the row under the body.
     let open = (M + 96.0, M + 114.0);
     shot.hover(open.0, open.1);
     shot.press(open.0, open.1);
     shot.release(open.0, open.1);
-    assert_eq!(ACTED.with(|keys| keys.borrow().clone()), ["open"], "the action button was clicked");
+    assert_eq!(
+        ACTED.with(|keys| keys.borrow().clone()),
+        ["open"],
+        "the action button was clicked"
+    );
 }

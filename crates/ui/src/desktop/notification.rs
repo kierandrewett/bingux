@@ -486,11 +486,13 @@ impl Component for NotificationCard {
             for action in &data.actions {
                 let key = action.key.clone();
                 let handler = self.on_action.clone();
+                // `NotificationStack.qml:1199`: `horizontalPadding: Theme.gap`, 8 px where the default is 12.
                 let mut button = desk_button(action.label.clone(), move |()| {
                     if let Some(handler) = &handler {
                         handler.call(key.clone());
                     }
-                });
+                })
+                .horizontal_padding(S2);
                 if let Some(icon) = action_icon(&action.key) {
                     button = button.icon(icon);
                 }
