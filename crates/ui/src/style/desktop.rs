@@ -511,6 +511,63 @@ pub fn usage_paint(percent: f64, normal: DeskPaint) -> DeskPaint {
     }
 }
 
+/// The colours of the lock screen's own surfaces (`AuthTheme.qml:34-41` in the dark scheme the lock always uses, and the
+/// fixed whites of `SessionLink.qml` and `AuthCard.qml`): white ink over the user's wallpaper, because its colours are
+/// arbitrary. The lock never switches to the light variant, so there is only one palette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SessionPalette {
+    /// The clock, the name, the field's text and its icon: `AuthTheme.ink`.
+    pub ink: Color,
+    /// The hint, the placeholder: `AuthTheme.inkMuted`.
+    pub ink_muted: Color,
+    /// An error status: `Theme.danger`.
+    pub danger: Color,
+    /// The field's tint: `AuthTheme.glass`.
+    pub glass: Color,
+    /// The field's outline: `AuthTheme.glassOutline`.
+    pub glass_outline: Color,
+    /// The field's outline while it has the keyboard: `AuthTheme.glassOutlineFocus`.
+    pub glass_outline_focus: Color,
+    /// The submit arrow's disc at rest and pressed (`AuthCard.qml:283`).
+    pub arrow: Color,
+    /// ... pressed.
+    pub arrow_pressed: Color,
+    /// A link's fill under the pointer or the keyboard focus (`SessionLink.qml:357`).
+    pub link_hover: Color,
+    /// ... pressed.
+    pub link_pressed: Color,
+    /// A link's focus ring.
+    pub link_ring: Color,
+    /// The 1 px ring over an avatar (`UserAvatar.qml:334`).
+    pub avatar_ring: Color,
+}
+
+impl SessionPalette {
+    /// The lock screen's palette.
+    pub fn lock(tokens: &Tokens) -> Self {
+        Self {
+            ink: rgba(1.0, 1.0, 1.0, 1.0),
+            ink_muted: rgba(1.0, 1.0, 1.0, 0.72),
+            danger: DeskPaint::Danger.color(tokens),
+            glass: rgba(1.0, 1.0, 1.0, 0.16),
+            glass_outline: rgba(1.0, 1.0, 1.0, 0.22),
+            glass_outline_focus: rgba(1.0, 1.0, 1.0, 0.6),
+            arrow: rgba(1.0, 1.0, 1.0, 0.3),
+            arrow_pressed: rgba(1.0, 1.0, 1.0, 0.45),
+            link_hover: rgba(1.0, 1.0, 1.0, 0.18),
+            link_pressed: rgba(1.0, 1.0, 1.0, 0.3),
+            link_ring: rgba(1.0, 1.0, 1.0, 0.5),
+            avatar_ring: rgba(1.0, 1.0, 1.0, 0.18),
+        }
+    }
+
+    /// The top and bottom of the gradient behind the screen when there is no wallpaper: the accent darkened by 1.7 and by
+    /// 3.6 (`AuthTheme.qml:40-41`).
+    pub fn tint(tokens: &Tokens) -> (Color, Color) {
+        (qt_darker(tokens.accent, 1.7), qt_darker(tokens.accent, 3.6))
+    }
+}
+
 /// `Theme.insetRadius(outer, padding)`: the radius of a box `padding` px inside a box of
 /// radius `outer`, never negative. [`super::Radius::nested`] picks a token; this is the number.
 pub fn inset_radius(outer: f32, padding: f32) -> f32 {

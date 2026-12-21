@@ -1071,6 +1071,88 @@ pub const OSD: &[Spec] = &[
     }),
 ];
 
+// ---- The lock screen ------------------------------------------------------
+
+fn lock_field(text: FieldText, enabled: bool, focused: bool) -> FieldView {
+    FieldView {
+        prompt: "Password".to_owned(),
+        text,
+        enabled,
+        focused,
+        submit_label: "Unlock".to_owned(),
+    }
+}
+
+fn lock_card(status: &str, error: bool, field: FieldView, retry: bool) -> Element {
+    session_card(
+        CardView {
+            name: "Ada Lovelace".to_owned(),
+            picture: None,
+            status: status.to_owned(),
+            error,
+            field,
+            retry,
+            shakes: 0,
+        },
+        |()| {},
+        |()| {},
+    )
+    .width(360.0)
+    .into_element()
+}
+
+pub const SESSION: &[Spec] = &[
+    Spec::forced(
+        "The card: a prompt, an answer being typed and a refusal",
+        || {
+            on_stage(
+                vstack(S4)
+                    .child(lock_card(
+                        "Password:",
+                        false,
+                        lock_field(FieldText::Masked(0), true, true),
+                        false,
+                    ))
+                    .child(lock_card(
+                        "Password:",
+                        false,
+                        lock_field(FieldText::Masked(9), true, true),
+                        false,
+                    ))
+                    .child(lock_card(
+                        "Authentication failed",
+                        true,
+                        lock_field(FieldText::Masked(0), false, false),
+                        true,
+                    )),
+            )
+        },
+    ),
+    Spec::forced("An answer that is shown, the clock and the avatar", || {
+        on_stage(
+            vstack(S4)
+                .child(session_field(
+                    lock_field(FieldText::Visible("123456".to_owned()), true, true),
+                    |()| {},
+                ))
+                .child(session_clock(ClockFace {
+                    date: "Sun 20 Dec".to_owned(),
+                    time: "5:44".to_owned(),
+                    period: Some("PM".to_owned()),
+                }))
+                .child(session_avatar("Ada Lovelace", None)),
+        )
+    }),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(lock_card(
+            "Password:",
+            false,
+            lock_field(FieldText::Masked(4), true, true),
+            false,
+        ))
+    }),
+];
+
 // ---- Menus ----------------------------------------------------------------
 
 /// A tray item's menu: plain rows, a ticked one, a submenu, a disabled one, two separators.

@@ -40,6 +40,7 @@ mod notification_history;
 mod osd;
 mod popup;
 mod scope;
+mod session;
 mod slider;
 mod status;
 mod switcher;
@@ -80,6 +81,14 @@ pub use notification_history::{HistoryGroup, NotificationHistory, notification_h
 pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
+pub use session::{
+    AVATAR_SIZE, BarView, CLOCK_TIME, CardView, ClockFace, FIELD_HEIGHT, FIELD_WIDTH, FieldText,
+    FieldView, SESSION_CARD_WIDTH, ScreenView, SessionAvatar, SessionBackground, SessionBar,
+    SessionCard, SessionClock, SessionField, SessionLink, SessionOsd, SessionScreen, SessionScrim,
+    initials, monogram_colours, monogram_hue, pulse_opacity, session_avatar, session_background,
+    session_bar, session_card, session_clock, session_field, session_link, session_osd,
+    session_screen, session_scrim, shake_offset,
+};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use status::{
     ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,

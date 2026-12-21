@@ -147,9 +147,14 @@ pub fn use_ambient_cycle(ms: u64) -> f32 {
 /// animation as the control mounts, from the value to itself, and a page of
 /// switches starts one task for each of them on the frame that mounts it.
 pub fn use_tween_with(start: f32, target: f32, ms: u64, function: Function) -> f32 {
+    use_tween_eased(start, target, ms, function, Ease::Out)
+}
+
+/// [`use_tween_with`] easing in (`Easing.InCubic` is `Function::Cubic` with `Ease::In`) or in and out.
+pub fn use_tween_eased(start: f32, target: f32, ms: u64, function: Function, ease: Ease) -> f32 {
     let animation = use_animation(move |conf| {
         conf.on_creation(OnCreation::Finish);
-        ease_along(start, start, ms, function)
+        ease_along(start, start, ms, function, ease)
     });
     // The last target asked for: a tween turned around on the frame it began
     // is still at its start, which is the new target, yet its run towards the
@@ -163,26 +168,26 @@ pub fn use_tween_with(start: f32, target: f32, ms: u64, function: Function) -> f
         let before = asked.replace(target);
         if from == target {
             if before != target {
-                *state.write() = ease_along(target, target, 0, function);
+                *state.write() = ease_along(target, target, 0, function, ease);
             }
             return;
         }
         if ms == 0 {
-            *state.write() = ease_along(target, target, 0, function);
+            *state.write() = ease_along(target, target, 0, function, ease);
             return;
         }
-        *state.write() = ease_along(from, target, ms, function);
+        *state.write() = ease_along(from, target, ms, function, ease);
         animation.start();
     });
     animation.get().value()
 }
 
 /// `from` to `to` over `ms` along `function`, easing out.
-fn ease_along(from: f32, to: f32, ms: u64, function: Function) -> AnimNum {
+fn ease_along(from: f32, to: f32, ms: u64, function: Function, ease: Ease) -> AnimNum {
     AnimNum::new(from, to)
         .time(ms)
         .function(function)
-        .ease(Ease::Out)
+        .ease(ease)
 }
 
 /// Progress from 0 to 1 while `open`, and back to 0 when it closes. `on_exit`
