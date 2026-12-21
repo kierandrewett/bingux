@@ -157,7 +157,10 @@ pub fn row(vpns: &[Vpn]) -> Option<&Vpn> {
 
 /// The tailnet's devices: every node a provider does not own, this machine included (`devices`).
 pub fn devices(nodes: &[Node]) -> Vec<&Node> {
-    nodes.iter().filter(|node| node.provider.is_empty()).collect()
+    nodes
+        .iter()
+        .filter(|node| node.provider.is_empty())
+        .collect()
 }
 
 /// What a column shows of a node, to sort by (`value` in `filteredNodes`).
@@ -237,7 +240,14 @@ pub fn filtered<'a>(vpn: &'a Vpn, state: &State) -> Vec<&'a Node> {
 pub fn header_label(key: &str, state: &State) -> String {
     match &state.sort {
         Some(sort) if sort == key => {
-            format!("{key} {}", if state.descending { "\u{2193}" } else { "\u{2191}" })
+            format!(
+                "{key} {}",
+                if state.descending {
+                    "\u{2193}"
+                } else {
+                    "\u{2191}"
+                }
+            )
         }
         _ => key.to_owned(),
     }
@@ -341,7 +351,10 @@ mod tests {
     fn the_devices_tab_lists_the_tailnet_and_not_a_providers_locations() {
         let vpn = vpn();
         let state = State::default();
-        let ids: Vec<&str> = filtered(&vpn, &state).iter().map(|n| n.id.as_str()).collect();
+        let ids: Vec<&str> = filtered(&vpn, &state)
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect();
         assert_eq!(ids, ["me", "laptop", "phone"]);
     }
 
@@ -352,8 +365,15 @@ mod tests {
             tab: Tab::Exit,
             ..State::default()
         };
-        let ids: Vec<&str> = filtered(&vpn, &state).iter().map(|n| n.id.as_str()).collect();
-        assert_eq!(ids, ["laptop", "se"], "ordered by country (none first) then name");
+        let ids: Vec<&str> = filtered(&vpn, &state)
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["laptop", "se"],
+            "ordered by country (none first) then name"
+        );
         state.source = Source::Provider;
         assert_eq!(filtered(&vpn, &state).len(), 1);
         state.source = Source::Tailnet;
@@ -396,7 +416,10 @@ mod tests {
             ..State::default()
         };
         let names = |state: &State| -> Vec<String> {
-            filtered(&vpn, state).iter().map(|n| n.name.clone()).collect()
+            filtered(&vpn, state)
+                .iter()
+                .map(|n| n.name.clone())
+                .collect()
         };
         assert_eq!(names(&state), ["desktop", "laptop", "phone"]);
         state.descending = true;
@@ -425,7 +448,10 @@ mod tests {
             label: "laptop".to_owned(),
         });
         assert!(can_apply(&vpn, &state, true));
-        assert!(!can_apply(&vpn, &state, false), "the page may not change settings");
+        assert!(
+            !can_apply(&vpn, &state, false),
+            "the page may not change settings"
+        );
         vpn.exit_node = "laptop".to_owned();
         assert!(!can_apply(&vpn, &state, true), "already in use");
         state.pending = Some(Pending::default());

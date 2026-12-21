@@ -448,7 +448,13 @@ fn every_page_renders_in_both_looks_at_both_scales() {
             default: false,
         },
     ];
-    data.vpns = vec![Vpn::plain("mullvad", "Mullvad", "Disconnected", false, true)];
+    data.vpns = vec![Vpn::plain(
+        "mullvad",
+        "Mullvad",
+        "Disconnected",
+        false,
+        true,
+    )];
     data.power = PowerModes {
         available: true,
         profile: "balanced".into(),
@@ -519,7 +525,13 @@ fn tailscale() -> Data {
     sweden.country = "Sweden".to_owned();
     sweden.country_code = "SE".to_owned();
     sweden.city = "Gothenburg".to_owned();
-    let mut vpn = Vpn::plain("tailscale", "Tailscale", "Private network connected", true, true);
+    let mut vpn = Vpn::plain(
+        "tailscale",
+        "Tailscale",
+        "Private network connected",
+        true,
+        true,
+    );
     vpn.nodes = vec![me, laptop, phone, sweden];
     vpn.preferences = [
         ("accept-dns", true),

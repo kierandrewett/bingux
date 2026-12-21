@@ -12,9 +12,7 @@ use bingux_ui::desktop::{
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::{Ink, TextStyle, menu_item, search_field, use_tokens};
-use bingux_ui::style::{
-    DESK_CAPTION, DESK_TEXT, DeskPaint, IconSize, Line, Paint, Tw, bg, border,
-};
+use bingux_ui::style::{DESK_CAPTION, DESK_TEXT, DeskPaint, IconSize, Line, Paint, Tw, bg, border};
 
 use super::{Actions, page_header};
 use crate::model::{Data, Node, Vpn};
@@ -106,7 +104,10 @@ fn connection(vpn: &Vpn, editable: bool, actions: &Rc<dyn Actions>) -> Element {
     } else {
         vpn.subtitle.clone()
     })
-    .subtitle(format!("{online} of {} tailnet devices online", devices.len()))
+    .subtitle(format!(
+        "{online} of {} tailnet devices online",
+        devices.len()
+    ))
     .icon("network-vpn-symbolic")
     .passive()
     .selected(connected)
@@ -246,7 +247,8 @@ fn table(vpn: &Vpn, state: &State, editable: bool, actions: &Rc<dyn Actions>) ->
             state.descending,
             move |key: String| {
                 sort.tailscale_edit(&|state| {
-                    state.descending = state.sort.as_deref() == Some(key.as_str()) && !state.descending;
+                    state.descending =
+                        state.sort.as_deref() == Some(key.as_str()) && !state.descending;
                     state.sort = Some(key.clone());
                     state.current = 0;
                 });
@@ -325,38 +327,34 @@ fn node_row(
         copy = copy.disabled();
     }
     let items = vec![copy];
-    table_row(
-        content,
-        WIDTH,
-        if exit { EXIT_ROW } else { DEVICE_ROW },
-    )
-    .selected(active || chosen)
-    .current(state.navigating && state.current == index)
-    .enabled(enabled)
-    .label(format!(
-        "{}, {}, {}",
-        tailscale::title(node),
-        if node.online { "Online" } else { "Offline" },
-        if exit {
-            "choose exit node"
-        } else {
-            "right-click for options"
-        }
-    ))
-    .menu(items)
-    .on_press(move |()| {
-        press.tailscale_edit(&|state| {
-            state.current = index;
-            state.navigating = false;
-            if exit && !active && enabled {
-                state.pending = Some(Pending {
-                    id: id.clone(),
-                    label: label.clone(),
-                });
+    table_row(content, WIDTH, if exit { EXIT_ROW } else { DEVICE_ROW })
+        .selected(active || chosen)
+        .current(state.navigating && state.current == index)
+        .enabled(enabled)
+        .label(format!(
+            "{}, {}, {}",
+            tailscale::title(node),
+            if node.online { "Online" } else { "Offline" },
+            if exit {
+                "choose exit node"
+            } else {
+                "right-click for options"
             }
-        });
-    })
-    .into_element()
+        ))
+        .menu(items)
+        .on_press(move |()| {
+            press.tailscale_edit(&|state| {
+                state.current = index;
+                state.navigating = false;
+                if exit && !active && enabled {
+                    state.pending = Some(Pending {
+                        id: id.clone(),
+                        label: label.clone(),
+                    });
+                }
+            });
+        })
+        .into_element()
 }
 
 fn desk_text(ink: DeskPaint) -> TextStyle {
@@ -390,12 +388,19 @@ fn device_cells(state: &State, node: &Node, active: bool) -> Element {
                         .paint(Paint::Desk(DeskPaint::Muted)),
                 ),
         )
-        .child(table_cell(tailscale::title(node), widths[0] - 30.0, DeskPaint::Text));
+        .child(table_cell(
+            tailscale::title(node),
+            widths[0] - 30.0,
+            DeskPaint::Text,
+        ));
     let copied = state.copied.as_deref() == Some(node.id.as_str());
     let address = if copied {
         "Copied".to_owned()
     } else {
-        node.ips.first().cloned().unwrap_or_else(|| "\u{2014}".to_owned())
+        node.ips
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "\u{2014}".to_owned())
     };
     let tone = if node.online {
         DeskPaint::Success
@@ -552,15 +557,21 @@ fn exit_cells(state: &State, node: &Node, active: bool, enabled: bool) -> Elemen
                         .text_overflow(TextOverflow::Ellipsis),
                 ),
         )
-        .maybe_child(active.then(|| {
-            DESK_CAPTION.label_in_paint(&tokens, "Connected", Paint::Accent)
-        }))
+        .maybe_child(
+            active.then(|| DESK_CAPTION.label_in_paint(&tokens, "Connected", Paint::Accent)),
+        )
         .child(radio)
         .into_element()
 }
 
 /// The choice under the exit nodes: what is chosen, Cancel and Connect (`tailscaleApplyExit`).
-fn footer(vpn: &Vpn, state: &State, data: &Data, editable: bool, actions: &Rc<dyn Actions>) -> Element {
+fn footer(
+    vpn: &Vpn,
+    state: &State,
+    data: &Data,
+    editable: bool,
+    actions: &Rc<dyn Actions>,
+) -> Element {
     let tokens = use_tokens();
     let text = if data.busy {
         "Connecting\u{2026}".to_owned()
@@ -601,7 +612,11 @@ fn footer(vpn: &Vpn, state: &State, data: &Data, editable: bool, actions: &Rc<dy
         }))
         .child(
             desk_button(
-                if state.pending.as_ref().is_some_and(|pending| pending.id.is_empty()) {
+                if state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.id.is_empty())
+                {
                     "Disconnect"
                 } else {
                     "Connect"

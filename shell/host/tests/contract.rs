@@ -1040,8 +1040,14 @@ fn a_popup_that_zooms_scales_about_its_top_edge_by_scaling_and_lifting_along_one
     });
     assert!(lifted, "it starts 10 px above its place");
     let grow = ops.iter().find_map(|op| match op {
-        TxOp::Set { node: n, key, value: MirrorValue::List(v), seconds: Some(seconds), samples, .. }
-            if n == &node.0 && key == "scale" => Some((v.clone(), *seconds, samples.clone())),
+        TxOp::Set {
+            node: n,
+            key,
+            value: MirrorValue::List(v),
+            seconds: Some(seconds),
+            samples,
+            ..
+        } if n == &node.0 && key == "scale" => Some((v.clone(), *seconds, samples.clone())),
         _ => None,
     });
     let (to, seconds, grow_samples) = grow.expect("a timed scale");

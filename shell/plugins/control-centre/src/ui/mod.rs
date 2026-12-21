@@ -122,9 +122,12 @@ impl Component for Root {
                 .offset_x(-progress * 12.0)
         });
         let detail = (progress > 0.0).then(|| {
-            layer(pages::page(page, &data, &view, actions), view.page.is_none())
-                .opacity(progress)
-                .offset_x((1.0 - progress) * 12.0)
+            layer(
+                pages::page(page, &data, &view, actions),
+                view.page.is_none(),
+            )
+            .opacity(progress)
+            .offset_x((1.0 - progress) * 12.0)
         });
         let body = rect()
             .width(Size::px(CONTENT_WIDTH))

@@ -78,7 +78,11 @@ impl Component for TableHeader {
                 format!(
                     "{} {}",
                     column.label,
-                    if self.descending { "\u{2193}" } else { "\u{2191}" }
+                    if self.descending {
+                        "\u{2193}"
+                    } else {
+                        "\u{2191}"
+                    }
                 )
             } else {
                 column.label.clone()
