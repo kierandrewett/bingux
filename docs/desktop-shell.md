@@ -122,11 +122,15 @@ each logical monitor from the compositor's monitor list and sends none while the
 compositor is unavailable. There is no producer for display or keyboard
 brightness: Gnoblin binds no brightness keys and reads no backlight.
 
-The OSD card is one component, `OsdCard.qml`. The desktop surface places it on
-each output above the dock. The lock screen places its own copy in the middle of
-each lock surface and handles the volume keys itself, because the desktop
-surface is hidden behind the lock and Gnoblin's key bindings do not run while
-locked. See [Volume keys and feedback](locking.md#volume-keys-and-feedback).
+The desktop's OSD is the Gnoblin plugin `shell/plugins/osd` (see `design/surfaces/osd.md`). It does not read the status
+daemon's socket: it follows the default output and input of Gnoblin's audio service by the same rule (a level step of more
+than 0.004 or a mute flip on the same default device, gathered over 50 ms), and shows one card on every output for 1.5 seconds. Other
+plugins and shortcuts ask for a card with the export `osd::show ICON LABEL [LEVEL [MAX]]`. It does not show the compositor's own
+OSD requests, which have no Gnoblin equivalent. The card is `bingux_ui::desktop::osd_card`.
+
+The lock screen still places its own copy of `OsdCard.qml` in the middle of each lock surface, fed by the status daemon's socket
+above, and handles the volume keys itself, because the desktop plugin is hidden behind the lock and Gnoblin's key bindings do not
+run while locked. See [Volume keys and feedback](locking.md#volume-keys-and-feedback).
 
 OSD records are transient. The daemon does not cache them. A new socket client
 receives only requests that arrive after its connection. The socket directory
