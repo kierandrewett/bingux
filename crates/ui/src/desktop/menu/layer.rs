@@ -50,7 +50,9 @@ fn menu_key(event: &Event<KeyboardEventData>) -> Option<MenuKey> {
         Key::Named(NamedKey::ArrowRight) => Some(MenuKey::Right),
         Key::Named(NamedKey::Enter) => Some(MenuKey::Enter),
         Key::Character(text) if text == " " => Some(MenuKey::Enter),
-        Key::Named(NamedKey::Tab) if modifiers.contains(Modifiers::SHIFT) => Some(MenuKey::ShiftTab),
+        Key::Named(NamedKey::Tab) if modifiers.contains(Modifiers::SHIFT) => {
+            Some(MenuKey::ShiftTab)
+        }
         Key::Named(NamedKey::Tab) => Some(MenuKey::Tab),
         _ => None,
     }
@@ -164,7 +166,12 @@ impl Component for DeskMenuLayer {
         });
         let dismiss = EventHandler::new(move |_: ()| overlays.close_desk_menu());
         // Back (Alt+Left, the mouse's Back button) closes a menu as Escape does.
-        use_modal(!closing, ModalKind::Menu, &self.open.menu.name, dismiss.clone());
+        use_modal(
+            !closing,
+            ModalKind::Menu,
+            &self.open.menu.name,
+            dismiss.clone(),
+        );
 
         let menu = self.open.menu.clone();
         let at = self.open.at;
@@ -223,7 +230,11 @@ impl Component for DeskMenuLayer {
         let shown = use_tween_with(
             0.0,
             if closing { 0.0 } else { 1.0 },
-            if closing { motion.close_ms } else { motion.open_ms },
+            if closing {
+                motion.close_ms
+            } else {
+                motion.open_ms
+            },
             Curve::OutCubic.function(),
         );
 

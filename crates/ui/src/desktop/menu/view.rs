@@ -345,7 +345,7 @@ impl Component for PageView {
         let page = self.menu.page(&self.path);
         let total = self.menu.rows_height(page);
         let scroll = use_scroll_controller(ScrollConfig::default);
-        let seek = scroll.clone();
+        let seek = scroll;
         let viewport = self.size.1;
         // The row the keyboard reached stays in view (`positionViewAtIndex(ListView.Contain)`).
         let lit_row = self.highlighted.map(|stop| stop.row);
@@ -357,8 +357,8 @@ impl Component for PageView {
             let Some(row) = row else { return };
             let top: f32 = heights.iter().take(row).map(|h| h + dim::GAP).sum();
             let bottom = top + heights.get(row).copied().unwrap_or(0.0);
-            let mut scroll = seek.clone();
-            let shown = -(<(i32, i32)>::from(scroll.clone()).1 as f32);
+            let mut scroll = seek;
+            let shown = -(<(i32, i32)>::from(scroll).1 as f32);
             let want = if top < shown {
                 top
             } else if bottom > shown + viewport {
@@ -432,14 +432,14 @@ impl Component for RowView {
                         &tokens,
                         &[w_full(), px(inset), flex_col(), justify(Align::Center)],
                     )
-                    .child(
-                        rect()
-                            .opacity(opacity)
-                            .tw(
-                                &tokens,
-                                &[w_full(), h(Dim::Hairline), bg(Paint::Desk(DeskPaint::Outline))],
-                            ),
-                    )
+                    .child(rect().opacity(opacity).tw(
+                        &tokens,
+                        &[
+                            w_full(),
+                            h(Dim::Hairline),
+                            bg(Paint::Desk(DeskPaint::Outline)),
+                        ],
+                    ))
                     .into_element();
             }
             Kind::Section => {
@@ -449,7 +449,12 @@ impl Component for RowView {
                     .height(Size::px(super::section_height() + dim::SECTION_EXTRA))
                     .tw(
                         &tokens,
-                        &[w_full(), px(dim::SPACE_PAD), flex_col(), justify(Align::End)],
+                        &[
+                            w_full(),
+                            px(dim::SPACE_PAD),
+                            flex_col(),
+                            justify(Align::End),
+                        ],
                     )
                     .a11y_role(AccessibilityRole::Heading)
                     .a11y_alt(item.label.clone())
@@ -492,7 +497,11 @@ impl Component for RowView {
             DeskPaint::Text.color(&tokens)
         };
         let label = {
-            let style = if item.selected { DESK_TEXT_MEDIUM } else { DESK_TEXT };
+            let style = if item.selected {
+                DESK_TEXT_MEDIUM
+            } else {
+                DESK_TEXT
+            };
             rect()
                 .width(Size::flex(1.0))
                 .child(
@@ -504,7 +513,11 @@ impl Component for RowView {
                 .into_element()
         };
         let mut parts: Vec<Element> = Vec::new();
-        let pad_left = if self.compact { dim::SPACE_COMPACT } else { dim::SPACE_PAD };
+        let pad_left = if self.compact {
+            dim::SPACE_COMPACT
+        } else {
+            dim::SPACE_PAD
+        };
         let pad_right = if stack && !item.buttons.is_empty() {
             // `DockAppMenu.qml:291`: a row with buttons gives them 4 px of the edge.
             S1
@@ -515,9 +528,15 @@ impl Component for RowView {
         };
         if stack {
             if item.loading {
-                parts.push(spinner(SpinnerSize::Small).ink(Paint::Accent).into_element());
+                parts.push(
+                    spinner(SpinnerSize::Small)
+                        .ink(Paint::Accent)
+                        .into_element(),
+                );
             } else if let Some(icon) = &item.icon {
-                parts.push(crate::app_icon::app_icon(icon.clone(), IconSize::Control).into_element());
+                parts.push(
+                    crate::app_icon::app_icon(icon.clone(), IconSize::Control).into_element(),
+                );
             }
         } else if !self.compact {
             // The check column is always there, whether or not the row is ticked.
@@ -601,7 +620,9 @@ impl Component for RowView {
                     fill(row_fill),
                 ],
             )
-            .maybe(ringed, |row| row.tw(&tokens, &[border(Line::Ring(Paint::Accent))]));
+            .maybe(ringed, |row| {
+                row.tw(&tokens, &[border(Line::Ring(Paint::Accent))])
+            });
         if live {
             // Over and out, not enter and leave: those belong to the deepest element that
             // listens, so the pointer on a button of the row would take the row's light away,
@@ -659,7 +680,9 @@ impl Component for RowButtonView {
             Paint::Transparent.color(&tokens)
         };
         let glyph: Element = if self.button.busy {
-            spinner(SpinnerSize::Medium).ink(Paint::Desk(DeskPaint::Text)).into_element()
+            spinner(SpinnerSize::Medium)
+                .ink(Paint::Desk(DeskPaint::Text))
+                .into_element()
         } else {
             let (text, size) = match self.button.glyph {
                 RowGlyph::More => ("\u{22ef}", 16.0),

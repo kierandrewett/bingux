@@ -47,8 +47,8 @@ use crate::style::{Curve, Desk, DeskMotion};
 use crate::theme::Tokens;
 
 pub(crate) use layer::{DeskMenuLayer, DeskMenuOpen};
-pub use view::{DeskMenuCard, desk_menu_card};
 pub(crate) use nav::DeskNav;
+pub use view::{DeskMenuCard, desk_menu_card};
 
 /// Heights, paddings and widths of the menus, each from its line of the QML.
 pub(crate) mod dim {
@@ -199,7 +199,10 @@ fn item(kind: Kind, label: String) -> DeskMenuItem {
 
 /// A row labelled `label` that runs `on_press` after the menu closes. A `&` before a letter is
 /// a mnemonic marker the QML drops (`TrayMenu.qml:223`), and so is it here.
-pub fn desk_menu_item(label: impl Into<String>, on_press: impl FnMut(()) + 'static) -> DeskMenuItem {
+pub fn desk_menu_item(
+    label: impl Into<String>,
+    on_press: impl FnMut(()) + 'static,
+) -> DeskMenuItem {
     DeskMenuItem {
         on_press: EventHandler::new(on_press),
         ..item(Kind::Action, label.into())
@@ -407,15 +410,15 @@ impl DeskMenuAt {
             Self::Above(anchor) => {
                 keep_clear.bottom = 0.0;
                 (
-                PanelRect {
-                    x: anchor.x,
-                    y: anchor.y - dim::ANCHOR_GAP,
-                    width: anchor.width,
-                    height: anchor.height + dim::ANCHOR_GAP,
-                },
-                Edge::Top,
-                Edge::Top,
-                slide,
+                    PanelRect {
+                        x: anchor.x,
+                        y: anchor.y - dim::ANCHOR_GAP,
+                        width: anchor.width,
+                        height: anchor.height + dim::ANCHOR_GAP,
+                    },
+                    Edge::Top,
+                    Edge::Top,
+                    slide,
                 )
             }
         };
@@ -634,13 +637,9 @@ impl DeskMenu {
         } else {
             dim::WIDTH_LIMIT
         };
-        let wanted = (widest
-            + dim::CHECK_COLUMN
-            + dim::INSET
-            + dim::TICK
-            + 2.0 * dim::INSET
-            + dim::INSET)
-            .ceil();
+        let wanted =
+            (widest + dim::CHECK_COLUMN + dim::INSET + dim::TICK + 2.0 * dim::INSET + dim::INSET)
+                .ceil();
         wanted
             .max(dim::MIN_WIDTH)
             .min(limit.max(dim::MIN_WIDTH))
@@ -650,7 +649,12 @@ impl DeskMenu {
     /// The card's outer size when it shows the page entered through `path`, `fading` being the
     /// page it is sliding away from (the taller of the two sets the height,
     /// `TrayMenu.qml:37`), on an output of `output` (width, height; 0 when it is not known).
-    pub fn card_size(&self, path: &[usize], fading: Option<&[usize]>, output: (f32, f32)) -> (f32, f32) {
+    pub fn card_size(
+        &self,
+        path: &[usize],
+        fading: Option<&[usize]>,
+        output: (f32, f32),
+    ) -> (f32, f32) {
         let page = self.page(path);
         let width = self.card_width(page, output.0);
         let mut rows = self.rows_height(page);

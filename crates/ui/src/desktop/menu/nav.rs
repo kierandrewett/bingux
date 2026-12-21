@@ -116,7 +116,10 @@ impl DeskNav {
     /// Enters the submenu of row `row` of the page shown. Nothing when it has none.
     pub(crate) fn enter(&mut self, menu: &DeskMenu, row: usize) -> bool {
         let page = menu.page(&self.path);
-        if page.get(row).is_none_or(|item| item.submenu.is_none() || !item.enabled) {
+        if page
+            .get(row)
+            .is_none_or(|item| item.submenu.is_none() || !item.enabled)
+        {
             return false;
         }
         let from = std::mem::take(&mut self.path);
@@ -251,7 +254,11 @@ impl DeskNav {
             MenuKey::Left | MenuKey::Right => Outcome::Ignored,
             MenuKey::Tab | MenuKey::ShiftTab if !list => {
                 let moved = self.tab(page, if key == MenuKey::Tab { 1 } else { -1 });
-                if moved { Outcome::Handled } else { Outcome::Ignored }
+                if moved {
+                    Outcome::Handled
+                } else {
+                    Outcome::Ignored
+                }
             }
             MenuKey::Tab | MenuKey::ShiftTab => Outcome::Ignored,
             MenuKey::Escape => Outcome::Close,
@@ -263,7 +270,10 @@ impl DeskNav {
         let Some(stop) = self.highlighted else {
             return Outcome::Handled;
         };
-        let Some(row) = page.get(stop.row).filter(|row| row.kind == Kind::Action && row.enabled) else {
+        let Some(row) = page
+            .get(stop.row)
+            .filter(|row| row.kind == Kind::Action && row.enabled)
+        else {
             return Outcome::Handled;
         };
         if let Some(button) = stop.button {
@@ -363,7 +373,10 @@ mod tests {
         assert_eq!(highlighted_row(&nav), None);
         nav.finish_page();
         nav.key(&menu, MenuKey::Down);
-        assert_eq!(nav.key(&menu, MenuKey::Enter), Outcome::Activate(vec![3, 0]));
+        assert_eq!(
+            nav.key(&menu, MenuKey::Enter),
+            Outcome::Activate(vec![3, 0])
+        );
     }
 
     #[test]
@@ -414,7 +427,10 @@ mod tests {
 
     #[test]
     fn a_menu_of_nothing_choosable_lights_nothing() {
-        let menu = desk_menu(vec![desk_menu_separator(), desk_menu_item("A", |_| {}).disabled()]);
+        let menu = desk_menu(vec![
+            desk_menu_separator(),
+            desk_menu_item("A", |_| {}).disabled(),
+        ]);
         let mut nav = DeskNav::default();
         nav.key(&menu, MenuKey::Down);
         assert_eq!(highlighted_row(&nav), None);
@@ -440,18 +456,44 @@ mod tests {
         assert_eq!(nav.key(&menu, MenuKey::Right), Outcome::Ignored);
         nav.key(&menu, MenuKey::Down);
         nav.key(&menu, MenuKey::Down);
-        assert_eq!(highlighted_row(&nav), Some(3), "sections and separators are skipped");
+        assert_eq!(
+            highlighted_row(&nav),
+            Some(3),
+            "sections and separators are skipped"
+        );
         nav.key(&menu, MenuKey::Tab);
-        assert_eq!(nav.highlighted(), Some(Stop { row: 3, button: Some(0) }));
+        assert_eq!(
+            nav.highlighted(),
+            Some(Stop {
+                row: 3,
+                button: Some(0)
+            })
+        );
         nav.key(&menu, MenuKey::Tab);
-        assert_eq!(nav.highlighted(), Some(Stop { row: 3, button: Some(1) }));
-        assert_eq!(nav.key(&menu, MenuKey::Tab), Outcome::Ignored, "past the last stop focus leaves");
+        assert_eq!(
+            nav.highlighted(),
+            Some(Stop {
+                row: 3,
+                button: Some(1)
+            })
+        );
+        assert_eq!(
+            nav.key(&menu, MenuKey::Tab),
+            Outcome::Ignored,
+            "past the last stop focus leaves"
+        );
         assert_eq!(
             nav.key(&menu, MenuKey::Enter),
             Outcome::Button { row: 3, button: 1 }
         );
         nav.key(&menu, MenuKey::ShiftTab);
         nav.key(&menu, MenuKey::ShiftTab);
-        assert_eq!(nav.highlighted(), Some(Stop { row: 3, button: None }));
+        assert_eq!(
+            nav.highlighted(),
+            Some(Stop {
+                row: 3,
+                button: None
+            })
+        );
     }
 }

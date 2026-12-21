@@ -2712,6 +2712,8 @@ pub static ENTRIES: &[Entry] = &[
             "desk_menu_separator",
             "desk_row_button",
             "desk_submenu",
+            "DESK_TEXT_MEDIUM",
+            "DESK_CAPTION_STRONG",
         ],
         body: Body::States(desktop::MENU),
     },
