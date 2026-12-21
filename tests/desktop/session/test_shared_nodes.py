@@ -123,12 +123,12 @@ def test_a_card_of_one_plugin_outlives_the_cards_of_another(start):
     assert card is not None, "the first-login card is on the screen"
     left, top, right, bottom = card
 
+    # The toast comes up at the top right of the output, above the card in the middle.
+    column = (with_card.size[0] - 400, 0, with_card.size[0], 90)
     identifier = notify(session, "Ada Lovelace")
     time.sleep(1.5)
     with_toast = session.settled()
-    assert with_toast.changed_fraction(with_card, (1400, 0, with_card.size[0], 400)) > 0.002, (
-        "the toast is on the screen"
-    )
+    assert with_toast.changed_fraction(with_card, column) > 0.002, "the toast is on the screen"
 
     gdbus(session, "CloseNotification", "--", str(identifier))
     time.sleep(2.0)
@@ -137,5 +137,5 @@ def test_a_card_of_one_plugin_outlives_the_cards_of_another(start):
     assert after.changed_fraction(with_card, (left, top, right, bottom)) < 0.01, (
         "the card is still drawn after the other plugin closed its last card"
     )
-    assert after.changed_fraction(with_card, (1400, 0, after.size[0], 400)) < 0.01, "and the toast is gone"
+    assert after.changed_fraction(with_card, column) < 0.01, "and the toast is gone"
     assert lines_about_pictures(session) == 0, "no write to a node that is gone"
