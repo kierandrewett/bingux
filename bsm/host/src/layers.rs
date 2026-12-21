@@ -226,13 +226,13 @@ mod tests {
         assert_eq!(monitors["m1"], "Meta-0");
         assert_eq!(monitors["m2"], "Meta-1");
         let msg = json!({"event":"reply","id":"layers","result":{"layers":[
-            {"id":"l1","namespace":"bingux-wallpaper","monitor_id":"m1","layer":"background","mapped":true},
+            {"id":"l1","namespace":"bingux-top-bar","monitor_id":"m1","layer":"top","mapped":true},
             {"id":"l2","namespace":"bingux-dock","monitor_id":"m2","mapped":false}]}});
         let layers = resolve(&parse_layers(&msg).unwrap(), &monitors);
         assert_eq!(
             layers,
             vec![
-                LayerSurface { namespace: "bingux-wallpaper".into(), connector: "Meta-0".into(), mapped: true },
+                LayerSurface { namespace: "bingux-top-bar".into(), connector: "Meta-0".into(), mapped: true },
                 LayerSurface { namespace: "bingux-dock".into(), connector: "Meta-1".into(), mapped: false },
             ]
         );

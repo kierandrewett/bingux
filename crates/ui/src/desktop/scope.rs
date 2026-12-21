@@ -1,4 +1,4 @@
-//! The desktop's scope: the density it is pinned to, and a stand-in for the wallpaper.
+//! The desktop's scope: the density and the palette it is pinned to, and a stand-in for the wallpaper.
 
 use freya::prelude::*;
 
@@ -7,10 +7,21 @@ use crate::style::*;
 use crate::surface::use_tokens;
 use crate::theme::SharedTokens;
 
-/// Lays `child` out at the desktop's one density. The shell's sizes are fixed (a 32 px bar,
-/// a 36 px switch row), and bingux-ui's size class grows controls for a finger: a touch on a
-/// laptop's screen would otherwise make the bar and every popup taller. Everything below this
-/// scope reads the regular class and a mouse, whatever the window did.
+/// Draws `child` as the shell does: at the desktop's one density, in the desktop's one palette.
+///
+/// The sizes are fixed (a 32 px bar, a 36 px switch row), and bingux-ui's size class grows
+/// controls for a finger: a touch on a laptop's screen would otherwise make the bar and every
+/// popup taller. Everything below this scope reads the regular class and a mouse, whatever the
+/// window did.
+///
+/// The colours are `Theme.qml`'s, which has one set of surfaces, the dark one, in every GNOME
+/// colour scheme; the scheme changes only the accent (`accentColorFor`: the GNOME accent, lifted
+/// 22 % towards white under `prefer-dark`). Below this scope [`Tokens::desktop`] is what
+/// [`use_tokens`] gives: the surfaces dark whatever scheme the window or the session is in, and
+/// the accent as the QML computes it for that scheme. It follows the window's accent and scheme
+/// as they change. An app keeps its own scheme everywhere outside the scope.
+///
+/// [`Tokens::desktop`]: crate::theme::Tokens::desktop
 pub fn desktop_scope(child: impl Into<Element>) -> DesktopScope {
     DesktopScope {
         child: child.into(),
@@ -26,6 +37,12 @@ pub struct DesktopScope {
 impl Component for DesktopScope {
     fn render(&self) -> impl IntoElement {
         use_provide_context(|| WindowDensity::new(SizeClass::Regular, PointerKind::Mouse));
+        let window = use_consume::<SharedTokens>();
+        let mut own = use_hook(|| State::create(window.0.peek().desktop()));
+        use_side_effect(move || {
+            own.set_if_modified(window.0.read().desktop());
+        });
+        use_provide_context(|| SharedTokens(own));
         rect().child(self.child.clone())
     }
 }
@@ -75,11 +92,12 @@ impl Component for Stage {
 /// `child` under the flat palette of software rendering ([`Tokens::flat_desktop`]): opaque
 /// surfaces, no shadow and no blur, and no motion. A host whose renderer cannot blur wraps its
 /// whole tree in this, as `Theme.qml` switches on `softwareRendering`; a specimen shows the
-/// two looks side by side. It follows the window's accent and scheme as they change.
+/// two looks side by side. It is [`desktop_scope`] with the flat palette, in either order, and
+/// follows the window's accent and scheme as they change.
 ///
-/// It is a [`desktop_scope`] too: it pins the same regular density, so a host chooses one or the
-/// other by the renderer and never needs both. Without the pin a popup narrower than a phone
-/// would read as compact and draw its 14 px text at 15.
+/// It pins the same density as [`desktop_scope`], so a host chooses one of the two by its renderer
+/// and needs no other: without the density a popup narrower than a phone would read as compact and
+/// draw its 14 px text at 15.
 ///
 /// [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
 pub fn flat_desktop_scope(child: impl Into<Element>) -> FlatDesktopScope {
@@ -98,9 +116,9 @@ impl Component for FlatDesktopScope {
     fn render(&self) -> impl IntoElement {
         use_provide_context(|| WindowDensity::new(SizeClass::Regular, PointerKind::Mouse));
         let window = use_consume::<SharedTokens>();
-        let mut own = use_hook(|| State::create(window.0.peek().flat_desktop()));
+        let mut own = use_hook(|| State::create(window.0.peek().desktop().flat_desktop()));
         use_side_effect(move || {
-            own.set_if_modified(window.0.read().flat_desktop());
+            own.set_if_modified(window.0.read().desktop().flat_desktop());
         });
         use_provide_context(|| SharedTokens(own));
         rect().child(self.child.clone())

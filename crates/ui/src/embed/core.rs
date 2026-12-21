@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Wake, Waker};
 use std::time::Instant;
@@ -101,12 +102,16 @@ impl copypasta::ClipboardProvider for MemoryClipboard {
 
 /// Calls the host's wake-up from whichever thread woke a task.
 #[derive(Default)]
-pub(crate) struct WakeHook(Mutex<Option<Arc<dyn Fn() + Send + Sync>>>);
+pub(crate) struct WakeHook {
+    hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// While set, a wake is dropped: the host is already turning, or is told another way.
+    muted: AtomicBool,
+}
 
 impl WakeHook {
     pub(crate) fn set(&self, hook: Arc<dyn Fn() + Send + Sync>) {
         *self
-            .0
+            .hook
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
     }
@@ -118,8 +123,11 @@ impl Wake for WakeHook {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
+        if self.muted.load(Ordering::SeqCst) {
+            return;
+        }
         let hook = self
-            .0
+            .hook
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
@@ -128,6 +136,28 @@ impl Wake for WakeHook {
         }
     }
 }
+
+/// Drops the host's wake-ups while it is alive. Only a stretch of the host's own thread that is followed by a look at
+/// the runner's channel may be muted: whatever arrived meanwhile is found there, and a wake that was dropped is not
+/// missed.
+struct Muted(Arc<WakeHook>);
+
+impl Muted {
+    fn new(hook: &Arc<WakeHook>) -> Self {
+        hook.muted.store(true, Ordering::SeqCst);
+        Self(hook.clone())
+    }
+}
+
+impl Drop for Muted {
+    fn drop(&mut self) {
+        self.0.muted.store(false, Ordering::SeqCst);
+    }
+}
+
+/// How many times a turn runs what its last look at the runner's channel found before it leaves the rest to the
+/// next turn.
+const PARK_ROUNDS: usize = 4;
 
 /// The interface font, read from the system once for every core of the process.
 fn interface_fonts() -> &'static [Arc<[u8]>] {
@@ -219,6 +249,19 @@ struct Fonts {
     loaded: usize,
 }
 
+/// Makes this thread's shared interface fonts and text engine, if they are not made yet.
+///
+/// The first root a thread makes builds them: it decodes every weight of the interface font and starts the engine that lays text
+/// out with them, which takes a second or more on a busy machine. A plugin whose first root comes late (a menu, a toast, an
+/// OSD card) would otherwise spend that time inside the input or timer turn that opens it, with the thread unable to serve
+/// anything else. Calling this when the thread is idle moves that cost out of the turn. Needs no root, and does nothing when
+/// the fonts exist.
+pub fn prepare_thread() {
+    SHARED_FONTS.with_borrow_mut(|slot| {
+        slot.get_or_insert_with(SharedFonts::new);
+    });
+}
+
 impl Fonts {
     fn new() -> Self {
         let (manager, collection, default) = SHARED_FONTS.with_borrow_mut(|slot| {
@@ -277,6 +320,8 @@ pub(crate) struct Core {
     scale: f64,
     /// Something changed that a frame has not shown yet.
     render_needed: bool,
+    /// The runner has work queued that the last turn did not run, and holds no waker for the host.
+    work_pending: bool,
     /// The last [`pump`](Core::pump) found something to do.
     activity: bool,
     /// Input arrived that `tick` has not processed yet.
@@ -393,6 +438,7 @@ impl Core {
             size,
             scale,
             render_needed: true,
+            work_pending: false,
             activity: false,
             input_pending: false,
             full_damage: true,
@@ -680,34 +726,60 @@ impl Core {
     /// Polls tasks and events, applies what changed to the tree and lays it out. Returns whether
     /// there was anything to do.
     pub(crate) fn pump(&mut self) -> bool {
-        // The host is woken when a task becomes ready: poll the runner's wait once with a waker that
-        // calls it. A ready task or dirty scope ends the wait at once, which is what `sync_and_update`
-        // is for.
         {
-            let waker = Waker::from(self.wake.clone());
-            let mut cx = Context::from_waker(&waker);
-            let mut wait = std::pin::pin!(self.runner.handle_events());
-            let _ = wait.as_mut().poll(&mut cx);
-        }
-        self.settle_passes();
-        if std::mem::take(&mut self.refresh_hover)
-            && let Some(cursor) = self.pointer
-        {
-            // The content moved under a still pointer: what it is over now is known only once the
-            // layout is.
-            self.send(PlatformEvent::Mouse {
-                name: MouseEventName::MouseMove,
-                cursor,
-                button: None,
-            });
+            // The host is turning: what this turn does to the runner's channel needs no wake.
+            let _quiet = Muted::new(&self.wake);
+            // A ready task or dirty scope ends the wait at once, which is what `sync_and_update` is for.
+            let _ = self.poll_wait();
             self.settle_passes();
+            if std::mem::take(&mut self.refresh_hover)
+                && let Some(cursor) = self.pointer
+            {
+                // The content moved under a still pointer: what it is over now is known only once the
+                // layout is.
+                self.send(PlatformEvent::Mouse {
+                    name: MouseEventName::MouseMove,
+                    cursor,
+                    button: None,
+                });
+                self.settle_passes();
+            }
         }
+        self.park();
         if self.link.redraw.take() {
             self.render_needed = true;
             self.activity = true;
         }
         self.input_pending = false;
         std::mem::take(&mut self.activity)
+    }
+
+    /// Polls the runner's wait once, with a waker that calls the host's wake-up. Pending means the runner has nothing
+    /// queued and keeps that waker: the next message its channel receives (a task that became ready on any thread, a
+    /// state written by another root) calls it, once. Ready means there is something to run.
+    fn poll_wait(&mut self) -> std::task::Poll<()> {
+        let waker = Waker::from(self.wake.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut wait = std::pin::pin!(self.runner.handle_events());
+        wait.as_mut().poll(&mut cx)
+    }
+
+    /// Ends a turn with the host able to hear of the next thing that happens: either the runner holds the host's waker,
+    /// or it has work queued and [`next_frame_due`](Self::next_frame_due) says when to come back for it.
+    ///
+    /// The waker is the runner's only way to reach the host, and a message takes it (it is called once). A turn that
+    /// ends with a message queued, or that leaves no waker because its last poll found work, would otherwise leave a
+    /// host that sleeps until it is woken with no reason to turn again: a motion that started in it stops after a frame.
+    fn park(&mut self) {
+        for _ in 0..PARK_ROUNDS {
+            if self.poll_wait().is_pending() {
+                self.work_pending = false;
+                return;
+            }
+            let _quiet = Muted::new(&self.wake);
+            self.settle_passes();
+        }
+        self.work_pending = true;
     }
 
     /// Pass after pass until nothing more changes: a layout can send events, and an event can
@@ -824,14 +896,26 @@ impl Core {
 
     // ----- frames
 
+    /// A frame has something to show, or input is waiting to be processed.
     pub(crate) fn frame_wanted(&self) -> bool {
         self.render_needed || self.input_pending || self.link.redraw.get()
     }
 
-    /// When the next frame is due: now, or the end of the frame interval since the last one.
+    /// When the next turn of the host is due without a wake: now, or the end of the frame interval since the last frame,
+    /// while a frame is wanted; and the end of the interval since the last turn or frame while tasks are ready that
+    /// [`pump`](Core::pump) has not run (the animations the last frame let step). `None` while nothing is: then only a
+    /// wake brings the next turn.
     pub(crate) fn next_frame_due(&self) -> Option<Instant> {
-        self.frame_wanted()
-            .then(|| self.last_render.map_or(self.clock, |last| last + FRAME))
+        if self.frame_wanted() {
+            Some(self.last_render.map_or(self.clock, |last| last + FRAME))
+        } else if self.work_pending {
+            let since = self
+                .last_render
+                .map_or(self.clock, |last| last.max(self.clock));
+            Some(since + FRAME)
+        } else {
+            None
+        }
     }
 
     /// Paints the tree into `pixels` (premultiplied RGBA8, `width * 4` bytes a row) and returns
@@ -886,8 +970,14 @@ impl Core {
                 started.elapsed(),
             );
         }
-        // Animations and loads that waited for a frame go on.
-        self.ticker.notify();
+        // Animations and loads that waited for a frame go on. The tasks this makes ready are the root's own, and
+        // the host knows it just drew: the frame clock, not a wake, brings the next turn (see `next_frame_due`),
+        // or an animation would step as fast as frames can be drawn.
+        {
+            let _quiet = Muted::new(&self.wake);
+            self.ticker.notify();
+        }
+        self.work_pending = self.runner.has_pending_work();
         self.last_render = Some(Instant::now());
 
         let full = std::mem::take(&mut self.full_damage);

@@ -628,15 +628,21 @@ impl Component for ToastLayer {
         // down only while nothing holds the toast, and the clock says when.
         let timer_ids = button_ids.clone();
         let timer_clock = clock.clone();
+        // The delay runs on the app's animation clock, as every motion and a
+        // drag's settle do, so a test that slows the clock to hold a scene
+        // still, or speeds it to get through a delay, does so for the toast too.
+        let animation_clock = use_hook(AnimationClock::get);
         use_side_effect_with_deps(&id, move |&id: &u64| {
             let ids = timer_ids.clone();
             let clock = timer_clock.clone();
+            let animation_clock = animation_clock.clone();
             spawn(async move {
                 let mut last = Instant::now();
                 loop {
                     timer(TOAST_TICK).await;
                     let now = Instant::now();
-                    let elapsed = now.saturating_duration_since(last);
+                    let elapsed = animation_clock
+                        .correct_elapsed_duration(now.saturating_duration_since(last));
                     last = now;
                     let focus_held = ids.contains(&*focused.peek());
                     let reading = try_consume_root_context::<ScreenReader>()

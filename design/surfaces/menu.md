@@ -57,8 +57,8 @@ full-screen `MouseArea` takes a press of any button outside the card and closes 
 | Hover fill             | `Theme.hover` (rgb 107, 107, 112 at 0.34) on an enabled row under the pointer; radius `contentRadius`                         | `:233`, `Theme.qml:109`            |
 | Pressed fill           | `Theme.pressed` (rgb 133, 133, 138 at 0.46) while the button is down                                                           | `:233`, `Theme.qml:110`            |
 | Keyboard highlight     | the hover fill, on the `ListView`'s current row, only while `keyboardNavigation` is on and the list has focus                  | `:233`                             |
-| Focus ring             | none: the row's background draws no border                                                                                    |                                    |
-| Disabled row           | muted label, no hover or press fill, not reachable by the arrows; separators are never reachable                              | `:222,256`, `MenuNavigator.qml:344-351` |
+| Focus ring             | none: the row's background draws no border, only a fill                                                                       | `:231-233`                         |
+| Disabled row           | muted label, no hover or press fill, not reachable by the arrows; separators are never reachable                              | `:222,256`, `MenuNavigator.qml:46-53` |
 | Rows while paging      | every row is disabled for the 160 ms of a page change                                                                          | `:222`                             |
 | Scroll bar             | the default `ScrollBar.vertical` of the list                                                                                  | `:308`                             |
 | Accessible name        | the row's text with mnemonics removed                                                                                         | `:226`                             |
@@ -87,25 +87,48 @@ A submenu does not open a second card. The card keeps its place and its width, s
 | Duration, curve                   | 160 ms `OutCubic`, 0 under reduced motion                                                                           | `:193-200`            |
 | Delay before the new rows exist   | 24 ms timer, restarted while a native menu has no children yet (up to 40 tries)                                    | `:177-191`            |
 | Back                              | the Back button, Left, or the parent's page again; Left on the first page closes the menu                          | `:104-112,325`        |
-| After the page lands              | the keyboard highlight is cleared (`focusMenu`)                                                                     | `:207`, `MenuNavigator.qml:353-364` |
+| After the page lands              | the keyboard highlight is cleared (`focusMenu`)                                                                     | `:207`, `MenuNavigator.qml:55-66` |
 | The card's height during a page   | follows the taller page; no animation of its own                                                                    | `:37`                 |
 
 ### Keys (`MenuNavigator.qml`, `TrayMenu.qml:309-328`)
 
 | Key              | Does                                                                                                               | Source                      |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------- |
-| Down             | the next enabled row below the current one, wrapping from the last to the first; from no row, the first; turns the keyboard highlight on | `MenuNavigator.qml:373-399,408-411` |
-| Up               | the previous enabled row, wrapping; from no row, the last                                                          | `:412-415`                  |
-| Enter, Space     | activates the current row (a row with children opens its page); nothing when there is none                          | `:401-405,416-423`          |
-| Escape           | closes the whole menu, even from a submenu page                                                                    | `:424-427`, `TrayMenu.qml:91` |
+| Down             | the next enabled row below the current one, wrapping from the last to the first; from no row, the first; turns the keyboard highlight on | `MenuNavigator.qml:75-101,110-113` |
+| Up               | the previous enabled row, wrapping; from no row, the last                                                          | `MenuNavigator.qml:114-117`                  |
+| Enter, Space     | activates the current row (a row with children opens its page); nothing when there is none                          | `MenuNavigator.qml:103-107,118-125`          |
+| Escape           | closes the whole menu, even from a submenu page                                                                    | `MenuNavigator.qml:126-129`, `TrayMenu.qml:91` |
 | Left             | Back: one page, or closes the menu from the first page                                                              | `TrayMenu.qml:325`          |
 | Right            | opens the page of the current row when it has children                                                              | `:326-327`                  |
 | Home, End, letters | not handled: the QML has no Home, End or type-ahead                                                               |                             |
-| On opening       | the list takes the keyboard with nothing highlighted; the first Up or Down starts the highlight                    | `TrayMenu.qml:48-52`, `MenuNavigator.qml:353-364` |
-| A click          | clears the keyboard highlight, then activates                                                                      | `TrayMenu.qml:227-230`, `MenuNavigator.qml:366-371` |
+| On opening       | the list takes the keyboard with nothing highlighted; the first Up or Down starts the highlight                    | `TrayMenu.qml:48-52`, `MenuNavigator.qml:55-66` |
+| A click          | clears the keyboard highlight, then activates                                                                      | `TrayMenu.qml:227-230`, `MenuNavigator.qml:68-73` |
 
 A row that runs an action runs it, then the menu closes (`TrayMenu.qml:155-159`). The pointer's hover and the keyboard's
 highlight are separate: both can show at once on two rows.
+
+## How each menu shows the keyboard
+
+Every menu keeps two things apart: where the keyboard is (`MenuNavigator.keyboardNavigation`, set by the first Up or Down
+and cleared by `focusMenu()` and `pointerActivate()`, `MenuNavigator.qml:55-73,80`) and how a row draws it. The menus draw it
+in two ways, and no menu draws both.
+
+| Menu | Keyboard treatment | Source |
+| ---- | ------------------ | ------ |
+| Tray menu, and every menu built on `TrayMenu` (desktop `DesktopMenu.qml:8`, window `WindowMenu.qml:3`, dock point `DockPointMenu.qml:5`, dock folder `DockFolderMenu.qml:4`, dock window actions `DockWindowMenu.qml:4`, Tailscale node menu) | the `ListView`'s current row takes the hover fill (`Theme.hover`), only while `keyboardNavigation` is on, the list has focus and the row is enabled; no border, no ring. The pointer's own fill shows on another row at the same time | `TrayMenu.qml:233` |
+| Dock app menu, action row | a 2 px `Theme.accent` border inside the row, radius `contentRadius`, when `keyboardNavigation` is on and the row has active focus; the fill stays transparent unless the pointer is over it | `DockAppMenu.qml:292`, `ActionButton.qml:34-38` |
+| Dock app menu, "⋯" button | the same 2 px `Theme.accent` border on the button's own background (radius `ActionButton.cornerRadius`), when `keyboardNavigation` is on and the button has active focus; the row is not ringed while its button is | `DockAppMenu.qml:337-342` |
+| Dock app menu, "×" button | the same | `DockAppMenu.qml:372-377` |
+
+`DesktopMenu.qml`, `DockFolderMenu.qml`, `DockPointMenu.qml`, `DockWindowMenu.qml` and `WindowMenu.qml` contain no focus code of
+their own: they are `TrayMenu` rows (`actions` arrays), so they take the list treatment. `MenuNavigator.qml` draws nothing; it
+only sets `keyboardNavigation`, the current index and the active focus the two treatments read (`:55-101`).
+
+The component takes the treatment from its layout: `MenuLayout::List` (the default) lights the row with the hover fill,
+`MenuLayout::Stack` (`.stack()`) draws the accent border on the row or button, as above. Because a lit row has no ring node,
+`focus-ring-check` cannot find it by class: a lit row or button carries the `focus::ring_check::marker` child that names its
+treatment (`Drawn::Fill` or `Drawn::Border`), and the check then measures the node and fails when it does not paint it.
+The pixel tests in `crates/ui/src/desktop/tests.rs` read a lit and an unlit row at 1x and 2x.
 
 ## Rows of the dock app menu (`DockAppMenu.qml`)
 
@@ -122,7 +145,7 @@ from the edge, only when the content is taller than the card).
 | Selected window   | accent ink and `Font.Medium` on the window that is active (or the last active while no window is)                                                     | `:233,316,320`          |
 | Label             | 14 px, `Theme.text`, elided right                                                                                                                    | `:314-324`              |
 | Fill              | transparent; `Theme.hover` under the pointer; `Theme.pressed` while down (the `ActionButton`'s)                                                      | `ActionButton.qml:36`   |
-| Keyboard focus    | a 2 px accent line inside the row (`showFocusRing`), only while the keyboard has been used and the row has focus; the arrows move focus row to row   | `:292,296`, `ActionButton.qml:37-38` |
+| Keyboard focus    | a 2 px accent line inside the row (`showFocusRing`), only while the keyboard has been used and the row has focus; the arrows move focus row to row   | `:292`, `ActionButton.qml:37-38` |
 | Disabled          | the `ActionButton` ignores the pointer; the label keeps its colour; not reachable by the arrows                                                      | `:166,222`              |
 | "⋯" button        | 28 x 28, radius `ActionButton.cornerRadius` (8), a 16 px "⋯" in `Theme.text`; hover `Theme.pressed`, down `lighter(Theme.pressed, 1.2)`; 2 px accent line when it has keyboard focus | `:325-359` |
 | "×" button        | the same box with a 22 px "×"; while closing, a 22 px spinner in place of the glyph; the row keeps it for 10 s at most                                 | `:360-408,436-442`      |

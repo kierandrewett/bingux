@@ -10,6 +10,9 @@
 //!
 //! - **Density:** every component is laid out at the regular size class. Wrap a desktop tree
 //!   in [`desktop_scope`], which pins it, so a touch on the screen never makes the bar grow.
+//! - **Palette:** one set of dark surfaces in every GNOME colour scheme, as `Theme.qml` has it;
+//!   the scheme only changes the accent ([`Tokens::desktop`]). [`desktop_scope`] provides it, and an
+//!   app keeps its own scheme outside the scope.
 //! - **Glass:** a surface that lets the wallpaper through draws a translucent fill. A host
 //!   that can blur what is behind it (a Gnoblin node with a backdrop effect) does so under
 //!   the card; a host that cannot gets the flat palette ([`Tokens::flat_desktop`]), as the QML
@@ -22,6 +25,7 @@
 //!   rolling number) is repainted by the component along the same tokens.
 //!
 //! [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
+//! [`Tokens::desktop`]: crate::theme::Tokens::desktop
 
 mod bar;
 mod control;
@@ -30,6 +34,7 @@ mod marquee;
 mod notification;
 mod notification_history;
 pub(crate) mod menu;
+mod osd;
 mod popup;
 mod scope;
 mod slider;
@@ -59,6 +64,7 @@ pub use menu::{
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
     desk_menu_item, desk_menu_section, desk_menu_separator, desk_row_button, desk_submenu,
 };
+pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};

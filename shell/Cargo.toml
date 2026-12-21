@@ -5,7 +5,7 @@
 # input filter) gets a workspace of its own.
 [workspace]
 resolver = "3"
-members = ["host", "plugins/hello", "plugins/wallpaper", "plugins/notifications", "tools/output", "../tests/desktop/plugins/panel-emitter"]
+members = ["host", "plugins/hello", "plugins/wallpaper", "plugins/osd", "plugins/notifications", "tools/output", "../tests/desktop/plugins/panel-emitter"]
 
 [workspace.package]
 version = "0.1.0"
@@ -52,5 +52,5 @@ torin = { path = "../vendor/torin" }
 winit = { path = "../vendor/winit" }
 # The engine of the web view (`bingux-ui` lists it as an optional dependency, which the lockfile still resolves), from the
 # repository next to this one.
-vivarium = { path = "../../vivarium/crates/vivarium" }
-vivarium-sys = { path = "../../vivarium/crates/vivarium-sys" }
+vivarium = { path = "../../vivarium/bindings/rust/vivarium" }
+vivarium-sys = { path = "../../vivarium/bindings/rust/vivarium-sys" }

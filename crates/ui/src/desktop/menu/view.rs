@@ -13,6 +13,7 @@ use crate::component::ComponentName;
 use crate::controls::press::use_press;
 use crate::controls::{SpinnerSize, spinner};
 use crate::desktop::{ChromeDraw, popup_card, symbolic_icon};
+use crate::focus::ring_check::{Drawn, marker as focus_marker};
 use crate::motion::use_tween_with;
 use crate::style::desktop::{DESK_CAPTION_STRONG, DESK_TEXT, DESK_TEXT_MEDIUM, qt_lighter};
 use crate::style::*;
@@ -587,6 +588,8 @@ impl Component for RowView {
         let on_row = self.handlers.on_row.clone();
         let index = self.index;
         let ringed = stack && live && lit_row;
+        // A list row's keyboard light is its fill, whether or not the pointer is also on it.
+        let shaded = !stack && live && lit_row;
         let mut row = rect()
             .component("DeskMenuRow")
             .a11y_role(AccessibilityRole::MenuItem)
@@ -622,7 +625,9 @@ impl Component for RowView {
             )
             .maybe(ringed, |row| {
                 row.tw(&tokens, &[border(Line::Ring(Paint::Accent))])
-            });
+                    .child(focus_marker(Drawn::Border))
+            })
+            .maybe(shaded, |row| row.child(focus_marker(Drawn::Fill)));
         if live {
             // Over and out, not enter and leave: those belong to the deepest element that
             // listens, so the pointer on a button of the row would take the row's light away,
@@ -711,7 +716,9 @@ impl Component for RowButtonView {
                 ],
             )
             .maybe(self.lit && live, |button| {
-                button.tw(&tokens, &[border(Line::Ring(Paint::Accent))])
+                button
+                    .tw(&tokens, &[border(Line::Ring(Paint::Accent))])
+                    .child(focus_marker(Drawn::Border))
             })
             .maybe(live, |button| {
                 button

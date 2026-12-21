@@ -47,6 +47,8 @@ from .stack import Stack
 # different tests: BINGUX_TEST_TIMEOUT_SCALE=3 triples every `wait_until`.
 TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
 RENDERERS = ("software", "gles", "vulkan")
+# How long `stop` lets the session end after asking (SIGTERM) before it kills what is left.
+STOP_GRACE = 10.0
 REST_POINTER = (1100, 450)
 
 # Services of the real session that a test sandbox may activate on the bus.
@@ -144,6 +146,43 @@ def process_alive(pid: int) -> bool:
     return state != "Z"
 
 
+def namespace_pid(pid: int) -> int | None:
+    """The PID a process has inside its own (innermost) PID namespace, from the last field of `NSpid` in /proc."""
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("NSpid:"):
+                return int(line.split()[-1])
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def describe_process(pid: int) -> str:
+    """`PID name: command line` of a process, read from /proc; what a teardown report says about it."""
+    try:
+        name = Path(f"/proc/{pid}/comm").read_text().strip()
+        command = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+    except OSError:
+        return f"{pid} (gone)"
+    return f"{pid} {name}: {command[:120]}" if command else f"{pid} {name}"
+
+
+def signal_processes(pids, sig: int) -> None:
+    """Send `sig` to each process that still exists. A stopped process holds every signal but SIGKILL and SIGCONT pending."""
+    for pid in pids:
+        try:
+            os.kill(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            continue
+
+
+def wake_and_terminate(pids) -> None:
+    """Continue each process, then ask it to end: a stopped program takes SIGTERM only once it runs again."""
+    pids = list(pids)
+    signal_processes(pids, signal.SIGCONT)
+    signal_processes(pids, signal.SIGTERM)
+
+
 @dataclass
 class Client:
     """A program started inside the session."""
@@ -155,17 +194,53 @@ class Client:
     window: dict | None = None
     service: bool = False  # started by the session itself (statusd), not by a test
 
+    def host_tree(self) -> list[int]:
+        """The `nsenter` that started the program, which is the process `self.process` is, and what is below it.
+
+        The program is a child of `nsenter` as the host sees it. `nsenter` copies a stop of its child onto itself, so a
+        client that is stopped (`kill -STOP`) leaves `nsenter` stopped too; its own SIGTERM stays pending. That stopped
+        `nsenter` never reaps its dead child and keeps the session's PID namespace from ending.
+        """
+        if self.process.poll() is not None:
+            return []
+        return [self.process.pid, *sorted(descendants(self.process.pid))]
+
+    def begin_end(self) -> list[int]:
+        """Wake the program and everything it started, ask them to end, and return the processes asked."""
+        tree = self.host_tree()
+        wake_and_terminate(tree)
+        return tree
+
+    def finish_end(self, asked: list[int], deadline: float) -> dict[int, str]:
+        """Wait until `deadline` (a `time.monotonic()` value) for the asked processes to end; kill what is left.
+
+        Returns what had to be killed, by PID, each described. `self.process` is reaped either way.
+        """
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None and not any(process_alive(pid) for pid in asked):
+                break
+            time.sleep(0.05)
+        survivors = [pid for pid in asked if process_alive(pid)]
+        killed = {pid: describe_process(pid) for pid in survivors}
+        signal_processes(survivors, signal.SIGKILL)
+        try:
+            self.process.wait(5)
+        except subprocess.TimeoutExpired:  # unreachable for a process that has had SIGKILL; do not hang the teardown
+            pass
+        return killed
+
+    def end(self, grace: float = 5.0) -> dict[int, str]:
+        """Wake, ask to end, wait up to `grace` seconds, kill what is left. Returns what had to be killed."""
+        asked = self.begin_end()
+        return self.finish_end(asked, time.monotonic() + grace * TIMEOUT_SCALE)
+
     def close(self, timeout: float = 5.0) -> None:
         if self.window and self.session.alive:
             self.session.close_window(self.window)
         try:
             self.process.wait(timeout)
         except subprocess.TimeoutExpired:
-            self.process.terminate()
-            try:
-                self.process.wait(3)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
+            self.session.note_killed(self.end(3.0))
 
 
 @dataclass
@@ -190,12 +265,15 @@ class Session:
     _inner_pid: int = field(init=False, default=0)
     _spawned: list[Client] = field(init=False, default_factory=list)
     _pointer: wlinput.VirtualPointer | None = field(init=False, default=None)
-    _tree: set[int] = field(init=False, default_factory=set)
+    _killed: dict[int, str] = field(init=False, default_factory=dict)
     _shots: int = field(init=False, default=0)
     started_at: float = field(init=False, default=0.0)
     namespaces: dict[str, str] = field(init=False, default_factory=dict)
     boot: dict = field(init=False, default_factory=dict)  # facts recorded when the desktop became ready
+    # After `stop`: the processes that did not end when the session was asked to (they had to be killed, or survived the
+    # kill), as PIDs and as one described line each. A test that leaks a process fails on these at teardown.
     leftover: list[int] = field(init=False, default_factory=list)
+    leftover_report: list[str] = field(init=False, default_factory=list)
 
     # -- layout --------------------------------------------------------------
 
@@ -322,7 +400,9 @@ class Session:
             return self.config
         # What gnoblin/bingux.lua autostarted under the old compositor: the wallpaper first, so it can map while the shell starts.
         entries = (("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
-        autostart = Block("autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries))
+        autostart = Block(
+            "autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries)
+        )
         return SessionConfig(self.config.renderer, (autostart, *self.config.plugins), self.config.blocks)
 
     def _prepare(self) -> None:
@@ -385,7 +465,12 @@ class Session:
     def _launch(self, timeout: float) -> None:
         stack = self.stack
         read_only = [stack.repo, stack.gnoblin_prefix]
-        for optional in (stack.quickshell and stack.quickshell.parent, stack.bingux_prefix, stack.cargo_target, stack.shell_target):
+        for optional in (
+            stack.quickshell and stack.quickshell.parent,
+            stack.bingux_prefix,
+            stack.cargo_target,
+            stack.shell_target,
+        ):
             if optional:
                 read_only.append(optional)
         read_only = sorted({p.resolve() for p in read_only}, key=lambda p: len(p.parts))
@@ -420,6 +505,8 @@ class Session:
                 self._inner_pid = int(json.loads(status.readline())["child-pid"])
             except (ValueError, KeyError) as error:
                 raise SessionError(f"bwrap did not report its child ({error}); see bwrap.log") from error
+        # Known before anything can fail, so a start that fails part-way still finds its processes at `stop`.
+        self.namespaces = {"pid": os.readlink(f"/proc/{self._inner_pid}/ns/pid")}
         self._wait_for(self._compositor_ready, timeout, "Gnoblin to answer on its control socket")
         self.size = self._layout()
         if self.desktop == "quickshell":
@@ -428,7 +515,6 @@ class Session:
             for service in self.services:
                 self._start_service(service)
         self._start_input(pointer_program)
-        self._tree = descendants(self._bwrap.pid)
         self.namespaces = {
             kind: os.readlink(f"/proc/{self._inner_pid}/ns/{kind}") for kind in ("pid", "mnt", "net", "user")
         }
@@ -459,7 +545,9 @@ class Session:
         ids = [o["id"] for o in self._gnoblin_json("output", "list").get("objects", [])]
         boxes = []
         for output in ids:
-            x, y, w, h = (int(self.gnoblinctl("output", "get", str(output), key).strip()) for key in ("x", "y", "width", "height"))
+            x, y, w, h = (
+                int(self.gnoblinctl("output", "get", str(output), key).strip()) for key in ("x", "y", "width", "height")
+            )
             boxes.append((x, y, x + w, y + h))
         if not boxes:
             raise SessionError("Gnoblin reports no output")
@@ -500,51 +588,110 @@ class Session:
         if self._pointer is not None:
             self._pointer.close()
 
+    def note_killed(self, killed: dict[int, str]) -> None:
+        """Remember processes the harness had to kill, so `stop` reports them as left behind."""
+        self._killed.update(killed)
+
+    def _namespace_pids(self) -> list[int]:
+        """Host PIDs of the live processes in the session's PID namespace, except its init (bwrap's reaper)."""
+        return [pid for pid in processes_in_namespace(self.namespaces.get("pid")) if pid != self._inner_pid]
+
     def stop(self) -> None:
-        """Stop everything in the session, collect its logs, remove its root. Safe to call twice."""
+        """End everything in the session, collect its logs, remove its root. Safe to call twice.
+
+        Ending is ordered, and every wait has a deadline of `STOP_GRACE` seconds:
+
+        1. Continue every process in the session's PID namespace (a stopped program holds SIGTERM pending), then ask to
+           end, with SIGTERM, each program a test started: the clients `spawn` made, with what they started, and
+           whatever else is not below the compositor. The compositor is the session's first process, the init script
+           that became `gnoblin`; the dbus daemon, Xwayland and the shell plugins are below it.
+        2. Ask the compositor and what is below it to end. The sandbox's init exits when every process below it has.
+        3. After each wait, SIGKILL what is left, and reap the `nsenter` processes that spawned the clients.
+
+        What step 3 had to kill did not end when asked. It is a process a test left behind, and `leftover` and
+        `leftover_report` hold it; the fixtures fail the test on them through `assert_ended`. The session is gone
+        either way, and a stopped client does not keep its PID namespace alive.
+        """
         if getattr(self, "root", None) is None:
             return
         if self._pointer is not None:
             self._pointer.close()
             self._pointer = None
-        tree = descendants(self._bwrap.pid) | self._tree if self._bwrap else set()
-        for client in self._spawned:
-            if client.process.poll() is None:
-                client.process.terminate()
-        if self._bwrap is not None and self._bwrap.poll() is None:
-            # Ask the session to end (SIGTERM to everything but the init), then take the sandbox down.
-            subprocess.run(
-                nsenter_argv(
-                    self._inner_pid, ["/usr/bin/kill", "-TERM", "-1"], nsenter=str(self.stack.tools["nsenter"])
-                ),
-                env={"PATH": "/usr/bin"},
-                capture_output=True,
-                check=False,
-            )
+        killed: dict[int, str] = dict(self._killed)
+
+        def kill(pids) -> None:
+            """SIGKILL processes that are still alive, remembering what each was (the first description is kept)."""
+            alive = [pid for pid in pids if process_alive(pid)]
+            for pid in alive:
+                killed.setdefault(pid, describe_process(pid))
+            signal_processes(alive, signal.SIGKILL)
+
+        def wait_for_exit(pids, grace: float) -> None:
+            deadline = time.monotonic() + grace * TIMEOUT_SCALE
+            while any(process_alive(pid) for pid in pids) and time.monotonic() < deadline:
+                time.sleep(0.05)
+
+        bwrap = self._bwrap
+        snapshot = descendants(bwrap.pid) if bwrap else set()
+        asked = [(client, client.begin_end()) for client in self._spawned]
+        if bwrap is not None and bwrap.poll() is None:
+            inside_ns = self._namespace_pids()
+            signal_processes(inside_ns, signal.SIGCONT)
+            leader = next((pid for pid in inside_ns if namespace_pid(pid) == 2), None)
+            session_tree = {leader, *descendants(leader)} if leader else set()
+            outside = [pid for pid in inside_ns if pid not in session_tree]
+            clients = [pid for _, tree in asked for pid in tree]
+            signal_processes(outside, signal.SIGTERM)
+            wait_for_exit({*outside, *clients}, STOP_GRACE)
+            kill({*outside, *clients})
+            wake_and_terminate(self._namespace_pids())
             try:
-                self._bwrap.wait(6)
+                bwrap.wait(STOP_GRACE * TIMEOUT_SCALE)
+            except subprocess.TimeoutExpired:
+                kill(self._namespace_pids())
+                try:
+                    bwrap.wait(5)
+                except subprocess.TimeoutExpired:
+                    pass
+        for client, tree in asked:
+            for pid, line in client.finish_end(tree, time.monotonic() + 2).items():
+                killed.setdefault(pid, line)
+        if bwrap is not None:
+            try:
+                os.killpg(bwrap.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                bwrap.wait(10)
             except subprocess.TimeoutExpired:
                 pass
-        if self._bwrap is not None:
-            for sig in (signal.SIGKILL,):
-                try:
-                    os.killpg(self._bwrap.pid, sig)
-                except ProcessLookupError:
-                    pass
-            self._bwrap.wait()
-        # The kernel kills the rest of the PID namespace when its init dies; that is asynchronous.
-        deadline = time.monotonic() + 5
+        # The kernel ends the rest of the PID namespace when its init dies; that is asynchronous.
+        deadline = time.monotonic() + 5 * TIMEOUT_SCALE
         while True:
-            self.leftover = sorted(
-                {pid for pid in tree if process_alive(pid)} | set(processes_in_namespace(self.namespaces.get("pid")))
+            alive = sorted(
+                {pid for pid in snapshot if process_alive(pid)}
+                | set(processes_in_namespace(self.namespaces.get("pid")))
             )
-            if not self.leftover or time.monotonic() > deadline:
+            if not alive or time.monotonic() > deadline:
                 break
+            signal_processes(alive, signal.SIGKILL)
             time.sleep(0.1)
+        survived = {pid: describe_process(pid) for pid in alive}
+        self.leftover = sorted(killed.keys() | survived.keys())
+        self.leftover_report = [
+            f"{line} (did not end when asked; killed)" for pid, line in killed.items() if pid not in survived
+        ]
+        self.leftover_report += [f"{line} (survived SIGKILL)" for line in survived.values()]
+        self._killed = {}
         self._collect_logs()
         shutil.rmtree(self.root, ignore_errors=True)
         self.root = None  # type: ignore[assignment]
         self._bwrap = None
+
+    def assert_ended(self) -> None:
+        """Fail, after `stop`, when a process did not end when the session was asked to (see `stop`)."""
+        if self.leftover:
+            raise AssertionError("processes left in the session's PID namespace:\n" + "\n".join(self.leftover_report))
 
     def __enter__(self) -> Session:
         return self.start()
@@ -633,7 +780,9 @@ class Session:
 
     def layers(self) -> list[dict]:
         """Layer-shell surfaces. This Gnoblin has no `layer` object in `gnoblinctl` (docs/desktop-testing.md, "Gnoblin gaps")."""
-        raise SessionError("gnoblinctl has no `layer list`: layer-shell surfaces cannot be listed from outside the compositor")
+        raise SessionError(
+            "gnoblinctl has no `layer list`: layer-shell surfaces cannot be listed from outside the compositor"
+        )
 
     def layer(self, namespace: str) -> dict | None:
         return next((layer for layer in self.layers() if layer["namespace"] == namespace and layer.get("mapped")), None)
@@ -804,13 +953,21 @@ class Session:
         # grim runs in the sandbox, which cannot see the artefact directory: it writes into the
         # session's /tmp (root/tmp on the host).
         staged = self.root / "tmp" / "grim-out.png"
-        staged.unlink(missing_ok=True)
-        done = self.run(["grim", "/tmp/grim-out.png"], check=False, timeout=30)
-        if done.returncode != 0 or not staged.exists():
-            raise SessionError(f"grim failed: {done.stderr.strip()}")
-        shot = imaging.Screenshot.open(staged)
-        staged.unlink()
-        return shot
+        for attempt in range(3):
+            staged.unlink(missing_ok=True)
+            done = self.run(["grim", "/tmp/grim-out.png"], check=False, timeout=30)
+            if done.returncode != 0 or not staged.exists():
+                raise SessionError(f"grim failed: {done.stderr.strip()}")
+            try:
+                shot = imaging.Screenshot.open(staged)
+            except imaging.Image.UnidentifiedImageError:
+                # grim exited 0 and left a file that is not a picture (seen on a machine under heavy load): take it again.
+                if attempt == 2:
+                    raise
+                continue
+            staged.unlink()
+            return shot
+        raise SessionError("grim left no picture")  # unreachable: the last attempt returns or raises
 
     def screenshot(self, name: str | None = None) -> imaging.Screenshot:
         """Capture the stage and keep it in the artefact directory as NNN-name.png."""
@@ -863,12 +1020,15 @@ class Session:
 
     def reset(self) -> None:
         """Put the desktop back to its idle state: close every client window and every shell panel."""
+        asked = []
         for client in list(self._spawned):
             if client.service:
                 continue
-            if client.process.poll() is None:
-                client.process.terminate()
             self._spawned.remove(client)
+            asked.append((client, client.begin_end()))
+        deadline = time.monotonic() + 5 * TIMEOUT_SCALE
+        for client, tree in asked:
+            self.note_killed(client.finish_end(tree, deadline))
         for window in self.windows():
             self.close_window(window)
         if self.desktop == "quickshell":

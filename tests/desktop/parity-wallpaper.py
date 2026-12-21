@@ -26,9 +26,17 @@ def start(stack, out: Path, renderer: str, pictures: dict[str, Path], scale: flo
     binary = stack.shell_binary("bingux-shell-wallpaper")
     config = SessionConfig(renderer=renderer, plugins=(program_plugin("wallpaper", binary),))
     files = {f"Pictures/{key}": path.read_bytes() for key, path in pictures.items()}
-    session = Session(stack, out / f"session-{name}", name=name, desktop="plugins", config=config, services=(), home_files=files)
+    session = Session(
+        stack, out / f"session-{name}", name=name, desktop="plugins", config=config, services=(), home_files=files
+    )
     session.start()
-    session.wait_until(lambda: any(r["name"] == "wallpaper" and r["state"] == "running" for r in session._gnoblin_json("plugin", "list")), 30, "the plugin")
+    session.wait_until(
+        lambda: any(
+            r["name"] == "wallpaper" and r["state"] == "running" for r in session._gnoblin_json("plugin", "list")
+        ),
+        30,
+        "the plugin",
+    )
     output = session._objects("output")[0]["id"]
     session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", f"scale={scale}")
     session.relayout()
@@ -89,9 +97,16 @@ def main() -> int:
                 save(session, directory, "40-wallpaper-b")
                 prefer(session, "a.png")
                 time.sleep(4.0)
+                before = session.capture().pixels[..., :3].astype(int)
                 session.click(700, 500, button="right")
                 save(session, directory, "41-desktop-menu-open")
-                for item, y in enumerate((528, 568, 608, 648), start=1):
+                # The card is where the picture changed, with its 1 px outer stroke: rows 38 px high and 2 px apart inside 8 px of
+                # card (`TrayMenu.qml`). The box is in screenshot pixels, the pointer's place in logical ones.
+                changed = abs(session.capture().pixels[..., :3].astype(int) - before).max(axis=-1) > 5
+                rows = changed.any(axis=1).nonzero()[0]
+                top = int(rows.min()) / scale
+                centres = [round(top + 1 + 8 + 19 + 40 * index) for index in range(4)]
+                for item, y in enumerate(centres, start=1):
                     session.move(735, y)
                     save(session, directory, f"41-desktop-menu-hover-item-{item}")
                 session.key("Escape")

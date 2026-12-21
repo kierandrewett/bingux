@@ -9,6 +9,11 @@ description = "Bingux design system for Freya applications"
 [lib]
 path = "src/lib.rs"
 
+# Measures the whole process's memory, so it is the only test in a binary of its own.
+[[test]]
+name = "embed_leak"
+required-features = ["embed"]
+
 [features]
 default = ["winit"]
 # Windows: Freya's winit driver (GPU and software renderers, AccessKit), borderless window
@@ -147,8 +152,8 @@ torin = { path = "../../vendor/torin" }
 winit = { path = "../../vendor/winit" }
 # The Vivarium engine, from its repository next to this one (published as
 # `vivarium` 0.1 on crates.io).
-vivarium = { path = "../../../vivarium/crates/vivarium" }
-vivarium-sys = { path = "../../../vivarium/crates/vivarium-sys" }
+vivarium = { path = "../../../vivarium/bindings/rust/vivarium" }
+vivarium-sys = { path = "../../../vivarium/bindings/rust/vivarium-sys" }
 
 # Panics unwind, in dev and in release. The error boundaries and guards in the
 # vendored freya-core catch a panic with `catch_unwind`, which does nothing under

@@ -203,6 +203,9 @@ fn subscribers_hear_about_changes_and_snapshots_are_written_after_them() {
     panic!("the snapshot was not written");
 }
 
+/// How long a test lets an aggregated search wait for the apps.
+const PATIENCE: Duration = Duration::from_secs(10);
+
 fn manifest(dir: &PathBuf, version: &str) -> Vec<AppManifest> {
     let m = dir.join("apps");
     std::fs::create_dir_all(&m).unwrap();
@@ -226,9 +229,12 @@ fn aggregator_uses_the_socket_when_running_and_the_snapshot_when_closed() {
     let dir = temp("agg");
     let manifests = manifest(&dir, "1.0.0");
     assert_eq!(manifests.len(), 1, "invalid and relative-command manifests are skipped");
+    // The default deadline, 40 ms, is a launcher's: a busy machine answers a
+    // socket after it, and the search falls back to the snapshot there is not.
     let agg = Aggregator::new(manifests)
         .socket_dir(dir.join("run"))
-        .state_root(dir.join("state"));
+        .state_root(dir.join("state"))
+        .deadline(PATIENCE);
 
     // Nothing running, no snapshot: nothing.
     assert!(agg.search_text("proxy", 5, 10).hits.is_empty());
@@ -258,11 +264,12 @@ fn aggregator_uses_the_socket_when_running_and_the_snapshot_when_closed() {
     // An updated app (other version) does not trust the old snapshot.
     let newer = Aggregator::new(manifest(&dir, "2.0.0"))
         .socket_dir(dir.join("run"))
-        .state_root(dir.join("state"));
+        .state_root(dir.join("state"))
+        .deadline(PATIENCE);
     assert!(newer.search_text("proxy", 5, 10).hits.is_empty());
 
     // Weights scale scores; disabling removes the app.
-    let heavy = Aggregator::new(manifest(&dir, "1.0.0")).socket_dir(dir.join("run")).state_root(dir.join("state")).weight("bingux-settings", 0.5);
+    let heavy = Aggregator::new(manifest(&dir, "1.0.0")).socket_dir(dir.join("run")).state_root(dir.join("state")).deadline(PATIENCE).weight("bingux-settings", 0.5);
     let w = heavy.search_text("proxy", 5, 10);
     assert!((w.hits[0].weighted - w.hits[0].hit.score * 0.5).abs() < 1e-9);
     let off = Aggregator::new(manifest(&dir, "1.0.0")).socket_dir(dir.join("run")).state_root(dir.join("state")).disable("bingux-settings");

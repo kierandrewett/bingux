@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run Bingux's real bsm integration pieces in headless Sway against fakes.
 
-What runs for real: shell/bingux/Wallpaper.qml, BsmMode, BsmSession,
+What runs for real: BsmMode, BsmSession,
 BsmReadiness, BsmSurfaceProbe, BsmDesktop and SessionPower (the production
 files, copied unchanged), the Loader that shell.qml uses to start BsmDesktop
 (spliced out of shell.qml), Quickshell, Qt and real Wayland layer-shell
@@ -14,9 +14,9 @@ build). The stand-in bar and dock are real PanelWindows with the production
 namespaces, so frames are really swapped for them.
 
 Checks, each in its own shell process set:
- 1. integrated, dock enabled: wallpaper and desktop report; the desktop is not
-    ready before the delayed dock has rendered; the wallpaper with a picture is
-    not ready before the picture has faded in; nothing violates the wire format
+ 1. integrated, dock enabled: the desktop reports; it is not ready before the
+    delayed dock has rendered; nothing violates the wire format (the wallpaper
+    is a Gnoblin plugin that reports for itself: shell/host/tests/ready.rs)
  2. integrated, dock disabled: ready without the dock; the dock is never reported
  3. no socket, then a socket: one warning, no retry storm, full report on
     connect, full re-report after the connection is dropped
@@ -63,7 +63,6 @@ COPIED = [
     "BsmSurfaceProbe.qml",
     "BsmDesktop.qml",
     "SessionPower.qml",
-    "Wallpaper.qml",
 ]
 
 STUBS = {
@@ -72,7 +71,6 @@ import QtQuick
 import Quickshell
 QtObject {
     property bool loaded: true
-    property url wallpaperUrl: Quickshell.env("BSMTEST_WALLPAPER") || ""
 }
 """,
     "Theme.qml": """pragma Singleton
@@ -108,11 +106,21 @@ QtObject {
     }
 }
 """,
+    "StateMessage.qml": """import QtQuick
+Item {
+    property string tone
+    property string title
+    property bool compact
+    implicitWidth: 100
+    implicitHeight: 20
+}
+""",
     "ControlRow.qml": """import QtQuick
 Item {
     property string title
     property string iconName
     property bool navigation
+    property bool destructive
     signal clicked
     implicitWidth: 100
     implicitHeight: 20
@@ -131,16 +139,8 @@ singleton BsmReadiness 1.0 BsmReadiness.qml
 BsmSurfaceProbe 1.0 BsmSurfaceProbe.qml
 BsmDesktop 1.0 BsmDesktop.qml
 ControlRow 1.0 ControlRow.qml
+StateMessage 1.0 StateMessage.qml
 SessionPower 1.0 SessionPower.qml
-Wallpaper 1.0 Wallpaper.qml
-"""
-
-WALLPAPER_SHELL = """//@ pragma UseQApplication
-import QtQuick
-import Quickshell
-ShellRoot {
-    Wallpaper {}
-}
 """
 
 DESKTOP_SHELL = """//@ pragma UseQApplication
@@ -342,7 +342,7 @@ class Session:
     def answers(self, mapping):
         (self.fake / "answers.json").write_text(json.dumps(mapping))
 
-    def fixture(self, kind, name):
+    def fixture(self, name):
         directory = self.home / name
         directory.mkdir()
         for file in COPIED:
@@ -350,10 +350,7 @@ class Session:
         for file, text in STUBS.items():
             (directory / file).write_text(text)
         (directory / "qmldir").write_text(QMLDIR)
-        if kind == "wallpaper":
-            (directory / "shell.qml").write_text(WALLPAPER_SHELL)
-        else:
-            (directory / "shell.qml").write_text(DESKTOP_SHELL.replace("@LOADER@", shell_loader()))
+        (directory / "shell.qml").write_text(DESKTOP_SHELL.replace("@LOADER@", shell_loader()))
         return directory
 
     def screenshot(self):
@@ -363,8 +360,8 @@ class Session:
             rgb = image.convert("RGB")
             return rgb.getpixel((rgb.width // 2, rgb.height // 2))
 
-    def start(self, kind, name, extra=None):
-        shell = Shell(self, self.fixture(kind, name), extra or {})
+    def start(self, name, extra=None):
+        shell = Shell(self, self.fixture(name), extra or {})
         self.shells.append(shell)
         return shell
 
@@ -437,29 +434,20 @@ def first(events, component, event, **fields):
     return None
 
 
-def make_picture(path):
-    Image.new("RGB", (64, 64), (200, 40, 40)).save(path)
-    return path.as_uri()
-
-
 def check_integrated_ready(session, results):
     server = fake_ready.FakeReadySocket(session.runtime / "bsm/ready.sock", GENERATION)
     server.start()
-    picture = make_picture(session.home / "wallpaper.png")
     environment = {"BSM_SESSION_ID": "s0000000a", "BSM_GENERATION": GENERATION}
-    wallpaper = session.start("wallpaper", "wallpaper-1", environment | {"BSMTEST_WALLPAPER": picture})
-    desktop = session.start("desktop", "desktop-1", environment | {"BSMTEST_DOCK": "1", "BSMTEST_DOCK_DELAY": "2000"})
+    desktop = session.start("desktop-1", environment | {"BSMTEST_DOCK": "1", "BSMTEST_DOCK_DELAY": "2000"})
     try:
-        events = server.wait_for(
-            lambda e: kinds(e, "wallpaper").count("ready") and kinds(e, "desktop").count("ready"), 40
-        )
-        assert events is not None, "wallpaper and desktop never reported ready: %r\n%s" % (
+        events = server.wait_for(lambda e: kinds(e, "desktop").count("ready"), 40)
+        assert events is not None, "the desktop never reported ready: %r\n%s" % (
             [e for _, _, e in server.snapshot()],
-            "\n".join(text for s in (wallpaper, desktop) for _, text in s.lines[-10:]),
+            "\n".join(text for _, text in desktop.lines[-10:]),
         )
-        assert wallpaper.alive() and desktop.alive()
+        assert desktop.alive()
         assert not server.violations, server.violations
-        assert server.connections == 2, "one connection per component, got %d" % server.connections
+        assert server.connections == 1, "one connection, got %d" % server.connections
         desktop_events = [e for e in events if e[2]["component"] == "desktop"]
         # Unmapped surfaces are announced with launched; each mapped one follows.
         assert kinds(desktop_events) == ["launched"] + ["surface"] * 4 + ["ready"], [
@@ -486,32 +474,19 @@ def check_integrated_ready(session, results):
         assert t_ready - t_bar >= 1.0, "ready came %.2fs after the bar's frame; the dock should have held it back" % (
             t_ready - t_bar
         )
-        wallpaper_events = [e for e in events if e[2]["component"] == "wallpaper"]
-        assert kinds(wallpaper_events) == ["launched", "surface", "surface", "ready"], kinds(wallpaper_events)
-        assert wallpaper_events[0][2]["required"] == ["wallpaper"]
-        t_launched = first(events, "wallpaper", "launched")
-        t_wall = first(events, "wallpaper", "surface", role="wallpaper", mapped=True)
-        assert t_wall - t_launched >= 0.3, (
-            "the wallpaper was reported %.2fs after launch: it did not wait for the picture to fade in"
-            % (t_wall - t_launched)
-        )
-        results["integrated ready: wallpaper after picture fade-in, desktop after delayed dock"] = (
-            "desktop ready %.2fs after start (bar frame at %.2fs, dock window shown at 2.00s); "
-            "wallpaper frame %.2fs after launched"
-            % (t_ready - desktop.started, t_bar - desktop.started, t_wall - t_launched)
+        results["integrated ready: desktop after delayed dock"] = (
+            "desktop ready %.2fs after start (bar frame at %.2fs, dock window shown at 2.00s)"
+            % (t_ready - desktop.started, t_bar - desktop.started)
         )
     finally:
         server.stop()
-        wallpaper.stop()
         desktop.stop()
 
 
 def check_dock_disabled(session, results):
     server = fake_ready.FakeReadySocket(session.runtime / "bsm/ready.sock", GENERATION)
     server.start()
-    desktop = session.start(
-        "desktop", "desktop-2", {"BSM_SESSION_ID": "s1", "BSM_GENERATION": GENERATION, "BSMTEST_DOCK": "0"}
-    )
+    desktop = session.start("desktop-2", {"BSM_SESSION_ID": "s1", "BSM_GENERATION": GENERATION, "BSMTEST_DOCK": "0"})
     try:
         events = server.wait_for(lambda e: "ready" in kinds(e), 30)
         assert events is not None, "no ready; log:\n" + "\n".join(text for _, text in desktop.lines[-10:])
@@ -533,7 +508,7 @@ def check_dock_disabled(session, results):
 def check_socket_lifecycle(session, results):
     path = session.runtime / "bsm/ready.sock"
     environment = {"BSM_SESSION_ID": "s2", "BSM_GENERATION": GENERATION, "BSMTEST_DOCK": "0"}
-    desktop = session.start("desktop", "desktop-3", environment)
+    desktop = session.start("desktop-3", environment)
     server = fake_ready.FakeReadySocket(path, GENERATION)
     try:
         time.sleep(6)
@@ -566,9 +541,7 @@ def check_socket_lifecycle(session, results):
 def check_bad_generation(session, results):
     server = fake_ready.FakeReadySocket(session.runtime / "bsm/ready.sock", GENERATION)
     server.start()
-    desktop = session.start(
-        "desktop", "desktop-4", {"BSM_SESSION_ID": "s3", "BSM_GENERATION": "abc", "BSMTEST_DOCK": "0"}
-    )
+    desktop = session.start("desktop-4", {"BSM_SESSION_ID": "s3", "BSM_GENERATION": "abc", "BSMTEST_DOCK": "0"})
     try:
         time.sleep(5)
         assert desktop.alive()
@@ -595,7 +568,7 @@ def check_power_actions(session, results):
     session.monitor = os.fdopen(os.open(session.fake / "monitor.fifo", os.O_RDWR), "wb", buffering=0)
     environment = {"BSM_SESSION_ID": "s4", "BSM_GENERATION": GENERATION, "BSMTEST_DOCK": "0"}
     # No ready socket here: the warning is expected and irrelevant.
-    desktop = session.start("desktop", "desktop-5", environment)
+    desktop = session.start("desktop-5", environment)
     try:
         desktop.wait_log(r"BSMTEST_\w+|Configuration Loaded")
         deadline = time.monotonic() + 15
@@ -682,18 +655,15 @@ def check_standalone(session, results):
     session.reset_fakes()
     server = fake_ready.FakeReadySocket(session.runtime / "bsm/ready.sock", GENERATION)
     server.start()
-    picture = make_picture(session.home / "wallpaper-standalone.png")
     # BSM_SESSION_ID is unset; a stray BSM_GENERATION alone must not matter.
     environment = {"BSM_GENERATION": GENERATION, "BSMTEST_DOCK": "1", "BSMTEST_DOCK_DELAY": "200"}
-    wallpaper = session.start("wallpaper", "wallpaper-s", environment | {"BSMTEST_WALLPAPER": picture})
-    desktop = session.start("desktop", "desktop-s", environment)
+    desktop = session.start("desktop-s", environment)
     try:
         desktop.wait_log(r"Configuration Loaded")
-        wallpaper.wait_log(r"Configuration Loaded")
         time.sleep(4)
         assert server.connections == 0, "a standalone shell connected to ready.sock"
         assert not (session.fake / "calls.log").exists(), "a standalone shell ran %r" % session.calls()
-        assert not desktop.log(r"\[bsm\]") and not wallpaper.log(r"\[bsm\]"), "bsm log lines in a standalone shell"
+        assert not desktop.log(r"\[bsm\]"), "bsm log lines in a standalone shell"
         desktop.ipc("actions")
         assert desktop.wait_log(r"BSMTEST_ACTIONS")[-1].endswith("suspend,logout,reboot,poweroff"), desktop.log(
             r"BSMTEST_ACTIONS"
@@ -713,7 +683,6 @@ def check_standalone(session, results):
         results["standalone: no socket, no bsmctl; gnoblinctl runs and the local fade covers the screen"] = "ok"
     finally:
         server.stop()
-        wallpaper.stop()
         desktop.stop()
 
 

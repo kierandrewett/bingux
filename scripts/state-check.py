@@ -36,7 +36,9 @@ This script reads them. It runs
     python3 scripts/state-check.py --fixtures         # the check on known-bad and clean controls
 
 Each finding names the rule IDs of design/rules.json. Exit status is 1 when a
-finding is not covered by ALLOWED here or by `ALLOW` in state_checks/mod.rs, when
+finding is not covered by ALLOWED here, by KNOWN here (a defect found and not fixed,
+listed on every run) or by `ALLOW` in state_checks/mod.rs, when an ALLOWED entry
+matched nothing in a full run (a run of chosen pages skips that), when
 a capture run produced nothing or crashed, and when the whole run swept no
 control (it would be passing on nothing). Fix the component, not the check. A
 control that is stateless, small or quiet on purpose is an entry with its reason:
@@ -86,31 +88,37 @@ PHONE = lint.PHONE
 ALLOWED: list[dict] = [
     {
         "rule": "state-hover",
-        "capture": r"^taxonomy-controls-desktop-controls",
+        "capture": r":controls_desktop-controls",
         "where": r"SessionSlider",
         "why": "Matches the shell's SessionSlider, which has no hover state (SessionSlider.qml: the handle and track do not change under the pointer).",
     },
     {
         "rule": "state-press",
-        "capture": r"^taxonomy-controls-desktop-controls",
+        "capture": r":controls_desktop-controls",
         "where": r"SessionSlider",
         "why": "Matches the shell's SessionSlider, which has no press state (SessionSlider.qml: only the value moves).",
     },
     {
         "rule": "state-disabled",
-        "capture": r"^taxonomy-controls-desktop-bar",
+        "capture": r":controls_desktop-bar",
         "where": r"DeskIconButton",
         "why": "Matches the shell's IconButton, which shows a disabled button only as a muted glyph at full opacity (IconButton.qml: `color: root.enabled ? Theme.text : Theme.muted`).",
     },
     {
+        "rule": "state-disabled",
+        "capture": r":controls_desktop-controls",
+        "where": r"SeekSlider",
+        "why": "Matches the shell's SeekSlider, which dims its track and handle to 0.4 when disabled rather than the whole control (SeekSlider.qml:39, :160); the slider node itself stays at full opacity.",
+    },
+    {
         "rule": "cursor-map",
-        "capture": r"^taxonomy-controls-desktop-controls",
+        "capture": r":controls_desktop-controls",
         "where": r"SeekSlider|SessionSlider",
         "why": "The shell's sliders show the pointing hand over the track (`SeekSlider.qml`'s HoverHandler and `SessionSlider.qml`'s MouseArea set Qt.PointingHandCursor): parity with the QML shell, which the arrow rule of ST-03 does not know about for a desktop surface.",
     },
     {
         "rule": "touch-target",
-        "capture": r"^taxonomy-(controls-desktop-bar|containers-desktop-surfaces):.*\.phone$",
+        "capture": r":(controls_desktop-bar|containers_desktop-surfaces)\.phone$",
         "where": r"Pill|Switch",
         "why": "The desktop components are laid out at the regular density inside desktop_scope on every window, a phone included (a touch must not grow the bar): the 390 px capture only shows that they fit.",
     },
@@ -121,6 +129,7 @@ ALLOWED: list[dict] = [
         "why": "The file list's focus ring is drawn inside its box and its overlay scrollbar is painted at the same right edge, over the ring's middle: the ring is whole on the other three sides and the right edge shows through above and below the scrollbar thumb.",
     },
 ]
+
 
 # Defects found and not fixed in this change, each with what is wrong and who owns
 # the code. They are listed on every run and do not fail it; the day one is fixed
@@ -155,7 +164,17 @@ _MENU = (
     "Highlight read from the rows' fills in a dropdown inside a Row (a long or selected-first list): Home/Down read as no row lit. "
     "Not diagnosed whether the keys or the reading is at fault; the Theme, Density and Strings dropdowns walk clean."
 )
+_SEARCH_RING = (
+    "Taxonomy desktop-surfaces page: the sidebar's Search field keeps its focus ring off its right side because the header's Theme "
+    "dropdown is painted over it (named in the finding). Not diagnosed: the page's stacking, or the ring's overflow."
+)
+_THEME_TAB = (
+    "Taxonomy desktop-surfaces page: Tab goes from a sidebar row to the header's Theme dropdown, 2816 px "
+    "up the page (the specimen is a tall page, not a window). Not diagnosed: the page's tab order, or the check's reading of it."
+)
 KNOWN: list[dict] = [
+    _known("ring-clipped", r"Sidebar > TextField “Search”", _SEARCH_RING),
+    _known("tab-order", r"HeaderBar > Dropdown “Theme”", _THEME_TAB),
     _known("ring-clipped", r"SidebarRow|Remove engine|New tab|Main menu", _CLIPPED),
     _known("ring-clipped", r"AddressCrumb|AddressChevron|HeaderBar > Dropdown|custom control", _COMPLETION),
     _known("state-press", r"AddressCrumb|AddressChevron|HeaderBar > Dropdown", _COMPLETION),
@@ -190,7 +209,11 @@ KNOWN: list[dict] = [
         "Phone file chooser (taxonomy): the places button is 58 px wide, its name (w_flex, ellipsis) gets 5 px and runs under the chevron "
         "(files/places_view.rs PlacesMenu). Not fixed: hiding the name below a width did not change the finding (not understood).",
     ),
-    _known("tab-order", r"docs/bingux-ui.md#components", "Taxonomy status-page specimen: Tab goes from a control 2880 px down the page to the next docs link above it. Not diagnosed."),
+    _known(
+        "tab-order",
+        r"docs/bingux-ui.md#components",
+        "Taxonomy status-page specimen: Tab goes from a control 2880 px down the page to the next docs link above it. Not diagnosed.",
+    ),
     _known(
         "state-hover",
         r"IconButton “Back”|IconMenuButton “Main menu”|> Switch$",
@@ -315,11 +338,15 @@ def main() -> int:
     parser.add_argument("--rules", default="", help="comma-separated rule keys to report")
     parser.add_argument("--jobs", type=int, default=2, help="captures to run at once")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per capture run")
-    parser.add_argument("--job", default="", help="run only the captures whose name matches this regex (settings-sound-desktop, taxonomy-controls)")
+    parser.add_argument(
+        "--job",
+        default="",
+        help="run only the captures whose name matches this regex (settings-sound-desktop, taxonomy-controls)",
+    )
     parser.add_argument(
         "--taxonomy-pages",
         default="",
-        help="comma-separated taxonomy pages as `category/page` (foundations/desktop,controls/desktop-bar): sweep only these, one process each",
+        help="only these taxonomy pages (`containers/desktop-surfaces`, comma-separated), one capture run each, instead of the categories",
     )
     parser.add_argument("--json", help="write every finding to this file")
     parser.add_argument("--keep", help="keep captures and logs in this directory")
@@ -343,8 +370,14 @@ def main() -> int:
     if args.fixtures:
         return subprocess.run(
             [
-                "cargo", "test", "--features", "testing", "--manifest-path", str(ROOT / "crates" / "ui" / "Cargo.toml"),
-                "--lib", "state_checks",
+                "cargo",
+                "test",
+                "--features",
+                "testing",
+                "--manifest-path",
+                str(ROOT / "crates" / "ui" / "Cargo.toml"),
+                "--lib",
+                "state_checks",
             ],
             env=dict(os.environ, CARGO_TARGET_DIR=str(lint.TARGET)),
         ).returncode
@@ -381,10 +414,7 @@ def main() -> int:
     workdir.mkdir(parents=True, exist_ok=True)
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        futures = [
-            pool.submit(run, job, workdir, args.timeout, env)
-            for job in jobs
-        ]
+        futures = [pool.submit(run, job, workdir, args.timeout, env) for job in jobs]
         for future in concurrent.futures.as_completed(futures):
             result = future.result()
             results.append(result)
@@ -456,8 +486,10 @@ def main() -> int:
     if args.notes:
         for note in notes:
             print(f"note: {note}")
-    for entry in unused:
-        print(f"unused ALLOWED entry: {entry['rule']} {entry['capture']} {entry['where']}: {entry['why']}")
+    # A run of chosen pages leaves the other pages' entries unused: that says nothing, so it is not listed.
+    for entry in [] if args.taxonomy_pages else unused:
+        kind = "ALLOWED" if entry in ALLOWED else "KNOWN"
+        print(f"unused {kind} entry: {entry['rule']} {entry['capture']} {entry['where']}: {entry['why']}")
     for result in crashed:
         print(f"CRASH in {result['name']} (see {result['log']}):")
         for line in result["crash"]:

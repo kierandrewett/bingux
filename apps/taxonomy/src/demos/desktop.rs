@@ -33,17 +33,16 @@ fn card(rows: Vec<Element>) -> Element {
 
 // ---- Tokens ---------------------------------------------------------------
 
-fn tokens_in(scheme: Scheme) -> Tokens {
-    Tokens::new(use_tokens().accent_name, scheme, false)
+/// The desktop's tokens in a session in `scheme`, in the accent the page is showing.
+fn desktop_in(scheme: Scheme, accent: &'static str) -> Tokens {
+    Tokens::new(accent, scheme, false).desktop()
 }
 
-pub const COLOURS: &[Spec] = &[Spec::forced(
-    "Every desktop colour: dark, light, flat",
-    || {
+pub const COLOURS: &[Spec] = &[
+    Spec::forced("Every desktop colour: glass and flat", || {
         let tokens = use_tokens();
-        let dark = tokens_in(Scheme::PreferDark);
-        let light = tokens_in(Scheme::PreferLight);
-        let flat = dark.flat_desktop();
+        let glass = desktop_in(Scheme::PreferDark, tokens.accent_name);
+        let flat = glass.flat_desktop();
         let chip = |colour: Color| {
             rect()
                 .tw(
@@ -52,7 +51,7 @@ pub const COLOURS: &[Spec] = &[Spec::forced(
                         w(Dim::Box7),
                         h(Dim::Box7),
                         rounded(Radius::Mark),
-                        fill(DeskPaint::Stage.color(&dark)),
+                        fill(DeskPaint::Stage.color(&glass)),
                     ],
                 )
                 .child(rect().tw(
@@ -61,7 +60,10 @@ pub const COLOURS: &[Spec] = &[Spec::forced(
                 ))
                 .into_element()
         };
-        let mut column = vstack(S2);
+        let mut column = vstack(S2).child(typography::BODY.in_ink(Ink::Muted).label(
+            &tokens,
+            "One set of surfaces in every GNOME colour scheme (Theme.qml); only the accent changes",
+        ));
         for (name, paint) in PAINTS.iter().filter(|(name, _)| name.starts_with("Desk(")) {
             column = column.child(
                 vstack(S1)
@@ -74,21 +76,72 @@ pub const COLOURS: &[Spec] = &[Spec::forced(
                     .child(
                         hstack(S3)
                             .tw(&tokens, &[items(Align::Center)])
-                            .child(chip(paint.color(&dark)))
-                            .child(chip(paint.color(&light)))
+                            .child(chip(paint.color(&glass)))
                             .child(chip(paint.color(&flat)))
                             .child(
                                 typography::CODE
                                     .in_ink(Ink::Muted)
-                                    .label(&tokens, colour_to_hex(paint.color(&dark)))
+                                    .label(&tokens, colour_to_hex(paint.color(&glass)))
                                     .max_lines(1),
                             ),
                     ),
             );
         }
         column.into_element()
-    },
-)];
+    }),
+    Spec::forced("The accent in each GNOME colour scheme", || {
+        let tokens = use_tokens();
+        let stage = DeskPaint::Stage.color(&desktop_in(Scheme::PreferDark, "blue"));
+        let chip = |colour: Color| {
+            rect()
+                .tw(
+                    &tokens,
+                    &[
+                        w(Dim::Box7),
+                        h(Dim::Box7),
+                        rounded(Radius::Mark),
+                        fill(stage),
+                    ],
+                )
+                .child(rect().tw(
+                    &tokens,
+                    &[w_full(), h_full(), rounded(Radius::Mark), fill(colour)],
+                ))
+                .into_element()
+        };
+        let mut column = vstack(S2).child(
+            typography::BODY.in_ink(Ink::Muted).label(
+                &tokens,
+                "prefer-dark lifts the accent 22 % towards white; default and prefer-light use it as it is (accentColorFor)",
+            ),
+        );
+        for accent in bingux_ui::theme::accent_names() {
+            let dark = desktop_in(Scheme::PreferDark, accent).accent;
+            let light = desktop_in(Scheme::PreferLight, accent).accent;
+            column = column.child(
+                hstack(S3)
+                    .tw(&tokens, &[items(Align::Center)])
+                    .child(
+                        rect()
+                            .tw(&tokens, &[w(Dim::Box14)])
+                            .child(typography::BODY.label(&tokens, accent).max_lines(1)),
+                    )
+                    .child(chip(dark))
+                    .child(chip(light))
+                    .child(
+                        typography::CODE
+                            .in_ink(Ink::Muted)
+                            .label(
+                                &tokens,
+                                format!("{} / {}", colour_to_hex(dark), colour_to_hex(light)),
+                            )
+                            .max_lines(1),
+                    ),
+            );
+        }
+        column.into_element()
+    }),
+];
 
 pub const SIZES: &[Spec] = &[
     Spec::forced("Desktop spaces", || {
@@ -698,7 +751,7 @@ pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", |
     let tokens = use_tokens();
     on_stage(DESK_TEXT.label(
         &tokens,
-        "Everything inside is laid out at the regular size class and a mouse",
+        "Everything inside is laid out at the regular size class and a mouse, in the shell's dark palette",
     ))
 })];
 
@@ -730,7 +783,10 @@ pub const NOTIFICATION: &[Spec] = &[
             HistoryGroup {
                 key: "files".to_owned(),
                 cards: vec![
-                    ("a".to_owned(), sample_card("Download finished", "report.pdf")),
+                    (
+                        "a".to_owned(),
+                        sample_card("Download finished", "report.pdf"),
+                    ),
                     ("b".to_owned(), sample_card("Copy finished", "12 files")),
                     ("c".to_owned(), sample_card("Trash emptied", "")),
                 ],
@@ -738,7 +794,10 @@ pub const NOTIFICATION: &[Spec] = &[
             },
             HistoryGroup {
                 key: "mail".to_owned(),
-                cards: vec![("d".to_owned(), sample_card("New message", "Lunch on Friday?"))],
+                cards: vec![(
+                    "d".to_owned(),
+                    sample_card("New message", "Lunch on Friday?"),
+                )],
                 expanded: false,
             },
         ]))
@@ -749,7 +808,10 @@ pub const NOTIFICATION: &[Spec] = &[
                 .child(notification_history(vec![HistoryGroup {
                     key: "files".to_owned(),
                     cards: vec![
-                        ("a".to_owned(), sample_card("Download finished", "report.pdf")),
+                        (
+                            "a".to_owned(),
+                            sample_card("Download finished", "report.pdf"),
+                        ),
                         ("b".to_owned(), sample_card("Copy finished", "12 files")),
                     ],
                     expanded: true,
@@ -758,7 +820,79 @@ pub const NOTIFICATION: &[Spec] = &[
         )
     }),
     Spec::forced("Flat palette", || {
-        on_flat_stage(notification_card(sample_card("Download finished", "report.pdf")))
+        on_flat_stage(notification_card(sample_card(
+            "Download finished",
+            "report.pdf",
+        )))
+    }),
+];
+
+// ---- The on-screen display ------------------------------------------------
+
+pub const OSD: &[Spec] = &[
+    Spec::forced("Volume, a muted volume and a microphone", || {
+        on_stage(
+            vstack(S4)
+                .child(osd_card(OsdReading::new(
+                    "audio-volume-medium-symbolic",
+                    "Speakers",
+                    0.63,
+                    1.0,
+                )))
+                .child(osd_card(OsdReading::new(
+                    "audio-volume-muted-symbolic",
+                    "Speakers",
+                    0.0,
+                    1.0,
+                )))
+                .child(osd_card(OsdReading::new(
+                    "microphone-sensitivity-medium-symbolic",
+                    "",
+                    0.63,
+                    1.0,
+                ))),
+        )
+    }),
+    Spec::forced(
+        "A status, an amplified level and an unavailable action",
+        || {
+            on_stage(
+                vstack(S4)
+                    .child(osd_card(OsdReading::status(
+                        "display-brightness-symbolic",
+                        "",
+                    )))
+                    .child(osd_card(OsdReading::new(
+                        "audio-volume-overamplified-symbolic",
+                        "Speakers",
+                        1.25,
+                        1.5,
+                    )))
+                    .child(osd_card(OsdReading::status(
+                        "action-unavailable-symbolic",
+                        "Brightness",
+                    ))),
+            )
+        },
+    ),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(osd_card(OsdReading::new(
+            "audio-volume-high-symbolic",
+            "Speakers",
+            0.8,
+            1.0,
+        )))
+    }),
+    Spec::forced("The lock screen's colours", || {
+        on_stage(
+            osd_card(OsdReading::new(
+                "audio-volume-high-symbolic",
+                "Speakers",
+                0.55,
+                1.0,
+            ))
+            .palette(bingux_ui::style::desktop::OsdPalette::session()),
+        )
     }),
 ];
 

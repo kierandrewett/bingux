@@ -157,6 +157,8 @@ pub struct Stage {
     first_show: bool,
     reveal: Option<Reveal>,
     wanted: Option<Wanted>,
+    /// Whether the preferences were read, so that `wanted` says what is wanted and not only that nothing was asked for yet.
+    read: bool,
     pixels: Option<(u32, u32)>,
     serial: u64,
     ops: Vec<Op>,
@@ -173,6 +175,7 @@ impl Stage {
             first_show: true,
             reveal: None,
             wanted: None,
+            read: false,
             pixels: None,
             serial: 0,
             ops: Vec::new(),
@@ -228,8 +231,24 @@ impl Stage {
         self.ops.push(Op::Scale(nodes.layer, 1.0));
     }
 
+    /// Whether the output shows what is wanted and has nothing left to show: the preferences were read, the output's size is
+    /// known, no reveal runs, and the wanted picture is on a layer, or could not be made (a picture that never loads holds
+    /// nothing up). With no picture wanted it is settled as soon as that is known.
+    pub fn settled(&self) -> bool {
+        if !self.read || self.pixels.is_none() || self.reveal.is_some() {
+            return false;
+        }
+        let Some(wanted) = &self.wanted else {
+            return true;
+        };
+        self.layers.iter().any(|layer| {
+            layer.holds(wanted.id) && matches!(layer.status, Status::Ready | Status::Error)
+        })
+    }
+
     /// The picture to show changed: a path, or none (`None` clears both layers at once).
     pub fn set_wanted(&mut self, wanted: Option<Wanted>, now: Instant) {
+        self.read = true;
         self.wanted = wanted;
         self.load(now);
     }
@@ -461,6 +480,62 @@ mod tests {
         assert_eq!(stage.front(), 1);
         assert!(stage.revealing());
         assert_eq!(stage.next_due(), Some(now + REVEAL));
+    }
+
+    #[test]
+    fn nothing_is_settled_until_the_preferences_are_read_and_the_output_has_a_size() {
+        let mut stage = Stage::new(OUTPUT, Settings::default());
+        assert!(!stage.settled(), "the preferences are not read");
+        stage.set_wanted(None, Instant::now());
+        assert!(!stage.settled(), "the size is not known");
+        stage.set_pixels(PIXELS, Instant::now());
+        assert!(
+            stage.settled(),
+            "no picture is wanted: the compositor's background is the whole of it"
+        );
+    }
+
+    #[test]
+    fn a_picture_is_settled_when_its_reveal_has_ended_and_not_before() {
+        let (mut stage, now) = stage(Settings::default());
+        stage.set_wanted(wanted(1), now);
+        assert!(!stage.settled(), "the picture is being decoded");
+        answer(&mut stage, now);
+        assert!(stage.revealing() && !stage.settled(), "it is fading in");
+        stage.advance(now + REVEAL);
+        assert!(stage.settled());
+        // A change is not settled while it fades in, and is again after.
+        stage.set_wanted(wanted(2), now + REVEAL);
+        assert!(!stage.settled());
+        answer(&mut stage, now + REVEAL);
+        assert!(!stage.settled());
+        stage.advance(now + REVEAL * 2);
+        assert!(stage.settled());
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_made_holds_nothing_up() {
+        let (mut stage, now) = stage(Settings::default());
+        stage.set_wanted(wanted(1), now);
+        let ops = stage.take_ops();
+        let [Op::Decode(ticket, _)] = ops.as_slice() else {
+            panic!("one decode")
+        };
+        let ticket = *ticket;
+        assert!(!stage.settled());
+        stage.decoded(ticket, Err("not a picture".into()), now);
+        assert!(stage.settled());
+    }
+
+    #[test]
+    fn reduced_motion_is_settled_at_once() {
+        let (mut stage, now) = stage(Settings {
+            reduced: true,
+            ..Settings::default()
+        });
+        stage.set_wanted(wanted(1), now);
+        answer(&mut stage, now);
+        assert!(stage.settled());
     }
 
     #[test]

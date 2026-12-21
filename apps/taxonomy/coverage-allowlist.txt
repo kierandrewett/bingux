@@ -30,6 +30,7 @@ file:component.rs # inspector wiring (component names, prop overrides): the Insp
 # Theme plumbing that reads the desktop.
 read_gsettings    # reads one GNOME interface key with gsettings, for Settings' own pages: no pixels
 watch_appearance  # follows the portal, bingux.toml and gsettings for appearance changes: no pixels
+watch_session     # the same listeners plus gsettings beside a portal, for a shell whose look is GNOME's two keys: no pixels
 
 # Hook helpers for a custom control; the controls built on them are shown.
 Interaction       # hover and press tracker a custom control embeds; every control shows its result
@@ -111,5 +112,6 @@ healthy_report # the test double's clean security report: test tooling
 # window, such as a compositor plugin. It has no appearance of its own: the components it hosts are
 # shown on their pages, and its tests render them into a buffer.
 file:embed/mod.rs                # EmbedRoot, Appearance, the input and frame types, and PopupBackend, OpenRequest, Parent, PopupEvent, Token (how a host with surfaces of its own opens a root's popups): the host's API, pixels are the hosted root's; the popups themselves are the menu and popover pages
-Shared                           # the value a host shares with the roots that read it, and re-renders them when it changes: host plumbing, no pixels of its own
+file:embed/shared.rs             # Shared: a value the host owns and writes, which renders the root that reads it again: the host's API, no pixels of its own
+prepare_thread                   # builds a thread's shared interface fonts and text engine before its first root, so a plugin's first menu or toast does not build them inside an input turn: no pixels of its own
 set_window_radius                # sets the corner radius a host rounds its surfaces to (the Radius::Window token): a number, no pixels of its own

@@ -2440,3 +2440,24 @@ ui-notification-group-collapse = Collapse notifications
 ui-notification-empty = No notifications
 # The button that removes every notification from the history centre.
 ui-notification-clear-all = Clear all
+
+## The on-screen display (volume, microphone, brightness)
+
+# Title of the on-screen display when the volume changes.
+ui-osd-volume = Volume
+# Title of the on-screen display when the microphone's level or mute changes.
+ui-osd-microphone = Microphone
+# Title of the on-screen display when the screen's brightness changes.
+ui-osd-brightness = Brightness
+# Title of the on-screen display when the keyboard's backlight changes.
+ui-osd-keyboard-brightness = Keyboard brightness
+# Title of an on-screen display that names no control.
+ui-osd-system-control = System control
+# Title when a key did nothing and the display does not know which control it belongs to.
+ui-osd-action-unavailable = Action unavailable
+# Title when a key did nothing. $action (Text) - the control, such as Brightness.
+ui-osd-unavailable = { $action } unavailable
+# Under the title when the sound is muted.
+ui-osd-muted = Muted
+# The level of the on-screen display. $value (Integer) - the level in percent; it can pass 100.
+ui-osd-percent = { NUMBER($value, useGrouping: "false") }%

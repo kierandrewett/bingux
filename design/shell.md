@@ -39,7 +39,7 @@ the QML for a surface is removed once its plugin passes the parity checks below.
 | `control-centre` | ControlCentre and ControlCentre\*, ControlRow, ControlSwitch, ControlGroupPreview, SessionPower (the power options page), HardwareDetails, ProcessorDetails, ServicesPanel, TailscalePage, SystemMetricsPopup, SystemPerformance, MetricGraph, ApplicationCatalog, FilterField                                                  | `desktop`                |
 | `dock`           | Dock and Dock\*, AppIcon, IconAccent, LaunchFeedback                                                                                                                                                                                                                                                                            | `desktop`                |
 | `notifications`  | NotificationState, NotificationStack, NotificationSurface, NotificationHistoryPopup, ShellNotifications, ShellNotice, SessionActivity (idle state that keeps notifications while away)                                                                                                                                          | `desktop`                |
-| `osd`            | OsdCard, OsdState, OsdSurface, SessionOsd (the lock screen's copy)                                                                                                                                                                                                                                                              | `desktop`, `lock`        |
+| `osd`            | OsdSurface, removed (OsdCard, OsdState and SessionOsd stay for the lock screen's copy until `lock` is ported)                                                                                                                                                                                                                   | `desktop`, `lock`        |
 | `search`         | SearchOverlay, SearchHost, SearchShell, SearchResult, SearchPreview, SearchSocket, SearchLaunchEffect, SearchGroups.js, Preview\*, DocumentPreviewRequest                                                                                                                                                                       | `popouts`                |
 | `switcher`       | WindowSwitcher, SwitcherHost, SwitcherShell                                                                                                                                                                                                                                                                                     | `popouts`                |
 | `lock`           | LockShell, LockAuthentication, SessionScreen, StatusBar (the lock screen's bar), `auth/` (its AuthCard uses SessionLink for "Try again")                                                                                                                                                                                        | `lock`                   |
@@ -109,6 +109,14 @@ The table is the starting map; each surface's agent reads its QML in full and co
   the exact lists.
 - A card that floats over the desktop (a toast) is a free card of the host: its own node, with no click catcher under it,
   moved and animated by id. A menu is a popup with a catcher.
+- Every surface follows the desktop's colour scheme and accent live, as `Theme.qml` does, and a plugin does nothing for it.
+  `bingux-shell-host`'s `follow` (started by `start`) reads the two keys at start-up and again each time
+  `gsettings monitor org.gnome.desktop.interface`, the portal or `bingux.toml` says one may have changed (listeners
+  sleep, nothing polls), settles them like any bingux-ui window (a `BINGUX_COLOR_SCHEME` or `BINGUX_ACCENT` pin wins),
+  and wakes the shell; each embed root, a surface's or a popup's, takes the new scheme and accent on its next tick, and a
+  root made later starts with them. Only the scheme and accent are followed: `Theme.qml` follows nothing else of GNOME
+  (its reduced motion is `BINGUX_REDUCED_MOTION` or software rendering, fixed for the run, and it has no text scale). The
+  desktop's surfaces are dark in every scheme and the scheme changes only the accent (`desktop_scope`).
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.

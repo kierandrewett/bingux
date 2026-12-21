@@ -415,7 +415,8 @@ fn desktop_ready_waits_for_gnoblins_own_layer_list() {
         for c in ["wallpaper", "desktop"] {
             say(format!(r#"{{"generation":"{g}","component":"{c}","event":"launched"}}"#));
         }
-        // Bingux claims every surface mapped and says it is ready, but Gnoblin has none.
+        // Bingux claims every surface mapped and says it is ready, but Gnoblin has no layer for the bar or the dock. The wallpaper
+        // is a plugin's nodes, which no layer list holds, so the plugin's word is all there is for it.
         for (c, r) in [("wallpaper", "wallpaper"), ("desktop", "bar"), ("desktop", "dock")] {
             say(format!(r#"{{"generation":"{g}","component":"{c}","event":"surface","output":"{connector}","role":"{r}","mapped":true}}"#));
         }
@@ -426,9 +427,9 @@ fn desktop_ready_waits_for_gnoblins_own_layer_list() {
         let has = |kind: u32| standin.shared.lock().unwrap().reports.iter().any(|r| r.kind == kind);
         assert!(!has(5), "desktop_ready on Bingux's word alone");
         let mapped = |s: &Shared| s.reports.iter().rev().find(|r| r.kind == 4).map(|r| (r.a, r.b));
-        assert_eq!(mapped(&standin.shared.lock().unwrap()), Some((0, 3)));
+        assert_eq!(mapped(&standin.shared.lock().unwrap()), Some((1, 3)));
 
-        // Gnoblin maps two of the three.
+        // Gnoblin maps the bar.
         let mut kids = Vec::new();
         let spawn = |ns: &str, layer: &str, anchor: &str, size: &str, colour: &str| {
             Command::new(&client)
@@ -439,7 +440,6 @@ fn desktop_ready_waits_for_gnoblins_own_layer_list() {
                 .spawn()
                 .expect("layer client")
         };
-        kids.push(spawn("bingux-wallpaper", "background", "all", "0", "0xFF204060"));
         kids.push(spawn("bingux-top-bar", "top", "top", "32", "0xFFD04020"));
         standin.wait_for("2 of 3 mapped", T, |s| mapped(s) == Some((2, 3)));
         assert!(!has(5), "desktop_ready with the dock missing from Gnoblin's list");
@@ -452,11 +452,11 @@ fn desktop_ready_waits_for_gnoblins_own_layer_list() {
             let ready_at = s.reports.iter().find(|r| r.kind == 5).unwrap().at;
             s.frames.iter().any(|f| f.at >= ready_at && f.after_ack)
         });
-        // The frames really show Gnoblin's layer surfaces: wallpaper, bar, dock colours.
+        // The frames really show Gnoblin's layer surfaces: bar and dock colours.
         let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| (*x as i32 - y as i32).abs() <= 3);
         standin.wait_for("a frame showing the layer surfaces", T, |s| {
             s.frames.last().is_some_and(|f| {
-                near(px(f, 400, 300), [0x20, 0x40, 0x60]) && near(px(f, 400, 10), [0xD0, 0x40, 0x20]) && near(px(f, 400, 590), [0x20, 0xC0, 0x40])
+                near(px(f, 400, 10), [0xD0, 0x40, 0x20]) && near(px(f, 400, 590), [0x20, 0xC0, 0x40])
             })
         });
         let f = latest(&standin, "DP-1");

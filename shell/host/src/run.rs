@@ -25,10 +25,20 @@ struct Timer {
     subscription: Subscription,
 }
 
+/// Whether the thread's text engine has been prepared (`embed` builds only).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prepared {
+    /// Not yet: it waits for this many more turns, so the turn that shows a plugin's first frame is over before it starts.
+    After(u8),
+    /// Done, or there is nothing to prepare.
+    Done,
+}
+
 struct Running {
     shell: Shell<GnoblinStage>,
     host: Host,
     timer: Option<Timer>,
+    prepared: Prepared,
 }
 
 thread_local! {
@@ -48,7 +58,22 @@ fn turn() {
         };
         running.shell.pump(Instant::now());
         arm(running);
+        prepare(running);
     });
+}
+
+/// Makes the thread's shared fonts and text engine once, on the second turn: the first turn is the one that shows the plugin's
+/// first frame, and a root made later (a menu, a toast) then finds them ready instead of building them inside its own turn.
+fn prepare(running: &mut Running) {
+    match running.prepared {
+        Prepared::After(0) => {
+            #[cfg(feature = "embed")]
+            bingux_ui::embed::prepare_thread();
+            running.prepared = Prepared::Done;
+        }
+        Prepared::After(turns) => running.prepared = Prepared::After(turns - 1),
+        Prepared::Done => {}
+    }
 }
 
 /// Arms the one timer for the shell's next wake, or removes it when there is none.
@@ -105,12 +130,15 @@ where
     shell.set_notify(Arc::new(move || {
         let _ = poster.post(|_| turn());
     }));
+    #[cfg(feature = "embed")]
+    crate::follow::start(shell.waker());
     build(&mut shell);
     RUNNING.with(|running| {
         *running.borrow_mut() = Some(Running {
             shell,
             host,
             timer: None,
+            prepared: Prepared::After(1),
         })
     });
     RUNNING.with(|running| {
