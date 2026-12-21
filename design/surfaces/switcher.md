@@ -4,13 +4,10 @@ The Alt+Tab window chooser: a strip of one card for each window, centred on the 
 of each window. Letting go of the held modifier focuses the chosen window. It replaces `WindowSwitcher.qml`, `SwitcherHost.qml` and
 `SwitcherShell.qml` of the Quickshell shell (file and line numbers below are from `shell/bingux`).
 
-It is two Gnoblin plugins, because a held-modifier session needs a hook on the compositor's thread (`design/shell.md`, "Decisions"):
-
-| Plugin                        | Kind    | Does                                                                                                      |
-| ----------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
-| `shell/native/switcher-keys`  | native  | Binds the four chords, watches the modifier keys, takes the keys of an open switcher, sends plugin events |
-| `shell/plugins/switcher`      | program | The session, the strip, the pictures and the focus                                                        |
-| `shell/plugins/switcher-wire` | library | The names and arguments of the events between them                                                        |
+It is one native Gnoblin plugin, `shell/plugins/switcher`: a held-modifier session needs a hook on the compositor's thread (an input
+filter), which a native plugin has, so the plugin that draws the strip also owns the chords. The input filter runs on the
+compositor's thread for every key and only reads a few atomics and a mutex (`src/keys.rs`); what it decides it posts to the plugin
+thread (`src/chords.rs`), where the session, the strip, the pictures and the focus live.
 
 Turn Gnoblin's bundled `window-switcher` (and `window-menu`, `alerts`) off in `config.kdl`, or two of each run.
 
@@ -74,14 +71,14 @@ The dock needs the same two answers; it should take them from here rather than r
 
 A chord is matched by the keysym the keymap gives the key with the modifiers down. On a US layout Shift+Tab is `ISO_Left_Tab`,
 and `Alt+Shift+Tab` never fires there (found with a real virtual keyboard in the session test; Gnoblin's bundled switcher binds
-the same spelling), so the key plugin binds `Alt+Shift+ISO_Left_Tab` as well as `Alt+Shift+Tab`, and the same with Super.
+the same spelling), so the plugin binds `Alt+Shift+ISO_Left_Tab` as well as `Alt+Shift+Tab`, and the same with Super.
 
 ## Tests
 
-`tests/desktop/session/test_switcher.py` runs the two plugins in a headless Gnoblin with the bundled `window-switcher`,
+`tests/desktop/session/test_switcher.py` runs the plugin in a headless Gnoblin with the bundled `window-switcher`,
 `window-menu` and `alerts` off, and three terminals that fill their windows with one colour each. Input is a virtual keyboard that
-holds Alt between commands (`tests/lib/virtual-keyboard.c`) and the virtual pointer. It covers: the key plugin's events reaching the
-program plugin; live `view` nodes of the windows in the strip, following a window that changes colour; the first step, Tab, Shift+Tab
+holds Alt between commands (`tests/lib/virtual-keyboard.c`) and the virtual pointer. It covers: Alt+Tab through the input filter opening a
+session; live `view` nodes of the windows in the strip, following a window that changes colour; the first step, Tab, Shift+Tab
 and the wrap; the plate; release focusing the chosen window; Return; Escape; a press outside; a press on a card; one window and none;
 keys taken while open; `showDelay` and `enabled`; the strip appearing whole; the fade ending in nothing.
 

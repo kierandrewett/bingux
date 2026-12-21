@@ -31,7 +31,7 @@ the QML for a surface is removed once its plugin passes the parity checks below.
 | Crate or folder                    | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `crates/ui` (`bingux-ui`)          | The `embed` feature: a bingux-ui root rendered into a caller-owned RGBA buffer with forwarded input, tile damage and a next-frame time, no window; the popup backend as a trait a host provides; the element and hook re-exports a plugin needs so it never names Freya. The `desktop` components the shell is built from (bar controls, pills, popup cards, notification and OSD cards, dock tiles), with taxonomy entries. `winit` becomes a default feature, so apps keep working. |
-| `shell/host` (`bingux-shell-host`) | A surface on Gnoblin: one `buffer` node per output in its band, reserved space, popups as their own buffer nodes over an outside-click catcher, input from `NodeEvent`, cursor shape, node effects for corners, shadows, borders and backdrop blur, compositor-side motion, and the program-plugin event loop. It depends on `gnoblin` and on `bingux-ui` with `embed`, never on Freya.                                                                                               |
+| `shell/host` (`bingux-shell-host`) | A surface on Gnoblin: one `buffer` node per output in its band, reserved space, popups as their own buffer nodes over an outside-click catcher, input from `NodeEvent`, cursor shape, node effects for corners, shadows, borders and backdrop blur, compositor-side motion, the native plugin's turn loop with its time budget, and the threads that end with the plugin's generation (`Worker`). It depends on `gnoblin` and on `bingux-ui` with `embed`, never on Freya.            |
 | `crates/system` (`bingux-system`)  | System backends shared by Settings and the shell (network, VPN, Bluetooth, sound, power, display, brightness), moved out of `apps/settings` so the two cannot drift.                                                                                                                                                                                                                                                                                                                  |
 | `crates/sni`                       | The system tray: StatusNotifierItem host and `com.canonical.dbusmenu`.                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `shell/plugins/<surface>`          | One Gnoblin plugin per surface. A plugin wires services to `desktop` components and a surface; it holds no styling of its own. One Cargo workspace at `shell/Cargo.toml` holds the host and the plugins.                                                                                                                                                                                                                                                                              |
@@ -66,11 +66,11 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - Plugin contract: each plugin's surface library runs in-process against Gnoblin's test compositor
   (`gnoblin-testkit`), with fake services, and its tests assert what pixels cannot show: reserved space, bands,
   effects, keyboard focus and grabs released when a popup closes, accessible labels, and no `pixels` writes while
-  idle. These tests do not cross the program-plugin process boundary; the session tests below do.
+  idle. They run the plugin's code, not the library the compositor loads; the session tests below load the library.
 - Sessions (target): `make test-desktop` will start Gnoblin on its headless backend with the Bingux plugins enabled
   in `config.kdl`, a private D-Bus bus with fake system services, the virtual keyboard and pointer for input, and
   screencopy for frames. Each plugin gets scenarios in `tests/desktop/session/`, including output hot-plug,
-  fractional scale and a plugin crash and restart. Today the harness in `tests/desktop` starts an older Gnoblin
+  fractional scale, a panic in a plugin, and a reload of a plugin. Today the harness in `tests/desktop` starts an older Gnoblin
   through `init.lua` and the Quickshell shell, so it tests only the Quickshell shell; moving it to the plugin
   start-up is part of the foundation work.
 - Parity: for each surface, the same scenario runs against the Quickshell shell and against the plugin, and the
@@ -80,11 +80,12 @@ The table is the starting map; each surface's agent reads its QML in full and co
 ## Decisions
 
 - Plugin boundaries follow surfaces: each surface in the table that runs in the desktop session is its own Gnoblin
-  plugin with its own `config.kdl` block. A plugin's surface code is a library, so a plugin crate is a thin entry
-  point. `greeter` and `installer` are the exception: they are bingux-ui Wayland clients, not plugins (see below).
-- Plugins are program plugins (their own process), so a slow paint or a crash in a surface never stalls or ends the
-  compositor. A surface that needs a compositor-thread hook (the switcher's input filter for the Alt release, a
-  dialog provider) gets a small native plugin for that hook alone, which forwards to its program plugin.
+  plugin with its own `config.kdl` block. A plugin's surface code is a library that is also its own `cdylib`: the crate
+  builds as `["cdylib", "rlib"]` and its `lib.rs` holds the `#[gnoblin::main]` entry. `greeter` and `installer` are the
+  exception: they are bingux-ui Wayland clients, not plugins (see below).
+- Plugins are native plugins: libraries the compositor loads into its own process ("Native plugins" below). A surface that
+  needs a compositor-thread hook (the switcher's input filter for the Alt release, a dialog provider) has it in the same plugin;
+  there is no forwarding plugin. What stays a program, and why, is listed in "Native plugins".
 - Surfaces share state through Gnoblin services (notifications, audio, media, battery, privacy), Bingux
   preferences and plugin events (`emit_event`, `on_event`), as the Quickshell processes do over IPC today.
 - A popup is a second embed root in the same process, opened through bingux-ui's popup backend: it shares reactive
@@ -133,6 +134,94 @@ The table is the starting map; each surface's agent reads its QML in full and co
   runs under the desktop's Gnoblin. Both become bingux-ui Wayland clients in a later stage, and the Quickshell
   runtime (`shell/runtime`, `shell/quickshell-patches`) is removed only after both have moved. The sidebar terminal
   uses Freya's terminal through bingux-ui. QML shell extensions are not ported; Gnoblin plugins take their place.
+
+## Native plugins
+
+Every surface plugin is a library loaded into the compositor's process (a `cdylib`), not a program. The same `gnoblin` crate
+and `#[gnoblin::main]` serve both kinds; the Bingux workspace builds `gnoblin` without `program`. `bingux-shell-host` is linked
+into each plugin library (one copy each, nothing shared between plugins but the compositor's own libraries) and `start` runs inside
+the plugin's generation.
+
+**Where painting runs.** On the plugin thread, which every native plugin shares. `tests/desktop/shell-turns.py` measured each
+turn of the five plugins on `feat` together in one session (release build, software renderer, scales 1 and 2; the machine was
+at four times its cores in load, so CPU times are inflated):
+
+| Turn                                         | Thread CPU time                         |
+| -------------------------------------------- | --------------------------------------- |
+| OSD card, a repaint (layout, paint, write)   | 1.0 to 1.5 ms (write 0.03 to 0.1)       |
+| Switcher strip, a repaint                    | 0.8 to 1.9 ms (write 0.06 to 0.3)       |
+| Notification toast, a repaint                | 0.5 to 0.8 ms render, 0.05 to 0.2 write |
+| A toast arriving (its root is built)         | 6 to 8 ms                               |
+| First card of the OSD (root built)           | 17 to 21 ms, once                       |
+| First window menu or dialog (root built)     | 9 to 41 ms, once for each kind          |
+| Wallpaper picture write at 1080p, 4K         | 7 ms, 30 ms (51 ms for the cross-fade)  |
+| All five busy at once (OSD, toasts, Alt+Tab) | plugin thread busy 0.7 to 1.2%          |
+
+Steady painting is far under a frame, so no plugin gets a render thread: a bingux-ui root is not `Send`, the picture copy has
+to happen on the plugin thread anyway, and a proxy for the tree calls would be a second implementation of `Stage` for a problem
+the numbers do not show. The rules instead:
+
+- A turn of a plugin takes at most 5 ms of CPU time, not counting picture writes (`timing::BUDGET`, 30% of a 60 Hz frame). A turn
+  over it logs `shell: slow turn` with where the time went, and the session tests fail on one.
+- A picture write has a budget of its own, because `Node::set_pixels` copies and encodes the _whole_ picture whatever its damage
+  (measured 3.5 ms of CPU for each million pixels): 6 ms for each million pixels plus 1 ms (`timing::WRITE_MS_PER_MPX`). A slower
+  write logs `shell: slow write`, and the session tests fail on one. Gnoblin PR 881 (open, not in the pin) uploads only damaged
+  rectangles in the renderer; it does not change `set_pixels` on the plugin side, so the pacing below stays. The compositor side
+  improves when the pin moves past it.
+- A turn paints what fits in 3 ms and 2.2 million pixels of pictures, and leaves the rest owed to the next turn. A picture over the
+  tile size cannot be paced, so a cover surface (the wallpaper) is cut into tiles of at most 2048 by 1080 pixels: 1080p is one
+  tile, 4K four, 5K nine. A new picture of a cover is revealed only after every tile has drawn it, so no frame shows tiles of two
+  pictures (`shell/plugins/wallpaper/tests/contract.rs`: `a_change_that_takes_several_turns_to_write_fades_in_only_when_every_tile_shows_the_new_picture`).
+- Work that waits (decoding a picture, reading a preference file, looking up an application, a child process) runs on threads of the
+  plugin's own, whose answers come back through `g.host().poster()`.
+- Known items over the budget, with where the time goes (the host splits a turn into `events`, `reconcile`, `deadlines`, `requests`,
+  render with layout, paint and comparison, and the picture write; the numbers are from `shell-turns.py` on a busy machine):
+    - A toast arriving costs 6 to 13 ms of CPU (layout 1 to 5 ms and first paint 1 to 5 ms of it, the rest building the tree) and,
+      on the wall clock, 200 ms: `requests_us` is 205 to 215 ms of a 210 ms turn while the thread's CPU time is 9 ms and the stage
+      calls take 0.2 ms. The thread is asleep in `EmbedContent::from_root`, which calls `EmbedRoot::settle(200 ms)` after building a
+      root: a loop that pumps the root and sleeps 4 ms until three pumps in a row have nothing to do, so that the first frame has the
+      icons and fonts a worker was still loading. Every root built (a toast, the first card of the OSD, a menu) stops the shared
+      plugin thread for as long as that takes, up to 200 ms. The CPU budget does not see it. The fix is not to block: build the root,
+      paint what it has, and let the root's waker ask for the next turn when an icon or a font arrives (the host already repaints on
+      a wake). It needs the first-frame screenshot tests rerun, because a frame is then painted before its icons are in; it is
+      not done here.
+    - The first card of the OSD (17 to 21 ms CPU) and the first menu or dialog of the window tools (9 to 41 ms) are cold costs of a
+      first root of a kind: the text engine and fonts of the plugin library (`prepare_thread`, run on the second turn) and the
+      first layout of a tree. A plugin library has its own text engine, so each plugin pays this once; sharing one would need a
+      common Skia library (not done).
+    - The wallpaper's whole-picture write (30 ms at 4K) is covered by the tiles and the pacing above, and has its own budget.
+      **Reload and shutdown.** Gnoblin never unmaps a retired plugin library (`gnoblin-plugin-host`, `native.rs`, `retire.rs`:
+      `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go
+      with it. The library stays mapped and Gnoblin refuses the 33rd retired library with a message to restart the session, so each
+      reload costs about 40 MB of address space until then (`docs/desktop-shell.md` tells a plugin developer how to restart). Threads that a
+      plugin starts are `bingux_shell_host::Worker`s: stopped and joined by `on_shutdown`, which runs on the plugin thread when the
+      generation retires and before its registrations go. A thread that cannot be interrupted (a decode) is given 1.5 s and then left
+      to finish alone; that cannot run unmapped code because the library is never unmapped, and its `Poster` refuses work once the
+      generation has retired.
+
+**Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
+`panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin
+running (`tests/desktop/session/test_host_hello.py`). Not contained: an abort or a fault in C and C++ code (Skia, FreeType,
+fontconfig), a stack overflow, running out of memory, `process::exit`, and a callback that never returns (after 30 s Gnoblin lets go
+of every plugin; a locked session stays locked). Each of those ends or hangs the compositor, not only the plugin.
+
+**Skia, fonts and the libraries one process holds.** Each plugin library links its own bingux-ui, Freya and Skia (about 39 MB each).
+`readelf --dyn-syms` shows each exports only `gnoplugin_entry_v1`; everything else is local, and plugins are opened `RTLD_LOCAL`,
+so no symbol of one plugin binds to another. Statics, thread-locals, the font manager, glyph caches and Rust's panic hook are
+per library. The only shared pieces are the system's fontconfig and FreeType shared libraries, which every plugin uses through its
+own handles. A plugin therefore builds its own text engine (`prepare_thread`, on its second turn). Sharing one Skia would need
+a common library the plugins link dynamically; that is not done, and the memory table in `docs/desktop-testing.md` says what it costs.
+
+**What stays a program, and why.**
+
+- `lock`: an `ext-session-lock` client; its PAM modules and authentication must not load into the compositor.
+- `greeter`: a Wayland client of the session manager's compositor, not of the desktop's Gnoblin.
+- `installer`: a Wayland client of the installer's own session.
+- `bingux-searchd`: a daemon with its own index and socket that outlives the shell; a plugin only asks it.
+- the preview worker: renders documents for the search preview with untrusted file parsers, so a fault ends the worker, not the compositor.
+- `bingux-statusd`: the metrics and state feed other programs read over its sockets; it runs whether or not the shell does.
+- `bingux-audio-meter`: a child program that listens to the sound server and prints streams; the switcher starts it and kills it on retire.
+- the `gsettings monitor` children: `gsettings` has no library API without GLib in the compositor; the notifications plugin starts one and kills it on retire.
 
 ## Notifications
 

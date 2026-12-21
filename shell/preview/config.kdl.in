@@ -1,0 +1,59 @@
+// Gnoblin config for the Bingux shell preview: every ported surface is a native Gnoblin plugin, a library of the compositor.
+// @DIR@ is the folder this file was installed in; its lib/ holds the plugin libraries (`libbingux_shell_<surface>.so`).
+
+compositor {
+    renderer "auto"
+}
+
+appearance {
+    color-scheme "prefer-dark"
+    accent "blue"
+    reduced-motion false
+    gtk-theme "Adwaita"
+    icon-theme "Adwaita"
+    radius 12
+}
+
+cursor {
+    theme "Adwaita"
+    size 24
+}
+
+// Gnoblin's own versions of what the Bingux plugins now draw.
+notification-toasts false
+window-menu false
+alerts false
+window-switcher false
+
+// The ported surfaces. A plugin has no process: all of them run on the compositor's one plugin thread.
+wallpaper {
+    path "@DIR@/lib/libbingux_shell_wallpaper.so"
+}
+bingux-notifications {
+    path "@DIR@/lib/libbingux_shell_notifications.so"
+}
+osd {
+    path "@DIR@/lib/libbingux_shell_osd.so"
+}
+// Alt+Tab and Super+Tab (the plugin's own input filter) and the strip.
+switcher {
+    path "@DIR@/lib/libbingux_shell_switcher.so"
+}
+// The window menu, the not-responding dialog, the display labels and the first-login card.
+window-tools {
+    path "@DIR@/lib/libbingux_shell_window_tools.so"
+}
+
+shortcuts {
+    terminal binding="Super+Return" command="foot"
+}
+
+window-rules {
+    rule "all-windows" {
+        centre true
+        cascade true
+        corner-radius 12
+        shadow x=0 y=8 blur=28 spread=0 colour="#00000066"
+        border width=1 colour="#ffffff1a"
+    }
+}

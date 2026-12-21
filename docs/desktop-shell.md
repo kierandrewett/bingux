@@ -193,7 +193,7 @@ turned off so that only one draws them:
 ```kdl
 notification-toasts false
 bingux-notifications {
-    path "/usr/libexec/bingux/bingux-shell-notifications"
+    path "/usr/lib/bingux/plugins/libbingux_shell_notifications.so"
 }
 ```
 
@@ -629,7 +629,7 @@ windows of every output and opens the desktop menu. Switch it on in `~/.config/g
 
 ```kdl
 wallpaper {
-    path "/usr/libexec/bingux/bingux-shell-wallpaper"
+    path "/usr/lib/bingux/plugins/libbingux_shell_wallpaper.so"
 }
 ```
 
@@ -648,21 +648,28 @@ wallpaper {
   and Up light the rows, Enter or Space starts the lit one, Escape and an outside click close it, and it opens on the output
   that was clicked.
 
+## Developing a plugin library
+
+A shell plugin is a library (`libbingux_shell_<surface>.so`) in the compositor's process, so rebuilding it reloads it in the running
+session (`path` in its `config.kdl` block; see "Write a plugin" in Gnoblin's documentation). Gnoblin never unmaps a retired library:
+every reload leaves the old one mapped, about 40 MB of address space and of the unlinked copy's disk space each, and after 32 retired
+libraries it refuses the next reload and logs a message that says to restart. Check with `gnoblinctl status` (it shows the retained
+libraries). After many rebuilds, log out and in, or end the devkit window and start it again; saving `config.kdl` does not give the
+space back. The plugin's threads and child programs end when its generation retires; a thread that is still busy is left alone
+(a decode of a large picture), so a reload during a decode is safe but the thread finishes in the background.
+
 ## Window switcher
 
-Alt+Tab is two Gnoblin plugins (facts in `design/surfaces/switcher.md`): `switcher-keys`, a native plugin that binds the chords
-and watches the modifier keys on the compositor's thread, and `switcher`, a program that draws the strip and focuses the window.
-Turn Gnoblin's bundled `window-switcher`, `window-menu` and `alerts` off, or two of each answer one chord:
+Alt+Tab is one native Gnoblin plugin (facts in `design/surfaces/switcher.md`): `switcher`, a library of the compositor's process.
+It binds the chords and watches the modifier keys on the compositor's input path (an input filter), draws the strip and focuses
+the window. Turn Gnoblin's bundled `window-switcher`, `window-menu` and `alerts` off, or two of each answer one chord:
 
 ```kdl
 window-switcher false
 window-menu false
 alerts false
-switcher-keys {
-    path "/path/to/libbingux_switcher_keys.so"
-}
 switcher {
-    path "/path/to/bingux-shell-switcher"
+    path "/path/to/libbingux_shell_switcher.so"
 }
 ```
 
@@ -690,7 +697,7 @@ and `alerts` off, or two of each answer:
 window-menu false
 alerts false
 window-tools {
-    path "/path/to/bingux-shell-window-tools"
+    path "/path/to/libbingux_shell_window_tools.so"
 }
 ```
 
