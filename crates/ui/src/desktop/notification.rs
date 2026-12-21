@@ -388,7 +388,13 @@ impl Component for NotificationCard {
         let header = rect()
             .tw(
                 &tokens,
-                &[w_full(), flex_row(), items(Align::Center), gap(S2)],
+                &[
+                    w_full(),
+                    flex_row(),
+                    grow_children(),
+                    items(Align::Center),
+                    gap(S2),
+                ],
             )
             .height(Size::px(HEADER))
             .child(
@@ -660,7 +666,7 @@ impl Component for NotificationCard {
             CardFill::Translucent => DeskPaint::Popup.color(&tokens),
         };
         let layer = rect()
-            .tw(&tokens, &[w_full(), h_full(), clip(), fill(surface)])
+            .tw(&tokens, &[w_full(), clip(), fill(surface)])
             .child(
                 rect()
                     .position(Position::new_absolute().top(0.0).left(0.0))

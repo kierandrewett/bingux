@@ -491,6 +491,7 @@ impl Component for NotificationHistory {
             .child(
                 rect()
                     .width(Size::px(CARD_WIDTH))
+                    .horizontal()
                     .main_align(Alignment::End)
                     .child(
                         desk_button(crate::tr!("ui-notification-clear-all"), move |()| {

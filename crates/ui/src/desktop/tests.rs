@@ -40,6 +40,20 @@ impl Component for Root {
     }
 }
 
+/// A specimen with no stage round it: what a plugin's popup holds, a root exactly as large as its window.
+#[derive(PartialEq)]
+struct BareRoot {
+    build: fn() -> Element,
+    scheme: Scheme,
+}
+
+impl Component for BareRoot {
+    fn render(&self) -> impl IntoElement {
+        let _ = provide_tokens();
+        scheme_scope(self.scheme, desktop_scope((self.build)()).into_element())
+    }
+}
+
 /// The tokens a specimen is drawn with.
 fn tokens(scheme: Scheme, flat: bool) -> Tokens {
     let tokens = Tokens::new("blue", scheme, false);
@@ -82,6 +96,18 @@ fn render(
         name: name.to_string(),
         scheme,
         flat,
+    }
+}
+
+fn render_bare(name: &str, build: fn() -> Element, size: (f32, f32), scheme: Scheme) -> Shot {
+    let mut shot = Snapshot::with_scale(move || BareRoot { build, scheme }.into_element(), size, 1.0);
+    shot.settle(Duration::from_millis(400));
+    Shot {
+        shot,
+        scale: 1.0,
+        name: name.to_string(),
+        scheme,
+        flat: false,
     }
 }
 
@@ -1303,7 +1329,9 @@ fn a_notification_card_without_an_action_has_no_hover_layer() {
     let mut shot = render("card-plain", card_plain, (420.0, 200.0), 1.0, Scheme::PreferDark, false);
     let tokens = shot.tokens();
     let fill = opaque(DeskPaint::Popup.color(&tokens));
+    shot.show("rest");
     shot.hover(M + 100.0, M + 60.0);
+    shot.show("hovered");
     assert_close("the card's fill", shot.at(M + 6.0, M + 60.0), fill);
 }
 
@@ -1322,4 +1350,30 @@ fn the_history_shows_a_stack_and_an_empty_state() {
     let on_button = empty.at(M + 384.0 - 20.0, M + 56.0 + 4.0 + 14.0);
     assert!(!close(on_button, backdrop, 4), "the Clear all button is drawn at the right edge under the list");
     let _ = button;
+}
+
+fn toast_card() -> Element {
+    notification_card(note(false)).draw(ChromeDraw::Host).into_element()
+}
+
+/// A toast is a card in a window that is exactly its width and as tall as the window happens to be at first: the card is as
+/// tall as its content (not the window), and its header ends 16 px in from its right edge.
+#[test]
+fn a_card_in_a_bare_window_is_as_tall_as_its_content_and_its_header_ends_16_px_in() {
+    let mut shot = render_bare("toast-card", toast_card, (384.0, 240.0), Scheme::PreferDark);
+    shot.show("rest");
+    let tokens = shot.tokens();
+    let fill = opaque(DeskPaint::Popup.color(&tokens));
+    assert_close("the card's fill near its top", shot.at(300.0, 4.0), fill);
+    let backdrop = shot.at(300.0, 235.0);
+    assert!(!close(backdrop, fill, 4), "the card does not fill a window taller than it needs to be");
+    // The time, in the header's last 32 px, ends before the 16 px of padding: nothing is drawn right of it.
+    let mut right_edge = 0.0_f32;
+    for x in (300..380).rev() {
+        if (18..46).any(|y| !close(shot.at(x as f32, y as f32), fill, 12)) {
+            right_edge = x as f32;
+            break;
+        }
+    }
+    assert!(right_edge > 330.0 && right_edge <= 370.0, "the header's last pixel is at {right_edge}, not 16 px in from 384");
 }
