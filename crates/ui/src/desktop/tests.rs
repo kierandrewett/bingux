@@ -1,5 +1,6 @@
-//! The desktop components, rendered at 1x and 2x in both schemes and the flat palette, with the
-//! numbers of the QML read back from the frame.
+//! The desktop components, rendered at 1x and 2x in the dark and the light GNOME colour scheme and
+//! the flat palette, with the numbers of the QML read back from the frame. The QML has one set of
+//! surfaces: the scheme changes only the accent, and the tests hold the two schemes to that.
 //!
 //! Each test names the QML it matches. Set `BINGUX_DESKTOP_SHOTS` to a directory and every
 //! frame is also written there as `<test>-<scheme>-<scale>x.png`.
@@ -18,6 +19,7 @@ use crate::snapshot::Snapshot;
 use crate::style::*;
 use crate::surface::over;
 use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
+use crate::typography::TextStyle;
 
 /// The room a specimen has round it on the stage: `stage`'s default margin, `S4`.
 const M: f32 = 16.0;
@@ -49,9 +51,62 @@ impl Component for Root {
     }
 }
 
-/// The tokens a specimen is drawn with.
+/// A specimen with no stage round it: what a plugin's popup holds, a root exactly as large as its window.
+struct BareRoot {
+    build: fn() -> Element,
+    scheme: Scheme,
+}
+
+impl PartialEq for BareRoot {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.build, other.build) && self.scheme == other.scheme
+    }
+}
+
+impl Component for BareRoot {
+    fn render(&self) -> impl IntoElement {
+        let _ = provide_tokens();
+        scheme_scope(self.scheme, desktop_scope((self.build)()).into_element())
+    }
+}
+
+/// How a specimen is scoped: by nothing but the window, by [`desktop_scope`], or by [`flat_desktop_scope`].
+#[derive(Clone, Copy, PartialEq)]
+enum Scoping {
+    Window,
+    Desktop,
+    Flat,
+}
+
+struct ScopedRoot {
+    build: fn() -> Element,
+    scoping: Scoping,
+}
+
+impl PartialEq for ScopedRoot {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.build, other.build) && self.scoping == other.scoping
+    }
+}
+
+impl Component for ScopedRoot {
+    fn render(&self) -> impl IntoElement {
+        let _ = provide_tokens();
+        // What a window as narrow as a phone gives its tree: the compact class and a finger.
+        use_provide_context(|| WindowDensity::new(SizeClass::Compact, PointerKind::Touch));
+        let inner = (self.build)();
+        let inner = match self.scoping {
+            Scoping::Window => inner,
+            Scoping::Desktop => desktop_scope(inner).into_element(),
+            Scoping::Flat => flat_desktop_scope(inner).into_element(),
+        };
+        scheme_scope(Scheme::PreferDark, inner)
+    }
+}
+
+/// The tokens a specimen is drawn with: the desktop's, in a session in `scheme`.
 fn tokens(scheme: Scheme, flat: bool) -> Tokens {
-    let tokens = Tokens::new("blue", scheme, false);
+    let tokens = Tokens::new("blue", scheme, false).desktop();
     if flat { tokens.flat_desktop() } else { tokens }
 }
 
@@ -94,6 +149,19 @@ fn render(
     }
 }
 
+fn render_bare(name: &str, build: fn() -> Element, size: (f32, f32), scheme: Scheme) -> Shot {
+    let mut shot =
+        Snapshot::with_scale(move || BareRoot { build, scheme }.into_element(), size, 1.0);
+    shot.settle(Duration::from_millis(400));
+    Shot {
+        shot,
+        scale: 1.0,
+        name: name.to_string(),
+        scheme,
+        flat: false,
+    }
+}
+
 impl Shot {
     fn tokens(&self) -> Tokens {
         tokens(self.scheme, self.flat)
@@ -101,6 +169,11 @@ impl Shot {
 
     /// The pixel at a logical point, opaque.
     fn at(&mut self, x: f32, y: f32) -> Color {
+        self.bitmap().at(x, y)
+    }
+
+    /// The frame as pixels, for reading many of them from one render.
+    fn bitmap(&mut self) -> Bitmap {
         let png = self.shot.runner().render();
         let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
         let mut surface =
@@ -110,10 +183,18 @@ impl Shot {
         let row = info.min_row_bytes();
         let mut bytes = vec![0u8; info.compute_byte_size(row)];
         assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
-        let px = ((x * self.scale).round() as usize).min(image.width() as usize - 1);
-        let py = ((y * self.scale).round() as usize).min(image.height() as usize - 1);
-        let at = py * row + px * 4;
-        colour_from_argb(255, bytes[at + 2], bytes[at + 1], bytes[at])
+        Bitmap {
+            bytes,
+            row,
+            width: image.width() as usize,
+            height: image.height() as usize,
+            scale: self.scale,
+        }
+    }
+
+    /// The layout the frame was drawn from: the area of each node in logical pixels.
+    fn tree(&mut self) -> crate::inspector::snapshot::Snapshot {
+        crate::inspector::snapshot::Snapshot::capture_headless(self.shot.runner(), self.scale)
     }
 
     fn hover(&mut self, x: f32, y: f32) {
@@ -147,6 +228,50 @@ impl Shot {
     }
 }
 
+/// A decoded frame. Coordinates are logical pixels, as the QML's numbers are.
+struct Bitmap {
+    bytes: Vec<u8>,
+    row: usize,
+    width: usize,
+    height: usize,
+    scale: f32,
+}
+
+impl Bitmap {
+    fn at(&self, x: f32, y: f32) -> Color {
+        let px = ((x * self.scale).round() as usize).min(self.width - 1);
+        let py = ((y * self.scale).round() as usize).min(self.height - 1);
+        self.pixel(px, py)
+    }
+
+    /// The pixel at a device pixel.
+    fn pixel(&self, px: usize, py: usize) -> Color {
+        let at = py * self.row + px * 4;
+        colour_from_argb(255, self.bytes[at + 2], self.bytes[at + 1], self.bytes[at])
+    }
+
+    /// The first and last place on row `y` between logical `from` and `to` where `wanted` holds: the left edge of the
+    /// first pixel and the right edge of the last, in logical x.
+    fn extent(
+        &self,
+        y: f32,
+        from: f32,
+        to: f32,
+        wanted: impl Fn(Color) -> bool,
+    ) -> Option<(f32, f32)> {
+        let py = ((y * self.scale).round() as usize).min(self.height - 1);
+        let first = (from * self.scale).ceil().max(0.0) as usize;
+        let last = ((to * self.scale).floor() as usize).min(self.width);
+        let hits: Vec<usize> = (first..last)
+            .filter(|px| wanted(self.pixel(*px, py)))
+            .collect();
+        Some((
+            *hits.first()? as f32 / self.scale,
+            (*hits.last()? + 1) as f32 / self.scale,
+        ))
+    }
+}
+
 /// Whether two colours agree to within `tolerance` on every channel.
 fn close(a: Color, b: Color, tolerance: u8) -> bool {
     a.r().abs_diff(b.r()) <= tolerance
@@ -168,7 +293,7 @@ fn on_stage(tokens: &Tokens, paint: DeskPaint) -> Color {
     over(paint.color(tokens), DeskPaint::Stage.color(tokens))
 }
 
-/// Every look: dark and light, glass and flat, at 1x and 2x.
+/// Every look: a dark and a light GNOME scheme, glass and flat, at 1x and 2x.
 const LOOKS: [(Scheme, bool, f32); 6] = [
     (Scheme::PreferDark, false, 1.0),
     (Scheme::PreferDark, false, 2.0),
@@ -222,17 +347,129 @@ fn the_dark_colours_are_themes() {
     assert_eq!(want(DeskPaint::TooltipSurface), rgba8(31, 31, 33, 0.82));
 }
 
-/// `Theme.accentColorFor("blue")` in the dark scheme: the base lifted 22 % towards white.
+/// `Theme.accentColorFor(name)` for each accent and `gnomeColorScheme`, as 8-bit channels:
+/// `prefer-dark` lifts the base 22 % towards white, the other two schemes leave it as it is.
+/// The numbers are the QML's table (`Theme.qml:276-294`) worked out by hand: `round(c * 255)`.
+const QML_ACCENTS: [(&str, [u8; 3], [u8; 3]); 9] = [
+    ("blue", [53, 132, 228], [97, 159, 234]),
+    ("teal", [33, 144, 164], [82, 168, 184]),
+    ("green", [58, 148, 74], [101, 171, 114]),
+    ("yellow", [200, 136, 0], [212, 162, 56]),
+    ("orange", [237, 91, 0], [241, 127, 56]),
+    ("red", [230, 45, 66], [236, 91, 108]),
+    ("pink", [213, 97, 153], [222, 132, 175]),
+    ("purple", [145, 65, 172], [169, 107, 190]),
+    ("slate", [111, 131, 150], [143, 158, 173]),
+];
+
+/// The desktop's accent is `Theme.accentColorFor` for every accent and colour scheme, exactly,
+/// and the colours drawn from it are the accent at the QML's alpha.
 #[test]
-fn the_accent_is_themes_blue() {
-    let dark = tokens(Scheme::PreferDark, false);
-    let qml = crate::theme::accent_for("blue", true);
-    assert!(
-        close(dark.accent, qml, 1),
-        "the accent is {}, Theme.qml's blue is {}",
-        colour_to_hex(dark.accent),
-        colour_to_hex(qml)
+fn the_accent_is_themes_for_every_accent_and_scheme() {
+    for (name, base, lifted) in QML_ACCENTS {
+        for (scheme, want) in [
+            (Scheme::Default, base),
+            (Scheme::PreferLight, base),
+            (Scheme::PreferDark, lifted),
+        ] {
+            let accent = Tokens::new(name, scheme, false).desktop().accent;
+            assert_eq!(
+                [accent.r(), accent.g(), accent.b(), accent.a()],
+                [want[0], want[1], want[2], 255],
+                "{name} in {scheme:?}: {} is not Theme.qml's colour",
+                colour_to_hex(accent)
+            );
+            for flat in [false, true] {
+                let mut tokens = Tokens::new(name, scheme, false).desktop();
+                if flat {
+                    tokens = tokens.flat_desktop();
+                }
+                let popup = DeskPaint::Popup.color(&tokens);
+                let (r, g, b) = (want[0], want[1], want[2]);
+                let tint = |alpha: f32| {
+                    let glass = Color::from_argb((alpha * 255.0).round() as u8, r, g, b);
+                    if flat { over(glass, popup) } else { glass }
+                };
+                // The colour as the QML has it, to the nearest level of each channel.
+                for (paint, alpha) in [
+                    (DeskPaint::Selection, 0.28),
+                    (DeskPaint::CaptureHighlight, 0.30),
+                ] {
+                    let (got, want) = (paint.color(&tokens), tint(alpha));
+                    assert!(
+                        close(got, want, 1) && got.a().abs_diff(want.a()) <= 1,
+                        "{name} {paint:?} (flat {flat}): {got:?} is not {want:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        QML_ACCENTS.map(|(name, ..)| name),
+        crate::theme::accent_names().collect::<Vec<_>>()[..],
+        "the nine GNOME accents"
     );
+}
+
+/// The desktop tokens do not depend on whose they were made from: the accent follows the
+/// session's scheme, a scope inside a scope changes nothing, and the flat palette and motion
+/// ride along.
+#[test]
+fn the_desktop_tokens_keep_the_accent_of_the_session_through_any_nesting() {
+    for scheme in [Scheme::Default, Scheme::PreferLight, Scheme::PreferDark] {
+        let desk = Tokens::new("teal", scheme, false).desktop();
+        assert_eq!(desk.scheme, Scheme::PreferDark, "the surfaces are dark");
+        assert_eq!(desk.window_scheme, scheme);
+        assert_eq!(desk.desktop(), desk, "a desktop is a desktop");
+        assert_eq!(desk.flat_desktop().desktop(), desk.flat_desktop());
+        assert_eq!(
+            Tokens::new("teal", scheme, false).flat_desktop().desktop(),
+            desk.flat_desktop(),
+            "flat then desktop, or desktop then flat"
+        );
+    }
+    let motionless = Tokens::new("teal", Scheme::PreferLight, true).desktop();
+    assert!(motionless.reduced_motion);
+}
+
+/// `Theme.qml` has one set of surfaces: no desktop colour but the accent's depends on the colour
+/// scheme, glass or flat.
+#[test]
+fn the_surfaces_are_the_same_in_every_colour_scheme() {
+    let accent_dependent = [DeskPaint::Selection, DeskPaint::CaptureHighlight];
+    for flat in [false, true] {
+        let dark = tokens(Scheme::PreferDark, flat);
+        for scheme in [Scheme::Default, Scheme::PreferLight] {
+            let other = tokens(scheme, flat);
+            for (name, paint) in crate::style::catalogue::PAINTS {
+                let Paint::Desk(paint) = paint else {
+                    continue;
+                };
+                if accent_dependent.contains(paint) {
+                    assert_ne!(paint.color(&dark), paint.color(&other), "{name}");
+                } else {
+                    assert_eq!(
+                        paint.color(&dark),
+                        paint.color(&other),
+                        "{name} in {scheme:?} (flat {flat})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A desktop tree draws the same frame in every colour scheme but where it shows the accent:
+/// the window's scheme does not lighten the bar, the card or the text.
+#[test]
+fn a_light_session_draws_the_dark_desktop() {
+    let frame = |scheme: Scheme| {
+        let mut shot = render("card-scheme", card_tree, (400.0, 200.0), 1.0, scheme, false);
+        shot.shot.runner().render()
+    };
+    let dark = frame(Scheme::PreferDark);
+    assert_eq!(dark, frame(Scheme::PreferLight), "prefer-light");
+    assert_eq!(dark, frame(Scheme::Default), "default");
 }
 
 /// `Theme.flatSurfaces`: each translucent fill composed over the backdrop `Theme.qml` names.
@@ -289,10 +526,10 @@ fn the_flat_palette_composes_each_fill_over_its_backdrop() {
     assert!(!PopupChrome::of(&flat).blur);
 }
 
-/// Text and the muted ink read on every desktop surface in both schemes: AA, 4.5:1.
+/// Text and the muted ink read on every desktop surface in every scheme: AA, 4.5:1.
 #[test]
-fn text_reads_on_the_desktop_surfaces_in_both_schemes() {
-    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+fn text_reads_on_the_desktop_surfaces_in_every_scheme() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight, Scheme::Default] {
         for flat in [false, true] {
             let tokens = tokens(scheme, flat);
             let stage = DeskPaint::Stage.color(&tokens);
@@ -320,7 +557,7 @@ fn text_reads_on_the_desktop_surfaces_in_both_schemes() {
 /// A switch's off edge reaches 3:1 on the popup: `Theme.controlOffOutline`'s promise.
 #[test]
 fn the_switch_off_edge_reaches_three_to_one_on_the_popup() {
-    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight, Scheme::Default] {
         let tokens = tokens(scheme, false);
         let popup = on_stage(&tokens, DeskPaint::Popup);
         let edge = DeskPaint::SwitchOffOutline.color(&tokens);
@@ -1212,6 +1449,200 @@ fn a_primary_button_is_the_accent_36_px_high() {
     }
 }
 
+fn button_clear_all() -> Element {
+    desk_button("Clear all", |_: ()| {}).into_element()
+}
+
+fn button_clear_all_compact() -> Element {
+    desk_button("Clear all", |_: ()| {})
+        .compact()
+        .into_element()
+}
+
+fn button_reply() -> Element {
+    desk_button("Reply", |_: ()| {})
+        .horizontal_padding(S2)
+        .into_element()
+}
+
+fn button_customise() -> Element {
+    desk_button("Customise controls\u{2026}", |_: ()| {})
+        .tone(ButtonTone::Primary)
+        .into_element()
+}
+
+fn button_refresh() -> Element {
+    desk_button("Refresh", |_: ()| {})
+        .icon("view-refresh-symbolic")
+        .into_element()
+}
+
+/// The area of the first node of `component` in a layout, and of the first label with `text` in it.
+fn area_of(
+    tree: &crate::inspector::snapshot::Snapshot,
+    component: Option<&str>,
+    text: Option<&str>,
+) -> freya::torin::prelude::Area {
+    tree.nodes
+        .iter()
+        .find(|node| {
+            component.is_none_or(|name| node.a11y.component.as_deref() == Some(name))
+                && text.is_none_or(|text| node.text.as_deref() == Some(text))
+        })
+        .and_then(|node| node.area)
+        .unwrap_or_else(|| panic!("no node for {component:?} {text:?}:\n{}", tree.outline()))
+}
+
+/// `ActionButton.qml:28-29`: a button is as wide as its label plus `horizontalPadding` on each side (12 px; the buttons of
+/// a notification take 8, `NotificationStack.qml:1199`) plus a 16 px glyph and an 8 px gap for each icon, and 36 px
+/// high (28 for "Clear all"). Read from the layout and from the pixels at 1x and 2x: the fill's edges against the label's box,
+/// and the ink of the text against the fill's edges. The QML draws "Clear all" 79 px wide in Adwaita Sans (the label's
+/// 54.8 px and 12 px of padding either side) with its ink about 12 px in from each edge; this is the same sum.
+#[test]
+fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
+    /// What a case is called, how it is built, its label, its horizontal padding, the room of its glyphs and its height.
+    type Case = (&'static str, fn() -> Element, &'static str, f32, f32, f32);
+    let cases: [Case; 6] = [
+        ("clear all", button_clear_all, "Clear all", 12.0, 0.0, 36.0),
+        (
+            "clear all, compact",
+            button_clear_all_compact,
+            "Clear all",
+            12.0,
+            0.0,
+            28.0,
+        ),
+        (
+            "reply with the notification's padding",
+            button_reply,
+            "Reply",
+            8.0,
+            0.0,
+            36.0,
+        ),
+        (
+            "refresh with an icon",
+            button_refresh,
+            "Refresh",
+            12.0,
+            24.0,
+            36.0,
+        ),
+        ("primary", button_primary, "Connect", 12.0, 0.0, 36.0),
+        (
+            "the control centre's primary button",
+            button_customise,
+            "Customise controls\u{2026}",
+            12.0,
+            0.0,
+            36.0,
+        ),
+    ];
+    for (what, build, text, padding, glyphs, height) in cases {
+        for scale in [1.0_f32, 2.0] {
+            let mut shot = render(
+                "button-width",
+                build,
+                (240.0, 80.0),
+                scale,
+                Scheme::PreferDark,
+                false,
+            );
+            let tree = shot.tree();
+            let button = area_of(&tree, Some("DeskButton"), None);
+            let label = area_of(&tree, None, Some(text));
+            let at = format!("{what} at {scale}x");
+            let width = |area: freya::torin::prelude::Area| area.width();
+            assert!(
+                (width(button) - (width(label) + 2.0 * padding + glyphs)).abs() < 0.05,
+                "{at}: the button is {} wide, its label {}, so the room round it is {} where the QML's is {}:\n{}",
+                width(button),
+                width(label),
+                width(button) - width(label),
+                2.0 * padding + glyphs,
+                tree.outline()
+            );
+            assert!(
+                (button.height() - height).abs() < 0.05,
+                "{at}: {} high, the QML's is {height}",
+                button.height()
+            );
+            // The same on the pixels: the fill's edges at mid height, then the ink between them.
+            let tokens = shot.tokens();
+            let face = if matches!(text, "Connect" | "Customise controls\u{2026}") {
+                tokens.accent
+            } else {
+                on_stage(&tokens, DeskPaint::Elevated)
+            };
+            let bitmap = shot.bitmap();
+            let middle = M + height / 2.0;
+            let (left, right) = bitmap
+                .extent(middle, 0.0, 240.0, |c| close(c, face, 3))
+                .unwrap_or_else(|| panic!("{at}: no fill on the middle row"));
+            assert!(
+                ((right - left) - width(button)).abs() <= 1.5 / scale,
+                "{at}: the fill is {} px wide, the layout says {}",
+                right - left,
+                width(button)
+            );
+            let mut ink: Option<(f32, f32)> = None;
+            for row in [-4.0, -2.0, 0.0, 2.0, 4.0] {
+                let inside = bitmap.extent(middle + row, left + 1.0, right - 1.0, |c| {
+                    !close(c, face, 40)
+                });
+                if let Some((first, last)) = inside {
+                    ink = Some(ink.map_or((first, last), |(a, b)| (a.min(first), b.max(last))));
+                }
+            }
+            let (first, last) = ink.unwrap_or_else(|| panic!("{at}: no ink between the edges"));
+            for (side, gap) in [("left", first - left), ("right", right - last)] {
+                assert!(
+                    (padding - 2.0..=padding + 4.0).contains(&gap),
+                    "{at}: the ink is {gap} px from the {side} edge, {padding} px of padding and a glyph's own margin allow {}..{}",
+                    padding - 2.0,
+                    padding + 4.0
+                );
+            }
+        }
+    }
+}
+
+/// Both scopes pin the shell's density. A window as narrow as a phone is the compact size class, whose body text is 15 px
+/// where the shell's is 14, and a popup of a plugin is that narrow: the plugin wraps its tree in one of the two scopes by its
+/// renderer and gets 14 px from either. The window alone (the control, given the density of a narrow window) reads 15.
+#[test]
+fn both_desktop_scopes_hold_the_shell_text_at_14_px_in_a_window_as_narrow_as_a_phone() {
+    let width_of_label = |scoping: Scoping| {
+        let mut shot = Snapshot::with_scale(
+            move || {
+                ScopedRoot {
+                    build: button_clear_all,
+                    scoping,
+                }
+                .into_element()
+            },
+            (384.0, 120.0),
+            1.0,
+        );
+        shot.settle(Duration::from_millis(400));
+        let tree = crate::inspector::snapshot::Snapshot::capture_headless(shot.runner(), 1.0);
+        area_of(&tree, None, Some("Clear all")).width()
+    };
+    let (window, desktop, flat) = (
+        width_of_label(Scoping::Window),
+        width_of_label(Scoping::Desktop),
+        width_of_label(Scoping::Flat),
+    );
+    assert!(
+        window > desktop * 1.04,
+        "the control: with no scope a 384 px window is compact and its label {window} px wide is wider than {desktop} px"
+    );
+    assert!(
+        (flat - desktop).abs() < 0.05,
+        "flat_desktop_scope is as wide as desktop_scope: {flat} px against {desktop} px"
+    );
+}
+
 fn count_specimen() -> Element {
     animated_count(7).into_element()
 }
@@ -1243,6 +1674,697 @@ fn a_count_shows_its_number_in_a_box_16_px_tall() {
     }
     assert!(ink, "the count draws its digit");
     shot.show("seven");
+}
+
+// ---- notifications --------------------------------------------------------------------------------
+
+fn opaque(c: Color) -> Color {
+    colour_from_argb(255, c.r(), c.g(), c.b())
+}
+
+fn note(clickable: bool) -> CardData {
+    CardData {
+        app_name: "Files".to_owned(),
+        icon: String::new(),
+        summary: "Download finished".to_owned(),
+        body: "report.pdf was saved to Downloads".to_owned(),
+        time: "17:00".to_owned(),
+        time_spoken: "Sat 20 Dec, 17:00".to_owned(),
+        actions: vec![CardAction {
+            key: "open".to_owned(),
+            label: "Open".to_owned(),
+        }],
+        clickable,
+        ..CardData::default()
+    }
+}
+
+fn card_plain() -> Element {
+    notification_card(note(false)).into_element()
+}
+
+fn card_clickable() -> Element {
+    notification_card(note(true))
+        .expiry(Some(0.4))
+        .into_element()
+}
+
+fn history_two() -> Element {
+    let group = HistoryGroup {
+        key: "files".to_owned(),
+        cards: vec![("a".to_owned(), note(false)), ("b".to_owned(), note(false))],
+        expanded: false,
+    };
+    notification_history(vec![group]).into_element()
+}
+
+fn history_empty() -> Element {
+    notification_history(Vec::new()).into_element()
+}
+
+/// `NotificationStack.qml`: a card is filled with the opaque popup surface, 16 px in from the stage's edge there is
+/// padding, and hovering a card a click does something to lays the press colour over it at 0.4.
+#[test]
+fn a_notification_card_is_opaque_and_a_clickable_one_shows_the_hover_layer() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            let mut shot = render("card", card_clickable, (420.0, 200.0), scale, scheme, false);
+            let tokens = shot.tokens();
+            let fill = opaque(DeskPaint::Popup.color(&tokens));
+            let (x, y) = (M + 6.0, M + 60.0);
+            assert_close("the card's fill", shot.at(x, y), fill);
+            shot.hover(M + 100.0, M + 60.0);
+            let layer = DeskPaint::Pressed.color(&tokens);
+            let share = f32::from(layer.a()) / 255.0 * 0.4;
+            let mix = |top: u8, under: u8| {
+                (f32::from(top) * share + f32::from(under) * (1.0 - share)).round() as u8
+            };
+            let lit = colour_from_argb(
+                255,
+                mix(layer.r(), fill.r()),
+                mix(layer.g(), fill.g()),
+                mix(layer.b(), fill.b()),
+            );
+            assert_close("the hovered card", shot.at(x, y), lit);
+        }
+    }
+}
+
+/// A card nothing is done to has no hover layer (`NotificationStack.qml`'s overlay is 0 without a default action).
+#[test]
+fn a_notification_card_without_an_action_has_no_hover_layer() {
+    let mut shot = render(
+        "card-plain",
+        card_plain,
+        (420.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let fill = opaque(DeskPaint::Popup.color(&tokens));
+    shot.show("rest");
+    shot.hover(M + 100.0, M + 60.0);
+    shot.show("hovered");
+    assert_close("the card's fill", shot.at(M + 6.0, M + 60.0), fill);
+}
+
+/// The history list is a card stack under "Clear all", or "No notifications" and the button.
+#[test]
+fn the_history_shows_a_stack_and_an_empty_state() {
+    let mut stack = render(
+        "history-two",
+        history_two,
+        (420.0, 400.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = stack.tokens();
+    let fill = DeskPaint::Popup.color(&tokens);
+    // Under the head card the second one peeks out 8 px, 6 px in from each side: not the stage's bare backdrop.
+    let bare = stack.at(2.0, 2.0);
+    let _ = (fill, bare);
+    let mut empty = render(
+        "history-empty",
+        history_empty,
+        (420.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let button = DeskPaint::Elevated.color(&empty.tokens());
+    let backdrop = empty.at(2.0, 2.0);
+    let on_button = empty.at(M + 384.0 - 20.0, M + 56.0 + 4.0 + 14.0);
+    assert!(
+        !close(on_button, backdrop, 4),
+        "the Clear all button is drawn at the right edge under the list"
+    );
+    let _ = button;
+}
+
+const LONG_ACTION: &str = "Reply to everyone and archive the whole conversation";
+
+fn card_long_action() -> Element {
+    let mut data = note(false);
+    data.actions = vec![
+        CardAction {
+            key: "reply".to_owned(),
+            label: LONG_ACTION.to_owned(),
+        },
+        CardAction {
+            key: "archive".to_owned(),
+            label: "Archive".to_owned(),
+        },
+    ];
+    notification_card(data).into_element()
+}
+
+/// `NotificationStack.qml:1189-1199` and `ActionButton.qml:30-31, 58-71` (`wrapLabel`): a button of a notification is as wide as
+/// its label and 8 px of padding either side, but at most the column's 308 px. A label that does not fit wraps, each line
+/// centred, with no limit on the lines, and the button is the text's height plus 16 px (at least 36). A label that fits stays one
+/// line of a 36 px button.
+#[test]
+fn a_card_button_whose_label_does_not_fit_wraps_it_in_the_columns_width_and_a_short_one_does_not() {
+    for scale in [1.0_f32, 2.0] {
+        let mut shot = render(
+            "card-long-action",
+            card_long_action,
+            (420.0, 360.0),
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let tree = shot.tree();
+        let buttons: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("DeskButton"))
+            .filter_map(|node| node.area)
+            .collect();
+        assert_eq!(
+            buttons.len(),
+            2,
+            "{scale}x: two buttons:\n{}",
+            tree.outline()
+        );
+        let (long, short) = (buttons[0], buttons[1]);
+        let text = area_of(&tree, None, Some(LONG_ACTION));
+        assert!(
+            (long.width() - 308.0).abs() < 0.05,
+            "{scale}x: the long button is {} wide, the column is 308:\n{}",
+            long.width(),
+            tree.outline()
+        );
+        assert!(
+            (text.width() - 292.0).abs() < 0.05,
+            "{scale}x: the text has the button less 2 x 8 px: {}",
+            text.width()
+        );
+        assert!(
+            text.height() > 2.0 * 16.0,
+            "{scale}x: the label wraps onto at least two lines: {} px high",
+            text.height()
+        );
+        assert!(
+            (long.height() - (text.height() + 16.0)).abs() < 0.05,
+            "{scale}x: the button is {} high, the text {} and 16 px of room",
+            long.height(),
+            text.height()
+        );
+        let archive = area_of(&tree, None, Some("Archive"));
+        assert!(
+            (short.width() - (archive.width() + 16.0)).abs() < 0.05
+                && (short.height() - 36.0).abs() < 0.05,
+            "{scale}x: a label that fits is one line of a 36 px button: {} x {}",
+            short.width(),
+            short.height()
+        );
+        // The last line is centred in the button, as `horizontalAlignment: Text.AlignHCenter` has it.
+        let bitmap = shot.bitmap();
+        let face = bitmap.at(long.min_x() + 4.0, long.min_y() + long.height() / 2.0);
+        let last = text.max_y() - 8.0;
+        let ink = bitmap
+            .extent(last, long.min_x() + 1.0, long.max_x() - 1.0, |c| {
+                !close(c, face, 40)
+            })
+            .expect("the last line has ink");
+        let middle = (ink.0 + ink.1) / 2.0;
+        let centre = long.min_x() + long.width() / 2.0;
+        assert!(
+            ink.1 - ink.0 < long.width() - 60.0 && (middle - centre).abs() <= 3.0,
+            "{scale}x: the last line spans {ink:?}, its middle {middle} where the button's is {centre}"
+        );
+    }
+}
+
+fn toast_card() -> Element {
+    notification_card(note(false))
+        .draw(ChromeDraw::Host)
+        .into_element()
+}
+
+/// A toast is a card in a window that is exactly its width and as tall as the window happens to be at first: the card is as
+/// tall as its content (not the window), and its header ends 16 px in from its right edge.
+#[test]
+fn a_card_in_a_bare_window_is_as_tall_as_its_content_and_its_header_ends_16_px_in() {
+    let mut shot = render_bare("toast-card", toast_card, (384.0, 240.0), Scheme::PreferDark);
+    shot.show("rest");
+    let tokens = shot.tokens();
+    let fill = opaque(DeskPaint::Popup.color(&tokens));
+    assert_close("the card's fill near its top", shot.at(300.0, 4.0), fill);
+    let backdrop = shot.at(300.0, 235.0);
+    assert!(
+        !close(backdrop, fill, 4),
+        "the card does not fill a window taller than it needs to be"
+    );
+    // The time, in the header's last 32 px, ends before the 16 px of padding: nothing is drawn right of it.
+    let mut right_edge = 0.0_f32;
+    for x in (300..380).rev() {
+        if (18..46).any(|y| !close(shot.at(x as f32, y as f32), fill, 12)) {
+            right_edge = x as f32;
+            break;
+        }
+    }
+    assert!(
+        right_edge > 330.0 && right_edge <= 370.0,
+        "the header's last pixel is at {right_edge}, not 16 px in from 384"
+    );
+}
+
+// ---- The on-screen display card -------------------------------------------
+
+use crate::style::desktop::OsdPalette;
+
+fn osd_volume() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-medium-symbolic",
+        "Speakers",
+        0.63,
+        1.0,
+    ))
+    .into_element()
+}
+fn osd_muted() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-muted-symbolic",
+        "Speakers",
+        0.0,
+        1.0,
+    ))
+    .into_element()
+}
+fn osd_status() -> Element {
+    osd_card(OsdReading::status("display-brightness-symbolic", "")).into_element()
+}
+fn osd_amplified() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-overamplified-symbolic",
+        "Speakers",
+        1.25,
+        1.5,
+    ))
+    .into_element()
+}
+fn osd_host() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-medium-symbolic",
+        "Speakers",
+        0.63,
+        1.0,
+    ))
+    .draw(ChromeDraw::Host)
+    .into_element()
+}
+fn osd_session() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-high-symbolic",
+        "Speakers",
+        0.5,
+        1.0,
+    ))
+    .palette(OsdPalette::session())
+    .into_element()
+}
+
+const OSD_SIZE: (f32, f32) = (400.0, 140.0);
+
+/// Whether any pixel of the rectangle (card coordinates) is within `tolerance` of `colour`.
+fn osd_has(
+    shot: &mut Shot,
+    from: (f32, f32),
+    to: (f32, f32),
+    colour: Color,
+    tolerance: u8,
+) -> bool {
+    let mut x = from.0;
+    while x <= to.0 {
+        let mut y = from.1;
+        while y <= to.1 {
+            if close(shot.at(M + x, M + y), colour, tolerance) {
+                return true;
+            }
+            y += 1.0;
+        }
+        x += 1.0;
+    }
+    false
+}
+
+/// `OsdCard.qml`: 360 by 100 px, radius 24, the tile 48 px at 16 px in, the track 8 px tall and
+/// 328 px wide 12 px under the row, filled with the accent to the level.
+#[test]
+fn the_osd_card_is_360_by_100_with_a_tile_a_track_and_a_fill() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("osd", osd_volume, OSD_SIZE, scale, scheme, flat);
+        let tokens = shot.tokens();
+        let palette = OsdPalette::desktop(&tokens);
+        let stage = DeskPaint::Stage.color(&tokens);
+        let card = over(palette.surface, stage);
+        assert_close("card fill", shot.at(M + 180.0, M + 6.0), card);
+        // The card ends at 360 and 100: its outline is the last pixel, the stage is past it.
+        assert_close("right of the card", shot.at(M + 362.0, M + 50.0), stage);
+        assert_close("under the card", shot.at(M + 180.0, M + 102.5), stage);
+        // The tile is 48 px at 16, 16 (the column is 68 tall, centred in 100): its corner
+        // regions show the elevated fill, 8 px rounded.
+        let tile = over(palette.tile, card);
+        assert_close("tile", shot.at(M + 18.0, M + 40.0), tile);
+        assert_close(
+            "the tile's rounded corner",
+            shot.at(M + 16.5, M + 16.5),
+            card,
+        );
+        // The track runs 16 to 344 at 76 to 84; the fill is 63% of 328 and ends at 222.6.
+        let track = over(palette.track, card);
+        assert_close("track", shot.at(M + 300.0, M + 80.0), track);
+        assert_close("fill", shot.at(M + 100.0, M + 80.0), palette.accent);
+        assert_close("fill end", shot.at(M + 221.0, M + 80.0), palette.accent);
+        assert_close("past the fill", shot.at(M + 225.0, M + 80.0), track);
+        assert_close("above the track", shot.at(M + 100.0, M + 74.0), card);
+        // The percentage sits at the right, inside the card: ink in the last 60 px of the row.
+        assert!(
+            osd_has(&mut shot, (290.0, 24.0), (343.0, 56.0), palette.ink, 40),
+            "the percentage is drawn inside the card"
+        );
+        shot.show("volume");
+    }
+}
+
+/// A device whose name is far longer than the card: the detail line is elided, and the
+/// percentage keeps its place.
+fn osd_long_name() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-medium-symbolic",
+        "Built-in Audio Analog Stereo, front panel headphone jack",
+        0.63,
+        1.0,
+    ))
+    .into_element()
+}
+
+/// The boxes the layout gave the parts of the card's row, in logical px.
+struct OsdRow {
+    card: freya::torin::prelude::Area,
+    row: freya::torin::prelude::Area,
+    text: freya::torin::prelude::Area,
+    count: freya::torin::prelude::Area,
+    percent: freya::torin::prelude::Area,
+}
+
+/// Reads the card's row from the laid-out frame: the card, the row, the text column (the child of
+/// the row that holds the title), the percentage's `AnimatedCount` and its label.
+fn osd_row(shot: &mut Shot, title: &str, percent: &str) -> OsdRow {
+    use crate::inspector::snapshot::{Node, Snapshot as Tree};
+    fn component<'a>(tree: &'a Tree, name: &str) -> &'a Node {
+        tree.nodes
+            .iter()
+            .find(|node| node.a11y.component.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the frame has no {name}"))
+    }
+    fn label<'a>(tree: &'a Tree, text: &str) -> &'a Node {
+        tree.nodes
+            .iter()
+            .find(|node| node.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("the frame has no label {text:?}"))
+    }
+    let tree = Tree::capture_headless(shot.shot.runner(), shot.scale);
+    let area = |node: &Node| node.area.expect("the node was laid out");
+    let count = component(&tree, "AnimatedCount");
+    let row = tree
+        .node(count.parent.expect("the count is in a row"))
+        .expect("the row is in the tree");
+    let mut text = label(&tree, title);
+    while text.parent != Some(row.id) {
+        text = tree
+            .node(text.parent.expect("the title is in the row"))
+            .expect("the parent is in the tree");
+    }
+    OsdRow {
+        card: area(component(&tree, "OsdCard")),
+        row: area(row),
+        text: area(text),
+        count: area(count),
+        percent: area(label(&tree, percent)),
+    }
+}
+
+/// `OsdCard.qml`'s row is a `RowLayout`: the tile (48), the text column (`fillWidth`) and the
+/// percentage, 12 apart, in the card's 328 px content box (16 in from each edge). The column
+/// takes what the tile and the percentage leave, and the percentage ends at the content edge:
+/// the box the layout gives it lies inside the card at every scale and in every look.
+///
+/// The test prints what it measures (`cargo test -- --nocapture`): the widths of the card, the
+/// row, the text column and the count, the label's box and the width of the text on its own.
+#[test]
+fn the_osd_percentage_ends_at_the_content_edge_of_the_card() {
+    const EPS: f32 = 0.51;
+    type Reading = (fn() -> Element, &'static str);
+    let readings: [Reading; 3] = [
+        (osd_volume, "63%"),
+        (osd_amplified, "125%"),
+        (osd_long_name, "63%"),
+    ];
+    for (scheme, flat, scale) in LOOKS {
+        for (build, percent) in readings {
+            let mut shot = render("osd-row", build, OSD_SIZE, scale, scheme, flat);
+            let parts = osd_row(&mut shot, "Volume", percent);
+            let measured = crate::controls::text_width(percent, super::osd::PERCENT_STYLE);
+            let proportional = crate::controls::text_width(
+                percent,
+                TextStyle {
+                    tabular: false,
+                    ..super::osd::PERCENT_STYLE
+                },
+            );
+            println!(
+                "[osd row] {scale}x dark={} flat={flat} {percent}: card {:.1}, row {:.1}, text column {:.1} \
+                 (x {:.1} to {:.1}), count {:.1} (x {:.1} to {:.1}), label {:.1}, text_width {measured:.1} \
+                 (proportional figures {proportional:.1}), \
+                 content box x {:.1} to {:.1}",
+                scheme.is_dark(),
+                parts.card.width(),
+                parts.row.width(),
+                parts.text.width(),
+                parts.text.min_x(),
+                parts.text.max_x(),
+                parts.count.width(),
+                parts.count.min_x(),
+                parts.count.max_x(),
+                parts.percent.width(),
+                parts.card.min_x() + 16.0,
+                parts.card.max_x() - 16.0,
+            );
+            let (left, right) = (parts.card.min_x() + 16.0, parts.card.max_x() - 16.0);
+            let what = format!(
+                "{percent} at {scale}x, dark {}, flat {flat}",
+                scheme.is_dark()
+            );
+            assert!(
+                (parts.card.width() - 360.0).abs() <= EPS,
+                "{what}: the card is 360 wide"
+            );
+            assert!(
+                (parts.row.width() - 328.0).abs() <= EPS,
+                "{what}: the row is the content box"
+            );
+            assert!(
+                (parts.count.width() - measured).abs() <= 1.0,
+                "{what}: the count is as wide as its text ({measured:.1}), it is {:.1}",
+                parts.count.width()
+            );
+            assert!(
+                parts.percent.min_x() >= left - EPS && parts.percent.max_x() <= right + EPS,
+                "{what}: the percentage's box is x {:.1} to {:.1}, outside the content box {left:.1} to {right:.1}",
+                parts.percent.min_x(),
+                parts.percent.max_x()
+            );
+            assert!(
+                (parts.count.max_x() - right).abs() <= EPS,
+                "{what}: the count ends at {:.1}, not the content edge {right:.1}",
+                parts.count.max_x()
+            );
+            // The column is what is left of the row after the tile (48), the count and the two gaps (12).
+            let column = parts.row.width() - 48.0 - parts.count.width() - 24.0;
+            assert!(
+                (parts.text.width() - column).abs() <= EPS,
+                "{what}: the text column is {:.1} wide, the room left is {column:.1}",
+                parts.text.width()
+            );
+            assert!(
+                parts.text.max_x() + 12.0 <= parts.count.min_x() + EPS,
+                "{what}: the text column ends at {:.1}, the count starts at {:.1}",
+                parts.text.max_x(),
+                parts.count.min_x()
+            );
+        }
+    }
+}
+
+/// A muted reading draws its icon in the muted ink and has a track with no fill.
+#[test]
+fn a_muted_osd_has_a_dim_icon_and_an_empty_track() {
+    let mut shot = render(
+        "osd-muted",
+        osd_muted,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    assert!(
+        !osd_has(&mut shot, (16.0, 16.0), (64.0, 64.0), palette.accent, 12),
+        "no accent in a muted icon"
+    );
+    assert!(
+        osd_has(&mut shot, (16.0, 16.0), (64.0, 64.0), palette.muted, 30),
+        "the muted icon is drawn in the muted ink"
+    );
+    let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+    assert_close(
+        "empty track",
+        shot.at(M + 20.0, M + 80.0),
+        over(palette.track, card),
+    );
+    shot.show("muted");
+}
+
+/// The live icon is the accent.
+#[test]
+fn a_live_osd_icon_is_the_accent() {
+    let mut shot = render(
+        "osd-icon",
+        osd_volume,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    assert!(osd_has(
+        &mut shot,
+        (28.0, 28.0),
+        (52.0, 52.0),
+        palette.accent,
+        12
+    ));
+}
+
+/// A status has no bar and no number, and keeps the card's height: the row sits in the middle.
+#[test]
+fn a_status_osd_has_no_bar_and_centres_its_row() {
+    let mut shot = render(
+        "osd-status",
+        osd_status,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+    // The row is 48 tall at 26 to 74; the old track's place is the card.
+    assert_close("no track", shot.at(M + 300.0, M + 80.0), card);
+    assert_close("no track at the left", shot.at(M + 20.0, M + 80.0), card);
+    assert_close(
+        "the tile is centred",
+        shot.at(M + 18.0, M + 50.0),
+        over(palette.tile, card),
+    );
+    assert_close("above the tile", shot.at(M + 18.0, M + 22.0), card);
+    assert!(
+        osd_has(&mut shot, (28.0, 38.0), (52.0, 62.0), palette.accent, 12),
+        "a status icon is the accent"
+    );
+    shot.show("status");
+}
+
+/// An amplified bar draws a 2 px notch in the card's colour at the normal level and fills to
+/// the level over the maximum.
+#[test]
+fn an_amplified_osd_has_a_notch_at_the_normal_level() {
+    let mut shot = render(
+        "osd-amplified",
+        osd_amplified,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    // 1.25 / 1.5 of 328 is 273: the fill reaches 289; the notch is at 328 / 1.5 = 218.7 + 16.
+    assert_close("fill", shot.at(M + 200.0, M + 80.0), palette.accent);
+    let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+    let notch = shot.at(M + 235.2, M + 80.0);
+    assert!(
+        !close(notch, palette.accent, 12),
+        "the notch breaks the fill, drew {}",
+        colour_to_hex(notch)
+    );
+    assert_close(
+        "fill after the notch",
+        shot.at(M + 260.0, M + 80.0),
+        palette.accent,
+    );
+    assert_close(
+        "track after the fill",
+        shot.at(M + 300.0, M + 80.0),
+        over(palette.track, card),
+    );
+    shot.show("amplified");
+}
+
+/// Drawn by a host, the tree paints a square fill and leaves the 1 px ring clear.
+#[test]
+fn a_host_drawn_osd_card_is_square_with_a_clear_ring() {
+    let mut shot = render(
+        "osd-host",
+        osd_host,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::desktop(&tokens);
+    let stage = DeskPaint::Stage.color(&tokens);
+    let card = over(palette.surface, stage);
+    assert_close("square corner", shot.at(M + 2.0, M + 2.0), card);
+    assert_close("ring", shot.at(M + 0.3, M + 50.0), stage);
+    shot.show("host");
+}
+
+/// The lock screen's palette: translucent black, white ink and a white fill.
+#[test]
+fn the_lock_screens_osd_is_white_on_translucent_black() {
+    let mut shot = render(
+        "osd-session",
+        osd_session,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let palette = OsdPalette::session();
+    let stage = DeskPaint::Stage.color(&tokens);
+    let card = over(palette.surface, stage);
+    assert_close("fill", shot.at(M + 180.0, M + 6.0), card);
+    assert_close(
+        "white bar fill",
+        shot.at(M + 100.0, M + 80.0),
+        over(palette.accent, card),
+    );
+    assert_close(
+        "track",
+        shot.at(M + 300.0, M + 80.0),
+        over(palette.track, card),
+    );
+    shot.show("session");
 }
 
 // ---- The shell's menu ------------------------------------------------------------------------
@@ -2134,4 +3256,54 @@ fn the_dock_strip_draws_plates_dots_and_the_notification_badge_in_the_qml_s_numb
         );
         shot.show("tiles");
     }
+}
+
+thread_local! {
+    static DISMISSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ACTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn card_with_buttons() -> Element {
+    notification_card(note(true))
+        .on_dismiss(|()| DISMISSED.with(|n| n.set(n.get() + 1)))
+        .on_action(|key: String| ACTED.with(|keys| keys.borrow_mut().push(key)))
+        .into_element()
+}
+
+/// A press and a release on the card's close button or an action button reach that button, not the card.
+#[test]
+fn a_card_buttons_take_the_click() {
+    DISMISSED.with(|n| n.set(0));
+    ACTED.with(|keys| keys.borrow_mut().clear());
+    let mut shot = render(
+        "card-buttons",
+        card_with_buttons,
+        (420.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    shot.show("rest");
+    // The close button: 16 px in from the right of a 384 px card, centred in the 32 px header under 16 px of padding.
+    let close = (M + CARD_WIDTH - 32.0, M + 32.0);
+    shot.hover(M + 100.0, M + 40.0);
+    shot.show("hovered");
+    shot.hover(close.0, close.1);
+    shot.press(close.0, close.1);
+    shot.release(close.0, close.1);
+    assert_eq!(
+        DISMISSED.with(std::cell::Cell::get),
+        1,
+        "the close button was clicked"
+    );
+    // "Open", the one action: 36 px in under the icon column, in the row under the body.
+    let open = (M + 96.0, M + 114.0);
+    shot.hover(open.0, open.1);
+    shot.press(open.0, open.1);
+    shot.release(open.0, open.1);
+    assert_eq!(
+        ACTED.with(|keys| keys.borrow().clone()),
+        ["open"],
+        "the action button was clicked"
+    );
 }

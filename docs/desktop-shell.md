@@ -122,11 +122,15 @@ each logical monitor from the compositor's monitor list and sends none while the
 compositor is unavailable. There is no producer for display or keyboard
 brightness: Gnoblin binds no brightness keys and reads no backlight.
 
-The OSD card is one component, `OsdCard.qml`. The desktop surface places it on
-each output above the dock. The lock screen places its own copy in the middle of
-each lock surface and handles the volume keys itself, because the desktop
-surface is hidden behind the lock and Gnoblin's key bindings do not run while
-locked. See [Volume keys and feedback](locking.md#volume-keys-and-feedback).
+The desktop's OSD is the Gnoblin plugin `shell/plugins/osd` (see `design/surfaces/osd.md`). It does not read the status
+daemon's socket: it follows the default output and input of Gnoblin's audio service by the same rule (a level step of more
+than 0.004 or a mute flip on the same default device, gathered over 50 ms), and shows one card on every output for 1.5 seconds. Other
+plugins and shortcuts ask for a card with the export `osd::show ICON LABEL [LEVEL [MAX]]`. It does not show the compositor's own
+OSD requests, which have no Gnoblin equivalent. The card is `bingux_ui::desktop::osd_card`.
+
+The lock screen still places its own copy of `OsdCard.qml` in the middle of each lock surface, fed by the status daemon's socket
+above, and handles the volume keys itself, because the desktop plugin is hidden behind the lock and Gnoblin's key bindings do not
+run while locked. See [Volume keys and feedback](locking.md#volume-keys-and-feedback).
 
 OSD records are transient. The daemon does not cache them. A new socket client
 receives only requests that arrive after its connection. The socket directory
@@ -162,27 +166,35 @@ uses `level / maxLevel`; the percentage uses `level * 100`, so amplified volume
 can correctly show values above 100%. A tick marks normal volume on amplified
 ranges. Negative levels or maxima represent status-only requests.
 
-The shell keeps one request per monitor and replaces it when the next request
-for that monitor arrives. It expires every request after 1.5 seconds, including
-a request whose output is not currently connected. The OSD surface has no
-keyboard focus and an empty pointer region. It cannot block an application
-input event.
+The lock screen keeps one request per monitor and replaces it when the next request for that monitor arrives. It expires every
+request after 1.5 seconds, including a request whose output is not currently connected. Its OSD has no keyboard focus and an
+empty pointer region, so it cannot block an application input event.
 
-The card sits above the dock and uses the shell's surface, radius, and accent.
-It is centred in the desktop area remaining beside the sidebar on that output,
-including while the sidebar opens or closes. Percentages use the same sliding
-counter as dock badges, rolling in the direction of the value change.
-It separates the control name, optional device or mute detail, percentage, and
-level bar. Opening uses the shared scale and fade motion; closing retains the
-content while fading without scaling. Repeated requests replace the content and
-restart the timeout. Reduced motion skips these animations.
+The lock screen's card (`OsdCard.qml`) uses the shell's surface, radius and accent. Percentages use the same sliding counter as
+the dock's badges, rolling in the direction of the value change. It separates the control name, optional device or mute detail,
+percentage and level bar. Opening uses the shared scale and fade motion; closing retains the content while fading without scaling.
+Repeated requests replace the content and restart the timeout. Reduced motion skips these animations.
+
+The desktop's card, the `osd` plugin, is the same design. It is 360 by 100 logical pixels, 120 px above the bottom edge of every
+output (the dock and the sidebar are not plugins yet, so it does not move for them). A card shown while another is up keeps the
+same card: its bar slides to the new level over 120 ms and its count rolls, and the 1.5 second clock restarts. It takes no input:
+a click goes through it. `design/surfaces/osd.md` has the geometry, tokens, motion and the differences from the QML that remain.
 
 ## Notification ownership
 
-Gnoblin disables its MessageTray UI in a Bingux session. The Bingux Quickshell
-process owns the desktop-notification service. It supports plain-text body
-content and notification actions. It does not advertise markup, hyperlinks,
-images, inline replies, action icons, or persistence for closed notifications.
+Gnoblin's services role owns `org.freedesktop.Notifications`, and the notifications plugin
+(`shell/plugins/notifications`, `design/surfaces/notifications.md`) is its UI: it asks the service to serve with actions, icons
+and persistence, and no markup, hyperlinks, body images or inline replies. A notification is a toast at the top right of the
+primary output and a card of the history centre, which the bar's bell opens. The plugin is configured under the name
+`bingux-notifications`, because `notifications` is Gnoblin's own block for the service, and Gnoblin's bundled toast plugin is
+turned off so that only one draws them:
+
+```kdl
+notification-toasts false
+bingux-notifications {
+    path "/usr/libexec/bingux/bingux-shell-notifications"
+}
+```
 
 The Control Centre uses the shared `ShellPopup` primitive, hosted in the same
 layer window as notifications. Opening it slides the existing notification
@@ -205,27 +217,22 @@ connections refresh while open and sort connected entries first, and the sound
 slider supports keyboard steps and wheel input. Clear all retains notification
 cards until their normal slide-out animation completes.
 
-All open notifications remain in a newest-first stack. The stack scrolls when
-it exceeds the screen height. Arrival does not hide or expire an older card.
-Normal toasts hide after 2.5 seconds (or a shorter requested timeout). Hiding or
-swiping away a desktop toast retains the notification in the control centre and
-its app's dock badge and menu preview. Clear controls in the centre or dock menu,
-Clear all, and application withdrawals remove retained notifications. A timeout
-of `0` keeps the desktop toast visible until hidden or closed.
-
-When an application replaces a notification ID, the shell keeps the card in its
-current stack position and calculates a new expiry from the
-replacement timeout.
-Open notifications are retained and replayed across Quickshell configuration
-reloads, including their actions and received timestamps. Replayed notifications
-receive a fresh timeout only if their toast was visible; archived notifications
-remain hidden until the control centre or app dock menu is opened.
-Cards show an icon column on the left and the app name, title, and body on the
-right. The received time appears at the top-right, replaced by a dismiss button
-while the card is hovered. A circular indicator fills as the timeout elapses
-and pauses on hover. Notifications without a timeout have no progress ring.
-The top-bar New notification button sends a preview through the same D-Bus
-notification service as applications.
+Toasts stack newest first, each its own card that slides in from the right over 420 ms and re-flows the others over 260 ms.
+A toast stays for the time to read it (at least 4 s, at most 20 s, longer if the sender asked; `0` keeps it) and pauses
+while the pointer is over it, pressed on it or swiping it. When its time is up, or it is swiped 48 px to the right or
+closed with its button, it goes to the history, where its card stays until it is dismissed, cleared, or the sender
+withdraws it. Opening the history archives every toast; Do Not Disturb (`org.gnome.desktop.notifications show-banners`)
+sends new notifications straight to the history. A replaced notification keeps its card and time and shows again.
+The history is kept in `$XDG_STATE_HOME/bingux/notifications/history.json` without buttons. Cards show the application's icon
+at the left and the name, summary and body at the right, the time at the top right (replaced by a dismiss button while the
+card is hovered) and, in a toast, a ring that fills as the time passes.
+The column of toasts scrolls with the wheel (160 px a notch) when it is taller than the output less 52 px, and
+each toast is cut to its output, so one sliding in from the right edge does not show on a neighbouring output. A toast that
+arrives while you have been away for two minutes stays until you dismiss it. Dragging the head of a collapsed stack sideways
+shows the card under it and rolls the count down by one; the history list scrolls under a maximum height; Clear all slides the
+cards out before it removes them. Clicking a card with no default action raises a window of the application or starts it.
+Other plugins reach it with `notifications::history` and `notifications::dnd` exports and the `bingux.panel.*` and
+`bingux.notifications.*` events. What differs from the Quickshell shell is listed in the surface page.
 Cards resolve the application name and missing icon from its desktop entry, with
 sender metadata as a fallback. Hovering anywhere on a card pauses its remaining
 expiry time, including over actions and the dismiss button. Expiry resumes when
@@ -636,7 +643,8 @@ wallpaper {
   `program` effects) shows the picture at once. `BINGUX_CONTINUING=1` skips the zoom.
 - Menu: right-click empty desktop. Open Terminal runs `xdg-terminal-exec`; Bingux Settings, Display Settings and Change
   Background… run `bingux-settings` (or `BINGUX_SETTINGS_BIN`) with no page, `display` and `background`. A program that is missing
-  gives a notification such as "Could not open Terminal". Escape and an outside click close the menu, and it opens on the output
+  gives a notification such as "Could not open Terminal". The card is the shell's menu (`bingux_ui::desktop::desk_menu`): Down
+  and Up light the rows, Enter or Space starts the lit one, Escape and an outside click close it, and it opens on the output
   that was clicked.
 
 ## Not Responding dialog

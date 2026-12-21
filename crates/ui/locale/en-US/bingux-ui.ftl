@@ -2417,3 +2417,47 @@ ui-compress-kind-videos = Videos
 ui-compress-kind-audio = Audio
 ui-compress-keep-format = Keep format
 ui-compress-codec-flac = FLAC (lossless)
+
+## Notifications (the toast and the history centre)
+
+# The name shown for a notification that has no application name or summary.
+ui-notification-default-title = Notification
+# Name of the button that dismisses one notification.
+ui-notification-dismiss = Dismiss notification
+# Spoken name of the time a notification arrived. $time (Text) - for example "Sat 20 Dec, 17:00".
+ui-notification-received = Received at { $time }
+# Name of the ring that shows how long a toast stays. $percent (Integer) - how much of the time has passed.
+ui-notification-timeout = Notification timeout, { NUMBER($percent, useGrouping: "false") }% elapsed
+# What follows the count on the toggle under the newest notification of a group.
+ui-notification-group-more = notifications · Show more
+# What follows the count on the toggle of an open group.
+ui-notification-group-less = notifications · Show less
+# Spoken name of the toggle of a closed group. $count (Integer) - how many the group has.
+ui-notification-group-expand = Show all { NUMBER($count, useGrouping: "false") } notifications
+# Spoken name of the toggle of an open group.
+ui-notification-group-collapse = Collapse notifications
+# Shown in the history centre when there are no notifications.
+ui-notification-empty = No notifications
+# The button that removes every notification from the history centre.
+ui-notification-clear-all = Clear all
+
+## The on-screen display (volume, microphone, brightness)
+
+# Title of the on-screen display when the volume changes.
+ui-osd-volume = Volume
+# Title of the on-screen display when the microphone's level or mute changes.
+ui-osd-microphone = Microphone
+# Title of the on-screen display when the screen's brightness changes.
+ui-osd-brightness = Brightness
+# Title of the on-screen display when the keyboard's backlight changes.
+ui-osd-keyboard-brightness = Keyboard brightness
+# Title of an on-screen display that names no control.
+ui-osd-system-control = System control
+# Title when a key did nothing and the display does not know which control it belongs to.
+ui-osd-action-unavailable = Action unavailable
+# Title when a key did nothing. $action (Text) - the control, such as Brightness.
+ui-osd-unavailable = { $action } unavailable
+# Under the title when the sound is muted.
+ui-osd-muted = Muted
+# The level of the on-screen display. $value (Integer) - the level in percent; it can pass 100.
+ui-osd-percent = { NUMBER($value, useGrouping: "false") }%

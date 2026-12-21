@@ -39,7 +39,7 @@ the QML for a surface is removed once its plugin passes the parity checks below.
 | `control-centre` | ControlCentre and ControlCentre\*, ControlRow, ControlSwitch, ControlGroupPreview, SessionPower (the power options page), HardwareDetails, ProcessorDetails, ServicesPanel, TailscalePage, SystemMetricsPopup, SystemPerformance, MetricGraph, ApplicationCatalog, FilterField                                                  | `desktop`                |
 | `dock`           | Dock and Dock\*, AppIcon, IconAccent, LaunchFeedback                                                                                                                                                                                                                                                                            | `desktop`                |
 | `notifications`  | NotificationState, NotificationStack, NotificationSurface, NotificationHistoryPopup, ShellNotifications, ShellNotice, SessionActivity (idle state that keeps notifications while away)                                                                                                                                          | `desktop`                |
-| `osd`            | OsdCard, OsdState, OsdSurface, SessionOsd (the lock screen's copy)                                                                                                                                                                                                                                                              | `desktop`, `lock`        |
+| `osd`            | OsdSurface, removed (OsdCard, OsdState and SessionOsd stay for the lock screen's copy until `lock` is ported)                                                                                                                                                                                                                   | `desktop`, `lock`        |
 | `search`         | SearchOverlay, SearchHost, SearchShell, SearchResult, SearchPreview, SearchSocket, SearchLaunchEffect, SearchGroups.js, Preview\*, DocumentPreviewRequest                                                                                                                                                                       | `popouts`                |
 | `switcher`       | WindowSwitcher, SwitcherHost, SwitcherShell                                                                                                                                                                                                                                                                                     | `popouts`                |
 | `lock`           | LockShell, LockAuthentication, SessionScreen, StatusBar (the lock screen's bar), `auth/` (its AuthCard uses SessionLink for "Try again")                                                                                                                                                                                        | `lock`                   |
@@ -100,6 +100,23 @@ The table is the starting map; each surface's agent reads its QML in full and co
   calendar, notifications) are on one output only, the one the QML bar picks. The host supports both, and each
   plugin's surface spec says which it uses. Showing the bar and dock on every output is a separate feature, not part
   of the port.
+- Plugins talk to each other with exports and events (`g.call_export`, `emit_event` and `on_event`), never with a private
+  channel. A panel that a bar control opens is asked for with the event `bingux.panel.request` (the panel's name,
+  `toggle`, `open` or `close`, the control's rectangle in global logical pixels and the output's connector); a panel that
+  opened or closed says so with `bingux.panel.opened` and `bingux.panel.closed` (its name), and every other panel closes on
+  `opened`. A plugin that owns a number the bar shows emits it as an event (`bingux.notifications.count`, `.archived`) and
+  exports an action for shortcuts (`notifications::history`, `notifications::dnd`). `design/surfaces/notifications.md` has
+  the exact lists.
+- A card that floats over the desktop (a toast) is a free card of the host: its own node, with no click catcher under it,
+  moved and animated by id. A menu is a popup with a catcher.
+- Every surface follows the desktop's colour scheme and accent live, as `Theme.qml` does, and a plugin does nothing for it.
+  `bingux-shell-host`'s `follow` (started by `start`) reads the two keys at start-up and again each time
+  `gsettings monitor org.gnome.desktop.interface`, the portal or `bingux.toml` says one may have changed (listeners
+  sleep, nothing polls), settles them like any bingux-ui window (a `BINGUX_COLOR_SCHEME` or `BINGUX_ACCENT` pin wins),
+  and wakes the shell; each embed root, a surface's or a popup's, takes the new scheme and accent on its next tick, and a
+  root made later starts with them. Only the scheme and accent are followed: `Theme.qml` follows nothing else of GNOME
+  (its reduced motion is `BINGUX_REDUCED_MOTION` or software rendering, fixed for the run, and it has no text scale). The
+  desktop's surfaces are dark in every scheme and the scheme changes only the accent (`desktop_scope`).
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
@@ -107,3 +124,55 @@ The table is the starting map; each surface's agent reads its QML in full and co
   runs under the desktop's Gnoblin. Both become bingux-ui Wayland clients in a later stage, and the Quickshell
   runtime (`shell/runtime`, `shell/quickshell-patches`) is removed only after both have moved. The sidebar terminal
   uses Freya's terminal through bingux-ui. QML shell extensions are not ported; Gnoblin plugins take their place.
+
+## Notifications
+
+The notifications plugin owns the history. A plugin that shows what is in it (the dock's badges and its menu cards) reads it
+through one export and one event, never from `history.json`.
+
+- **Export `bingux.notifications.apps`** takes no arguments and answers one JSON text. Ask it with `Host::call_export`: a
+  plugin that starts after the notifications plugin asks once when it starts, and events are not replayed to late
+  subscribers.
+- **Event `bingux.notifications.changed`** takes no arguments. It is emitted after every change of what the export would
+  answer: a notification arrives or replaces another, is dismissed or closed by its sender, is cleared, or the history is
+  restored. A change that leaves the answer as it was (a toast going to the history, an expiry that keeps the card) emits
+  nothing. The plugin emits it once more right after it registered the export, for a reader that asked before the export
+  existed. A reader calls the export again on each one.
+
+```json
+{
+    "version": 1,
+    "groups": [
+        {
+            "desktop_entry": "org.example.Mail",
+            "app_name": "Mail",
+            "unread": 3,
+            "latest": [
+                {
+                    "id": 41,
+                    "summary": "Re: lunch",
+                    "body": "Sure, 1pm.",
+                    "icon": "mail-unread",
+                    "time_ms": 1766300000000
+                }
+            ]
+        }
+    ]
+}
+```
+
+- One group for each distinct (`desktop_entry`, `app_name`) pair among the cards of the history. Both are the sender's own
+  strings, not normalised; `desktop_entry` is `""` when the sender gave none and `app_name` is `""` when it gave none. The
+  reader matches a tile by desktop entry first, then by exactly the application's name, and adds up the `unread` of every
+  group that matches.
+- `unread` is the number of cards of the group in the history (every card counts, as the QML's `allEntries` does).
+- `latest` holds at most 5 cards of the group, newest first: `id` (the notification service's id while it holds the
+  notification; a card restored from an earlier session has a number of at least 2^32 made from its key, the same for the
+  card's life), `summary` and `body` as plain text as stored (no markup), `icon` (an icon name, an absolute path or `""`)
+  and `time_ms` (Unix milliseconds).
+- Groups are ordered by their newest card, newest first. An empty history answers `{"version":1,"groups":[]}`.
+- A reader ignores keys it does not know. The plugin adds keys under the same `version` and raises it before it removes or
+  retypes one.
+
+The history centre is open (`notifications::history status` says `"open":true`) only once its popup is made and has the
+keyboard, so a key sent after the status says open is heard; a request to open it is served in the host's next turn.

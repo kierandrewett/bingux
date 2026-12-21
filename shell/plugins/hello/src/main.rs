@@ -1,6 +1,7 @@
 //! `hello`: a program plugin that exists to test `bingux-shell-host` in real sessions.
 //!
-//! It shows a bar along the top of every output with one menu button, drawn by bingux-ui. Clicking the button opens its
+//! It shows a bar along the top of every output with one menu button and a small swatch in the accent colour, drawn by
+//! bingux-ui. Both follow the desktop's colour scheme and accent as they change. Clicking the button opens its
 //! menu below it as a popup of the host: a card with rounded corners, a shadow, a border and the blur behind it. A click
 //! outside the menu or Escape closes it, and so does choosing an item.
 //!
@@ -42,9 +43,9 @@ const SHADOW: Rgba = Rgba::new(0, 0, 0, 110);
 mod bar {
     use bingux_ui::embed::view::{ChildrenExt, Component, ContainerSizeExt, IntoElement, rect};
     use bingux_ui::prelude::{hstack, menu_button, menu_item, menu_separator, use_tokens};
-    use bingux_ui::style::{Paint, S1, S2, Tw, bg, p};
+    use bingux_ui::style::{Dim, Paint, Radius, S1, S2, Tw, bg, h, p, rounded, w};
 
-    /// The bar: one menu button on the theme's background.
+    /// The bar: one menu button and the accent swatch on the theme's background.
     #[derive(Clone, PartialEq)]
     pub struct Bar {
         pub items: usize,
@@ -70,6 +71,15 @@ mod bar {
                 .expanded()
                 .tw(&tokens, &[bg(Paint::Bg), p(S1)])
                 .child(rect().child(menu_button("Hello", items)))
+                .child(rect().tw(
+                    &tokens,
+                    &[
+                        w(Dim::Box6),
+                        h(Dim::Box6),
+                        bg(Paint::Accent),
+                        rounded(Radius::Mark),
+                    ],
+                ))
         }
     }
 }

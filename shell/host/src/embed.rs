@@ -23,6 +23,7 @@ use bingux_ui::embed::{
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
+use crate::follow;
 use crate::look::{Caps, Look};
 use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
@@ -109,6 +110,10 @@ pub struct EmbedContent {
     secondary: bool,
     /// The backend whose pool this content keeps tidy (a surface's content: it is ticked when a kept root has idled too long).
     popups: Option<EmbedPopups>,
+    /// How the root looks now, when it has an appearance of its own: a popup's root reads its opener's.
+    appearance: Option<Appearance>,
+    /// How many appearances of the follower ([`crate::follow`]) the root has taken.
+    seen: u64,
 }
 
 impl EmbedContent {
@@ -120,9 +125,14 @@ impl EmbedContent {
         scale: f64,
         appearance: Appearance,
     ) -> Self {
-        let mut root = EmbedRoot::new(app, size, scale, appearance);
+        let seen = follow::generation();
+        let appearance = follow::overlay(appearance);
+        let mut root = EmbedRoot::new(app, size, scale, appearance.clone());
         root.settle(SETTLE);
-        Self::from_root(root)
+        let mut content = Self::from_root(root);
+        content.appearance = Some(appearance);
+        content.seen = seen;
+        content
     }
 
     /// A root that was made elsewhere (a popup's).
@@ -135,6 +145,35 @@ impl EmbedContent {
             restore: None,
             secondary: false,
             popups: None,
+            appearance: None,
+            seen: follow::generation(),
+        }
+    }
+
+    /// Gives the root the scheme and accent the follower has read since this content last looked ([`crate::follow`]). The
+    /// popups a kept root would show again are dropped with their stale frames.
+    fn take_appearance(&mut self) {
+        let Some((generation, live)) = follow::since(self.seen) else {
+            return;
+        };
+        self.seen = generation;
+        match &mut self.appearance {
+            Some(current) => {
+                if current.scheme != live.scheme || current.accent != live.accent {
+                    follow::take_followed(current, &live);
+                    self.root.set_appearance(current.clone());
+                }
+            }
+            // A popup's root reads its opener's tokens: it only has to draw again, once the opener has changed.
+            None => self.root.set_appearance(live),
+        }
+        self.restore = None;
+        self.painted.clear();
+        if let Some(inner) = self.pool.upgrade() {
+            inner.pool.borrow_mut().clear();
+        }
+        if let Some(popups) = &self.popups {
+            popups.inner.pool.borrow_mut().clear();
         }
     }
 
@@ -236,6 +275,7 @@ impl Content for EmbedContent {
     }
 
     fn tick(&mut self, now: Instant) {
+        self.take_appearance();
         self.root.tick(now);
         if let Some(popups) = &self.popups {
             popups.inner.prune(now);
@@ -319,25 +359,6 @@ struct PopupInfo {
 /// Decorates the content of a popup before the host takes it.
 type Wrap = Box<dyn Fn(Box<dyn Content>) -> Box<dyn Content>>;
 
-/// How a backend keeps its popups on the output: the room it leaves clear at each edge, and whether a popup that does not fit on
-/// the side it asked for goes to the other side of what it opens from (the default) or only slides along the edge.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Placement {
-    /// The room kept clear at the top, right, bottom and left of the output, in logical pixels.
-    pub safe: [f32; 4],
-    /// Whether a popup flips to the opposite side before it slides.
-    pub flip: bool,
-}
-
-impl Default for Placement {
-    fn default() -> Self {
-        Self {
-            safe: [0.0; 4],
-            flip: true,
-        }
-    }
-}
-
 /// The root of a popup that closed, with when it did.
 struct Kept {
     root: EmbedRoot,
@@ -368,7 +389,6 @@ struct Inner {
     roots: RefCell<HashMap<u64, RootInfo>>,
     popups: RefCell<HashMap<Token, PopupInfo>>,
     next: Cell<Token>,
-    placement: Cell<Placement>,
     /// Decorates the content of each popup the backend makes (a probe, for example).
     wrap: RefCell<Option<Wrap>>,
     /// The roots of popups that closed, in the order they closed: a menu that opens again takes its own back.
@@ -395,7 +415,6 @@ impl EmbedPopups {
                 popups: RefCell::default(),
                 next: Cell::new(1),
                 wrap: RefCell::new(None),
-                placement: Cell::new(Placement::default()),
                 pool: RefCell::default(),
             }),
         }
@@ -404,11 +423,6 @@ impl EmbedPopups {
     /// Makes `wrap` decorate the content of each popup this backend makes.
     pub fn set_wrap(&self, wrap: impl Fn(Box<dyn Content>) -> Box<dyn Content> + 'static) {
         *self.inner.wrap.borrow_mut() = Some(Box::new(wrap));
-    }
-
-    /// Keeps this backend's popups inside `placement`'s safe room, and flips them or not as it says.
-    pub fn set_placement(&self, placement: Placement) {
-        self.inner.placement.set(placement);
     }
 
     /// Says where the root `root_id` (of an [`EmbedContent`]) is: the node it draws in, and the output.
@@ -519,20 +533,17 @@ impl Inner {
             let info = roots.get(&root_id)?;
             (info.node, info.output.clone())
         };
-        let placement = self.placement.get();
-        let [top, right, bottom, left] = placement.safe;
         let bounds = UiRect {
-            x: output.x as f32 + left,
-            y: output.y as f32 + top,
-            width: (output.width as f32 - left - right).max(0.0),
-            height: (output.height as f32 - top - bottom).max(0.0),
+            x: output.x as f32,
+            y: output.y as f32,
+            width: output.width as f32,
+            height: output.height as f32,
         };
-        let mut asked = *request.placement();
-        if !placement.flip {
-            asked.adjust.flip_x = false;
-            asked.adjust.flip_y = false;
-        }
-        let card = resolve_popup(&asked, (origin.0 as f32, origin.1 as f32), bounds);
+        let card = resolve_popup(
+            request.placement(),
+            (origin.0 as f32, origin.1 as f32),
+            bounds,
+        );
         let rect = Rect::new(
             f64::from(card.x),
             f64::from(card.y),

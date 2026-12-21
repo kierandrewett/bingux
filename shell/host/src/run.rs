@@ -130,6 +130,8 @@ where
     shell.set_notify(Arc::new(move || {
         let _ = poster.post(|_| turn());
     }));
+    #[cfg(feature = "embed")]
+    crate::follow::start(shell.waker());
     build(&mut shell);
     RUNNING.with(|running| {
         *running.borrow_mut() = Some(Running {
