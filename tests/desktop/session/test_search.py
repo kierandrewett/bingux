@@ -232,6 +232,10 @@ def start(request, plugin_stack, artifact_root, binaries):
         sessions.append((session, stand_in))
         session.wait_until(lambda: plugin_state(session, "search") == "running", 30, "the search plugin to run")
         session.wait_until(lambda: plugin_state(session, "search-keys") == "running", 30, "the key plugin to run")
+        # A desktop's size: the card and the preview beside it (500 px, 12 px off the card) need more than the harness's 1024 px.
+        output = session._objects("output")[0]["id"]
+        session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
+        session.relayout()
         if stand_in is not None:
             # The plugin connects with a backoff while there is no socket: a query typed before it has connected is held back
             # until the connection is made, so the tests start once it has.
