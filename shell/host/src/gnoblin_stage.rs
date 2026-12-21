@@ -254,6 +254,10 @@ impl Stage for GnoblinStage {
         self.make("node", name, false)
     }
 
+    fn create_view(&mut self, name: &str) -> Result<Nid> {
+        self.make("view", name, false)
+    }
+
     fn insert_top(&mut self, node: Nid) -> Result<()> {
         let node = self.node(node)?;
         self.host.insert_on_top(node).map_err(|e| fail("insert", e))

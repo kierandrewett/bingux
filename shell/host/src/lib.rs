@@ -46,6 +46,6 @@ pub use placeholder::{Block, Placeholder};
 pub use run::start;
 pub use shell::{
     Band, Factory, Handle, Hooks, Motion, Outputs, PopupId, PopupMotion, PopupSpec, Shell,
-    SurfaceId, SurfaceSpec, Waker, Zoom,
+    SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
 };
 pub use stage::{Nid, OutputInfo, Rgba, Stage};

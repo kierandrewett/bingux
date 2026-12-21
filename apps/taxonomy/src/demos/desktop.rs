@@ -1066,3 +1066,159 @@ pub const MENU: &[Spec] = &[
         column.into_element()
     }),
 ];
+
+// ---- The window switcher, the dialog and the display label ---------------------
+
+/// The sizes of the windows of a strip: 16:9, a tall one and one that reports none.
+const STRIP_SIZES: [(f32, f32); 3] = [(1280.0, 720.0), (600.0, 800.0), (0.0, 0.0)];
+
+/// The cards of a strip, whose pictures are not there: the application's icon stands in for each.
+fn strip_cards() -> Vec<SwitcherCard> {
+    [
+        ("Terminal", "org.gnome.Console"),
+        ("Notes", "org.gnome.TextEditor"),
+        (
+            "A window with a rather long title that has to be cut",
+            "org.gnome.Nautilus",
+        ),
+    ]
+    .into_iter()
+    .map(|(title, icon)| {
+        let mut card = SwitcherCard::new(title, icon);
+        card.placeholder = true;
+        card
+    })
+    .collect()
+}
+
+/// The width of the output a specimen strip is laid out for: a strip is at most 40 % of its output wide
+/// (`WindowSwitcher.qml:45`), and the page's column leaves 383 px inside the stage, so a 900 px output gives a strip of at most
+/// 360 px. On a 1920 px output the strip would be wider than the column and the column would clip its cards.
+const STRIP_OUTPUT_WIDTH: f32 = 900.0;
+
+/// A strip of `cards` for windows of `sizes` on a `STRIP_OUTPUT_WIDTH` wide output, with card `selected` chosen.
+fn strip(cards: Vec<SwitcherCard>, sizes: &[(f32, f32)], selected: usize) -> Element {
+    window_switcher(
+        cards,
+        switcher_layout(sizes, Some(STRIP_OUTPUT_WIDTH)),
+        selected,
+    )
+    .animated(false)
+    .draw(ChromeDraw::Tree)
+    .into_element()
+}
+
+pub const SWITCHER: &[Spec] = &[
+    Spec::forced("Three windows, the second chosen", || {
+        on_stage(strip(strip_cards(), &STRIP_SIZES, 1))
+    }),
+    Spec::forced("The audio and the notification badges on the icon", || {
+        let mut cards = strip_cards();
+        cards[0].audio = true;
+        cards[1].notifications = 3;
+        on_stage(strip(cards, &STRIP_SIZES, 0))
+    }),
+    Spec::forced("Nine windows wrap into rows", || {
+        let cards = (1..=9)
+            .map(|number| {
+                let mut card = SwitcherCard::new(format!("Window {number}"), "org.gnome.Console");
+                card.placeholder = true;
+                card
+            })
+            .collect();
+        on_stage(strip(cards, &[(600.0, 800.0); 9], 4))
+    }),
+    Spec::forced("Flat palette: opaque, no shadow", || {
+        on_flat_stage(strip(strip_cards(), &STRIP_SIZES, 1))
+    }),
+];
+
+/// A dialog specimen's width: the page's column leaves 383 px inside the stage, and the shell's dialog is 420 (480 for the
+/// introduction), so the specimens are narrower than the card is.
+const DIALOG_SPECIMEN_WIDTH: f32 = 380.0;
+
+pub const DIALOG: &[Spec] = &[
+    Spec::forced("A danger dialog: the safe button has the keyboard", || {
+        on_stage(
+            desk_dialog(
+                "\u{201c}Notes\u{201d} is not responding",
+                "You can wait for it to respond, or force it to quit. Unsaved work in this application is lost.",
+            )
+            .danger()
+            .secondary("Wait", |()| {})
+            .primary("Force Quit", |()| {})
+            // ui-lint: allow(the specimen fits the page's column)
+            .width(DIALOG_SPECIMEN_WIDTH)
+            .draw(ChromeDraw::Tree),
+        )
+    }),
+    Spec::forced("A disabled primary button", || {
+        on_stage(
+            desk_dialog(
+                "Save the changes?",
+                "They are lost if you close without saving.",
+            )
+            .secondary("Cancel", |()| {})
+            .primary("Save", |()| {})
+            .primary_enabled(false)
+            // ui-lint: allow(the specimen fits the page's column)
+            .width(DIALOG_SPECIMEN_WIDTH)
+            .draw(ChromeDraw::Tree),
+        )
+    }),
+    Spec::forced("A list of shortcuts, as the first-login card has", || {
+        on_stage(
+            desk_dialog(
+                "Welcome to Bingux",
+                "These shortcuts are set up for this desktop. You can open this again from Settings.",
+            )
+            .rows([
+                ("Super", "Tap on its own to open search for apps, files and settings."),
+                ("Alt + Tab", "Switch windows. Add Shift to go backwards."),
+                ("Right-click wallpaper", "Change the background or display settings."),
+            ])
+            .secondary("Open Settings", |()| {})
+            .primary("Got it", |()| {})
+            // ui-lint: allow(the specimen fits the page's column, 383 px inside the stage, the card is 420 or 480 in the shell)
+            .width(DIALOG_SPECIMEN_WIDTH)
+            .draw(ChromeDraw::Tree),
+        )
+    }),
+    Spec::forced(
+        "A title and a body and no buttons: the move and resize hint",
+        || {
+            on_stage(
+                desk_dialog(
+                    "Move",
+                    "Arrow keys move the window. Return keeps it, Escape puts it back.",
+                )
+                // ui-lint: allow(the specimen fits the page's column)
+                .width(DIALOG_SPECIMEN_WIDTH)
+                .draw(ChromeDraw::Tree),
+            )
+        },
+    ),
+    Spec::forced("Flat palette: opaque, no shadow", || {
+        on_flat_stage(
+            desk_dialog("Quit the application?", "Unsaved work is lost.")
+                .danger()
+                .secondary("Wait", |()| {})
+                .primary("Force Quit", |()| {})
+                // ui-lint: allow(the specimen fits the page's column)
+                .width(DIALOG_SPECIMEN_WIDTH)
+                .draw(ChromeDraw::Tree),
+        )
+    }),
+];
+
+pub const LABEL: &[Spec] = &[
+    Spec::forced("A number over a connector's name", || {
+        on_stage(display_label(1, "HDMI-A-1").draw(ChromeDraw::Tree))
+    }),
+    Spec::forced("Two digits and a long name widen the card", || {
+        on_stage(display_label(12, "DisplayPort-1-long-name").draw(ChromeDraw::Tree))
+    }),
+    Spec::forced("Flat palette: opaque, no shadow", || {
+        on_flat_stage(display_label(2, "DP-1").draw(ChromeDraw::Tree))
+    }),
+];
