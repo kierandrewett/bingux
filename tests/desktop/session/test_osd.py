@@ -264,6 +264,44 @@ def test_a_second_record_replaces_the_first_and_restarts_the_clock(start):
     session.wait_until(lambda: changed_box(blank, session.capture().pixels) is None, 6, "the card to go", interval=0.3)
 
 
+def fill_pixels(shot, box) -> int:
+    """How many of the bar track's 328 px are drawn in the accent, read from the middle of the track."""
+    x0, y0, _, _ = box
+    row = shot.pixels[y0 + 1 + 80, x0 + 1 + 16 : x0 + 1 + 16 + 328, :3].astype(int)
+    return int((row[:, 2] > row[:, 0] + 40).sum())
+
+
+def test_one_card_on_show_follows_every_reading_it_is_given(start):
+    """Volume up in steps, then muted, then the microphone, each asked for while the card of the one before is still up.
+
+    The card is one card throughout (the clock restarts, nothing leaves), so the bar and the count have to move from the old
+    reading to the new one. The bar's fill is measured after its 120 ms slide; the screenshots are for the eye (the count is
+    text, and is looked at in them).
+    """
+    session = start()
+    blank = session.settled().pixels.copy()
+    steps = [
+        ("audio-volume-low-symbolic", "Speakers", 0.2),
+        ("audio-volume-low-symbolic", "Speakers", 0.35),
+        ("audio-volume-medium-symbolic", "Speakers", 0.5),
+        ("audio-volume-medium-symbolic", "Speakers", 0.65),
+        ("audio-volume-high-symbolic", "Speakers", 0.8),
+        ("audio-volume-muted-symbolic", "Speakers", 0.0),
+        ("microphone-sensitivity-medium-symbolic", "Microphone", 0.63),
+    ]
+    box = None
+    for index, (icon, label, level) in enumerate(steps):
+        show(session, icon, label, level, 1.0)
+        time.sleep(0.6)
+        shot = session.capture()
+        box = changed_box(blank, shot.pixels)
+        assert box is not None, f"step {index}: the card is still up"
+        session.screenshot(f"reading-{index}-{int(level * 100)}")
+        filled = fill_pixels(shot, box)
+        assert abs(filled - level * 328) <= 8, f"step {index} ({icon}, {level}): {filled} of 328 px are filled"
+    session.log_report().assert_clean()
+
+
 def test_reduced_motion_shows_the_card_whole_at_once(start):
     session = start(env={"BINGUX_REDUCED_MOTION": "1"})
     blank = session.settled().pixels.copy()
