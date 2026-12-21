@@ -1,0 +1,391 @@
+"""The top bar plugin in a real Gnoblin session (design/surfaces/top-bar.md).
+
+Each test starts its own headless Gnoblin with the `top-bar` plugin and `panel-peer`, a stand-in for the plugins that own the other
+panels (`shell/tools/panel-peer`): it records every `bingux.panel.request` the bar sends and emits `bingux.panel.opened` and
+`closed` on request, which is how a panel of another plugin would close the bar's own popups. What is checked is read from
+screenshots (the pill behind a hovered or pressed control, the tooltip, a popup card) and from what the peer heard.
+
+The controls are found from the reference geometry, the offsets of each control's middle from the output's right edge (the left
+edge for the search button): the bar is 32 px high and the reference's 1920 px bar puts the bell at 25 px, the Control Centre
+cluster at 106 px, the keyboard layout at 190 px and the metrics readout at 310 px from the right.
+
+Differences from the QML shell that remain (the parity pairs are kept outside the repository, with an index), each with its
+reason, are listed in `DIFFERENCES` below and checked by nothing: they are what the pairs show.
+"""
+
+from __future__ import annotations
+
+import stat
+import time
+
+import pytest
+from bxdesktop import Session
+from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.metricsfeed import MetricsFeed
+
+pytestmark = pytest.mark.needs_gnoblin
+
+BAR_HEIGHT = 32
+
+# Offsets of each control's middle: from the right edge (negative) or the left edge (positive), and from the output's middle.
+RIGHT = {"bell": 24, "cluster": 78, "keyboard": 135, "metrics": 260}
+LEFT = {"search": 24}
+
+DIFFERENCES: list[str] = []
+
+
+@pytest.fixture(scope="module")
+def binaries(plugin_stack):
+    bar = plugin_stack.shell_binary("bingux-shell-top-bar")
+    peer = plugin_stack.shell_binary("bingux-test-panel-peer")
+    if bar is None or peer is None:
+        pytest.skip(
+            "bingux-shell-top-bar or bingux-test-panel-peer is not built: `cargo build --manifest-path shell/Cargo.toml` "
+            "and set BINGUX_SHELL_TARGET"
+        )
+    return bar, peer
+
+
+class Launcher:
+    """Starts sessions with the bar and the peer, and stops every one it made."""
+
+    def __init__(self, config, stack, artifacts, binaries):
+        self.config, self.stack, self.artifacts, self.binaries = config, stack, artifacts, binaries
+        self.sessions: list[Session] = []
+        self.feeds: list[MetricsFeed] = []
+
+    def start(self, label: str, files: dict[str, bytes | str] | None = None) -> Session:
+        bar, peer = self.binaries
+        session = Session(
+            self.stack,
+            self.artifacts / label,
+            name=label,
+            gpu=self.config.getoption("--gpu"),
+            desktop="plugins",
+            config=SessionConfig(
+                renderer=self.config.getoption("--renderer"),
+                plugins=(Block("safe-areas", switch=True), program_plugin("top-bar", bar), program_plugin("panel-peer", peer)),
+            ),
+            services=(),
+            home_files=files or {},
+        )
+        self.sessions.append(session)
+        session.start()
+        # What the machine would tell the bar: the status daemon's feed (CPU, memory, keyboard layouts) and a connected Wi-Fi link.
+        feed = MetricsFeed(session.root / "run" / "bingux" / "metrics-v1.sock")
+        feed.start()
+        self.feeds.append(feed)
+        session.feed = feed
+        fake_program(session, "nmcli", "echo wlan0:wifi:connected")
+        session.wait_until(lambda: plugin_state(session, "top-bar") == "running", 30, "the top-bar plugin to run")
+        session.wait_until(lambda: plugin_state(session, "panel-peer") == "running", 30, "the panel peer to run")
+        warm(session)
+        return session
+
+    def close(self) -> None:
+        for feed in self.feeds:
+            feed.close()
+        for session in self.sessions:
+            session.stop()
+            assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+@pytest.fixture
+def start(request, plugin_stack, artifact_root, binaries):
+    """A function that starts a session with the bar and the peer; every session it made is stopped afterwards."""
+    launcher = Launcher(request.config, plugin_stack, artifact_root, binaries)
+    yield lambda name="": launcher.start(f"top-bar-{request.node.name}{name}")
+    launcher.close()
+
+
+@pytest.fixture(scope="module")
+def shared(request, plugin_stack, artifact_root, binaries):
+    """One session for the tests that only look: the bar at rest, hovered and pressed."""
+    launcher = Launcher(request.config, plugin_stack, artifact_root, binaries)
+    yield launcher.start("top-bar-shared")
+    launcher.close()
+
+
+def warm(session: Session) -> None:
+    """Waits until the bar has what a running desktop has: the Wi-Fi link read, and ten seconds of CPU history, which is when
+    the readout draws its graph and the controls to its left move. Then the bar stops changing."""
+    session.wait_until(lambda: session.capture().distinct_colours((width_of(session) - 90, 0, width_of(session) - 66, 32)) > 3, 30, "the Wi-Fi icon", interval=0.5)
+    time.sleep(max(0.0, 13 - (time.time() - session.feed.started)))
+    session.move(width_of(session) // 2, session.size[3] // 2)
+    time.sleep(1.0)
+
+
+def pill_level(shot, session: Session, control: str) -> float:
+    """How light the pill behind `control` is: a strip along its top, above the content, which the readout's moving graph never
+    reaches. The bar is dark, a hovered pill is lighter and a pressed one lighter again."""
+    x, _ = centre(session, control)
+    half = 20 if control == "metrics" else 10
+    return float(shot.region((x - half, 6, x + half, 9)).mean())
+
+
+def plugin_state(session: Session, name: str) -> str | None:
+    rows = session._gnoblin_json("plugin", "list")
+    return next((row for row in rows if row["name"] == name), {}).get("state")
+
+
+def fake_program(session: Session, name: str, body: str) -> None:
+    """A program in the session's PATH (`/tmp/bin`)."""
+    program = session.root / "tmp" / "bin" / name
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.write_text(f"#!/bin/sh\n{body}\n")
+    program.chmod(program.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def width_of(session: Session) -> int:
+    return session.size[2]
+
+
+def centre(session: Session, control: str) -> tuple[int, int]:
+    """The middle of `control` in global logical pixels."""
+    left, top, width, _ = session.size
+    if control in LEFT:
+        return left + LEFT[control], top + BAR_HEIGHT // 2
+    if control == "clock":
+        return left + width // 2, top + BAR_HEIGHT // 2
+    return left + width - RIGHT[control], top + BAR_HEIGHT // 2
+
+
+def control_box(session: Session, control: str, half: int = 20) -> tuple[int, int, int, int]:
+    x, y = centre(session, control)
+    return (x - half, 0, x + half, BAR_HEIGHT)
+
+
+def bar_box(session: Session) -> tuple[int, int, int, int]:
+    return (0, 0, width_of(session), BAR_HEIGHT)
+
+
+def below_bar(session: Session) -> tuple[int, int, int, int]:
+    return (0, BAR_HEIGHT + 2, width_of(session), session.size[3])
+
+
+def peer(session: Session, function: str, *args: str) -> str:
+    return session.gnoblinctl("plugin", "call", f"peer::{function}", *args).strip()
+
+
+def requests(session: Session) -> list[list[str]]:
+    """The panel requests the peer heard since it was last asked, each as its words (panel, action, x, y, w, h, output)."""
+    text = peer(session, "requests")
+    return [line.split() for line in text.splitlines() if line.strip()]
+
+
+def idle(session: Session):
+    """The bar at rest with the pointer away from it. (It never stops changing: the readout's graph scrolls with the clock.)"""
+    session.move(width_of(session) // 2, session.size[3] // 2)
+    time.sleep(0.6)
+    return session.capture()
+
+
+def wait_for_tooltip(session: Session, before, control: str, timeout: float = 6.0):
+    """A screenshot once a card has appeared under `control` (the tooltip's delay is 500 ms)."""
+    x, _ = centre(session, control)
+    region = (max(0, x - 200), BAR_HEIGHT + 2, min(width_of(session), x + 200), BAR_HEIGHT + 90)
+
+    def shown():
+        shot = session.capture()
+        return shot if shot.changed_fraction(before, region) > 0.01 else None
+
+    return session.wait_until(shown, timeout, f"the tooltip of {control}", interval=0.2)
+
+
+def popup_shot(session: Session, before):
+    """A screenshot once something has appeared under the bar, and stopped moving."""
+
+    def shown():
+        return session.capture().changed_fraction(before, below_bar(session)) > 0.002
+
+    session.wait_until(shown, 10, "a popup under the bar", interval=0.2)
+    return session.settled(below_bar(session), quiet=0.6)
+
+
+def gone(session: Session, before, timeout: float = 6.0):
+    def closed():
+        return session.capture().changed_fraction(before, below_bar(session)) < 0.0005
+
+    session.wait_until(closed, timeout, "the popup to close", interval=0.2)
+
+
+# ---- the idle bar -----------------------------------------------------------------------------------------------------------
+
+
+def test_the_idle_bar_is_32_px_high_with_the_search_button_the_clock_and_the_indicators(shared):
+    session = shared
+    shot = idle(session)
+    session.screenshot("idle")
+    assert not shot.is_blank(bar_box(session)), "the bar is drawn"
+    assert shot.is_blank((0, BAR_HEIGHT + 4, width_of(session), 120)), "nothing is drawn under the bar"
+    # Search button at the left, the clock in the middle, the indicator cluster and the bell at the right.
+    for control in ("search", "clock", "metrics", "keyboard", "cluster", "bell"):
+        assert shot.distinct_colours(control_box(session, control, 10)) > 3, f"{control} draws something"
+    session.log_report().assert_clean()
+
+
+# ---- hover and pressed, with the tooltip -------------------------------------------------------------------------------------
+
+TOOLTIPS = {"bell": True, "clock": False, "cluster": True, "keyboard": True, "metrics": True, "search": False}
+
+
+@pytest.mark.parametrize("control", list(TOOLTIPS))
+def test_hovering_a_control_lights_its_pill_and_shows_its_tooltip_where_the_qml_does(shared, control):
+    session = shared
+    before = idle(session)
+    x, y = centre(session, control)
+    session.move(x, y)
+    time.sleep(0.4)
+    lit = session.capture()
+    session.screenshot(f"hover-{control}")
+    assert pill_level(lit, session, control) > pill_level(before, session, control) + 3, "the pill appears behind the control"
+    if TOOLTIPS[control]:
+        shot = wait_for_tooltip(session, before, control)
+        shot = session.settled(below_bar(session), quiet=0.6)
+        session.screenshot(f"hover-{control}-tooltip")
+        assert pill_level(shot, session, control) > pill_level(before, session, control) + 3, "the pill stays while the tooltip shows"
+    else:
+        time.sleep(0.9)
+        assert session.capture().changed_fraction(before, below_bar(session)) < 0.0005, f"{control} has no tooltip"
+    session.move(width_of(session) // 2, session.size[3] // 2)
+    time.sleep(0.6)
+    session.log_report().assert_clean()
+
+
+@pytest.mark.parametrize("control", list(TOOLTIPS))
+def test_pressing_a_control_lightens_its_pill_further(shared, control):
+    session = shared
+    before = idle(session)
+    x, y = centre(session, control)
+    session.move(x, y)
+    time.sleep(0.4)
+    hovered = session.capture()
+    session._pointer.send("press left")
+    time.sleep(0.4)
+    pressed = session.capture()
+    session.screenshot(f"pressed-{control}")
+    # Let go away from the control, so nothing opens.
+    session.move(width_of(session) // 2, session.size[3] // 2)
+    session._pointer.send("release left")
+    time.sleep(0.5)
+    level = lambda shot: pill_level(shot, session, control)  # noqa: E731
+    assert level(hovered) > level(before) + 3
+    assert level(pressed) > level(hovered) + 1, "the pill is lighter pressed than hovered"
+    session.log_report().assert_clean()
+
+
+# ---- the popups the bar owns ------------------------------------------------------------------------------------------------
+
+OWN_POPUPS = ["clock", "metrics"]
+
+
+def open_popup(session: Session, control: str, name: str):
+    before = idle(session)
+    session.click(*centre(session, control))
+    shot = popup_shot(session, before)
+    session.screenshot(name)
+    return before, shot
+
+
+@pytest.mark.parametrize("control", OWN_POPUPS)
+def test_a_click_opens_the_popup_and_the_same_control_closes_it(start, control):
+    session = start()
+    before, _ = open_popup(session, control, f"popup-{control}")
+    session.click(*centre(session, control))
+    gone(session, before)
+    session.screenshot(f"popup-{control}-closed")
+    session.log_report().assert_clean()
+
+
+@pytest.mark.parametrize("control", OWN_POPUPS)
+def test_escape_closes_the_popup(start, control):
+    session = start()
+    before, _ = open_popup(session, control, f"popup-{control}")
+    session.key("Escape")
+    gone(session, before)
+    session.log_report().assert_clean()
+
+
+@pytest.mark.parametrize("control", OWN_POPUPS)
+def test_a_click_outside_the_popup_closes_it(start, control):
+    session = start()
+    before, _ = open_popup(session, control, f"popup-{control}")
+    session.click(width_of(session) // 2, session.size[3] - 40)
+    gone(session, before)
+    session.log_report().assert_clean()
+
+
+# ---- the other panels -------------------------------------------------------------------------------------------------------
+
+PANELS = {"bell": "notifications", "cluster": "controls", "keyboard": "keyboard", "search": "search"}
+
+
+@pytest.mark.parametrize("control", list(PANELS))
+def test_a_control_of_another_plugins_panel_asks_for_it_with_the_controls_rectangle(start, control):
+    session = start()
+    idle(session)
+    requests(session)
+    session.click(*centre(session, control))
+    heard = session.wait_until(lambda: requests(session), 10, f"the {control} request")
+    panel, action, x, y, width, height, output = heard[0]
+    assert (panel, action) == (PANELS[control], "toggle")
+    middle = centre(session, control)[0]
+    assert float(x) <= middle <= float(x) + float(width), "the rectangle holds the control's middle"
+    assert 0 <= float(y) and float(y) + float(height) <= BAR_HEIGHT + 1, "and lies in the bar"
+    assert output, "and names the output"
+    session.log_report().assert_clean()
+
+
+@pytest.mark.parametrize("control", OWN_POPUPS)
+def test_a_panel_another_plugin_opened_closes_the_popup(start, control):
+    session = start()
+    before, _ = open_popup(session, control, f"popup-{control}")
+    peer(session, "opened", "controls")
+    gone(session, before)
+    session.screenshot(f"popup-{control}-replaced")
+    session.log_report().assert_clean()
+
+
+def test_the_control_of_a_panel_another_plugin_opened_looks_selected_until_it_closes(start):
+    session = start()
+    before = idle(session)
+    peer(session, "opened", "notifications")
+    lit = session.settled(bar_box(session), quiet=0.6)
+    session.screenshot("selected-bell")
+    assert lit.changed_fraction(before, control_box(session, "bell", 16)) > 0.02
+    peer(session, "closed", "notifications")
+    after = session.settled(bar_box(session), quiet=0.6)
+    assert after.changed_fraction(before, control_box(session, "bell", 16)) < 0.005
+    session.log_report().assert_clean()
+
+
+def test_the_bar_s_popup_closes_the_one_that_was_open_before_it(start):
+    session = start()
+    before, first = open_popup(session, "clock", "popup-clock")
+    session.click(*centre(session, "metrics"))
+    shot = session.settled(below_bar(session), quiet=0.6)
+    session.screenshot("popup-metrics-after-calendar")
+    assert shot.changed_fraction(first, below_bar(session)) > 0.01, "the metrics popup replaced the calendar"
+    session.log_report().assert_clean()
+
+
+# ---- the tooltip follows the words ------------------------------------------------------------------------------------------
+
+
+def test_a_tooltip_whose_words_change_while_the_pointer_rests_shows_the_new_ones(start):
+    session = start()
+    before = idle(session)
+    x, y = centre(session, "bell")
+    session.move(x, y)
+    first = wait_for_tooltip(session, before, "bell")
+    session.screenshot("bell-tooltip-0")
+    time.sleep(0.5)
+    peer(session, "count", "3")
+
+    def changed():
+        shot = session.capture()
+        return shot if shot.changed_fraction(first, (x - 200, BAR_HEIGHT + 2, x + 40, BAR_HEIGHT + 90)) > 0.002 else None
+
+    session.wait_until(changed, 6, "the tooltip to say 3 unread notifications", interval=0.2)
+    session.screenshot("bell-tooltip-3")
+    session.log_report().assert_clean()

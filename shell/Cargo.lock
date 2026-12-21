@@ -444,6 +444,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-top-bar"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-sni",
+ "bingux-system",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zbus",
+]
+
+[[package]]
 name = "bingux-shell-wallpaper"
 version = "0.1.0"
 dependencies = [
@@ -460,11 +479,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-sni"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "bingux-system",
+ "futures-lite",
+ "serde",
+ "zbus",
+]
+
+[[package]]
+name = "bingux-system"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "futures-lite",
+ "libc",
+ "serde",
+ "serde_json",
+ "zbus",
+]
+
+[[package]]
 name = "bingux-test-output"
 version = "0.1.0"
 dependencies = [
  "gnoblin-client",
  "gnoblin-proto",
+]
+
+[[package]]
+name = "bingux-test-panel-peer"
+version = "0.1.0"
+dependencies = [
+ "gnoblin",
 ]
 
 [[package]]
