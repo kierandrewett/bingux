@@ -171,6 +171,27 @@ fn a_session_action_fades_the_overlay_in_over_300_ms_along_in_out_cubic() {
 }
 
 #[test]
+fn a_session_action_puts_the_overlay_over_the_card_so_the_whole_screen_goes_black() {
+    let (mut rig, plugin, _hub) = setup(&one_output());
+    let fade = rig.node("bingux-session-fade DP-1");
+    plugin.open_on(OUTPUT, Some(Rect::new(1800.0, 0.0, 71.0, 32.0)));
+    rig.turn();
+    let order = |rig: &Rig| rig.comp.children(gnoblin_testkit::compositor::ROOT);
+    assert_ne!(
+        order(&rig).last(),
+        Some(&fade.0),
+        "the card's popup is made after the overlay, so it is over it until a session action starts"
+    );
+    Actions::session_run(plugin.as_ref(), SessionAction::Reboot);
+    rig.turn();
+    assert_eq!(
+        order(&rig).last(),
+        Some(&fade.0),
+        "the overlay is raised over the card"
+    );
+}
+
+#[test]
 fn a_refused_session_request_brings_the_screen_back_and_says_so() {
     let (mut rig, plugin, hub) = setup(&one_output());
     // `gnoblinctl` is not on the test machine's path, so the request fails at once.

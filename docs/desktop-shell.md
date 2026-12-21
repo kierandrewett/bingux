@@ -660,10 +660,12 @@ control-centre {
   `privacy.public_ip_lookup` is on; Keep Awake holds `gnome-session-inhibit` (or `BINGUX_SESSION_INHIBIT`, or `systemd-inhibit`).
 - Tiles: `desktop.control_centre` (the five optional tiles) and `desktop.control_order` in `bingux.toml`; while the first is unset
   the Customise page writes `controls.json` in `$XDG_STATE_HOME/bingux/control-centre`.
-- Power options: Suspend, Log Out, Restart and Shut Down ask for a confirmation, then fade each output to black over 300 ms,
-  wait 50 ms and run `gnoblinctl session <suspend|logout|reboot|poweroff>`. A refused request brings the screen back and says
-  "Could not complete this request. Try again."
-- Motion: the card fades in over 160 ms and out over 120 ms; pages slide 12 px over 160 ms. `BINGUX_REDUCED_MOTION=1` skips both.
+- Power options: Suspend, Log Out, Restart and Shut Down ask for a confirmation, then fade each output to black over 300 ms (the
+  overlay comes over the card too), wait 50 ms and run `gnoblinctl session <suspend|logout|reboot|poweroff>` (`BINGUX_GNOBLINCTL`
+  names another program). A refused request brings the screen back and says "Could not complete this request. Try again."
+- Motion: the card fades in over 160 ms and grows from 0.9 about the middle of its top edge, and fades out over 120 ms; pages
+  slide 12 px over 160 ms; the card's height follows its page over 180 ms once it has opened. `BINGUX_REDUCED_MOTION=1` skips all
+  of it.
 
 ## Not Responding dialog
 

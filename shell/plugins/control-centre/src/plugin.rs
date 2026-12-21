@@ -151,7 +151,8 @@ pub struct Plugin {
     prefs_configured: Cell<bool>,
     awake: RefCell<Option<Child>>,
     scan: RefCell<Option<Arc<AtomicBool>>>,
-    fades: RefCell<Vec<Nid>>,
+    /// The black overlay of each output: the node a motion is played on and the node that sits in the band.
+    fades: RefCell<Vec<(Nid, Nid)>>,
     run: RefCell<Option<Run>>,
     outcome: (Sender<bool>, Receiver<bool>),
     last: RefCell<Timers>,
@@ -249,7 +250,7 @@ impl Plugin {
         shell.add_surface(
             spec,
             Box::new(move |attach: &Attach| -> Box<dyn Content> {
-                plugin.fades.borrow_mut().push(attach.node);
+                plugin.fades.borrow_mut().push((attach.node, attach.stack));
                 attach.handle.set_number(attach.node, "opacity", 0.0);
                 Box::new(Placeholder::new(
                     Rgba::new(0, 0, 0, 255),
@@ -697,7 +698,7 @@ impl Plugin {
 
     fn fade_to(&self, opacity: f64, seconds: f64, curve: Curve) {
         let Some(handle) = self.handle() else { return };
-        for node in self.fades.borrow().iter() {
+        for (node, _) in self.fades.borrow().iter() {
             handle.animate(
                 *node,
                 Motion {
@@ -742,7 +743,7 @@ impl Plugin {
             current.deadline = Some(now + RECOVER);
             let (tx, action) = (self.outcome.0.clone(), current.action);
             std::thread::spawn(move || {
-                let ok = Command::new("gnoblinctl")
+                let ok = Command::new(session_program())
                     .args(["session", action.verb()])
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
@@ -1181,6 +1182,13 @@ impl Actions for Plugin {
             view.session.busy = true;
             view.session.error.clear();
         });
+        // The card is a popup of the same band and sits over the surfaces made before it: the overlay comes over it, so the
+        // whole screen goes black as it does in the QML (where the overlay window is made after the card's).
+        if let Some(handle) = self.handle() {
+            for (_, stack) in self.fades.borrow().iter() {
+                handle.raise(*stack);
+            }
+        }
         self.fade_to(1.0, FADE_OUT.as_secs_f64(), Curve::InOutCubic);
         *self.run.borrow_mut() = Some(Run {
             action,
@@ -1346,6 +1354,14 @@ impl Content for Keyed {
     fn wants_keyboard(&self) -> bool {
         self.inner.wants_keyboard()
     }
+}
+
+/// The program that makes a session request: `$BINGUX_GNOBLINCTL`, else `gnoblinctl` from the search path.
+fn session_program() -> String {
+    std::env::var("BINGUX_GNOBLINCTL")
+        .ok()
+        .filter(|program| !program.is_empty())
+        .unwrap_or_else(|| "gnoblinctl".to_owned())
 }
 
 thread_local! {

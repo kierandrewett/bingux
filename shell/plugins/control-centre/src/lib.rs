@@ -8,13 +8,14 @@
 //!
 //! The block takes no other key: which optional tiles show is a Bingux preference (`desktop.control_centre` and
 //! `desktop.control_order` in `bingux.toml`, which Customise writes), and the sound, network and power state comes from the
-//! system. These environment variables are read once, as the QML shell reads them:
+//! system. These environment variables are read once; the QML shell reads the first three the same way:
 //!
-//! | Variable                  | Effect                                                                         |
-//! | ------------------------- | ------------------------------------------------------------------------------ |
-//! | `BINGUX_REDUCED_MOTION`   | `1`: the card appears and its pages change at once                             |
-//! | `BINGUX_SETTINGS_BIN`     | The Settings program the buttons open, `bingux-settings` by default            |
-//! | `BINGUX_SESSION_INHIBIT`  | The program that holds Keep Awake, in place of `gnome-session-inhibit`          |
+//! | Variable                 | Effect                                                                                |
+//! | ------------------------ | ------------------------------------------------------------------------------------- |
+//! | `BINGUX_REDUCED_MOTION`  | `1`: the card appears and its pages change at once                                    |
+//! | `BINGUX_SETTINGS_BIN`    | The Settings program the buttons open, `bingux-settings` by default                   |
+//! | `BINGUX_SESSION_INHIBIT` | The program that holds Keep Awake, in place of `gnome-session-inhibit`                |
+//! | `BINGUX_GNOBLINCTL`      | The program that runs `session <verb>` for the power options, `gnoblinctl` by default |
 //!
 //! The card opens when the bar's Control Centre control emits `bingux.panel.request` ([`events`]), and `gnoblinctl` reaches it
 //! through the exports `controls::panel` (`open`, `close`, `toggle`, `status`) and `controls::page` (a page name and
