@@ -110,6 +110,7 @@ pub struct DeskButton {
     flat: bool,
     align_left: bool,
     enabled: bool,
+    auto_focus: bool,
     on_press: EventHandler<()>,
 }
 
@@ -123,6 +124,7 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         flat: false,
         align_left: false,
         enabled: true,
+        auto_focus: false,
         on_press: on_press.into(),
     }
 }
@@ -159,6 +161,13 @@ impl DeskButton {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Takes the keyboard when it is first shown: the default button of a dialog
+    /// (`ShellDialogCard.focusDefault`).
+    pub fn auto_focus(mut self, auto_focus: bool) -> Self {
+        self.auto_focus = auto_focus;
         self
     }
 }
@@ -242,6 +251,7 @@ impl Component for DeskButton {
             .a11y_focusable(enabled)
             .a11y_enabled(enabled)
             .a11y_role(AccessibilityRole::Button)
+            .a11y_auto_focus(self.auto_focus && enabled)
             .a11y_alt(self.text.clone())
             // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high.
             .tw(
