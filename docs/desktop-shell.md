@@ -663,9 +663,11 @@ control-centre {
 - Power options: Suspend, Log Out, Restart and Shut Down ask for a confirmation, then fade each output to black over 300 ms (the
   overlay comes over the card too), wait 50 ms and run `gnoblinctl session <suspend|logout|reboot|poweroff>` (`BINGUX_GNOBLINCTL`
   names another program). A refused request brings the screen back and says "Could not complete this request. Try again."
-- Motion: the card fades in over 160 ms and grows from 0.9 about the middle of its top edge, and fades out over 120 ms; pages
-  slide 12 px over 160 ms; the card's height follows its page over 180 ms once it has opened. `BINGUX_REDUCED_MOTION=1` skips all
-  of it.
+- Motion: the card fades in over 160 ms and grows from 0.9 about the middle of its top edge, starting when its first picture is
+  there, and fades out over 120 ms; pages slide 12 px over 160 ms; the card's height follows its page over 180 ms once it has
+  opened. `BINGUX_REDUCED_MOTION=1` skips all of it, and so does the software renderer (the flat look), as in the QML.
+- Keyboard: a page opened with Enter on a control takes the keyboard on its back button, and going back from that button gives the
+  keyboard to the control again. A list that scrolls fades at its edges (the glass look).
 
 ## Not Responding dialog
 
