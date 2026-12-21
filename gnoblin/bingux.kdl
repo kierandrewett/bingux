@@ -1,0 +1,23 @@
+// Bingux settings for Gnoblin's config.kdl: the session reads this file with
+//
+//     include "/usr/share/gnoblin/conf.d/*.kdl"
+//
+// at the top of its config.kdl, so a line of the session's own that follows it wins.
+//
+// `bingux-lock` draws the lock screen and checks the password. Gnoblin's bundled
+// `lock-screen` plugin would also put its clock and password entry over the cover,
+// and it keeps the keyboard on its entry, so what is typed would go to the wrong
+// program. Switched off, the cover is all Gnoblin shows until `bingux-lock` has
+// taken the lock; a session without `bingux-lock` installed has no lock screen.
+lock-screen false
+
+// Super+L locks the session. A locker takes the lock itself (`ext-session-lock-v1`), so the key starts `bingux-lock`. A session
+// hosted by bsm (BSM_SESSION_ID set by bsm-helper) asks bsm instead, which protects the session and runs the transition. The
+// idle plugin's lock after a time and before sleep ask the compositor for a lock instead; `bingux-statusd` is the client that
+// answers such a request by starting `bingux-lock.service`.
+shortcuts {
+    bingux-lock {
+        binding "Super+l"
+        command "sh" "-c" "if [ -n \"$BSM_SESSION_ID\" ]; then exec bsmctl lock; fi; exec bingux-lock"
+    }
+}

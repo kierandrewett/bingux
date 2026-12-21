@@ -61,60 +61,32 @@ fingerprint, smart-card and failure-lock configuration before enabling it.
 Other distributions must provide an equivalent dedicated
 `bingux-lock` PAM service; copying GDM's PAM file is not a portable contract.
 
-## Screenshots
-
-![The Bingux lock screen](images/bingux-os-lock.webp)
-
-The keyboard layout menu, opened from the session bar:
-
-![The keyboard menu on the lock screen](images/bingux-os-lock-keyboard-menu.webp)
-
-Shots come from `tests/lock-ui.py`, which writes them to `build/lock-shots/`.
-
 ## Appearance
 
-The lock screen is `SessionScreen.qml`, a thin adapter over the shared
-components in `shell/bingux/auth/` (`AuthScreen`, `AuthCard`, `BackgroundView`
-and others), which the bsm greeter draws with too (see
-[the bsm greeter](bsm/greeter.md)). There is no separate lock theme file. The screen shows:
+The lock screen is drawn by `shell/lock` with the `bingux_ui::desktop` session components (`design/surfaces/session-lock.md` has
+every size, colour and motion). It shows:
 
-- the user's wallpaper, resolved by `bingux-session wallpaper` from the Bingux
-  configuration (`desktop.wallpaper`, then the GNOME background setting). With
-  no wallpaper the backdrop is a deep tint of the system accent colour;
-- the date and clock at the top, in the locale's 12- or 24-hour format (the 12-hour clock
-  shows AM or PM beside the time);
-- the account picture (or a monogram), display name, a hint or status line,
-  and a frosted password field at the bottom;
+- the user's wallpaper, resolved by `bingux-session wallpaper` from the Bingux configuration (`desktop.wallpaper`, then the
+  GNOME background setting). With no wallpaper the backdrop is a deep tint of the system accent colour;
+- the date and clock at the top, in the locale's 12- or 24-hour format (the 12-hour clock shows AM or PM beside the time);
+- the account picture (or a monogram), display name, a hint or status line, and a frosted password field at the bottom;
 - the session bar at the top (next section).
 
-Surfaces are translucent white with a blur of the wallpaper behind them. On
-software rendering (`BINGUX_SOFTWARE_RENDERING=1`) blur and shadows are off and
-the surfaces are plain translucent tints. Motion follows `BINGUX_REDUCED_MOTION`.
+Surfaces are translucent white, and the password field blurs the wallpaper behind it. On software rendering
+(`BINGUX_SOFTWARE_RENDERING=1`) blur and shadows are off and the surfaces are plain translucent tints. Motion follows
+`BINGUX_REDUCED_MOTION`. Each output is drawn at the compositor's preferred scale for it, fractional when the compositor offers
+`wp_fractional_scale_v1`.
+
+Gnoblin's bundled `lock-screen` plugin would draw over `bingux-lock` and take the keyboard, so the session's `config.kdl`
+includes `gnoblin/bingux.kdl` (installed as `share/gnoblin/conf.d/bingux.kdl`), which turns it off.
 
 ### Session bar
 
-The bar at the top of the lock screen is built from the same widget table as
-the desktop bar (`shell/bingux/DesktopLayout.js`), in the user's saved
-`top-right` order, filtered by each widget's `contexts`. Only these survive on
-the lock screen:
-
-| Widget     | Lock screen                                                                 |
-| ---------- | --------------------------------------------------------------------------- |
-| `keyboard` | Current layout; the menu switches layouts through `gnoblinctl input select` |
-| `controls` | Network and battery status; a menu with volume, Sleep, Restart, Shut Down   |
-
-Search, tray, notifications, recording, monitors and extensions never appear.
-Menus are drawn inside the lock surface itself: lock surfaces cannot parent
-popup windows. `tests/lock-ui.py` opens the keyboard layout menu from the lock bar
-and checks that it maps on the lock surface; `BINGUX_LOCK_POPUP_SHOT` saves that
-frame.
-
-`SessionServices.allows(capability)` gates every action a widget could take.
-On the lock screen only `volume` (output volume and microphone mute) and `power` are granted; on the greeter only
-`power`. Launching applications, search, tray menus, settings, notification
-content and media control are refused with a `[session]` log line. The
-contract test `tests/session-context.test.py` checks that every action path
-consults the gate and that every widget declares its contexts.
+The bar at the top of the lock screen has the controls a locked session may use: the search button (dimmed), the clock, the
+keyboard layout selector, the cluster of network, volume and Bluetooth icons, and the notification bell. Only the selector does
+something: its menu (drawn inside the lock surface, because lock surfaces cannot parent popup windows) lists the layouts of
+`bingux-statusd` and runs `gnoblinctl input select`. Everything else is shown and answers the pointer with its hover layer.
+Nothing else opens from the lock: applications, search, tray menus, settings and notification content are not reachable.
 
 ### Volume keys and feedback
 
@@ -129,14 +101,12 @@ handles these keys itself, as ordinary key presses on the lock surface:
 | `XF86AudioMute`        | Mute or unmute the default output                        |
 | `XF86AudioMicMute`     | Mute or unmute the default input                         |
 
-Raising or lowering the volume also unmutes the output, as the volume slider in
-the session bar menu does. The lock screen stops at 100 percent. The desktop
+Raising or lowering the volume also unmutes the output. The lock screen stops at 100 percent. The desktop
 key binding has no such limit.
 
 A key press only changes the audio device. The card then comes from the same
 record that `bingux-statusd` publishes for the desktop OSD (see
-[desktop-shell.md](desktop-shell.md)), so a change made with the slider in the
-session bar menu shows the card too. The card is centred on each output, between
+[desktop-shell.md](desktop-shell.md)), so a change made by any other means shows the card too. The card is centred on each output, between
 the clock and the password field, in the lock screen's own dark glass. A key that
 changes nothing, such as volume up at 100 percent, shows no card.
 
@@ -148,13 +118,11 @@ backlight. The greeter handles none of these keys.
 
 The clock and the account slide in on the first frame. After a successful
 unlock the controls fade, the identity shrinks slightly, the dim overlay lifts
-and the wallpaper pushes in over `Theme.sessionExitMotion` (360 ms), then the
+and the wallpaper pushes in over 360 ms, then the
 client sends `unlock_and_destroy`. The desktop that appears underneath shows
 the same wallpaper, so the hand-over reads as the shell returning rather than
-a cut. `tests/lock-ui.py` drives this path inside a headless Sway session. It
-also types the volume, mute and microphone keys on a virtual keyboard
-(`wtype`), checks that they reach the lock surface, and checks that the card
-shows a record sent on a stand-in for `osd-v2.sock`.
+a cut. `tests/desktop/session/test_lock.py` drives the lock in a headless
+Gnoblin session (`docs/desktop-testing.md`, "The lock screen test").
 
 ## Idle timeout
 
@@ -194,6 +162,7 @@ content unavailable once it emits `locked`. The client must not be replaced
 with a layer-shell surface: that only draws above ordinary windows and does
 not secure input or hide the underlying session.
 
-`bingux_ui::session_lock` makes a lock surface again when an output's size or integer
-scale changes and makes one for an output that appears while the lock is held. The
-scale is the output's integer scale.
+`bingux_ui::session_lock` draws a surface again when an output's size or scale changes and
+makes one for an output that appears while the lock is held. The scale is the
+compositor's preferred fractional scale (`wp_fractional_scale_v1` with `wp_viewporter`),
+or the output's integer scale when it offers neither.

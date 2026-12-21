@@ -59,7 +59,8 @@ $(BUILD_DIR)/bingux-frame: helpers/frame/paint-gtk.c helpers/frame/build.sh help
 # bingux-effects is the sound-effects engine; it hosts published LV2 and LADSPA plugins and ships none of its own.
 # `apps` builds the applications and what Settings runs (bingux-config, the effects
 # engine); `daemons` adds the search and status daemons, the privileged helper, the
-# session manager and the portal backend.
+# session manager, the portal backend and the lock screen (`bingux-lock`, shell/lock: a Rust
+# program that draws with bingux-ui and checks the password with PAM, which it opens at run time).
 apps:
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path crates/config/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path services/audio-effects/Cargo.toml --target-dir $(CARGO_TARGET)
@@ -80,6 +81,7 @@ daemons: apps
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path services/statusd/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path services/session/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path services/portal/Cargo.toml --target-dir $(CARGO_TARGET)
+	$(CARGO) build --locked --release -j $(JOBS) --manifest-path shell/lock/Cargo.toml --target-dir $(CARGO_TARGET)
 
 # bsm, the Bingux Session Manager: the system compositor, its root helper, the bridge to a hosted
 # Gnoblin and the image converter. Not part of `all`: it needs the seat, input, GBM, PipeWire and
@@ -258,6 +260,7 @@ check-static:
 	python3 tests/frame-walk.test.py
 	python3 tests/rules-check.test.py
 	python3 tests/lock-contract.test.py
+	python3 tests/lock-binary.test.py
 	python3 tests/qmldir-complete.py --self-test
 	python3 tests/qmldir-complete.py
 	node --test tests/bsm-session.test.mjs tests/bsm-readiness.test.mjs tests/desktop-layout.test.mjs tests/control-layout.test.mjs

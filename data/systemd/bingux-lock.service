@@ -9,5 +9,3 @@ Type=exec
 ExecStart=/usr/bin/bingux-lock
 Restart=no
 LimitCORE=0
-Environment=QT_QPA_PLATFORM=wayland
-Environment=QML_IMPORT_PATH=/usr/lib64/bingux/qml
