@@ -378,6 +378,7 @@ impl Component for PageView {
                     index,
                     layout: self.menu.layout,
                     compact: self.menu.compact,
+                    choice: self.menu.choice.is_some(),
                     enabled: !self.sliding,
                     lit: self.highlighted.filter(|stop| stop.row == index),
                     handlers: self.handlers.clone(),
@@ -402,6 +403,8 @@ struct RowView {
     index: usize,
     layout: MenuLayout,
     compact: bool,
+    /// The menu is a choice ([`DeskMenu::choice`]): the keyboard's row is lit with the selection fill.
+    choice: bool,
     /// The page is not sliding: the row answers the pointer.
     enabled: bool,
     /// Where the keyboard is on this row.
@@ -482,13 +485,25 @@ impl Component for RowView {
         let lit_row = self.lit.is_some_and(|stop| stop.button.is_none());
         // The list lights the keyboard's row as the pointer does (`TrayMenu.qml:233`); the stack
         // draws a ring (`ActionButton.qml:37`).
-        let row_fill = if live && pressing() {
-            DeskPaint::Pressed.color(&tokens)
-        } else if live && (hovering() || (!stack && lit_row)) {
-            DeskPaint::Hover.color(&tokens)
+        // A choice's lit row is the selection fill with the pointer's fill laid over it (`InputSourceSelector.qml`: the
+        // selection rectangle sits under the rows, whose own fills are the pointer's).
+        let selected_row = self.choice && !stack && live && lit_row;
+        let pointer_fill = if live && pressing() {
+            Some(DeskPaint::Pressed)
+        } else if live && (hovering() || (!stack && lit_row && !self.choice)) {
+            Some(DeskPaint::Hover)
         } else {
-            Paint::Transparent.color(&tokens)
+            None
         };
+        let row_fill = if selected_row {
+            DeskPaint::Selection.color(&tokens)
+        } else {
+            pointer_fill.map_or_else(
+                || Paint::Transparent.color(&tokens),
+                |paint| paint.color(&tokens),
+            )
+        };
+        let pointer_over_selection = selected_row.then_some(pointer_fill).flatten();
         let accent = Paint::Accent.color(&tokens);
         let ink = if item.selected {
             accent
@@ -627,7 +642,15 @@ impl Component for RowView {
                 row.tw(&tokens, &[border(Line::Ring(Paint::Accent))])
                     .child(focus_marker(Drawn::Border))
             })
-            .maybe(shaded, |row| row.child(focus_marker(Drawn::Fill)));
+            .maybe(shaded, |row| row.child(focus_marker(Drawn::Fill)))
+            .maybe_child(pointer_over_selection.map(|paint| {
+                rect()
+                    .interactive(false)
+                    .position(Position::new_absolute().top(0.0).left(0.0))
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .tw(&tokens, &[rounded(Radius::Control), fill(paint.color(&tokens))])
+            }));
         if live {
             // Over and out, not enter and leave: those belong to the deepest element that
             // listens, so the pointer on a button of the row would take the row's light away,

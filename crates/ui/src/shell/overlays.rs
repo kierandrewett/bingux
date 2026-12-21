@@ -241,7 +241,7 @@ impl Overlays {
     /// card is drawn by a popup of the root's backend when it has one.
     pub fn show_desk_menu(mut self, at: DeskMenuAt, menu: DeskMenu) {
         self.desk_closing.set(false);
-        self.desk_nav.set(DeskNav::default());
+        self.desk_nav.set(DeskNav::opening(&menu));
         self.desk_menu.set(Some(DeskMenuOpen { at, menu }));
     }
 

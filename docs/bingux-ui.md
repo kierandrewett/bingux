@@ -4713,6 +4713,9 @@ Four rules hold for all of them:
   `.stack()` (`DockAppMenu.qml`: sections, buttons, a 2 px ring for the keyboard, no Left or Right, Tab walks the buttons).
   `.compact()` is `compactRows`: 10 px of padding, the tick after the label. `.fixed_width(px)` is the dock's fixed 280 or 320;
   without it the card is as wide as its widest label wants.
+- `.choice(row)` makes the menu a choice among its rows, `row` being the current one (`InputSourceSelector.qml`): the row is lit
+  when the menu opens, the arrows go on from it, and what the keyboard lights is the selection fill (the accent at 28 %) with the
+  pointer's fill laid over it, not the hover fill. A row that cannot be chosen lights nothing.
 - There is no Home, End or type-ahead and no hover-opened cascade: the QML has none.
 - Opening: `use_overlays().show_desk_menu(DeskMenuAt::Desktop(point) | Point(point) | Below(rect) | Above(rect), menu)`.
   The menu takes the route of every bingux-ui menu: a root with a popup backend asks it for a surface (a `PopupRequest` whose

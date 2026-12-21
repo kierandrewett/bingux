@@ -170,8 +170,13 @@ pub fn keyboard_menu(
         let (line, height) = note(KEYBOARD_ERROR.to_owned(), true);
         rows.push(desk_menu_content(line, height));
     }
-    desk_menu(rows)
+    // The layout in use is lit when the menu opens; the heading is the first row.
+    let menu = desk_menu(rows)
         .compact()
         .fixed_width(KEYBOARD_MENU_WIDTH)
-        .name("Keyboard layout")
+        .name("Keyboard layout");
+    match keyboard.current {
+        Some(current) => menu.choice(current + 1),
+        None => menu,
+    }
 }
