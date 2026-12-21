@@ -25,6 +25,11 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   went) is reported once as `Event::NodeGone`, and a write the compositor refuses as `no such node` is told the same way. The
   host then stops writing to it: a surface's slot is made again at the next settle, a popup is closed and its opener is told
   (`Hooks::on_close`), and nothing is retried on every frame.
+- Nothing polls. A content that must follow its output (the dock's margins and the place of its menus) is told: after a mode,
+  scale, place or role change has settled, the host calls `Content::output_changed` once with the output as it is, then paints
+  the content. A content that counts the popups it opened (`EmbedPopups::open_count_of`) is woken when one goes (`Hooks::on_close`
+  and `EmbedPopups::set_waker`), and one that must act at a time (a menu's opener root leaving after its fade) names that time
+  in `next_frame_due`; a wake that is always "a moment from now" never comes.
 
 ## Crates
 

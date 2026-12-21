@@ -149,14 +149,22 @@ def serving_notifications(session: Session) -> bool:
     return done.returncode == 0 and "gnoblin" in done.stdout.lower()
 
 
-def notify(session: Session, summary: str, body: str, app: str, entry: str, actions: tuple[str, ...] = ()) -> None:
+def notify(
+    session: Session,
+    summary: str,
+    body: str,
+    app: str,
+    entry: str,
+    actions: tuple[str, ...] = (),
+    resident: bool = False,
+) -> None:
     """One notification over the session bus, as the application `app` of desktop entry `entry` sends it; `actions` is the
-    protocol's flat list of keys and labels."""
+    protocol's flat list of keys and labels. An action closes a notification that is not `resident` (the protocol's hint)."""
     listed = "[" + ", ".join(f"'{item}'" for item in actions) + "]" if actions else "@as []"
+    hints = f"'urgency': <byte 1>, 'desktop-entry': <'{entry}'>" + (", 'resident': <true>" if resident else "")
     session.run(
         ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", NOTIFICATIONS_OBJECT,
-         "--method", f"{NOTIFICATIONS}.Notify", "--", app, "0", "", summary, body, listed,
-         f"{{'urgency': <byte 1>, 'desktop-entry': <'{entry}'>}}", "0"]
+         "--method", f"{NOTIFICATIONS}.Notify", "--", app, "0", "", summary, body, listed, f"{{{hints}}}", "0"]
     )  # fmt: skip
 
 
@@ -534,10 +542,13 @@ def menu_area(session: Session, geometry: Geometry, bare) -> tuple[int, int, int
     return (bare[0] - 4, 48, bare[2] - 14, int(geometry.top) - 2)
 
 
-def open_menu(session: Session, geometry: Geometry, x: int, y: int, idle):
-    """A right click at (x, y); the box of the card that opens above the dock, once it has stopped changing."""
+def open_menu(session: Session, geometry: Geometry, x: int, y: int, idle, rise: int = 330):
+    """A right click at (x, y); the box of the card that opens above the dock, once it has stopped changing.
+
+    The box is looked for `rise` px over the dock: the menu of a player's card is taller than the others, and a region that is
+    too tall takes in the windows' title bars, whose colour changes with the focus."""
     # Beside the card the output changes too: a window's title bar goes dim when it loses the focus to the menu.
-    above = (max(0, x - 260), max(0, int(geometry.top) - 330), min(session.size[2], x + 260), int(geometry.top) - 2)
+    above = (max(0, x - 260), max(0, int(geometry.top) - rise), min(session.size[2], x + 260), int(geometry.top) - 2)
     session.click(x, y, button="right", settle=0.5)
     session.wait_until(lambda: changed_box(idle, session.capture(), above) is not None, 15, "the menu to open")
     shot = session.settled(above)
@@ -921,7 +932,9 @@ def test_an_action_button_of_a_notification_card_invokes_the_action_and_the_card
     bare = open_menu(session, geometry, x, geometry.y, idle)
     close_menu(session, geometry, idle)
     monitor = session.spawn(["gdbus", "monitor", "--session", "--dest", NOTIFICATIONS], name="notification-monitor")
-    notify(session, "Re: lunch", "Bring the notes.", "Alpha", "alpha", actions=("reply", "Reply"))
+    # A resident notification stays after an action: the card is not taken away by the dock, only by what the sender and the
+    # notification service do (`Model::closed`: an action closes one that is not resident).
+    notify(session, "Re: lunch", "Bring the notes.", "Alpha", "alpha", actions=("reply", "Reply"), resident=True)
     session.wait_until(lambda: badge_pixels(session.capture(), geometry) > 50, 20, "the badge on alpha's tile")
     badged = session.settled(geometry.region)
     box = open_menu(session, geometry, x, geometry.y, badged)
@@ -1009,6 +1022,8 @@ def test_a_card_that_comes_while_the_menu_is_open_is_added_to_it_and_five_notifi
 # of the 40 px transport row is a 36 px bar and two gaps further down.
 SEEK_TOP = 12 + 64 + 8
 PLAY_ROW = SEEK_TOP + 36 + 8 + 20
+# The menu of an app with a player is the player's card (180 px) and the rows, 357 px over the dock
+PLAYER_RISE = 420
 
 
 def start_player(session: Session, name: str, entry: str, length: int = 240) -> Path:
@@ -1036,7 +1051,7 @@ def test_the_app_menu_of_a_playing_app_has_its_players_card_and_the_buttons_cont
     log = start_player(session, "alpha", "alpha")
     idle = session.settled(geometry.region)
     x = geometry.tile_x(0)
-    box = open_menu(session, geometry, x, geometry.y, idle)
+    box = open_menu(session, geometry, x, geometry.y, idle, rise=PLAYER_RISE)
     session.screenshot("app-menu-with-player")
     width = box[2] - box[0]
     assert 316 <= width <= 330, f"the card is {width} px wide, not 320 (and its outline)"
@@ -1063,7 +1078,7 @@ def test_the_playhead_of_a_playing_card_moves_and_the_seek_bar_asks_the_player_t
     log = start_player(session, "alpha", "alpha", length=20)
     idle = session.settled(geometry.region)
     x = geometry.tile_x(0)
-    box = open_menu(session, geometry, x, geometry.y, idle)
+    box = open_menu(session, geometry, x, geometry.y, idle, rise=PLAYER_RISE)
     card_left, card_top = box[0] + 1 + 8, box[1] + 1 + 8
     play = (card_left + 152, card_top + PLAY_ROW)
     seek_row = (card_left + 12, card_top + SEEK_TOP, card_left + 304 - 12, card_top + SEEK_TOP + 36)
@@ -1094,7 +1109,7 @@ def test_the_next_and_previous_buttons_of_a_card_ask_the_player_for_the_next_and
     session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
     log = start_player(session, "alpha", "alpha")
     idle = session.settled(geometry.region)
-    box = open_menu(session, geometry, geometry.tile_x(0), geometry.y, idle)
+    box = open_menu(session, geometry, geometry.tile_x(0), geometry.y, idle, rise=PLAYER_RISE)
     card_left, card_top = box[0] + 1 + 8, box[1] + 1 + 8
     # The three 40 px buttons sit 8 px apart in the transport row, the middle one ("play") in the card's middle.
     row = card_top + PLAY_ROW
