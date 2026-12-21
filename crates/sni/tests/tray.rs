@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use bingux_sni::{Bus, Category, ErrorKind, Item, MenuEvent, Orientation, Status, Toggle, Tray};
 use bingux_system::testing::{Fake, PrivateBus, array_of, eventually, object_path};
-use zbus::zvariant::{OwnedValue, Structure, StructureBuilder, Value};
+use zbus::zvariant::{OwnedValue, StructureBuilder, Value};
 
 const APP: &str = "org.example.App";
 const ITEM: &str = "/StatusNotifierItem";
