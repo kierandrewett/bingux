@@ -7,6 +7,14 @@ use bingux_ui::embed::Appearance;
 use bingux_ui::style::Radius;
 use bingux_ui::theme::Tokens;
 
+/// What the compositor's node shadow needs to look like the QML's `RectangularShadow` for the same layers (`PopupShadow.qml:11-34`):
+/// its `blur` and its `opacity` read stronger and wider than Qt's. Measured on a gles session with the reference wallpaper: the
+/// luminance profile under the empty card's bottom edge, 4 to 95 px out, against the reference session's; the layers as the QML
+/// lists them gave a squared error of 626 (the edge at 11 against the reference's 18 on a backdrop of 36); a sweep of the two
+/// factors gave 15.7 at these values and 30.8 or more at the other pairs tried.
+const SHADOW_OPACITY: f32 = 0.55;
+const SHADOW_BLUR: f64 = 0.6;
+
 fn colour(bytes: [u8; 4]) -> Rgba {
     Rgba::new(bytes[0], bytes[1], bytes[2], bytes[3])
 }
@@ -30,9 +38,14 @@ pub fn card(appearance: &Appearance, flat: bool) -> Look {
             .map(|layer| Shadow {
                 offset_x: f64::from(layer.x),
                 offset_y: f64::from(layer.y),
-                blur: f64::from(layer.blur),
+                blur: f64::from(layer.blur) * SHADOW_BLUR,
                 spread: f64::from(layer.spread),
-                colour: Rgba::new(0, 0, 0, (layer.opacity * 255.0).round() as u8),
+                colour: Rgba::new(
+                    0,
+                    0,
+                    0,
+                    (layer.opacity * SHADOW_OPACITY * 255.0).round() as u8,
+                ),
                 inset: false,
             })
             .collect(),
