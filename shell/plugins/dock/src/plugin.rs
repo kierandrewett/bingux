@@ -1265,9 +1265,12 @@ fn start_workers(host: &Host) {
             ),
         }
     };
-    ask();
+    // Listen first, ask second: events are not replayed, so a reader that asks before it listens misses the one the plugin
+    // emits right after it registers the export (a dock that starts first asks too early, and the plugin emits in the gap).
+    // Listening first, the early ask is answered by that event, and a late one finds the export.
+    let heard = ask.clone();
     match host.on_event(crate::feeds::CHANGED_EVENT, move |_| {
-        ask();
+        heard();
         Ok(())
     }) {
         Ok(_) => {}
@@ -1276,6 +1279,7 @@ fn start_workers(host: &Host) {
             &format!("dock: the notification events cannot be heard: {error}"),
         ),
     }
+    ask();
     // The audio meter: a program that prints the playing streams. Started again three seconds after it ends.
     let _ = std::thread::Builder::new()
         .name("dock-audio".to_owned())
