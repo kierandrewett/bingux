@@ -15,8 +15,12 @@ const RSN_SAE: u32 = 0x408;
 const RSN_8021X: u32 = 0x208;
 
 fn manager(nm: &Nm) -> NetworkManager {
-    // A kernel view with a physical adapter and a virtual link.
-    let dir = std::env::temp_dir().join(format!("bingux-net-class-{}", std::process::id()));
+    // A kernel view with a physical adapter and a virtual link. One folder for
+    // each call: the tests run side by side, and one that cleared a shared
+    // folder took the adapter from another's overview.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("bingux-net-class-{}-{call}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("enp3s0/device")).unwrap();
     std::fs::create_dir_all(dir.join("veth0")).unwrap();

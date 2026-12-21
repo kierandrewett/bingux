@@ -453,11 +453,14 @@ fn handle_connection(shared: &Shared, stream: UnixStream, stop: &AtomicBool) {
         if request.get("type").and_then(Value::as_str) == Some("subscribe")
             && request.get("v").and_then(Value::as_u64) == Some(PROTOCOL_VERSION)
         {
+            // Watching starts before the acknowledgement goes out: a change made by
+            // a subscriber that waited for it must not fall in between.
+            let changes = shared.service.watch();
             let _ = write_record(
                 &mut writer,
                 &json!({ "v": PROTOCOL_VERSION, "type": "subscribed", "id": request.get("id") }),
             );
-            subscribe_loop(shared, &mut writer, stop);
+            subscribe_loop(shared, &mut writer, stop, changes);
             return;
         }
         let reply = respond(&shared.service, &shared.cfg, &request);
@@ -469,8 +472,12 @@ fn handle_connection(shared: &Shared, stream: UnixStream, stop: &AtomicBool) {
 
 /// Streams `changed` events for external indexes, at most one per index per
 /// [`SUBSCRIBE_RATE`].
-fn subscribe_loop(shared: &Shared, writer: &mut UnixStream, stop: &AtomicBool) {
-    let rx = shared.service.watch();
+fn subscribe_loop(
+    shared: &Shared,
+    writer: &mut UnixStream,
+    stop: &AtomicBool,
+    rx: std::sync::mpsc::Receiver<crate::service::Change>,
+) {
     while let Ok(first) = rx.recv() {
         if stop.load(Ordering::Acquire) {
             return;

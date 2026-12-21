@@ -9,12 +9,15 @@
 mod support;
 
 use std::cell::RefCell;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bingux_shell_host::Nid;
+use bingux_shell_host::ready::Ready;
 use bingux_shell_wallpaper::decode::Decoded;
 use bingux_shell_wallpaper::menu::Launcher;
 use bingux_shell_wallpaper::source::Resolved;
@@ -73,9 +76,22 @@ fn env(reduced: bool) -> Env {
 }
 
 fn setup(outputs: &[(u64, &str, (f64, f64, f64, f64), f64)], reduced: bool) -> Setup {
+    setup_reporting(outputs, reduced, None)
+}
+
+fn setup_reporting(
+    outputs: &[(u64, &str, (f64, f64, f64, f64), f64)],
+    reduced: bool,
+    ready: Option<Ready>,
+) -> Setup {
     let mut rig = Rig::new(outputs);
     let decodes = Rc::new(Decodes::default());
-    let wallpaper = Wallpaper::new(&env(reduced), decodes.clone(), Rc::new(Launches::default()));
+    let wallpaper = Wallpaper::new(
+        &env(reduced),
+        decodes.clone(),
+        Rc::new(Launches::default()),
+        ready,
+    );
     wallpaper.install(&mut rig.shell);
     rig.start();
     rig.turn();
@@ -580,15 +596,212 @@ fn an_output_that_changes_mode_still_shows_the_picture() {
     // A surface made again is named for the time it is made, because the compositor gives a name just freed its old node.
     let made = |what: &str| {
         (2..8)
-            .find_map(|n| setup.rig.comp.named(&format!("bingux-wallpaper b DP-1 ({n}) {what}")))
+            .find_map(|n| {
+                setup
+                    .rig
+                    .comp
+                    .named(&format!("bingux-wallpaper b DP-1 ({n}) {what}"))
+            })
             .map(Nid)
             .expect("the surface was made again")
     };
     let tile = made("tile 0");
     let held = rows(&setup.rig, tile);
     assert_eq!((held.0, held.1), (1920, 1080));
-    assert_eq!(pixel(&held, 5, 5), [5, 5, 1, 255], "the picture is drawn, not clear");
+    assert_eq!(
+        pixel(&held, 5, 5),
+        [5, 5, 1, 255],
+        "the picture is drawn, not clear"
+    );
     let layer = made("layer");
     assert_eq!(setup.rig.comp.number(layer.0, "opacity"), 1.0);
     assert_eq!(setup.rig.warnings(), Vec::<String>::new());
+}
+
+/// A listener that plays the session manager's bridge, and the lines it has been sent.
+struct Bridge {
+    listener: UnixListener,
+    reader: Option<BufReader<UnixStream>>,
+    heard: Vec<String>,
+}
+
+impl Bridge {
+    fn new(name: &str) -> (Self, Ready) {
+        let dir = std::env::temp_dir().join(format!(
+            "bingux-wallpaper-ready-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ready.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let ready = Ready::connect(&path, "12", "wallpaper").unwrap();
+        (
+            Self {
+                listener,
+                reader: None,
+                heard: Vec::new(),
+            },
+            ready,
+        )
+    }
+
+    /// Reads lines until `done` holds of everything heard, or fails after 10 s.
+    fn hear(&mut self, what: &str, done: impl Fn(&[String]) -> bool) {
+        let reader = self.reader.get_or_insert_with(|| {
+            let (stream, _) = self.listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            BufReader::new(stream)
+        });
+        while !done(&self.heard) {
+            let mut line = String::new();
+            assert!(
+                reader.read_line(&mut line).unwrap_or(0) > 0,
+                "the bridge was not told {what}: {:?}",
+                self.heard
+            );
+            self.heard.push(line.trim_end().to_owned());
+        }
+    }
+
+    /// Reads whatever arrives in the next 300 ms.
+    fn settle(&mut self) {
+        let reader = self.reader.as_mut().expect("something was heard before");
+        reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(n) if n > 0 => self.heard.push(line.trim_end().to_owned()),
+                _ => break,
+            }
+        }
+        reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+    }
+
+    fn said(&self, output: &str, mapped: bool) -> bool {
+        self.heard.iter().any(|line| {
+            line.contains(&format!(r#""output":"{output}""#))
+                && line.ends_with(&format!(r#""mapped":{mapped}}}"#))
+        })
+    }
+
+    fn ready(&self) -> usize {
+        self.heard
+            .iter()
+            .filter(|line| line.contains(r#""event":"ready""#))
+            .count()
+    }
+}
+
+#[test]
+fn the_session_manager_is_told_each_output_is_ready_when_its_picture_is_shown_and_not_before() {
+    let (mut bridge, ready) = Bridge::new("each");
+    let mut setup = setup_reporting(
+        &[
+            (ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
+            (TWO, "DP-2", (1920.0, 0.0, 1280.0, 720.0), 1.0),
+        ],
+        false,
+        Some(ready),
+    );
+    bridge.hear("the surfaces", |heard| heard.len() >= 3);
+    assert!(
+        bridge.heard[0].contains(r#""event":"launched""#)
+            && bridge.heard[0].contains(r#""required":["wallpaper"]"#),
+        "{:?}",
+        bridge.heard
+    );
+    assert!(bridge.said("DP-1", false) && bridge.said("DP-2", false));
+
+    // The preferences are read and name a picture: it is decoded and fades in over 1.1 s. Until that ends, nothing is ready.
+    setup.show("/pictures/1.png");
+    setup.answer();
+    setup.rig.advance(Duration::from_millis(500));
+    bridge.settle();
+    assert_eq!(bridge.ready(), 0);
+    assert!(!bridge.said("DP-1", true));
+    setup.rig.advance(Duration::from_millis(700));
+    bridge.hear("the first picture shown", |heard| {
+        heard.iter().any(|line| line.contains(r#""event":"ready""#))
+    });
+    assert!(bridge.said("DP-1", true) && bridge.said("DP-2", true));
+
+    // A change of picture does not take a surface back: the session is not unready for a crossfade.
+    let before = bridge.heard.len();
+    setup.show("/pictures/2.png");
+    setup.answer();
+    setup.rig.advance(Duration::from_millis(1200));
+    bridge.settle();
+    assert_eq!(
+        bridge.heard.len(),
+        before,
+        "nothing more is said: {:?}",
+        bridge.heard
+    );
+    assert_eq!(setup.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn with_no_picture_the_outputs_are_ready_as_soon_as_the_preferences_are_read() {
+    let (mut bridge, ready) = Bridge::new("none");
+    let mut setup = setup_reporting(
+        &[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)],
+        false,
+        Some(ready),
+    );
+    bridge.hear("the surface", |heard| heard.len() >= 2);
+    assert!(bridge.said("DP-1", false));
+    bridge.settle();
+    assert_eq!(bridge.ready(), 0, "the preferences are not read yet");
+    setup.wallpaper.resolved(Resolved::None, setup.rig.now);
+    setup.rig.turn();
+    bridge.hear("ready", |heard| {
+        heard.iter().any(|line| line.contains(r#""event":"ready""#))
+    });
+    assert!(bridge.said("DP-1", true));
+}
+
+#[test]
+fn a_picture_that_cannot_be_made_does_not_hold_the_session_up() {
+    let (mut bridge, ready) = Bridge::new("failed");
+    let mut setup = setup_reporting(
+        &[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)],
+        false,
+        Some(ready),
+    );
+    setup.show("/pictures/broken.png");
+    let asked: Vec<(Ticket, PathBuf)> = setup.decodes.asked.borrow_mut().drain(..).collect();
+    for (ticket, _) in asked {
+        setup
+            .wallpaper
+            .decoded(ticket, Err("not a picture".to_owned()), setup.rig.now);
+    }
+    setup.rig.turn();
+    bridge.hear("ready", |heard| {
+        heard.iter().any(|line| line.contains(r#""event":"ready""#))
+    });
+    assert!(bridge.said("DP-1", true));
+}
+
+#[test]
+fn reduced_motion_is_ready_as_soon_as_the_picture_is_in_place() {
+    let (mut bridge, ready) = Bridge::new("reduced");
+    let mut setup = setup_reporting(
+        &[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)],
+        true,
+        Some(ready),
+    );
+    setup.show("/pictures/1.png");
+    setup.answer();
+    bridge.hear("ready", |heard| {
+        heard.iter().any(|line| line.contains(r#""event":"ready""#))
+    });
 }

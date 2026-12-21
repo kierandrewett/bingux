@@ -6,48 +6,48 @@ shell (file and line numbers below are from the last revision that had them, `b4
 
 ## Surfaces per output
 
-| Surface                    | Band       | Anchors   | Takes input | Draws                                               |
-| -------------------------- | ---------- | --------- | ----------- | --------------------------------------------------- |
-| `bingux-wallpaper a`       | background | all edges | no          | the picture, as a cover surface (below)             |
-| `bingux-wallpaper b`       | background | all edges | no          | the picture, as a cover surface                     |
-| `bingux-wallpaper desktop` | background | all edges | yes         | nothing: one transparent pixel stretched over it    |
+| Surface                    | Band       | Anchors   | Takes input | Draws                                            |
+| -------------------------- | ---------- | --------- | ----------- | ------------------------------------------------ |
+| `bingux-wallpaper a`       | background | all edges | no          | the picture, as a cover surface (below)          |
+| `bingux-wallpaper b`       | background | all edges | no          | the picture, as a cover surface                  |
+| `bingux-wallpaper desktop` | background | all edges | yes         | nothing: one transparent pixel stretched over it |
 
 No surface reserves room (`WlrLayershell` `ExclusionMode.Ignore`, `Wallpaper.qml:17`) or takes the keyboard (`:20`). Every
 output has all three (`Variants { model: Quickshell.screens }`, `:6-12`); an output that appears gets them after Gnoblin's settle
 wait, and one that goes loses them. The QML window was transparent (`:16`), so with no picture the compositor's own background
 showed: the layers are clear then, and the plugin draws no picture.
 
-A **cover surface** is what the host makes for a picture over a whole output: a *frame* at the output's rectangle with `clip`
-(so a zoom never spills onto the next output), a *layer* inside it that the compositor plays opacity and scale on, and one
-`buffer` node per *tile* inside that. A picture inside Gnoblin's limits on a buffer (8192 pixels on a side, 32 MiB) is one tile.
+A **cover surface** is what the host makes for a picture over a whole output: a _frame_ at the output's rectangle with `clip`
+(so a zoom never spills onto the next output), a _layer_ inside it that the compositor plays opacity and scale on, and one
+`buffer` node per _tile_ inside that. A picture inside Gnoblin's limits on a buffer (8192 pixels on a side, 32 MiB) is one tile.
 A larger output is cut into tiles of at most 4000 by 2000 pixels, each at full resolution, with edges on multiples of 4
 logical pixels. Nothing is made smaller (`design/shell.md`, "Decisions").
 
 ## Pictures
 
-| Fact                     | QML                                                                                         | Plugin                                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Source                   | `BinguxPreferences.wallpaperUrl` (`:52`), from `desktop.wallpaper` (`BinguxPreferences.qml:63`) | `desktop.wallpaper` of `bingux.toml`, read by `bingux-config` ([`source.rs`])                  |
-| Fast path                | absolute path ending `.png`, `.jpg`, `.jpeg`, `.webp`, any case: shown without a check (`:85-91`) | the same test; a path that does not read leaves the picture on show                             |
-| Other values             | `bingux-config wallpaper`: GNOME `picture-uri-dark`, then `picture-uri`; other formats converted by `magick` to a cached PNG (`crates/config/src/wallpaper.rs`) | the same function, `bingux_config::wallpaper_uri`, on the source thread |
-| Watching                 | the TOML file is watched; a changed path reloads (`:259-266`)                               | the source thread looks at the file's time and size twice a second; a changed path reloads      |
-| A file that does not read | the previous value stays                                                                    | the same, with a log line                                                                        |
-| Decode size              | `ceil(logical * devicePixelRatio)` per side, fixed during an animation (`Wallpaper.qml:57`) | the same, in pixels: `ceil(output width * scale)` by `ceil(output height * scale)`              |
-| Fit                      | `PreserveAspectCrop`, centred (`:122-144`)                                                  | scaled by the larger ratio, centred, cropped; Catmull-Rom when it has to resample               |
-| Where it runs            | `asynchronous: true`, `retainWhileLoading: true`                                            | a decode thread; the picture on show stays until the new size is ready                          |
-| A change of size or scale | the image decodes again, no fade                                                           | the same: decoded again at the new size, no fade                                                |
+| Fact                      | QML                                                                                                                                                             | Plugin                                                                                     |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Source                    | `BinguxPreferences.wallpaperUrl` (`:52`), from `desktop.wallpaper` (`BinguxPreferences.qml:63`)                                                                 | `desktop.wallpaper` of `bingux.toml`, read by `bingux-config` ([`source.rs`])              |
+| Fast path                 | absolute path ending `.png`, `.jpg`, `.jpeg`, `.webp`, any case: shown without a check (`:85-91`)                                                               | the same test; a path that does not read leaves the picture on show                        |
+| Other values              | `bingux-config wallpaper`: GNOME `picture-uri-dark`, then `picture-uri`; other formats converted by `magick` to a cached PNG (`crates/config/src/wallpaper.rs`) | the same function, `bingux_config::wallpaper_uri`, on the source thread                    |
+| Watching                  | the TOML file is watched; a changed path reloads (`:259-266`)                                                                                                   | the source thread looks at the file's time and size twice a second; a changed path reloads |
+| A file that does not read | the previous value stays                                                                                                                                        | the same, with a log line                                                                  |
+| Decode size               | `ceil(logical * devicePixelRatio)` per side, fixed during an animation (`Wallpaper.qml:57`)                                                                     | the same, in pixels: `ceil(output width * scale)` by `ceil(output height * scale)`         |
+| Fit                       | `PreserveAspectCrop`, centred (`:122-144`)                                                                                                                      | scaled by the larger ratio, centred, cropped; Catmull-Rom when it has to resample          |
+| Where it runs             | `asynchronous: true`, `retainWhileLoading: true`                                                                                                                | a decode thread; the picture on show stays until the new size is ready                     |
+| A change of size or scale | the image decodes again, no fade                                                                                                                                | the same: decoded again at the new size, no fade                                           |
 
 ## Motion
 
 The motion that moves a whole layer is played by the compositor on the layer node: a timed write with the QML's curve sampled
 (`design/shell.md`).
 
-| What                          | Property | From             | To | Duration | Curve    | When                                  | QML                |
-| ----------------------------- | -------- | ---------------- | -- | -------- | -------- | ------------------------------------- | ------------------ |
-| Layer fades in, first show    | opacity  | 0                | 1  | 900 ms   | OutCubic | first picture of an output            | `Wallpaper.qml:166` |
-| Layer fades in, a change      | opacity  | 0                | 1  | 600 ms   | OutCubic | any later picture                     | `:166`             |
-| Layer zooms out, first show   | scale    | 1.06             | 1  | 1100 ms  | OutCubic | first picture of an output            | `:81`, `:173`      |
-| A change's scale              | scale    | 1                | 1  | 1100 ms  | OutCubic | not played: it only holds the reveal  | `:81`, `:173`      |
+| What                        | Property | From | To  | Duration | Curve    | When                                 | QML                 |
+| --------------------------- | -------- | ---- | --- | -------- | -------- | ------------------------------------ | ------------------- |
+| Layer fades in, first show  | opacity  | 0    | 1   | 900 ms   | OutCubic | first picture of an output           | `Wallpaper.qml:166` |
+| Layer fades in, a change    | opacity  | 0    | 1   | 600 ms   | OutCubic | any later picture                    | `:166`              |
+| Layer zooms out, first show | scale    | 1.06 | 1   | 1100 ms  | OutCubic | first picture of an output           | `:81`, `:173`       |
+| A change's scale            | scale    | 1    | 1   | 1100 ms  | OutCubic | not played: it only holds the reveal | `:81`, `:173`       |
 
 - The new layer is raised over the old, which stays fully opaque until the reveal ends (1100 ms after it starts), so no frame
   shows the backdrop (`:78-79`). Then the old layer goes clear and is let go unless it holds what is wanted (`:176-182`).
@@ -63,12 +63,12 @@ The motion that moves a whole layer is played by the compositor on the layer nod
 A right press (not release, `Wallpaper.qml:149`) on the bare desktop opens a four-row menu with its top left corner at the
 pointer. Left and middle presses do nothing. A press on a window, a bar or any popup never reaches the wallpaper.
 
-| Row                  | Program looked for  | Command run                         |
-| -------------------- | ------------------- | ----------------------------------- |
-| Open Terminal        | `xdg-terminal-exec` | `xdg-terminal-exec`                 |
-| Bingux Settings      | the Settings program | `bingux-settings`                  |
-| Display Settings     | the Settings program | `bingux-settings display`          |
-| Change Background…   | the Settings program | `bingux-settings background`       |
+| Row                | Program looked for   | Command run                  |
+| ------------------ | -------------------- | ---------------------------- |
+| Open Terminal      | `xdg-terminal-exec`  | `xdg-terminal-exec`          |
+| Bingux Settings    | the Settings program | `bingux-settings`            |
+| Display Settings   | the Settings program | `bingux-settings display`    |
+| Change Background… | the Settings program | `bingux-settings background` |
 
 The Settings program is `bingux-settings` or what `BINGUX_SETTINGS_BIN` names (`Python.qml`). The QML ran the Settings page
 through `application_spawn.py`, which only resets an inherited negative nice; the plugin starts the program through
@@ -78,12 +78,12 @@ Choosing a row closes the menu, then looks for the program (`DesktopMenu.qml:50-
 line `bingux-desktop-menu: <title>: <detail>` and a notification (app name Bingux, icon `dialog-error-symbolic`, category
 `device.error`, default expiry):
 
-| Row                | Title                              | Detail                                               |
-| ------------------ | ---------------------------------- | ---------------------------------------------------- |
-| Open Terminal      | Could not open Terminal            | Install a terminal that provides xdg-terminal-exec.  |
-| Bingux Settings    | Could not open Bingux Settings     | The Bingux Settings program is not installed.        |
-| Display Settings   | Could not open Display Settings    | The Bingux Settings program is not installed.        |
-| Change Background… | Could not open Change Background   | The Bingux Settings program is not installed.        |
+| Row                | Title                            | Detail                                              |
+| ------------------ | -------------------------------- | --------------------------------------------------- |
+| Open Terminal      | Could not open Terminal          | Install a terminal that provides xdg-terminal-exec. |
+| Bingux Settings    | Could not open Bingux Settings   | The Bingux Settings program is not installed.       |
+| Display Settings   | Could not open Display Settings  | The Bingux Settings program is not installed.       |
+| Change Background… | Could not open Change Background | The Bingux Settings program is not installed.       |
 
 The menu is a bingux-ui menu opened through the host's popup backend: a card node over an outside-click catcher at the overlay
 band, closed by Escape, an outside press or a row. The keyboard goes to the card while it is open and back after. The card is
@@ -95,6 +95,15 @@ and 112 px at the bottom (the dock's room and its gap); it slides along an edge 
 
 `config.kdl` holds `wallpaper { path "..." }` and nothing else. The picture is a Bingux preference (`desktop.wallpaper`);
 motion follows Gnoblin's `reduced-motion`. Environment: `BINGUX_REDUCED_MOTION`, `BINGUX_CONTINUING`, `BINGUX_SETTINGS_BIN`.
+
+## Readiness (bsm)
+
+When bsm hosts the session the plugin reports to the bridge as the `wallpaper` component (`docs/bsm/shell-integration.md`,
+"Readiness"), through the host's `Ready`. It declares `wallpaper` on each output as soon as the output has a surface
+(`mapped: false`) and maps it when the output has nothing left to show (`Stage::settled`): the preferences were read, the
+size is known, no reveal runs, and the wanted picture is on a layer or could not be made. With no picture that is as soon as the
+preferences are read; a picture that never loads cannot hold the reveal. A mapped output stays mapped through later
+crossfades and is withdrawn only when the output goes. A standalone session reports nothing.
 
 ## Threads
 

@@ -73,6 +73,7 @@ pub use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, Popup
 pub use crate::popup_windows::place::{Adjust, Edge, PopupRequest, resolve as resolve_popup};
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
+pub use core::prepare_thread;
 pub use shared::Shared;
 
 /// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per
@@ -406,7 +407,9 @@ impl EmbedRoot {
     /// `saved` into `pixels` instead of painting again, and reports the whole buffer as damaged. `None` when the tree
     /// shows something other than it did (or `saved` is of another size): [`render`](Self::render) then.
     pub fn restore_frame(&mut self, pixels: &mut [u8], saved: &[u8]) -> Option<Damage> {
-        self.core.restore(pixels, saved).map(|rects| Damage { rects })
+        self.core
+            .restore(pixels, saved)
+            .map(|rects| Damage { rects })
     }
 
     /// The id the host knows this root by: `Parent::Window(id)` of the popups it opens.

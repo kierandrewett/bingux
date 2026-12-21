@@ -190,7 +190,9 @@ def main():
                 # Log out: the live desktop ends and the session's processes are gone.
                 vm.recorder.mark("logout requested")
                 report.append(
-                    "$ gnoblinctl session logout\n" + vm.run_as(LIVE_USER, "gnoblinctl session logout", timeout=30) + "\n"
+                    "$ gnoblinctl session logout\n"
+                    + vm.run_as(LIVE_USER, "gnoblinctl session logout", timeout=30)
+                    + "\n"
                 )
                 probe(
                     "user session ends on log out",

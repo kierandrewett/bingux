@@ -404,9 +404,8 @@ impl Component for DeskIconButton {
                 on_hover.call(Some(AnchorRect::of(&area.peek())));
             }
         });
-        // Disabled is dimmed to the app's 45 % (ST-04), not recoloured: the QML's muted glyph is
-        // 69 % of the text colour, which a screen full of controls does not read as unavailable.
-        let ink = DeskPaint::Text;
+        // `IconButton.qml:51`: a disabled glyph is `Theme.muted`; the button is not dimmed.
+        let ink = if enabled { DeskPaint::Text } else { DeskPaint::Muted };
         let glyph = rect().scale(scale).child(
             symbolic_icon(self.icon.clone())
                 .size(IconSize::Control)
@@ -445,7 +444,6 @@ impl Component for DeskIconButton {
         };
         rect()
             .component("DeskIconButton")
-            .maybe(!enabled, |button| button.opacity(DISABLED_OPACITY))
             .a11y_id(a11y_id)
             .a11y_focusable(enabled)
             .a11y_enabled(enabled)

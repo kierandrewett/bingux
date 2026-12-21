@@ -45,6 +45,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use bingux_shell_host::ready::Ready;
 use bingux_shell_host::{Anchor, Attach, Band, Content, Nid, Shell, Size, SurfaceSpec};
 use gnoblin::{Gnoblin, LogLevel};
 
@@ -53,7 +54,7 @@ use crate::desktop::Desktop;
 use crate::menu::{Entry, Launcher, entries};
 use crate::source::Resolved;
 use crate::stage::{Settings, Ticket, Wanted};
-use crate::surface::{Backend, Output, Shared, TileContent};
+use crate::surface::{Backend, Output, ROLE, Shared, TileContent};
 
 /// What the environment says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +83,8 @@ impl Env {
 }
 
 struct Inner {
+    /// Whether the preferences were read yet; until then nothing is known to be wanted.
+    read: bool,
     wanted: Option<Wanted>,
     next_id: u64,
     outputs: BTreeMap<Nid, Output>,
@@ -95,13 +98,22 @@ pub struct Wallpaper {
     base: Settings,
     entries: Rc<Vec<Entry>>,
     launcher: Rc<dyn Launcher>,
+    /// What the session manager is told, when it hosts the session.
+    ready: Option<Ready>,
 }
 
 impl Wallpaper {
-    /// A wallpaper that decodes through `backend` and starts programs through `launcher`.
-    pub fn new(env: &Env, backend: Rc<dyn Backend>, launcher: Rc<dyn Launcher>) -> Self {
+    /// A wallpaper that decodes through `backend`, starts programs through `launcher` and tells `ready` how each output is
+    /// getting on.
+    pub fn new(
+        env: &Env,
+        backend: Rc<dyn Backend>,
+        launcher: Rc<dyn Launcher>,
+        ready: Option<Ready>,
+    ) -> Self {
         Self {
             inner: Rc::new(RefCell::new(Inner {
+                read: false,
                 wanted: None,
                 next_id: 1,
                 outputs: BTreeMap::new(),
@@ -113,6 +125,7 @@ impl Wallpaper {
             },
             entries: Rc::new(entries(&env.settings)),
             launcher,
+            ready,
         }
     }
 
@@ -131,10 +144,13 @@ impl Wallpaper {
             (attach.output.width, attach.output.height),
             self.base,
             Rc::clone(&self.backend),
+            self.ready.clone(),
         );
-        shared
-            .stage
-            .set_wanted(inner.wanted.clone(), Instant::now());
+        if inner.read {
+            shared
+                .stage
+                .set_wanted(inner.wanted.clone(), Instant::now());
+        }
         let output = Rc::new(RefCell::new(shared));
         inner.outputs.insert(attach.output.id, Rc::clone(&output));
         output
@@ -186,6 +202,9 @@ impl Wallpaper {
                 ))
             }),
         );
+        if let Some(ready) = &self.ready {
+            ready.launched(&[ROLE]);
+        }
     }
 
     /// The preferences were read and resolved: show the new picture, or none. The same picture again changes nothing.
@@ -196,9 +215,10 @@ impl Wallpaper {
                 Resolved::File(path) => Some(path),
                 Resolved::None => None,
             };
-            if path.as_ref() == inner.wanted.as_ref().map(|wanted| &wanted.path) {
+            if inner.read && path.as_ref() == inner.wanted.as_ref().map(|wanted| &wanted.path) {
                 return;
             }
+            inner.read = true;
             inner.wanted = path.map(|path| {
                 let id = inner.next_id;
                 inner.next_id += 1;
@@ -277,7 +297,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         }
     };
     let launcher = Rc::new(system::System::new(host));
-    let wallpaper = Wallpaper::new(&env, Rc::new(workers), launcher);
+    let wallpaper = Wallpaper::new(&env, Rc::new(workers), launcher, Ready::from_env(ROLE));
     ACTIVE.with(|active| *active.borrow_mut() = Some(wallpaper.clone()));
     bingux_shell_host::start(g, move |shell| wallpaper.install(shell))
 }
