@@ -268,6 +268,19 @@ pub const APP_ICON: &[Spec] = &[
     Spec::forced("Missing icon", || {
         app_icon("no-such-icon", IconSize::App).into_element()
     }),
+    Spec::forced("From pixels", || {
+        // A tray item's pixmap: a 16 px square, blue over orange, straight-alpha RGBA.
+        let pixels: Vec<u8> = (0..16 * 16)
+            .flat_map(|at| {
+                if at / 16 < 8 {
+                    [0x3b, 0x82, 0xf6, 0xff]
+                } else {
+                    [0xff, 0x7a, 0x00, 0xff]
+                }
+            })
+            .collect();
+        pixmap_icon(16, 16, &pixels, IconSize::App).into_element()
+    }),
     Spec::forced("In a row", || {
         rows(vec![
             row("Files")

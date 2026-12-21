@@ -50,18 +50,28 @@ impl Tray {
         })
     }
 
-    /// The registered items, read now. An item that cannot be read (it went
-    /// away this moment) is left out.
-    pub fn items(&self) -> Result<Vec<Item>> {
-        let keys: Vec<String> = self.bus.get_property(
+    /// The keys the watcher lists, in the order they registered.
+    pub fn registered(&self) -> Result<Vec<String>> {
+        self.bus.get_property(
             WATCHER_NAME,
             WATCHER_PATH,
             WATCHER_NAME,
             "RegisteredStatusNotifierItems",
-        )?;
-        Ok(keys
+        )
+    }
+
+    /// The item registered as `key`, read now. It fails when the item does not answer: it went away this moment, or it
+    /// registered before it serves its properties.
+    pub fn read(&self, key: &str) -> Result<Item> {
+        item::read(&self.bus, key)
+    }
+
+    /// The registered items, read now. An item that cannot be read is left out.
+    pub fn items(&self) -> Result<Vec<Item>> {
+        Ok(self
+            .registered()?
             .iter()
-            .filter_map(|key| item::read(&self.bus, key).ok())
+            .filter_map(|key| self.read(key).ok())
             .collect())
     }
 

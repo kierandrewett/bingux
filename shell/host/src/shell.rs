@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use crate::content::{Attach, Content, Cursor, Damage, Frame, Input};
 use crate::curve::Curve;
 use crate::input::InputState;
+use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
 use crate::stage::{Event, GrabId, GrabScope, Level, Nid, OutputInfo, Picture, Stage, Timed, Val};
@@ -235,6 +236,9 @@ pub struct PopupSpec {
     /// close. A toast is one. A free card is
     /// moved and animated by [`Handle::set_popup_number`] and [`Handle::animate_popup`].
     pub free: bool,
+    /// Whether the pointer reaches it. A card that only shows something (a tooltip) sets this to `false`, and the pointer
+    /// goes through it to what is beneath.
+    pub input: bool,
     /// A free card's clip, in global logical pixels: the card sits in a clipping group of its own at this rectangle, so
     /// nothing of it shows outside (a toast sliding in from past the edge of its output, a stack scrolled under its
     /// viewport). The rectangle should lie within one output. [`Handle::set_popup_clip`] changes it; a card's `x` and `y`
@@ -264,6 +268,7 @@ impl PopupSpec {
             key_target: None,
             hooks: Hooks::default(),
             free: false,
+            input: true,
             views: Vec::new(),
             clip: None,
         }
@@ -385,9 +390,17 @@ enum Request {
     },
 }
 
+/// The flag a queued request sets and the call that asks the plugin thread for a turn.
+type QueueWake = (Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>);
+
 struct Queue {
     requests: Vec<Request>,
     next_popup: u32,
+    /// Asks the plugin thread for a turn when a request is queued outside one (from a timer or an event callback): the flag
+    /// coalesces asks and the shell clears it when it has served the queue.
+    wake: Option<QueueWake>,
+    /// The outputs as the shell last read them, for [`Handle::output`].
+    outputs: Vec<OutputInfo>,
 }
 
 /// The way from a content back to the host. Clone it freely; it is for the plugin thread.
@@ -409,6 +422,8 @@ impl Handle {
             queue: Rc::new(RefCell::new(Queue {
                 requests: Vec::new(),
                 next_popup: 1,
+                wake: None,
+                outputs: Vec::new(),
             })),
             caps: Rc::new(std::cell::Cell::new(Caps::default())),
         }
@@ -421,7 +436,16 @@ impl Handle {
     }
 
     fn push(&self, request: Request) {
-        self.queue.borrow_mut().requests.push(request);
+        let wake = {
+            let mut queue = self.queue.borrow_mut();
+            queue.requests.push(request);
+            queue.wake.clone()
+        };
+        if let Some((asked, notify)) = wake
+            && !asked.swap(true, Ordering::AcqRel)
+        {
+            notify();
+        }
     }
 
     /// Opens a popup drawn by `content`; it appears in the host's next turn. The id is for [`Handle::close_popup`].
@@ -457,6 +481,17 @@ impl Handle {
             build: Box::new(build),
         });
         id
+    }
+
+    /// The output named `connector` as it is now: its size and scale change with a mode or scale change, which a content made
+    /// before it cannot see in the [`Attach`](crate::Attach) it was given.
+    pub fn output(&self, connector: &str) -> Option<OutputInfo> {
+        self.queue
+            .borrow()
+            .outputs
+            .iter()
+            .find(|output| output.connector == connector)
+            .cloned()
     }
 
     /// Gives a popup's card a new size, in logical pixels.
@@ -695,12 +730,15 @@ pub struct Shell<S: Stage> {
     /// How many times each cover surface has been made on each output: a node made again must not be named as the last one was.
     incarnations: BTreeMap<(SurfaceId, Nid), u32>,
     woken: Arc<AtomicBool>,
+    /// Set when a request was queued and a turn asked for; cleared at the end of the turn that serves it.
+    asked: Arc<AtomicBool>,
     notify: Arc<dyn Fn() + Send + Sync>,
     timing: Timing,
     /// A pane was left owed a picture because its turn was used up: the next turn is due at once.
     deferred: bool,
     /// The pixels of pictures written so far in this turn (all its rounds).
     turn_pixels: u64,
+    on_wake: Option<Box<dyn FnMut()>>,
 }
 
 impl<S: Stage> Shell<S> {
@@ -730,10 +768,12 @@ impl<S: Stage> Shell<S> {
             deadlines: Vec::new(),
             incarnations: BTreeMap::new(),
             woken: Arc::new(AtomicBool::new(false)),
+            asked: Arc::new(AtomicBool::new(false)),
             notify: Arc::new(|| {}),
             timing: Timing::default(),
             deferred: false,
             turn_pixels: 0,
+            on_wake: None,
         }
     }
 
@@ -764,6 +804,7 @@ impl<S: Stage> Shell<S> {
 
     /// Says what to do when a [`Waker`] wakes the shell from another thread: schedule a turn on the plugin thread.
     pub fn set_notify(&mut self, notify: Arc<dyn Fn() + Send + Sync>) {
+        self.handle.queue.borrow_mut().wake = Some((Arc::clone(&self.asked), Arc::clone(&notify)));
         self.notify = notify;
     }
 
@@ -773,6 +814,17 @@ impl<S: Stage> Shell<S> {
             flag: Arc::clone(&self.woken),
             notify: Arc::clone(&self.notify),
         }
+    }
+
+    /// Ties a [`LateWaker`] to this shell. Only the first binding of a waker counts.
+    pub fn bind(&self, late: &LateWaker) {
+        late.bind(self.waker());
+    }
+
+    /// Runs `handler` on the plugin thread at the start of each turn that a [`Waker`] asked for, before the contents are asked
+    /// to paint: the place a plugin takes what its other threads made.
+    pub fn on_wake(&mut self, handler: impl FnMut() + 'static) {
+        self.on_wake = Some(Box::new(handler));
     }
 
     /// Adds a surface. Its nodes appear on every output it is for, now if the shell has started, else at [`start`](Self::start).
@@ -892,6 +944,9 @@ impl<S: Stage> Shell<S> {
 
     fn pump_rounds(&mut self, now: Instant) {
         if self.woken.swap(false, Ordering::AcqRel) {
+            if let Some(handler) = self.on_wake.as_mut() {
+                handler();
+            }
             for pane in self.panes.values_mut() {
                 pane.ask();
             }
@@ -926,6 +981,7 @@ impl<S: Stage> Shell<S> {
                 break;
             }
         }
+        self.asked.store(false, Ordering::Release);
     }
 
     /// When the shell next needs a turn without anything arriving: the end of a settle wait, a key repeat, a content's next
@@ -1262,6 +1318,7 @@ impl<S: Stage> Shell<S> {
                 return;
             }
         };
+        self.handle.queue.borrow_mut().outputs.clone_from(&outputs);
         self.outputs = outputs;
         let live: Vec<OutputInfo> = self
             .outputs
@@ -1931,6 +1988,13 @@ impl<S: Stage> Shell<S> {
                     Ok(())
                 }
             })
+            .and_then(|()| {
+                if spec.input {
+                    Ok(())
+                } else {
+                    self.stage.set(node, "input", Val::Bool(false))
+                }
+            })
             .and_then(|()| spec.look.apply(&mut self.stage, node, &self.caps))
             .and_then(|()| self.stage.insert_into(node, container));
         if let Err(error) = made {
@@ -2121,7 +2185,8 @@ impl<S: Stage> Shell<S> {
             .stage
             .set(group, "band", Val::from(Band::Overlay.name()))
             .and_then(|()| self.stage.set(group, "clip", Val::Bool(true)))
-            // No catcher: the group over the output must not take a click beside a card either.
+            // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
+            // tests its children, which is what lets the pointer reach what is under and beside a card.
             .and_then(|()| self.stage.set(group, "input", Val::Bool(false)))
             .map(|()| self.place_node(group, rect))
             .and_then(|()| self.stage.insert_top(group));

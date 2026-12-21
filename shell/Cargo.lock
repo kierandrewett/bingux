@@ -441,7 +441,6 @@ dependencies = [
  "gnoblin-proto",
  "gnoblin-testkit",
  "gnoblin-tree-client",
- "rustix 1.1.6",
 ]
 
 [[package]]
@@ -477,12 +476,32 @@ name = "bingux-shell-switcher"
 version = "0.1.0"
 dependencies = [
  "bingux-shell-host",
+ "bingux-switcher-wire",
  "bingux-ui",
  "gnoblin",
  "gnoblin-proto",
  "gnoblin-testkit",
  "gnoblin-tree-client",
  "serde_json",
+]
+
+[[package]]
+name = "bingux-shell-top-bar"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-sni",
+ "bingux-system",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zbus",
 ]
 
 [[package]]
@@ -512,6 +531,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-sni"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "bingux-system",
+ "futures-lite",
+ "serde",
+ "zbus",
+]
+
+[[package]]
+name = "bingux-switcher-wire"
+version = "0.1.0"
+
+[[package]]
+name = "bingux-system"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "futures-lite",
+ "libc",
+ "serde",
+ "serde_json",
+ "zbus",
+]
+
+[[package]]
 name = "bingux-test-output"
 version = "0.1.0"
 dependencies = [
@@ -524,6 +571,21 @@ name = "bingux-test-panel-emitter"
 version = "0.1.0"
 dependencies = [
  "gnoblin",
+]
+
+[[package]]
+name = "bingux-test-panel-peer"
+version = "0.1.0"
+dependencies = [
+ "gnoblin",
+]
+
+[[package]]
+name = "bingux-test-tray-item"
+version = "0.1.0"
+dependencies = [
+ "bingux-system",
+ "zbus",
 ]
 
 [[package]]
@@ -1807,6 +1869,7 @@ version = "0.2.0-alpha.0"
 source = "git+https://github.com/kierandrewett/gnoblin?rev=05f620cdd581394d86de816caf209b892b8ba8ee#05f620cdd581394d86de816caf209b892b8ba8ee"
 dependencies = [
  "gnoblin-macros",
+ "rustix 1.1.6",
 ]
 
 [[package]]

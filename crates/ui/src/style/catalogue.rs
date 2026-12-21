@@ -51,6 +51,9 @@ pub const RADII: &[(&str, Radius)] = &[
     ("Segment", Radius::Segment),
     ("Rail", Radius::Rail),
     ("Search", Radius::Search),
+    ("Table", Radius::Table),
+    ("Well", Radius::Well),
+    ("Field", Radius::Field),
 ];
 
 /// The box sizes, by name. Sorted by value at lookup time with [`dims`].
@@ -261,12 +264,21 @@ pub const PAINTS: &[(&str, Paint)] = &[
     ("Desk(Hover)", Paint::Desk(DeskPaint::Hover)),
     ("Desk(Pressed)", Paint::Desk(DeskPaint::Pressed)),
     ("Desk(Selection)", Paint::Desk(DeskPaint::Selection)),
-    ("Desk(SwitcherSelection)", Paint::Desk(DeskPaint::SwitcherSelection)),
+    (
+        "Desk(SwitcherSelection)",
+        Paint::Desk(DeskPaint::SwitcherSelection),
+    ),
     ("Desk(Outline)", Paint::Desk(DeskPaint::Outline)),
     ("Desk(OuterOutline)", Paint::Desk(DeskPaint::OuterOutline)),
     ("Desk(BarDivider)", Paint::Desk(DeskPaint::BarDivider)),
-    ("Desk(SwitchOffTrack)", Paint::Desk(DeskPaint::SwitchOffTrack)),
-    ("Desk(SwitchOffOutline)", Paint::Desk(DeskPaint::SwitchOffOutline)),
+    (
+        "Desk(SwitchOffTrack)",
+        Paint::Desk(DeskPaint::SwitchOffTrack),
+    ),
+    (
+        "Desk(SwitchOffOutline)",
+        Paint::Desk(DeskPaint::SwitchOffOutline),
+    ),
     ("Desk(ContentShadow)", Paint::Desk(DeskPaint::ContentShadow)),
     ("Desk(Text)", Paint::Desk(DeskPaint::Text)),
     ("Desk(Muted)", Paint::Desk(DeskPaint::Muted)),
@@ -275,20 +287,56 @@ pub const PAINTS: &[(&str, Paint)] = &[
     ("Desk(Danger)", Paint::Desk(DeskPaint::Danger)),
     ("Desk(DangerInk)", Paint::Desk(DeskPaint::DangerInk)),
     ("Desk(SliderWarning)", Paint::Desk(DeskPaint::SliderWarning)),
-    ("Desk(TooltipSurface)", Paint::Desk(DeskPaint::TooltipSurface)),
-    ("Desk(TooltipOutline)", Paint::Desk(DeskPaint::TooltipOutline)),
+    (
+        "Desk(TooltipSurface)",
+        Paint::Desk(DeskPaint::TooltipSurface),
+    ),
+    (
+        "Desk(TooltipOutline)",
+        Paint::Desk(DeskPaint::TooltipOutline),
+    ),
     ("Desk(TooltipInk)", Paint::Desk(DeskPaint::TooltipInk)),
     ("Desk(TooltipMuted)", Paint::Desk(DeskPaint::TooltipMuted)),
-    ("Desk(RecordingIndicator)", Paint::Desk(DeskPaint::RecordingIndicator)),
-    ("Desk(PrivacyIndicator)", Paint::Desk(DeskPaint::PrivacyIndicator)),
-    ("Desk(SavingIndicator)", Paint::Desk(DeskPaint::SavingIndicator)),
-    ("Desk(NotificationBadge)", Paint::Desk(DeskPaint::NotificationBadge)),
-    ("Desk(SearchRowSeparator)", Paint::Desk(DeskPaint::SearchRowSeparator)),
-    ("Desk(SearchSelectionOutline)", Paint::Desk(DeskPaint::SearchSelectionOutline)),
-    ("Desk(CaptureWindowShade)", Paint::Desk(DeskPaint::CaptureWindowShade)),
-    ("Desk(CaptureRegionShade)", Paint::Desk(DeskPaint::CaptureRegionShade)),
-    ("Desk(RecordingShade)", Paint::Desk(DeskPaint::RecordingShade)),
-    ("Desk(CaptureHighlight)", Paint::Desk(DeskPaint::CaptureHighlight)),
+    (
+        "Desk(RecordingIndicator)",
+        Paint::Desk(DeskPaint::RecordingIndicator),
+    ),
+    (
+        "Desk(PrivacyIndicator)",
+        Paint::Desk(DeskPaint::PrivacyIndicator),
+    ),
+    (
+        "Desk(SavingIndicator)",
+        Paint::Desk(DeskPaint::SavingIndicator),
+    ),
+    (
+        "Desk(NotificationBadge)",
+        Paint::Desk(DeskPaint::NotificationBadge),
+    ),
+    (
+        "Desk(SearchRowSeparator)",
+        Paint::Desk(DeskPaint::SearchRowSeparator),
+    ),
+    (
+        "Desk(SearchSelectionOutline)",
+        Paint::Desk(DeskPaint::SearchSelectionOutline),
+    ),
+    (
+        "Desk(CaptureWindowShade)",
+        Paint::Desk(DeskPaint::CaptureWindowShade),
+    ),
+    (
+        "Desk(CaptureRegionShade)",
+        Paint::Desk(DeskPaint::CaptureRegionShade),
+    ),
+    (
+        "Desk(RecordingShade)",
+        Paint::Desk(DeskPaint::RecordingShade),
+    ),
+    (
+        "Desk(CaptureHighlight)",
+        Paint::Desk(DeskPaint::CaptureHighlight),
+    ),
     ("Desk(Stage)", Paint::Desk(DeskPaint::Stage)),
 ];
 

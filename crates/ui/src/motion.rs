@@ -26,6 +26,7 @@
 //!   first quarter-turns, shrinks and fades as the second turns to rest,
 //!   grows and fades in. `IconButton::morph` drives it from [`use_tween`], so
 //!   a button can change its glyph without changing its size.
+//! - [`slide_pages`] slides one page out and the next in, as the calendar's months do.
 //! - [`use_dwell`] shows a state late and holds it, so one that is true for a
 //!   moment does not flicker (the Stop state of a loading folder).
 //!
@@ -49,10 +50,12 @@ use crate::theme::Tokens;
 mod animated_number;
 mod dwell;
 mod icon_morph;
+mod slide;
 pub use animated_number::{AnimatedNumber, NumberFormat, animated_number};
 pub use dwell::{Dwell, DwellGate, use_dwell};
 pub(crate) use icon_morph::MorphGlyph;
 pub use icon_morph::{MORPH_SMALLEST, MORPH_TURN, MorphLayer, icon_morph, morph_layers};
+pub use slide::{SLIDE_DIM, SLIDE_MS, SlidePages, slide_layers, slide_pages};
 
 /// The default duration of a motion, in milliseconds, before reduced motion.
 pub const MOVE_MS: u64 = 160;

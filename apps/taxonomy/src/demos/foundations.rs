@@ -3,7 +3,6 @@
 //! Every table here walks `style::catalogue`, the one list of tokens by name,
 //! so a token added there shows up with no change to this file.
 
-use bingux_ui::{contrast, contrast_matrix};
 use bingux_ui::prelude::*;
 use bingux_ui::style::catalogue::{ELEVATIONS, LINES, PAINTS, RADII, SPACES, TEXT_STYLES, dims};
 use bingux_ui::style::{
@@ -14,11 +13,12 @@ use bingux_ui::theme::{
     DEFAULT_ACCENT, NARROW_BELOW, PHONE_PREVIEW_SIZE, WINDOW_MIN_SIZE, WINDOW_SIZE, accent_for,
     accent_names, rgba,
 };
+use bingux_ui::{contrast, contrast_matrix};
 use freya::prelude::*;
 
-use bingux_ui::motion::Focusable;
 use super::common::LONG;
 use crate::model::Spec;
+use bingux_ui::motion::Focusable;
 
 /// A name at the left of a table row, the cells after it. The name column is
 /// as wide as a field when there is room and gives way before the cells do,
@@ -325,37 +325,40 @@ pub const RADIUS: &[Spec] = &[
         }
         line.into_element()
     }),
-    Spec::forced("Nesting: inner radius = outer radius - inset (use Radius::Inner)", || {
-        let tokens = use_tokens();
-        let nest = |inner: Radius, label: &str| {
-            vstack(S1)
-                .child(
-                    rect()
-                        .tw(
-                            &tokens,
-                            &[
-                                p(S1),
-                                rounded(Radius::Control),
-                                bg(Paint::Control),
-                                border(Line::Hairline),
-                            ],
-                        )
-                        .child(rect().tw(
-                            &tokens,
-                            &[
-                                w(Dim::Box24),
-                                h(Dim::Box9),
-                                rounded(inner),
-                                bg(Paint::Accent),
-                            ],
-                        )),
-                )
-                .child(caption(label.to_string()))
-        };
-        hstack(S4)
-            .child(nest(Radius::Inner, "Inner: 12 - 4 = 8, even gap"))
-            .into_element()
-    }),
+    Spec::forced(
+        "Nesting: inner radius = outer radius - inset (use Radius::Inner)",
+        || {
+            let tokens = use_tokens();
+            let nest = |inner: Radius, label: &str| {
+                vstack(S1)
+                    .child(
+                        rect()
+                            .tw(
+                                &tokens,
+                                &[
+                                    p(S1),
+                                    rounded(Radius::Control),
+                                    bg(Paint::Control),
+                                    border(Line::Hairline),
+                                ],
+                            )
+                            .child(rect().tw(
+                                &tokens,
+                                &[
+                                    w(Dim::Box24),
+                                    h(Dim::Box9),
+                                    rounded(inner),
+                                    bg(Paint::Accent),
+                                ],
+                            )),
+                    )
+                    .child(caption(label.to_string()))
+            };
+            hstack(S4)
+                .child(nest(Radius::Inner, "Inner: 12 - 4 = 8, even gap"))
+                .into_element()
+        },
+    ),
 ];
 
 // ---- Elevation, layers, lines ----------------------------------------------
@@ -477,7 +480,11 @@ pub const LAYERS: &[Spec] = &[
             )))
             // A disabled button: it is dimmed to DISABLED_OPACITY and takes neither the pointer nor
             // focus, which is the look the caption names.
-            .child(action_button("A disabled look", |_| {}).compact().enabled(false))
+            .child(
+                action_button("A disabled look", |_| {})
+                    .compact()
+                    .enabled(false),
+            )
             .child(rect().tw(&tokens, &[h(Dim::Hairline)]))
             .into_element()
     }),
@@ -601,7 +608,9 @@ pub const RECIPES: &[Spec] = &[Spec::forced("Each recipe on a box", || {
         // The tooltip recipe fills with the dark floating paint, so its text is the ink for that
         // paint, as the tooltip's own is (pixel-check.py found it dark on dark in the light scheme).
         let label = if name == "TOOLTIP" {
-            typography::BODY.in_ink(Ink::OnFloating).label(&tokens, name)
+            typography::BODY
+                .in_ink(Ink::OnFloating)
+                .label(&tokens, name)
         } else {
             typography::BODY.label(&tokens, name)
         };
@@ -718,33 +727,75 @@ pub const MOTION: &[Spec] = &[
                 )
                 .child(typography::BODY.label(&tokens, label.to_string()))
         };
-        let round = |label: &str, paint: Paint, on: Paint, radius: Radius| face(label, paint, on, radius, Corners::All);
+        let round = |label: &str, paint: Paint, on: Paint, radius: Radius| {
+            face(label, paint, on, radius, Corners::All)
+        };
         vstack(S5)
             .tw(&tokens, &[p(S2)])
             .child(
                 hstack(S6)
-                    .child(round("Button", Paint::Control, Paint::Text, Radius::Control).focusable(Focus::Keyboard))
-                    .child(round("Suggested", Paint::Accent, Paint::OnAccent, Radius::Control).focusable(Focus::Keyboard))
-                    .child(round("Destructive", Paint::Danger, Paint::OnDanger, Radius::Control).focusable(Focus::Keyboard))
-                    .child(round("Row", Paint::Card, Paint::Text, Radius::Inner).focusable(Focus::Keyboard)),
+                    .child(
+                        round("Button", Paint::Control, Paint::Text, Radius::Control)
+                            .focusable(Focus::Keyboard),
+                    )
+                    .child(
+                        round("Suggested", Paint::Accent, Paint::OnAccent, Radius::Control)
+                            .focusable(Focus::Keyboard),
+                    )
+                    .child(
+                        round(
+                            "Destructive",
+                            Paint::Danger,
+                            Paint::OnDanger,
+                            Radius::Control,
+                        )
+                        .focusable(Focus::Keyboard),
+                    )
+                    .child(
+                        round("Row", Paint::Card, Paint::Text, Radius::Inner)
+                            .focusable(Focus::Keyboard),
+                    ),
             )
             .child(
                 hstack(S6)
                     .child(
-                        face("Square", Paint::Control, Paint::Text, Radius::Control, Corners::None)
-                            .focusable(Focus::Keyboard),
+                        face(
+                            "Square",
+                            Paint::Control,
+                            Paint::Text,
+                            Radius::Control,
+                            Corners::None,
+                        )
+                        .focusable(Focus::Keyboard),
                     )
                     .child(
-                        face("Tab", Paint::Control, Paint::Text, Radius::Control, Corners::Top)
-                            .focusable(Focus::Keyboard),
+                        face(
+                            "Tab",
+                            Paint::Control,
+                            Paint::Text,
+                            Radius::Control,
+                            Corners::Top,
+                        )
+                        .focusable(Focus::Keyboard),
                     )
                     .child(
-                        face("Segment", Paint::Control, Paint::Text, Radius::Control, Corners::Left)
-                            .focusable(Focus::Keyboard),
+                        face(
+                            "Segment",
+                            Paint::Control,
+                            Paint::Text,
+                            Radius::Control,
+                            Corners::Left,
+                        )
+                        .focusable(Focus::Keyboard),
                     )
                     .child(
-                        round("Invalid, focused", Paint::Control, Paint::Text, Radius::Control)
-                            .focusable_invalid(Focus::Keyboard, true),
+                        round(
+                            "Invalid, focused",
+                            Paint::Control,
+                            Paint::Text,
+                            Radius::Control,
+                        )
+                        .focusable_invalid(Focus::Keyboard, true),
                     )
                     .child(
                         round("Invalid", Paint::Control, Paint::Text, Radius::Control)
@@ -775,7 +826,11 @@ pub const MOTION: &[Spec] = &[
                 )
                 .on_press(move |_| which.set(if which() == index { 0 } else { index }))
                 .child(typography::BODY.label(&tokens, label.to_string()))
-                .focusable(if which() == index { Focus::Keyboard } else { Focus::Not })
+                .focusable(if which() == index {
+                    Focus::Keyboard
+                } else {
+                    Focus::Not
+                })
         };
         vstack(S2)
             .child(hstack(S6).tw(&tokens, &[p(S2)]).child(face("First", 1)).child(face("Second", 2)))
@@ -823,6 +878,48 @@ pub const MOTION: &[Spec] = &[
             )))
             .into_element()
     }),
+    // The page slides out and the next slides in from the side the caller says, dimming a little on the way, as the
+    // calendar's months do. The arrows pick the side.
+    Spec::live("Slide pages", || {
+        let mut page = use_state(|| 0_i32);
+        let mut side = use_state(|| 1_i32);
+        vstack(S2)
+            .child(
+                hstack(S2)
+                    .child(
+                        action_button("Previous", move |_| {
+                            side.set(-1);
+                            page.set(page() - 1);
+                        })
+                        .compact(),
+                    )
+                    .child(
+                        action_button("Next", move |_| {
+                            side.set(1);
+                            page.set(page() + 1);
+                        })
+                        .compact(),
+                    ),
+            )
+            .child(
+                // ui-lint: allow(a stage of a fixed width to slide pages across)
+                rect().width(Size::px(240.0)).child(
+                    slide_pages(
+                        page() as u64,
+                        styled_label(
+                            typography::BODY,
+                            format!(
+                                "Page {}, with a line of text that fills the width of the box.",
+                                page()
+                            ),
+                        ),
+                    )
+                    // ui-lint: allow(the slide direction of the pages, not a box's layout direction)
+                    .direction(side()),
+                ),
+            )
+            .into_element()
+    }),
     // The digits roll as the shell clock's do: each one that changes slides in
     // a clipped column of its own, up for a value that went up and down for
     // one that went down. The text around a number never moves while it counts.
@@ -839,7 +936,9 @@ pub const MOTION: &[Spec] = &[
                 hstack(S2)
                     .child(action_button("Up", move |_| count.set(count() + 1)).compact())
                     .child(action_button("Down", move |_| count.set(count() - 1)).compact())
-                    .child(action_button("Jump", move |_| count.set(count() * 7 % 1000 + 3)).compact())
+                    .child(
+                        action_button("Jump", move |_| count.set(count() * 7 % 1000 + 3)).compact(),
+                    )
                     .child(action_button("Reset", move |_| count.set(0)).compact()),
             )
             .into_element()
@@ -853,32 +952,43 @@ pub const MOTION: &[Spec] = &[
                     .child(animated_number(if wide() { 100.0 } else { 99.0 }).suffix("%"))
                     .child(styled_label(typography::BODY, "done")),
             )
-            .child(switch_row("Three digits", wide(), move |next| wide.set(next)))
-            .child(caption("The number grows and shrinks smoothly; the words after it follow."))
+            .child(switch_row("Three digits", wide(), move |next| {
+                wide.set(next)
+            }))
+            .child(caption(
+                "The number grows and shrinks smoothly; the words after it follow.",
+            ))
             .into_element()
     }),
-    Spec::live("Animated number: clock-like (zero padded, 59 wraps to 00)", || {
-        let mut seconds = use_state(|| 12 * 3600 + 59 * 60 + 56_i64);
-        let now = seconds();
-        let (hours, minutes, secs) = (now / 3600 % 24, now / 60 % 60, now % 60);
-        let colon = || styled_label(typography::NUMERIC, ":");
-        vstack(S2)
-            .child(
-                hstack(S0)
-                    .child(animated_number(hours as f64).min_digits(2))
-                    .child(colon())
-                    .child(animated_number(minutes as f64).min_digits(2))
-                    .child(colon())
-                    .child(animated_number(secs as f64).min_digits(2)),
-            )
-            .child(
-                hstack(S2)
-                    .child(action_button("+1 s", move |_| seconds.set(seconds() + 1)).compact())
-                    .child(action_button("+1 min", move |_| seconds.set(seconds() + 60)).compact())
-                    .child(action_button("-1 s", move |_| seconds.set(seconds() - 1)).compact()),
-            )
-            .into_element()
-    }),
+    Spec::live(
+        "Animated number: clock-like (zero padded, 59 wraps to 00)",
+        || {
+            let mut seconds = use_state(|| 12 * 3600 + 59 * 60 + 56_i64);
+            let now = seconds();
+            let (hours, minutes, secs) = (now / 3600 % 24, now / 60 % 60, now % 60);
+            let colon = || styled_label(typography::NUMERIC, ":");
+            vstack(S2)
+                .child(
+                    hstack(S0)
+                        .child(animated_number(hours as f64).min_digits(2))
+                        .child(colon())
+                        .child(animated_number(minutes as f64).min_digits(2))
+                        .child(colon())
+                        .child(animated_number(secs as f64).min_digits(2)),
+                )
+                .child(
+                    hstack(S2)
+                        .child(action_button("+1 s", move |_| seconds.set(seconds() + 1)).compact())
+                        .child(
+                            action_button("+1 min", move |_| seconds.set(seconds() + 60)).compact(),
+                        )
+                        .child(
+                            action_button("-1 s", move |_| seconds.set(seconds() - 1)).compact(),
+                        ),
+                )
+                .into_element()
+        },
+    ),
     Spec::live("Animated number: percent", || {
         let mut level = use_state(|| 87_i64);
         vstack(S2)
@@ -889,8 +999,13 @@ pub const MOTION: &[Spec] = &[
             )
             .child(
                 hstack(S2)
-                    .child(action_button("Drain", move |_| level.set((level() - 1).max(0))).compact())
-                    .child(action_button("Charge", move |_| level.set((level() + 1).min(100))).compact())
+                    .child(
+                        action_button("Drain", move |_| level.set((level() - 1).max(0))).compact(),
+                    )
+                    .child(
+                        action_button("Charge", move |_| level.set((level() + 1).min(100)))
+                            .compact(),
+                    )
                     .child(action_button("Full", move |_| level.set(100)).compact())
                     .child(action_button("Empty", move |_| level.set(0)).compact()),
             )
@@ -902,19 +1017,30 @@ pub const MOTION: &[Spec] = &[
             .child(
                 hstack(S2)
                     .child(styled_label(typography::BODY, "Download"))
-                    .child(animated_number(tenths() as f64 / 10.0).decimals(1).suffix(" MB/s")),
+                    .child(
+                        animated_number(tenths() as f64 / 10.0)
+                            .decimals(1)
+                            .suffix(" MB/s"),
+                    ),
             )
             .child(
                 hstack(S2)
                     .child(action_button("Faster", move |_| tenths.set(tenths() + 7)).compact())
-                    .child(action_button("Slower", move |_| tenths.set((tenths() - 7).max(0))).compact()),
+                    .child(
+                        action_button("Slower", move |_| tenths.set((tenths() - 7).max(0)))
+                            .compact(),
+                    ),
             )
             .into_element()
     }),
     Spec::live("Animated number: big display, grouped, signed", || {
         let mut value = use_state(|| 1_999_i64);
         vstack(S2)
-            .child(animated_number(value() as f64).style(typography::HERO).grouped())
+            .child(
+                animated_number(value() as f64)
+                    .style(typography::HERO)
+                    .grouped(),
+            )
             .child(
                 hstack(S2)
                     .child(action_button("+1", move |_| value.set(value() + 1)).compact())
@@ -927,7 +1053,11 @@ pub const MOTION: &[Spec] = &[
     Spec::live("Animated number: small caption", || {
         let mut count = use_state(|| 41_i64);
         hstack(S2)
-            .child(animated_number(count() as f64).style(typography::CAPTION).suffix(" unread"))
+            .child(
+                animated_number(count() as f64)
+                    .style(typography::CAPTION)
+                    .suffix(" unread"),
+            )
             .child(action_button("Add", move |_| count.set(count() + 1)).compact())
             .into_element()
     }),
@@ -1037,16 +1167,22 @@ fn ink_on(tokens: &Tokens, ink: Color, surface: Color) -> Element {
                 center(),
             ],
         )
-        .child(
-            rect()
-                .tw(tokens, &[w(Dim::Box5), h(Dim::Box5), rounded(Radius::Mark), fill(ink)]),
-        )
+        .child(rect().tw(
+            tokens,
+            &[w(Dim::Box5), h(Dim::Box5), rounded(Radius::Mark), fill(ink)],
+        ))
         .into_element()
 }
 
 /// One measured pair: the colours, what is drawn, and the reading, each on
 /// one line so a narrow stage cuts them with an ellipsis instead of wrapping.
-fn pair_row(tokens: &Tokens, ink: Color, surface: Color, title: String, reading: String) -> Element {
+fn pair_row(
+    tokens: &Tokens,
+    ink: Color,
+    surface: Color,
+    title: String,
+    reading: String,
+) -> Element {
     hstack(S3)
         .tw(tokens, &[w_full(), items(Align::Center)])
         .child(ink_on(tokens, ink, surface))
@@ -1054,7 +1190,12 @@ fn pair_row(tokens: &Tokens, ink: Color, surface: Color, title: String, reading:
             vstack(S0_5)
                 .tw(tokens, &[w_flex()])
                 .min_width(Size::px(0.0))
-                .child(typography::BODY.label(tokens, title).width(Size::fill()).max_lines(1))
+                .child(
+                    typography::BODY
+                        .label(tokens, title)
+                        .width(Size::fill())
+                        .max_lines(1),
+                )
                 .child(
                     typography::CAPTION
                         .in_ink(Ink::Muted)
@@ -1068,73 +1209,80 @@ fn pair_row(tokens: &Tokens, ink: Color, surface: Color, title: String, reading:
 
 /// The contrast matrix measured under this window's tokens: the verdict, the
 /// pairs closest to their requirement, and the helpers that pick an ink.
-pub const CONTRAST: &[Spec] = &[Spec::forced("The matrix under this window's tokens", || {
-    let tokens = use_tokens();
-    let rows = contrast_matrix::evaluate(&tokens);
-    let (total, failing, exempt) = contrast_matrix::counts(&rows);
-    let mut closest: Vec<&contrast_matrix::Row> = rows.iter().collect();
-    closest.sort_by(|a, b| (a.ratio - a.required()).total_cmp(&(b.ratio - b.required())));
-    let shown = closest.len().min(8);
-    let mut column = vstack(S2).tw(&tokens, &[w_full()]).child(
-        typography::BODY
-            .label(
+pub const CONTRAST: &[Spec] = &[Spec::forced(
+    "The matrix under this window's tokens",
+    || {
+        let tokens = use_tokens();
+        let rows = contrast_matrix::evaluate(&tokens);
+        let (total, failing, exempt) = contrast_matrix::counts(&rows);
+        let mut closest: Vec<&contrast_matrix::Row> = rows.iter().collect();
+        closest.sort_by(|a, b| (a.ratio - a.required()).total_cmp(&(b.ratio - b.required())));
+        let shown = closest.len().min(8);
+        let mut column = vstack(S2).tw(&tokens, &[w_full()]).child(
+            typography::BODY
+                .label(
+                    &tokens,
+                    format!("{total} pairs, {failing} failing, {exempt} exempt below requirement"),
+                )
+                .width(Size::fill())
+                .max_lines(1),
+        );
+        column = column.child(
+            typography::CAPTION
+                .in_ink(Ink::Muted)
+                .label(
+                    &tokens,
+                    format!("The {shown} closest to their requirement:"),
+                )
+                .width(Size::fill())
+                .max_lines(1),
+        );
+        for row in closest.into_iter().take(shown) {
+            column = column.child(pair_row(
                 &tokens,
-                format!("{total} pairs, {failing} failing, {exempt} exempt below requirement"),
-            )
-            .width(Size::fill())
-            .max_lines(1),
-    );
-    column = column.child(
-        typography::CAPTION
-            .in_ink(Ink::Muted)
-            .label(&tokens, format!("The {shown} closest to their requirement:"))
-            .width(Size::fill())
-            .max_lines(1),
-    );
-    for row in closest.into_iter().take(shown) {
-        column = column.child(pair_row(
-            &tokens,
-            row.fg,
-            row.bg,
-            format!("{} on {}", row.pair.fg.name(), row.pair.bg.name()),
-            format!(
-                "{:.2}:1, needs {}, {} (APCA {:.0})",
-                row.ratio,
-                row.pair.need.label(),
-                row.badge(),
-                row.apca,
-            ),
-        ));
-    }
-    let card = Paint::Card.color(&tokens);
-    let on = contrast::on_colour(card);
-    let held = contrast::ensure_contrast(Ink::Muted.color(&tokens), &[card], contrast::AAA_TEXT);
-    column
-        .child(pair_row(
-            &tokens,
-            on,
-            card,
-            "on_colour(card)".to_string(),
-            format!(
-                "{:.2}:1, {}",
-                contrast::ratio(on, card),
-                contrast::Level::of(contrast::ratio(on, card)).label(),
-            ),
-        ))
-        .child(pair_row(
-            &tokens,
-            held,
-            card,
-            "ensure_contrast(Muted, card, 7)".to_string(),
-            format!(
-                "{:.2}:1 (AA text {}:1, AA large {}:1)",
-                contrast::worst_ratio(held, &[card]),
-                contrast::AA_TEXT,
-                contrast::AA_LARGE,
-            ),
-        ))
-        .into_element()
-})];
+                row.fg,
+                row.bg,
+                format!("{} on {}", row.pair.fg.name(), row.pair.bg.name()),
+                format!(
+                    "{:.2}:1, needs {}, {} (APCA {:.0})",
+                    row.ratio,
+                    row.pair.need.label(),
+                    row.badge(),
+                    row.apca,
+                ),
+            ));
+        }
+        let card = Paint::Card.color(&tokens);
+        let on = contrast::on_colour(card);
+        let held =
+            contrast::ensure_contrast(Ink::Muted.color(&tokens), &[card], contrast::AAA_TEXT);
+        column
+            .child(pair_row(
+                &tokens,
+                on,
+                card,
+                "on_colour(card)".to_string(),
+                format!(
+                    "{:.2}:1, {}",
+                    contrast::ratio(on, card),
+                    contrast::Level::of(contrast::ratio(on, card)).label(),
+                ),
+            ))
+            .child(pair_row(
+                &tokens,
+                held,
+                card,
+                "ensure_contrast(Muted, card, 7)".to_string(),
+                format!(
+                    "{:.2}:1 (AA text {}:1, AA large {}:1)",
+                    contrast::worst_ratio(held, &[card]),
+                    contrast::AA_TEXT,
+                    contrast::AA_LARGE,
+                ),
+            ))
+            .into_element()
+    },
+)];
 
 pub const THEME_STATE: &[Spec] = &[Spec::forced("What the window provides", || {
     let tokens = use_tokens();

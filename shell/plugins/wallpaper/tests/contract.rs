@@ -998,3 +998,35 @@ fn reduced_motion_is_ready_as_soon_as_the_picture_is_in_place() {
         heard.iter().any(|line| line.contains(r#""event":"ready""#))
     });
 }
+
+#[test]
+fn the_menu_is_kept_inside_the_output_s_new_size_after_a_mode_change() {
+    let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 1024.0, 768.0), 1.0)], true);
+    setup
+        .rig
+        .comp
+        .external_set(ONE, "width", MirrorValue::Double(1920.0));
+    setup
+        .rig
+        .comp
+        .external_set(ONE, "height", MirrorValue::Double(1080.0));
+    setup.rig.turn();
+    setup.rig.advance(Duration::from_millis(40));
+    let desktop = setup.node("bingux-wallpaper desktop DP-1");
+    setup
+        .rig
+        .comp
+        .pointer(desktop.0, "press", 1900.0, 1070.0, 0x111);
+    for _ in 0..8 {
+        setup.rig.advance(Duration::from_millis(50));
+    }
+    let popups = setup.rig.shell.open_popups();
+    assert_eq!(popups.len(), 1, "the menu is up");
+    let card = setup.rig.shell.popup_rect(popups[0]).expect("a card");
+    assert_eq!(card.right(), 1912.0, "8 px from the new right edge");
+    assert_eq!(
+        card.bottom(),
+        968.0,
+        "above the dock's room of the new height"
+    );
+}

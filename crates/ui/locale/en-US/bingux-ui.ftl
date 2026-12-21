@@ -2418,6 +2418,15 @@ ui-compress-kind-audio = Audio
 ui-compress-keep-format = Keep format
 ui-compress-codec-flac = FLAC (lossless)
 
+# $count (Number) - how many notifications are unread
+ui-desk-notification-count = { $count ->
+    [one] { $count } notification
+   *[other] { $count } notifications
+}
+
+# Shown in a graph that has fewer than two readings to draw
+ui-desk-graph-collecting = Collecting history…
+
 ## Notifications (the toast and the history centre)
 
 # The name shown for a notification that has no application name or summary.
