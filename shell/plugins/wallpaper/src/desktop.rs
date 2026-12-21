@@ -118,6 +118,36 @@ impl Component for OpenMenu {
 /// The root's size in logical pixels: it only has to take one press, so it is as small as it can be.
 const ROOT_SIZE: f32 = 8.0;
 
+/// A root that shows nothing, made only to be dropped.
+#[derive(Clone, PartialEq)]
+struct Idle;
+
+impl Component for Idle {
+    fn render(&self) -> impl IntoElement {
+        rect()
+    }
+}
+
+thread_local! {
+    static WARM: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Makes what the first root of this thread has to make, once: the interface fonts and the text engine that lays text out with
+/// them (bingux-ui shares them between the roots of a thread). Without this the first right click pays for them, which is
+/// well over a second on a busy machine, and the menu comes up late. It is done once the desktop has its picture, so it never
+/// delays the first thing a session shows.
+pub fn warm_up() {
+    if WARM.replace(true) {
+        return;
+    }
+    drop(EmbedContent::new(
+        || Idle,
+        (ROOT_SIZE, ROOT_SIZE),
+        1.0,
+        Appearance::default(),
+    ));
+}
+
 /// A menu that is open: the root that asked for it, and what it needs to be dropped when it has closed.
 struct Open {
     root: EmbedContent,
@@ -251,7 +281,11 @@ impl Content for Desktop {
 
     fn next_frame_due(&self) -> Option<Instant> {
         let open = self.open.as_ref()?;
-        Some(open.root.next_frame_due().map_or(open.poll, |due| due.min(open.poll)))
+        Some(
+            open.root
+                .next_frame_due()
+                .map_or(open.poll, |due| due.min(open.poll)),
+        )
     }
 
     fn render(&mut self, _frame: &mut Frame) -> Damage {
