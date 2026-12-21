@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 
+import numpy as np
 import pytest
 from bxdesktop import Session
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
@@ -88,9 +89,22 @@ def bar_is(session: Session, light: bool):
     return level > 8 and (level > 128) == light
 
 
+def swatch_box(shot) -> tuple[int, int, int, int]:
+    """The accent swatch: the coloured pixels of the bar's left part (the button's label and the bar are grey). The button's width
+    is its content's, so where the swatch is follows it."""
+    bar = shot.pixels[:32, :400, :3].astype(int)
+    coloured = (bar.max(axis=2) - bar.min(axis=2)) > 60
+    columns = np.flatnonzero(coloured.any(axis=0))
+    rows = np.flatnonzero(coloured.any(axis=1))
+    if not len(columns):
+        return SWATCH
+    return (int(columns[0]) + 4, int(rows[0]) + 4, int(columns[-1]) - 3, int(rows[-1]) - 3)
+
+
 def hue_of(session: Session) -> str:
     """The channel the swatch is most made of."""
-    red, green, blue = session.capture().mean_colour(SWATCH)[:3]
+    shot = session.capture()
+    red, green, blue = shot.mean_colour(swatch_box(shot))[:3]
     return ("red", "green", "blue")[max(range(3), key=lambda channel: (red, green, blue)[channel])]
 
 
@@ -112,10 +126,12 @@ def test_the_swatch_follows_the_accent(start):
     session = start()
     gsettings(session, "accent-color", "'red'")
     session.wait_until(lambda: hue_of(session) == "red", 30, "the swatch to turn red")
-    before = session.screenshot("red").mean_colour(SWATCH)
+    shot = session.screenshot("red")
+    before = shot.mean_colour(swatch_box(shot))
     gsettings(session, "accent-color", "'green'")
     session.wait_until(lambda: hue_of(session) == "green", 30, "the swatch to turn green")
-    after = session.screenshot("green").mean_colour(SWATCH)
+    shot = session.screenshot("green")
+    after = shot.mean_colour(swatch_box(shot))
     assert before != after
     gsettings(session, "accent-color", "'blue'")
     session.wait_until(lambda: hue_of(session) == "blue", 30, "the swatch to turn blue")
