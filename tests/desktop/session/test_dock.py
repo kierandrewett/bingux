@@ -46,7 +46,8 @@ LAUNCHER = """#!/bin/sh
 export WAYLAND_DISPLAY={display}
 while [ "$1" != "--" ]; do shift; done
 shift
-exec setsid -f foot -a "$1" -T "$1" sleep 600
+name="${{1%.desktop}}"
+exec setsid -f foot -a "$name" -T "$name" sleep 600
 """
 
 
@@ -148,13 +149,6 @@ class Geometry:
         return (x - self.tile // 2, self.y - self.tile // 2, x + self.tile // 2, self.y + self.tile // 2)
 
 
-def wait_dock(session: Session, geometry: Geometry, empty, timeout: float = 30.0):
-    """A screenshot taken once the dock is drawn (it differs from `empty` over its region) and has stopped changing."""
-    session.wait_until(
-        lambda: session.capture().changed_fraction(empty, geometry.region) > 0.05, timeout, "the dock to be drawn"
-    )
-    return session.settled(geometry.region)
-
 
 def apps_windows(session: Session, app: str) -> list[dict]:
     return [window for window in session.windows() if window.get("app_id") == app]
@@ -202,8 +196,25 @@ def path(start: tuple[int, int], end: tuple[int, int], steps: int = 24) -> list[
     ]
 
 
-def is_minimised(window: dict) -> bool:
-    return bool(window.get("minimised") or window.get("minimized"))
+def window_properties(session: Session, app: str) -> dict | None:
+    """The first window of `app` as `gnoblinctl window get` shows it (its list entry has no minimised flag)."""
+    for item in session._gnoblin_json("window", "list").get("objects", []):
+        if item.get("properties", {}).get("app_id") == app:
+            full = session._gnoblin_json("window", "get", str(item["id"]))
+            return {**{key: value for key, value in full.items() if key != "properties"}, **full.get("properties", {})}
+    return None
+
+
+def is_minimised(session: Session, app: str) -> bool:
+    properties = window_properties(session, app)
+    return bool(properties and (properties.get("minimized") or properties.get("minimised")))
+
+
+def wait_minimised(session: Session, app: str, want: bool, timeout: float = 10.0) -> None:
+    try:
+        session.wait_until(lambda: apps_windows(session, app) and is_minimised(session, app) == want, timeout, f"{app} minimised={want}")
+    except TimeoutError:
+        raise TimeoutError(f"{app} is not minimised={want}: {window_properties(session, app)}") from None
 
 
 def launch(session: Session, app: str):
@@ -312,14 +323,10 @@ def test_a_click_on_a_tile_with_no_window_starts_the_app_and_a_click_on_its_focu
     window = apps_windows(session, "beta")[0]
     time.sleep(1.0)
     session.click(geometry.tile_x(1), geometry.y)
-    session.wait_until(
-        lambda: (w := apps_windows(session, "beta")) and is_minimised(w[0]), 10, f"beta's window to minimise: {window}"
-    )
+    wait_minimised(session, "beta", True)
     session.screenshot("beta-minimised")
     session.click(geometry.tile_x(1), geometry.y)
-    session.wait_until(
-        lambda: (w := apps_windows(session, "beta")) and not is_minimised(w[0]), 10, "beta's window to come back"
-    )
+    wait_minimised(session, "beta", False)
     session.screenshot("beta-restored")
     assert len(apps_windows(session, "beta")) == 1, "a click on a tile with a window started another"
 
@@ -328,7 +335,9 @@ def test_dragging_a_tile_over_the_next_one_swaps_them_and_saves_the_order(start)
     session = start()
     geometry = Geometry(session, 2)
     wait_dock(session, geometry)
-    drag(session, path((geometry.tile_x(0), geometry.y), (geometry.tile_x(1) + 10, geometry.y)))
+    # The pointer ends beside the next tile's middle (a rest on the middle for 420 ms would make a folder of the two): 32 px from
+    # its centre, in its slot.
+    drag(session, path((geometry.tile_x(0), geometry.y), (geometry.tile_x(1) + 32, geometry.y)))
     session.screenshot("drag-over")
     release(session)
     session.wait_until(lambda: saved_order(session) == ["beta", "alpha"], 10, "the order to be saved")
@@ -436,7 +445,7 @@ def test_the_window_row_of_the_app_menu_has_its_own_menu_that_minimises_and_a_bu
     menu_box = changed_box(before, shot, (0, 0, session.size[2], int(geometry.top)))
     assert menu_box is not None
     session.click((menu_box[0] + menu_box[2]) // 2, menu_box[1] + 1 + 8 + 19)
-    session.wait_until(lambda: (w := apps_windows(session, "alpha")) and is_minimised(w[0]), 10, "alpha's window to minimise")
+    wait_minimised(session, "alpha", True)
 
 
 def folder_preferences() -> str:

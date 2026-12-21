@@ -432,6 +432,16 @@ impl EmbedPopups {
     pub fn open_count(&self) -> usize {
         self.inner.popups.borrow().len()
     }
+
+    /// The popups the root `root_id` asked for and that are not closed: a root must outlive them, because they read its state.
+    pub fn open_count_of(&self, root_id: u64) -> usize {
+        self.inner
+            .popups
+            .borrow()
+            .values()
+            .filter(|info| info.root == root_id)
+            .count()
+    }
 }
 
 impl Inner {

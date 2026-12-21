@@ -37,6 +37,8 @@ pub const ROLE: &str = "dock";
 
 /// How often a worker looks at the preferences file and at the applications' directories.
 const POLL: Duration = Duration::from_millis(500);
+/// The least time between two turns of a motion: 60 a second.
+const FRAME: Duration = Duration::from_millis(16);
 const POLL_APPS: Duration = Duration::from_secs(2);
 
 /// Where the surfaces are, as last told to the host.
@@ -78,6 +80,8 @@ pub struct Plugin {
     flat: Cell<bool>,
     /// Whether the dock has been told the first data is in.
     started: Cell<bool>,
+    /// When the model last ran: the next frame of a motion is 16 ms after it.
+    last_turn: Cell<Instant>,
     ready: Option<Ready>,
 }
 
@@ -158,6 +162,7 @@ impl Plugin {
             caps: Cell::new(Caps::default()),
             flat: Cell::new(false),
             started: Cell::new(false),
+            last_turn: Cell::new(Instant::now()),
             ready,
         })
     }
@@ -296,6 +301,7 @@ impl Plugin {
 
     /// Runs the model's timers, carries out what it asked for, and puts the surfaces where it now says.
     pub fn settle(self: &Rc<Self>, now: Instant) {
+        self.last_turn.set(now);
         let (effects, strip) = {
             let mut dock = self.dock.borrow_mut();
             dock.tick(now);
@@ -687,16 +693,12 @@ impl Plugin {
         self.settle(now);
     }
 
+    /// When the model next has something to do. A motion paints at most 60 times a second: a wake that is already due waits for
+    /// 16 ms after the last turn, which keeps it due from then on (a wake that is always "16 ms from now" never comes).
     fn next_frame_due(&self) -> Option<Instant> {
         let now = Instant::now();
-        let dock = self.dock.borrow();
-        let wake = dock.next_wake(now)?;
-        // A motion paints at most 60 times a second.
-        Some(if wake <= now {
-            now + Duration::from_millis(16)
-        } else {
-            wake
-        })
+        let wake = self.dock.borrow().next_wake(now)?;
+        Some(wake.max(self.last_turn.get() + FRAME))
     }
 }
 

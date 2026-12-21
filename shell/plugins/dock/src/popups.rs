@@ -146,6 +146,9 @@ pub struct Menus {
     output: Place,
     /// The "⋯" of each window row of the app menu that is open, in global logical pixels.
     points: HashMap<WindowId, (f64, f64)>,
+    /// Menus that another one replaced: their cards fade out while they still read their root's state, so each root is kept for
+    /// [`LINGER`] after it was closed.
+    retired: Vec<(Open, Instant)>,
 }
 
 impl Menus {
@@ -172,6 +175,7 @@ impl Menus {
             queue: Rc::default(),
             output,
             points: HashMap::new(),
+            retired: Vec::new(),
         }
     }
 
@@ -202,7 +206,7 @@ impl Menus {
     }
 
     fn start(&mut self, at: DeskMenuAt, menu: DeskMenu, app: bool, now: Instant) {
-        self.close_now();
+        self.retire(now);
         let opener = OpenMenu { at, menu };
         let mut root = EmbedContent::new(
             move || opener.clone(),
@@ -347,18 +351,31 @@ impl Menus {
         self.start(DeskMenuAt::Point(point), list, false, now);
     }
 
+    /// Presses and releases Escape on a menu's root: its card fades out.
+    fn escape(open: &mut Open) {
+        for pressed in [true, false] {
+            open.root.input(&Input::Key {
+                key: "Escape".to_owned(),
+                text: String::new(),
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            });
+        }
+    }
+
     /// Closes the menu the way Escape does: it fades out.
     pub fn close(&mut self) {
         if let Some(open) = &mut self.open {
-            for pressed in [true, false] {
-                open.root.input(&Input::Key {
-                    key: "Escape".to_owned(),
-                    text: String::new(),
-                    pressed,
-                    repeat: false,
-                    modifiers: Modifiers::default(),
-                });
-            }
+            Self::escape(open);
+        }
+    }
+
+    /// Puts the menu that is open away for another: its card fades out and its root stays until the card is gone.
+    fn retire(&mut self, now: Instant) {
+        if let Some(mut open) = self.open.take() {
+            Self::escape(&mut open);
+            self.retired.push((open, now));
         }
     }
 
@@ -371,10 +388,27 @@ impl Menus {
     /// Runs the root, and drops it once its menu has closed and had time to fade. `Some(app)` when a menu has just gone, `app`
     /// saying whether it was an app menu.
     pub fn tick(&mut self, now: Instant) -> Option<bool> {
-        let open = self.open.as_mut()?;
+        let mut gone = None;
+        for (open, _) in &mut self.retired {
+            open.root.tick(now);
+            let _ = open.root.render(&mut open.frame);
+        }
+        let (done, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.retired)
+            .into_iter()
+            .partition(|(_, since)| now.duration_since(*since) >= LINGER);
+        self.retired = kept;
+        for (open, _) in done {
+            self.popups.unbind(open.root.id());
+            if open.app {
+                gone = Some(true);
+            }
+        }
+        let Some(open) = self.open.as_mut() else {
+            return gone;
+        };
         open.root.tick(now);
         let _ = open.root.render(&mut open.frame);
-        let popups = self.popups.open_count();
+        let popups = self.popups.open_count_of(open.root.id());
         if popups > 0 {
             open.seen = true;
             open.closed = None;
@@ -394,13 +428,17 @@ impl Menus {
     }
 
     pub fn next_frame_due(&self) -> Option<Instant> {
-        let open = self.open.as_ref()?;
         let poll = Instant::now() + POLL;
-        Some(
+        let due = |open: &Open| {
             open.root
                 .next_frame_due()
-                .map_or(poll, |due| due.min(poll)),
-        )
+                .map_or(poll, |due| due.min(poll))
+        };
+        self.open
+            .iter()
+            .map(due)
+            .chain(self.retired.iter().map(|(open, _)| due(open)))
+            .min()
     }
 }
 
