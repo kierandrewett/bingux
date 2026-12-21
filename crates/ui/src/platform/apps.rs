@@ -38,8 +38,6 @@ pub struct DesktopEntry {
     pub no_display: bool,
     /// `Path`: the working directory.
     pub working_directory: Option<PathBuf>,
-    /// `StartupWMClass`: the application id its windows have, when that is not the file's id.
-    pub startup_class: String,
     /// The entry's desktop actions (`Actions` and the `[Desktop Action ..]` groups), in the order it lists them.
     pub actions: Vec<DesktopAction>,
 }
@@ -167,7 +165,6 @@ pub fn parse_entry(id: &str, text: &str) -> Option<DesktopEntry> {
         working_directory: get("Path")
             .map(PathBuf::from)
             .filter(|dir| dir.is_absolute()),
-        startup_class: get("StartupWMClass").unwrap_or("").to_owned(),
         actions: get("Actions")
             .map(list_of)
             .unwrap_or_default()
