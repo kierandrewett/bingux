@@ -4,6 +4,12 @@
 use freya::prelude::*;
 
 use crate::component::ComponentName;
+use crate::surface::use_tokens;
+
+/// How far the list's top edge fades once the list has scrolled (`ControlCentreDetails.qml:307-310`, `deviceList.topFade`).
+const TOP_FADE: f32 = 16.0;
+/// How far its bottom edge fades while more of the list is below (`ControlCentreDetails.qml:313-316`, `bottomFade`).
+const BOTTOM_FADE: f32 = 20.0;
 
 /// `content` in a scroll view that is as tall as it, to at most `max` px.
 pub fn capped_scroll(content: impl Into<Element>, max: f32) -> CappedScroll {
@@ -38,7 +44,9 @@ impl PartialEq for CappedScroll {
 
 impl Component for CappedScroll {
     fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
         let mut measured = use_state(|| 0.0_f32);
+        let controller = use_hook(|| ScrollController::new(0, 0));
         let inner = rect()
             .width(Size::fill())
             .on_sized(move |event: Event<SizedEventData>| {
@@ -51,11 +59,30 @@ impl Component for CappedScroll {
         } else {
             self.max
         };
-        rect().component("CappedScroll").width(Size::fill()).child(
-            ScrollView::new()
-                .width(Size::fill())
-                .height(Size::px(height))
-                .child(inner),
-        )
+        // The list's top and bottom edges fade where more of it is beyond them, on the glass look only: the flat look has no
+        // layers to mask (`layer.enabled: scrollable && (topFade > 0 || bottomFade > 0) && !Theme.softwareRendering`). The bottom
+        // edge counts from the last row, not from the room under it (`contentHeight - 8`).
+        let (_, offset): (i32, i32) = controller.into();
+        let scrolled = (-offset).max(0) as f32;
+        let scrollable = measured() > height + 1.0;
+        let top = (scrolled / TOP_FADE).clamp(0.0, 1.0);
+        let bottom = ((measured() - self.tail - height - scrolled).max(0.0) / BOTTOM_FADE).min(1.0);
+        let fade = (scrollable && !tokens.reduce_transparency && (top > 0.0 || bottom > 0.0))
+            .then_some(EdgeFade {
+                top: TOP_FADE,
+                top_strength: top,
+                bottom: BOTTOM_FADE,
+                bottom_strength: bottom,
+            });
+        rect()
+            .component("CappedScroll")
+            .width(Size::fill())
+            .edge_fade(fade)
+            .child(
+                ScrollView::new_controlled(controller)
+                    .width(Size::fill())
+                    .height(Size::px(height))
+                    .child(inner),
+            )
     }
 }

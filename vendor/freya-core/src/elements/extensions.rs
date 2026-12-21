@@ -1,9 +1,6 @@
 use std::{
     borrow::Cow,
-    hash::{
-        Hash,
-        Hasher,
-    },
+    hash::{Hash, Hasher},
 };
 
 use paste::paste;
@@ -12,38 +9,16 @@ use rustc_hash::FxHasher;
 use torin::{
     content::Content,
     gaps::Gaps,
-    prelude::{
-        Alignment,
-        Direction,
-        Length,
-        Position,
-        VisibleSize,
-    },
+    prelude::{Alignment, Direction, Length, Position, VisibleSize},
     size::Size,
 };
 
 use crate::{
-    data::{
-        AccessibilityData,
-        EffectData,
-        LayoutData,
-        Overflow,
-        TextStyleData,
-    },
+    data::{AccessibilityData, EdgeFade, EffectData, LayoutData, Overflow, TextStyleData},
     diff_key::DiffKey,
-    element::{
-        Element,
-        EventHandlerType,
-        EventHandlers,
-    },
+    element::{Element, EventHandlerType, EventHandlers},
     elements::{
-        image::{
-            AspectRatio,
-            Image,
-            ImageCover,
-            ImageData,
-            SamplingMode,
-        },
+        image::{AspectRatio, Image, ImageCover, ImageData, SamplingMode},
         label::Label,
         paragraph::Paragraph,
         rect::Rect,
@@ -51,30 +26,18 @@ use crate::{
     event_handler::EventHandler,
     events::{
         data::{
-            Event,
-            KeyboardEventData,
-            MouseEventData,
-            SizedEventData,
-            StyledEventData,
-            VisibleEventData,
-            WheelEventData,
+            Event, KeyboardEventData, MouseEventData, SizedEventData, StyledEventData,
+            VisibleEventData, WheelEventData,
         },
         name::EventName,
     },
     layers::Layer,
     prelude::*,
     style::{
-        font_feature::FontFeature,
-        font_size::FontSize,
-        font_slant::FontSlant,
-        font_weight::FontWeight,
-        font_width::FontWidth,
-        letter_spacing::LetterSpacing,
-        scale::Scale,
-        text_height::TextHeightBehavior,
-        text_overflow::TextOverflow,
-        text_shadow::TextShadow,
-        transform_origin::TransformOrigin,
+        font_feature::FontFeature, font_size::FontSize, font_slant::FontSlant,
+        font_weight::FontWeight, font_width::FontWidth, letter_spacing::LetterSpacing,
+        scale::Scale, text_height::TextHeightBehavior, text_overflow::TextOverflow,
+        text_shadow::TextShadow, transform_origin::TransformOrigin,
     },
 };
 
@@ -1184,6 +1147,12 @@ pub trait EffectExt: Sized {
     /// Set the element's opacity, from `0.0` (transparent) to `1.0` (opaque).
     fn opacity(mut self, opacity: f32) -> Self {
         self.get_effect().opacity = Some(opacity);
+        self
+    }
+
+    /// Fade everything inside the element out at its top and bottom edges. See [`EdgeFade`].
+    fn edge_fade(mut self, edge_fade: impl Into<Option<EdgeFade>>) -> Self {
+        self.get_effect().edge_fade = edge_fade.into();
         self
     }
 

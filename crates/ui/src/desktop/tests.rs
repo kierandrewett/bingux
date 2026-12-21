@@ -115,6 +115,28 @@ impl Shot {
         colour_from_argb(255, bytes[at + 2], bytes[at + 1], bytes[at])
     }
 
+    /// The frame as rows of RGB, with its width and height in device pixels.
+    fn frame(&mut self) -> (usize, usize, Vec<[u8; 3]>) {
+        let png = self.shot.runner().render();
+        let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
+        let mut surface =
+            raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
+        surface.canvas().draw_image(&image, (0, 0), None);
+        let info = surface.canvas().image_info();
+        let row = info.min_row_bytes();
+        let mut bytes = vec![0u8; info.compute_byte_size(row)];
+        assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
+        let (width, height) = (image.width() as usize, image.height() as usize);
+        let mut pixels = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let at = y * row + x * 4;
+                pixels.push([bytes[at + 2], bytes[at + 1], bytes[at]]);
+            }
+        }
+        (width, height, pixels)
+    }
+
     fn hover(&mut self, x: f32, y: f32) {
         self.shot.hover(x * self.scale, y * self.scale);
         self.shot.settle(Duration::from_millis(400));
@@ -1209,6 +1231,64 @@ fn a_primary_button_is_the_accent_36_px_high() {
         );
         shot.show("primary");
     }
+}
+
+fn long_list() -> Element {
+    let tokens = tokens(Scheme::PreferDark, false);
+    let rows = (0..20).map(|row| {
+        rect()
+            .key(row)
+            .width(Size::fill())
+            .height(Size::px(40.0))
+            .background(tokens.accent)
+            .into_element()
+    });
+    rect()
+        .width(Size::px(200.0))
+        .child(capped_scroll(rect().width(Size::fill()).children(rows), 300.0).tail(8.0))
+        .into_element()
+}
+
+/// `ControlCentreDetails.qml:307-329, 409-419`: a list that scrolls fades out at its bottom edge, over 20 px, while more of it is
+/// below, and not at the top while it has not scrolled; the flat look draws no fade.
+#[test]
+fn a_list_that_scrolls_fades_at_the_edge_with_more_beyond_it() {
+    // The rows are drawn with the dark scheme's accent, so the dark looks are the ones it reads back.
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1]] {
+        let mut shot = render("faded-list", long_list, (232.0, 332.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        assert_close(
+            "top row of a list at the top",
+            shot.at(M + 20.0, M + 1.0),
+            tokens.accent,
+        );
+        assert_close(
+            "middle of the list",
+            shot.at(M + 20.0, M + 150.0),
+            tokens.accent,
+        );
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert!(
+            !close(shot.at(M + 20.0, M + 299.0), tokens.accent, 40),
+            "the last row of the viewport is faded out"
+        );
+        assert_close("and gone at the edge", shot.at(M + 20.0, M + 299.0), stage);
+        let half = shot.at(M + 20.0, M + 290.0);
+        assert!(
+            !close(half, tokens.accent, 20) && !close(half, stage, 20),
+            "half way along the fade it is part of each: {}",
+            colour_to_hex(half)
+        );
+        shot.show("faded");
+    }
+    let (scheme, flat, scale) = LOOKS[4];
+    let mut shot = render("faded-list", long_list, (232.0, 332.0), scale, scheme, flat);
+    let tokens = shot.tokens();
+    assert_close(
+        "the flat look keeps the last row",
+        shot.at(M + 20.0, M + 299.0),
+        tokens.accent,
+    );
 }
 
 fn count_specimen() -> Element {

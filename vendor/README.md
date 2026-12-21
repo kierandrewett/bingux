@@ -8,41 +8,48 @@ The changes are panic resilience (`freya-core`, `freya-winit`) and scroll feel f
 
 - `freya-core/src/guard.rs` (new), `runner.rs`, `element.rs`, `helpers.rs`, `event_handler.rs`,
   `current_context.rs`, `reactive_context.rs`, `scope.rs`, `lib.rs` and `lifecycle/{base,effect,
-  task}.rs`: **a panic in app code never unwinds into the event loop.** Upstream lets a panic in a
+task}.rs`: **a panic in app code never unwinds into the event loop.** Upstream lets a panic in a
   component, an event handler, an effect or a task unwind through the runner into winit, which
   aborts the process; Freya's "Hook functions must follow these rules" is one such `panic!` in
   `use_hook`. Here every place that runs app code catches the panic
   (`catch_unwind(AssertUnwindSafe(..))`) and reports a `guard::Failure` (kind, component type name
   and path, message, panic location, backtrace when `RUST_BACKTRACE` asks):
-  - A component's `render` (the `comp` closure of every `Component`, `from_fn*` and the root
-    scope) goes through `guard::render`. On a panic the scope's hook values, contexts and tasks
-    are dropped and its hook counters stay at zero (the runner skips `current_run += 1` for a
-    render that panicked, so the scope can start over), an empty `rect` stands in for the output,
-    and the failure goes to the nearest `RenderSink` context above the scope: the error boundary
-    in `bingux-ui` (`resilience/boundary.rs`). A boundary remounts its content under a new key
-    (a new scope), so Retry never reuses the half-made state. With no sink above, a red label
-    names the failure.
-  - `EventHandler::call`, every `Effect` callback (the effect keeps listening and reruns on the
-    next change), `use_drop` callbacks, scope teardown, and the task polls in `Runner` and
-    `GlobalTasks` go through `guard::run`. The failure goes to the `NoticeSink` context (a toast);
-    a task that panicked is dropped, as a future cannot be polled again.
-  - `CurrentContext::run`, `run_in_scope` and `ReactiveContext::run` restore the previous
-    context and pop the reactive stack with a drop guard, so a caught panic leaves no stale
-    current context behind.
-  - `use_hook` names the component, the hook's index and type and the caller (`#[track_caller]`
-    on every `use_*`) in the hook-order message instead of the generic rules text. `Runner`
-    gains `mark_all_dirty()`; `ScopeStorage` gains `name`, the component type name set on each
-    render, for failure paths.
-  - `guard::install_panic_hook` records what a panic said for the catch site and reports the
-    panics nothing catches (worker threads); `set_observer` is the process-wide failure log;
-    `set_unrecoverable_handler` is called for out-of-memory and lost-GPU wording and when the
-    framework fails five times in three seconds, and `bingux-ui` relaunches the app there.
+    - A component's `render` (the `comp` closure of every `Component`, `from_fn*` and the root
+      scope) goes through `guard::render`. On a panic the scope's hook values, contexts and tasks
+      are dropped and its hook counters stay at zero (the runner skips `current_run += 1` for a
+      render that panicked, so the scope can start over), an empty `rect` stands in for the output,
+      and the failure goes to the nearest `RenderSink` context above the scope: the error boundary
+      in `bingux-ui` (`resilience/boundary.rs`). A boundary remounts its content under a new key
+      (a new scope), so Retry never reuses the half-made state. With no sink above, a red label
+      names the failure.
+    - `EventHandler::call`, every `Effect` callback (the effect keeps listening and reruns on the
+      next change), `use_drop` callbacks, scope teardown, and the task polls in `Runner` and
+      `GlobalTasks` go through `guard::run`. The failure goes to the `NoticeSink` context (a toast);
+      a task that panicked is dropped, as a future cannot be polled again.
+    - `CurrentContext::run`, `run_in_scope` and `ReactiveContext::run` restore the previous
+      context and pop the reactive stack with a drop guard, so a caught panic leaves no stale
+      current context behind.
+    - `use_hook` names the component, the hook's index and type and the caller (`#[track_caller]`
+      on every `use_*`) in the hook-order message instead of the generic rules text. `Runner`
+      gains `mark_all_dirty()`; `ScopeStorage` gains `name`, the component type name set on each
+      render, for failure paths.
+    - `guard::install_panic_hook` records what a panic said for the catch site and reports the
+      panics nothing catches (worker threads); `set_observer` is the process-wide failure log;
+      `set_unrecoverable_handler` is called for out-of-memory and lost-GPU wording and when the
+      framework fails five times in three seconds, and `bingux-ui` relaunches the app there.
 - `freya-winit/src/renderer.rs`: `user_event` and `window_event` run inside `guard::framework`, so
   a panic in the runner, a plugin or a frame is reported and the window is laid out again (a
   failed runner poll calls `Runner::mark_all_dirty`) instead of unwinding into winit. A
   graphics driver that cannot be rebuilt goes through `guard::unrecoverable`: the app gets its
   chance to relaunch, and the window closes if it is still here.
 
+- `freya-core/src/data.rs` (`EdgeFade`, `EffectState::fades`), `elements/extensions.rs` (`edge_fade`) and
+  `render_pipeline.rs`: **an edge fade.** An element can fade everything inside it out at its top and bottom edges
+  (`rect().edge_fade(EdgeFade { top, top_strength, bottom, bottom_strength })`): each descendant is drawn under a
+  `clip_shader` whose alpha is a smoothstep ramp over `top` and `bottom` logical pixels, as the QML shell's list fade
+  (`MultiEffect` with a gradient mask) shows a list's content over the card. It is applied to each element, not to the
+  composite of the subtree, so where two translucent elements overlap inside a fade the lower one shows a little more than
+  under a layer's mask. Held by `bingux-ui`'s `desktop::tests` (`a_list_that_scrolls_fades_at_the_edge_with_more_beyond_it`).
 - `freya-core/src/accessibility/tree.rs`: **accessible names.** A name an element was given
   (`a11y_alt`) is never replaced by its first child's text (upstream overwrote it). A node whose
   role is named by its content (button, tab, check box, menu item, option, heading, combo box,
@@ -50,7 +57,7 @@ The changes are panic resilience (`freya-core`, `freya-winit`) and scroll feel f
   leaving out nested controls; a change deep inside renames it. Text and pictures inside a
   control whose children are presentational (WAI-ARIA), or inside a text field, are hidden, and an
   unnamed SVG or image is decoration. Held by `bingux-ui`'s `a11y_tests.rs`.
-- `freya-components/src/input.rs`: an input's text is its accessible *value*, its placeholder a
+- `freya-components/src/input.rs`: an input's text is its accessible _value_, its placeholder a
   placeholder, and `a11y_label`, `a11y_description` and `a11y_invalid` give its name, help and
   error state (upstream read the text or the placeholder as the name).
 - `freya-winit/src/bingux_scroll.rs` and `renderer.rs`: the wheel step is 64 px
@@ -215,7 +222,7 @@ The changes are panic resilience (`freya-core`, `freya-winit`) and scroll feel f
   `ImageSource::bytes` returns in-memory bytes without a thread round trip.
 
 - `freya-components/src/svg_viewer.rs`, `cache.rs`: `warm_svg(source, px,
-  colour)` rasterises an SVG on a worker into the asset cache under the key an
+colour)` rasterises an SVG on a worker into the asset cache under the key an
   `SvgViewer` of that size and colour looks up, and `AssetCacher::reserve`
   claims the entry first so a viewer that mounts meanwhile waits for it instead
   of rasterising the same icon again. Bingux's `icons::warm` uses it to have
@@ -317,6 +324,7 @@ visible from a scope into another window's runner (a popup's content reads its o
 `freya-winit`: `popup.rs` (new: `supported`, `placed`, `PopupMarker`), `config.rs` (`with_popup`, `with_parent`),
 `window.rs` and `renderer.rs` (parent handle, popup creation that cannot take the app down, a popup's keys go to
 the window it grew from, focus swallowed between a window and its popups), `extensions.rs` (`try_launch_window`).
+
 - `freya-core/src/tree.rs`: a removal by index checks that the child at that index is the removed node and
   otherwise removes it by id. A node removed after a sibling of the same parent was at a shifted index, so
   removing by position took the wrong sibling out and left the removed node listed as a child with no
