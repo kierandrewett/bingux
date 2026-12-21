@@ -351,3 +351,9 @@ the window it grew from, focus swallowed between a window and its popups), `exte
 - `freya-core/src/lib.rs`: `integration` also exports `ragnarok`'s `EventsMeasurerRunner` and
   `EventsExecutorRunner`, the traits a host needs to run `EventsMeasurerAdapter` and
   `EventsExecutorAdapter` (`freya-testing` takes ragnarok directly).
+
+## `freya-core` image saturation
+
+- `freya-core/src/elements/image.rs` and `extensions.rs`: `ImageData::saturation` and `ImageExt::saturation`, a luminance-weighted
+  colour matrix applied while the image is drawn (-1 grey, 0 as it is, 1 twice as saturated). Upstream has `blur` and no way to
+  change an image's colour; the lock screen's field draws the wallpaper blurred and a little more saturated behind its glass.

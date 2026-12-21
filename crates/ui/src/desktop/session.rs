@@ -16,17 +16,20 @@ use std::path::PathBuf;
 use freya::animation::*;
 use freya::prelude::*;
 
-use super::bar::{desk_icon_button, pill};
+use super::bar::{BarState, bar_control_surface, desk_icon_button, pill};
+use super::menu::{DeskMenu, DeskMenuAt, desk_menu, desk_menu_content, desk_menu_item};
 use super::osd::{OsdReading, osd_card};
 use super::popup::ChromeDraw;
 use super::symbolic::symbolic_icon;
+use super::tooltip::AnchorRect;
 use crate::component::ComponentName;
 use crate::controls::path_label::text_width;
 use crate::controls::press::use_press;
 use crate::motion::{use_cycle, use_tween_eased, use_tween_with};
+use crate::shell::overlays::use_overlays;
 use crate::style::desktop::{SessionPalette, outlined_frame};
 use crate::style::*;
-use crate::surface::{use_enabled, use_tokens};
+use crate::surface::{is_activation_key, tokens_now, use_enabled, use_tokens};
 use crate::typography::{Ink, TextStyle};
 
 /// The width of the response field (`AuthCard.qml:195`).
@@ -87,6 +90,19 @@ pub struct FieldView {
     pub focused: bool,
     /// The name of the submit arrow for assistive technology ("Unlock").
     pub submit_label: String,
+    /// The wallpaper to blur behind the glass, which the screen sets when it has one and the palette is not flat. A field on
+    /// its own has none and shows the tint alone.
+    pub backdrop: Option<FieldBackdrop>,
+}
+
+/// The picture behind the lock screen, as the field needs it to draw the part of it behind its glass (`SessionGlass.qml`): the
+/// wallpaper, and the size of the screen it is cover-fitted to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldBackdrop {
+    /// The wallpaper.
+    pub picture: PathBuf,
+    /// The screen's size, so that the field can place the picture where the screen draws it.
+    pub screen: (f32, f32),
 }
 
 /// The account card's content (`AuthCard.qml`).
@@ -352,7 +368,7 @@ impl Component for SessionAvatar {
         let monogram = gradient_fill(
             rect().width(Size::fill()).height(Size::fill()).center(),
             LinearGradient::new()
-                .angle(180.0)
+                .angle(0.0)
                 .stop(GradientStop::new(top, 0.0))
                 .stop(GradientStop::new(bottom, 100.0)),
         )
@@ -520,6 +536,12 @@ const LINK_LABEL: TextStyle = TextStyle {
 // ---- The field ---------------------------------------------------------------------------------------------------------
 
 /// The field's text style: 13 px (`Theme.fontSmall + 1`, `AuthCard.qml:205`).
+/// The blur of the wallpaper behind the field: `MultiEffect` with `blur: 1`, `blurMax: 48` and `blurMultiplier: 1.2`
+/// (`SessionGlass.qml:53-61`) is a Gaussian of about a third of 48 x 1.2 px.
+const FIELD_BLUR: f32 = 19.0;
+/// The saturation the effect adds (`SessionGlass.qml:61`).
+const FIELD_SATURATION: f32 = 0.15;
+
 const FIELD_TEXT: TextStyle = TextStyle {
     size: TextSize::Sm,
     weight: FontWeight::NORMAL,
@@ -551,13 +573,27 @@ impl Component for SessionField {
         let tokens = use_tokens();
         let palette = SessionPalette::lock(&tokens);
         let view = &self.view;
+        // A field that cannot take an answer is drawn at 0.55 (`AuthCard.qml:198-199`): every colour of it, so that what lies behind
+        // it shows through as it does through a group at that opacity.
+        let dim = |colour: Color| {
+            if view.enabled {
+                colour
+            } else {
+                colour.with_af32(f32::from(colour.a()) / 255.0 * 0.55)
+            }
+        };
         let mut pressing = use_state(|| false);
+        let mut at = use_state(|| (0.0_f32, 0.0_f32));
         let press = use_press();
 
         let motion = DeskMotion::Quick.duration(&tokens);
         let focus_now = if view.focused { 1.0 } else { 0.0 };
         let focus = use_tween_with(focus_now, focus_now, motion, Function::Linear);
-        let outline = lerp(palette.glass_outline, palette.glass_outline_focus, focus);
+        let outline = dim(lerp(
+            palette.glass_outline,
+            palette.glass_outline_focus,
+            focus,
+        ));
 
         // The caret blinks while the field has the keyboard and can take an answer. Under reduced motion it stands still.
         let phase = use_cycle(CARET_PERIOD_MS);
@@ -577,12 +613,12 @@ impl Component for SessionField {
             .main_align(Alignment::Center)
             .maybe_child((!empty).then(|| {
                 FIELD_TEXT
-                    .label_filled(&tokens, shown.clone(), palette.ink)
+                    .label_filled(&tokens, shown.clone(), dim(palette.ink))
                     .max_lines(1)
             }))
             .maybe_child(empty.then(|| {
                 FIELD_TEXT
-                    .label_filled(&tokens, view.prompt.clone(), palette.ink_muted)
+                    .label_filled(&tokens, view.prompt.clone(), dim(palette.ink_muted))
                     .max_lines(1)
                     .text_overflow(TextOverflow::Ellipsis)
             }));
@@ -613,14 +649,14 @@ impl Component for SessionField {
                 .corner_radius(ARROW / 2.0)
                 .center()
                 .background(if pressing() {
-                    palette.arrow_pressed
+                    dim(palette.arrow_pressed)
                 } else {
-                    palette.arrow
+                    dim(palette.arrow)
                 })
                 .child(
                     symbolic_icon("go-next-symbolic")
                         .size(IconSize::Mark)
-                        .colour(palette.ink),
+                        .colour(dim(palette.ink)),
                 )
                 .maybe(enabled, |arrow| {
                     arrow
@@ -646,18 +682,52 @@ impl Component for SessionField {
             rect()
                 .width(Size::fill())
                 .height(Size::fill())
-                .background(palette.glass),
+                .background(dim(palette.glass)),
             FIELD_HEIGHT / 2.0,
             outline,
             None,
         );
+        // The wallpaper behind the field, blurred and a little more saturated, under the tint: the part of the screen's picture
+        // that lies behind the field, so the whole picture is drawn at the screen's place and the field shows its window on it.
+        // The software palette has no blur (`SessionGlass.qml:12-14`).
+        let backdrop = view
+            .backdrop
+            .as_ref()
+            .filter(|_| !tokens.reduce_transparency)
+            .map(|backdrop| {
+                let (x, y) = at();
+                rect()
+                    .position(Position::new_absolute().top(0.0).left(0.0))
+                    .width(Size::px(FIELD_WIDTH))
+                    .height(Size::px(FIELD_HEIGHT))
+                    .corner_radius(FIELD_HEIGHT / 2.0)
+                    .overflow(Overflow::Clip)
+                    .child(
+                        rect()
+                            .position(Position::new_absolute().top(-y).left(-x))
+                            .width(Size::px(backdrop.screen.0))
+                            .height(Size::px(backdrop.screen.1))
+                            .child(
+                                ImageViewer::new(backdrop.picture.clone())
+                                    .width(Size::fill())
+                                    .height(Size::fill())
+                                    .aspect_ratio(AspectRatio::Max)
+                                    .image_cover(ImageCover::Center)
+                                    .blur(FIELD_BLUR)
+                                    .saturation(FIELD_SATURATION),
+                            ),
+                    )
+            });
         rect()
             .component("SessionField")
             .a11y_role(AccessibilityRole::PasswordInput)
             .a11y_alt(view.prompt.clone())
             .width(Size::px(FIELD_WIDTH))
             .height(Size::px(FIELD_HEIGHT))
-            .opacity(if view.enabled { 1.0 } else { 0.55 })
+            .on_sized(move |event: Event<SizedEventData>| {
+                at.set_if_modified((event.area.min_x(), event.area.min_y()));
+            })
+            .maybe_child(backdrop)
             .child(surface)
             .child(text_layer)
             .maybe_child(caret_shown.then_some(caret))
@@ -821,7 +891,7 @@ impl Component for SessionBackground {
         let tint = gradient_fill(
             rect().width(Size::fill()).height(Size::fill()),
             LinearGradient::new()
-                .angle(180.0)
+                .angle(0.0)
                 .stop(GradientStop::new(top, 0.0))
                 .stop(GradientStop::new(bottom, 100.0)),
         );
@@ -865,7 +935,7 @@ impl Component for SessionScrim {
                 .width(Size::fill())
                 .height(Size::fill()),
             LinearGradient::new()
-                .angle(180.0)
+                .angle(0.0)
                 .stop(GradientStop::new(Color::BLACK.with_af32(0.22), 0.0))
                 .stop(GradientStop::new(Color::BLACK.with_af32(0.04), 50.0))
                 .stop(GradientStop::new(Color::BLACK.with_af32(0.42), 100.0)),
@@ -1004,7 +1074,7 @@ impl Component for SessionScreen {
             .child(gradient_fill(
                 rect().width(Size::fill()).height(Size::fill()),
                 LinearGradient::new()
-                    .angle(180.0)
+                    .angle(0.0)
                     .stop(GradientStop::new(tint_top, 0.0))
                     .stop(GradientStop::new(tint_bottom, 100.0)),
             ))
@@ -1040,6 +1110,11 @@ impl Component for SessionScreen {
             .offset_y(clock_shift)
             .child(session_clock(self.view.clock.clone()));
 
+        let mut card_view = self.view.card.clone();
+        card_view.field.backdrop = self.view.wallpaper.clone().map(|picture| FieldBackdrop {
+            picture,
+            screen: (width, height),
+        });
         let card_width = (width - 40.0).min(SESSION_CARD_WIDTH);
         let card = rect()
             .position(
@@ -1051,12 +1126,8 @@ impl Component for SessionScreen {
             .offset_y(card_shift)
             .scale(card_scale)
             .child(
-                session_card(
-                    self.view.card.clone(),
-                    self.on_submit.clone(),
-                    self.on_retry.clone(),
-                )
-                .width(card_width),
+                session_card(card_view, self.on_submit.clone(), self.on_retry.clone())
+                    .width(card_width),
             );
 
         rect()
@@ -1096,23 +1167,264 @@ pub struct BarView {
     pub date: String,
     /// The time, `hh:mm`, the second label.
     pub time: String,
-    /// The active keyboard layout's label, when the compositor reports layouts.
-    pub keyboard: Option<String>,
+    /// The keyboard layouts the compositor reports, when it does: the selector shows only then (`StatusBar.qml:205`).
+    pub keyboard: Option<LayoutView>,
     /// The symbolic icons of the controls cluster: network, volume, Bluetooth.
     pub indicators: Vec<String>,
 }
 
 /// The lock screen's top bar: the same bar as the desktop's with only what a locked session may use
-/// (`DesktopLayout.js`): the search button disabled and dimmed, the clock pill, the layout label, the controls cluster and the
-/// notification bell. Its pills are not interactive: nothing opens from the lock's bar (`SessionScreen.qml:125-140`).
+/// (`DesktopLayout.js`): the search button disabled and dimmed, the clock pill, the keyboard layout selector, the controls
+/// cluster and the notification bell. Only the selector does anything: `SessionScreen.qml:125-140` connects none of the other
+/// controls' signals.
 pub fn session_bar(view: BarView) -> SessionBar {
-    SessionBar { view }
+    SessionBar {
+        view,
+        on_layout: EventHandler::new(|_: usize| {}),
+        on_layout_menu: EventHandler::new(|_: bool| {}),
+    }
 }
 
 /// See [`session_bar`].
 #[derive(Clone, PartialEq)]
 pub struct SessionBar {
     view: BarView,
+    on_layout: EventHandler<usize>,
+    on_layout_menu: EventHandler<bool>,
+}
+
+impl SessionBar {
+    /// Runs `on_layout` with the index of the layout the person chose in the selector's menu.
+    pub fn on_layout(mut self, on_layout: impl Into<EventHandler<usize>>) -> Self {
+        self.on_layout = on_layout.into();
+        self
+    }
+
+    /// Runs `on_menu` when the selector's menu opens (`true`) and when it has gone (`false`), so the program can leave the
+    /// keys to the menu while it is up.
+    pub fn on_layout_menu(mut self, on_menu: impl Into<EventHandler<bool>>) -> Self {
+        self.on_layout_menu = on_menu.into();
+        self
+    }
+}
+
+/// One keyboard layout the compositor offers (an input source of `bingux-statusd`'s records).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutChoice {
+    /// What the bar shows, `shortName` or the id when there is none, cut to 12 characters (`InputSourceSelector.qml:26-31`).
+    pub short: String,
+    /// What the menu and the pill's name say (`displayName`).
+    pub name: String,
+}
+
+/// What the keyboard layout selector of the bar shows (`InputSourceSelector.qml`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutView {
+    /// Every layout on offer.
+    pub choices: Vec<LayoutChoice>,
+    /// The one in use.
+    pub current: Option<usize>,
+    /// A change is under way: the selector takes no press until it is done (`selectionBusy`).
+    pub busy: bool,
+    /// Why the last change failed; the menu opens again with the words under its rows (`lastError`).
+    pub error: Option<String>,
+}
+
+/// The selector's pill and, from it, the menu of layouts (`InputSourceSelector.qml`): 32 px high and as wide as its widest
+/// label plus 16 px each side so that it does not change width with the layout, a semibold label centred in a bar control's
+/// face, the elevated face while its menu is open. A press opens the card 260 px wide under it, right edges together, with the
+/// heading "Keyboard layout" over a row for each layout and a tick on the one in use; a row chooses it.
+pub fn session_layout_pill(
+    view: LayoutView,
+    on_select: impl Into<EventHandler<usize>>,
+    on_menu: impl Into<EventHandler<bool>>,
+) -> SessionLayoutPill {
+    SessionLayoutPill {
+        view,
+        on_select: on_select.into(),
+        on_menu: on_menu.into(),
+    }
+}
+
+/// See [`session_layout_pill`].
+#[derive(Clone, PartialEq)]
+pub struct SessionLayoutPill {
+    view: LayoutView,
+    on_select: EventHandler<usize>,
+    on_menu: EventHandler<bool>,
+}
+
+/// The room each side of the content of the clock and of the cluster (`Theme.barPrimaryPadding`).
+const BAR_PRIMARY_PAD: Space = Space::new(16.0, 16.0);
+/// The gap between the controls of the bar's right zone (`Theme.barControlGap`).
+const BAR_CONTROL_GAP: Space = Space::new(2.0, 2.0);
+/// The menu's width (`InputSourceSelector.qml`, `popupWidth`).
+const LAYOUT_MENU_WIDTH: f32 = 260.0;
+/// The room each side of the label in the selector (`Theme.barPrimaryPadding`).
+const LAYOUT_PAD: f32 = 16.0;
+/// The colour of the error words under the rows (`InputSourceSelector.qml`, `#f4a340`).
+fn layout_warning() -> Color {
+    Color::from_rgb(0xf4, 0xa3, 0x40)
+}
+
+/// The menu of `view`: the heading, a row for each layout, the error when there is one.
+fn layout_menu(view: &LayoutView, on_select: &EventHandler<usize>) -> DeskMenu {
+    // Built when a press opens the menu, outside any render: the palette without a hook.
+    let tokens = tokens_now();
+    let line = DESK_CAPTION.leading * TextSize::Dense.px();
+    let mut rows = vec![desk_menu_content(
+        rect()
+            .padding(Gaps::new(4.0, 8.0, 4.0, 8.0))
+            .child(DESK_CAPTION.label(&tokens, "Keyboard layout").max_lines(1)),
+        line + 8.0,
+    )];
+    for (index, choice) in view.choices.iter().enumerate() {
+        let on_select = on_select.clone();
+        rows.push(
+            desk_menu_item(choice.name.clone(), move |()| on_select.call(index))
+                .checked(view.current == Some(index)),
+        );
+    }
+    if let Some(error) = &view.error {
+        rows.push(desk_menu_content(
+            rect().padding(Gaps::new(4.0, 8.0, 4.0, 8.0)).child(
+                DESK_CAPTION
+                    .label_filled(&tokens, error.clone(), layout_warning())
+                    .max_lines(3),
+            ),
+            3.0 * line + 8.0,
+        ));
+    }
+    desk_menu(rows)
+        .compact()
+        .fixed_width(LAYOUT_MENU_WIDTH)
+        .name("Keyboard layout")
+}
+
+impl Component for SessionLayoutPill {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let overlays = use_overlays();
+        let mut hovering = use_state(|| false);
+        let mut pressing = use_state(|| false);
+        let mut area = use_state(Area::default);
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
+        let press = use_press();
+        let view = &self.view;
+        let enabled = !view.choices.is_empty() && !view.busy;
+        let open = overlays.desk_menu_open();
+
+        let on_menu = self.on_menu.clone();
+        use_side_effect_with_deps(&open, move |&open: &bool| on_menu.call(open));
+
+        // A change that failed keeps the menu up with the reason (`InputSourceSelector.qml:117-120`): the card opens again with
+        // it.
+        let reopen = view.clone();
+        let reopen_select = self.on_select.clone();
+        use_side_effect_with_deps(&view.error, move |error: &Option<String>| {
+            if error.is_some() {
+                overlays.show_desk_menu(
+                    DeskMenuAt::Below(AnchorRect::of(&area.peek())),
+                    layout_menu(&reopen, &reopen_select),
+                );
+            }
+        });
+
+        let toggle = {
+            let view = view.clone();
+            let on_select = self.on_select.clone();
+            move || {
+                if overlays.desk_menu_open() {
+                    overlays.close_desk_menu();
+                } else if enabled {
+                    overlays.show_desk_menu(
+                        DeskMenuAt::Below(AnchorRect::of(&area.peek())),
+                        layout_menu(&view, &on_select),
+                    );
+                }
+            }
+        };
+        let on_key = toggle.clone();
+
+        let widest = view
+            .choices
+            .iter()
+            .map(|choice| text_width(&choice.short, DESK_TEXT_STRONG))
+            .fold(text_width("--", DESK_TEXT_STRONG), f32::max)
+            .ceil();
+        let shown = view
+            .current
+            .and_then(|index| view.choices.get(index))
+            .map_or("--", |choice| choice.short.as_str());
+        let name = view
+            .current
+            .and_then(|index| view.choices.get(index))
+            .map_or("unavailable", |choice| choice.name.as_str());
+        let state = BarState {
+            hovered: enabled && hovering(),
+            pressed: enabled && pressing(),
+            selected: open,
+            focused: enabled && focus() == Focus::Keyboard,
+        };
+        // The label is muted while the compositor offers nothing (`InputSourceSelector.qml:228`).
+        let ink = if view.choices.is_empty() {
+            DeskPaint::Muted
+        } else {
+            DeskPaint::Text
+        };
+        let label = rect().width(Size::px(widest)).center().child(
+            DESK_TEXT_STRONG
+                .label_filled(&tokens, shown.to_owned(), ink.color(&tokens))
+                .max_lines(1),
+        );
+        let face = bar_control_surface(state, label)
+            .fill_width()
+            .face_padding(Space::new(LAYOUT_PAD - 3.0, LAYOUT_PAD - 3.0))
+            .focus(focus());
+        rect()
+            .component("SessionLayoutPill")
+            .width(Size::px(widest + 2.0 * LAYOUT_PAD))
+            .a11y_id(a11y_id)
+            .a11y_focusable(enabled)
+            .a11y_enabled(enabled)
+            .a11y_role(AccessibilityRole::Button)
+            .a11y_alt(format!("Keyboard layout {name}"))
+            .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area))
+            .maybe(enabled, |pill| {
+                pill.on_pointer_enter(move |_| hovering.set(true))
+                    .on_pointer_leave(move |_| {
+                        hovering.set(false);
+                        pressing.set_if_modified(false);
+                    })
+                    .on_pointer_down(move |event: Event<PointerEventData>| {
+                        event.stop_propagation();
+                        pressing.set(true);
+                        press.begin(&event, None);
+                    })
+                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
+                        press.moved(&event);
+                    })
+                    .on_global_pointer_up(move |_| {
+                        press.release();
+                        pressing.set_if_modified(false);
+                    })
+                    .on_press(move |event: Event<PressEventData>| {
+                        event.stop_propagation();
+                        if press.tap(&event) {
+                            toggle();
+                            a11y_id.request_focus();
+                        }
+                    })
+                    .on_key_down(move |event: Event<KeyboardEventData>| {
+                        if is_activation_key(&event.key) {
+                            event.stop_propagation();
+                            on_key();
+                        }
+                    })
+            })
+            .child(face)
+    }
 }
 
 impl Component for SessionBar {
@@ -1124,14 +1436,18 @@ impl Component for SessionBar {
                 .label(&tokens, text.to_owned())
                 .max_lines(1)
         };
+        // The clock and the cluster are as wide as their content and 16 px each side (`Theme.barPrimaryPadding`), and answer the
+        // pointer with the hover and press layers although a press does nothing (`StatusBar.qml:124-135,215-225`).
         let clock = pill([
             label(&view.date).into_element(),
             label(&view.time).into_element(),
-        ]);
-        let keyboard = view
-            .keyboard
-            .as_ref()
-            .map(|layout| pill([label(layout).into_element()]));
+        ])
+        .horizontal_padding(BAR_PRIMARY_PAD)
+        .interactive();
+        let keyboard = view.keyboard.clone().map(|layouts| {
+            session_layout_pill(layouts, self.on_layout.clone(), self.on_layout_menu.clone())
+                .into_element()
+        });
         let controls = (!view.indicators.is_empty()).then(|| {
             pill(view.indicators.iter().map(|name| {
                 symbolic_icon(name.clone())
@@ -1139,6 +1455,8 @@ impl Component for SessionBar {
                     .paint(Paint::Desk(DeskPaint::Text))
                     .into_element()
             }))
+            .horizontal_padding(BAR_PRIMARY_PAD)
+            .interactive()
         });
         let bell = desk_icon_button(
             "preferences-system-notifications-symbolic",
@@ -1160,6 +1478,7 @@ impl Component for SessionBar {
                     flex_row(),
                     items(Align::Center),
                     justify(align),
+                    gap(BAR_CONTROL_GAP),
                 ],
             )
         };

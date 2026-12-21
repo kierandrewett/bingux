@@ -1080,6 +1080,7 @@ fn lock_field(text: FieldText, enabled: bool, focused: bool) -> FieldView {
         enabled,
         focused,
         submit_label: "Unlock".to_owned(),
+        backdrop: None,
     }
 }
 
@@ -1141,6 +1142,29 @@ pub const SESSION: &[Spec] = &[
                     period: Some("PM".to_owned()),
                 }))
                 .child(session_avatar("Ada Lovelace", None)),
+        )
+    }),
+    Spec::forced("The keyboard layout selector on the lock's bar", || {
+        let layouts = |current: Option<usize>, busy: bool| LayoutView {
+            choices: vec![
+                LayoutChoice {
+                    short: "en".to_owned(),
+                    name: "English (UK)".to_owned(),
+                },
+                LayoutChoice {
+                    short: "de".to_owned(),
+                    name: "German".to_owned(),
+                },
+            ],
+            current,
+            busy,
+            error: None,
+        };
+        on_stage(
+            hstack(S4)
+                .child(session_layout_pill(layouts(Some(0), false), |_| {}, |_| {}))
+                .child(session_layout_pill(layouts(Some(1), false), |_| {}, |_| {}))
+                .child(session_layout_pill(layouts(None, true), |_| {}, |_| {})),
         )
     }),
     Spec::forced("Flat palette", || {

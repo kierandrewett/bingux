@@ -22,6 +22,7 @@ use bingux_ui::session_lock::{Control, LockApp, Output, Poster};
 use crate::account::{self, Account};
 use crate::clock;
 use crate::indicators;
+use crate::layouts::{self, Layouts};
 use crate::model::{Auth, Effect, Event, HINT_PASSWORD, Message, Outcome};
 use crate::osd::{self, Record, Requests};
 
@@ -50,6 +51,14 @@ pub enum Msg {
     ExitPlayed,
     /// The icons of the controls cluster were read.
     Indicators(Vec<String>),
+    /// The keyboard layouts the daemon reported, or none while it is silent.
+    Layouts(Option<Layouts>),
+    /// A row of the layout menu was chosen.
+    LayoutChosen(usize),
+    /// The change of layout ended: whether `gnoblinctl` did it.
+    LayoutChanged(bool),
+    /// The layout menu of an output opened (`true`) or went.
+    LayoutMenu(String, bool),
     /// The volume card's daemon sent a request.
     Osd(Record),
     /// A request of the card may have run out.
@@ -98,6 +107,11 @@ pub struct Lock {
     focus: Option<String>,
     requests: Requests,
     indicators: Vec<String>,
+    layouts: Option<Layouts>,
+    layout_busy: bool,
+    layout_error: Option<String>,
+    /// The output whose layout menu is up: the keys belong to it then.
+    layout_menu: Option<String>,
 }
 
 impl Lock {
@@ -129,6 +143,7 @@ impl Lock {
                             enabled: false,
                             focused: false,
                             submit_label: "Unlock".to_owned(),
+                            backdrop: None,
                         },
                         retry: false,
                         shakes: 0,
@@ -159,6 +174,10 @@ impl Lock {
             focus: None,
             requests: Requests::default(),
             indicators: Vec::new(),
+            layouts: None,
+            layout_busy: false,
+            layout_error: None,
+            layout_menu: None,
         };
         lock.publish();
         lock
@@ -208,7 +227,10 @@ impl Lock {
         BarView {
             date: face.date,
             time: face.time,
-            keyboard: None,
+            keyboard: self
+                .layouts
+                .as_ref()
+                .map(|layouts| layouts.view(self.layout_busy, self.layout_error.clone())),
             indicators: self.indicators.clone(),
         }
     }
@@ -228,6 +250,7 @@ impl Lock {
                     enabled: self.auth.can_submit(),
                     focused: false,
                     submit_label: "Unlock".to_owned(),
+                    backdrop: None,
                 },
                 retry: self.auth.show_retry(),
                 shakes: self.shakes,
@@ -419,6 +442,8 @@ impl LockApp for Lock {
         let retry: Rc<dyn Fn()> = Rc::new(move || {
             retry.post(Msg::Retry);
         });
+        let chosen = poster.clone();
+        let menu = poster.clone();
         Box::new(move || {
             let mut look = look.use_value();
             look.screen.card.field.focused = look.focus.as_deref() == Some(name.as_str());
@@ -428,8 +453,16 @@ impl LockApp for Lock {
                 .iter()
                 .find(|(outputs, _)| outputs.iter().any(|connector| *connector == name))
                 .map(|(_, reading)| reading.clone());
+            let (chosen, menu, output) = (chosen.clone(), menu.clone(), name.clone());
+            let bar = session_bar(look.bar)
+                .on_layout(move |index: usize| {
+                    chosen.post(Msg::LayoutChosen(index));
+                })
+                .on_layout_menu(move |open: bool| {
+                    menu.post(Msg::LayoutMenu(output.clone(), open));
+                });
             let screen = session_screen(look.screen, move |()| on_submit(), move |()| on_retry())
-                .top(session_bar(look.bar).into_element())
+                .top(bar.into_element())
                 .overlay(session_osd(card).into_element())
                 .into_element();
             if flat {
@@ -444,6 +477,7 @@ impl LockApp for Lock {
         self.read_account(&control.poster());
         osd::listen(control.poster());
         indicators::watch(control.poster());
+        layouts::listen(control.poster());
     }
 
     fn locked(&mut self, control: &mut Control<Msg>) {
@@ -466,6 +500,11 @@ impl LockApp for Lock {
             // The card comes from the daemon's record, not from the key (`SessionOsd.qml:67-70`).
             osd::run(action);
             return true;
+        }
+        // The layout menu has the keyboard while it is up (`InputSourceSelector.qml:253`): its rows take the arrows, Return and
+        // Escape, and nothing reaches the field.
+        if self.layout_menu.is_some() {
+            return false;
         }
         let kept = self.edit(key);
         if kept {
@@ -501,6 +540,30 @@ impl LockApp for Lock {
                 self.feed(Event::Biometrics { fingerprint, face }, control)
             }
             Msg::Indicators(icons) => self.indicators = icons,
+            Msg::Layouts(layouts) => self.layouts = layouts,
+            Msg::LayoutChosen(index) => {
+                let source = self
+                    .layouts
+                    .as_ref()
+                    .and_then(|layouts| layouts.sources.get(index));
+                if let (false, Some(source)) = (self.layout_busy, source) {
+                    self.layout_busy = true;
+                    self.layout_error = None;
+                    layouts::select(source, control.poster());
+                }
+            }
+            Msg::LayoutChanged(worked) => {
+                self.layout_busy = false;
+                self.layout_error =
+                    (!worked).then(|| "Could not change keyboard layout".to_owned());
+            }
+            Msg::LayoutMenu(output, open) => {
+                if open {
+                    self.layout_menu = Some(output);
+                } else if self.layout_menu.as_deref() == Some(output.as_str()) {
+                    self.layout_menu = None;
+                }
+            }
             Msg::Osd(record) => {
                 self.requests.show(record, std::time::Instant::now());
                 control.after(osd::LIFETIME, Msg::OsdExpire);

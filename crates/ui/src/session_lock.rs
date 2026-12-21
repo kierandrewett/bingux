@@ -14,8 +14,10 @@
 //! - the unlock, [`Control::unlock`]: `unlock_and_destroy` and then a `wl_display.sync`, whose answer ends the lock
 //!   ([`LockApp::unlock_confirmed`]) or says it could not be proved ([`LockApp::sync_failed`]).
 //!
-//! The scale is the output's integer scale. A client that exits while the lock is held leaves the session locked: nothing
-//! here unlocks except [`Control::unlock`].
+//! The scale is the compositor's preferred fractional scale for the surface when it offers `wp_fractional_scale_v1` and
+//! `wp_viewporter` (the buffer is then made for that scale and the viewport maps it to the surface's logical size), and the
+//! output's integer scale otherwise. A client that exits while the lock is held leaves the session locked: nothing here
+//! unlocks except [`Control::unlock`].
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -32,7 +34,13 @@ use sctk::reexports::client::globals::registry_queue_init;
 use sctk::reexports::client::protocol::{
     wl_callback, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface,
 };
-use sctk::reexports::client::{Connection, Dispatch, QueueHandle};
+use sctk::reexports::client::{Connection, Dispatch, QueueHandle, delegate_noop};
+use sctk::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use sctk::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
+    self, WpFractionalScaleV1,
+};
+use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use sctk::reexports::protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use sctk::registry::{ProvidesRegistryState, RegistryState};
 use sctk::seat::keyboard::{
     KeyEvent as WlKeyEvent, KeyboardHandler, Keysym, Modifiers as WlModifiers, RawModifiers,
@@ -55,14 +63,15 @@ use sctk::{
 use crate::embed::{Appearance, EmbedRoot, KeyEvent, Modifiers, PointerButton};
 
 /// An output the lock covers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Output {
     /// The connector name (`HDMI-A-1`), or empty when the compositor names none.
     pub name: String,
     /// The surface's size in logical pixels, as the compositor configured it; `(0, 0)` until it did.
     pub size: (u32, u32),
-    /// The integer scale of the output.
-    pub scale: i32,
+    /// The scale of the output: the compositor's preferred fractional scale (`wp_fractional_scale_v1`) when it offers one, the
+    /// integer scale of `wl_output` when it does not.
+    pub scale: f64,
 }
 
 /// The program behind a lock: what it shows and how it reacts.
@@ -168,7 +177,16 @@ struct Face {
     output: wl_output::WlOutput,
     name: String,
     size: (u32, u32),
-    scale: i32,
+    /// The scale the root is drawn at: [`Face::fractional`] when the compositor named one, the output's integer scale otherwise.
+    scale: f64,
+    /// The output's integer scale, the one in use until the compositor names a fractional scale.
+    integer_scale: i32,
+    /// The compositor named a preferred fractional scale: the buffer is attached at scale 1 and the viewport maps it to the
+    /// surface's logical size.
+    fractional: bool,
+    /// Kept so the compositor goes on sending the scale; it is read by the event handler, never here.
+    _fractional_scale: Option<WpFractionalScaleV1>,
+    viewport: Option<WpViewport>,
     root: Option<EmbedRoot>,
     pool: Option<SlotPool>,
     /// What the root drew last, premultiplied RGBA.
@@ -195,6 +213,8 @@ struct Core<A: LockApp> {
     shm: Shm,
     seat_state: SeatState,
     lock_state: SessionLockState,
+    fractional_manager: Option<WpFractionalScaleManagerV1>,
+    viewporter: Option<WpViewporter>,
     lock: Option<SessionLock>,
     faces: Vec<Face>,
     poster: Poster<A::Message>,
@@ -264,6 +284,8 @@ pub fn run<A: LockApp>(app: A, appearance: Appearance) -> Result<(), Error> {
         shm: Shm::bind(&globals, &qh).map_err(|error| fail("wl_shm", error))?,
         seat_state: SeatState::new(&globals, &qh),
         lock_state: SessionLockState::new(&globals, &qh),
+        fractional_manager: globals.bind(&qh, 1..=1, ()).ok(),
+        viewporter: globals.bind(&qh, 1..=1, ()).ok(),
         lock: None,
         faces: Vec::new(),
         poster: Poster(sender),
@@ -397,15 +419,28 @@ impl<A: LockApp> Core<A> {
             .as_ref()
             .and_then(|info| info.name.clone())
             .unwrap_or_default();
-        let scale = info.as_ref().map_or(1, |info| info.scale_factor).max(1);
+        let integer_scale = info.as_ref().map_or(1, |info| info.scale_factor).max(1);
         let surface = self.compositor.create_surface(qh);
+        // The compositor names a fractional scale through `wp_fractional_scale_v1`, and the viewport maps the buffer made for
+        // it back to the surface's logical size. Without both the output's integer scale is used.
+        let (fractional_scale, viewport) = match (&self.fractional_manager, &self.viewporter) {
+            (Some(manager), Some(viewporter)) => (
+                Some(manager.get_fractional_scale(&surface, qh, surface.clone())),
+                Some(viewporter.get_viewport(&surface, qh, ())),
+            ),
+            _ => (None, None),
+        };
         let lock_surface = lock.create_lock_surface(surface, &output, qh);
         self.faces.push(Face {
             lock_surface,
             output,
             name,
             size: (0, 0),
-            scale,
+            scale: f64::from(integer_scale),
+            integer_scale,
+            fractional: false,
+            _fractional_scale: fractional_scale,
+            viewport,
             root: None,
             pool: None,
             pixels: Vec::new(),
@@ -420,7 +455,7 @@ impl<A: LockApp> Core<A> {
         if face.size.0 == 0 || face.size.1 == 0 {
             return;
         }
-        let scale = f64::from(face.scale);
+        let scale = face.scale;
         if self.faces[index].root.is_none() {
             let output = Output {
                 name: self.faces[index].name.clone(),
@@ -500,7 +535,13 @@ impl<A: LockApp> Core<A> {
             to[3] = from[3];
         }
         let surface = face.lock_surface.wl_surface();
-        surface.set_buffer_scale(face.scale);
+        match (face.fractional, face.viewport.as_ref()) {
+            (true, Some(viewport)) => {
+                surface.set_buffer_scale(1);
+                viewport.set_destination(face.size.0 as i32, face.size.1 as i32);
+            }
+            _ => surface.set_buffer_scale(face.scale as i32),
+        }
         if buffer.attach_to(surface).is_ok() {
             surface.damage_buffer(0, 0, width as i32, height as i32);
             surface.commit();
@@ -581,7 +622,10 @@ impl<A: LockApp> CompositorHandler for Core<A> {
         factor: i32,
     ) {
         if let Some(index) = self.face_of(surface) {
-            self.faces[index].scale = factor.max(1);
+            self.faces[index].integer_scale = factor.max(1);
+            if !self.faces[index].fractional {
+                self.faces[index].scale = f64::from(factor.max(1));
+            }
             self.prepare(index);
             self.draw_all();
         }
@@ -637,8 +681,13 @@ impl<A: LockApp> OutputHandler for Core<A> {
         };
         if let Some(index) = self.faces.iter().position(|face| face.output == output) {
             self.faces[index].name = info.name.clone().unwrap_or_default();
-            if self.faces[index].scale != info.scale_factor.max(1) {
-                self.faces[index].scale = info.scale_factor.max(1);
+            let integer = info.scale_factor.max(1);
+            if self.faces[index].integer_scale != integer {
+                self.faces[index].integer_scale = integer;
+                if self.faces[index].fractional {
+                    return;
+                }
+                self.faces[index].scale = f64::from(integer);
                 self.prepare(index);
             }
         }
@@ -919,3 +968,33 @@ delegate_keyboard!(@<A: LockApp> Core<A>);
 delegate_pointer!(@<A: LockApp> Core<A>);
 delegate_session_lock!(@<A: LockApp> Core<A>);
 delegate_registry!(@<A: LockApp> Core<A>);
+delegate_noop!(@<A: LockApp> Core<A>: ignore WpFractionalScaleManagerV1);
+delegate_noop!(@<A: LockApp> Core<A>: ignore WpViewporter);
+delegate_noop!(@<A: LockApp> Core<A>: ignore WpViewport);
+
+impl<A: LockApp> Dispatch<WpFractionalScaleV1, wl_surface::WlSurface> for Core<A> {
+    fn event(
+        core: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        surface: &wl_surface::WlSurface,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // The scale comes in 120ths: 150 is 1.25, 180 is 1.5.
+        let wp_fractional_scale_v1::Event::PreferredScale { scale } = event else {
+            return;
+        };
+        let Some(index) = core.face_of(surface) else {
+            return;
+        };
+        let scale = f64::from(scale) / 120.0;
+        if core.faces[index].fractional && core.faces[index].scale == scale {
+            return;
+        }
+        core.faces[index].fractional = true;
+        core.faces[index].scale = scale;
+        core.prepare(index);
+        core.draw_all();
+    }
+}

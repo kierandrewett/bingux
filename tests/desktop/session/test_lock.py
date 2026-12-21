@@ -13,6 +13,9 @@ What the tests prove, each against the compositor's own report (`gnoblinctl stat
 - what is typed while the session is locked reaches no window behind the lock, and the first keys after the unlock do;
 - every output is covered and has its own field;
 - killing the program leaves the session locked;
+- the keyboard layout selector on the bar lists the layouts of the status daemon's records, opens a menu under it and changes the
+  layout through `gnoblinctl input select`;
+- on a renderer with effects the field shows the wallpaper behind it blurred, and on software rendering it does not;
 - a test password appears in no log.
 """
 
@@ -37,11 +40,52 @@ WATCHER = r"""
 while true; do
     gnoblinctl session watch 2>/dev/null | while IFS= read -r line; do
         case "$line" in
-            *lock_requested*) /tmp/lock/bingux-lock >>/logs/lock.log 2>&1 & ;;
+            *lock_requested*) PATH="/tmp/lock/bin:$PATH" /tmp/lock/bingux-lock >>/logs/lock.log 2>&1 & ;;
         esac
     done
     sleep 0.2
 done
+"""
+
+# What the program asks of its neighbours, stood in for: `gnoblinctl input select` is logged, and `bingux-session` answers with
+# a wallpaper and no account picture. They are found first on the program's PATH.
+FAKE_GNOBLINCTL = '#!/bin/sh\necho "$@" >> /tmp/lock/ctl.log\n'
+FAKE_SESSION = r"""#!/bin/sh
+case "$1" in
+    wallpaper) [ -f /tmp/lock/wallpaper.png ] && echo '{"wallpaper":"/tmp/lock/wallpaper.png"}' ;;
+    users) echo '{"users":[]}' ;;
+    biometrics) echo '{"fingerprint":false,"face":false}' ;;
+esac
+"""
+
+# The status daemon's metrics stream, with the keyboard layouts of one record sent every second to each client.
+METRICS_SERVER = r"""
+import json, os, socket, threading, time
+path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "bingux", "metrics-v1.sock")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+if os.path.exists(path):
+    os.unlink(path)
+source = lambda id, short, name: {"type": "xkb", "id": id, "shortName": short, "displayName": name}
+record = {
+    "protocolVersion": 1, "type": "metrics", "cpuPercent": 1.0, "memoryTotalBytes": 1000, "memoryUsedBytes": 500,
+    "networkReceiveBytesPerSecond": None, "networkTransmitBytesPerSecond": None, "desktopStateAvailable": True,
+    "inputSources": [source("gb", "en", "English (UK)"), source("de", "de", "German")],
+    "currentInputSource": source("gb", "en", "English (UK)"),
+}
+line = (json.dumps(record) + "\n").encode()
+server = socket.socket(socket.AF_UNIX)
+server.bind(path)
+server.listen(4)
+def serve(client):
+    try:
+        while True:
+            client.sendall(line)
+            time.sleep(1)
+    except OSError:
+        pass
+while True:
+    client, _ = server.accept()
+    threading.Thread(target=serve, args=(client,), daemon=True).start()
 """
 
 
@@ -79,11 +123,35 @@ class Rig:
         self.finger.unlink(missing_ok=True)
 
     def env(self):
-        return {
-            "BINGUX_LOCK_TEST_PAM_DIR": "/tmp/pam",
-            "BINGUX_SOFTWARE_RENDERING": "1",
-            "BINGUX_REDUCED_MOTION": "1",
-        }
+        # The program draws the flat look on software rendering and the glass look otherwise, as the shell does.
+        env = {"BINGUX_LOCK_TEST_PAM_DIR": "/tmp/pam", "BINGUX_REDUCED_MOTION": "1"}
+        if self.session.config.renderer == "software":
+            env["BINGUX_SOFTWARE_RENDERING"] = "1"
+        return env
+
+    def neighbours(self, *, wallpaper=None):
+        """Puts the stand-ins for `gnoblinctl` and `bingux-session` on the program's PATH, with a wallpaper when given."""
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        for name, text in (("gnoblinctl", FAKE_GNOBLINCTL), ("bingux-session", FAKE_SESSION)):
+            (bin_dir / name).write_text(text)
+            (bin_dir / name).chmod(0o755)
+        (self.dir / "ctl.log").unlink(missing_ok=True)
+        picture = self.dir / "wallpaper.png"
+        picture.unlink(missing_ok=True)
+        if wallpaper is not None:
+            wallpaper.save(picture)
+
+    def layouts(self):
+        """Starts the stand-in for the status daemon's stream of records, which carries the keyboard layouts."""
+        self.session.run(["pkill", "-f", "metrics-v1-stand-in"], check=False)
+        self.session.spawn(["python3", "-c", METRICS_SERVER, "metrics-v1-stand-in"], name="metrics")
+        socket_path = f"{self.session.runtime}/bingux/metrics-v1.sock"
+        self.session.wait_until(
+            lambda: self.session.run(["test", "-S", socket_path], check=False).returncode == 0,
+            20,
+            "the stream to be up",
+        )
 
     def watch(self):
         """Starts the watcher: a lock request starts the program, as `bingux-statusd` does on the desktop."""
@@ -154,6 +222,7 @@ def rig(lock_desktop, request):
     try:
         rig.finish()
     finally:
+        desktop.run(["pkill", "-f", "metrics-v1-stand-in"], check=False)
         failed = getattr(request.node, "report_call", None) is not None and request.node.report_call.failed
         if failed:
             try:
@@ -357,3 +426,63 @@ def test_a_typed_password_is_in_no_log(rig):
         text = log.read_text(errors="replace")
         assert PASSWORD not in text, f"the password is in {log.name}"
         assert WRONG not in text, f"a typed guess is in {log.name}"
+
+
+def test_the_keyboard_layout_selector_lists_the_layouts_and_changes_one(rig):
+    desktop = rig.session
+    rig.neighbours()
+    rig.layouts()
+    rig.lock()
+    left, top, width, height = desktop.size
+    # The bar's right zone ends with the 32 px bell; the selector is the control before it (no cluster in the session).
+    pill = (left + width - 32 - 40, top, left + width - 32, top + 32)
+    desktop.wait_until(
+        lambda: not desktop.capture().is_blank(pill, spread=30), 30, "the selector to show the layout in the bar"
+    )
+    desktop.click(left + width - 32 - 20, top + 16)
+    card = (left + width - 8 - 260, top + 32, left + width, top + 32 + 8 + 28 + 2 * 40 + 8 + 16)
+    desktop.wait_until(
+        lambda: desktop.capture().find_text("Keyboard layout", box=card) is not None, 20, "the layout menu to open"
+    )
+    shot = desktop.screenshot("layout-menu")
+    assert shot.find_text("English (UK)", box=card), "a row for the layout in use"
+    german = shot.find_text("German", box=card)
+    assert german, "a row for the other layout"
+    assert rig.state() == "locked", "a menu on the lock screen does not unlock it"
+    desktop.click((german[0] + german[2]) // 2, (german[1] + german[3]) // 2)
+    log = rig.dir / "ctl.log"
+    desktop.wait_until(lambda: log.exists() and "input select xkb de" in log.read_text(), 20, "gnoblinctl to be asked")
+    desktop.wait_until(
+        lambda: desktop.capture().find_text("Keyboard layout", box=card) is None, 20, "the menu to close"
+    )
+
+
+def test_the_field_shows_the_wallpaper_behind_it_blurred_only_with_effects(rig):
+    from PIL import Image
+
+    desktop = rig.session
+    left, top, width, height = desktop.size
+    # Red on the left half, blue on the right: the seam is in the middle of the field.
+    picture = Image.new("RGB", (64, 36), (220, 20, 20))
+    for x in range(32, 64):
+        for y in range(36):
+            picture.putpixel((x, y), (20, 20, 220))
+    rig.neighbours(wallpaper=picture)
+    rig.lock()
+    time.sleep(1.0)
+    shot = desktop.screenshot("wallpaper-field")
+    box = rig.field_box()
+    seam = (box[0] + 100 - 6, box[1] + 8, box[0] + 100 + 6, box[3] - 8)
+    around = (box[0] + 100 - 6, box[1] - 60, box[0] + 100 + 6, box[1] - 44)
+
+    # Outside the field the picture's seam is sharp: the red of the columns each side of it differs a lot.
+    def sharp(region):
+        red = region[:, :, 0].astype(int)
+        return abs(int(red[:, :3].mean()) - int(red[:, -3:].mean())) > 100
+
+    assert sharp(shot.region(around)), "the picture round the field is sharp"
+    blurred = not sharp(shot.region(seam))
+    if desktop.config.renderer == "software":
+        assert not blurred, "software rendering draws no blur: the seam is sharp inside the field too"
+    else:
+        assert blurred, "the wallpaper behind the field is blurred"

@@ -323,6 +323,15 @@ fn close(a: Color, b: Color, tolerance: u8) -> bool {
         && a.b().abs_diff(b.b()) <= tolerance
 }
 
+fn assert_near(what: &str, got: Color, want: Color, tolerance: u8) {
+    assert!(
+        close(got, want, tolerance),
+        "{what}: drew {} where the QML's numbers give {} (within {tolerance})",
+        colour_to_hex(got),
+        colour_to_hex(want)
+    );
+}
+
 fn assert_close(what: &str, got: Color, want: Color) {
     assert!(
         close(got, want, 3),
@@ -3377,6 +3386,7 @@ fn field_view(text: FieldText, enabled: bool, focused: bool) -> FieldView {
         enabled,
         focused,
         submit_label: "Unlock".to_owned(),
+        backdrop: None,
     }
 }
 
@@ -3551,14 +3561,27 @@ fn the_lock_avatar_is_a_72_px_monogram_disc() {
         let tokens = shot.tokens();
         let stage = DeskPaint::Stage.color(&tokens);
         let (top, bottom) = monogram_colours("node");
-        // Near the top and the bottom of the disc the gradient is close to its ends.
-        assert!(
-            close(shot.at(M + 36.0, M + 6.0), top, 12),
-            "the top of the gradient"
+        // The gradient runs from the top of the 72 px disc to its bottom: the colour at a row is the mix at that fraction.
+        let mix = |t: f32| {
+            let channel =
+                |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+            Color::from_rgb(
+                channel(top.r(), bottom.r()),
+                channel(top.g(), bottom.g()),
+                channel(top.b(), bottom.b()),
+            )
+        };
+        assert_near(
+            "the top of the gradient",
+            shot.at(M + 36.0, M + 10.0),
+            mix(10.0 / 72.0),
+            14,
         );
-        assert!(
-            close(shot.at(M + 36.0, M + 66.0), bottom, 12),
-            "the bottom of the gradient"
+        assert_near(
+            "the bottom of the gradient",
+            shot.at(M + 36.0, M + 62.0),
+            mix(62.0 / 72.0),
+            14,
         );
         assert_close("the corner of the box", shot.at(M + 2.0, M + 2.0), stage);
         assert!(
@@ -3770,25 +3793,64 @@ fn the_try_again_link_lights_under_the_pointer() {
     );
 }
 
-/// A root exactly as large as its window under the flat palette, with no stage: what a lock surface holds.
-struct FlatBareRoot {
+/// A root exactly as large as its window under the desktop's palette (flat or glass), with no stage: what a lock surface holds.
+struct LockBareRoot {
     build: fn() -> Element,
     scheme: Scheme,
+    flat: bool,
 }
 
-impl PartialEq for FlatBareRoot {
+impl PartialEq for LockBareRoot {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::fn_addr_eq(self.build, other.build) && self.scheme == other.scheme
+        std::ptr::fn_addr_eq(self.build, other.build)
+            && self.scheme == other.scheme
+            && self.flat == other.flat
     }
 }
 
-impl Component for FlatBareRoot {
+impl Component for LockBareRoot {
     fn render(&self) -> impl IntoElement {
         let _ = provide_tokens();
+        let inner = (self.build)();
         scheme_scope(
             self.scheme,
-            flat_desktop_scope((self.build)()).into_element(),
+            if self.flat {
+                flat_desktop_scope(inner).into_element()
+            } else {
+                desktop_scope(inner).into_element()
+            },
         )
+    }
+}
+
+fn render_lock_bare(
+    name: &str,
+    build: fn() -> Element,
+    size: (f32, f32),
+    scale: f32,
+    scheme: Scheme,
+    flat: bool,
+) -> Shot {
+    let mut shot = Snapshot::with_scale(
+        move || {
+            LockBareRoot {
+                build,
+                scheme,
+                flat,
+            }
+            .into_element()
+        },
+        size,
+        f64::from(scale),
+    );
+    // The glass look plays its entrance (420 ms, and 840 for the picture); the flat look has no motion.
+    shot.settle(Duration::from_millis(if flat { 400 } else { 1200 }));
+    Shot {
+        shot,
+        scale,
+        name: name.to_string(),
+        scheme,
+        flat,
     }
 }
 
@@ -3799,19 +3861,7 @@ fn render_flat_bare(
     scale: f32,
     scheme: Scheme,
 ) -> Shot {
-    let mut shot = Snapshot::with_scale(
-        move || FlatBareRoot { build, scheme }.into_element(),
-        size,
-        f64::from(scale),
-    );
-    shot.settle(Duration::from_millis(400));
-    Shot {
-        shot,
-        scale,
-        name: name.to_string(),
-        scheme,
-        flat: true,
-    }
+    render_lock_bare(name, build, size, scale, scheme, true)
 }
 
 fn lock_screen() -> Element {
@@ -3861,31 +3911,247 @@ fn the_lock_screen_puts_the_clock_at_eight_percent_and_the_field_at_ninety() {
                 mix(top.b(), bottom.b()),
             )
         };
-        assert!(
-            close(shot.at(5.0, 5.0), tint_at(5.0), 4),
-            "the tint at the top"
-        );
-        assert!(
-            close(shot.at(5.0, 715.0), tint_at(715.0), 4),
-            "the tint at the bottom"
+        assert_near("the tint at the top", shot.at(5.0, 5.0), tint_at(5.0), 4);
+        assert_near(
+            "the tint at the bottom",
+            shot.at(5.0, 715.0),
+            tint_at(715.0),
+            4,
         );
         // The card ends at 720 - 72 = 648: the field is 32 high, so it covers 616 to 648.
-        assert!(
-            close(
-                shot.at(640.0, 632.0),
-                over(palette.glass, tint_at(632.0)),
-                6
-            ),
-            "inside the field"
+        assert_near(
+            "inside the field",
+            shot.at(640.0, 632.0),
+            over(palette.glass, tint_at(632.0)),
+            6,
         );
-        assert!(
-            close(shot.at(420.0, 652.0), tint_at(652.0), 4),
-            "under the field"
-        );
-        assert!(
-            close(shot.at(420.0, 612.0), tint_at(612.0), 4),
-            "above the field, beside the status line"
+        assert_near("under the field", shot.at(420.0, 652.0), tint_at(652.0), 4);
+        assert_near(
+            "above the field, beside the status line",
+            shot.at(420.0, 612.0),
+            tint_at(612.0),
+            4,
         );
         shot.show("idle");
     }
+}
+
+/// `a - b` as a signed number, so that a margin is read without overflowing a channel.
+fn lead(a: u8, b: u8) -> i32 {
+    i32::from(a) - i32::from(b)
+}
+
+fn lock_layouts() -> LayoutView {
+    LayoutView {
+        choices: vec![
+            LayoutChoice {
+                short: "en".to_owned(),
+                name: "English (UK)".to_owned(),
+            },
+            LayoutChoice {
+                short: "de".to_owned(),
+                name: "German".to_owned(),
+            },
+        ],
+        current: Some(0),
+        busy: false,
+        error: None,
+    }
+}
+
+fn lock_bar() -> Element {
+    // The embed root the lock runs in wraps its tree in an `OverlayHost`; a menu needs it.
+    crate::shell::overlays::OverlayHost::new(
+        session_bar(BarView {
+            date: "Mon 21 Dec".to_owned(),
+            time: "13:36".to_owned(),
+            keyboard: Some(lock_layouts()),
+            indicators: Vec::new(),
+        })
+        .into_element(),
+    )
+    .into_element()
+}
+
+/// `InputSourceSelector.qml`: the selector is as wide as the widest label of any layout plus 16 px each side and 32 px high,
+/// so that it keeps its width when the layout changes; a press opens a card 260 px wide, 8 px under it with the right edges
+/// together, with the heading and a row for each layout.
+#[test]
+fn the_keyboard_layout_selector_is_as_wide_as_its_widest_label_plus_32_and_opens_its_menu_under_it()
+{
+    let mut shot = render_bare("lock-bar", lock_bar, (640.0, 320.0), Scheme::PreferDark);
+    let tree = shot.tree();
+    let pill = area_of(&tree, Some("SessionLayoutPill"), None);
+    let widest = ["en", "de", "--"]
+        .iter()
+        .map(|label| crate::controls::text_width(label, DESK_TEXT_STRONG))
+        .fold(0.0_f32, f32::max)
+        .ceil();
+    assert!(
+        (pill.width() - (widest + 32.0)).abs() < 0.5,
+        "the selector is {} wide, the widest label plus 32 is {}",
+        pill.width(),
+        widest + 32.0
+    );
+    assert!(
+        (pill.height() - 32.0).abs() < 0.5,
+        "the selector is 32 px high"
+    );
+    let open = |tree: &crate::inspector::snapshot::Snapshot| {
+        tree.nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("DeskMenuRow"))
+            .count()
+    };
+    assert_eq!(open(&tree), 0, "no menu before the press");
+
+    let (x, y) = (pill.min_x() + pill.width() / 2.0, pill.min_y() + 16.0);
+    shot.hover(x, y);
+    shot.press(x, y);
+    shot.release(x, y);
+    let tree = shot.tree();
+    assert_eq!(open(&tree), 2, "a row for each layout");
+    let card = area_of(&tree, Some("DeskMenu"), None);
+    assert!(
+        (card.width() - 260.0).abs() < 0.5,
+        "the card is 260 px wide, not {}",
+        card.width()
+    );
+    assert!(
+        (card.min_y() - (pill.max_y() + 8.0)).abs() < 1.0,
+        "the card hangs 8 px under the selector: it starts at {}, the selector ends at {}",
+        card.min_y(),
+        pill.max_y()
+    );
+    assert!(
+        (card.max_x() - pill.max_x()).abs() < 1.0,
+        "the right edges are together"
+    );
+    shot.show("menu");
+}
+
+/// A picture of two halves, red and blue, written as a BMP the renderer decodes: the field's backdrop must show the part of
+/// it that lies behind the field.
+fn split_picture() -> std::path::PathBuf {
+    let path = std::env::temp_dir().join("bingux-ui-lock-backdrop-test.bmp");
+    let (width, height) = (64_u32, 36_u32);
+    let row = width * 3;
+    let size = 54 + row * height;
+    let mut bytes = Vec::with_capacity(size as usize);
+    bytes.extend_from_slice(b"BM");
+    bytes.extend_from_slice(&size.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&54_u32.to_le_bytes());
+    bytes.extend_from_slice(&40_u32.to_le_bytes());
+    bytes.extend_from_slice(&width.to_le_bytes());
+    bytes.extend_from_slice(&height.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&24_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0; 24]);
+    for _ in 0..height {
+        for x in 0..width {
+            // BGR: red on the left half, blue on the right.
+            bytes.extend_from_slice(if x < width / 2 {
+                &[0, 0, 220]
+            } else {
+                &[220, 0, 0]
+            });
+        }
+    }
+    std::fs::write(&path, bytes).expect("the test picture is written");
+    path
+}
+
+fn lock_screen_with_picture() -> Element {
+    session_screen(
+        ScreenView {
+            card: CardView {
+                name: "Ada Lovelace".to_owned(),
+                picture: None,
+                status: "Password:".to_owned(),
+                error: false,
+                field: field_view(FieldText::Masked(0), true, true),
+                retry: false,
+                shakes: 0,
+            },
+            clock: ClockFace {
+                date: "Sun 20 Dec".to_owned(),
+                time: "17:44".to_owned(),
+                period: None,
+            },
+            wallpaper: Some(split_picture()),
+            leaving: false,
+        },
+        |()| {},
+        |()| {},
+    )
+    .into_element()
+}
+
+/// `SessionGlass.qml`: with a picture and the glass look the field shows the picture behind it blurred, under the tint; the
+/// flat look shows the tint alone. The picture's seam (red to blue) is at the middle of the screen, which is the middle of
+/// the field: its left end is red, its right end is blue, and the seam is smeared into a mixture.
+#[test]
+fn the_lock_field_shows_the_blurred_wallpaper_behind_its_glass() {
+    let size = (1280.0_f32, 720.0_f32);
+    let mut glass = render_lock_bare(
+        "lock-backdrop",
+        lock_screen_with_picture,
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    // The field is 200 by 32, centred, ending at 90 % of the height: x 540 to 740, y 616 to 648.
+    let left = glass.at(556.0, 632.0);
+    let middle = glass.at(640.0, 624.0);
+    let right = glass.at(724.0, 632.0);
+    assert!(
+        lead(left.r(), left.b()) > 40,
+        "the left end of the field is red: {}",
+        colour_to_hex(left)
+    );
+    assert!(
+        lead(right.b(), right.r()) > 40,
+        "the right end of the field is blue: {}",
+        colour_to_hex(right)
+    );
+    assert!(
+        middle.r().abs_diff(middle.b()) < 60 && middle.r() > 40 && middle.b() > 40,
+        "the seam is blurred into a mixture: {}",
+        colour_to_hex(middle)
+    );
+    // Outside the field the seam is sharp, under the scrim.
+    let sharp_left = glass.at(636.0, 500.0);
+    let sharp_right = glass.at(644.0, 500.0);
+    assert!(
+        lead(sharp_left.r(), sharp_left.b()) > 60 && lead(sharp_right.b(), sharp_right.r()) > 60,
+        "the picture round the field is not blurred: {} and {}",
+        colour_to_hex(sharp_left),
+        colour_to_hex(sharp_right)
+    );
+    glass.show("blurred");
+
+    let mut flat = render_lock_bare(
+        "lock-backdrop",
+        lock_screen_with_picture,
+        size,
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let (flat_left, flat_right) = (flat.at(636.0, 632.0), flat.at(644.0, 632.0));
+    assert!(
+        lead(flat_left.r(), flat_left.b()) > 40 && lead(flat_right.b(), flat_right.r()) > 40,
+        "the flat look blurs nothing: its field is the tint over a sharp picture: {} and {}",
+        colour_to_hex(flat_left),
+        colour_to_hex(flat_right)
+    );
+    let (glass_left, glass_right) = (glass.at(636.0, 632.0), glass.at(644.0, 632.0));
+    assert!(
+        glass_left.r().abs_diff(glass_right.r()) < 40,
+        "the glass look smears the seam inside the field: {} and {}",
+        colour_to_hex(glass_left),
+        colour_to_hex(glass_right)
+    );
 }

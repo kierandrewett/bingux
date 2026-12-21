@@ -25,6 +25,7 @@ use freya_engine::prelude::{
     SkRect,
     TileMode,
     blur,
+    color_filters,
     raster_from_data,
 };
 use torin::{
@@ -194,6 +195,8 @@ pub struct ImageData {
     pub snap_to_grid: bool,
     /// Gaussian blur radius applied to the image.
     pub blur: f32,
+    /// How much more saturated the image is drawn than it is, from -1 (grey) to 1 (twice as saturated); 0 leaves it as it is.
+    pub saturation: f32,
 }
 
 #[derive(PartialEq, Clone)]
@@ -389,6 +392,20 @@ impl ElementExt for ImageElement {
                 None,
                 None,
             ));
+        }
+
+        if self.image_data.saturation != 0. {
+            // The luminance-weighted mix of grey and colour: `s` 1 leaves the picture as it is.
+            let s = 1.0 + self.image_data.saturation;
+            let (r, g, b) = (0.2126_f32, 0.7152_f32, 0.0722_f32);
+            #[rustfmt::skip]
+            let matrix = [
+                r + (1.0 - r) * s, g - g * s,         b - b * s,         0.0, 0.0,
+                r - r * s,         g + (1.0 - g) * s, b - b * s,         0.0, 0.0,
+                r - r * s,         g - g * s,         b + (1.0 - b) * s, 0.0, 0.0,
+                0.0,               0.0,               0.0,               1.0, 0.0,
+            ];
+            paint.set_color_filter(color_filters::matrix_row_major(&matrix, None));
         }
 
         context.canvas.draw_image_rect_with_sampling_options(
