@@ -1,0 +1,32 @@
+[package]
+name = "bingux-shell-switcher"
+description = "The window switcher of the Bingux shell, as a Gnoblin program plugin: the strip, its session and the windows' live pictures."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_switcher"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bingux-shell-switcher"
+path = "src/main.rs"
+
+[dependencies]
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-switcher-wire = { path = "../switcher-wire" }
+bingux-ui.workspace = true
+gnoblin.workspace = true
+serde_json = "1"
+
+[dev-dependencies]
+bingux-ui = { workspace = true, features = ["testing"] }
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,65 @@
+# Surface: switcher
+
+The Alt+Tab window chooser: a strip of one card for each window, centred on the output of the focused window, with a live picture
+of each window. Letting go of the held modifier focuses the chosen window. It replaces `WindowSwitcher.qml`, `SwitcherHost.qml` and
+`SwitcherShell.qml` of the Quickshell shell (file and line numbers below are from `shell/bingux`).
+
+It is two Gnoblin plugins, because a held-modifier session needs a hook on the compositor's thread (`design/shell.md`, "Decisions"):
+
+| Plugin                    | Kind    | Does                                                                                                   |
+| ------------------------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| `shell/native/switcher-keys` | native  | Binds the four chords, watches the modifier keys, takes the keys of an open switcher, sends plugin events |
+| `shell/plugins/switcher`  | program | The session, the strip, the pictures and the focus                                                     |
+| `shell/plugins/switcher-wire` | library | The names and arguments of the events between them                                                  |
+
+Turn Gnoblin's bundled `window-switcher` (and `window-menu`, `alerts`) off in `config.kdl`, or two of each run.
+
+## Opening and closing
+
+| What                                         | Value                                                                                                  | QML                          |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Chords                                       | `Alt+Tab`, `Alt+Shift+Tab`, `Super+Tab`, `Super+Shift+Tab`; the session holds Alt or Super            | `WindowSwitcher.qml:380-405` |
+| First step                                   | the second window of the focus history, or the last going backwards, or the only one                   | `:164-187`                   |
+| Later steps                                  | Tab again, Right or Left; wrap                                                                         | `:200-214`                   |
+| Use the choice                               | the held modifier let go, Return or Enter, a left press on a card                                      | `:413,207,433`               |
+| Change nothing                               | Escape, a press anywhere else (the host's outside-click catcher; it acts on the release)               | `:204,437`                   |
+| A window closes while open                   | it leaves the strip; the choice stays on its window; an empty list ends the session                     | `:157-162`                   |
+| `showDelay`                                  | 0 to 500 ms in `bingux/switcher.json`; a tap shorter than it switches with no strip                    | `:301-306,450-467`           |
+| `enabled`                                    | false leaves the chords unbound                                                                        | `:379`                       |
+| History                                      | Gnoblin's focus history, focused window first                                                          | `:118-163`                   |
+
+## Geometry
+
+One popup of the host at the overlay band, centred on the focused window's output, no reserved room, no keyboard. Numbers are
+`switcher_layout` in `crates/ui/src/desktop/switcher.rs`:
+
+- Wrap width `max(240, round(0.4 x output width) - 16)`, 496 with no output (`:45`).
+- Picture frame: 120 px tall at the window's aspect, at most 320 wide and at most the wrap width less 16; 16:9 for a window with no size (`:241-252`).
+- Card: `max(124, picture width + 16)` by `picture height + 44`; 8 px padding, a 24 px header, 4 px between header and picture (`:253-258,593-600`).
+- Cards go in order into rows that wrap at the wrap width; rows are centred on each other, 4 px apart; the strip is the widest row and the rows plus 8 px on every side (`:259-300,531-532`).
+
+## Look
+
+- Strip: `DeskPaint::Overlay` fill, radius 20, a 1 px inner outline, a 1 px black stroke outside it, three shadow layers and a backdrop blur on a GPU renderer; flat, opaque and without shadow or blur on the software one (`:523-542`). The host draws these as node effects (`PopupChrome::overlay`, `bingux_shell_host::embed::chrome_look`).
+- Selection plate: `DeskPaint::Hover`, radius 12, opacity 0 to 1 over 80 ms out cubic, only while the strip is shown and motion is on (`:570-592`). The QML passes a `selectedColor` that never draws; the port does not either.
+- Header: the application's 24 px icon, 8 px gap, the window's title (or the application's name) in 14 px text, cut with an ellipsis (`:597-627`).
+- Picture frame: radius 5 on `DeskPaint::Background`, with a `view` node of the window over it, cropped to the window's size and clipped to the frame's corners (`:629-654`). The application's icon at 36 px and 30 % opacity stands in only when the window reports no size.
+- Fade: the strip is whole at once and fades out over 100 ms out cubic; instant under reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's `reduced-motion`, or a renderer with no program effects) (`:102-117`).
+
+## Differences from the QML that remain
+
+- The pictures are live `view` nodes of the windows, not PNG captures requested one at a time: they are current, sharp at the output's scale, and need no cache, so `previewPump`, `warmPreview` and the 30 s cache have no counterpart.
+- The window order is Gnoblin's focus history, not `order.json`: the compositor keeps it for the whole session, so the plugin has nothing to persist.
+- A press outside the strip closes it on the release, not the press (the host's catcher acts on the release).
+- Every key but Tab and the modifiers is taken while the strip is open, as a modal session did; a key whose press was taken has its release taken too.
+- The audio badge is in the theme accent, not the colour taken from the icon, and the icon pixels under a badge are not cut out.
+- The application's name and icon come from a lookup by id, then by case and by the last part of the id, then by an entry whose id or name matches; the QML's `heuristicLookup` also reads `StartupWMClass`.
+- Not started: badges from the desktop's audio and notification state (the card takes them, the plugin does not fill them yet).
+
+## Status
+
+Written: the layout and the strip component, the session model, the preferences, the application lookup, the key plugin's filter, and
+the plugin that joins them with the host's window views. Unit tests cover the session model, the preferences, the lookup and the key
+filter. Not done: component pixel tests and taxonomy entries for the strip, contract tests on the test compositor, session scenarios
+with real Alt+Tab (hold, cycle, reverse, release, Escape, thumbnails), parity shots, the audio and notification badges' data, and
+removing the QML. None of the plugin's behaviour has been run in a Gnoblin session yet.

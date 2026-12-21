@@ -1,0 +1,490 @@
+//! The switcher: a session over the windows and the strip that shows it.
+//!
+//! The key plugin says what the keys did ([`bingux_switcher_wire`]); this file turns that into a [`Session`] and, once the strip
+//! is due, a card of the host (a popup) over an outside-click catcher, with a live picture of each window in it
+//! ([`bingux_shell_host::WindowView`]). Everything the compositor is asked goes through [`Desktop`], so the contract tests run
+//! the same code against a fake.
+//!
+//! What it keeps from `WindowSwitcher.qml`: the strip is on the focused window's output and centred on it; it appears at once
+//! (or after `showDelay`, so a quick tap switches with no strip) and fades out over 100 ms; Return, a click on a card or the
+//! release of the held modifier uses the choice, Escape or a click anywhere else changes nothing; a window that closes while the
+//! strip is up leaves it and the choice stays on its own window.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use bingux_shell_host::embed::{EmbedContent, chrome_look};
+use bingux_shell_host::{
+    Content, Curve, Handle, Hooks, Nid, PopupId, PopupMotion, PopupSpec, Rect, Waker, WindowView,
+};
+use bingux_ui::desktop::{
+    PopupChrome, SwitcherCard, desktop_scope, flat_desktop_scope, switcher_layout, window_switcher,
+};
+use bingux_ui::embed::view::{IntoElement, State, WritableUtils};
+use bingux_ui::embed::{Appearance, EmbedRoot};
+use bingux_ui::theme::{Scheme, Tokens};
+
+use crate::apps::{Apps, GENERIC_ICON};
+use crate::desktop::{Desktop, OutputRect};
+use crate::model::{Session, Window};
+use crate::prefs::Prefs;
+
+/// How long the strip takes to fade out (`WindowSwitcher.qml:107`).
+const CLOSE_SECONDS: f64 = 0.1;
+
+/// The corner radius of a picture's frame, `Theme.barControlRadius` (`WindowSwitcher.qml:635`).
+const PICTURE_RADIUS: f64 = 5.0;
+
+/// What the strip's root draws.
+#[derive(Clone, PartialEq)]
+pub struct StripView {
+    pub cards: Vec<SwitcherCard>,
+    pub layout: bingux_ui::desktop::SwitcherLayout,
+    pub selected: usize,
+    pub animated: bool,
+    pub flat: bool,
+}
+
+impl Default for StripView {
+    fn default() -> Self {
+        Self {
+            cards: Vec::new(),
+            layout: switcher_layout(&[], None),
+            selected: 0,
+            animated: false,
+            flat: false,
+        }
+    }
+}
+
+/// What the plugin knows of the world around the session.
+pub struct Wiring {
+    pub desktop: Rc<dyn Desktop>,
+    pub handle: Handle,
+    pub waker: Waker,
+    pub apps: Rc<Apps>,
+    /// Tells the key plugin the switcher is over.
+    pub announce_end: Box<dyn Fn()>,
+    /// The `BINGUX_REDUCED_MOTION` setting.
+    pub reduced_motion: bool,
+}
+
+struct Open {
+    session: Session,
+    output: OutputRect,
+    popup: Option<PopupId>,
+    /// Bumped each time a session starts: a show timer of an older one does nothing.
+    generation: u64,
+}
+
+/// The switcher.
+pub struct Switcher {
+    wiring: Wiring,
+    view: State<StripView>,
+    content: Rc<RefCell<EmbedContent>>,
+    state: RefCell<Option<Open>>,
+    prefs: RefCell<Prefs>,
+    generation: std::cell::Cell<u64>,
+}
+
+/// The strip's content: one root, shared by every strip, so a second Alt+Tab finds its tree laid out and its text shaped.
+struct Shared(Rc<RefCell<EmbedContent>>);
+
+impl Content for Shared {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &bingux_shell_host::Caps) {
+        self.0.borrow_mut().resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, input: &bingux_shell_host::Input) {
+        self.0.borrow_mut().input(input);
+    }
+
+    fn tick(&mut self, now: std::time::Instant) {
+        self.0.borrow_mut().tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<std::time::Instant> {
+        self.0.borrow().next_frame_due()
+    }
+
+    fn render(&mut self, frame: &mut bingux_shell_host::Frame) -> bingux_shell_host::Damage {
+        self.0.borrow_mut().render(frame)
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        self.0.borrow_mut().set_waker(waker);
+    }
+
+    fn label(&self) -> String {
+        "window switcher".to_owned()
+    }
+}
+
+impl Switcher {
+    /// A switcher that draws with `wiring`. Makes the strip's root now, which waits a moment for the fonts.
+    pub fn new(wiring: Wiring, pick: Rc<dyn Fn(usize)>) -> Rc<Self> {
+        let view = State::create_global(StripView::default());
+        let app_view = view;
+        let content = EmbedContent::new(
+            move || {
+                let view = app_view.read().clone();
+                let strip = window_switcher(view.cards, view.layout, view.selected)
+                    .animated(view.animated)
+                    .on_pick({
+                        let pick = Rc::clone(&pick);
+                        move |index: usize| pick(index)
+                    });
+                if view.flat {
+                    flat_desktop_scope(strip.into_element()).into_element()
+                } else {
+                    desktop_scope(strip.into_element()).into_element()
+                }
+            },
+            (1.0, 1.0),
+            1.0,
+            Appearance::default(),
+        );
+        Rc::new(Self {
+            wiring,
+            view,
+            content: Rc::new(RefCell::new(content)),
+            state: RefCell::new(None),
+            prefs: RefCell::new(Prefs::default()),
+            generation: std::cell::Cell::new(0),
+        })
+    }
+
+    /// The preferences changed.
+    pub fn set_prefs(self: &Rc<Self>, prefs: Prefs) {
+        let changed = *self.prefs.borrow() != prefs;
+        *self.prefs.borrow_mut() = prefs;
+        if changed {
+            // A valid change cancels an open session (`WindowSwitcher.qml:459-460`).
+            self.close();
+        }
+    }
+
+    /// The preferences now.
+    pub fn prefs(&self) -> Prefs {
+        *self.prefs.borrow()
+    }
+
+    /// Whether a session is open.
+    pub fn is_active(&self) -> bool {
+        self.state.borrow().is_some()
+    }
+
+    /// Whether the strip is up.
+    pub fn is_shown(&self) -> bool {
+        self.state
+            .borrow()
+            .as_ref()
+            .is_some_and(|open| open.popup.is_some())
+    }
+
+    /// The chosen window's id, when a session is open.
+    pub fn selected(&self) -> Option<u64> {
+        self.state
+            .borrow()
+            .as_ref()
+            .and_then(|open| open.session.selected_window().map(|window| window.id))
+    }
+
+    /// A chord went down or Left or Right was pressed: opens a session, or moves the choice.
+    pub fn step(self: &Rc<Self>, backwards: bool) {
+        if !self.prefs.borrow().enabled {
+            (self.wiring.announce_end)();
+            return;
+        }
+        let opening = self.state.borrow().is_none();
+        if opening {
+            self.begin(backwards);
+            return;
+        }
+        if let Some(open) = self.state.borrow_mut().as_mut() {
+            open.session.step(backwards);
+        }
+        self.select_changed();
+    }
+
+    fn begin(self: &Rc<Self>, backwards: bool) {
+        let history = self.wiring.desktop.history();
+        let Some(session) = Session::start(history, backwards) else {
+            (self.wiring.announce_end)();
+            return;
+        };
+        let generation = self.generation.get() + 1;
+        self.generation.set(generation);
+        let output = self.wiring.desktop.output_of_focused();
+        *self.state.borrow_mut() = Some(Open {
+            session,
+            output,
+            popup: None,
+            generation,
+        });
+        let delay = self.prefs.borrow().show_delay_ms;
+        if delay == 0 {
+            self.show();
+        } else {
+            let this = Rc::clone(self);
+            self.wiring.desktop.after(
+                delay,
+                Box::new(move || {
+                    let still = this
+                        .state
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|open| open.generation == generation && open.popup.is_none());
+                    if still {
+                        this.show();
+                    }
+                }),
+            );
+        }
+    }
+
+    /// The strip for the session: the cards, their layout and the places of the pictures.
+    fn strip(&self, open: &Open) -> (StripView, Vec<WindowView>, Rect) {
+        let caps = self.wiring.handle.caps();
+        let flat = !caps.program;
+        let reduced = self.wiring.reduced_motion || caps.reduced_motion || flat;
+        let windows = open.session.windows();
+        let sizes: Vec<(f32, f32)> = windows.iter().map(|window| window.size).collect();
+        let layout = switcher_layout(&sizes, Some(open.output.width as f32));
+        let mut views = Vec::new();
+        let cards = windows
+            .iter()
+            .enumerate()
+            .map(|(index, window)| {
+                let place = layout.cards[index].preview_in_strip();
+                let has_size = window.size.0 > 0.0 && window.size.1 > 0.0;
+                if has_size {
+                    views.push(WindowView {
+                        window: Nid(window.id),
+                        size: (f64::from(window.size.0), f64::from(window.size.1)),
+                        rect: Rect::new(
+                            f64::from(place.x),
+                            f64::from(place.y),
+                            f64::from(place.width),
+                            f64::from(place.height),
+                        ),
+                        radius: PICTURE_RADIUS,
+                    });
+                }
+                self.card_of(window, !has_size)
+            })
+            .collect();
+        let (width, height) = layout.size();
+        let rect = Rect::new(
+            (open.output.x + (open.output.width - f64::from(width)) / 2.0).round(),
+            (open.output.y + (open.output.height - f64::from(height)) / 2.0).round(),
+            f64::from(width),
+            f64::from(height),
+        );
+        let view = StripView {
+            cards,
+            layout,
+            selected: open.session.selected(),
+            animated: !reduced,
+            flat,
+        };
+        (view, views, rect)
+    }
+
+    fn card_of(&self, window: &Window, placeholder: bool) -> SwitcherCard {
+        let info = self.wiring.apps.get(&window.app_id);
+        let name = info
+            .as_ref()
+            .map(|info| info.name.clone())
+            .filter(|name| !name.is_empty())
+            .or_else(|| (!window.title.is_empty()).then(|| window.title.clone()))
+            .unwrap_or_else(|| "Window".to_owned());
+        let title = if window.title.is_empty() {
+            name
+        } else {
+            window.title.clone()
+        };
+        let icon = info.map_or_else(|| GENERIC_ICON.to_owned(), |info| info.icon);
+        let mut card = SwitcherCard::new(title, icon);
+        card.placeholder = placeholder;
+        card
+    }
+
+    /// Makes the strip appear.
+    fn show(self: &Rc<Self>) {
+        let (view, views, rect, flat, reduced) = {
+            let state = self.state.borrow();
+            let Some(open) = state.as_ref() else {
+                return;
+            };
+            let (view, views, rect) = self.strip(open);
+            let flat = view.flat;
+            let reduced = !view.animated;
+            (view, views, rect, flat, reduced)
+        };
+        self.put(view);
+        let tokens = {
+            let tokens = Tokens::new("blue", Scheme::PreferDark, false);
+            if flat { tokens.flat_desktop() } else { tokens }
+        };
+        let mut spec = PopupSpec::new("bingux-switcher", rect, (rect.width, rect.height));
+        spec.rect = Some(rect);
+        spec.look = chrome_look(&PopupChrome::overlay(&tokens));
+        // The strip is whole the moment it shows and fades out over 100 ms; the keys come from the key plugin, not the seat.
+        spec.motion = Some(PopupMotion {
+            seconds: 0.0,
+            curve: Curve::OutCubic,
+            slide: 0.0,
+            close: Some((if reduced { 0.0 } else { CLOSE_SECONDS }, Curve::OutCubic)),
+        });
+        spec.keyboard = false;
+        spec.close_on_escape = false;
+        spec.views = views;
+        let this = Rc::clone(self);
+        spec.hooks = Hooks {
+            on_open: None,
+            on_dismiss: Some(Rc::new(move || this.dismissed())),
+        };
+        let id = self
+            .wiring
+            .handle
+            .open_popup(spec, Box::new(Shared(Rc::clone(&self.content))));
+        if let Some(open) = self.state.borrow_mut().as_mut() {
+            open.popup = Some(id);
+        }
+        self.wiring.waker.wake();
+    }
+
+    /// Writes what the strip draws. `State` is a handle that copies, so a shared reference can write through it.
+    fn put(&self, view: StripView) {
+        let mut state = self.view;
+        state.set(view);
+    }
+
+    fn select_changed(&self) {
+        let state = self.state.borrow();
+        let Some(open) = state.as_ref() else {
+            return;
+        };
+        if open.popup.is_some() {
+            let mut view = self.view.read().clone();
+            view.selected = open.session.selected();
+            self.put(view);
+            self.wiring.waker.wake();
+        }
+    }
+
+    /// The window list changed: drops windows that closed and lays the strip out again.
+    pub fn refresh(self: &Rc<Self>) {
+        if !self.is_active() {
+            return;
+        }
+        let live = self.wiring.desktop.history();
+        let (any, shown) = {
+            let mut state = self.state.borrow_mut();
+            let Some(open) = state.as_mut() else {
+                return;
+            };
+            (open.session.refresh(&live), open.popup.is_some())
+        };
+        if !any {
+            self.close();
+            return;
+        }
+        if !shown {
+            return;
+        }
+        let (view, views, rect, popup) = {
+            let state = self.state.borrow();
+            let Some(open) = state.as_ref() else {
+                return;
+            };
+            let (view, views, rect) = self.strip(open);
+            (view, views, rect, open.popup)
+        };
+        let Some(popup) = popup else {
+            return;
+        };
+        let handle = &self.wiring.handle;
+        handle.resize_popup(popup, (rect.width, rect.height));
+        handle.set_popup_number(popup, "x", rect.x);
+        handle.set_popup_number(popup, "y", rect.y);
+        handle.set_popup_views(popup, views);
+        self.put(view);
+        self.wiring.waker.wake();
+    }
+
+    /// The held modifier was let go, or Return: uses the choice.
+    pub fn commit(self: &Rc<Self>) {
+        let target = self.selected();
+        self.close();
+        if let Some(id) = target
+            && self.wiring.desktop.alive(id)
+        {
+            self.wiring.desktop.switch_to(id);
+        }
+    }
+
+    /// Escape.
+    pub fn cancel(self: &Rc<Self>) {
+        self.close();
+    }
+
+    /// A card was pressed: chooses it and uses it.
+    pub fn pick(self: &Rc<Self>, index: usize) {
+        if let Some(open) = self.state.borrow_mut().as_mut() {
+            open.session.select(index);
+        }
+        self.commit();
+    }
+
+    /// A press anywhere else on the output.
+    fn dismissed(self: &Rc<Self>) {
+        // The host closes the popup itself.
+        if let Some(open) = self.state.borrow_mut().as_mut() {
+            open.popup = None;
+        }
+        self.close();
+    }
+
+    /// Ends the session: the strip goes (it fades) and the key plugin stops taking keys.
+    pub fn close(&self) {
+        let open = self.state.borrow_mut().take();
+        let Some(open) = open else {
+            return;
+        };
+        if let Some(popup) = open.popup {
+            self.wiring.handle.close_popup(popup);
+            self.wiring.waker.wake();
+        }
+        (self.wiring.announce_end)();
+    }
+
+    /// An application's name and icon arrived from the lookup thread. True when it changes what a card shows.
+    pub fn learn_app(&self, app_id: String, info: crate::apps::AppInfo) -> bool {
+        self.wiring.apps.learn(app_id, info) && self.is_shown()
+    }
+
+    /// What `switcher::status` answers: JSON with `active`, `shown`, the chosen window's title and the titles in order.
+    pub fn status(&self) -> String {
+        let state = self.state.borrow();
+        let (selected, windows) = match state.as_ref() {
+            Some(open) => (
+                open.session.selected_window().map(|window| window.title.clone()),
+                open.session
+                    .windows()
+                    .iter()
+                    .map(|window| window.title.clone())
+                    .collect(),
+            ),
+            None => (None, Vec::new()),
+        };
+        serde_json::json!({
+            "active": state.is_some(),
+            "shown": state.as_ref().is_some_and(|open| open.popup.is_some()),
+            "selected": selected,
+            "windows": windows,
+        })
+        .to_string()
+    }
+}

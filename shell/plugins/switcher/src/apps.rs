@@ -1,0 +1,202 @@
+//! The application a window belongs to: its name and icon, from its desktop entry.
+//!
+//! `WindowSwitcher.qml:227-240` finds the entry with `DesktopEntries.byId(id)`, then `heuristicLookup(id)`, and takes its name and
+//! its icon (`application-x-executable` when it has none). The lookup reads files, so it runs on a thread of its own and the
+//! answer is posted back to the plugin's thread; until it arrives a window has the generic icon and its title.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+
+use bingux_ui::platform::apps::{DesktopEntry, Dirs, find_entry, scan};
+
+/// The icon of a window whose application has none (`WindowSwitcher.qml:239`).
+pub const GENERIC_ICON: &str = "application-x-executable";
+
+/// What the switcher shows of a window's application.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppInfo {
+    /// The entry's name, empty when no entry was found.
+    pub name: String,
+    /// An icon name or an absolute path.
+    pub icon: String,
+}
+
+impl AppInfo {
+    fn of(entry: Option<DesktopEntry>) -> Self {
+        match entry {
+            Some(entry) => Self {
+                icon: if entry.icon.is_empty() {
+                    GENERIC_ICON.to_owned()
+                } else {
+                    entry.icon
+                },
+                name: entry.name,
+            },
+            None => Self {
+                name: String::new(),
+                icon: GENERIC_ICON.to_owned(),
+            },
+        }
+    }
+}
+
+/// The entry for an application id: by id, then by what Quickshell's `heuristicLookup` tries: the id in lower case, the last
+/// part of a reverse-domain id, and an entry whose own id or name is the id apart from its case.
+pub fn lookup(dirs: &Dirs, app_id: &str) -> Option<DesktopEntry> {
+    let id = app_id.strip_suffix(".desktop").unwrap_or(app_id);
+    if id.is_empty() {
+        return None;
+    }
+    let lower = id.to_lowercase();
+    let last = lower.rsplit('.').next().unwrap_or(&lower).to_owned();
+    for candidate in [id.to_owned(), lower.clone(), last.clone()] {
+        if let Some(entry) = find_entry(dirs, &format!("{candidate}.desktop")) {
+            return Some(entry);
+        }
+    }
+    scan(dirs).into_iter().find(|entry| {
+        let stem = entry.id.strip_suffix(".desktop").unwrap_or(&entry.id).to_lowercase();
+        stem == lower || stem == last || entry.name.to_lowercase() == lower
+    })
+}
+
+/// The lookups, their answers, and the thread that makes them.
+pub struct Apps {
+    known: RefCell<HashMap<String, AppInfo>>,
+    asked: RefCell<HashSet<String>>,
+    to_worker: Sender<String>,
+}
+
+impl Apps {
+    /// Starts the lookup thread. `answer` is called on the plugin's thread through `post` with each result.
+    pub fn start(
+        post: impl Fn(Box<dyn FnOnce() + Send>) + Send + 'static,
+        answer: fn(String, AppInfo),
+    ) -> Self {
+        let (to_worker, requests) = channel();
+        spawn(requests, post, answer);
+        Self {
+            known: RefCell::new(HashMap::new()),
+            asked: RefCell::new(HashSet::new()),
+            to_worker,
+        }
+    }
+
+    /// What is known of the application `app_id`; asks for it when it is not.
+    pub fn get(&self, app_id: &str) -> Option<AppInfo> {
+        if let Some(info) = self.known.borrow().get(app_id) {
+            return Some(info.clone());
+        }
+        if self.asked.borrow_mut().insert(app_id.to_owned()) {
+            let _ = self.to_worker.send(app_id.to_owned());
+        }
+        None
+    }
+
+    /// Takes an answer in. True when it is new.
+    pub fn learn(&self, app_id: String, info: AppInfo) -> bool {
+        self.known.borrow_mut().insert(app_id, info.clone()) != Some(info)
+    }
+}
+
+fn spawn(
+    requests: Receiver<String>,
+    post: impl Fn(Box<dyn FnOnce() + Send>) + Send + 'static,
+    answer: fn(String, AppInfo),
+) {
+    let spawned = thread::Builder::new()
+        .name("switcher-apps".to_owned())
+        .spawn(move || {
+            let dirs = Dirs::from_env();
+            while let Ok(app_id) = requests.recv() {
+                let info = AppInfo::of(lookup(&dirs, &app_id));
+                post(Box::new(move || answer(app_id, info)));
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("switcher: the application lookup could not start: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn dirs(root: &Path) -> Dirs {
+        Dirs {
+            data_home: root.join("home"),
+            data_dirs: vec![root.join("share")],
+            ..Dirs::default()
+        }
+    }
+
+    fn entry(root: &Path, file: &str, name: &str, icon: &str) -> PathBuf {
+        let dir = root.join("share").join("applications");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(file);
+        let icon_line = if icon.is_empty() {
+            String::new()
+        } else {
+            format!("Icon={icon}\n")
+        };
+        std::fs::write(
+            &path,
+            format!("[Desktop Entry]\nType=Application\nName={name}\nExec=true\n{icon_line}"),
+        )
+        .unwrap();
+        path
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("bingux-switcher-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn an_entry_is_found_by_its_id_with_or_without_desktop() {
+        let root = scratch("id");
+        entry(&root, "org.example.Notes.desktop", "Notes", "notes-icon");
+        let found = lookup(&dirs(&root), "org.example.Notes").unwrap();
+        assert_eq!(found.name, "Notes");
+        assert!(lookup(&dirs(&root), "org.example.Notes.desktop").is_some());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_id_in_another_case_is_found() {
+        let root = scratch("case");
+        entry(&root, "firefox.desktop", "Firefox", "firefox");
+        assert_eq!(lookup(&dirs(&root), "Firefox").unwrap().name, "Firefox");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_last_part_of_a_reverse_domain_id_is_tried() {
+        let root = scratch("last");
+        entry(&root, "gedit.desktop", "Text Editor", "gedit");
+        assert_eq!(lookup(&dirs(&root), "org.gnome.gedit").unwrap().name, "Text Editor");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_application_with_no_entry_has_the_generic_icon() {
+        let root = scratch("none");
+        let info = AppInfo::of(lookup(&dirs(&root), "unknown-app"));
+        assert_eq!(info.icon, GENERIC_ICON);
+        assert!(info.name.is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_entry_with_no_icon_has_the_generic_icon() {
+        let root = scratch("noicon");
+        entry(&root, "plain.desktop", "Plain", "");
+        assert_eq!(AppInfo::of(lookup(&dirs(&root), "plain")).icon, GENERIC_ICON);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

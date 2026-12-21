@@ -444,6 +444,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-switcher"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-switcher-wire",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde_json",
+]
+
+[[package]]
 name = "bingux-shell-wallpaper"
 version = "0.1.0"
 dependencies = [
@@ -458,6 +472,17 @@ dependencies = [
  "tempfile",
  "url",
 ]
+
+[[package]]
+name = "bingux-shell-window-tools"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "bingux-switcher-wire"
+version = "0.1.0"
 
 [[package]]
 name = "bingux-test-output"
