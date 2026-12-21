@@ -6153,9 +6153,11 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
   send nothing. The first frame, a resize, a scale change and `invalidate()` are one rectangle,
   the whole buffer.
 - **Time.** `tick` runs ready tasks, animation steps, queued input and layout. `next_frame_due`
-  is `None` while nothing changed, otherwise at most 60 frames a second from the last one. A frame
-  lets animations take their next step, so keep calling `render` at the times it gives while an
-  animation runs. `set_waker` calls back from any thread when a task finishes elsewhere.
+  is `None` while nothing is wanted, otherwise at most 60 frames a second from the last one. A frame
+  lets animations take their next step, and the step is a turn of its own that `next_frame_due`
+  gives a time for: keep calling `tick` and `render` at the times it gives while an animation runs.
+  `set_waker` calls back from any thread when a task, a timer or another root's write needs a `tick`
+  (see "When the host turns").
 - **Input.** Wheel notches are `BINGUX_WHEEL_STEP` logical pixels (64) and a touchpad's
   pixels are scaled as in a window; the signs are winit's. `key` takes the keysym's name, the
   text and the modifiers; the modifiers of the last key event are what a press handler reads as
@@ -6167,6 +6169,26 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
 - **Appearance.** `Appearance` is the accent (a name), scheme, reduced motion and the corner
   radius of the host's surfaces (`Radius::Window`, for the whole process). `set_appearance`
   repaints the root and the popups it opened.
+
+### When the host turns
+
+A host that sleeps between turns, as the shell's host does, turns a root for one of two reasons:
+
+- A wake: the callback of `set_waker`, called from the thread that caused it. A task finished on another thread, a timer
+  ran out, or another root wrote state this root reads (a popup's row lighting its opener's).
+- A time: `next_frame_due`. A frame is wanted, or the last frame let an animation take a step that has not run yet.
+
+A root at rest, with no animation and no input, has neither: it never calls the callback and `next_frame_due` is
+`None`, so the host sleeps. The embed tests count the wakes of such a root over idle time.
+
+What the host does:
+
+- Tick on every wake, also when nothing seems to have changed. The root calls the callback once and arms it again at the
+  end of the next `tick`; a host that skips that tick hears of no further change.
+- Nothing for a motion beyond those two. An animation's step comes at `next_frame_due`, at most 60 times a second,
+  whichever thread or root started the motion; the animation's tasks do not wake the host once per message.
+- Make the callback do no more than wake the loop. It runs on the thread that made the change, possibly inside another
+  root's `tick`, and must not call into the root.
 
 ### Popups
 
