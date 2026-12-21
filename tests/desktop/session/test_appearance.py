@@ -33,7 +33,9 @@ def start(request, plugin_stack, artifact_root):
     """A function that starts a session with the `hello` plugin; every session it made is stopped afterwards."""
     hello = plugin_stack.shell_binary("bingux-shell-hello")
     if hello is None:
-        pytest.skip("bingux-shell-hello is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
+        pytest.skip(
+            "bingux-shell-hello is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
+        )
     sessions: list[Session] = []
 
     def start(env: dict[str, str] | None = None) -> Session:
@@ -54,6 +56,10 @@ def start(request, plugin_stack, artifact_root):
         )
         sessions.append(session)
         session.start()
+        # A bar that is not on the screen yet cannot be clicked, and the enter that a surface should hear when it appears
+        # under the pointer does not arrive (`test_late_bar.py`). The surface of a debug build on a busy machine comes up a
+        # second or more after `start` returns: wait for the bar before the first move or click.
+        session.wait_until(lambda: bar_drawn(session), 30, "the bar to be drawn")
         return session
 
     yield start
@@ -71,9 +77,15 @@ def brightness(colour) -> float:
     return 0.299 * red + 0.587 * green + 0.114 * blue
 
 
+def bar_drawn(session: Session) -> bool:
+    """Whether the plugin's bar is on the screen: the output is black until it is drawn, and the bar is not black."""
+    return brightness(session.capture().mean_colour(BAR_FREE)) > 8
+
+
 def bar_is(session: Session, light: bool):
-    """Whether the bar's free part is light (or dark): the page background of the window's scheme."""
-    return (brightness(session.capture().mean_colour(BAR_FREE)) > 128) == light
+    """Whether the bar's free part is light (or dark): the page background of the window's scheme. An undrawn bar is neither."""
+    level = brightness(session.capture().mean_colour(BAR_FREE))
+    return level > 8 and (level > 128) == light
 
 
 def hue_of(session: Session) -> str:
@@ -115,18 +127,10 @@ def test_the_open_menu_follows_too(start):
     gsettings(session, "color-scheme", "'prefer-dark'")
     session.wait_until(lambda: bar_is(session, light=False), 30, "the bar to be dark")
     closed = session.settled(MENU)
-    for _ in range(3):
-        # A click that lands while the bar is drawing again after the settings were read is lost: ask again.
-        session.click(48, 16)
-        try:
-            session.wait_until(
-                lambda: closed.changed_fraction(session.capture(), MENU, tolerance=1) > 0.1, 6, "the menu to open"
-            )
-            break
-        except TimeoutError:
-            continue
-    else:
-        raise AssertionError("the menu did not open")
+    session.click(48, 16)
+    session.wait_until(
+        lambda: closed.changed_fraction(session.capture(), MENU, tolerance=1) > 0.1, 30, "the menu to open"
+    )
     dark = brightness(session.capture().mean_colour(MENU))
     session.screenshot("menu-dark")
     gsettings(session, "color-scheme", "'prefer-light'")
