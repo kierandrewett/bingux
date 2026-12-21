@@ -34,6 +34,11 @@ class CheckLockBinaryTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("test-pam-dir", found[0])
 
+    def test_a_test_build_is_refused_for_its_frame_directory(self):
+        found = self.check(PROGRAM + b"BINGUX_LOCK_TEST_FRAME_DIR\0")
+        self.assertEqual(len(found), 1)
+        self.assertIn("test-pam-dir", found[0])
+
     def test_the_quickshell_runtime_is_refused(self):
         self.assertTrue(self.check(os.fsencode("bingux-shell"), link="bingux-shell"))
         runtime = ELF + b"QML_IMPORT_PATH\0LockShell.qml\0"

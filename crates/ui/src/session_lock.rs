@@ -227,6 +227,8 @@ struct Core<A: LockApp> {
     /// The raw codes of keys the app kept, so their releases are not sent to a root.
     kept: HashSet<u32>,
     exit: bool,
+    /// Set in a test run only: where the pixels of each attached buffer are written.
+    frames: Option<FrameDump>,
 }
 
 /// The sync that proves the compositor processed the unlock.
@@ -255,12 +257,74 @@ fn keysym_name(keysym: Keysym) -> String {
         .unwrap_or_default()
 }
 
+/// Where the frames of a test run go (see [`run_with`]).
+struct FrameDump {
+    dir: std::path::PathBuf,
+    sequence: u64,
+    /// The file written last for each output, removed when the next one is in place.
+    last: std::collections::HashMap<String, std::path::PathBuf>,
+}
+
+impl FrameDump {
+    fn new(dir: std::path::PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&dir);
+        Self {
+            dir,
+            sequence: 0,
+            last: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Writes `canvas`, the shm buffer's little-endian ARGB bytes (B, G, R, A), as a binary PPM named for the output and the
+    /// next sequence number, through a temporary name so that a reader never sees half a file.
+    fn write(&mut self, output: &str, (width, height): (u32, u32), canvas: &[u8]) {
+        use std::io::Write;
+        self.sequence += 1;
+        let name = format!("{output}-{:08}.ppm", self.sequence);
+        let path = self.dir.join(&name);
+        let part = self.dir.join(format!(".{name}"));
+        let mut bytes = format!("P6\n{width} {height}\n255\n").into_bytes();
+        bytes.reserve(canvas.len() / 4 * 3);
+        for pixel in canvas.chunks_exact(4) {
+            bytes.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
+        }
+        let written = std::fs::File::create(&part)
+            .and_then(|mut file| file.write_all(&bytes))
+            .and_then(|()| std::fs::rename(&part, &path));
+        if written.is_ok() {
+            if let Some(old) = self.last.insert(output.to_owned(), path) {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
+}
+
 /// Takes the lock, covers every output and runs `app` until it quits.
 ///
 /// # Errors
 ///
 /// The Wayland connection, the registry or the lock protocol could not be used.
 pub fn run<A: LockApp>(app: A, appearance: Appearance) -> Result<(), Error> {
+    run_with(app, appearance, None)
+}
+
+/// [`run`], writing the pixels of every buffer a lock surface attaches into `frames` (a directory) when it is given.
+///
+/// This is the observation channel of the session tests: the compositor refuses every capture while the session is locked, so
+/// no screenshot of the lock screen exists. A file `OUTPUT-SEQUENCE.ppm` is written for each commit of an output's surface and
+/// the file of the commit before is removed, so the newest frame of an output is the highest sequence number in its name. The
+/// program people run never calls this with a directory: `bingux-lock` reads one from the environment only in a build with
+/// `test-pam-dir`.
+///
+/// # Errors
+///
+/// As [`run`].
+pub fn run_with<A: LockApp>(
+    app: A,
+    appearance: Appearance,
+    frames: Option<std::path::PathBuf>,
+) -> Result<(), Error> {
+    let frames = frames.map(FrameDump::new);
     let conn =
         Connection::connect_to_env().map_err(|error| fail("the Wayland connection", error))?;
     let (globals, mut queue) =
@@ -297,6 +361,7 @@ pub fn run<A: LockApp>(app: A, appearance: Appearance) -> Result<(), Error> {
         modifiers: Modifiers::default(),
         kept: HashSet::new(),
         exit: false,
+        frames,
     };
 
     // The outputs must be known before the lock surfaces are made, so a first round trip collects them.
@@ -543,6 +608,9 @@ impl<A: LockApp> Core<A> {
             _ => surface.set_buffer_scale(face.scale as i32),
         }
         if buffer.attach_to(surface).is_ok() {
+            if let Some(frames) = self.frames.as_mut() {
+                frames.write(&face.name, (width, height), canvas);
+            }
             surface.damage_buffer(0, 0, width as i32, height as i32);
             surface.commit();
             face.first = false;

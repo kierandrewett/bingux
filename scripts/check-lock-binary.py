@@ -14,7 +14,9 @@ name was built with the feature on.
 import sys
 from pathlib import Path
 
-TEST_PAM_VARIABLE = b"BINGUX_LOCK_TEST_PAM_DIR"
+# Both are read only in a build with `test-pam-dir`: the stack that decides who unlocks, and the directory the lock screen's
+# frames are written to (the one place its pixels can be read, since the compositor refuses capture while locked).
+TEST_VARIABLES = (b"BINGUX_LOCK_TEST_PAM_DIR", b"BINGUX_LOCK_TEST_FRAME_DIR")
 # The protocol's interface name is in every client that binds it: the generated code names the interface it speaks.
 PROTOCOL = b"ext_session_lock_manager_v1"
 # What the Quickshell runtime that started the QML lock carries and the lock program does not.
@@ -34,11 +36,12 @@ def problems(path):
         found.append(f"{path} is not an ELF program")
     if not data.strip():
         found.append(f"{path} is empty")
-    if TEST_PAM_VARIABLE in data:
-        found.append(
-            f"{path} holds the path of {TEST_PAM_VARIABLE.decode()}: it was built with the test-pam-dir feature, "
-            "which lets the environment choose the PAM services that decide who unlocks"
-        )
+    for variable in TEST_VARIABLES:
+        if variable in data:
+            found.append(
+                f"{path} holds the name {variable.decode()}: it was built with the test-pam-dir feature, "
+                "which lets the environment choose the PAM services that decide who unlocks and write the lock screen's frames"
+            )
     if PROTOCOL not in data:
         found.append(f"{path} does not speak ext-session-lock-v1: it is not the lock program")
     for marker in RUNTIME_MARKERS:
