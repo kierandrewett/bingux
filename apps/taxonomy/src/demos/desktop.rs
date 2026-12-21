@@ -1159,6 +1159,7 @@ pub const SESSION: &[Spec] = &[
             current,
             busy,
             error: None,
+            cycling: None,
         };
         on_stage(
             hstack(S4)

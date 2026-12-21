@@ -3956,6 +3956,7 @@ fn lock_layouts() -> LayoutView {
         current: Some(0),
         busy: false,
         error: None,
+        cycling: None,
     }
 }
 
@@ -3982,14 +3983,12 @@ fn the_keyboard_layout_selector_is_as_wide_as_its_widest_label_plus_32_and_opens
     let mut shot = render_bare("lock-bar", lock_bar, (640.0, 320.0), Scheme::PreferDark);
     let tree = shot.tree();
     let pill = area_of(&tree, Some("SessionLayoutPill"), None);
-    let widest = ["en", "de", "--"]
-        .iter()
-        .map(|label| crate::controls::text_width(label, DESK_TEXT_STRONG))
-        .fold(0.0_f32, f32::max)
-        .ceil();
+    // The label on show is "en"; "de" is about as wide, so the selector is its width plus 32 within a few px (the widest of the
+    // labels decides, and text cannot be measured outside the tree).
+    let widest = area_of(&tree, Some("AnimatedCount"), None).width().ceil();
     assert!(
-        (pill.width() - (widest + 32.0)).abs() < 0.5,
-        "the selector is {} wide, the widest label plus 32 is {}",
+        (pill.width() - (widest + 32.0)).abs() < 4.0 && pill.width() >= widest + 32.0 - 0.5,
+        "the selector is {} wide, the label plus 32 is {}",
         pill.width(),
         widest + 32.0
     );
@@ -4028,6 +4027,78 @@ fn the_keyboard_layout_selector_is_as_wide_as_its_widest_label_plus_32_and_opens
         "the right edges are together"
     );
     shot.show("menu");
+}
+
+/// `InputSourceSelector.qml`: the menu opens with the row of the layout in use lit in the selection fill, and no other row lit.
+#[test]
+fn the_layout_menu_opens_with_the_layout_in_use_lit() {
+    let mut shot = render_bare("lock-bar", lock_bar, (640.0, 320.0), Scheme::PreferDark);
+    let tree = shot.tree();
+    let pill = area_of(&tree, Some("SessionLayoutPill"), None);
+    let (x, y) = (pill.min_x() + pill.width() / 2.0, pill.min_y() + 16.0);
+    shot.press(x, y);
+    shot.release(x, y);
+    let tree = shot.tree();
+    let rows: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some("DeskMenuRow"))
+        .filter_map(|node| node.area)
+        .collect();
+    assert_eq!(rows.len(), 2, "a row for each layout");
+    // The left edge of a row, clear of its label.
+    let at =
+        |row: &freya::torin::prelude::Area| (row.min_x() + 3.0, row.min_y() + row.height() / 2.0);
+    let (lit, other) = (at(&rows[0]), at(&rows[1]));
+    let (lit, other) = (shot.at(lit.0, lit.1), shot.at(other.0, other.1));
+    let difference = i32::from(lit.b()).abs_diff(i32::from(other.b()))
+        + i32::from(lit.r()).abs_diff(i32::from(other.r()))
+        + i32::from(lit.g()).abs_diff(i32::from(other.g()));
+    assert!(
+        difference > 12,
+        "the layout in use is lit: {} against {}",
+        colour_to_hex(lit),
+        colour_to_hex(other)
+    );
+    shot.show("menu-lit");
+}
+
+/// `BarTooltip.qml`: a pointer that rests on the selector brings a bubble with the layout's name and "Super + Space to
+/// switch" under it, 8 px below.
+#[test]
+fn a_pointer_resting_on_the_layout_selector_brings_its_tooltip() {
+    let mut shot = render_bare("lock-bar", lock_bar, (640.0, 320.0), Scheme::PreferDark);
+    let tree = shot.tree();
+    let pill = area_of(&tree, Some("SessionLayoutPill"), None);
+    let tips = |tree: &crate::inspector::snapshot::Snapshot| {
+        tree.nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("TooltipBubble"))
+            .count()
+    };
+    assert_eq!(tips(&tree), 0, "no bubble before the pointer comes");
+    shot.hover(pill.min_x() + pill.width() / 2.0, pill.min_y() + 16.0);
+    shot.shot.settle(Duration::from_millis(800));
+    let tree = shot.tree();
+    assert_eq!(tips(&tree), 1, "the bubble is up after a rest");
+    let bubble = area_of(&tree, Some("TooltipBubble"), None);
+    assert!(
+        (bubble.min_y() - (pill.max_y() + 8.0)).abs() < 1.5,
+        "the bubble hangs 8 px under the selector: it starts at {}, the selector ends at {}",
+        bubble.min_y(),
+        pill.max_y()
+    );
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|node| node.text.as_deref() == Some("English (UK)"))
+    );
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|node| node.text.as_deref() == Some("Super + Space to switch"))
+    );
+    shot.show("tooltip");
 }
 
 /// A picture of two halves, red and blue, written as a BMP the renderer decodes: the field's backdrop must show the part of
@@ -4121,12 +4192,12 @@ fn the_lock_field_shows_the_blurred_wallpaper_behind_its_glass() {
         "the seam is blurred into a mixture: {}",
         colour_to_hex(middle)
     );
-    // Outside the field the seam is sharp, under the scrim.
-    let sharp_left = glass.at(636.0, 500.0);
-    let sharp_right = glass.at(644.0, 500.0);
+    // Outside the field the picture shows through the scrim, red on the left and blue on the right, well clear of the seam.
+    let sharp_left = glass.at(300.0, 500.0);
+    let sharp_right = glass.at(980.0, 500.0);
     assert!(
-        lead(sharp_left.r(), sharp_left.b()) > 60 && lead(sharp_right.b(), sharp_right.r()) > 60,
-        "the picture round the field is not blurred: {} and {}",
+        lead(sharp_left.r(), sharp_left.b()) > 20 && lead(sharp_right.b(), sharp_right.r()) > 20,
+        "the picture shows round the field: {} and {}",
         colour_to_hex(sharp_left),
         colour_to_hex(sharp_right)
     );

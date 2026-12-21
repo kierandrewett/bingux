@@ -46,8 +46,8 @@ pub struct Layouts {
 }
 
 impl Layouts {
-    /// What the bar shows of them while no change is under way and none has failed.
-    pub fn view(&self, busy: bool, error: Option<String>) -> LayoutView {
+    /// What the bar shows of them while no change is under way and none has failed, or the layout Super+Space has reached.
+    pub fn view(&self, busy: bool, error: Option<String>, cycling: Option<usize>) -> LayoutView {
         LayoutView {
             choices: self
                 .sources
@@ -60,6 +60,7 @@ impl Layouts {
             current: self.current,
             busy,
             error,
+            cycling,
         }
     }
 }
@@ -200,7 +201,7 @@ mod tests {
         let layouts = parse(RECORD).unwrap().unwrap();
         assert_eq!(layouts.sources.len(), 2);
         assert_eq!(layouts.current, Some(1));
-        let view = layouts.view(false, None);
+        let view = layouts.view(false, None, None);
         // A layout with no short name is labelled with its id.
         assert_eq!(view.choices[1].short, "de");
         assert_eq!(view.choices[0].name, "English (UK)");
@@ -244,7 +245,7 @@ mod tests {
     #[test]
     fn the_label_is_cut_to_twelve_characters() {
         let line = RECORD.replace(r#""shortName":"en""#, r#""shortName":"abcdefghijklmnop""#);
-        let view = parse(&line).unwrap().unwrap().view(false, None);
+        let view = parse(&line).unwrap().unwrap().view(false, None, None);
         assert_eq!(view.choices[0].short, "abcdefghijkl");
     }
 }

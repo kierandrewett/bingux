@@ -12,16 +12,18 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use freya::animation::*;
 use freya::prelude::*;
 
 use super::bar::{BarState, bar_control_surface, desk_icon_button, pill};
+use super::count::animated_count;
 use super::menu::{DeskMenu, DeskMenuAt, desk_menu, desk_menu_content, desk_menu_item};
 use super::osd::{OsdReading, osd_card};
 use super::popup::ChromeDraw;
 use super::symbolic::symbolic_icon;
-use super::tooltip::AnchorRect;
+use super::tooltip::{AnchorRect, tooltip_bubble};
 use crate::component::ComponentName;
 use crate::controls::path_label::text_width;
 use crate::controls::press::use_press;
@@ -1081,13 +1083,13 @@ impl Component for SessionScreen {
             .maybe_child(self.view.wallpaper.as_ref().map(|path| {
                 rect()
                     .position(Position::new_absolute().top(0.0).left(0.0))
-                    .width(Size::fill())
-                    .height(Size::fill())
+                    .width(Size::px(width))
+                    .height(Size::px(height))
                     .scale(zoom)
                     .child(
                         ImageViewer::new(path.clone())
-                            .width(Size::fill())
-                            .height(Size::fill())
+                            .width(Size::px(width))
+                            .height(Size::px(height))
                             .aspect_ratio(AspectRatio::Max)
                             .image_cover(ImageCover::Center),
                     )
@@ -1228,6 +1230,8 @@ pub struct LayoutView {
     pub busy: bool,
     /// Why the last change failed; the menu opens again with the words under its rows (`lastError`).
     pub error: Option<String>,
+    /// The layout Super+Space has cycled to while the key is held: the menu is up with its row lit, and a release closes it.
+    pub cycling: Option<usize>,
 }
 
 /// The selector's pill and, from it, the menu of layouts (`InputSourceSelector.qml`): 32 px high and as wide as its widest
@@ -1268,8 +1272,9 @@ fn layout_warning() -> Color {
 }
 
 /// The menu of `view`: the heading, a row for each layout, the error when there is one.
-fn layout_menu(view: &LayoutView, on_select: &EventHandler<usize>) -> DeskMenu {
-    // Built when a press opens the menu, outside any render: the palette without a hook.
+fn layout_menu(view: &LayoutView, on_select: &EventHandler<usize>, lit: usize) -> DeskMenu {
+    // Called while the pill renders: the rows hold event handlers, which need the render's scope, so a press or an effect
+    // cannot build them.
     let tokens = tokens_now();
     let line = DESK_CAPTION.leading * TextSize::Dense.px();
     let mut rows = vec![desk_menu_content(
@@ -1295,10 +1300,16 @@ fn layout_menu(view: &LayoutView, on_select: &EventHandler<usize>) -> DeskMenu {
             3.0 * line + 8.0,
         ));
     }
-    desk_menu(rows)
+    let menu = desk_menu(rows)
         .compact()
         .fixed_width(LAYOUT_MENU_WIDTH)
-        .name("Keyboard layout")
+        .name("Keyboard layout");
+    // The row of `lit` is lit from the start: the heading is the first row.
+    if view.choices.is_empty() {
+        menu
+    } else {
+        menu.choice(lit.min(view.choices.len() - 1) + 1)
+    }
 }
 
 impl Component for SessionLayoutPill {
@@ -1318,34 +1329,82 @@ impl Component for SessionLayoutPill {
         let on_menu = self.on_menu.clone();
         use_side_effect_with_deps(&open, move |&open: &bool| on_menu.call(open));
 
+        // The menu is built here, in the render, and the press and the reopening only show it.
+        let lit = view.cycling.or(view.current).unwrap_or(0);
+        let menu = layout_menu(view, &self.on_select, lit);
+
+        // Super+Space held cycles the layouts with the menu up and the row of the layout it has reached lit; letting go closes it
+        // (`InputSourceSelector.qml`, `cycleSource` and `finishCycle`).
+        let mut cycled = use_state(|| false);
+        let cycling = menu.clone();
+        use_side_effect_with_deps(
+            &(view.cycling, view.current),
+            move |&(step, _): &(Option<usize>, Option<usize>)| {
+                if step.is_some() {
+                    overlays.show_desk_menu(
+                        DeskMenuAt::Below(AnchorRect::of(&area.peek())),
+                        cycling.clone(),
+                    );
+                    cycled.set(true);
+                } else if *cycled.peek() {
+                    cycled.set(false);
+                    overlays.close_desk_menu();
+                }
+            },
+        );
+
         // A change that failed keeps the menu up with the reason (`InputSourceSelector.qml:117-120`): the card opens again with
         // it.
-        let reopen = view.clone();
-        let reopen_select = self.on_select.clone();
+        let reopen = menu.clone();
         use_side_effect_with_deps(&view.error, move |error: &Option<String>| {
             if error.is_some() {
                 overlays.show_desk_menu(
                     DeskMenuAt::Below(AnchorRect::of(&area.peek())),
-                    layout_menu(&reopen, &reopen_select),
+                    reopen.clone(),
                 );
             }
         });
 
         let toggle = {
-            let view = view.clone();
-            let on_select = self.on_select.clone();
+            let menu = menu.clone();
             move || {
                 if overlays.desk_menu_open() {
                     overlays.close_desk_menu();
                 } else if enabled {
                     overlays.show_desk_menu(
                         DeskMenuAt::Below(AnchorRect::of(&area.peek())),
-                        layout_menu(&view, &on_select),
+                        menu.clone(),
                     );
                 }
             }
         };
         let on_key = toggle.clone();
+
+        // The bubble comes after 500 ms of rest, or at once soon after another (`BarTooltip.qml`), and not while the menu is up.
+        let tip_wanted = enabled && hovering() && !open;
+        let tip_name = view
+            .current
+            .and_then(|index| view.choices.get(index))
+            .map_or("Language unavailable", |choice| choice.name.as_str())
+            .to_owned();
+        let mut tip_task = use_state(|| None::<TaskHandle>);
+        use_side_effect_with_deps(&tip_wanted, move |&wanted: &bool| {
+            if let Some(task) = tip_task.write().take() {
+                task.cancel();
+            }
+            if !wanted {
+                overlays.hide_desk_tip();
+                return;
+            }
+            let bubble = tooltip_bubble(tip_name.clone()).supporting("Super + Space to switch");
+            let task = spawn(async move {
+                if !overlays.desk_tip_warm() {
+                    timer(Duration::from_millis(Desk::TOOLTIP_DELAY_MS)).await;
+                }
+                overlays.show_desk_tip(AnchorRect::of(&area.peek()), bubble);
+            });
+            tip_task.set(Some(task));
+        });
 
         let widest = view
             .choices
@@ -1353,10 +1412,7 @@ impl Component for SessionLayoutPill {
             .map(|choice| text_width(&choice.short, DESK_TEXT_STRONG))
             .fold(text_width("--", DESK_TEXT_STRONG), f32::max)
             .ceil();
-        let shown = view
-            .current
-            .and_then(|index| view.choices.get(index))
-            .map_or("--", |choice| choice.short.as_str());
+        // The pill's name for assistive technology (`Accessible.name`).
         let name = view
             .current
             .and_then(|index| view.choices.get(index))
@@ -1373,10 +1429,19 @@ impl Component for SessionLayoutPill {
         } else {
             DeskPaint::Text
         };
+        let labels: Vec<String> = view
+            .choices
+            .iter()
+            .map(|choice| choice.short.clone())
+            .collect();
+        // The label rolls to the new layout's name as the count of `AnimatedCount.qml` does, straight to it however far it is
+        // (`stepValues: false`).
         let label = rect().width(Size::px(widest)).center().child(
-            DESK_TEXT_STRONG
-                .label_filled(&tokens, shown.to_owned(), ink.color(&tokens))
-                .max_lines(1),
+            animated_count(view.current.unwrap_or(0) as i64)
+                .style(DESK_TEXT_STRONG)
+                .labels(labels)
+                .step_values(false)
+                .colour(ink.color(&tokens)),
         );
         let face = bar_control_surface(state, label)
             .fill_width()

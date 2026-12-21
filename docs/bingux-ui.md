@@ -4733,6 +4733,10 @@ Four rules hold for all of them:
   the other side of it.
 - A row lights under the pointer in the root that draws it, so in a popup the popup's root does it; the keyboard's row is state
   the opener writes and the popup draws (`embed/tests.rs`, `desk_menu`).
+- The shell's hover bubble: `use_overlays().show_desk_tip(anchor, tooltip_bubble(text))` puts it under the control's box (centred, 8
+  px below, 8 px from the window's edges) and `hide_desk_tip()` takes it down. When it shows is the control's: after 500 ms of
+  rest, or at once while `desk_tip_warm()` (a bubble is up or went within the last second). A control hides it while its own menu
+  is open.
 - Motion: `menu.motion(&tokens, at, size)` is the data a host plays on the popup's node: scale 0.9 to 1 and opacity 0 to 1 over
   160 ms (80 for `Point`) along out cubic about `origin`, and a fade of 120 ms to close. Gnoblin pivots a node about its middle,
   so until a node can take a pivot a host asks for `MenuMotion::without_pivot()`, which fades only. A card the root draws itself

@@ -77,15 +77,21 @@ Surfaces are translucent white, and the password field blurs the wallpaper behin
 `BINGUX_REDUCED_MOTION`. Each output is drawn at the compositor's preferred scale for it, fractional when the compositor offers
 `wp_fractional_scale_v1`.
 
-Gnoblin's bundled `lock-screen` plugin would draw over `bingux-lock` and take the keyboard, so the session's `config.kdl`
-includes `gnoblin/bingux.kdl` (installed as `share/gnoblin/conf.d/bingux.kdl`), which turns it off.
+Gnoblin's bundled `lock-screen` plugin would draw over `bingux-lock` and take the keyboard. `gnoblin/bingux.kdl` (installed as
+`share/gnoblin/conf.d/bingux.kdl`) turns it off with `lock-screen false`, and the session's `config.kdl` reads it with
+`include "/usr/share/gnoblin/conf.d/*.kdl"` (an absolute path and a glob are both allowed; a line of the file's own after the
+`include` wins). A session that does not include it turns the bundled lock screen off with `lock-screen false` in its own
+`config.kdl`.
 
 ### Session bar
 
 The bar at the top of the lock screen has the controls a locked session may use: the search button (dimmed), the clock, the
 keyboard layout selector, the cluster of network, volume and Bluetooth icons, and the notification bell. Only the selector does
-something: its menu (drawn inside the lock surface, because lock surfaces cannot parent popup windows) lists the layouts of
-`bingux-statusd` and runs `gnoblinctl input select`. Everything else is shown and answers the pointer with its hover layer.
+something: its label rolls to the new layout, a resting pointer brings a tooltip with the layout's name and "Super + Space to
+switch", and a press opens a menu (drawn inside the lock surface, because lock surfaces cannot parent popup windows) with the
+layout in use lit. The menu lists the layouts of `bingux-statusd` and runs `gnoblinctl input select`. Super+Space (with Shift,
+backwards) steps to the next layout with the menu up, and letting go of Super closes it. Everything else is shown and answers
+the pointer with its hover layer.
 Nothing else opens from the lock: applications, search, tray menus, settings and notification content are not reachable.
 
 ### Volume keys and feedback

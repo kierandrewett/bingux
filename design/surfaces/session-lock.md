@@ -236,30 +236,35 @@ pieces are `bingux_ui::desktop::session` (views), `bingux_ui::session_lock` (the
 keyboard, pointer, unlock with a `wl_display.sync`), `crates/pam` (the conversation on a thread, the secret that wipes itself) and
 `shell/lock/src/{model,app,layouts,osd,indicators,account,clock}.rs`.
 
-- **Scale.** A surface is drawn at the compositor's preferred fractional scale when it offers `wp_fractional_scale_v1` and
+- **Scale:** a surface is drawn at the compositor's preferred fractional scale when it offers `wp_fractional_scale_v1` and
   `wp_viewporter` (the buffer is attached at scale 1 and the viewport maps it to the logical size), and at the output's integer
   scale otherwise. Qt's Wayland platform does the same, so the QML lock drew at fractional scale too.
-- **The field's glass.** On the glass palette the field draws the wallpaper behind it blurred (Gaussian, sigma 19 px: `blur 1`,
+- **The field's glass:** on the glass palette the field draws the wallpaper behind it blurred (Gaussian, sigma 19 px: `blur 1`,
   `blurMax 48`, `blurMultiplier 1.2` of `MultiEffect`) and 15 % more saturated (`saturation 0.15`) under the tint, and the flat
   palette (software rendering) draws the tint alone, as `SessionGlass.qml` does.
-- **The keyboard layout selector.** `bingux-statusd`'s metrics stream (`metrics-v1.sock`) carries the layouts; the selector is as
-  wide as its widest label plus 32 px, opens a 260 px menu under it inside the lock surface (lock surfaces cannot parent popups),
-  keeps the keys while it is up, and a row runs `gnoblinctl input select TYPE ID`. A failure opens the menu again with "Could not
-  change keyboard layout" under the rows. The selector is absent while no record has arrived for 5 s.
-- **The Gnoblin lock screen.** `gnoblin/bingux.kdl` turns Gnoblin's bundled `lock-screen` plugin off; the session's `config.kdl`
-  includes it. `scripts/check-lock-binary.py` fails a package whose `bingux-lock` is a test build or not the lock program.
+- **The keyboard layout selector:** `bingux-statusd`'s metrics stream (`metrics-v1.sock`) carries the layouts. The selector is as
+  wide as its widest label plus 32 px, and its label rolls to the new layout as `AnimatedCount` does. A pointer that rests on it
+  brings the bubble with the layout's name and "Super + Space to switch" after 500 ms (at once soon after another bubble). A press
+  opens a 260 px menu under it inside the lock surface (lock surfaces cannot parent popups) with the row of the layout in use lit
+  in the selection fill; the arrows move the light, and the menu keeps the keys while it is up. A row runs `gnoblinctl input
+select TYPE ID`. A failure opens the menu again with "Could not change keyboard layout" under the rows. Super+Space (with
+  Shift, backwards) steps to the next layout with the menu up and its row lit, and letting go of Super closes it. The selector is
+  absent while no record has arrived for 5 s.
+- **The Gnoblin lock screen:** `gnoblin/bingux.kdl` turns Gnoblin's bundled `lock-screen` plugin off with `lock-screen false`.
+  A session's `config.kdl` reads it with `include "/usr/share/gnoblin/conf.d/*.kdl"` (Gnoblin's `include` takes absolute paths
+  and globs, and a line written after it wins). `scripts/check-lock-binary.py` fails a package whose `bingux-lock` is a test
+  build or not the lock program.
 
 ## Differences from the Quickshell lock
 
 Each is accepted for the reason given; the box session tests (`tests/desktop/session/test_lock.py`) and the parity pairs say which
 are visible.
 
-| Difference | Reason |
-| --- | --- |
-| The bar has no CPU and memory pill when the status daemon runs (`StatusBar.qml:195`, `SystemMetrics.qml`) | The readout belongs to the top bar's port (`SystemMetrics`); the lock reuses it when that component is in `bingux_ui::desktop`. Not drawn yet. |
-| The layout label does not roll when the layout changes (`AnimatedCount`) | `animated_count` takes a plain function to write its text, so it cannot read the layout names; the label changes at once. |
-| The selector has no tooltip ("Super + Space to switch") and Super+Space does not change the layout | The tooltip hub is not in the lock's root; Gnoblin's shortcuts do not run while locked (`docs/locking.md`), and the QML's global shortcut on the lock is unverified. |
-| The menu opens with no row lit, and its keyboard row is the hover fill, not a moving selection fill; its heading is drawn at the QML's weight and size | The shell's menu component is shared with the desktop menus. A "choice" mode with the selection fill is in the top bar's branch; the lock takes it when that lands. |
-| The wallpaper behind the field is blurred as a whole picture and cropped to the field; the QML blurs a crop of it | The renderer's image blur works on the picture it draws. The edge of the field differs by a few levels. |
-| The selector shows a focus ring on the keyboard | Added by `bar_control_surface` for every bar control; the QML shows focus as the hover layer alone. |
-| The clock pill's digits do not roll on a minute change | `animated_number` is not used by the lock's bar yet. |
+| Difference                                                                                                         | Reason                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The bar has no CPU and memory pill when the status daemon runs (`StatusBar.qml:195`, `SystemMetrics.qml`)          | The readout belongs to the top bar's port (`SystemMetrics`); the lock reuses it when that component is in `bingux_ui::desktop`. Not drawn yet.                                                                            |
+| Super+Space also works with the menu closed, and letting go of Super closes the menu it opened                     | Gnoblin isolates shortcuts while the session is locked (`docs/locking.md`), so the QML's global Super+Space never ran on the lock screen and only the open menu's own key handler did. The program reads the keys itself. |
+| The lit row of the layout menu does not slide to the next row when the arrows move it (`Behavior on y`, out cubic) | The menu component lights rows in place; the row changes at once.                                                                                                                                                         |
+| The wallpaper behind the field is blurred as a whole picture and cropped to the field; the QML blurs a crop of it  | The renderer's image blur works on the picture it draws. The edge of the field differs by a few levels.                                                                                                                   |
+| The selector shows a focus ring on the keyboard                                                                    | Added by `bar_control_surface` for every bar control; the QML shows focus as the hover layer alone.                                                                                                                       |
+| The clock pill's digits do not roll on a minute change                                                             | `animated_number` is not used by the lock's bar yet.                                                                                                                                                                      |

@@ -110,6 +110,9 @@ pub struct Lock {
     layouts: Option<Layouts>,
     layout_busy: bool,
     layout_error: Option<String>,
+    /// The layout a cycle asked for while another change ran, and the one the cycle has reached while Super is held.
+    layout_next: Option<usize>,
+    layout_cycle: Option<usize>,
     /// The output whose layout menu is up: the keys belong to it then.
     layout_menu: Option<String>,
 }
@@ -177,6 +180,8 @@ impl Lock {
             layouts: None,
             layout_busy: false,
             layout_error: None,
+            layout_next: None,
+            layout_cycle: None,
             layout_menu: None,
         };
         lock.publish();
@@ -227,10 +232,13 @@ impl Lock {
         BarView {
             date: face.date,
             time: face.time,
-            keyboard: self
-                .layouts
-                .as_ref()
-                .map(|layouts| layouts.view(self.layout_busy, self.layout_error.clone())),
+            keyboard: self.layouts.as_ref().map(|layouts| {
+                layouts.view(
+                    self.layout_busy,
+                    self.layout_error.clone(),
+                    self.layout_cycle,
+                )
+            }),
             indicators: self.indicators.clone(),
         }
     }
@@ -400,6 +408,35 @@ impl Lock {
             _ => false,
         }
     }
+
+    /// Asks for layout `index`, or keeps it for when the change under way is done.
+    fn choose_layout(&mut self, index: usize, control: &mut Control<Msg>) {
+        let source = self
+            .layouts
+            .as_ref()
+            .and_then(|layouts| layouts.sources.get(index));
+        let Some(source) = source else { return };
+        if self.layout_busy {
+            self.layout_next = Some(index);
+            return;
+        }
+        self.layout_busy = true;
+        self.layout_error = None;
+        layouts::select(source, control.poster());
+    }
+
+    /// Super+Space (Shift: backwards): the next layout from the one the cycle has reached, or from the one in use.
+    fn cycle_layout(&mut self, backward: bool, control: &mut Control<Msg>) {
+        let Some(layouts) = &self.layouts else { return };
+        let count = layouts.sources.len();
+        if count == 0 {
+            return;
+        }
+        let from = self.layout_cycle.or(layouts.current).unwrap_or(0);
+        let next = (from + if backward { count - 1 } else { 1 }) % count;
+        self.layout_cycle = Some(next);
+        self.choose_layout(next, control);
+    }
 }
 
 /// Writes one line of the program's log for what a PAM conversation reported: the step results, the prompts and messages the
@@ -491,10 +528,22 @@ impl LockApp for Lock {
         self.publish();
     }
 
-    fn key(&mut self, key: &KeyEvent<'_>, _control: &mut Control<Msg>) -> bool {
+    fn key(&mut self, key: &KeyEvent<'_>, control: &mut Control<Msg>) -> bool {
         use bingux_ui::embed::KeyState;
+        // Super+Space cycles the layouts with the menu up while Super is held (`InputSourceSelector.qml`: the shortcut session
+        // and the menu's own key handler), and letting go of Super closes it.
+        let super_key = matches!(key.keysym, "Super_L" | "Super_R" | "Meta_L" | "Meta_R");
         if key.state == KeyState::Up {
+            if super_key && self.layout_cycle.take().is_some() {
+                self.publish();
+                return true;
+            }
             return false;
+        }
+        if key.keysym == "space" && key.modifiers.logo {
+            self.cycle_layout(key.modifiers.shift, control);
+            self.publish();
+            return true;
         }
         if let Some(action) = osd::Action::of(key.keysym) {
             // The card comes from the daemon's record, not from the key (`SessionOsd.qml:67-70`).
@@ -541,21 +590,15 @@ impl LockApp for Lock {
             }
             Msg::Indicators(icons) => self.indicators = icons,
             Msg::Layouts(layouts) => self.layouts = layouts,
-            Msg::LayoutChosen(index) => {
-                let source = self
-                    .layouts
-                    .as_ref()
-                    .and_then(|layouts| layouts.sources.get(index));
-                if let (false, Some(source)) = (self.layout_busy, source) {
-                    self.layout_busy = true;
-                    self.layout_error = None;
-                    layouts::select(source, control.poster());
-                }
-            }
+            Msg::LayoutChosen(index) => self.choose_layout(index, control),
             Msg::LayoutChanged(worked) => {
                 self.layout_busy = false;
                 self.layout_error =
                     (!worked).then(|| "Could not change keyboard layout".to_owned());
+                // The change a cycle asked for while this one ran goes next (`dispatchSelection`); a failure drops it.
+                if let Some(next) = self.layout_next.take().filter(|_| worked) {
+                    self.choose_layout(next, control);
+                }
             }
             Msg::LayoutMenu(output, open) => {
                 if open {
