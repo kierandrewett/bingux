@@ -23,6 +23,7 @@ use bingux_ui::embed::{
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
+use crate::follow;
 use crate::look::{Caps, Look};
 use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
@@ -102,6 +103,10 @@ pub struct EmbedContent {
     restore: Option<Vec<u8>>,
     /// The backend whose pool this content keeps tidy (a surface's content: it is ticked when a kept root has idled too long).
     popups: Option<EmbedPopups>,
+    /// How the root looks now, when it has an appearance of its own: a popup's root reads its opener's.
+    appearance: Option<Appearance>,
+    /// How many appearances of the follower ([`crate::follow`]) the root has taken.
+    seen: u64,
 }
 
 impl EmbedContent {
@@ -113,9 +118,14 @@ impl EmbedContent {
         scale: f64,
         appearance: Appearance,
     ) -> Self {
-        let mut root = EmbedRoot::new(app, size, scale, appearance);
+        let seen = follow::generation();
+        let appearance = follow::overlay(appearance);
+        let mut root = EmbedRoot::new(app, size, scale, appearance.clone());
         root.settle(SETTLE);
-        Self::from_root(root)
+        let mut content = Self::from_root(root);
+        content.appearance = Some(appearance);
+        content.seen = seen;
+        content
     }
 
     /// A root that was made elsewhere (a popup's).
@@ -127,6 +137,35 @@ impl EmbedContent {
             painted: Vec::new(),
             restore: None,
             popups: None,
+            appearance: None,
+            seen: follow::generation(),
+        }
+    }
+
+    /// Gives the root the scheme and accent the follower has read since this content last looked ([`crate::follow`]). The
+    /// popups a kept root would show again are dropped with their stale frames.
+    fn take_appearance(&mut self) {
+        let Some((generation, live)) = follow::since(self.seen) else {
+            return;
+        };
+        self.seen = generation;
+        match &mut self.appearance {
+            Some(current) => {
+                if current.scheme != live.scheme || current.accent != live.accent {
+                    follow::take_followed(current, &live);
+                    self.root.set_appearance(current.clone());
+                }
+            }
+            // A popup's root reads its opener's tokens: it only has to draw again, once the opener has changed.
+            None => self.root.set_appearance(live),
+        }
+        self.restore = None;
+        self.painted.clear();
+        if let Some(inner) = self.pool.upgrade() {
+            inner.pool.borrow_mut().clear();
+        }
+        if let Some(popups) = &self.popups {
+            popups.inner.pool.borrow_mut().clear();
         }
     }
 
@@ -222,6 +261,7 @@ impl Content for EmbedContent {
     }
 
     fn tick(&mut self, now: Instant) {
+        self.take_appearance();
         self.root.tick(now);
         if let Some(popups) = &self.popups {
             popups.inner.prune(now);

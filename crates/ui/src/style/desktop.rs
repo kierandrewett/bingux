@@ -13,19 +13,24 @@
 //!
 //! # Colour
 //!
-//! [`DeskPaint`] is the colour of a shell surface or mark. `Theme.qml` defines one scheme, the
-//! dark one, over a translucent backdrop with an optional flat palette for software rendering
-//! (`flatSurfaces`, `surfaceColor()`):
+//! [`DeskPaint`] is the colour of a shell surface or mark. `Theme.qml` defines one set of surfaces,
+//! the dark one, over a translucent backdrop with an optional flat palette for software rendering
+//! (`flatSurfaces`, `surfaceColor()`). Its colour scheme (`gnomeColorScheme`) changes the accent
+//! and nothing else: `accentColorFor` is the GNOME accent as is, and lifted 22 % towards white
+//! under `prefer-dark`. So:
 //!
-//! - **Dark** is the shell's own: every number below is `Theme.qml`'s.
+//! - **The surfaces** are the shell's own in every GNOME colour scheme: every number below is
+//!   `Theme.qml`'s. There is no light desktop.
+//! - **The accent** follows the scheme the way `accentColorFor` does: [`Tokens::desktop`] gives it,
+//!   and [`crate::desktop::desktop_scope`] provides those tokens to a desktop tree.
 //! - **Flat** is [`Tokens::reduce_transparency`]: each translucent fill is composed over the
 //!   opaque backdrop `Theme.qml` names for it (`flatten(foreground, backdrop)`), so the surface
 //!   is opaque and carries no shadow. The QML turns motion off in the same mode
 //!   (`reducedMotion: env || softwareRendering`): [`Tokens::flat_desktop`] sets both.
-//! - **Light** has no QML counterpart. It is derived: white glass in place of the dark grey,
-//!   black state layers in place of the grey ones, and the app palette's own text, muted and
-//!   status inks (which are already held to contrast). The tooltip stays dark in both
-//!   schemes, as the app's floating surface does.
+//!
+//! [`DeskPaint::color`] reads the surfaces from nothing but the flat palette and increase
+//! contrast, so it gives the same colour under a light window's tokens; only the accent it reads
+//! (`Selection`, `CaptureHighlight`) needs the tokens of [`Tokens::desktop`].
 //!
 //! # Time
 //!
@@ -358,11 +363,11 @@ pub enum DeskPaint {
     DangerInk,
     /// A slider's boost zone and its marker (`SeekSlider.qml:7`, #ff737d).
     SliderWarning,
-    /// `ThemeQml.tooltipSurface` (rgba 31 31 33 at 82 %): dark in both schemes.
+    /// `ThemeQml.tooltipSurface` (rgba 31 31 33 at 82 %).
     TooltipSurface,
     /// `ThemeQml.tooltipOutline` (white at 16 %).
     TooltipOutline,
-    /// The text on a tooltip: `ThemeQml.text`, whatever the scheme, as the tooltip is dark.
+    /// The text on a tooltip: `ThemeQml.text`.
     TooltipInk,
     /// The secondary text on a tooltip: `ThemeQml.muted`.
     TooltipMuted,
@@ -393,9 +398,10 @@ pub enum DeskPaint {
 }
 
 impl DeskPaint {
-    /// The colour in `tokens`: scheme, flat palette and increase contrast applied.
+    /// The colour in `tokens`: `Theme.qml`'s, with the flat palette and increase contrast
+    /// applied. The window's colour scheme does not change it (see the module docs); the accent
+    /// colours read `tokens.accent`, which [`Tokens::desktop`] makes the QML's.
     pub fn color(self, tokens: &Tokens) -> Color {
-        let dark = tokens.scheme.is_dark();
         let flat = tokens.reduce_transparency;
         // `Theme.surfaceColor(foreground, backdrop)`: the flat palette composes over an
         // opaque backdrop, glass keeps its alpha.
@@ -408,112 +414,43 @@ impl DeskPaint {
         };
         let grey = |level: f32| rgba(level, level, level, 1.0);
         // The backdrops `Theme.qml` composes the flat palette over.
-        let (bar_tint, bar_backdrop) = if dark {
-            (rgba(0.106, 0.106, 0.106, 0.5), grey(0.086))
-        } else {
-            (rgba(0.96, 0.96, 0.96, 0.5), grey(0.90))
-        };
-        let (popup_tint, popup_backdrop) = if dark {
-            (rgba(0.188, 0.188, 0.188, 0.8), grey(0.106))
-        } else {
-            (rgba(0.98, 0.98, 0.98, 0.8), grey(0.96))
-        };
-        let popup = glass(popup_tint, popup_backdrop);
-        let bar = glass(bar_tint, bar_backdrop);
-        let overlay = if dark {
-            glass(rgba(0.188, 0.188, 0.188, 0.55), grey(0.106))
-        } else {
-            glass(rgba(0.98, 0.98, 0.98, 0.55), grey(0.96))
-        };
+        let bar = glass(rgba(0.106, 0.106, 0.106, 0.5), grey(0.086));
+        let popup = glass(rgba(0.188, 0.188, 0.188, 0.8), grey(0.106));
+        let overlay = glass(rgba(0.188, 0.188, 0.188, 0.55), grey(0.106));
         // A state layer over a popup, in the flat palette composed over the popup itself.
-        let layer = |dark_tint: Color, light_tint: Color| {
-            glass(if dark { dark_tint } else { light_tint }, popup)
-        };
+        let layer = |tint: Color| glass(tint, popup);
         let accent = tokens.accent;
         match self {
-            DeskPaint::Background => {
-                if dark {
-                    glass(rgba(0.086, 0.086, 0.086, 0.96), grey(0.086))
-                } else {
-                    rgba(0.96, 0.96, 0.96, 0.96)
-                }
-            }
-            DeskPaint::Panel => {
-                if dark {
-                    glass(rgba(0.188, 0.188, 0.188, 0.94), grey(0.188))
-                } else {
-                    rgba(0.94, 0.94, 0.94, 0.94)
-                }
-            }
+            DeskPaint::Background => glass(rgba(0.086, 0.086, 0.086, 0.96), grey(0.086)),
+            DeskPaint::Panel => glass(rgba(0.188, 0.188, 0.188, 0.94), grey(0.188)),
             DeskPaint::Bar => bar,
             DeskPaint::Popup => popup,
             DeskPaint::Overlay => overlay,
-            DeskPaint::Elevated => glass(
-                if dark {
-                    rgba(0.25, 0.25, 0.27, 0.28)
-                } else {
-                    rgba(0.0, 0.0, 0.0, 0.05)
-                },
-                if dark { grey(0.188) } else { grey(0.98) },
-            ),
-            DeskPaint::Hover => layer(rgba(0.42, 0.42, 0.44, 0.34), rgba(0.0, 0.0, 0.0, 0.08)),
-            DeskPaint::Pressed => layer(rgba(0.52, 0.52, 0.54, 0.46), rgba(0.0, 0.0, 0.0, 0.16)),
+            DeskPaint::Elevated => glass(rgba(0.25, 0.25, 0.27, 0.28), grey(0.188)),
+            DeskPaint::Hover => layer(rgba(0.42, 0.42, 0.44, 0.34)),
+            DeskPaint::Pressed => layer(rgba(0.52, 0.52, 0.54, 0.46)),
             DeskPaint::Selection => glass(accent.with_af32(0.28), popup),
-            DeskPaint::SwitcherSelection => {
-                layer(rgba(0.72, 0.74, 0.78, 0.20), rgba(0.0, 0.0, 0.0, 0.10))
-            }
+            DeskPaint::SwitcherSelection => layer(rgba(0.72, 0.74, 0.78, 0.20)),
             DeskPaint::Outline if tokens.high_contrast => tokens.outline,
-            DeskPaint::Outline => layer(rgba(0.314, 0.314, 0.314, 0.75), rgba(0.0, 0.0, 0.0, 0.14)),
-            DeskPaint::OuterOutline => match (flat, dark) {
-                (true, true) => grey(0.043),
-                (true, false) => grey(0.78),
-                (false, true) => rgba(0.0, 0.0, 0.0, 0.5),
-                (false, false) => rgba(0.0, 0.0, 0.0, 0.20),
-            },
-            DeskPaint::BarDivider => {
-                if dark {
-                    glass(rgba(1.0, 1.0, 1.0, 0.125), bar)
-                } else {
-                    glass(rgba(0.0, 0.0, 0.0, 0.125), bar)
-                }
-            }
-            DeskPaint::SwitchOffTrack => {
-                if dark {
-                    Color::from_rgb(0x3c, 0x3c, 0x40)
-                } else {
-                    Color::from_rgb(0xd6, 0xd6, 0xda)
-                }
-            }
-            DeskPaint::SwitchOffOutline => {
-                if dark {
-                    Color::from_rgb(0x9b, 0x9b, 0xa0)
-                } else {
-                    Color::from_rgb(0x75, 0x75, 0x7b)
-                }
-            }
+            DeskPaint::Outline => layer(rgba(0.314, 0.314, 0.314, 0.75)),
+            DeskPaint::OuterOutline if flat => grey(0.043),
+            DeskPaint::OuterOutline => rgba(0.0, 0.0, 0.0, 0.5),
+            DeskPaint::BarDivider => glass(rgba(1.0, 1.0, 1.0, 0.125), bar),
+            DeskPaint::SwitchOffTrack => Color::from_rgb(0x3c, 0x3c, 0x40),
+            DeskPaint::SwitchOffOutline => Color::from_rgb(0x9b, 0x9b, 0xa0),
             DeskPaint::ContentShadow if flat => Color::TRANSPARENT,
-            DeskPaint::ContentShadow => rgba(0.0, 0.0, 0.0, if dark { 0.34 } else { 0.20 }),
-            DeskPaint::Text if dark && !tokens.high_contrast => Color::from_rgb(0xfa, 0xfa, 0xfa),
+            DeskPaint::ContentShadow => rgba(0.0, 0.0, 0.0, 0.34),
+            DeskPaint::Text if !tokens.high_contrast => Color::from_rgb(0xfa, 0xfa, 0xfa),
             DeskPaint::Text => tokens.text,
-            DeskPaint::Muted if dark && !tokens.high_contrast => Color::from_rgb(0xb0, 0xb0, 0xb0),
+            DeskPaint::Muted if !tokens.high_contrast => Color::from_rgb(0xb0, 0xb0, 0xb0),
             DeskPaint::Muted => tokens.muted,
-            DeskPaint::Success if dark => Color::from_rgb(0x8f, 0xf0, 0xa4),
-            DeskPaint::Success => tokens.success_ink,
-            DeskPaint::Warning if dark => Color::from_rgb(0xf9, 0xf0, 0x6b),
-            DeskPaint::Warning => tokens.warning_ink,
-            DeskPaint::Danger if dark => Color::from_rgb(0xff, 0x7b, 0x63),
-            DeskPaint::Danger => tokens.danger,
-            DeskPaint::DangerInk if dark => Color::from_rgb(0xff, 0xad, 0x90),
-            DeskPaint::DangerInk => tokens.danger_ink,
+            DeskPaint::Success => Color::from_rgb(0x8f, 0xf0, 0xa4),
+            DeskPaint::Warning => Color::from_rgb(0xf9, 0xf0, 0x6b),
+            DeskPaint::Danger => Color::from_rgb(0xff, 0x7b, 0x63),
+            DeskPaint::DangerInk => Color::from_rgb(0xff, 0xad, 0x90),
             DeskPaint::SliderWarning => Color::from_rgb(0xff, 0x73, 0x7d),
-            DeskPaint::TooltipSurface => {
-                let base = rgba(0.12, 0.12, 0.13, 0.82);
-                glass(base, grey(0.106))
-            }
-            DeskPaint::TooltipOutline => glass(
-                rgba(1.0, 1.0, 1.0, 0.16),
-                if dark { popup } else { grey(0.106) },
-            ),
+            DeskPaint::TooltipSurface => glass(rgba(0.12, 0.12, 0.13, 0.82), grey(0.106)),
+            DeskPaint::TooltipOutline => glass(rgba(1.0, 1.0, 1.0, 0.16), popup),
             DeskPaint::TooltipInk => Color::from_rgb(0xfa, 0xfa, 0xfa),
             DeskPaint::TooltipMuted => Color::from_rgb(0xb0, 0xb0, 0xb0),
             DeskPaint::RecordingIndicator => Color::from_rgb(0xc0, 0x1c, 0x28),
@@ -528,13 +465,7 @@ impl DeskPaint {
             DeskPaint::CaptureRegionShade => glass(Color::from_argb(136, 0, 0, 0), grey(0.20)),
             DeskPaint::RecordingShade => glass(Color::from_argb(51, 0, 0, 0), grey(0.20)),
             DeskPaint::CaptureHighlight => glass(accent.with_af32(0.30), popup),
-            DeskPaint::Stage => {
-                if dark {
-                    Color::from_rgb(0x2a, 0x36, 0x46)
-                } else {
-                    Color::from_rgb(0xc5, 0xcf, 0xdb)
-                }
-            }
+            DeskPaint::Stage => Color::from_rgb(0x2a, 0x36, 0x46),
         }
     }
 }
