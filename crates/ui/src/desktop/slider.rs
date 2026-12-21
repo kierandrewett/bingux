@@ -269,7 +269,7 @@ impl Component for SeekSlider {
         let (preview_left, preview_span) = span(0.0, preview);
         let ends = if rtl { Corners::Left } else { Corners::Right };
         let boost_limit = warning.filter(|limit| *limit < 1.0);
-        let row = rect()
+        rect()
             .component("SeekSlider")
             .a11y_id(a11y_id)
             .a11y_focusable(enabled)
@@ -416,8 +416,7 @@ impl Component for SeekSlider {
                         .top(centre - handle / 2.0)
                         .left(handle_left),
                 )
-            });
-        row
+            })
     }
 }
 
@@ -504,7 +503,7 @@ impl Component for SessionSlider {
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
         let enabled = use_enabled(self.enabled);
-        let mut hovering = use_state(|| false);
+        let hovering = use_state(|| false);
         let mut pressing = use_state(|| false);
         let handle = Dim::SliderThumb.px();
         let measured = size.read().width();
@@ -652,7 +651,14 @@ impl Component for SessionSlider {
                             .width(Size::px(handle))
                             .height(Size::px(handle))
                             .scale(handle_scale)
-                            .tw(&tokens, &[rounded(Radius::Pill), bg(fill_paint), border(Line::Hairline)])
+                            .tw(
+                                &tokens,
+                                &[
+                                    rounded(Radius::Pill),
+                                    bg(fill_paint),
+                                    border(Line::Hairline),
+                                ],
+                            )
                             .focusable(focus())
                             .position(
                                 Position::new_absolute()

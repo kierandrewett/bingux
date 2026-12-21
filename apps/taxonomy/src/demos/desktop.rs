@@ -26,7 +26,9 @@ fn on_flat_stage(child: impl IntoElement) -> Element {
 
 /// A popup card that holds `rows`, drawn in the tree.
 fn card(rows: Vec<Element>) -> Element {
-    popup_card(vstack(S2).children(rows)).width(Dim::Menu).into_element()
+    popup_card(vstack(S2).children(rows))
+        .width(Dim::Menu)
+        .into_element()
 }
 
 // ---- Tokens ---------------------------------------------------------------
@@ -288,11 +290,11 @@ pub const BAR_CONTROL: &[Spec] = &[Spec::forced("Every state of the face", || {
     .enumerate()
     {
         let face = bar_control_surface(
-                state,
-                DESK_CAPTION
-                    .in_ink(Ink::Desk(DeskPaint::Text))
-                    .label(&tokens, name),
-            )
+            state,
+            DESK_CAPTION
+                .in_ink(Ink::Desk(DeskPaint::Text))
+                .label(&tokens, name),
+        )
         .face_padding(space::BAR_INSET);
         if index < 3 {
             first = first.child(face);
@@ -584,11 +586,14 @@ pub const POPUP: &[Spec] = &[
     }),
     Spec::forced("Flat palette", || {
         let tokens = use_tokens();
-        on_flat_stage(popup_card(
-            vstack(S2)
-                .child(DESK_HEADING.label(&tokens, "Network"))
-                .child(DESK_CAPTION.label(&tokens, "Opaque, no shadow or blur")),
-        ).width(Dim::Menu))
+        on_flat_stage(
+            popup_card(
+                vstack(S2)
+                    .child(DESK_HEADING.label(&tokens, "Network"))
+                    .child(DESK_CAPTION.label(&tokens, "Opaque, no shadow or blur")),
+            )
+            .width(Dim::Menu),
+        )
     }),
     Spec::forced("The chrome a host draws", || {
         let tokens = use_tokens();
@@ -763,7 +768,9 @@ fn dock_menu() -> DeskMenu {
             .selected(true)
             .button(desk_row_button(RowGlyph::More, "Window actions", |_| {}))
             .button(desk_row_button(RowGlyph::Close, "Close", |_| {})),
-        desk_menu_item("Loading...", |_| {}).icon("org.gnome.Console").loading(true),
+        desk_menu_item("Loading...", |_| {})
+            .icon("org.gnome.Console")
+            .loading(true),
     ])
     .stack()
     .compact()
@@ -771,9 +778,10 @@ fn dock_menu() -> DeskMenu {
 }
 
 pub const MENU: &[Spec] = &[
-    Spec::live("A tray menu: rows, a tick, a submenu, a disabled row", || {
-        on_stage(desk_menu_card(tray_menu()))
-    }),
+    Spec::live(
+        "A tray menu: rows, a tick, a submenu, a disabled row",
+        || on_stage(desk_menu_card(tray_menu())),
+    ),
     Spec::forced("The keyboard's row in a list", || {
         on_stage(desk_menu_card(tray_menu()).at(vec![], Some(1)))
     }),
@@ -789,12 +797,14 @@ pub const MENU: &[Spec] = &[
     Spec::forced("Compact rows: ticks after the label, disabled rows", || {
         on_stage(desk_menu_card(window_menu()))
     }),
-    Spec::live("The dock's app menu: sections, a window row, a loading row", || {
-        on_stage(desk_menu_card(dock_menu()))
-    }),
-    Spec::forced("The dock's menu with the keyboard on a row (a ring)", || {
-        on_stage(desk_menu_card(dock_menu()).at(vec![], Some(7)))
-    }),
+    Spec::live(
+        "The dock's app menu: sections, a window row, a loading row",
+        || on_stage(desk_menu_card(dock_menu())),
+    ),
+    Spec::forced(
+        "The dock's menu with the keyboard on a row (a ring)",
+        || on_stage(desk_menu_card(dock_menu()).at(vec![], Some(7))),
+    ),
     Spec::forced("The keyboard on a window row's button", || {
         on_stage(desk_menu_card(dock_menu()).at(vec![], Some(7)).button(1))
     }),
@@ -809,7 +819,15 @@ pub const MENU: &[Spec] = &[
         let overlays = use_overlays();
         on_stage(
             rect()
-                .tw(&tokens, &[w_full(), h(Dim::Box24), items(Align::Center), justify(Align::Center)])
+                .tw(
+                    &tokens,
+                    &[
+                        w_full(),
+                        h(Dim::Box24),
+                        items(Align::Center),
+                        justify(Align::Center),
+                    ],
+                )
                 .on_pointer_down(move |event: Event<PointerEventData>| {
                     if matches!(
                         event.data(),

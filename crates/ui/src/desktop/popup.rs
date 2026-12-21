@@ -208,19 +208,21 @@ impl Component for PopupCard {
             self.padding.fixed_px() - space::EDGE.fixed_px(),
         );
         let fill = rect()
-            .tw(&tokens, &[w_full(), p(inner), clip(), bg(paint(self.surface))])
+            .tw(
+                &tokens,
+                &[w_full(), p(inner), clip(), bg(paint(self.surface))],
+            )
             .child(self.content.clone());
-        let frame = rect()
-            .component("PopupCard")
-            .tw(&tokens, &[p(space::EDGE)]);
+        let frame = rect().component("PopupCard").tw(&tokens, &[p(space::EDGE)]);
         let frame = match self.width_px {
             Some(width) => frame.width(Size::px(width)),
             None => frame.tw(&tokens, &[w(self.width)]),
         };
         match self.draw {
-            ChromeDraw::Tree => card_frame(frame, &tokens, Desk::CARD_RADIUS).child(
-                fill.tw(&tokens, &[rounded_by(Radius::Overlay, -space::EDGE.fixed_px())]),
-            ),
+            ChromeDraw::Tree => card_frame(frame, &tokens, Desk::CARD_RADIUS).child(fill.tw(
+                &tokens,
+                &[rounded_by(Radius::Overlay, -space::EDGE.fixed_px())],
+            )),
             ChromeDraw::Host => frame.child(fill),
         }
     }

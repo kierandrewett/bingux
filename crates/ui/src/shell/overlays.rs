@@ -13,6 +13,7 @@ use freya::prelude::*;
 use freya_core::current_context::CurrentContext;
 
 use crate::component::ComponentName;
+use crate::desktop::menu::{DeskMenuLayer, DeskMenuOpen, DeskNav};
 use crate::desktop::{DeskMenu, DeskMenuAt};
 use crate::focus::owner::{OverlayPhase, Restore, keeps_focus, restore_on_close};
 use crate::motion::use_presence;
@@ -20,7 +21,6 @@ use crate::nav::try_router;
 use crate::shell::banner::{Banner, BannerKind};
 use crate::shell::dialog::{Dialog, DialogLayer};
 use crate::shell::hide_clock::HideClock;
-use crate::desktop::menu::{DeskMenuLayer, DeskMenuOpen, DeskNav};
 use crate::shell::menu::{Menu, MenuItem, MenuLayer, MenuNav};
 use crate::shell::panel::{PanelTrigger, use_sheet_pull};
 use crate::style::*;
