@@ -48,10 +48,15 @@ impl Component for Root {
 }
 
 /// A specimen with no stage round it: what a plugin's popup holds, a root exactly as large as its window.
-#[derive(PartialEq)]
 struct BareRoot {
     build: fn() -> Element,
     scheme: Scheme,
+}
+
+impl PartialEq for BareRoot {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.build, other.build) && self.scheme == other.scheme
+    }
 }
 
 impl Component for BareRoot {
@@ -69,10 +74,15 @@ enum Scoping {
     Flat,
 }
 
-#[derive(PartialEq)]
 struct ScopedRoot {
     build: fn() -> Element,
     scoping: Scoping,
+}
+
+impl PartialEq for ScopedRoot {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.build, other.build) && self.scoping == other.scoping
+    }
 }
 
 impl Component for ScopedRoot {
@@ -1374,7 +1384,9 @@ fn area_of(
 /// edge; here the text engine's own width of the label adds to the same 24 px.
 #[test]
 fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
-    let cases: [(&str, fn() -> Element, &str, f32, f32, f32); 6] = [
+    /// What a case is called, how it is built, its label, its horizontal padding, the room of its glyphs and its height.
+    type Case = (&'static str, fn() -> Element, &'static str, f32, f32, f32);
+    let cases: [Case; 6] = [
         ("clear all", button_clear_all, "Clear all", 12.0, 0.0, 36.0),
         (
             "clear all, compact",
