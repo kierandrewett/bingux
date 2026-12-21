@@ -1637,7 +1637,10 @@ fn the_groups_of_free_cards_take_no_input_however_the_clip_and_the_place_change_
         (-24.0, 260.0, 384.0, 148.0),
         "drawn where the opener put it, inside the clip"
     );
-    for (what, group) in [("the card's clip group", group.0), ("the cards' group", cards)] {
+    for (what, group) in [
+        ("the card's clip group", group.0),
+        ("the cards' group", cards),
+    ] {
         assert_eq!(
             popups.rig.comp.value(group, "input"),
             Some(MirrorValue::Bool(false)),
