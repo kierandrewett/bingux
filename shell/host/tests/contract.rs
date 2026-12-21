@@ -927,6 +927,40 @@ fn a_card_that_takes_no_input_lets_the_pointer_through_and_one_that_does_not_ask
 }
 
 #[test]
+fn the_layer_of_free_cards_takes_no_pointer_so_the_pointer_reaches_what_is_under_and_beside_a_card() {
+    // The layer covers the whole output. The pick skips a node whose `input` is off and still tests its children, so with the
+    // layer's own input off a card that asks for none is the only thing in it that could take the pointer, and it takes none
+    // either; a card that asks for input is still hit on its own rectangle.
+    for card_input in [false, true] {
+        let mut popups = with_popup(move || {
+            let mut spec = plain_popup();
+            spec.free = true;
+            spec.input = card_input;
+            spec
+        });
+        let (_, node) = popups.open();
+        let rig = &popups.rig;
+        let layer = rig.comp.named("bingux-cards DP-1").expect("the card layer");
+        assert_eq!(
+            rect_of(rig, Nid(layer)),
+            (0.0, 0.0, 1920.0, 1080.0),
+            "the layer covers the output"
+        );
+        assert!(
+            matches!(rig.comp.value(layer, "input"), Some(MirrorValue::Bool(false))),
+            "the layer takes no pointer: {:?}",
+            rig.comp.value(layer, "input")
+        );
+        assert_eq!(rig.comp.parent_of(node.0), Some(layer));
+        assert!(
+            rig.comp.named("bingux-popups-catcher DP-1").is_none(),
+            "no catcher: a click beside a card goes through"
+        );
+        assert_eq!(rig.warnings(), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn a_popup_takes_the_keyboard_and_escape_gives_it_back() {
     let mut popups = with_popup(plain_popup);
     let (_, node) = popups.open();

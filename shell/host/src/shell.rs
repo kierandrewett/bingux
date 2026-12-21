@@ -1823,6 +1823,9 @@ impl<S: Stage> Shell<S> {
         let made = self
             .stage
             .set(group, "band", Val::from(Band::Overlay.name()))
+            // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
+            // tests its children, which is what lets the pointer reach what is under and beside a card.
+            .and_then(|()| self.stage.set(group, "input", Val::Bool(false)))
             .map(|()| self.place_node(group, rect))
             .and_then(|()| self.stage.insert_top(group));
         if let Err(error) = made {
