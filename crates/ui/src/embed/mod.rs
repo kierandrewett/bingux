@@ -71,7 +71,9 @@ use freya::prelude::*;
 
 pub use crate::host::WindowRequest;
 pub use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
-pub use crate::popup_windows::place::{Adjust, Edge, PopupRequest, resolve as resolve_popup};
+pub use crate::popup_windows::place::{
+    Adjust, Edge, Insets, PopupRequest, resolve as resolve_popup,
+};
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
 pub use core::prepare_thread;

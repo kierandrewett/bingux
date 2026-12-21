@@ -4,17 +4,15 @@
 //! it, and hear back when it exists, when it was refused and when the compositor dismissed it.
 //! [`WaylandBackend`](super::wayland::WaylandBackend) does it with Freya windows made as
 //! `xdg_popup`s (feature `winit`); a host with surfaces of its own implements the trait
-//! ([`embed`](crate::embed)); [`FakeBackend`] records the calls and lets a test play the
-//! compositor.
+//! ([`embed`](crate::embed)); the tests use a fake one that records the calls and lets a test play
+//! the compositor.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use freya::prelude::*;
 
+use super::PopupContent;
 use super::place::PopupRequest;
-use super::{MARGIN, PopupContent};
 
 /// Names one popup to the backend that opened it.
 pub type Token = u64;
@@ -149,140 +147,8 @@ pub(super) fn register(token: Token, parent: Parent) {
     });
 }
 
-fn unregister(token: Token) {
-    crate::layers::with_stack(|stack| stack.close(stack_id(token)));
-}
-
 /// A popup's id in the window stack: popups are not winit windows until they open, so they are
 /// numbered apart from them.
 pub(super) fn stack_id(token: Token) -> u64 {
     (1 << 62) | token
-}
-
-/// What a [`FakeBackend`] was asked, in order.
-#[derive(Clone, PartialEq, Debug)]
-pub(crate) enum Call {
-    Open {
-        token: Token,
-        placement: PopupRequest,
-        parent: Parent,
-    },
-    Resize {
-        token: Token,
-        size: (f32, f32),
-    },
-    Close {
-        token: Token,
-    },
-}
-
-/// A backend with no windows: it records what it is asked and answers `Ready` at once, or
-/// `Refused` when told to. A test plays the compositor with [`dismiss`](Self::dismiss).
-#[derive(Default)]
-pub(crate) struct FakeBackend {
-    calls: RefCell<Vec<Call>>,
-    handlers: RefCell<HashMap<Token, Rc<dyn Fn(PopupEvent)>>>,
-    parents: RefCell<HashMap<Token, Parent>>,
-    next: Cell<Token>,
-    refuse: Cell<bool>,
-    unavailable: Cell<bool>,
-}
-
-impl FakeBackend {
-    pub(crate) fn calls(&self) -> Vec<Call> {
-        self.calls.borrow().clone()
-    }
-
-    pub(crate) fn clear_calls(&self) {
-        self.calls.borrow_mut().clear();
-    }
-
-    /// The next popups are refused.
-    pub(crate) fn refuse_next(&self, refuse: bool) {
-        self.refuse.set(refuse);
-    }
-
-    pub(crate) fn set_unavailable(&self, unavailable: bool) {
-        self.unavailable.set(unavailable);
-    }
-
-    /// The compositor dismisses `token`, as it does on a press elsewhere.
-    pub(crate) fn dismiss(&self, token: Token) {
-        let handler = self.handlers.borrow().get(&token).cloned();
-        if let Some(handler) = handler {
-            handler(PopupEvent::Dismissed);
-        }
-    }
-
-    /// The tokens that are open (opened and not closed), oldest first.
-    pub(crate) fn open_tokens(&self) -> Vec<Token> {
-        let mut tokens: Vec<Token> = self.handlers.borrow().keys().copied().collect();
-        tokens.sort_unstable();
-        tokens
-    }
-}
-
-impl PopupBackend for FakeBackend {
-    fn available(&self) -> bool {
-        !self.unavailable.get()
-    }
-
-    fn gutter(&self) -> f32 {
-        MARGIN
-    }
-
-    fn open(&self, request: OpenRequest) -> Token {
-        let token = self.next.get() + 1;
-        self.next.set(token);
-        self.calls.borrow_mut().push(Call::Open {
-            token,
-            placement: request.placement,
-            parent: request.parent,
-        });
-        self.parents.borrow_mut().insert(token, request.parent);
-        if !self.refuse.get() {
-            register(token, request.parent);
-        }
-        if self.refuse.get() {
-            (request.on_event)(PopupEvent::Refused);
-        } else {
-            self.handlers
-                .borrow_mut()
-                .insert(token, request.on_event.clone());
-            (request.on_event)(PopupEvent::Ready);
-        }
-        token
-    }
-
-    fn resize(&self, token: Token, size: (f32, f32)) {
-        self.calls.borrow_mut().push(Call::Resize { token, size });
-    }
-
-    fn close(&self, token: Token) {
-        // Newest first, the children of `token` before it.
-        let mut doomed = vec![token];
-        let mut index = 0;
-        while index < doomed.len() {
-            let parent = doomed[index];
-            let mut children: Vec<Token> = self
-                .parents
-                .borrow()
-                .iter()
-                .filter(|(child, kind)| {
-                    **kind == Parent::Popup(parent) && self.handlers.borrow().contains_key(*child)
-                })
-                .map(|(child, _)| *child)
-                .collect();
-            children.sort_unstable();
-            doomed.extend(children);
-            index += 1;
-        }
-        doomed.reverse();
-        for token in doomed {
-            if self.handlers.borrow_mut().remove(&token).is_some() {
-                self.calls.borrow_mut().push(Call::Close { token });
-                unregister(token);
-            }
-        }
-    }
 }
