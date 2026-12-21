@@ -295,6 +295,63 @@ pub struct Details {
     pub colour_profile: Option<String>,
     pub frontmatter: Vec<(String, String)>,
     pub frontmatter_warning: Option<String>,
+    /// The first table of a database, which the `info` of it includes.
+    pub table: Option<TableData>,
+}
+
+/// A page of a database table, as the worker's `table` request answers it (and as the `info` of a database includes it).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TableData {
+    pub tables: Vec<String>,
+    pub table: String,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub offset: usize,
+    pub has_more: bool,
+}
+
+/// Reads a `table` answer.
+///
+/// # Errors
+///
+/// The worker said why there is no table.
+pub fn table_of(data: &Value) -> Result<TableData, String> {
+    if let Some(error) = data.get("error").and_then(Value::as_str) {
+        return Err(error.to_owned());
+    }
+    let strings = |value: Option<&Value>| -> Vec<String> {
+        value
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|item| {
+                        item.as_str()
+                            .map_or_else(|| item.to_string(), str::to_owned)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Ok(TableData {
+        tables: strings(data.get("tables")),
+        table: data
+            .get("table")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        columns: strings(data.get("columns")),
+        rows: data
+            .get("rows")
+            .and_then(Value::as_array)
+            .map(|rows| rows.iter().map(|row| strings(Some(row))).collect())
+            .unwrap_or_default(),
+        offset: data.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize,
+        has_more: data
+            .get("hasMore")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
 }
 
 /// Reads the answer to an `info` request: the details, or the error the worker gave.
@@ -391,6 +448,9 @@ pub fn details_of(data: &Value) -> Result<Details, String> {
         colour_profile: text(&image, "colourProfile"),
         frontmatter,
         frontmatter_warning: text(data, "frontmatterWarning"),
+        table: (kind == FileKind::Database)
+            .then(|| table_of(data).ok())
+            .flatten(),
     })
 }
 

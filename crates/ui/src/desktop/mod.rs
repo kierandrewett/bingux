@@ -35,6 +35,7 @@ mod marquee;
 pub(crate) mod menu;
 mod osd;
 mod popup;
+mod rich_text;
 mod scope;
 mod search_input;
 mod search_preview;
@@ -69,7 +70,9 @@ pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_deskt
 pub use search_input::{
     FieldAction, FieldReading, INPUT_TEXT, SearchInput, TEXT_LEFT, input_height, search_input,
 };
-pub use search_preview::{PaneAction, PaneBody, PaneFact, PanePage, PreviewPane, search_preview};
+pub use search_preview::{
+    DbView, PaneAction, PaneBody, PaneFact, PanePage, PaneView, PreviewPane, search_preview,
+};
 pub use search_row::{
     CARD_INSET, EDGE_INSET, PREVIEW_RESERVE, RowIcon, RowKind, RowPreview, SearchRow, search_row,
 };

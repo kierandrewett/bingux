@@ -196,7 +196,7 @@ pub fn compact_path(
         }
         runs(&plain, &marks)
     };
-    let mut kept = vec![true; characters.len()];
+    let kept = vec![true; characters.len()];
     let whole = render(&kept);
     if measure(&whole) <= available {
         return whole;

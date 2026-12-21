@@ -8,14 +8,18 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use bingux_shell_host::embed::EmbedContent;
-use bingux_shell_host::{Button, Caps, Content, Cursor, Damage, Frame, Input, Modifiers, Waker};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
+use bingux_shell_host::{
+    Attach, Button, Caps, Content, Cursor, Damage, Frame, Input, Modifiers, Waker,
+};
 use bingux_ui::embed::Appearance;
 
 use crate::core::Core;
+use crate::look;
 use crate::model::Key;
 use crate::preview_card::PaneData;
 use crate::ui::{self, Bus, Msg};
+use bingux_ui::access::{self, Access};
 use bingux_ui::desktop::RowIcon;
 use bingux_ui::embed::Shared;
 
@@ -41,6 +45,62 @@ fn card_key(key: &str, modifiers: Modifiers) -> Option<Key> {
     }
 }
 
+/// The popups a content opens itself (the application menu, the table chooser of a database): the host's popup backend, bound to
+/// the content's node once the host has said where that is.
+#[derive(Default)]
+struct Popups {
+    attach: Option<Attach>,
+    backend: Option<EmbedPopups>,
+}
+
+impl Popups {
+    fn attached(&mut self, attach: &Attach) {
+        self.attach = Some(attach.clone());
+    }
+
+    /// Makes the backend, once, on the first resize after the host said where the node is, and gives the root's popups to it.
+    fn install(&mut self, inner: &mut EmbedContent, caps: &Caps) {
+        if self.backend.is_some() {
+            return;
+        }
+        let Some(attach) = &self.attach else {
+            return;
+        };
+        let (look, motion, appearance) = look::menu(&Appearance::default(), caps);
+        if !caps.program {
+            // A popup draws with the tokens of the root that opened it, and a root takes its transparency from the process's
+            // preferences: a renderer that cannot blur asks for opaque surfaces here, once, before any popup exists.
+            let current = Access::current();
+            access::set(Access {
+                reduce_transparency: true,
+                ..current
+            });
+        }
+        let _ = appearance;
+        let popups = EmbedPopups::new(attach.handle.clone(), look, motion);
+        popups.bind(inner.id(), attach);
+        inner.root_mut().set_popup_backend(Rc::new(popups.clone()));
+        self.backend = Some(popups);
+    }
+
+    /// Whether a popup is up: the keys and the pointer are its, through the root.
+    fn up(&self) -> bool {
+        self.backend
+            .as_ref()
+            .is_some_and(|popups| popups.open_count() > 0)
+    }
+
+    /// Tells the backend where the content's node is now.
+    fn rebind(&mut self, inner: &EmbedContent, origin: Option<(f64, f64)>) {
+        if let (Some(attach), Some(popups), Some(origin)) =
+            (&mut self.attach, &self.backend, origin)
+        {
+            attach.origin = origin;
+            popups.bind(inner.id(), attach);
+        }
+    }
+}
+
 /// The card.
 pub struct CardContent {
     inner: EmbedContent,
@@ -49,22 +109,34 @@ pub struct CardContent {
     held: Vec<String>,
     /// Whether Control was down at the last key: the host's scroll events carry no modifiers.
     ctrl: bool,
+    /// The application menu opens through these.
+    popups: Popups,
 }
 
 impl CardContent {
     pub fn new(core: Rc<RefCell<Core>>, size: (f64, f64), scale: f64) -> Self {
-        let (view, edit, flat, bus) = {
+        let (view, edit, menu, flat, bus) = {
             let core = core.borrow();
             (
                 core.view.clone(),
                 core.edit.clone(),
+                core.menu.clone(),
                 core.flat.clone(),
                 core.bus.clone(),
             )
         };
         let width = size.0 as f32;
         let inner = EmbedContent::new(
-            move || ui::root(view.clone(), edit.clone(), bus.clone(), flat.clone(), width),
+            move || {
+                ui::root(
+                    view.clone(),
+                    edit.clone(),
+                    menu.clone(),
+                    bus.clone(),
+                    flat.clone(),
+                    width,
+                )
+            },
             (size.0 as f32, size.1 as f32),
             scale,
             Appearance::default(),
@@ -74,6 +146,7 @@ impl CardContent {
             core,
             held: Vec::new(),
             ctrl: false,
+            popups: Popups::default(),
         }
     }
 }
@@ -83,11 +156,22 @@ impl Content for CardContent {
         if let Ok(core) = self.core.try_borrow() {
             core.flat.set(!caps.program);
         }
+        self.popups.install(&mut self.inner, caps);
         self.inner.resize(width, height, scale, caps);
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        self.popups.attached(attach);
     }
 
     fn input(&mut self, input: &Input) {
         let now = Instant::now();
+        if self.popups.up() {
+            // The menu's popup holds the seat's focus and sends its keys here: the root hands them to the menu, and a press that
+            // is not on it dismisses it.
+            self.inner.input(input);
+            return;
+        }
         match input {
             Input::Key {
                 key,
@@ -177,7 +261,7 @@ impl Content for CardContent {
                     .is_ok_and(|core| core.over_list((*x, *y)));
                 if over_list {
                     if let Ok(mut core) = self.core.try_borrow_mut() {
-                        core.wheel(*dy / SCROLL_PER_NOTCH, now);
+                        core.wheel_at((*x, *y), *dy / SCROLL_PER_NOTCH, now);
                     }
                     return;
                 }
@@ -188,7 +272,15 @@ impl Content for CardContent {
     }
 
     fn tick(&mut self, now: Instant) {
+        let origin = self
+            .core
+            .try_borrow()
+            .ok()
+            .and_then(|core| core.card_origin());
+        self.popups.rebind(&self.inner, origin);
+        let up = self.popups.up();
         if let Ok(mut core) = self.core.try_borrow_mut() {
+            core.set_menu_open(up);
             core.pump(now);
         }
         self.inner.tick(now);
@@ -233,12 +325,16 @@ impl Content for CardContent {
 /// The preview pane's content: the pane's tree, with Ctrl and the wheel over it zooming.
 pub struct PaneContent {
     inner: EmbedContent,
+    core: Rc<RefCell<Core>>,
     bus: Bus,
     ctrl: bool,
+    /// The table chooser of a database opens through these.
+    popups: Popups,
 }
 
 impl PaneContent {
     pub fn new(
+        core: Rc<RefCell<Core>>,
         data: Shared<PaneData>,
         bus: Bus,
         flat: Shared<bool>,
@@ -255,18 +351,29 @@ impl PaneContent {
         );
         Self {
             inner,
+            core,
             bus,
             ctrl: false,
+            popups: Popups::default(),
         }
     }
 }
 
 impl Content for PaneContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.popups.install(&mut self.inner, caps);
         self.inner.resize(width, height, scale, caps);
     }
 
+    fn attached(&mut self, attach: &Attach) {
+        self.popups.attached(attach);
+    }
+
     fn input(&mut self, input: &Input) {
+        if self.popups.up() {
+            self.inner.input(input);
+            return;
+        }
         match input {
             Input::Key { modifiers, .. } => self.ctrl = modifiers.ctrl,
             Input::Scroll { dy, .. } if self.ctrl => {
@@ -279,6 +386,12 @@ impl Content for PaneContent {
     }
 
     fn tick(&mut self, now: Instant) {
+        let origin = self
+            .core
+            .try_borrow()
+            .ok()
+            .and_then(|core| core.pane_origin());
+        self.popups.rebind(&self.inner, origin);
         self.inner.tick(now);
     }
 

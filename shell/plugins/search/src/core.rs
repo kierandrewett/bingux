@@ -15,6 +15,7 @@ use bingux_ui::desktop::{FieldAction, RowIcon, burst_edge};
 use bingux_ui::embed::Shared;
 use gnoblin::Val;
 
+use crate::browser::Focus;
 use crate::content::{BurstContent, PaneContent};
 use crate::daemon::{Daemon, Event};
 use crate::events;
@@ -22,8 +23,12 @@ use crate::feedback::Feedback;
 use crate::layout::{self, Area};
 use crate::model::{Key, Launched, Model, Out};
 use crate::preview_card::{Controller, PaneData};
-use crate::ui::{Bus, Edit, Msg};
-use crate::view::{CardView, body_view, card_view};
+use crate::protocol::SearchResult;
+use crate::thumbs::Thumbs;
+use crate::tip::Tip;
+use crate::ui::{Bus, Edit, MenuAsk, Msg};
+use crate::view::{self, CardView, body_view, card_view};
+use crate::words;
 
 /// How long the card's height and top take to follow its content (`Theme.searchMotion`).
 const FOLLOW: Duration = Duration::from_millis(90);
@@ -32,6 +37,8 @@ const FADE_OUT: f64 = 0.065;
 /// How long the preview takes to appear and to go (`Theme.previewOpenMotion`, `previewCloseMotion`), and how far it slides.
 const PREVIEW_IN: f64 = 0.2;
 const PREVIEW_OUT: f64 = 0.15;
+/// How far a notch of the wheel moves a path line sideways (`angleDelta.y / 3` of 120).
+const PATH_STEP: f64 = 40.0;
 /// How long the launch effect lives: its motion and a little more.
 const EFFECT_LIFE: Duration = Duration::from_millis(300);
 /// A tween that does nothing is still a tween: the card appears at once, in this many seconds.
@@ -45,8 +52,50 @@ pub struct Config {
     pub dock_clearance: f64,
     /// The daemon's socket; none without a runtime directory.
     pub socket: Option<std::path::PathBuf>,
-    /// Whether file previews are on (`previews.enabled`).
-    pub previews: bool,
+    /// The `[previews]` section of the configuration.
+    pub previews: PreviewPrefs,
+}
+
+/// What the `[previews]` section of `bingux.toml` says, as the card uses it (`design/surfaces/search.md`, "Data").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewPrefs {
+    /// `previews.enabled`: whether a file can be previewed at all.
+    pub enabled: bool,
+    /// `previews.prewarm`: whether the files near the selection are prepared in advance.
+    pub prewarm: bool,
+    /// `previews.max_megabytes`, in bytes: the largest file the worker prepares. The worker enforces it too, with the
+    /// message the pane shows; the card uses it not to prepare in advance what the worker would refuse.
+    pub max_bytes: u64,
+}
+
+impl Default for PreviewPrefs {
+    fn default() -> Self {
+        Self::of(&bingux_config::schema::Previews::default())
+    }
+}
+
+impl PreviewPrefs {
+    /// The preferences a configuration holds. `max_megabytes` is held to 1 to 20, the range the schema accepts and the cap
+    /// the worker applies whatever the file says.
+    pub fn of(previews: &bingux_config::schema::Previews) -> Self {
+        Self {
+            enabled: previews.enabled,
+            prewarm: previews.prewarm,
+            max_bytes: u64::try_from(previews.max_megabytes.clamp(1, 20)).unwrap_or(20) * 1_000_000,
+        }
+    }
+
+    /// Of the files near the selection, the ones worth preparing in advance: none when prewarming is off, and not a file the
+    /// worker would refuse for its size.
+    pub fn prewarm(&self, paths: Vec<String>) -> Vec<String> {
+        if !self.prewarm {
+            return Vec::new();
+        }
+        paths
+            .into_iter()
+            .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.len() <= self.max_bytes))
+            .collect()
+    }
 }
 
 impl Default for Config {
@@ -55,7 +104,7 @@ impl Default for Config {
             bar_height: 32.0,
             dock_clearance: 104.0,
             socket: crate::daemon::default_socket(),
-            previews: true,
+            previews: PreviewPrefs::default(),
         }
     }
 }
@@ -89,18 +138,32 @@ impl Follow {
     }
 }
 
+/// The threads the card's data comes from.
+pub struct Workers {
+    pub daemon: Daemon,
+    pub feedback: Feedback,
+    pub preview: Controller,
+    pub thumbs: Thumbs,
+}
+
 /// The plugin's state. Shared as `Rc<RefCell<Core>>`: a method never calls into a tree, so it never meets itself.
 pub struct Core {
     pub model: Model,
     daemon: Daemon,
     feedback: Feedback,
+    thumbs: Thumbs,
     handle: Handle,
     waker: Option<Waker>,
     outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
     emit: Emit,
+    focus: Focus,
     config: Config,
     pub view: Shared<CardView>,
     pub edit: Shared<Edit>,
+    /// The application menu that was asked for, and the row it is of.
+    pub menu: Shared<Option<MenuAsk>>,
+    menu_result: Option<SearchResult>,
+    menu_serial: u64,
     pub flat: Shared<bool>,
     pub bus: Bus,
     /// The preview pane: what it draws, what it says, and the worker behind it.
@@ -111,6 +174,8 @@ pub struct Core {
     pane_shown: Option<Rect>,
     /// The launch effect's popup and when it goes.
     effect: Option<(PopupId, Instant)>,
+    /// The clear button's tooltip.
+    tip: Tip,
     me: Weak<RefCell<Core>>,
     edit_serial: u64,
     popup: Option<PopupId>,
@@ -125,12 +190,11 @@ pub struct Core {
 impl Core {
     pub fn new(
         config: Config,
-        daemon: Daemon,
-        feedback: Feedback,
-        preview: Controller,
+        workers: Workers,
         handle: Handle,
         outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
         emit: Emit,
+        focus: Focus,
     ) -> Self {
         let area = Area {
             width: 0.0,
@@ -138,14 +202,22 @@ impl Core {
             bar: config.bar_height,
             dock: config.dock_clearance,
         };
-        Self {
-            model: Model::new(area, config.previews),
+        let Workers {
             daemon,
             feedback,
+            preview,
+            thumbs,
+        } = workers;
+        Self {
+            model: Model::new(area, config.previews.enabled),
+            daemon,
+            feedback,
+            thumbs,
             handle,
             waker: None,
             outputs,
             emit,
+            focus,
             config,
             view: Shared::new(CardView {
                 placeholder: String::new(),
@@ -158,6 +230,9 @@ impl Core {
                 scroll: 0.0,
             }),
             edit: Shared::new(None),
+            menu: Shared::new(None),
+            menu_result: None,
+            menu_serial: 0,
             flat: Shared::new(false),
             bus: Bus::default(),
             pane: Shared::new(PaneData::default()),
@@ -166,6 +241,7 @@ impl Core {
             pane_popup: None,
             pane_shown: None,
             effect: None,
+            tip: Tip::default(),
             me: Weak::new(),
             edit_serial: 0,
             popup: None,
@@ -304,6 +380,7 @@ impl Core {
                 Event::Record(record) => self.model.record(record, &mut self.daemon, now),
             }
         }
+        self.thumbs.take();
         for token in self.feedback.take() {
             self.model.feedback_begun(&token, &mut self.daemon);
         }
@@ -315,6 +392,18 @@ impl Core {
                 Msg::Pane(action) => self.preview.act(action),
                 Msg::Zoom(steps) => self.preview.zoom_by(steps),
                 Msg::ResetZoom => self.preview.reset_zoom(),
+                Msg::ClearHover(anchor) => self.tip.hovered(anchor, now),
+                Msg::View(view) => self.preview.set_view(view),
+                Msg::MenuOpen => {
+                    if let Some(result) = self.menu_result.take() {
+                        self.model.activate(result, None, now);
+                    }
+                }
+                Msg::MenuPin(pinned) => {
+                    if let Some(id) = self.menu_result.take().and_then(|result| result.desktop_id) {
+                        (self.emit)(events::DOCK_PIN, vec![Val::Text(id), Val::Bool(pinned)]);
+                    }
+                }
             }
         }
         for message in self.pane_bus.take() {
@@ -322,7 +411,13 @@ impl Core {
                 Msg::Pane(action) => self.preview.act(action),
                 Msg::Zoom(steps) => self.preview.zoom_by(steps),
                 Msg::ResetZoom => self.preview.reset_zoom(),
-                Msg::Text(_) | Msg::Reading(_) | Msg::TryAgain => {}
+                Msg::View(view) => self.preview.set_view(view),
+                Msg::Text(_)
+                | Msg::Reading(_)
+                | Msg::TryAgain
+                | Msg::ClearHover(_)
+                | Msg::MenuOpen
+                | Msg::MenuPin(_) => {}
             }
         }
         self.preview.pump();
@@ -333,6 +428,18 @@ impl Core {
             self.effect = None;
         }
         self.model.tick(&mut self.daemon, now);
+        let output = self
+            .output
+            .as_ref()
+            .map(|output| Rect::new(output.x, output.y, output.width, output.height));
+        self.tip.pump(
+            now,
+            &self.handle,
+            self.shown,
+            output,
+            &self.flat,
+            words::CLEAR_TIP,
+        );
         self.settle(now);
     }
 
@@ -363,6 +470,45 @@ impl Core {
         self.settle(now);
     }
 
+    /// The wheel turned at `point` of the card: a path line that runs past its room scrolls sideways (40 px a notch, as the QML's
+    /// `angleDelta / 3`), anything else scrolls the list.
+    pub fn wheel_at(&mut self, point: (f64, f64), notches: f64, now: Instant) {
+        let body = self.body_height();
+        if let Some(index) = self.model.subtitle_at(point, body) {
+            let overflow = crate::view::subtitle_overflow(&self.model, index);
+            if overflow > 0.0 {
+                self.model.scroll_path(index, notches * PATH_STEP, overflow);
+                self.settle(now);
+                return;
+            }
+        }
+        self.wheel(notches, now);
+    }
+
+    /// The menu's popup opened or closed (`appMenu.visible`): the rows stop hearing the pointer while it is up, and the field has
+    /// the focus again when it goes (`onVisibleChanged: focusSearchInput`).
+    pub fn set_menu_open(&mut self, open: bool) {
+        if self.model.menu_open() == open {
+            return;
+        }
+        self.model.set_menu_open(open);
+        if !open && self.model.is_open() {
+            self.act(FieldAction::Focus);
+        }
+    }
+
+    /// Where the card's top left is in global logical pixels, which is what the popups it opens are placed against.
+    pub fn card_origin(&self) -> Option<(f64, f64)> {
+        self.shown.map(|rect| (rect.x, rect.y))
+    }
+
+    /// Where the preview pane's top left is in global logical pixels, which is what the popups it opens are placed against.
+    pub fn pane_origin(&self) -> Option<(f64, f64)> {
+        let rest = self.pane_rect(self.shown?)?;
+        let top = self.pane_shown.map_or(rest.y, |shown| shown.y);
+        Some((rest.x, top))
+    }
+
     /// Whether a point of the card is over a row of the list (`None` when it is not over the list at all).
     pub fn over_list(&self, point: (f64, f64)) -> bool {
         self.model.row_at(point, self.body_height()).is_some()
@@ -378,7 +524,13 @@ impl Core {
             self.apply(out);
         }
         if self.model.is_open() {
-            let view = card_view(&mut self.model);
+            for row in self.model.rows() {
+                if let Some(path) = view::file_path(&row.result) {
+                    self.thumbs.request(path);
+                }
+            }
+            let thumbs = &self.thumbs;
+            let view = card_view(&mut self.model, &|path| thumbs.picture(path));
             self.view.set(view);
         }
         self.update_pane();
@@ -397,6 +549,7 @@ impl Core {
             }
             Out::DockEnd(id) => (self.emit)(events::DOCK_END, vec![Val::Text(id)]),
             Out::Close { launched } => {
+                self.tip.clear(&self.handle);
                 if let Some(id) = self.popup.take() {
                     self.handle.close_popup(id);
                 }
@@ -406,17 +559,48 @@ impl Core {
                 self.pane_shown = None;
                 self.preview.show(None);
                 (self.emit)(events::CLOSED, vec![Val::Text(events::PANEL.to_owned())]);
+                if let Some(launched) = &launched
+                    && matches!(
+                        launched.result.provider_id.as_str(),
+                        "web" | "web-suggestions"
+                    )
+                {
+                    // The card goes first: the compositor would otherwise give the keyboard back to the window under it.
+                    (self.focus)(&launched.result.title);
+                }
                 if let (Some(launched), Some(card)) = (launched, card) {
                     self.burst(&launched, card);
                 }
             }
-            Out::Preload(paths) => self.preview.preload(paths),
-            Out::AppMenu { .. } => {}
+            Out::Preload(paths) => {
+                let wanted = self.config.previews.prewarm(paths);
+                if !wanted.is_empty() {
+                    self.preview.preload(wanted);
+                }
+            }
+            Out::AppMenu { result, at } => {
+                self.tip.clear(&self.handle);
+                let pinned = result
+                    .desktop_id
+                    .as_deref()
+                    .is_some_and(crate::dock::is_pinned);
+                self.menu_serial += 1;
+                let output = self.output.as_ref().map_or((0.0, 0.0), |output| {
+                    (output.width as f32, output.height as f32)
+                });
+                self.menu_result = Some(result);
+                self.menu.set(Some(MenuAsk {
+                    serial: self.menu_serial,
+                    at: (at.0 as f32, at.1 as f32),
+                    pinned,
+                    output,
+                }));
+            }
         }
     }
 
     /// The icon a launched row had, as the burst draws it.
-    fn burst_icon(launched: &Launched) -> RowIcon {
+    fn burst_icon(&self, launched: &Launched) -> RowIcon {
         let result = &launched.result;
         if matches!(result.provider_id.as_str(), "web" | "web-suggestions") {
             return RowIcon::Symbolic("system-search-symbolic".to_owned());
@@ -425,6 +609,7 @@ impl Core {
             return RowIcon::File {
                 path: result.subtitle.clone(),
                 folder: result.kind == crate::protocol::Kind::Folder,
+                picture: self.thumbs.picture(&result.subtitle),
             };
         }
         match result.icon.as_str() {
@@ -444,7 +629,7 @@ impl Core {
         let side = f64::from(burst_edge(edge));
         let centre = (card.x + launched.from.0, card.y + launched.from.1);
         let rect = Rect::new(centre.0 - side / 2.0, centre.1 - side / 2.0, side, side);
-        let icon = Self::burst_icon(launched);
+        let icon = self.burst_icon(launched);
         let flat = self.flat.clone();
         let mut spec = PopupSpec::new("bingux-search-launch", rect, (side, side));
         spec.rect = Some(rect);
@@ -468,7 +653,15 @@ impl Core {
             .map(|result| (result.subtitle.clone(), result.title.clone()));
         self.preview.show(wanted.clone());
         if wanted.is_some() {
-            self.pane.set(self.preview.data());
+            let mut data = self.preview.data();
+            data.output = self.output.as_ref().map_or((0.0, 0.0), |output| {
+                (output.width as f32, output.height as f32)
+            });
+            if let RowIcon::File { path, picture, .. } = &mut data.icon {
+                self.thumbs.request(path);
+                *picture = self.thumbs.picture(path);
+            }
+            self.pane.set(data);
         }
         match (wanted.is_some(), self.pane_popup) {
             (true, None) => self.open_pane(),
@@ -531,7 +724,7 @@ impl Core {
         };
         let id = self.handle.open_popup_with(move || {
             let content =
-                PaneContent::new(data, bus, flat, (rect.width, rect.height), output.scale);
+                PaneContent::new(me, data, bus, flat, (rect.width, rect.height), output.scale);
             Some((spec, Box::new(content) as Box<dyn Content>))
         });
         if slide > 0.0 {
@@ -611,10 +804,16 @@ impl Core {
     pub fn next_due(&self) -> Option<Instant> {
         let moving = self.follow.map(|_| self.now + Duration::from_millis(16));
         let effect = self.effect.map(|(_, due)| due);
-        [self.model.next_due(), moving, effect]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.model.next_due(),
+            moving,
+            effect,
+            self.tip.next_due(),
+            self.preview.next_due(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// The hooks that say what became of the popup.
@@ -628,5 +827,81 @@ impl Core {
                 }
             })),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bingux_config::schema::Previews;
+    use serde_json::json;
+
+    /// The section as `bingux.toml` holds it, read the way the configuration reads it.
+    fn section(value: serde_json::Value) -> Previews {
+        serde_json::from_value(value).expect("a previews section")
+    }
+
+    #[test]
+    fn the_previews_section_gives_the_card_its_switches_and_the_size_limit() {
+        let defaults = PreviewPrefs::of(&Previews::default());
+        assert_eq!(
+            defaults,
+            PreviewPrefs {
+                enabled: true,
+                prewarm: true,
+                max_bytes: 20_000_000
+            }
+        );
+        let set = PreviewPrefs::of(&section(
+            json!({"enabled": false, "prewarm": false, "max_megabytes": 5}),
+        ));
+        assert_eq!(
+            set,
+            PreviewPrefs {
+                enabled: false,
+                prewarm: false,
+                max_bytes: 5_000_000
+            }
+        );
+    }
+
+    #[test]
+    fn the_size_limit_is_held_to_one_to_twenty_megabytes_as_the_worker_holds_it() {
+        let limit = |megabytes: i64| {
+            PreviewPrefs::of(&section(json!({"max_megabytes": megabytes}))).max_bytes
+        };
+        assert_eq!(limit(1), 1_000_000);
+        assert_eq!(limit(0), 1_000_000, "at least a megabyte");
+        assert_eq!(limit(-4), 1_000_000);
+        assert_eq!(limit(20), 20_000_000);
+        assert_eq!(limit(200), 20_000_000, "the worker's own cap");
+    }
+
+    #[test]
+    fn files_are_prepared_in_advance_only_when_asked_for_and_small_enough() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let (small, large, gone) = (
+            directory.path().join("small.txt"),
+            directory.path().join("large.txt"),
+            directory.path().join("gone.txt"),
+        );
+        std::fs::write(&small, vec![b'a'; 1_000]).expect("a file");
+        std::fs::File::create(&large)
+            .and_then(|file| file.set_len(1_000_001))
+            .expect("a large file");
+        let names = |paths: &[&std::path::PathBuf]| -> Vec<String> {
+            paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect()
+        };
+        let prefs = PreviewPrefs::of(&section(json!({"max_megabytes": 1})));
+        assert_eq!(
+            prefs.prewarm(names(&[&small, &large, &gone])),
+            names(&[&small]),
+            "the megabyte limit keeps the large file and the missing one out"
+        );
+        let off = PreviewPrefs::of(&section(json!({"prewarm": false})));
+        assert_eq!(off.prewarm(names(&[&small])), Vec::<String>::new());
     }
 }

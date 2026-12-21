@@ -26,7 +26,7 @@ use super::paint;
 use super::symbolic::symbolic_icon;
 use crate::app_icon::app_icon;
 use crate::controls::text_width;
-use crate::files::{FileIcon, FileKind, file_icon_view};
+use crate::files::{FileIcon, FileKind, cached_picture, file_icon_view};
 use crate::motion::{use_tween_curve, use_tween_with};
 use crate::style::desktop::{DESK_CAPTION, DESK_TEXT, DESK_TEXT_MEDIUM};
 use crate::style::*;
@@ -69,8 +69,13 @@ pub enum RowIcon {
     Symbolic(String),
     /// An application's full-colour icon, by the name of the icon theme.
     App(String),
-    /// A file or a folder: the icon the Files app shows for it.
-    File { path: String, folder: bool },
+    /// A file or a folder: the icon the Files app shows for it, or, when `picture` is set, the thumbnail the desktop's cache holds
+    /// (a PNG), with the icon showing until it is read.
+    File {
+        path: String,
+        folder: bool,
+        picture: Option<std::path::PathBuf>,
+    },
     /// A full-colour mark of an SVG that belongs to the owner (the web search engine's).
     Mark(&'static [u8]),
 }
@@ -317,10 +322,19 @@ pub(crate) fn picture_of(icon: &RowIcon, tokens: &crate::theme::Tokens, edge: f3
         RowIcon::App(name) => slot
             .child(app_icon(name.clone(), IconSize::App).edge(edge))
             .into_element(),
-        RowIcon::File { path, folder } => {
-            let icon = file_icon_of(path, *folder);
-            slot.child(file_icon_view(tokens, &icon, edge.round() as u16, false))
-                .into_element()
+        RowIcon::File {
+            path,
+            folder,
+            picture,
+        } => {
+            let px = edge.round() as u16;
+            let icon = file_icon_view(tokens, &file_icon_of(path, *folder), px, false);
+            match picture {
+                Some(png) => slot
+                    .child(cached_picture(tokens, png.clone(), px, icon))
+                    .into_element(),
+                None => slot.child(icon).into_element(),
+            }
         }
         RowIcon::Mark(bytes) => slot
             .child(

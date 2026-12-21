@@ -22,6 +22,7 @@ use crate::component::ComponentName;
 use super::bar::desk_icon_button;
 use super::paint;
 use super::symbolic::symbolic_icon;
+use super::tooltip::AnchorRect;
 use crate::controls::text_width;
 use crate::style::desktop::DESK_TEXT;
 use crate::style::*;
@@ -93,6 +94,7 @@ pub fn search_input(value: State<String>) -> SearchInput {
         actions: None,
         on_change: None,
         on_reading: None,
+        on_clear_hover: None,
     }
 }
 
@@ -110,6 +112,7 @@ pub struct SearchInput {
     actions: Option<State<Option<FieldAction>>>,
     on_change: Option<EventHandler<String>>,
     on_reading: Option<EventHandler<FieldReading>>,
+    on_clear_hover: Option<EventHandler<Option<AnchorRect>>>,
 }
 
 impl SearchInput {
@@ -165,6 +168,13 @@ impl SearchInput {
     /// Called when the caret, the selection, the focus or the length of the text changed.
     pub fn on_reading(mut self, on_reading: impl Into<EventHandler<FieldReading>>) -> Self {
         self.on_reading = Some(on_reading.into());
+        self
+    }
+
+    /// Told where the clear button is (in the field's window) when the pointer arrives at it, and `None` when it leaves: what an
+    /// owner needs to show the tooltip of [`crate::desktop::tooltip_bubble`] under it (`ShellTooltip` on `clearQueryButton`).
+    pub fn on_clear_hover(mut self, on_hover: impl Into<EventHandler<Option<AnchorRect>>>) -> Self {
+        self.on_clear_hover = Some(on_hover.into());
         self
     }
 }
@@ -327,22 +337,25 @@ impl Component for SearchInput {
 
         let clear_button = clear.then(|| {
             let on_change = self.on_change.clone();
+            let mut button =
+                desk_icon_button("edit-clear-symbolic", self.clear_label.clone(), move |()| {
+                    value.set(String::new());
+                    if let Some(on_change) = &on_change {
+                        on_change.call(String::new());
+                    }
+                })
+                .enabled(self.clear_enabled)
+                .refocus(id);
+            if let Some(on_hover) = self.on_clear_hover.clone() {
+                button = button.on_hover(on_hover);
+            }
             rect()
                 .position(
                     Position::new_absolute()
                         .top((height - 32.0) / 2.0)
                         .right(8.0),
                 )
-                .child(
-                    desk_icon_button("edit-clear-symbolic", self.clear_label.clone(), move |()| {
-                        value.set(String::new());
-                        if let Some(on_change) = &on_change {
-                            on_change.call(String::new());
-                        }
-                    })
-                    .enabled(self.clear_enabled)
-                    .refocus(id),
-                )
+                .child(button)
         });
 
         rect()

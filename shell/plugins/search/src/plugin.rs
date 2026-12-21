@@ -7,12 +7,14 @@ use bingux_shell_host::{Content, Handle, LateWaker, Nid, OutputInfo, Shell, Stag
 use gnoblin::config::Block;
 use gnoblin::{Gnoblin, Host, LogLevel, Val};
 
+use crate::browser::{self, Focus};
 use crate::content::CardContent;
-use crate::core::{Config, Core, Emit};
+use crate::core::{Config, Core, Emit, PreviewPrefs, Workers};
 use crate::daemon::Daemon;
 use crate::events;
 use crate::feedback::Feedback;
 use crate::preview_card::Controller;
+use crate::thumbs::{self, Thumbs};
 
 /// A whole number the config block holds.
 fn whole(block: &Block, name: &str, default: u32) -> u32 {
@@ -141,7 +143,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         ..Config::default()
     };
     if let Ok(loaded) = bingux_config::load() {
-        config.previews = loaded.config.previews.enabled;
+        config.previews = PreviewPrefs::of(&loaded.config.previews);
     }
     let late = LateWaker::new();
     let daemon = Daemon::connect(config.socket.clone(), late.clone());
@@ -155,6 +157,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             .as_deref(),
         late.clone(),
     );
+    let thumbs = Thumbs::start(late.clone(), thumbs::desktop());
     let host = g.host().clone();
     let events_g = g.clone();
     let emit: Emit = Rc::new(move |name, args| {
@@ -165,6 +168,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             );
         }
     });
+    let focus: Focus = browser::live(g);
     let search: Rc<RefCell<Option<Rc<Search>>>> = Rc::new(RefCell::new(None));
     let slot = Rc::clone(&search);
     let outputs_host = host.clone();
@@ -173,12 +177,16 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         let handle = shell.handle();
         let core = Core::new(
             config,
-            daemon,
-            feedback,
-            preview,
+            Workers {
+                daemon,
+                feedback,
+                preview,
+                thumbs,
+            },
             handle.clone(),
             Box::new(move || read_outputs(&outputs_host)),
             emit,
+            focus,
         );
         *slot.borrow_mut() = Some(Rc::new(Search::new(core, handle)));
     })?;
@@ -238,27 +246,32 @@ fn wire(g: &Gnoblin, search: &Rc<Search>) -> gnoblin::Result<()> {
     Ok(())
 }
 
-/// A shell on any stage can host the plugin; the contract tests make one.
+/// A shell on any stage can host the plugin; the contract tests make one. `emit` hears the events the plugin sends and
+/// `resolver` finds the pictures of files, where the compositor and the desktop's thumbnailers would.
 pub fn install<S: Stage>(
     shell: &mut Shell<S>,
     config: Config,
     daemon: Daemon,
     late: &LateWaker,
     outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
+    emit: Emit,
+    resolver: thumbs::Resolver,
 ) -> Search {
     shell.bind(late);
     let handle = shell.handle();
-    let feedback = Feedback::start(late.clone(), false);
-    let preview = Controller::new(None, late.clone());
-    let emit: Emit = Rc::new(|_, _| {});
+    let workers = Workers {
+        daemon,
+        feedback: Feedback::start(late.clone(), false),
+        preview: Controller::new(None, late.clone()),
+        thumbs: Thumbs::start(late.clone(), resolver),
+    };
     let core = Core::new(
         config,
-        daemon,
-        feedback,
-        preview,
+        workers,
         handle.clone(),
         outputs,
         emit,
+        browser::none(),
     );
     Search::new(core, handle)
 }

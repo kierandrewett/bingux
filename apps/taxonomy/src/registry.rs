@@ -2724,6 +2724,8 @@ pub static ENTRIES: &[Entry] = &[
             "PreviewPane",
             "PaneBody",
             "PanePage",
+            "PaneView",
+            "DbView",
             "PaneFact",
             "PaneAction",
             "search_preview",

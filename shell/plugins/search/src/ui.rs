@@ -8,12 +8,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    CARD_INSET, ChromeDraw, EDGE_INSET, FieldAction, FieldReading, PaneAction, RowKind,
-    desktop_scope, flat_desktop_scope, icon_burst, popup_card, search_input, search_preview,
-    search_row, state_message, symbolic_icon,
+    AnchorRect, CARD_INSET, ChromeDraw, DeskMenuAt, EDGE_INSET, FieldAction, FieldReading,
+    PaneAction, PaneView, RowKind, desk_menu, desk_menu_item, desktop_scope, flat_desktop_scope,
+    icon_burst, popup_card, search_input, search_preview, search_row, state_message, symbolic_icon,
 };
 use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::*;
+use bingux_ui::prelude::use_overlays;
 use bingux_ui::style::{
     Align, DESK_CAPTION, DESK_CAPTION_STRONG, DeskPaint, IconSize, Paint, S0_5, S1, S2, Tw,
     flex_col, flex_row, gap, items,
@@ -40,6 +41,14 @@ pub enum Msg {
     Zoom(f64),
     /// Ctrl+0.
     ResetZoom,
+    /// The pointer arrived at the clear button (its box in the card) or left it.
+    ClearHover(Option<AnchorRect>),
+    /// The preview pane's viewport scrolled or changed size.
+    View(PaneView),
+    /// "Open" of the application menu was chosen.
+    MenuOpen,
+    /// "Pin to dock" (`true`) or "Unpin from dock" (`false`) of the application menu was chosen.
+    MenuPin(bool),
 }
 
 /// Where the tree's messages wait for the next turn of the plugin.
@@ -62,6 +71,17 @@ impl PartialEq for Bus {
     }
 }
 
+/// A request for the application menu: where it opens in the card, what its second row says, and how big the output is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuAsk {
+    /// Numbers the requests, so that the same place twice is two menus.
+    pub serial: u64,
+    pub at: (f32, f32),
+    /// The application is on the dock: the row says "Unpin from dock".
+    pub pinned: bool,
+    pub output: (f32, f32),
+}
+
 /// An action for the input, numbered so that the same action twice is two.
 pub type Edit = Option<(u64, FieldAction)>;
 
@@ -69,6 +89,7 @@ pub type Edit = Option<(u64, FieldAction)>;
 pub fn root(
     view: Shared<CardView>,
     edit: Shared<Edit>,
+    menu: Shared<Option<MenuAsk>>,
     bus: Bus,
     flat: Shared<bool>,
     width: f32,
@@ -76,6 +97,7 @@ pub fn root(
     let card = Card {
         view: view.use_value(),
         edit: edit.use_value(),
+        menu: menu.use_value(),
         bus,
         width,
     };
@@ -90,6 +112,7 @@ pub fn root(
 struct Card {
     view: CardView,
     edit: Edit,
+    menu: Option<MenuAsk>,
     bus: Bus,
     width: f32,
 }
@@ -99,16 +122,33 @@ impl Component for Card {
         let tokens = bingux_ui::surface::use_tokens();
         let query = use_state(String::new);
         let actions = use_state::<Option<FieldAction>>(|| None);
-        let serial = self.edit.as_ref().map(|(serial, _)| *serial);
-        let edit = self.edit.clone();
-        use_side_effect_with_deps(&serial, move |_| {
+        // The callback is made once, with the first render's captures: what it acts on is what the dependency carries.
+        use_side_effect_with_deps(&self.edit.clone(), move |edit: &Edit| {
             if let Some((_, action)) = edit.clone() {
                 let mut actions = actions;
                 actions.set(Some(action));
             }
         });
+        let overlays = use_overlays();
+        let menu_bus = self.bus.clone();
+        use_side_effect_with_deps(&self.menu.clone(), move |ask: &Option<MenuAsk>| {
+            if let Some(ask) = ask.clone() {
+                let (open, pin) = (menu_bus.clone(), menu_bus.clone());
+                let pinned = ask.pinned;
+                let menu = desk_menu(vec![
+                    desk_menu_item(words::OPEN, move |()| open.push(Msg::MenuOpen)),
+                    desk_menu_item(if pinned { words::UNPIN } else { words::PIN }, move |()| {
+                        pin.push(Msg::MenuPin(!pinned))
+                    }),
+                ])
+                .output(ask.output.0, ask.output.1)
+                .name(words::APPLICATION_MENU);
+                overlays.show_desk_menu(DeskMenuAt::Desktop(ask.at), menu);
+            }
+        });
         let typed = self.bus.clone();
         let read = self.bus.clone();
+        let hover = self.bus.clone();
         let input = search_input(query)
             .placeholder(self.view.placeholder.clone())
             .hint(self.view.hint.clone())
@@ -118,7 +158,8 @@ impl Component for Card {
             .read_only(self.view.read_only)
             .actions(actions)
             .on_change(move |text: String| typed.push(Msg::Text(text)))
-            .on_reading(move |reading: FieldReading| read.push(Msg::Reading(reading)));
+            .on_reading(move |reading: FieldReading| read.push(Msg::Reading(reading)))
+            .on_clear_hover(move |anchor: Option<AnchorRect>| hover.push(Msg::ClearHover(anchor)));
         let mut column = rect()
             .width(Size::fill())
             .tw(&tokens, &[flex_col(), gap(S1)])
@@ -207,6 +248,9 @@ fn row_box(row: &RowView, tokens: &bingux_ui::theme::Tokens) -> Element {
     if let Some(rest) = &row.rest_subtitle {
         face = face.rest_subtitle(rest.clone());
     }
+    if let Some(offset) = row.subtitle_offset {
+        face = face.subtitle_scrolled(offset);
+    }
     slot = slot.child(
         rect()
             .position(Position::new_absolute().top(header).left(0.0))
@@ -269,6 +313,7 @@ impl Component for Pane {
     fn render(&self) -> impl IntoElement {
         let data = &self.data;
         let bus = self.bus.clone();
+        let scrolled = self.bus.clone();
         let pane = search_preview(data.title.clone())
             .icon(data.icon.clone())
             .summary(data.summary.clone())
@@ -280,6 +325,10 @@ impl Component for Pane {
             .information_open(data.information_open)
             .controls_enabled(data.controls_enabled)
             .height(self.size.1 - 2.0)
+            .file(data.file.clone())
+            .switching(data.switching)
+            .output(data.output.0, data.output.1)
+            .on_view(move |view: PaneView| scrolled.push(Msg::View(view)))
             .on_action(move |action: PaneAction| bus.push(Msg::Pane(action)));
         popup_card(pane)
             .draw(ChromeDraw::Host)

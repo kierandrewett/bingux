@@ -18,6 +18,8 @@ path = "src/main.rs"
 [dependencies]
 bingux-shell-host = { path = "../../host", features = ["embed"] }
 bingux-ui.workspace = true
+# The thumbnails of file rows: the desktop cache and the installed thumbnailers.
+bingux-files = { path = "../../../crates/files" }
 bingux-search-wire = { path = "../search-wire" }
 # `previews.enabled`, `previews.prewarm` and `previews.max_megabytes`, read as `bingux-config dump` gives them to the helper.
 bingux-config = { path = "../../../crates/config" }

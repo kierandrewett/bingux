@@ -1,6 +1,7 @@
 //! What the card shows, as plain data the tree draws: the model's state turned into rows with their icons, runs and labels.
 
-use bingux_ui::controls::text_width;
+use std::path::PathBuf;
+
 use bingux_ui::desktop::{MarqueeRun, RowIcon, RowKind, RowPreview, StateTone};
 use bingux_ui::style::{DESK_CAPTION, DESK_TEXT_MEDIUM};
 use bingux_ui::typography::TextStyle;
@@ -9,7 +10,7 @@ use crate::groups;
 use crate::layout::{self, Area};
 use crate::mask;
 use crate::model::{Body, Model, Row};
-use crate::protocol::Kind;
+use crate::protocol::{Kind, SearchResult};
 use crate::words;
 
 /// The search engine's mark at a web row (`icons/duckduckgo.svg`).
@@ -52,6 +53,8 @@ pub struct RowView {
     pub title: Vec<MarqueeRun>,
     pub subtitle: Vec<MarqueeRun>,
     pub rest_subtitle: Option<Vec<MarqueeRun>>,
+    /// How far the wheel scrolled the path line, when it did.
+    pub subtitle_offset: Option<f32>,
     pub provider: String,
     pub engine: String,
     pub selected: bool,
@@ -119,13 +122,19 @@ pub fn body_view(model: &Model) -> Option<BodyView> {
     })
 }
 
-/// The icon a row shows (`SearchResult.activationIconSource`).
-fn icon_of(row: &Row) -> RowIcon {
+/// The path of the file a result stands for, when it is one: a result of the files provider whose subtitle is an absolute path.
+pub fn file_path(result: &SearchResult) -> Option<&str> {
+    (result.provider_id == "files"
+        && matches!(result.kind, Kind::File | Kind::Folder)
+        && result.subtitle.starts_with('/'))
+    .then_some(result.subtitle.as_str())
+}
+
+/// The icon a row shows (`SearchResult.activationIconSource`), with the picture of a file where `picture` has one.
+fn icon_of(row: &Row, picture: &dyn Fn(&str) -> Option<PathBuf>) -> RowIcon {
     let result = &row.result;
     let web = matches!(result.provider_id.as_str(), "web" | "web-suggestions");
-    let file = result.provider_id == "files"
-        && matches!(result.kind, Kind::File | Kind::Folder)
-        && result.subtitle.starts_with('/');
+    let file = file_path(result).is_some();
     let featured = matches!(row.kind, RowKind::Calculation | RowKind::Weather);
     let default = match result.kind {
         Kind::Application => "application-x-executable",
@@ -144,6 +153,7 @@ fn icon_of(row: &Row) -> RowIcon {
         return RowIcon::File {
             path: result.subtitle.clone(),
             folder: result.kind == Kind::Folder,
+            picture: picture(&result.subtitle),
         };
     }
     let name = if result.icon.is_empty() {
@@ -171,8 +181,27 @@ fn subtitle_width(area: &Area, reserve: f64) -> f32 {
     (inner - 14.0 - 34.0 - 12.0 - reserve).max(0.0) as f32
 }
 
+/// How far the path line of row `index` runs past its room, as the wheel may scroll it (`MarqueeText.overflow`).
+pub fn subtitle_overflow(model: &Model, index: usize) -> f64 {
+    let Some(row) = model.rows().get(index) else {
+        return 0.0;
+    };
+    if row.kind != RowKind::Standard {
+        return 0.0;
+    }
+    let previewable = model.selected() == Some(index) && model.can_preview(&row.result);
+    let reserve = if previewable {
+        f64::from(bingux_ui::desktop::PREVIEW_RESERVE)
+    } else {
+        34.0
+    };
+    let runs = mask::highlighted(&row.result.subtitle, model.text());
+    let width = bingux_ui::desktop::run_width(&runs, DESK_CAPTION);
+    f64::from((width - subtitle_width(&model.area(), reserve)).max(0.0))
+}
+
 /// What the card draws for the model's state. The model claims the chevron entrance of the selected row.
-pub fn card_view(model: &mut Model) -> CardView {
+pub fn card_view(model: &mut Model, picture: &dyn Fn(&str) -> Option<PathBuf>) -> CardView {
     let entering = model
         .selected()
         .filter(|selected| model.claim_chevron(*selected));
@@ -188,6 +217,7 @@ pub fn card_view(model: &mut Model) -> CardView {
     } else {
         words::PREVIEW
     };
+    let path_offset = selected.and_then(|index| model.path_offset(index));
     let mut rows = Vec::with_capacity(model.rows().len());
     for (index, row) in model.rows().iter().enumerate() {
         let result = &row.result;
@@ -217,10 +247,13 @@ pub fn card_view(model: &mut Model) -> CardView {
             id: result.result_id.clone(),
             header: row.first_in_group.then(|| groups::label(&row.group)),
             kind: row.kind,
-            icon: icon_of(row),
+            icon: icon_of(row, picture),
             title,
             subtitle,
             rest_subtitle: rest,
+            subtitle_offset: path_offset
+                .filter(|_| is_selected)
+                .map(|offset| offset as f32),
             provider: words::provider_label(&result.provider_id),
             engine: words::ENGINE.to_owned(),
             selected: is_selected,

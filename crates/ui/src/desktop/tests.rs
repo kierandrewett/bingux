@@ -2877,3 +2877,355 @@ fn the_input_row_is_52_px_with_a_glyph_a_placeholder_and_a_clear_button_with_tex
         typed.show("typed");
     }
 }
+
+// ---- The launcher's preview pane ------------------------------------------
+
+/// The size of the preview pane's specimen: the card's 500 px and 480 px, and the stage's room round it.
+const PANE_SIZE: (f32, f32) = (500.0 + 2.0 * M, 480.0 + 2.0 * M);
+
+thread_local! {
+    /// What the specimen's controls said, for the tests that press them.
+    static PANE_SAID: std::cell::RefCell<Vec<PaneAction>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn pane_said() -> Vec<PaneAction> {
+    PANE_SAID.with(|said| said.borrow().clone())
+}
+
+fn pane(body: PaneBody, light: bool) -> Element {
+    PANE_SAID.with(|said| said.borrow_mut().clear());
+    // The pane opens its table chooser through the window's overlays, and its picture through the window.
+    crate::window::WindowHost::new(crate::shell::overlays::OverlayHost::new(
+        rect().width(Size::px(500.0)).child(
+            search_preview("notes.txt")
+                .body(body)
+                .light(light)
+                .controls_enabled(true)
+                .output(1920.0, 1080.0)
+                .on_action(|action: PaneAction| {
+                    PANE_SAID.with(|said| said.borrow_mut().push(action))
+                }),
+        ),
+    ))
+    .into_element()
+}
+
+fn pane_message_dark() -> Element {
+    pane(PaneBody::Message("Nothing to show".to_owned()), false)
+}
+
+fn pane_message_light() -> Element {
+    pane(PaneBody::Message("Nothing to show".to_owned()), true)
+}
+
+/// The most that any two samples of a block of the frame differ by, over every channel.
+fn spread(shot: &mut Shot, from: (f32, f32), size: (f32, f32)) -> u8 {
+    let (mut low, mut high) = (255_u8, 0_u8);
+    let mut y = from.1;
+    while y < from.1 + size.1 {
+        let mut x = from.0;
+        while x < from.0 + size.0 {
+            let colour = shot.at(x, y);
+            for channel in [colour.r(), colour.g(), colour.b()] {
+                low = low.min(channel);
+                high = high.max(channel);
+            }
+            x += 1.0;
+        }
+        y += 1.0;
+    }
+    high - low
+}
+
+/// `SearchPreview.qml:262-280`: the viewport is `#222222` (`#f4f4f4` in the light look) under a tiled noise texture, so it is
+/// near that colour but not flat.
+#[test]
+fn the_preview_viewport_is_a_flat_colour_under_a_noise_texture() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2]] {
+        for (build, base) in [
+            (pane_message_dark as fn() -> Element, 0x22_u8),
+            (pane_message_light, 0xf4),
+        ] {
+            let mut shot = render(
+                "search-preview-noise",
+                build,
+                PANE_SIZE,
+                scale,
+                scheme,
+                flat,
+            );
+            // The top left corner of the viewport, clear of the centred message: under the header (52) and its rule.
+            let from = (M + 24.0, M + 52.0 + 8.0);
+            let spread = spread(&mut shot, from, (96.0, 96.0));
+            let sample = shot.at(from.0 + 40.0, from.1 + 40.0);
+            for channel in [sample.r(), sample.g(), sample.b()] {
+                assert!(
+                    channel.abs_diff(base) <= 0x30,
+                    "the viewport stays near {base:#x}, got {channel:#x}"
+                );
+            }
+            assert!(
+                spread >= 1,
+                "{} the noise tiles change the pixels",
+                if base == 0x22 { "dark" } else { "light" }
+            );
+            shot.show(if base == 0x22 {
+                "noise-dark"
+            } else {
+                "noise-light"
+            });
+        }
+    }
+}
+
+/// A page 1400 px wide and 200 px high, with a message instead of the picture, centred in the page 8 + 700 px from the left.
+fn pane_wide() -> Element {
+    pane(
+        PaneBody::Pages {
+            pages: vec![PanePage {
+                key: "wide".to_owned(),
+                width: 1400.0,
+                height: 200.0,
+                shown_width: 1400.0,
+                image: None,
+                error: Some("FAR RIGHT".to_owned()),
+            }],
+            sheets: true,
+        },
+        false,
+    )
+}
+
+/// Whether any pixel of the viewport differs from its colour by more than the noise: something is drawn there.
+fn ink_in_viewport(shot: &mut Shot, base: Color) -> bool {
+    let mut y = M + 52.0 + 4.0;
+    while y < M + 52.0 + 200.0 {
+        let mut x = M + 4.0;
+        while x < M + 480.0 {
+            if !close(shot.at(x, y), base, 0x50) {
+                return true;
+            }
+            x += 2.0;
+        }
+        y += 2.0;
+    }
+    false
+}
+
+/// `SearchPreview.qml:97-105`, `:240`: a zoomed page wider than the viewport pans sideways, so its far side can be seen.
+#[test]
+fn a_page_wider_than_the_viewport_pans_sideways() {
+    let mut shot = render(
+        "search-preview-pan",
+        pane_wide,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let base = Color::from_rgb(0x22, 0x22, 0x22);
+    assert!(
+        !ink_in_viewport(&mut shot, base),
+        "the middle of the page, where its message is, is 700 px along and out of the viewport"
+    );
+    // The wheel with Shift down moves a scroll view sideways: 600 px takes the middle of the page into view.
+    for _ in 0..12 {
+        shot.shot
+            .runner()
+            .scroll(((M + 250.0).into(), (M + 200.0).into()), (-50.0, 0.0));
+        shot.shot.settle(Duration::from_millis(100));
+    }
+    assert!(
+        ink_in_viewport(&mut shot, base),
+        "after panning right the page's middle is in view"
+    );
+    shot.show("pan");
+}
+
+fn db_view() -> DbView {
+    DbView {
+        tables: vec!["users".to_owned(), "orders".to_owned()],
+        table: "users".to_owned(),
+        columns: vec!["id".to_owned(), "name".to_owned()],
+        rows: vec![
+            vec!["1".to_owned(), "Ada".to_owned()],
+            vec!["2".to_owned(), "Grace".to_owned()],
+        ],
+        offset: 0,
+        has_more: true,
+        loading: false,
+        error: String::new(),
+    }
+}
+
+fn pane_database() -> Element {
+    pane(PaneBody::Database(db_view()), false)
+}
+
+fn pane_database_second_page() -> Element {
+    pane(
+        PaneBody::Database(DbView {
+            offset: 100,
+            has_more: false,
+            ..db_view()
+        }),
+        false,
+    )
+}
+
+/// `PreviewDatabase.qml`: a chooser of the table, the heading row and the rows, a "Rows" line and two paging buttons that are
+/// live only where a page exists.
+#[test]
+fn a_database_pane_shows_its_table_and_pages_with_the_buttons_that_apply() {
+    let mut shot = render(
+        "search-preview-db",
+        pane_database,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    for text in ["users", "id", "name", "Ada", "Grace", "Rows 1"] {
+        assert!(shot.shot.hover_text(text), "the pane shows {text:?}");
+    }
+    assert!(shot.shot.click_text("Previous"));
+    assert_eq!(
+        pane_said(),
+        Vec::<PaneAction>::new(),
+        "there is no page before the first"
+    );
+    assert!(shot.shot.click_text("Next"));
+    assert_eq!(pane_said(), vec![PaneAction::NextRows]);
+    shot.show("database");
+    let mut later = render(
+        "search-preview-db",
+        pane_database_second_page,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    assert!(
+        later.shot.hover_text("Rows 101"),
+        "the line counts from the page's first row"
+    );
+    assert!(later.shot.click_text("Next"));
+    assert_eq!(
+        pane_said(),
+        Vec::<PaneAction>::new(),
+        "there is no page after the last"
+    );
+    assert!(later.shot.click_text("Previous"));
+    assert_eq!(pane_said(), vec![PaneAction::PreviousRows]);
+}
+
+/// The chooser opens a menu of the tables, with the shown one checked, and a choice says which by its place.
+#[test]
+fn the_database_chooser_lists_the_tables_and_says_which_was_chosen() {
+    let mut shot = render(
+        "search-preview-db-menu",
+        pane_database,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    assert!(
+        shot.shot.click_component("DatabaseTable"),
+        "the chooser is there"
+    );
+    shot.shot.settle(Duration::from_millis(400));
+    assert!(
+        shot.shot.hover_text("orders"),
+        "the menu lists the other table"
+    );
+    shot.show("database-menu");
+    assert!(shot.shot.click_text("orders"));
+    assert_eq!(pane_said(), vec![PaneAction::Table(1)]);
+}
+
+// ---- A file row with the picture the thumbnail cache holds -----------------
+
+/// A solid red PNG of 16 px, written once: what stands in for a thumbnail in the cache.
+fn red_picture() -> std::path::PathBuf {
+    static PICTURE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PICTURE
+        .get_or_init(|| {
+            let mut shot = Snapshot::with_scale(
+                || {
+                    rect()
+                        .expanded()
+                        .background(Color::from_rgb(200, 30, 30))
+                        .into_element()
+                },
+                (16.0, 16.0),
+                1.0,
+            );
+            shot.settle(Duration::from_millis(100));
+            let path =
+                std::env::temp_dir().join(format!("bingux-row-picture-{}.png", std::process::id()));
+            std::fs::write(&path, shot.runner().render()).expect("the picture is written");
+            path
+        })
+        .clone()
+}
+
+fn file_row(picture: Option<std::path::PathBuf>) -> Element {
+    let row = search_row(RowKind::Standard)
+        .icon(RowIcon::File {
+            path: "/home/someone/photo.png".to_owned(),
+            folder: false,
+            picture,
+        })
+        .title(runs("photo.png"))
+        .subtitle(runs("/home/someone/photo.png"));
+    crate::window::WindowHost::new(rect().width(Size::px(648.0)).child(row)).into_element()
+}
+
+fn file_row_with_picture() -> Element {
+    file_row(Some(red_picture()))
+}
+
+fn file_row_with_icon() -> Element {
+    file_row(None)
+}
+
+/// The 34 px icon slot of a row is 14 px in: a picture the cache holds fills it, and a row without one shows the file type's
+/// icon.
+#[test]
+fn a_file_row_shows_the_picture_from_the_cache_in_its_icon_slot() {
+    let centre = (M + 14.0 + 17.0, M + 25.0);
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2]] {
+        let mut with = render(
+            "search-file-row",
+            file_row_with_picture,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        assert!(
+            close(
+                with.at(centre.0, centre.1),
+                Color::from_rgb(200, 30, 30),
+                12
+            ),
+            "the picture is in the slot"
+        );
+        with.show("picture");
+        let mut without = render(
+            "search-file-row",
+            file_row_with_icon,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let seen = without.at(centre.0, centre.1);
+        assert!(
+            !close(seen, Color::from_rgb(200, 30, 30), 60),
+            "without a picture the slot shows the file type's icon, not the picture"
+        );
+        without.show("icon");
+    }
+}

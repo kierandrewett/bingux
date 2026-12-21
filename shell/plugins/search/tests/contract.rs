@@ -6,19 +6,23 @@
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use bingux_shell_host::{LateWaker, Nid, OutputInfo, Stage};
-use bingux_shell_search::core::Config;
+use bingux_shell_search::core::{Config, Emit};
 use bingux_shell_search::daemon::Daemon;
 use bingux_shell_search::layout::Area;
 use bingux_shell_search::plugin::{Search, install};
+use bingux_shell_search::thumbs::Resolver;
+use gnoblin::Val;
 use serde_json::{Value, json};
 use support::Rig;
 
@@ -48,7 +52,14 @@ fn app(id: &str, title: &str, score: f64) -> Value {
     })
 }
 
-/// A daemon on `socket`: `fi` finds three applications, anything else nothing; it answers an activation.
+fn a_file(id: &str, path: &str, score: f64) -> Value {
+    json!({
+        "resultId": id, "providerId": "files", "kind": "file",
+        "title": path.rsplit('/').next().unwrap_or(path), "subtitle": path, "icon": "", "score": score,
+    })
+}
+
+/// A daemon on `socket`: `fi` finds three applications, `ph` a picture file, anything else nothing; it answers an activation.
 fn serve(socket: PathBuf) -> (Heard, Arc<AtomicBool>) {
     let listener = UnixListener::bind(&socket).expect("a socket");
     let heard = Heard::default();
@@ -77,14 +88,14 @@ fn serve(socket: PathBuf) -> (Heard, Arc<AtomicBool>) {
                     let id = message["requestId"].as_str().unwrap_or("x").to_owned();
                     let reply = match message["type"].as_str() {
                         Some("query") => {
-                            let results = if message["query"] == "fi" {
-                                vec![
+                            let results = match message["query"].as_str() {
+                                Some("fi") => vec![
                                     app("files", "Files", 0.95),
                                     app("firefox", "Firefox", 0.9),
                                     app("fonts", "Fonts", 0.8),
-                                ]
-                            } else {
-                                Vec::new()
+                                ],
+                                Some("ph") => vec![a_file("photo", "/srv/pictures/photo.png", 0.9)],
+                                _ => Vec::new(),
                             };
                             Some(
                                 json!({"protocolVersion": 1, "type": "results", "requestId": id,
@@ -106,10 +117,14 @@ fn serve(socket: PathBuf) -> (Heard, Arc<AtomicBool>) {
     (heard, stop)
 }
 
+/// The events the plugin sent, by name and arguments.
+type Sent = Rc<RefCell<Vec<(String, Vec<Val>)>>>;
+
 struct Fixture {
     rig: Rig,
     search: Search,
     heard: Heard,
+    sent: Sent,
     _directory: tempfile::TempDir,
 }
 
@@ -128,6 +143,11 @@ fn outputs() -> Vec<OutputInfo> {
 }
 
 fn fixture(with_daemon: bool) -> Fixture {
+    fixture_finding(with_daemon, Arc::new(|_| None))
+}
+
+/// A fixture whose thumbnails are what `resolver` says.
+fn fixture_finding(with_daemon: bool, resolver: Resolver) -> Fixture {
     let directory = tempfile::tempdir().expect("a directory");
     let socket = directory.path().join("search-v1.sock");
     let heard = if with_daemon {
@@ -142,7 +162,18 @@ fn fixture(with_daemon: bool) -> Fixture {
         socket: Some(socket),
         ..Config::default()
     };
-    let search = install(&mut rig.shell, config, daemon, &late, Box::new(outputs));
+    let sent = Sent::default();
+    let record = Rc::clone(&sent);
+    let emit: Emit = Rc::new(move |name, args| record.borrow_mut().push((name.to_owned(), args)));
+    let search = install(
+        &mut rig.shell,
+        config,
+        daemon,
+        &late,
+        Box::new(outputs),
+        emit,
+        resolver,
+    );
     rig.start();
     // The daemon connects on its own thread: let it.
     for _ in 0..40 {
@@ -153,6 +184,7 @@ fn fixture(with_daemon: bool) -> Fixture {
         rig,
         search,
         heard,
+        sent,
         _directory: directory,
     }
 }
@@ -189,7 +221,19 @@ impl Fixture {
                 return;
             }
         }
-        panic!("{what}: {:?}", self.heard.lines());
+        panic!(
+            "{what}: heard {:?}; {} popups; warnings {:?}; log {:?}",
+            self.heard.lines(),
+            self.rig.shell.open_popups().len(),
+            self.rig.warnings(),
+            self.rig
+                .stage()
+                .log_lines()
+                .iter()
+                .rev()
+                .take(5)
+                .collect::<Vec<_>>()
+        );
     }
 }
 
@@ -342,4 +386,138 @@ fn a_card_that_is_idle_writes_no_pixels() {
         fixture.rig.advance(Duration::from_millis(100));
     }
     assert_eq!(fixture.rig.stage().picture_writes(node), before);
+}
+
+/// Presses and releases a key on the card's node.
+fn tap(fixture: &mut Fixture, node: Nid, key: &str) {
+    fixture.rig.comp.key(node.0, key, "", true);
+    fixture.rig.comp.key(node.0, key, "", false);
+    fixture.rig.advance(Duration::from_millis(30));
+}
+
+/// The card with the rows of `fi` on it and the first one selected.
+fn card_with_applications(fixture: &mut Fixture) -> Nid {
+    fixture.search.open(None);
+    let node = fixture.card();
+    fixture.type_text(node, "fi");
+    fixture.until("the rows", move |rig| {
+        rig.comp.number(node.0, "height") >= 246.0
+    });
+    node
+}
+
+fn pins(fixture: &Fixture) -> Vec<(String, bool)> {
+    fixture
+        .sent
+        .borrow()
+        .iter()
+        .filter(|(name, _)| name == "bingux.dock.pin")
+        .filter_map(|(_, args)| match args.as_slice() {
+            [Val::Text(id), Val::Bool(pinned)] => Some((id.clone(), *pinned)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_menu_key_opens_the_application_menu_and_pin_to_dock_asks_the_dock() {
+    let mut fixture = fixture(true);
+    let node = card_with_applications(&mut fixture);
+    tap(&mut fixture, node, "Menu");
+    fixture.until("the menu opened beside the card", |rig| {
+        rig.shell.open_popups().len() == 2
+    });
+    // Down lights "Open", the next "Pin to dock" (nothing is pinned on a fresh configuration), Return takes it.
+    tap(&mut fixture, node, "Down");
+    tap(&mut fixture, node, "Down");
+    tap(&mut fixture, node, "Return");
+    let sent = Rc::clone(&fixture.sent);
+    fixture.until("the dock was asked", move |_| {
+        sent.borrow()
+            .iter()
+            .any(|(name, _)| name == "bingux.dock.pin")
+    });
+    assert_eq!(
+        pins(&fixture),
+        vec![("files.desktop".to_owned(), true)],
+        "the first row's application, to be pinned"
+    );
+    fixture.until("the menu closed and the card stayed", |rig| {
+        rig.shell.open_popups().len() == 1
+    });
+    assert!(
+        fixture.heard.of("activate").is_empty(),
+        "choosing a pin does not open the application"
+    );
+}
+
+#[test]
+fn open_in_the_application_menu_activates_the_row_and_escape_closes_the_menu_only() {
+    let mut fixture = fixture(true);
+    let node = card_with_applications(&mut fixture);
+    tap(&mut fixture, node, "Menu");
+    fixture.until("the menu opened", |rig| rig.shell.open_popups().len() == 2);
+    tap(&mut fixture, node, "Escape");
+    fixture.until("the menu closed", |rig| rig.shell.open_popups().len() == 1);
+    fixture.settle();
+    assert_eq!(
+        fixture.rig.shell.open_popups().len(),
+        1,
+        "Escape did not take the card with it"
+    );
+    tap(&mut fixture, node, "Menu");
+    fixture.until("the menu opened again", |rig| {
+        rig.shell.open_popups().len() == 2
+    });
+    tap(&mut fixture, node, "Down");
+    tap(&mut fixture, node, "Return");
+    let heard = fixture.heard.clone();
+    fixture.until("the application was asked for", move |_| {
+        !heard.of("activate").is_empty()
+    });
+    assert_eq!(fixture.heard.of("activate")[0]["resultId"], "files");
+}
+
+#[test]
+fn a_file_row_asks_for_its_picture_once_and_the_card_repaints_when_it_arrives() {
+    let asked = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let released = Arc::new(AtomicBool::new(false));
+    let (record, gate) = (Arc::clone(&asked), Arc::clone(&released));
+    let resolver: Resolver = Arc::new(move |path| {
+        record.lock().expect("lock").push(path.to_path_buf());
+        // The picture is made on the thumbnailer's own time: hold it back until the test has looked at the card without it.
+        for _ in 0..1000 {
+            if gate.load(Ordering::SeqCst) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Some(path.to_path_buf())
+    });
+    let mut fixture = fixture_finding(true, resolver);
+    fixture.search.open(None);
+    let node = fixture.card();
+    fixture.type_text(node, "ph");
+    // 6 + 52 + 4 + (24 + 50) + 6
+    fixture.until("the file row", move |rig| {
+        rig.comp.number(node.0, "height") >= 142.0
+    });
+    fixture.settle();
+    let before = fixture.rig.stage().picture_writes(node);
+    assert_eq!(
+        asked.lock().expect("lock").clone(),
+        vec![PathBuf::from("/srv/pictures/photo.png")],
+        "the row asked for the file's picture, once"
+    );
+    released.store(true, Ordering::SeqCst);
+    fixture.until("the card repainted with the picture", move |rig| {
+        rig.stage().picture_writes(node) > before
+    });
+    fixture.settle();
+    assert_eq!(
+        asked.lock().expect("lock").len(),
+        1,
+        "a settled file is not asked for again"
+    );
+    assert_eq!(fixture.rig.warnings(), Vec::<String>::new());
 }

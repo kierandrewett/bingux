@@ -17,9 +17,11 @@
 //! (`bingux.panel.request`) and by the exports `search::open`, `search::close`, `search::toggle` and `search::query`; it closes on
 //! Escape, a press outside it, another panel opening and a successful activation.
 
+pub mod browser;
 pub mod content;
 pub mod core;
 pub mod daemon;
+pub mod dock;
 pub mod events;
 pub mod feedback;
 pub mod groups;
@@ -31,6 +33,8 @@ pub mod plugin;
 pub mod preview;
 pub mod preview_card;
 pub mod protocol;
+pub mod thumbs;
+pub mod tip;
 pub mod ui;
 pub mod view;
 pub mod words;

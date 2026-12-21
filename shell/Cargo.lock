@@ -465,6 +465,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "bingux-config",
+ "bingux-files",
  "bingux-search-wire",
  "bingux-shell-host",
  "bingux-ui",

@@ -10,6 +10,7 @@
 use std::time::{Duration, Instant};
 
 use bingux_ui::desktop::{FieldAction, FieldReading, RowKind};
+use bingux_ui::style::{DESK_CAPTION, DESK_TEXT_MEDIUM, SizeClass};
 
 use crate::daemon::{State as Connection, Wire};
 use crate::groups;
@@ -214,6 +215,8 @@ pub struct Model {
     /// The card is moving or the list is scrolling: the rows do not hear the pointer.
     blocked: bool,
     menu_open: bool,
+    /// The path of a row the wheel scrolled: the row's index and id, and how far (`MarqueeText.scrollBy`).
+    path_scroll: Option<(usize, String, f64)>,
     out: Vec<Out>,
     preload_due: Option<Instant>,
     previews_enabled: bool,
@@ -287,6 +290,7 @@ impl Model {
             pointer: Pointer::default(),
             blocked: false,
             menu_open: false,
+            path_scroll: None,
             out: Vec::new(),
             preload_due: None,
             previews_enabled,
@@ -1122,6 +1126,62 @@ impl Model {
             return;
         }
         self.scroll_to(self.scroll + notches * WHEEL_STEP);
+    }
+
+    /// The row whose path line is under `point`, when it has a path line (`rowMouse.onWheel`: the point is in `subtitleViewport`).
+    pub fn subtitle_at(&self, point: (f64, f64), body_height: f64) -> Option<usize> {
+        let index = self.row_at(point, body_height)?;
+        let row = self.rows.get(index)?;
+        if row.kind != RowKind::Standard || row.result.subtitle.is_empty() {
+            return None;
+        }
+        let rows = self.row_layout();
+        let top = self.list_top(body_height) - self.scroll
+            + rows.boxes.get(index).map_or(0.0, |each| each.0)
+            + if row.first_in_group {
+                layout::HEADER
+            } else {
+                0.0
+            };
+        let title =
+            f64::from(DESK_TEXT_MEDIUM.size.px_in(SizeClass::Regular) * DESK_TEXT_MEDIUM.leading);
+        let path = f64::from(DESK_CAPTION.size.px_in(SizeClass::Regular) * DESK_CAPTION.leading);
+        let band_top =
+            top + (f64::from(row.kind.height()) - (title + 2.0 + path)) / 2.0 + title + 2.0;
+        (point.1 >= band_top && point.1 <= band_top + path).then_some(index)
+    }
+
+    /// Moves the path of row `index` by `delta` pixels, held between 0 and `overflow`.
+    pub fn scroll_path(&mut self, index: usize, delta: f64, overflow: f64) {
+        let Some(id) = self.rows.get(index).map(|row| row.result.result_id.clone()) else {
+            return;
+        };
+        let held = match &self.path_scroll {
+            Some((at, held_id, offset)) if *at == index && *held_id == id => *offset,
+            _ => 0.0,
+        };
+        self.path_scroll = Some((index, id, (held + delta).clamp(0.0, overflow.max(0.0))));
+    }
+
+    /// How far the selected row's path is scrolled, when the wheel scrolled it. A path of a row that is no longer selected
+    /// starts again from its beginning (the marquee resets when its row stops being active).
+    pub fn path_offset(&mut self, index: usize) -> Option<f64> {
+        let id = self
+            .rows
+            .get(index)
+            .map(|row| row.result.result_id.as_str());
+        match &self.path_scroll {
+            Some((at, held_id, offset))
+                if *at == index && Some(held_id.as_str()) == id && self.selected == Some(index) =>
+            {
+                Some(*offset)
+            }
+            Some(_) => {
+                self.path_scroll = None;
+                None
+            }
+            None => None,
+        }
     }
 
     /// The scroll position, clamped to what there is.
@@ -2052,5 +2112,113 @@ mod tests {
         );
         assert!(model.claim_chevron(1));
         assert!(model.claim_chevron(0));
+    }
+    #[test]
+    fn the_wheel_over_a_path_scrolls_it_sideways_and_stops_at_its_ends() {
+        let mut wire = Fake::default();
+        let (mut model, now) = open(&mut wire);
+        let request = typed(&mut model, "re", &mut wire, now);
+        answer(
+            &mut model,
+            &request,
+            vec![file(
+                "report",
+                "/home/someone/documents/a/very/long/folder/report.txt",
+                0.9,
+            )],
+            true,
+            &mut wire,
+            now,
+        );
+        // The first row: the card's inset, the field, the gap and the group header, then half the row less the two lines.
+        let row_top = layout::PADDING + 52.0 + layout::COLUMN_GAP + layout::HEADER;
+        let on_path = (100.0, row_top + 35.0);
+        assert_eq!(model.subtitle_at(on_path, 0.0), Some(0));
+        assert_eq!(
+            model.subtitle_at((100.0, row_top + 8.0), 0.0),
+            None,
+            "the title line is not the path"
+        );
+        model.scroll_path(0, 40.0, 100.0);
+        assert_eq!(model.path_offset(0), Some(40.0));
+        model.scroll_path(0, 80.0, 100.0);
+        assert_eq!(model.path_offset(0), Some(100.0), "held at the overflow");
+        model.scroll_path(0, -500.0, 100.0);
+        assert_eq!(model.path_offset(0), Some(0.0), "held at the start");
+    }
+
+    #[test]
+    fn the_menu_key_and_a_right_click_ask_for_the_menu_of_an_application_row_and_of_no_other() {
+        let mut wire = Fake::default();
+        let (mut model, now) = open(&mut wire);
+        let request = typed(&mut model, "a", &mut wire, now);
+        answer(
+            &mut model,
+            &request,
+            vec![app("a", "A", 0.9), file("f", "/home/someone/a.txt", 0.5)],
+            true,
+            &mut wire,
+            now,
+        );
+        model.take_out();
+        // The menu key opens the selected row's menu at the row's own corner: 24 px in, at the row's bottom edge.
+        assert!(model.key(Key::Menu, &mut wire, now));
+        let list_top = layout::PADDING + 52.0 + layout::COLUMN_GAP;
+        match model.take_out().as_slice() {
+            [Out::AppMenu { result, at }] => {
+                assert_eq!(result.result_id, "a");
+                assert_eq!(
+                    *at,
+                    (layout::PADDING + 24.0, list_top + layout::HEADER + 50.0)
+                );
+            }
+            other => panic!("one menu was asked for, got {other:?}"),
+        }
+        // A right click opens it where the pointer is, once the pointer has moved over the row.
+        let on_app = (100.0, list_top + layout::HEADER + 10.0);
+        model.pointer_moved((50.0, 5.0), 0.0);
+        model.pointer_moved(on_app, 0.0);
+        assert!(model.clicked(on_app, true, 0.0, now));
+        match model.take_out().as_slice() {
+            [Out::AppMenu { result, at }] => {
+                assert_eq!(result.result_id, "a");
+                assert_eq!(*at, on_app);
+            }
+            other => panic!("one menu was asked for, got {other:?}"),
+        }
+        // A file has no menu, by key or by click.
+        model.move_selection(1);
+        assert_eq!(model.selected(), Some(1));
+        assert!(model.key(Key::Menu, &mut wire, now));
+        let on_file = (100.0, list_top + 74.0 + 2.0 + layout::HEADER + 10.0);
+        model.pointer_moved(on_file, 0.0);
+        model.clicked(on_file, true, 0.0, now);
+        assert_eq!(model.take_out(), Vec::new(), "a file asks for no menu");
+    }
+
+    #[test]
+    fn with_the_menu_up_the_card_ignores_the_pointer_and_closing_takes_the_menu_with_it() {
+        let mut wire = Fake::default();
+        let (mut model, now) = open(&mut wire);
+        let request = typed(&mut model, "a", &mut wire, now);
+        answer(
+            &mut model,
+            &request,
+            vec![app("a", "A", 0.9), app("b", "B", 0.8)],
+            true,
+            &mut wire,
+            now,
+        );
+        model.set_menu_open(true);
+        assert!(model.menu_open());
+        let on_row = (100.0, 62.0 + 24.0 + 10.0);
+        model.pointer_moved(on_row, 0.0);
+        assert!(
+            !model.clicked(on_row, false, 0.0, now),
+            "the menu has the pointer"
+        );
+        assert!(wire.activations.is_empty());
+        model.close(&mut wire, None);
+        assert!(!model.menu_open(), "a closed card has no menu");
     }
 }

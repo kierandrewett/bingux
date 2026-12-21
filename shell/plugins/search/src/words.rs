@@ -23,6 +23,7 @@ pub const TRY_AGAIN: &str = "Try again";
 pub const OPEN: &str = "Open";
 pub const PIN: &str = "Pin to dock";
 pub const UNPIN: &str = "Unpin from dock";
+pub const APPLICATION_MENU: &str = "Application menu";
 
 /// What an error code of the daemon is called to a person (`errorMessage`).
 pub fn error_message(code: Code) -> &'static str {
