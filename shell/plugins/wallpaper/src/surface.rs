@@ -152,10 +152,6 @@ impl Shared {
         if let Some(reporting) = &mut self.reporting {
             reporting.update(settled);
         }
-        if settled {
-            // After the report: the session manager is not kept waiting for the menu's fonts.
-            crate::desktop::warm_up();
-        }
     }
 
     /// Asks the shell for a turn, so the contents see what changed.

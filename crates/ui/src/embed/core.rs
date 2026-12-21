@@ -219,6 +219,19 @@ struct Fonts {
     loaded: usize,
 }
 
+/// Makes this thread's shared interface fonts and text engine, if they are not made yet.
+///
+/// The first root a thread makes builds them: it decodes every weight of the interface font and starts the engine that lays text
+/// out with them, which takes a second or more on a busy machine. A plugin whose first root comes late (a menu, a toast, an
+/// OSD card) would otherwise spend that time inside the input or timer turn that opens it, with the thread unable to serve
+/// anything else. Calling this when the thread is idle moves that cost out of the turn. Needs no root, and does nothing when
+/// the fonts exist.
+pub fn prepare_thread() {
+    SHARED_FONTS.with_borrow_mut(|slot| {
+        slot.get_or_insert_with(SharedFonts::new);
+    });
+}
+
 impl Fonts {
     fn new() -> Self {
         let (manager, collection, default) = SHARED_FONTS.with_borrow_mut(|slot| {
