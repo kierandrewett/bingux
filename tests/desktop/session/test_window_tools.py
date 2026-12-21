@@ -24,7 +24,7 @@ import time
 
 import pytest
 from bxdesktop import Session
-from bxdesktop.imaging import centre, ocr_available
+from bxdesktop.imaging import Screenshot, centre, ocr_available
 from bxdesktop.kdl import Block, SessionConfig, program_plugin
 
 pytestmark = [
@@ -125,18 +125,28 @@ def titlebar(session: Session, client) -> tuple[int, int]:
     return int(window["x"] + window["width"] / 3), (top - 14 if top >= 28 else top + 14)
 
 
+def look(session: Session):
+    """The screen as Tesseract reads it best: light text on a dark card is inverted to dark on light."""
+    shot = session.capture()
+    return Screenshot(path=shot.path, pixels=255 - shot.pixels)
+
+
 def words(shot, box=None) -> set[str]:
     return {word.text.strip(".,:;“”\"") for word in shot.words(box, scale=2)}
 
 
 def read_until(session: Session, wanted: list[str], box=None, timeout: float = 20.0):
-    """A screenshot in which every word of `wanted` is read."""
-    return session.wait_until(
-        lambda: (lambda shot: shot if all(shot.find_text(phrase, box) for phrase in wanted) else None)(session.capture()),
-        timeout,
-        f"{wanted} to be on the screen",
-        interval=0.5,
-    )
+    """A screenshot in which every word of `wanted` is read. On a timeout the screen is kept, with what was read."""
+    try:
+        return session.wait_until(
+            lambda: (lambda shot: shot if all(shot.find_text(phrase, box) for phrase in wanted) else None)(look(session)),
+            timeout,
+            f"{wanted} to be on the screen",
+            interval=0.5,
+        )
+    except TimeoutError as error:
+        shot = session.screenshot("never-read")
+        raise AssertionError(f"{error}; the screen read as {sorted(words(shot))}") from error
 
 
 def open_menu(session: Session, client):
@@ -168,10 +178,10 @@ def test_escape_and_a_press_outside_close_the_menu(start):
     client = open_terminal(session)
     open_menu(session, client)
     session.key_tap("Escape", settle=0.8)
-    session.wait_until(lambda: not session.capture().find_text("Maximize"), 10, "Escape to close the menu")
+    session.wait_until(lambda: not look(session).find_text("Maximize"), 10, "Escape to close the menu")
     open_menu(session, client)
     session.click(session.size[2] - 100, session.size[3] - 100, settle=0.8)
-    session.wait_until(lambda: not session.capture().find_text("Maximize"), 10, "a press outside to close the menu")
+    session.wait_until(lambda: not look(session).find_text("Maximize"), 10, "a press outside to close the menu")
     assert window_now(session, client), "the window is still there"
 
 
@@ -249,7 +259,7 @@ def test_move_shows_a_hint_until_the_keys_end_it(start):
     session.screenshot("move-hint")
     session.key_tap("Right", settle=0.4)
     session.key_tap("Return", settle=0.8)
-    session.wait_until(lambda: not session.capture().find_text("Return"), 10, "the hint to go with the mode")
+    session.wait_until(lambda: not look(session).find_text("Return"), 10, "the hint to go with the mode")
     assert window_now(session, client)["x"] > before["x"], "an arrow key moved the window"
     assert hint is not None
 
@@ -263,7 +273,7 @@ def test_alt_f8_resizes_with_its_hint_and_escape_puts_the_window_back(start):
     session.screenshot("resize-hint")
     session.key_tap("Right", settle=0.4)
     session.key_tap("Escape", settle=0.8)
-    session.wait_until(lambda: not session.capture().find_text("Escape"), 10, "the hint to go")
+    session.wait_until(lambda: not look(session).find_text("Escape"), 10, "the hint to go")
     assert window_now(session, client)["width"] == before["width"], "Escape put the size back"
 
 
@@ -284,9 +294,9 @@ def test_a_window_that_stops_answering_gets_a_dialog_and_wait_keeps_it_away(star
         session.screenshot("not-responding")
         assert shot.find_text("stuck"), "the dialog names the window"
         session.click(*centre(shot.find_text("Wait")), settle=1.0)
-        session.wait_until(lambda: not session.capture().find_text("not responding"), 10, "Wait to close the dialog")
+        session.wait_until(lambda: not look(session).find_text("not responding"), 10, "Wait to close the dialog")
         time.sleep(3.0)
-        assert not session.capture().find_text("not responding"), "it does not come back while the window stays stuck"
+        assert not look(session).find_text("not responding"), "it does not come back while the window stays stuck"
     finally:
         stop_program(session, client, "CONT")
 
@@ -299,7 +309,7 @@ def test_force_quit_ends_the_program_and_the_dialog_goes(start):
     time.sleep(0.7)  # a press on its way when the dialog opened must not take it
     session.click(*centre(shot.find_text("Force")), settle=1.0)
     session.wait_until(lambda: not session.windows(), 15, "the window to go with its program")
-    session.wait_until(lambda: not session.capture().find_text("not responding"), 10, "the dialog to go")
+    session.wait_until(lambda: not look(session).find_text("not responding"), 10, "the dialog to go")
 
 
 def test_escape_in_the_dialog_waits_and_a_window_that_answers_again_closes_it(start):
@@ -308,7 +318,7 @@ def test_escape_in_the_dialog_waits_and_a_window_that_answers_again_closes_it(st
     stop_program(session, client, "STOP")
     read_until(session, ["not responding"], timeout=40)
     session.key_tap("Escape", settle=1.0)
-    session.wait_until(lambda: not session.capture().find_text("not responding"), 10, "Escape to wait")
+    session.wait_until(lambda: not look(session).find_text("not responding"), 10, "Escape to wait")
     stop_program(session, client, "CONT")
     session.wait_until(lambda: not window_now(session, client).get("unresponsive"), 15, "the window to answer again")
 
@@ -330,7 +340,7 @@ def test_a_label_names_the_output_and_goes_when_hidden(start):
     assert shot.find_text("1"), "the number is on the card"
     hidden = json.loads(call(session, "window-tools::identify-hide"))
     assert hidden.get("ok") is True, hidden
-    session.wait_until(lambda: not session.capture().find_text(name), 10, "the label to go")
+    session.wait_until(lambda: not look(session).find_text(name), 10, "the label to go")
 
 
 def test_a_request_that_is_not_valid_is_refused_and_a_name_that_is_not_an_output_labels_nothing(start):
@@ -340,7 +350,7 @@ def test_a_request_that_is_not_valid_is_refused_and_a_name_that_is_not_an_output
     absent = json.loads(call(session, "window-tools::identify", json.dumps(["Nowhere-9"])))
     assert absent == {"ok": True, "labelled": []}, absent
     time.sleep(1.0)
-    assert session.capture().is_blank(), "no label for a connector that is not there"
+    assert look(session).is_blank(), "no label for a connector that is not there"
 
 
 def test_a_label_goes_by_itself_after_five_seconds(start):
@@ -348,7 +358,7 @@ def test_a_label_goes_by_itself_after_five_seconds(start):
     name = connector(session)
     call(session, "window-tools::identify", json.dumps([name]))
     read_until(session, [name], timeout=20)
-    session.wait_until(lambda: not session.capture().find_text(name), 15, "the label to go on its own")
+    session.wait_until(lambda: not look(session).find_text(name), 15, "the label to go on its own")
 
 
 # ---- the first-login card ------------------------------------------------------------------------------------------------------
@@ -362,19 +372,19 @@ def test_a_new_person_sees_the_introduction_once(start):
         assert shot.find_text(keys.split(" ")[0]), keys
     state = session.root / "home" / ".local" / "state" / "bingux" / "first-login" / "intro.json"
     session.key_tap("Return", settle=1.0)  # "Got it" has the keyboard
-    session.wait_until(lambda: not session.capture().find_text("Welcome"), 10, "the card to go")
+    session.wait_until(lambda: not look(session).find_text("Welcome"), 10, "the card to go")
     assert json.loads(state.read_text())["completed"] is True
     assert json.loads(call(session, "window-tools::intro", "status")) == {"open": False}
     # Asked for again, it shows although it has been seen.
     call(session, "window-tools::intro", "show")
     read_until(session, ["Welcome to Bingux"], timeout=15)
     session.key_tap("Escape", settle=1.0)
-    session.wait_until(lambda: not session.capture().find_text("Welcome"), 10, "Escape to dismiss it")
+    session.wait_until(lambda: not look(session).find_text("Welcome"), 10, "Escape to dismiss it")
 
 
 def test_a_person_with_files_of_their_own_never_sees_it(start):
     session = start()
     time.sleep(4.0)
-    assert not session.capture().find_text("Welcome"), "an existing user is not welcomed"
+    assert not look(session).find_text("Welcome"), "an existing user is not welcomed"
     state = session.root / "home" / ".local" / "state" / "bingux" / "first-login" / "intro.json"
     assert json.loads(state.read_text())["completed"] is True
