@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Stand-in for the bsm bridge's $XDG_RUNTIME_DIR/bsm/ready.sock.
 
-Accepts the JSON lines that Bingux's BsmReadiness.qml writes and checks every
+Accepts the JSON lines that Bingux's BsmReadiness.qml and the wallpaper plugin
+(shell/host/src/ready.rs) write, and checks every
 one against the wire format in docs/bsm/shell-integration.md:
 
 - one JSON object per line, at most 4096 bytes, UTF-8;

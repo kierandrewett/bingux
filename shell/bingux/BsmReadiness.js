@@ -3,13 +3,13 @@
 // to the bridge's ready.sock. Tests run this under Node
 // (tests/bsm-readiness.test.mjs); nothing here touches QML.
 //
-// Two Quickshell processes report, each as one `component`:
-//   wallpaper  bingux-wallpaper (WallpaperShell.qml): one wallpaper surface per screen
-//   desktop    bingux (shell.qml): the top bar, and the dock when the dock is enabled
-// A surface counts as rendered only when Qt swapped a frame for its window
-// (see BsmSurfaceProbe.qml). Startup.settled is never read here.
+// This Quickshell process reports as the `desktop` component: the top bar, and
+// the dock when the dock is enabled. The wallpaper is a Gnoblin plugin that
+// reports as its own component (shell/host/src/ready.rs). A surface counts as
+// rendered only when Qt swapped a frame for its window (see
+// BsmSurfaceProbe.qml). Startup.settled is never read here.
 
-var COMPONENTS = ["wallpaper", "desktop"];
+var COMPONENTS = ["desktop"];
 
 function validGeneration(value) {
     return typeof value === "string" && /^[0-9]{1,20}$/.test(value);
@@ -23,25 +23,20 @@ function validComponent(value) {
 // the user's dock preference; popouts, tooltips and the other layer surfaces
 // are optional and never listed.
 function requiredRoles(component, config) {
-    if (component === "wallpaper")
-        return ["wallpaper"];
-    if (component === "desktop")
-        return config && config.dock === true ? ["bar", "dock"] : ["bar"];
+    if (component === "desktop") return config && config.dock === true ? ["bar", "dock"] : ["bar"];
     return [];
 }
 
 // model: {
 //   component,
 //   config: {loaded: bool, dock: bool},
-//   screens: [output name],                       (wallpaper: every one needs a surface)
 //   windows: [{role, output, rendered: bool}]     (one per registered window)
 // }
 // Returns {roles, surfaces: [{role, output, mapped}], launched, ready}.
 // `surfaces` lists the required surfaces that exist and know their output.
 function evaluate(model) {
     var roles = requiredRoles(model.component, model.config);
-    // The wallpaper has no configuration to wait for.
-    var loaded = model.component === "wallpaper" || !!(model.config && model.config.loaded);
+    var loaded = !!(model.config && model.config.loaded);
     var needed = [];
     var windows = model.windows || [];
     function windowsFor(role) {
@@ -49,66 +44,52 @@ function evaluate(model) {
             return w.role === role;
         });
     }
-    if (model.component === "wallpaper") {
-        (model.screens || []).forEach(function (output) {
-            var found = windowsFor("wallpaper").filter(function (w) {
-                return w.output === output;
-            })[0];
+    roles.forEach(function (role) {
+        var found = windowsFor(role);
+        if (found.length === 0) {
             needed.push({
-                role: "wallpaper",
-                output: output,
-                present: !!found,
-                mapped: !!(found && found.rendered)
-            });
-        });
-        if (needed.length === 0)
-            needed.push({
-                role: "wallpaper",
+                role: role,
                 output: null,
                 present: false,
-                mapped: false
+                mapped: false,
             });
-    } else {
-        roles.forEach(function (role) {
-            var found = windowsFor(role);
-            if (found.length === 0) {
-                needed.push({
-                    role: role,
-                    output: null,
-                    present: false,
-                    mapped: false
-                });
-                return;
-            }
-            found.forEach(function (w) {
-                needed.push({
-                    role: role,
-                    output: w.output || null,
-                    present: !!w.output,
-                    mapped: !!w.output && !!w.rendered
-                });
+            return;
+        }
+        found.forEach(function (w) {
+            needed.push({
+                role: role,
+                output: w.output || null,
+                present: !!w.output,
+                mapped: !!w.output && !!w.rendered,
             });
         });
-    }
-    var launched = loaded && roles.length > 0 && needed.every(function (s) {
-        return s.present;
     });
-    var ready = launched && needed.every(function (s) {
-        return s.mapped;
-    });
+    var launched =
+        loaded &&
+        roles.length > 0 &&
+        needed.every(function (s) {
+            return s.present;
+        });
+    var ready =
+        launched &&
+        needed.every(function (s) {
+            return s.mapped;
+        });
     return {
         roles: roles,
-        surfaces: needed.filter(function (s) {
-            return s.present && s.output !== null;
-        }).map(function (s) {
-            return {
-                role: s.role,
-                output: s.output,
-                mapped: s.mapped
-            };
-        }),
+        surfaces: needed
+            .filter(function (s) {
+                return s.present && s.output !== null;
+            })
+            .map(function (s) {
+                return {
+                    role: s.role,
+                    output: s.output,
+                    mapped: s.mapped,
+                };
+            }),
         launched: launched,
-        ready: ready
+        ready: ready,
     };
 }
 
@@ -116,10 +97,9 @@ function encode(generation, component, event, fields) {
     var object = {
         generation: generation,
         component: component,
-        event: event
+        event: event,
     };
-    for (var key in fields)
-        object[key] = fields[key];
+    for (var key in fields) object[key] = fields[key];
     return JSON.stringify(object);
 }
 
@@ -131,13 +111,14 @@ function encode(generation, component, event, fields) {
 function desiredLines(generation, component, evaluation, sent) {
     var lines = [];
     var previous = sent && sent.launched;
-    if (!evaluation.launched && previous === undefined)
-        return lines;
+    if (!evaluation.launched && previous === undefined) return lines;
     lines.push({
         key: "launched",
-        line: evaluation.launched ? encode(generation, component, "launched", {
-            required: evaluation.roles
-        }) : previous
+        line: evaluation.launched
+            ? encode(generation, component, "launched", {
+                  required: evaluation.roles,
+              })
+            : previous,
     });
     evaluation.surfaces.forEach(function (s) {
         lines.push({
@@ -145,15 +126,15 @@ function desiredLines(generation, component, evaluation, sent) {
             line: encode(generation, component, "surface", {
                 output: s.output,
                 role: s.role,
-                mapped: s.mapped
+                mapped: s.mapped,
             }),
-            surface: s
+            surface: s,
         });
     });
     if (evaluation.ready)
         lines.push({
             key: "ready",
-            line: encode(generation, component, "ready", {})
+            line: encode(generation, component, "ready", {}),
         });
     return lines;
 }
@@ -172,23 +153,23 @@ function diff(generation, component, evaluation, sent) {
         present[d.key] = true;
     });
     Object.keys(sent).forEach(function (key) {
-        if (present[key] || key.indexOf("surface:") !== 0)
-            return;
+        if (present[key] || key.indexOf("surface:") !== 0) return;
         var previous = JSON.parse(sent[key]);
         if (previous.mapped === true)
-            out.push(encode(generation, component, "surface", {
-                output: previous.output,
-                role: previous.role,
-                mapped: false
-            }));
+            out.push(
+                encode(generation, component, "surface", {
+                    output: previous.output,
+                    role: previous.role,
+                    mapped: false,
+                }),
+            );
     });
     desired.forEach(function (d) {
         next[d.key] = d.line;
-        if (sent[d.key] !== d.line)
-            out.push(d.line);
+        if (sent[d.key] !== d.line) out.push(d.line);
     });
     return {
         lines: out,
-        sent: next
+        sent: next,
     };
 }

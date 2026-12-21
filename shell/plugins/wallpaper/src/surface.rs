@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use bingux_shell_host::ready::Ready;
 use bingux_shell_host::{
     Attach, Caps, Content, Curve, Damage, Frame, Handle, Input, Motion, Rect, Waker, Zoom,
 };
@@ -21,6 +22,49 @@ pub trait Backend {
     /// Decodes `path` covering `ticket.pixels`, and delivers the result for `ticket`.
     fn decode(&self, ticket: Ticket, path: PathBuf);
 }
+
+/// What the session manager has been told of the wallpaper of one output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Told {
+    /// Nothing.
+    Nothing,
+    /// That the surface exists.
+    Declared,
+    /// That it shows its content. Never taken back while the output is there: a change of picture is not a surface going away.
+    Mapped,
+}
+
+/// The report of one output's wallpaper to the session manager, withdrawn when the output goes.
+struct Reporting {
+    ready: Ready,
+    connector: String,
+    told: Told,
+}
+
+impl Reporting {
+    fn update(&mut self, settled: bool) {
+        let next = match (self.told, settled) {
+            (Told::Mapped, _) | (_, true) => Told::Mapped,
+            _ => Told::Declared,
+        };
+        if next != self.told {
+            self.told = next;
+            self.ready
+                .surface(&self.connector, ROLE, next == Told::Mapped);
+        }
+    }
+}
+
+impl Drop for Reporting {
+    fn drop(&mut self) {
+        if self.told != Told::Nothing {
+            self.ready.withdraw(&self.connector, ROLE);
+        }
+    }
+}
+
+/// The role the session manager knows the wallpaper by.
+pub const ROLE: &str = "wallpaper";
 
 /// What an output's layers and tiles share.
 pub struct Shared {
@@ -35,6 +79,10 @@ pub struct Shared {
     size: (f64, f64),
     /// The host's last time.
     now: Instant,
+    /// Where the session manager is told how the output is getting on, when there is one to tell and the compositor names the
+    /// output.
+    ready: Option<Ready>,
+    reporting: Option<Reporting>,
 }
 
 /// The shared state of one output.
@@ -47,6 +95,7 @@ impl Shared {
         size: (f64, f64),
         base: Settings,
         backend: Rc<dyn Backend>,
+        ready: Option<Ready>,
     ) -> Self {
         Self {
             stage: Stage::new(output, base),
@@ -56,6 +105,8 @@ impl Shared {
             base,
             size,
             now: Instant::now(),
+            ready,
+            reporting: None,
         }
     }
 
@@ -97,6 +148,10 @@ impl Shared {
                 }
             }
         }
+        let settled = self.stage.settled();
+        if let Some(reporting) = &mut self.reporting {
+            reporting.update(settled);
+        }
     }
 
     /// Asks the shell for a turn, so the contents see what changed.
@@ -110,6 +165,16 @@ impl Shared {
     pub fn attach(&mut self, layer: usize, attach: &Attach) {
         self.handle = Some(attach.handle.clone());
         self.size = (attach.output.width, attach.output.height);
+        if self.reporting.is_none()
+            && !attach.output.connector.is_empty()
+            && let Some(ready) = &self.ready
+        {
+            self.reporting = Some(Reporting {
+                ready: ready.clone(),
+                connector: attach.output.connector.clone(),
+                told: Told::Nothing,
+            });
+        }
         self.stage.set_nodes(
             layer,
             Nodes {

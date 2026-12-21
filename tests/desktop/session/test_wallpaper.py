@@ -11,9 +11,10 @@ appears at once there, and the tests that follow say so.
 
 Differences from the QML shell that remain (parity shots: `~/.cache/bingux-shell-port/parity/wallpaper/INDEX.md`), each with its reason:
 
-* The menu's rows are 36 px tall, so its card is 160 px, not the QML's 38 px rows and 174 px card; its fill is bingux-ui's popover
+* The menu's rows are taller than the QML's 38 px (the card is about 224 px, not 174 px), and its fill is bingux-ui's popover
   colour, not the QML's translucent #303030 at 0.8. bingux-ui's menu takes its row height and fill from the generic menu tokens,
-  and a desktop skin for menus (rows, hover and press fills from `DeskPaint`) is not part of the desktop components yet.
+  and a desktop skin for menus (rows, hover and press fills from `DeskPaint`) is not part of the desktop components yet. A
+  separate bingux-ui desktop-menu component will fix both; the tests find the rows from the card, not from fixed sizes.
 * The card fades in over 160 ms and out over 120 ms as the QML's does, but it does not also scale from 0.9 about its top middle.
   Gnoblin pivots a node's scale about the node's middle only; this closes when Gnoblin's node pivot (PR 879) lands.
 * The unset desktop shows Gnoblin's own background colour; the reference harness's compositor had its own. Nothing is drawn by
@@ -22,8 +23,6 @@ Differences from the QML shell that remain (parity shots: `~/.cache/bingux-shell
   of the output's own size is copied exactly.
 * The Settings page is started by Gnoblin directly; the QML went through `application_spawn.py`, which only resets an inherited
   negative nice.
-* With the software renderer a card can be captured part way through its fade, because the headless software output does not
-  redraw a timed write without other damage; the menu tests there read a change of more than 5 levels, not the final colours.
 * A first show and a cross-fade are seen only with `--renderer gles`; the software renderer has no program effects, which the
   plugin takes (as the QML takes software rendering) for reduced motion.
 """
@@ -65,7 +64,9 @@ def covered(picture: Path, width: int, height: int) -> np.ndarray:
     """What the picture looks like covering a `width` by `height` output: scaled to reach every edge, cropped at the middle."""
     image = Image.open(picture).convert("RGB")
     ratio = max(width / image.width, height / image.height)
-    scaled = image.resize((max(width, round(image.width * ratio)), max(height, round(image.height * ratio))), Image.LANCZOS)
+    scaled = image.resize(
+        (max(width, round(image.width * ratio)), max(height, round(image.height * ratio))), Image.LANCZOS
+    )
     left, top = (scaled.width - width) // 2, (scaled.height - height) // 2
     return np.asarray(scaled.crop((left, top, left + width, top + height)))
 
@@ -86,7 +87,9 @@ def preferences(path: str) -> str:
 def wallpaper_binary(plugin_stack):
     binary = plugin_stack.shell_binary("bingux-shell-wallpaper")
     if binary is None:
-        pytest.skip("bingux-shell-wallpaper is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
+        pytest.skip(
+            "bingux-shell-wallpaper is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
+        )
     return binary
 
 
@@ -95,7 +98,9 @@ def start(request, plugin_stack, artifact_root, wallpaper_binary):
     """A function that starts a session with the wallpaper plugin; every session it made is stopped afterwards."""
     sessions: list[Session] = []
 
-    def start(files: dict[str, bytes | str] | None = None, env: dict[str, str] | None = None, name: str = "") -> Session:
+    def start(
+        files: dict[str, bytes | str] | None = None, env: dict[str, str] | None = None, name: str = ""
+    ) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(program_plugin("wallpaper", wallpaper_binary),),
@@ -133,7 +138,9 @@ def physical(session: Session, scale: float = 1.0) -> tuple[int, int]:
     return round(width * scale), round(height * scale)
 
 
-def wait_for_picture(session: Session, expected: np.ndarray, tolerance: float = 3.0, timeout: float = 30.0, what: str = "the picture"):
+def wait_for_picture(
+    session: Session, expected: np.ndarray, tolerance: float = 3.0, timeout: float = 30.0, what: str = "the picture"
+):
     """Poll screenshots until one is within `tolerance` levels of `expected`; return it."""
     latest = {}
 
@@ -147,7 +154,9 @@ def wait_for_picture(session: Session, expected: np.ndarray, tolerance: float = 
         return session.wait_until(close, timeout, what, interval=0.4)
     except TimeoutError as error:
         session.screenshot("never-matched")
-        raise AssertionError(f"{what} was not shown: last difference {latest.get('difference')} levels; {error}") from error
+        raise AssertionError(
+            f"{what} was not shown: last difference {latest.get('difference')} levels; {error}"
+        ) from error
 
 
 def set_scale(session: Session, scale: float) -> None:
@@ -175,7 +184,9 @@ def test_with_no_picture_the_compositors_own_background_shows(start):
     session.log_report().assert_clean()
 
 
-def start_with_pictures(start, pictures: dict[str, tuple[int, int, int]], settings: str | None = "a.png", env=None, name=""):
+def start_with_pictures(
+    start, pictures: dict[str, tuple[int, int, int]], settings: str | None = "a.png", env=None, name=""
+):
     """A session whose home holds `pictures` (name: (width, height, seed)) under Pictures, set to `settings` when given."""
     files: dict[str, bytes | str] = {}
     scratch = Path(tempfile.mkdtemp(prefix="bingux-wallpaper-pictures-"))
@@ -187,7 +198,12 @@ def start_with_pictures(start, pictures: dict[str, tuple[int, int, int]], settin
     if settings:
         write_preferences(session, settings)
         width, height = physical(session)
-        wait_for_picture(session, covered(session.root / "home" / "Pictures" / settings, width, height), tolerance=4.0, what="the picture")
+        wait_for_picture(
+            session,
+            covered(session.root / "home" / "Pictures" / settings, width, height),
+            tolerance=4.0,
+            what="the picture",
+        )
     return session
 
 
@@ -230,8 +246,10 @@ def test_changing_the_preference_shows_the_other_picture_and_clearing_it_shows_t
     write_preferences(session, "missing.png")
     time.sleep(2.5)
     still = session.capture()
-    assert difference(still, covered(pictures / "b.png", width, height)) <= 3.0, "a path that does not read keeps what was shown"
-    (session.root / "home" / ".config" / "bingux" / "bingux.toml").write_text("[desktop]\nwallpaper = \"\"\n")
+    assert difference(still, covered(pictures / "b.png", width, height)) <= 3.0, (
+        "a path that does not read keeps what was shown"
+    )
+    (session.root / "home" / ".config" / "bingux" / "bingux.toml").write_text('[desktop]\nwallpaper = ""\n')
     session.wait_until(lambda: session.capture().is_blank(), 20, "the background to show")
 
 
@@ -252,11 +270,22 @@ def test_a_picture_that_is_not_png_jpeg_or_webp_goes_through_the_resolver_and_a_
 # ---- motion -----------------------------------------------------------------------------------------------------------------
 
 
-def burst(session: Session, count: int) -> list[tuple[float, np.ndarray]]:
-    frames = []
-    for _ in range(count):
+def burst(session: Session, count: int, arrived=None, limit: int = 60) -> list[tuple[float, np.ndarray]]:
+    """`count` captures in a row, and more (up to `limit`) until `arrived(frame)` holds, so a slow machine's burst still ends on
+    the picture however late it began."""
+    frames: list[tuple[float, np.ndarray]] = []
+    while len(frames) < limit and (len(frames) < count or (arrived is not None and not arrived(frames[-1][1]))):
         frames.append((time.monotonic(), session.capture().pixels[..., :3].copy()))
     return frames
+
+
+def too_slow_to_sample(frames, fade: float = 0.9) -> bool:
+    """Whether the captures were too far apart to be sure of catching a frame of a fade of `fade` seconds."""
+    return (frames[-1][0] - frames[0][0]) / max(len(frames) - 1, 1) > fade / 3
+
+
+def difference_to(frame: np.ndarray, expected: np.ndarray) -> float:
+    return float(np.abs(frame.astype(np.int16) - expected.astype(np.int16)).mean())
 
 
 @pytest.mark.parametrize("renderer", ["gles"])
@@ -267,13 +296,15 @@ def test_the_first_show_fades_in_over_900_ms_and_zooms_out(request, start, rende
     pictures = session.root / "home" / "Pictures"
     width, height = physical(session)
     write_preferences(session, "a.png")
-    frames = burst(session, 24)
     final = covered(pictures / "a.png", width, height).astype(np.int16)
-    steps = [float(np.abs(frame.astype(np.int16) - final).mean()) for _, frame in frames]
+    frames = burst(session, 24, arrived=lambda frame: difference_to(frame, final) <= 3.0)
+    steps = [difference_to(frame, final) for _, frame in frames]
     assert steps[0] > steps[-1], "the picture arrives"
-    assert any(5.0 < step for step in steps[:-4]), f"a frame between nothing and the picture: {steps}"
     assert steps[-1] <= 3.0, f"and it ends as the picture: {steps}"
     session.screenshot("first-show-end")
+    if too_slow_to_sample(frames):
+        pytest.skip("each capture takes too long on this machine to be sure of a frame of a 900 ms fade")
+    assert any(5.0 < step for step in steps[:-1]), f"a frame between nothing and the picture: {steps}"
 
 
 @pytest.mark.parametrize("renderer", ["gles"])
@@ -286,8 +317,11 @@ def test_a_change_crossfades_and_never_shows_the_background(request, start, rend
     wait_for_picture(session, covered(pictures / "a.png", width, height), what="the first picture")
     time.sleep(1.5)
     write_preferences(session, "b.png")
-    frames = burst(session, 30)
-    first, second = covered(pictures / "a.png", width, height).astype(np.int16), covered(pictures / "b.png", width, height).astype(np.int16)
+    first, second = (
+        covered(pictures / "a.png", width, height).astype(np.int16),
+        covered(pictures / "b.png", width, height).astype(np.int16),
+    )
+    frames = burst(session, 30, arrived=lambda frame: difference_to(frame, second) <= 3.0)
     mixes = []
     for _, frame in frames:
         frame = frame.astype(np.int16)
@@ -296,6 +330,8 @@ def test_a_change_crossfades_and_never_shows_the_background(request, start, rend
         flat = float(frame.std())
         assert flat > 20.0, "the backdrop never shows through the fade"
     assert mixes[-1][1] <= 3.0, mixes
+    if too_slow_to_sample(frames, 0.6):
+        pytest.skip("each capture takes too long on this machine to be sure of a frame of a 600 ms fade")
     assert any(a > 3.0 and b > 3.0 for a, b in mixes), f"a frame that is neither: {mixes}"
 
 
@@ -304,11 +340,31 @@ def test_a_change_crossfades_and_never_shows_the_background(request, start, rend
 
 def popup_box(session: Session, shot_before, shot_after) -> tuple[int, int, int, int] | None:
     """The bounding box of what changed between two screenshots: the menu card."""
-    changed = np.abs(shot_after.pixels[..., :3].astype(np.int16) - shot_before.pixels[..., :3].astype(np.int16)).max(axis=-1) > 5
+    changed = (
+        np.abs(shot_after.pixels[..., :3].astype(np.int16) - shot_before.pixels[..., :3].astype(np.int16)).max(axis=-1)
+        > 5
+    )
     rows, columns = np.where(changed)
     if rows.size == 0:
         return None
     return int(columns.min()), int(rows.min()), int(columns.max()) + 1, int(rows.max()) + 1
+
+
+def open_menu(session: Session, before, x: int, y: int):
+    """Right-click at (x, y) and wait for the card to be drawn; return its box and the screenshot, both once it has settled.
+
+    The first menu of a session makes its popup in the plugin's own thread, which takes as long as the machine is busy, so the
+    card is waited for and not assumed after a fixed pause."""
+    session.click(x, y, button="right")
+    session.wait_until(lambda: popup_box(session, before, session.capture()), 30, "the menu to be drawn", interval=0.3)
+    opened = session.settled()
+    return popup_box(session, before, opened), opened
+
+
+def row_centre(box: tuple[int, int, int, int], index: int, rows: int = 4) -> int:
+    """The y of the middle of row `index` of the card in `box`: the card has 8 px of padding above and below its equal rows."""
+    _, top, _, bottom = box
+    return round(top + 8 + (bottom - top - 16) * (index + 0.5) / rows)
 
 
 def test_a_right_click_on_the_bare_desktop_opens_the_menu_at_the_pointer_and_escape_closes_it(start):
@@ -316,21 +372,20 @@ def test_a_right_click_on_the_bare_desktop_opens_the_menu_at_the_pointer_and_esc
     width, height = physical(session)
     wait_for_picture(session, covered(session.root / "home" / "Pictures" / "a.png", width, height))
     before = session.settled()
-    session.click(300, 200, button="right")
-    opened = session.settled()
+    box, opened = open_menu(session, before, 300, 200)
     session.screenshot("menu-open")
-    box = popup_box(session, before, opened)
     assert box is not None, "the menu is drawn"
     left, top, right, bottom = box
-    assert (left, top) == (300, 200) or abs(left - 300) <= 3 and abs(top - 200) <= 3, f"the card's corner is at the pointer: {box}"
+    assert (left, top) == (300, 200) or abs(left - 300) <= 3 and abs(top - 200) <= 3, (
+        f"the card's corner is at the pointer: {box}"
+    )
     assert 150 <= right - left <= 300 and 120 <= bottom - top <= 240, f"a card of four rows: {box}"
 
     session.key("Escape")
     closed = session.settled()
     assert closed.changed_fraction(before, tolerance=4) < 0.002, "Escape puts the desktop back"
 
-    session.click(300, 200, button="right")
-    session.settled()
+    open_menu(session, before, 300, 200)
     session.click(900, 500)  # an outside click closes it without opening anything else
     assert session.settled().changed_fraction(before, tolerance=4) < 0.002
 
@@ -345,17 +400,15 @@ def test_a_left_click_on_the_bare_desktop_opens_nothing(start):
 def test_the_menu_works_with_no_picture_set(start):
     session = start()
     before = session.settled()
-    session.click(300, 200, button="right")
-    assert session.settled().changed_fraction(before, tolerance=4) > 0.01
+    _, opened = open_menu(session, before, 300, 200)
+    assert opened.changed_fraction(before, tolerance=4) > 0.01
 
 
 def test_the_menu_keeps_off_the_bottom_and_right_edges(start):
     session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
     left, top, width, height = session.size
     before = session.settled()
-    session.click(left + width - 2, top + height - 2, button="right")
-    opened = session.settled()
-    box = popup_box(session, before, opened)
+    box, _ = open_menu(session, before, left + width - 2, top + height - 2)
     assert box is not None
     assert box[2] <= left + width - 8 + 2, f"8 px from the right edge: {box}"
     assert box[3] <= top + height - 112 + 2, f"above the dock's room: {box}"
@@ -364,18 +417,19 @@ def test_the_menu_keeps_off_the_bottom_and_right_edges(start):
 def test_choosing_a_row_starts_its_program_with_the_right_arguments(start):
     session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
     fake_program(session, "bingux-settings", 'printf "%s\\n" "$*" >> /tmp/settings-calls')
-    fake_program(session, "xdg-terminal-exec", 'echo terminal >> /tmp/settings-calls')
+    fake_program(session, "xdg-terminal-exec", "echo terminal >> /tmp/settings-calls")
     before = session.settled()
     calls = session.root / "tmp" / "settings-calls"
-    # The card's rows are 36 to 38 px apart from its top; each is found by where the card is.
+    # The rows are equal and the card has 8 px of padding, so each is found by where the card is.
     for index, expected in enumerate(["terminal", "", "display", "background"]):
-        session.click(300, 200, button="right")
-        opened = session.settled()
-        box = popup_box(session, before, opened)
+        box, _ = open_menu(session, before, 300, 200)
         assert box is not None
-        row = box[1] + 8 + 18 + index * 38
-        session.click(box[0] + 40, row)
-        session.wait_until(lambda: calls.exists() and len(calls.read_text().splitlines()) == index + 1, 10, f"row {index} to start its program")
+        session.click(box[0] + 40, row_centre(box, index))
+        session.wait_until(
+            lambda: calls.exists() and len(calls.read_text().splitlines()) == index + 1,
+            10,
+            f"row {index} to start its program",
+        )
         assert calls.read_text().splitlines()[index] == expected, calls.read_text()
         session.settled()
 
@@ -383,13 +437,14 @@ def test_choosing_a_row_starts_its_program_with_the_right_arguments(start):
 def test_a_missing_program_is_logged_with_the_qml_s_words_and_starts_nothing(start):
     session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
     before = session.settled()
-    session.click(300, 200, button="right")
-    opened = session.settled()
-    box = popup_box(session, before, opened)
+    box, _ = open_menu(session, before, 300, 200)
     assert box is not None
-    session.click(box[0] + 40, box[1] + 8 + 18)  # Open Terminal: no xdg-terminal-exec in the sandbox
+    session.click(box[0] + 40, row_centre(box, 0))  # Open Terminal: no xdg-terminal-exec in the sandbox
     session.wait_until(
-        lambda: "Could not open Terminal: Install a terminal that provides xdg-terminal-exec." in session.tail("gnoblin.log", 400),
+        lambda: (
+            "Could not open Terminal: Install a terminal that provides xdg-terminal-exec."
+            in session.tail("gnoblin.log", 400)
+        ),
         10,
         "the failure to be logged",
     )
@@ -419,6 +474,5 @@ def test_a_second_output_gets_the_picture_and_its_own_menu(start, plugin_stack):
     assert float(np.abs(second[:600].astype(np.int16) - expected.astype(np.int16)).mean()) <= 4.0
 
     before = session.settled()
-    session.click(first_width + 200, 150, button="right")
-    box = popup_box(session, before, session.settled())
+    box, _ = open_menu(session, before, first_width + 200, 150)
     assert box is not None and box[0] >= first_width, f"the menu opens on the output that was clicked: {box}"

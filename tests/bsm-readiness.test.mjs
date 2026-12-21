@@ -15,9 +15,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 const GEN = "42";
 const win = (role, output, rendered) => ({ role, output, rendered });
 const desktop = (windows, dock = true, loaded = true) =>
-    plain(R.evaluate({ component: "desktop", config: { loaded, dock }, screens: ["A", "B"], windows }));
-const wallpaper = (windows, screens = ["A", "B"]) =>
-    plain(R.evaluate({ component: "wallpaper", config: {}, screens, windows }));
+    plain(R.evaluate({ component: "desktop", config: { loaded, dock }, windows }));
 const parse = (lines) => Array.from(lines, (line) => JSON.parse(line));
 
 test("generation must be a decimal string", () => {
@@ -27,7 +25,7 @@ test("generation must be a decimal string", () => {
 });
 
 test("required surfaces follow the configuration", () => {
-    assert.deepEqual(plain(R.requiredRoles("wallpaper", {})), ["wallpaper"]);
+    assert.deepEqual(plain(R.requiredRoles("wallpaper", {})), [], "the wallpaper plugin reports for itself");
     assert.deepEqual(plain(R.requiredRoles("desktop", { dock: true })), ["bar", "dock"]);
     assert.deepEqual(plain(R.requiredRoles("desktop", { dock: false })), ["bar"]);
     assert.deepEqual(plain(R.requiredRoles("desktop", {})), ["bar"]);
@@ -59,23 +57,9 @@ test("desktop: a window that has no output yet is not launched", () => {
     assert.equal(desktop([win("bar", "", true), win("dock", "A", true)]).launched, false);
 });
 
-test("wallpaper: one surface per screen, ready only when all rendered", () => {
-    assert.equal(wallpaper([], []).launched, false, "no screens, nothing to launch");
-    assert.equal(wallpaper([win("wallpaper", "A", true)]).launched, false, "screen B has no window yet");
-    const one = wallpaper([win("wallpaper", "A", true), win("wallpaper", "B", false)]);
-    assert.equal(one.launched, true);
-    assert.equal(one.ready, false);
-    assert.equal(wallpaper([win("wallpaper", "A", true), win("wallpaper", "B", true)]).ready, true);
-    assert.equal(wallpaper([win("wallpaper", "B", true)], ["B"]).ready, true);
-});
-
-test("wallpaper: a window on an unplugged screen does not count", () => {
-    const evaluation = wallpaper([win("wallpaper", "A", true), win("wallpaper", "Z", true)], ["A"]);
-    assert.equal(evaluation.ready, true);
-    assert.deepEqual(
-        evaluation.surfaces.map((s) => s.output),
-        ["A"],
-    );
+test("desktop: a bar window on each screen is required, and ready waits for all of them", () => {
+    assert.equal(desktop([win("bar", "A", true), win("bar", "B", false)], false).ready, false);
+    assert.equal(desktop([win("bar", "A", true), win("bar", "B", true)], false).ready, true);
 });
 
 test("lines: launched, then surfaces, then ready, each once", () => {
@@ -155,27 +139,30 @@ test("lines: an unmapped surface is withdrawn and ready is sent again when it re
 });
 
 test("lines: a removed surface (monitor unplugged) is withdrawn", () => {
-    const both = wallpaper([win("wallpaper", "A", true), win("wallpaper", "B", true)]);
-    const first = R.diff(GEN, "wallpaper", both, {});
-    const onlyA = wallpaper([win("wallpaper", "A", true)], ["A"]);
-    const events = parse(R.diff(GEN, "wallpaper", onlyA, first.sent).lines);
+    const both = desktop([win("bar", "A", true), win("bar", "B", true)], false);
+    const first = R.diff(GEN, "desktop", both, {});
+    const onlyA = desktop([win("bar", "A", true)], false);
+    const events = parse(R.diff(GEN, "desktop", onlyA, first.sent).lines);
     assert.deepEqual(
         events.map((e) => [e.event, e.output, e.mapped]),
         [["surface", "B", false]],
     );
 });
 
-test("lines: a new monitor delays ready until its wallpaper has rendered", () => {
-    const one = wallpaper([win("wallpaper", "A", true)], ["A"]);
-    const first = R.diff(GEN, "wallpaper", one, {});
+test("lines: a new monitor delays ready until its bar has rendered", () => {
+    const one = desktop([win("bar", "A", true)], false);
+    const first = R.diff(GEN, "desktop", one, {});
     assert.ok(parse(first.lines).some((e) => e.event === "ready"));
-    const plugged = wallpaper([win("wallpaper", "A", true)], ["A", "B"]);
-    const second = R.diff(GEN, "wallpaper", plugged, first.sent);
-    assert.deepEqual(plain(second.lines), [], "B has no window yet: A stays mapped, no new claim");
+    const plugged = desktop([win("bar", "A", true), win("bar", "B", false)], false);
+    const second = R.diff(GEN, "desktop", plugged, first.sent);
+    assert.deepEqual(
+        parse(second.lines).map((e) => e.event + ":" + (e.output || "") + ":" + e.mapped),
+        ["surface:B:false"],
+        "A stays mapped; B is declared, not mapped",
+    );
     assert.equal(second.sent.ready, undefined, "ready is withheld until B has rendered");
-    assert.ok(second.sent.launched, "launched stays described");
-    const rendered = wallpaper([win("wallpaper", "A", true), win("wallpaper", "B", true)], ["A", "B"]);
-    const third = parse(R.diff(GEN, "wallpaper", rendered, second.sent).lines);
+    const rendered = desktop([win("bar", "A", true), win("bar", "B", true)], false);
+    const third = parse(R.diff(GEN, "desktop", rendered, second.sent).lines);
     assert.deepEqual(
         third.map((e) => e.event + ":" + (e.output || "")),
         ["surface:B", "ready:"],
@@ -219,7 +206,10 @@ test("every line is one compact JSON object under 4 KiB with the common fields",
 test("the readiness code never reads Startup.settled", () => {
     for (const file of ["BsmReadiness.js", "BsmReadiness.qml", "BsmSurfaceProbe.qml", "BsmDesktop.qml"]) {
         const text = readFileSync(new URL("../shell/bingux/" + file, import.meta.url), "utf8");
-        const code = text.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
+        const code = text
+            .split("\n")
+            .filter((line) => !line.trim().startsWith("//"))
+            .join("\n");
         assert.ok(!/Startup\./.test(code), file + " uses Startup");
     }
 });

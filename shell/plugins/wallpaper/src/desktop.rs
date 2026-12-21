@@ -251,7 +251,11 @@ impl Content for Desktop {
 
     fn next_frame_due(&self) -> Option<Instant> {
         let open = self.open.as_ref()?;
-        Some(open.root.next_frame_due().map_or(open.poll, |due| due.min(open.poll)))
+        Some(
+            open.root
+                .next_frame_due()
+                .map_or(open.poll, |due| due.min(open.poll)),
+        )
     }
 
     fn render(&mut self, _frame: &mut Frame) -> Damage {

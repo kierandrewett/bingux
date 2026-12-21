@@ -301,10 +301,41 @@ impl Component for HeldWindow {
     }
 }
 
+/// How slowly the animation clock runs while a held scene is set up. A toast's
+/// delay runs on that clock, and a settle takes as many frames as it takes: on a
+/// busy machine a frame is many times 16 ms of wall time. At half speed the delay
+/// does not run out between the toast appearing and the pointer reaching it.
+/// (Much slower and a frame's motion is under a millisecond, which the
+/// animations do not carry: the slide would stand still part way.)
+const SETUP_SPEED: f32 = 0.5;
+
+/// The delay of the toasts in a held scene, in clock time: 6 s of it is 12 s of
+/// wall time at [`SETUP_SPEED`], and 1.2 s at [`FAST`].
+const HELD_DELAY: Duration = Duration::from_secs(6);
+
+/// A held scene at [`SETUP_SPEED`] with its toast in place and still: the settle
+/// goes on until the toast has stopped sliding in. The clock is left slow; `run_at` sets the speed the
+/// rest of the test runs at.
 fn held(timeout: Duration, queued: bool) -> Snapshot {
     let mut shot = Snapshot::new(move || HeldWindow { timeout, queued }.into(), (900.0, 400.0));
-    shot.settle(Duration::from_millis(400));
-    shot
+    shot.runner().animation_clock().set_speed(SETUP_SPEED);
+    let mut last: Option<Box4> = None;
+    for _ in 0..400 {
+        shot.settle(Duration::from_millis(128));
+        let now = named(&mut shot, "Banner").first().copied();
+        if let (Some(was), Some(is)) = (last, now)
+            && (0..4).all(|edge| (was[edge] - is[edge]).abs() < 0.02)
+        {
+            return shot;
+        }
+        last = now;
+    }
+    panic!("the toast never stopped moving");
+}
+
+/// Set the animation clock, and so the toast's delay, to `speed`.
+fn run_at(shot: &mut Snapshot, speed: f32) {
+    shot.runner().animation_clock().set_speed(speed);
 }
 
 fn centre(b: Box4) -> (f32, f32) {
@@ -317,12 +348,10 @@ fn centre(b: Box4) -> (f32, f32) {
 /// buttons are inside the toast and listen to the pointer themselves.
 #[test]
 fn a_toast_stays_up_while_the_pointer_is_anywhere_over_it() {
-    let timeout = Duration::from_millis(500);
-    let mut probe = held(timeout, false);
-    let bar = named(&mut probe, "Banner")[0];
-    let action = named(&mut probe, "NoticeAction")[0];
-    let dismiss = named(&mut probe, "IconButton")[0];
-    drop(probe);
+    let mut shot = held(HELD_DELAY, false);
+    let bar = named(&mut shot, "Banner")[0];
+    let action = named(&mut shot, "NoticeAction")[0];
+    let dismiss = named(&mut shot, "IconButton")[0];
     let (mid_x, mid_y) = centre(bar);
     let places = [
         ("the middle", (mid_x, mid_y)),
@@ -334,24 +363,29 @@ fn a_toast_stays_up_while_the_pointer_is_anywhere_over_it() {
         ("the action button", centre(action)),
         ("the dismiss cross", centre(dismiss)),
     ];
+    // Five times the clock's speed: the 6 s delay is 1.2 s of wall time, which each
+    // settle below outlasts. A part that did not hold the toast would let the
+    // delay run out there, and moving from one part to the next is a test of its
+    // own: the pointer leaves one and enters the other with the toast held.
+    run_at(&mut shot, FAST);
     for (name, (x, y)) in places {
-        let mut shot = held(timeout, false);
         shot.hover(x, y);
-        shot.settle(Duration::from_millis(1600));
+        shot.settle(Duration::from_millis(1500));
         assert_eq!(
             named(&mut shot, "Banner").len(),
             1,
             "the pointer on {name} ({x:.0}, {y:.0}) holds the toast"
         );
-        // Moving between two of its parts does not let it go either.
-        shot.hover(mid_x, mid_y);
-        shot.settle(Duration::from_millis(900));
-        assert_eq!(named(&mut shot, "Banner").len(), 1, "after {name}, over the middle");
-        shot.hover(20.0, 20.0);
-        shot.settle(Duration::from_millis(1600));
-        assert!(named(&mut shot, "Banner").is_empty(), "gone once the pointer left from {name}");
     }
+    shot.hover(20.0, 20.0);
+    let gone = shot.settle_until(Duration::from_secs(20), |shot| {
+        named(shot, "Banner").is_empty()
+    });
+    assert!(gone, "gone once the pointer left");
 }
+
+/// The animation clock's top speed: a delay runs five times as fast.
+const FAST: f32 = 5.0;
 
 /// Once the pointer leaves, the whole delay starts again: a toast that was
 /// hovered for longer than its delay does not close at once.
@@ -362,6 +396,7 @@ fn leaving_a_toast_restarts_the_full_delay() {
     let bar = named(&mut shot, "Banner")[0];
     let (x, y) = centre(bar);
     shot.hover(x, y);
+    run_at(&mut shot, 1.0);
     shot.settle(Duration::from_millis(2500));
     assert_eq!(named(&mut shot, "Banner").len(), 1, "held for longer than its delay");
     shot.hover(20.0, 20.0);
@@ -386,18 +421,28 @@ fn leaving_a_toast_restarts_the_full_delay() {
 /// stays as it is, and the next shows when it is gone.
 #[test]
 fn a_toast_queued_while_one_is_hovered_waits_behind_it() {
-    let timeout = Duration::from_millis(600);
-    let mut shot = held(timeout, true);
+    let mut shot = held(HELD_DELAY, true);
     let bar = named(&mut shot, "Banner")[0];
     assert_eq!(named(&mut shot, "NoticeAction").len(), 1, "the first toast is up");
     let (x, y) = centre(bar);
     shot.hover(x, y);
+    run_at(&mut shot, FAST);
+    // Longer than the 6 s delay takes at five times the speed.
     shot.settle(Duration::from_millis(2000));
     assert_eq!(named(&mut shot, "Banner").len(), 1, "only the hovered toast");
     assert_eq!(named(&mut shot, "NoticeAction").len(), 1, "still the first, with its action");
+    // At the clock's own speed the second toast stays 6 s once it is up, which
+    // is long enough to look at it.
+    run_at(&mut shot, 1.0);
     shot.hover(20.0, 20.0);
-    shot.settle(Duration::from_millis(1400));
-    assert_eq!(named(&mut shot, "Banner").len(), 1, "the queued toast took its place");
+    let first_gone = shot.settle_until(Duration::from_secs(20), |shot| {
+        named(shot, "NoticeAction").is_empty()
+    });
+    assert!(first_gone, "the first toast goes once the pointer left");
+    let queued = shot.settle_until(Duration::from_secs(20), |shot| {
+        named(shot, "Banner").len() == 1
+    });
+    assert!(queued, "the queued toast took its place");
     assert!(named(&mut shot, "NoticeAction").is_empty(), "the second toast has no action");
 }
 
