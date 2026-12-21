@@ -516,9 +516,22 @@ counts refusals to `PAM_MAXTRIES`, and stands in for a finger with a file. No ac
 takes part. The program people run is built without that feature, so the environment cannot choose the stack that decides
 who may unlock.
 
-`session/test_lock.py` locks with `gnoblinctl lock` (a watcher stands in for `bingux-statusd`, which answers the compositor's
-request on the desktop), types with `wtype` and reads the compositor's `lock_state` and its screen. It proves that the lock
-covers the output; that a wrong password shows "Authentication failed" in the danger colour and the right one unlocks and ends
-the program; that keys typed while locked reach no window behind and the first keys after the unlock do; that every output is
-covered and has its field; that killing the program leaves the session locked; that a one-time code, the stack's limit of
-tries and a finger work; and that the typed passwords are in no log.
+`session/test_lock.py` starts the program, which takes the lock itself as any `ext-session-lock-v1` locker does (the desktop's
+`bingux-statusd` starts it when the compositor asks for a lock; `gnoblinctl lock` alone covers the outputs with the blank cover
+and then refuses a locker), types with `wtype` and reads the compositor's `lock_state` (`gnoblinctl --json status`) and the
+program's frames. It proves that the lock covers the output; that a wrong password shows "Authentication failed" in the danger
+colour and the right one unlocks and ends the program; that keys typed while locked reach no window behind and the first keys
+after the unlock do; that every output is covered and has its field; that killing the program leaves the session locked; that a
+one-time code, the stack's limit of tries and a finger work; and that the typed passwords are in no log. The tests that check
+state, keys and the process (unlocking, keys, killing, the finger, the logs) do not read a pixel beyond waiting for the first
+frame.
+
+### How the lock screen is seen
+
+The compositor refuses every screen capture while the session is locked and never draws a lock surface into one, so `grim`
+shows nothing of the lock screen. The test build of `bingux-lock` (`test-pam-dir`) therefore writes its own frames: with
+`BINGUX_LOCK_TEST_FRAME_DIR` set it writes the pixels of each buffer it attaches (the bytes it hands the compositor, not a second
+render) to that directory as `OUTPUT-SEQUENCE.ppm`, and removes the file of the commit before. The tests read the newest file of
+an output (`Screen.capture` in `test_lock.py`). The installed program has no such path: `scripts/check-lock-binary.py` fails a
+binary that holds the variable's name. `BINGUX_LOCK_PARITY_DIR` makes `test_the_states_of_the_parity_pairs_are_captured_at_1920_by_1080`
+write the screens of one visit to the lock as PNG files for the parity pairs.

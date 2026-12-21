@@ -5,9 +5,10 @@ is `pam_bxtest.so` (`tests/desktop/lock/pam_bxtest.c`), a scripted conversation 
 no account of the machine and no real password takes part. Gnoblin's own lock screen is off (`lock-screen false`), so the
 program is the one that draws.
 
-What the tests prove, each against the compositor's own report (`gnoblinctl status`) and its screen (`grim`):
+What the tests prove, each against the compositor's own report (`gnoblinctl status`) and the program's own frames (the
+compositor refuses `grim` while the session is locked, see `Screen`):
 
-- `gnoblinctl lock` makes the program cover the output, with the clock, the account and the field;
+- the program takes the lock and covers the output, with the clock, the account and the field;
 - a wrong password shows "Authentication failed" in the danger colour and "Try again"; the right one unlocks, and the
   program ends;
 - what is typed while the session is locked reaches no window behind the lock, and the first keys after the unlock do;
@@ -25,6 +26,8 @@ import time
 from pathlib import Path
 
 import pytest
+from bxdesktop import imaging
+from bxdesktop.session import SessionError
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -34,17 +37,6 @@ CODE = "424242"
 # The danger colour of the shell: #ff7b63.
 DANGER = (0xFF, 0x7B, 0x63)
 
-# The watcher stands in for `bingux-statusd`, which answers the compositor's lock request by starting the program.
-WATCHER = r"""
-while true; do
-    gnoblinctl session watch 2>/dev/null | while IFS= read -r line; do
-        case "$line" in
-            *lock_requested*) PATH="/tmp/lock/bin:$PATH" /tmp/lock/bingux-lock >>/logs/lock.log 2>&1 & ;;
-        esac
-    done
-    sleep 0.2
-done
-"""
 
 # What the program asks of its neighbours, stood in for: `gnoblinctl input select` is logged, and `bingux-session` answers with
 # a wallpaper and no account picture. They are found first on the program's PATH.
@@ -92,16 +84,75 @@ def near(colour, expected, tolerance=40):
     return all(abs(a - b) <= tolerance for a, b in zip(colour, expected, strict=True))
 
 
+class Screen:
+    """The session, with what a person sees read from the frames the lock program writes and not from `grim`.
+
+    The compositor refuses every screen capture while the session is locked and never draws a lock surface into one, so the
+    program built for the tests (`test-pam-dir`) writes the pixels of each buffer it attaches to the directory named by
+    `BINGUX_LOCK_TEST_FRAME_DIR`, one file `OUTPUT-SEQUENCE.ppm` for the newest commit of each output. `capture`, `screenshot` and
+    `size` read those; everything else is the session's.
+    """
+
+    def __init__(self, session):
+        self._session = session
+        self.frames_dir = Path(session.root) / "tmp" / "lock" / "frames"
+        self.frames_dir.mkdir(parents=True, exist_ok=True)
+        self._shots = 0
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+    def frames(self):
+        """The newest frame file of each output, by output name."""
+        newest = {}
+        for path in self.frames_dir.glob("*.ppm"):
+            output, _, sequence = path.stem.rpartition("-")
+            if output not in newest or sequence > newest[output][0]:
+                newest[output] = (sequence, path)
+        return {output: path for output, (_, path) in newest.items()}
+
+    def capture(self, output=None):
+        """The newest frame of `output` (the first output by name when none is given) as a screenshot."""
+        for _ in range(10):
+            frames = self.frames()
+            if not frames:
+                raise SessionError("the lock program has attached no frame yet")
+            path = frames[output or sorted(frames)[0]]
+            try:
+                return imaging.Screenshot.open(path)
+            except (FileNotFoundError, imaging.Image.UnidentifiedImageError):
+                time.sleep(0.05)  # the next commit replaced it while it was opened
+        raise SessionError("the lock program's frames kept changing under the reader")
+
+    def screenshot(self, name):
+        """Keeps the newest frame in the artefact directory as `lock-NNN-name.png`."""
+        shot = self.capture()
+        self._shots += 1
+        path = Path(self._session.artefacts) / "screenshots" / f"lock-{self._shots:03d}-{name}.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        imaging.Image.fromarray(shot.pixels).save(path)
+        shot.path = path
+        return shot
+
+    @property
+    def size(self):
+        """(0, 0, width, height) of the first output's frame."""
+        width, height = self.capture().size
+        return 0, 0, width, height
+
+
 class Rig:
     """The pieces of one lock scenario: the PAM stack, the watcher and what to read from the session."""
 
     def __init__(self, session):
-        self.session = session
+        self.session = Screen(session)
         root = Path(session.root) / "tmp"
         self.pam = root / "pam"
         self.dir = root / "lock"
         self.pam.mkdir(exist_ok=True)
         self.dir.mkdir(exist_ok=True)
+        for stale in self.session.frames_dir.glob("*.ppm"):
+            stale.unlink()
         binary = self.dir / "bingux-lock"
         if not binary.exists():
             binary.symlink_to(session.lock_binary)
@@ -123,7 +174,11 @@ class Rig:
 
     def env(self):
         # The program draws the flat look on software rendering and the glass look otherwise, as the shell does.
-        env = {"BINGUX_LOCK_TEST_PAM_DIR": "/tmp/pam", "BINGUX_REDUCED_MOTION": "1"}
+        env = {
+            "BINGUX_LOCK_TEST_PAM_DIR": "/tmp/pam",
+            "BINGUX_LOCK_TEST_FRAME_DIR": "/tmp/lock/frames",
+            "BINGUX_REDUCED_MOTION": "1",
+        }
         if self.session.config.renderer == "software":
             env["BINGUX_SOFTWARE_RENDERING"] = "1"
         return env
@@ -152,24 +207,40 @@ class Rig:
             "the stream to be up",
         )
 
-    def watch(self):
-        """Starts the watcher: a lock request starts the program, as `bingux-statusd` does on the desktop."""
-        if self.watcher is None:
-            self.watcher = self.session.spawn(["sh", "-c", WATCHER], name="lock-watcher", env=self.env())
-        # The watcher has subscribed once a request is accepted: ask until it is.
-        self.session.wait_until(self._subscribed, 20, "the lock watcher to subscribe")
-
-    def _subscribed(self):
-        return "no session-lock client" not in self.session.run(["gnoblinctl", "status"], check=False).stdout
+    def clear_frames(self):
+        for stale in self.session.frames_dir.glob("*.ppm"):
+            stale.unlink()
 
     def state(self):
         """The lock's state as `gnoblinctl --json status` says it: `locked` or `unlocked`; empty when there is no lock node."""
         return self.session._gnoblin_json("status").get("lock_state") or ""
 
-    def lock(self):
-        self.session.gnoblinctl("lock")
+    def lock(self, *, drawn=True):
+        """Starts the program, which takes the lock, and waits for its first frame. `drawn` also waits for the field.
+
+        A locker takes the lock itself (`ext-session-lock-v1`): Gnoblin's own `gnoblinctl lock` covers the outputs with the
+        blank cover and refuses a client that asks for the lock after that, so the tests start the program as the desktop's
+        status daemon does when it answers a lock request.
+        """
+        self.program = self.session.spawn(
+            ["sh", "-c", 'PATH="/tmp/lock/bin:$PATH" exec /tmp/lock/bingux-lock >>/logs/lock.log 2>&1'],
+            name="lock-program",
+            env=self.env(),
+        )
         self.session.wait_until(lambda: self.state() == "locked", 30, "the session to be locked")
-        self.session.wait_until(lambda: self.field_drawn(), 30, "the lock screen to draw its field")
+        self.session.wait_until(lambda: bool(self.session.frames()), 30, "the lock program to attach a frame")
+        if drawn:
+            self.session.wait_until(lambda: self.field_drawn(), 30, "the lock screen to draw its field")
+
+    def capture(self, output=None):
+        return self.session.capture(output)
+
+    def screenshot(self, name):
+        return self.session.screenshot(name)
+
+    @property
+    def size(self):
+        return self.session.size
 
     def field_box(self):
         left, top, width, height = self.session.size
@@ -214,7 +285,7 @@ def rig(lock_desktop, request):
     desktop = lock_desktop
     rig = Rig(desktop)
     rig.stack()
-    rig.watch()
+    rig.clear_frames()
     cursor = desktop.log_cursor()
     yield rig
     try:
@@ -224,7 +295,7 @@ def rig(lock_desktop, request):
         failed = getattr(request.node, "report_call", None) is not None and request.node.report_call.failed
         if failed:
             try:
-                desktop.screenshot(f"FAILED-{request.node.name}")
+                rig.screenshot(f"FAILED-{request.node.name}")
             except Exception:  # a screenshot of a failure must never hide the failure
                 pass
     desktop.log_report(cursor).assert_clean()
@@ -232,12 +303,11 @@ def rig(lock_desktop, request):
 
 def test_a_lock_request_covers_the_output_with_the_clock_the_account_and_the_field(rig):
     desktop = rig.session
-    before = desktop.capture()
     rig.lock()
     shot = desktop.screenshot("locked")
     left, top, width, height = desktop.size
     assert shot.size == (width, height)
-    assert before.changed_fraction(shot) > 0.5, "the lock screen covers what was there"
+    assert rig.state() == "locked"
     # The clock is the big white time near the top: 8 % of the height down, centred.
     clock = (
         left + width // 2 - 160,
@@ -288,13 +358,11 @@ def test_a_wrong_password_says_so_in_the_danger_colour_and_offers_another_try(ri
 
 def test_the_right_password_unlocks_and_the_program_ends(rig):
     desktop = rig.session
-    rig.lock()
+    rig.lock(drawn=False)
     rig.type(PASSWORD)
     rig.submit()
     desktop.wait_until(rig.unlocked, 30, "the session to unlock")
     desktop.wait_until(lambda: not rig.lock_program_running(), 20, "the lock program to end")
-    desktop.screenshot("unlocked")
-    assert not rig.field_drawn(), "the lock screen is gone"
 
 
 def test_keys_typed_while_locked_reach_no_window_behind_and_the_first_keys_after_do(rig):
@@ -307,7 +375,7 @@ def test_keys_typed_while_locked_reach_no_window_behind_and_the_first_keys_after
     )
     try:
         desktop.wait_focused(client)
-        rig.lock()
+        rig.lock(drawn=False)
         rig.type(WRONG)
         rig.submit()
         time.sleep(0.5)
@@ -338,30 +406,23 @@ def test_every_output_is_covered_and_has_a_field(rig):
         pytest.skip(f"this Gnoblin cannot add a virtual output: {done.stderr.strip()}")
     desktop.relayout()
     rig.lock()
-    shot = desktop.screenshot("two-outputs")
-    left, top, width, height = desktop.size
-    assert width > 1280, "the layout has a second output"
-    outputs = desktop._gnoblin_json("output", "list").get("objects", [])
-    assert len(outputs) == 2
-    for output in outputs:
-        ident = str(output["id"])
-        x, y, w, h = (
-            int(desktop.gnoblinctl("output", "get", ident, key).strip()) for key in ("x", "y", "width", "height")
-        )
-        field = (x + w // 2 - 60, y + round(h * 0.9) - 24, x + w // 2 + 60, y + round(h * 0.9) - 8)
-        around = (x + w // 2 - 60, y + round(h * 0.9) + 12, x + w // 2 + 60, y + round(h * 0.9) + 40)
-        assert int(shot.region(field).mean()) > int(shot.region(around).mean()) + 6, f"output {ident} has its field"
+    frames = desktop.frames()
+    assert len(frames) == 2, f"a frame from each output: {sorted(frames)}"
+    for output in sorted(frames):
+        shot = desktop.capture(output)
+        width, height = shot.size
+        field = (width // 2 - 60, round(height * 0.9) - 24, width // 2 + 60, round(height * 0.9) - 8)
+        around = (width // 2 - 60, round(height * 0.9) + 12, width // 2 + 60, round(height * 0.9) + 40)
+        assert int(shot.region(field).mean()) > int(shot.region(around).mean()) + 6, f"output {output} has its field"
 
 
 def test_killing_the_lock_program_leaves_the_session_locked(rig):
     desktop = rig.session
-    rig.lock()
+    rig.lock(drawn=False)
     desktop.run(["pkill", "-KILL", "-x", "bingux-lock"], check=False)
     desktop.wait_until(lambda: not rig.lock_program_running(), 10, "the program to end")
     time.sleep(1.0)
     assert rig.state() == "locked", "the compositor keeps the lock when its client dies"
-    shot = desktop.screenshot("after-kill")
-    assert shot.is_blank(spread=6), "and shows the bare cover"
     # A second program can take the lock over and give it back.
     rig.finish()
 
@@ -405,14 +466,14 @@ def test_too_many_tries_is_said_in_the_stacks_words(rig):
 def test_a_finger_unlocks_beside_the_password_conversation(rig):
     desktop = rig.session
     rig.stack(fingerprint=True)
-    rig.lock()
+    rig.lock(drawn=False)
     rig.finger.write_text("touch\n")
     desktop.wait_until(rig.unlocked, 30, "the finger to unlock the session")
 
 
 def test_a_typed_password_is_in_no_log(rig):
     desktop = rig.session
-    rig.lock()
+    rig.lock(drawn=False)
     rig.type(WRONG)
     rig.submit()
     time.sleep(0.5)
@@ -539,8 +600,8 @@ def test_the_states_of_the_parity_pairs_are_captured_at_1920_by_1080(rig):
     time.sleep(2.0)
 
     def shot(name):
-        desktop.capture()  # a fresh frame
-        path = desktop.screenshot(name).path
+        time.sleep(0.3)  # the newest frame after the screen has settled
+        path = rig.screenshot(name).path
         (out / f"{name}.png").write_bytes(Path(path).read_bytes())
 
     shot("01-lock-screen")
@@ -573,16 +634,17 @@ def test_the_field_shows_the_wallpaper_behind_it_blurred_only_with_effects(rig):
     from PIL import Image
 
     desktop = rig.session
-    left, top, width, height = desktop.size
-    # Red on the left half, blue on the right: the seam is in the middle of the field.
-    picture = Image.new("RGB", (64, 36), (220, 20, 20))
-    for x in range(32, 64):
-        for y in range(36):
+    left, top, width, height = rig.size
+    # Red on the left half, blue on the right, at the screen's own size so that the seam is sharp: it is in the middle of
+    # the field.
+    picture = Image.new("RGB", (width, height), (220, 20, 20))
+    for x in range(width // 2, width):
+        for y in range(height):
             picture.putpixel((x, y), (20, 20, 220))
     rig.neighbours(wallpaper=picture)
     rig.lock()
     time.sleep(1.0)
-    shot = desktop.screenshot("wallpaper-field")
+    shot = rig.screenshot("wallpaper-field")
     box = rig.field_box()
     seam = (box[0] + 100 - 6, box[1] + 8, box[0] + 100 + 6, box[3] - 8)
     around = (box[0] + 100 - 6, box[1] - 60, box[0] + 100 + 6, box[1] - 44)
