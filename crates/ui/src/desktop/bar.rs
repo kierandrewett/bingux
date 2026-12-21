@@ -14,6 +14,7 @@ use super::control::{ControlState, control_surface};
 use super::symbolic::symbolic_icon;
 use super::tooltip::AnchorRect;
 use crate::controls::press::use_press;
+use crate::focus::use_takes_hand_off;
 use crate::motion::Focusable;
 use crate::motion::use_tween_curve;
 use crate::style::desktop::space;
@@ -393,6 +394,7 @@ impl Component for DeskIconButton {
         let focus = use_focus(a11y_id);
         let press = use_press();
         let enabled = use_enabled(self.enabled);
+        let takes_focus = use_takes_hand_off(&self.label);
         let focused = focus() == Focus::Keyboard;
         let down = enabled && pressing();
         let on_press = self.on_press.clone();
@@ -488,6 +490,7 @@ impl Component for DeskIconButton {
             .a11y_id(a11y_id)
             .a11y_focusable(enabled)
             .a11y_enabled(enabled)
+            .a11y_auto_focus(takes_focus && enabled)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.label.clone())
             .tw(&tokens, &[w(Dim::Box8), h(Dim::Box8)])

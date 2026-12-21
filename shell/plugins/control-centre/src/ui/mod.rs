@@ -9,13 +9,14 @@ pub mod pages;
 pub mod session;
 pub mod tailscale;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub use bingux_ui::desktop::MediaAction;
 use bingux_ui::desktop::{desk_icon_button, seek_slider, segment_rail, state_message};
 use bingux_ui::embed::view::*;
+use bingux_ui::focus::{keyboard_focus_label, provide_focus_hand_off};
 use bingux_ui::motion::use_tween_curve;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::{Curve, DESK_CAPTION, DESK_HEADING, DeskPaint, Paint, Tw, bg, w_full};
@@ -28,6 +29,8 @@ pub const CONTENT_WIDTH: f32 = 384.0;
 pub const PADDING: f32 = 16.0;
 /// The card's width.
 pub const CARD_WIDTH: f64 = 416.0;
+/// The name of the back button of a page (`ControlCentreDetails.qml:343`).
+pub const BACK: &str = "Back to Control Centre";
 
 /// What the views ask of the plugin.
 pub trait Actions {
@@ -106,25 +109,34 @@ impl Component for Root {
             if tokens.reduced_motion { 0 } else { 160 },
             Curve::OutCubic,
         );
+        self.hand_off_keyboard(view.page);
         let page = view.page.unwrap_or_else(|| *last.read());
         let actions = &self.ctx.actions;
         // The page being shown sets the card's height (`controlsHeight`); the one going stays where it was, over it.
-        let layer = |element: Element, leaving: bool| -> Rect {
-            let mut layer = rect().width(Size::fill());
+        // Each layer has its own key: with none, the page that replaces the overview takes its place in the tree and its controls
+        // are the overview's, made over (a back button that is an account button with another name), so nothing on the page
+        // is made when it appears and nothing can take the keyboard then.
+        let layer = |element: Element, leaving: bool, key: &'static str| -> Rect {
+            let mut layer = rect().key(key).width(Size::fill());
             if leaving {
                 layer = layer.position(Position::new_absolute().top(0.0).left(0.0));
             }
             layer.child(element)
         };
         let overview = (progress < 1.0).then(|| {
-            layer(overview::overview(&data, actions), view.page.is_some())
-                .opacity(1.0 - progress)
-                .offset_x(-progress * 12.0)
+            layer(
+                overview::overview(&data, actions),
+                view.page.is_some(),
+                "overview",
+            )
+            .opacity(1.0 - progress)
+            .offset_x(-progress * 12.0)
         });
         let detail = (progress > 0.0).then(|| {
             layer(
                 pages::page(page, &data, &view, actions),
                 view.page.is_none(),
+                "page",
             )
             .opacity(progress)
             .offset_x((1.0 - progress) * 12.0)
@@ -162,6 +174,36 @@ impl Component for Root {
                     })
                     .child(body),
             )
+    }
+}
+
+impl Root {
+    /// The keyboard goes with a page (`ControlCentre.qml:89-123`). A page that a control opened while the keyboard was on it takes
+    /// the keyboard on its back button, and a page that is left with the keyboard on its back button gives the keyboard back to
+    /// the control that opened it. The controls take it when they are made: the page's when it appears, the overview's when it
+    /// comes back. The Customise page has no opener (`openDetail("customise", null, "")`) and keeps what the keyboard did.
+    fn hand_off_keyboard(&self, page: Option<Page>) {
+        let hand_off = provide_focus_hand_off();
+        let opener = use_hook(|| Rc::new(RefCell::new(None::<String>)));
+        let seen = use_hook(|| Rc::new(Cell::new(None::<Page>)));
+        let before = seen.replace(page);
+        match (before, page) {
+            (None, Some(page)) if page != Page::Customise => {
+                *opener.borrow_mut() = keyboard_focus_label();
+                if opener.borrow().is_some() {
+                    hand_off.to(BACK);
+                }
+            }
+            (Some(_), None) => {
+                let opener = opener.borrow_mut().take();
+                let from_back =
+                    keyboard_focus_label().is_some_and(|label| label.starts_with("Back to "));
+                if let (Some(opener), true) = (opener, from_back) {
+                    hand_off.to(opener);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
