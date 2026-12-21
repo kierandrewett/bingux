@@ -222,6 +222,9 @@ pub enum DeskMotion {
     /// A menu's page slides in over the card when a submenu opens or closes
     /// (`TrayMenu.qml:193-200`, 160, out cubic).
     PageSlide,
+    /// An app menu grows or shrinks as rows come and go (`DockAppMenu.qml:55-61`, `popupHeight` and `popupWidth`, 240, out
+    /// cubic).
+    MenuResize,
     /// The common short state change: a slider's track and thumb, a row's chevron
     /// (`Theme.motion`, 120, out cubic where it names one, linear for opacity and colour).
     Quick,
@@ -288,7 +291,7 @@ impl DeskMotion {
             DeskMotion::NotificationGroup => 260,
             DeskMotion::NotificationStack => 320,
             DeskMotion::MediaArt => 220,
-            DeskMotion::CalendarPage => 240,
+            DeskMotion::CalendarPage | DeskMotion::MenuResize => 240,
             DeskMotion::SearchOpen => 90,
             DeskMotion::SearchClose => 65,
             DeskMotion::PreviewOpen => 200,

@@ -204,7 +204,18 @@ pub fn menu_card_height(data: &CardData, width: f32) -> f32 {
     if !data.actions.is_empty() {
         column += SPACING + buttons_height(&data.actions, column_width);
     }
-    PAD + column.max(ICON) + PAD
+    PAD + column.max(content_floor(small_image)) + PAD
+}
+
+/// The least a card's content is tall: the icon, or with a small picture the header, the gap and the picture
+/// (`NotificationStack.qml:539`: `naturalHeight` is the larger of the column and `notificationHeaderHeight + notificationSpacing
+/// + 40`), so a card of one line is as tall as its picture.
+fn content_floor(small_image: bool) -> f32 {
+    if small_image {
+        HEADER + SPACING + SMALL_IMAGE
+    } else {
+        ICON
+    }
 }
 
 /// The rows of a card's buttons, 8 px apart, `width` wide: each button is as wide as its label, its glyph and 8 px either side
@@ -280,6 +291,11 @@ impl NotificationCard {
         self.menu = true;
         self.history = true;
         self
+    }
+
+    /// How tall the card is as a menu holds it: [`menu_card_height`] at the card's width.
+    pub(super) fn menu_height(&self) -> f32 {
+        menu_card_height(&self.data, self.width)
     }
 
     /// Who draws the corners and the outlines: the tree, or the host as node effects.
@@ -708,6 +724,8 @@ impl Component for NotificationCard {
         let natural = rect()
             .tw(&tokens, &[w_full(), flex_row(), gap(space::PAD)])
             .padding(Gaps::new(PAD, PAD, PAD, PAD))
+            // ui-lint: allow(a floor under the card's content, the header, gap and picture of a card with a small picture)
+            .min_height(Size::px(2.0 * PAD + content_floor(small_image)))
             .child(
                 rect()
                     .width(Size::px(ICON))

@@ -16,9 +16,9 @@ use bingux_shell_host::{
 };
 use bingux_ui::desktop::{
     AnchorRect, CardAction, CardData, DeskMenu, DeskMenuAt, DeskMenuItem, MEDIA_HEIGHT,
-    MediaAction, MediaView, RowGlyph, desk_menu, desk_menu_content, desk_menu_item,
-    desk_menu_section, desk_menu_separator, desk_row_button, media_card, menu_card_height,
-    notification_card,
+    MediaAction, MediaView, NOTIFICATION_LIST_MAX, NotificationCard, RowGlyph, desk_menu,
+    desk_menu_content, desk_menu_item, desk_menu_section, desk_menu_separator, desk_row_button,
+    media_card, notification_card, notification_list, notification_list_height,
 };
 use bingux_ui::embed::view::{
     Component, ContainerSizeExt, Event, EventHandler, EventHandlersExt, IntoElement,
@@ -424,23 +424,31 @@ impl Menus {
         if !menu.players.is_empty() {
             items.push(desk_menu_separator());
         }
-        // Each card is as wide as the menu's rows (the card's 8 px inset on both sides).
+        // Each card is as wide as the menu's rows (the card's 8 px inset on both sides), and the list of them is one viewport of at
+        // most 320 px that scrolls (`DockNotifications.qml:35`).
         let width = WIDE - 16.0;
-        for card in &menu.cards {
-            let data = card_data(card);
-            let height = menu_card_height(&data, width);
-            let (id, clickable) = (card.id, card.clickable);
-            let (dismiss, invoke, activate) = (ask.clone(), ask.clone(), ask.clone());
-            let mut element = notification_card(data)
-                .in_menu(width)
-                .on_dismiss(move |()| dismiss(MenuAction::NoteDismiss(id)))
-                .on_action(move |key: String| invoke(MenuAction::NoteInvoke(id, key)));
-            if clickable {
-                element = element.on_activate(move |()| {
-                    activate(MenuAction::NoteInvoke(id, "default".to_owned()));
-                });
-            }
-            items.push(desk_menu_content(element.into_element(), height));
+        let cards: Vec<(u64, NotificationCard)> = menu
+            .cards
+            .iter()
+            .map(|card| {
+                let (id, clickable) = (card.id, card.clickable);
+                let (dismiss, invoke, activate) = (ask.clone(), ask.clone(), ask.clone());
+                let mut element = notification_card(card_data(card))
+                    .in_menu(width)
+                    .on_dismiss(move |()| dismiss(MenuAction::NoteDismiss(id)))
+                    .on_action(move |key: String| invoke(MenuAction::NoteInvoke(id, key)));
+                if clickable {
+                    element = element.on_activate(move |()| {
+                        activate(MenuAction::NoteInvoke(id, "default".to_owned()));
+                    });
+                }
+                (id.cast_unsigned(), element)
+            })
+            .collect();
+        if !cards.is_empty() {
+            let list = notification_list(width, cards);
+            let height = list.height();
+            items.push(desk_menu_content(list.into_element(), height));
         }
         if !menu.cards.is_empty() {
             items.push(desk_menu_separator());
@@ -747,9 +755,8 @@ fn window_row_tops(menu: &AppMenu) -> Vec<(WindowId, f32)> {
         top += menu.players.len() as f32 * (MEDIA_HEIGHT + GAP) + SEPARATOR + GAP;
     }
     if !menu.cards.is_empty() {
-        for card in &menu.cards {
-            top += menu_card_height(&card_data(card), WIDE - 16.0) + GAP;
-        }
+        let cards: Vec<CardData> = menu.cards.iter().map(card_data).collect();
+        top += notification_list_height(&cards, WIDE - 16.0, NOTIFICATION_LIST_MAX) + GAP;
         top += SEPARATOR + GAP;
     }
     top += ROW + GAP;

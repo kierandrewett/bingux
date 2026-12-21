@@ -40,6 +40,7 @@ mod marquee;
 pub(crate) mod menu;
 mod notification;
 mod notification_history;
+mod notification_list;
 mod osd;
 mod popup;
 mod scope;
@@ -52,7 +53,7 @@ mod tooltip;
 #[cfg(all(test, feature = "testing"))]
 mod tests;
 
-pub use accent::{IconAccent, icon_accent};
+pub use accent::{IconAccent, icon_accent, prefetch_icon_accent};
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
@@ -84,6 +85,9 @@ pub use notification::{
     Swipe, menu_card_height, notification_card,
 };
 pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
+pub use notification_list::{
+    NOTIFICATION_LIST_MAX, NotificationList, notification_list, notification_list_height,
+};
 pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};

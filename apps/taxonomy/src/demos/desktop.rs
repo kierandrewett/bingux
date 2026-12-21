@@ -198,6 +198,7 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
         DeskMotion::PopupClose,
         DeskMotion::Tooltip,
         DeskMotion::PageSlide,
+        DeskMotion::MenuResize,
         DeskMotion::Quick,
         DeskMotion::StatusIndicator,
         DeskMotion::NotificationEnter,
@@ -1467,6 +1468,48 @@ pub const MENU_CARDS: &[Spec] = &[
                     .in_menu(304.0),
                 ),
             )
+        },
+    ),
+    Spec::forced(
+        "A small picture stretches a short card to the header, the gap and the picture",
+        || {
+            on_stage(
+                rect().width(Size::px(304.0)).child(
+                    notification_card(CardData {
+                        app_name: "Mail".into(),
+                        icon: "mail-unread".into(),
+                        summary: "Lunch".into(),
+                        time: "13:05".into(),
+                        time_spoken: "13:05".into(),
+                        image: Some("/nonexistent/picture.png".into()),
+                        ..CardData::default()
+                    })
+                    .in_menu(304.0),
+                ),
+            )
+        },
+    ),
+    Spec::forced(
+        "Five notifications: the list stops at 320 px and scrolls",
+        || {
+            let cards = (0..5)
+                .map(|n| {
+                    (
+                        n,
+                        notification_card(CardData {
+                            app_name: "Mail".into(),
+                            icon: "mail-unread".into(),
+                            summary: format!("Message {n}"),
+                            body: "One o'clock, as usual.".into(),
+                            time: "13:05".into(),
+                            time_spoken: "13:05".into(),
+                            ..CardData::default()
+                        })
+                        .in_menu(304.0),
+                    )
+                })
+                .collect();
+            on_stage(notification_list(304.0, cards))
         },
     ),
 ];

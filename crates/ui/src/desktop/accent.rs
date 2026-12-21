@@ -6,7 +6,7 @@
 //! reads on the raised card. [`icon_accent`] answers that colour and the ink to put on it; an icon that cannot be read gives
 //! the desktop's own accent, lifted the same way.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
 use freya::engine::prelude::{
@@ -41,12 +41,25 @@ pub struct IconAccent {
 
 type Palette = Vec<[u8; 3]>;
 
-static PALETTES: LazyLock<Mutex<HashMap<String, Palette>>> = LazyLock::new(Default::default);
+/// What the worker has read, by icon name, and the names it is reading. A palette is made off the thread that draws: finding an
+/// icon's file and decoding it are file reads.
+#[derive(Default)]
+struct Palettes {
+    done: HashMap<String, Palette>,
+    pending: HashSet<String>,
+}
+
+static PALETTES: LazyLock<Mutex<Palettes>> = LazyLock::new(Default::default);
 
 /// The accent of the icon `name` as it reads on `card`, the colour the card is drawn in. `fallback` is the colour for an icon that
-/// has no colour to give (the desktop's accent).
+/// has no colour to give (the desktop's accent), and for one whose palette is not read yet: this never reads a file, so call
+/// [`prefetch_icon_accent`] when the icon is first known and the next draw has the palette.
 pub fn icon_accent(name: &str, card: Color, fallback: Color) -> IconAccent {
-    let palette = palette_of(name);
+    let palette = PALETTES
+        .lock()
+        .ok()
+        .and_then(|all| all.done.get(name).cloned())
+        .unwrap_or_default();
     let color = pick(&palette, card, fallback);
     IconAccent {
         color,
@@ -54,19 +67,27 @@ pub fn icon_accent(name: &str, card: Color, fallback: Color) -> IconAccent {
     }
 }
 
-/// The palette of the icon `name`, read once.
-fn palette_of(name: &str) -> Palette {
+/// Starts reading the palette of the icon `name` on a worker, once. The draw that comes after it is done has the icon's colour;
+/// the one before it has the fallback.
+pub fn prefetch_icon_accent(name: &str) {
     if name.is_empty() {
-        return Palette::new();
+        return;
     }
-    if let Some(palette) = PALETTES.lock().ok().and_then(|all| all.get(name).cloned()) {
-        return palette;
+    let Ok(mut all) = PALETTES.lock() else {
+        return;
+    };
+    if all.done.contains_key(name) || !all.pending.insert(name.to_owned()) {
+        return;
     }
-    let palette = sample(name).unwrap_or_default();
-    if let Ok(mut all) = PALETTES.lock() {
-        all.insert(name.to_owned(), palette.clone());
-    }
-    palette
+    drop(all);
+    let name = name.to_owned();
+    crate::task::spawn_detached("icon-accent", move || {
+        let palette = sample(&name).unwrap_or_default();
+        if let Ok(mut all) = PALETTES.lock() {
+            all.pending.remove(&name);
+            all.done.insert(name, palette);
+        }
+    });
 }
 
 /// The icon drawn at 32 px, as straight RGBA pixels.
@@ -79,7 +100,7 @@ fn render(name: &str) -> Option<Vec<u8>> {
         let dom = svg::Dom::from_str(text, FontMgr::default()).ok()?;
         dom.render(canvas);
     } else {
-        let bytes = std::fs::read(&file.path).ok()?;
+        let bytes = crate::runtime::read_file(&file.path).ok()?;
         let image = SkImage::from_encoded(SkData::new_copy(&bytes))?;
         let scale =
             (SAMPLE as f32 / image.width() as f32).min(SAMPLE as f32 / image.height() as f32);
@@ -216,6 +237,7 @@ fn pick(palette: &Palette, card: Color, fallback: Color) -> Color {
             score = weight;
         }
     }
+    // ui-lint: allow(a colour read out of an icon's pixels is a value of the picture, not a token)
     let colour = |rgb: [u8; 3]| Color::from_rgb(rgb[0], rgb[1], rgb[2]);
     let (hue, saturation, mut lightness) = hsl(selected);
     let mut lifted = selected;
@@ -288,10 +310,12 @@ mod tests {
     use super::*;
 
     fn card() -> Color {
+        // ui-lint: allow(test fixture colour)
         Color::from_rgb(0x30, 0x30, 0x34)
     }
 
     fn fallback() -> Color {
+        // ui-lint: allow(test fixture colour)
         Color::from_rgb(0x35, 0x84, 0xe4)
     }
 

@@ -395,8 +395,10 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
     });
     // The audio badge and the pin preview are in the colour of the application's icon (`AppIcon.qml:124`, `Dock.qml:2327`),
     // sampled only while one of them shows.
-    let icon_colours = (badges.audio > 0.0 || badges.pin > 0.0)
-        .then(|| icon_accent(&app.icon, DeskPaint::Elevated.color(tokens), accent));
+    let icon_colours = (badges.audio > 0.0 || badges.pin > 0.0).then(|| {
+        super::prefetch_icon_accent(&app.icon);
+        icon_accent(&app.icon, DeskPaint::Elevated.color(tokens), accent)
+    });
     let audio = icon_colours.filter(|_| badges.audio > 0.0).map(|colours| {
         badge(
             tokens,

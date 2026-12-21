@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use bingux_ui::embed::{
     Appearance, EmbedRoot, KeyEvent, Modifiers as UiModifiers, OpenRequest, Parent, PointerButton,
-    PopupBackend, PopupEvent, Rect as UiRect, ScrollPhase, ScrollUnit, Token, resolve_popup,
+    PopupBackend, PopupEvent, PopupRequest, Rect as UiRect, ScrollPhase, ScrollUnit, Token,
+    resolve_popup,
 };
 
 use crate::blur::Blur;
@@ -396,6 +397,9 @@ struct PopupInfo {
     root: u64,
     /// Its card, in global logical pixels, once the host has placed it.
     rect: Rect,
+    /// What the card was placed against: its parent's origin and the output it is kept on, to place it again when its size
+    /// changes.
+    place: Option<((f32, f32), UiRect)>,
 }
 
 /// Decorates the content of a popup before the host takes it.
@@ -594,6 +598,7 @@ impl Inner {
         );
         if let Some(info) = self.popups.borrow_mut().get_mut(&token) {
             info.rect = rect;
+            info.place = Some(((origin.0 as f32, origin.1 as f32), bounds));
         }
         let (root, restore) = match self.take_kept(&request, token) {
             Some((root, pixels)) => (root, Some(pixels)),
@@ -665,24 +670,47 @@ impl PopupBackend for EmbedPopups {
                 id,
                 root,
                 rect: Rect::default(),
+                place: None,
             },
         );
         token
     }
 
-    fn resize(&self, token: Token, size: (f32, f32)) {
-        let id = {
+    fn resize(&self, token: Token, placement: &PopupRequest) {
+        let (id, moved, rect) = {
             let mut popups = self.inner.popups.borrow_mut();
             let Some(info) = popups.get_mut(&token) else {
                 return;
             };
-            info.rect.width = f64::from(size.0);
-            info.rect.height = f64::from(size.1);
-            info.id
+            // A card placed against an anchor keeps the edge it hangs from when its size changes (an app menu over its tile
+            // grows upward): it is placed again, and moves when that puts it somewhere else.
+            let placed = info.place.map(|(origin, bounds)| {
+                let card = resolve_popup(placement, origin, bounds);
+                Rect::new(
+                    f64::from(card.x),
+                    f64::from(card.y),
+                    f64::from(card.width),
+                    f64::from(card.height),
+                )
+            });
+            let rect = placed.unwrap_or(Rect::new(
+                info.rect.x,
+                info.rect.y,
+                f64::from(placement.size.0),
+                f64::from(placement.size.1),
+            ));
+            let moved = (rect.x != info.rect.x, rect.y != info.rect.y);
+            info.rect = rect;
+            (info.id, moved, rect)
         };
-        self.inner
-            .handle
-            .resize_popup(id, (f64::from(size.0), f64::from(size.1)));
+        let handle = &self.inner.handle;
+        if moved.0 {
+            handle.set_popup_number(id, "x", rect.x);
+        }
+        if moved.1 {
+            handle.set_popup_number(id, "y", rect.y);
+        }
+        handle.resize_popup(id, (rect.width, rect.height));
     }
 
     fn close(&self, token: Token) {
@@ -697,10 +725,10 @@ impl PopupBackend for EmbedPopups {
 mod tests {
     use std::cell::RefCell;
 
-    use bingux_ui::embed::{Adjust, Edge, Insets, PopupRequest};
     use bingux_ui::embed::view::{
         ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, Size, rect,
     };
+    use bingux_ui::embed::{Adjust, Edge, Insets, PopupRequest};
 
     use super::*;
 
@@ -753,8 +781,6 @@ mod tests {
         let heard = heard(false, &[Button::Left, Button::Right, Button::Middle]);
         assert_eq!(heard, ["Some(Left)"]);
     }
-
-
 
     const OUTPUT: UiRect = UiRect {
         x: 0.0,

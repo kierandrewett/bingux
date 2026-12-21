@@ -165,13 +165,17 @@ Each is a decision or a gap; none is hidden.
   that bingux-ui has no equivalent of yet.
 - A player card's play button and seek bar, and the audio badge and pin preview of a tile, are in the colour of the application's
   icon (`IconAccent.qml`, `bingux_ui::desktop::icon_accent`: the icon drawn at 32 px, its eight fullest colour buckets, the most
-  saturated mid-light one, lifted to 3:1 on the card). The menu does not animate its height (240 ms in the QML) when a player or a
-  notification comes or goes while it is open: it is shown again at its new height.
+  saturated mid-light one, lifted to 3:1 on the card). The menu follows its rows when a player or a
+  notification comes or goes while it is open, over 240 ms along out cubic in width and height as `popupHeight` and `popupWidth` do
+  (`DeskMotion::MenuResize`), the host placing the card again at each step so it keeps the edge it hangs from; the card does not
+  rebuild.
 - The app menu's notification cards are the notification card in its menu form (`NotificationCard::in_menu`): the header with the
   time and, under the pointer, the close button, the summary, body, picture and action buttons, for the app's newest five (the
   export's `latest`). The close button and the buttons call `bingux.notifications.dismiss` and `bingux.notifications.invoke`; a
-  click on a card with something to do invokes `default` and closes the menu. The QML's list scrolls past 320 px; here each card is
-  its own row and the menu grows. A small picture does not stretch the card as the QML's spacer does (the shared card has none).
+  click on a card with something to do invokes `default` and closes the menu. The cards are one list (`notification_list`) 8 px apart in
+  a viewport of at most 320 px that scrolls, as `DockNotifications.qml:35` does; the menu does not grow with them. A small picture
+  stretches a short card to the header, the gap and the picture (`NotificationStack.qml:539`). The QML fades the list's bottom edge
+  while there is more under it (a masked layer, off under software rendering); the list shows a scroll bar and no fade.
 - The window-actions menu offers Restore or Minimise, Maximise, Fullscreen, "Move to <workspace>" for every other workspace (when
   there is more than one) and Close. The "..." button of a window row opens it at the button's place as the layout
   arithmetic gives it, within a few pixels of the QML's (the menu component does not report where a row's button is).

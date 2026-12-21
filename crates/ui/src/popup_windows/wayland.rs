@@ -17,7 +17,7 @@ use freya_winit::config::{CloseDecision, WindowConfig};
 use freya_winit::{WinitPlatformExt, popup};
 
 use super::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token, register, stack_id};
-use super::place::{Adjust, Edge};
+use super::place::{Adjust, Edge, PopupRequest};
 use super::{MARGIN, PopupContent, PopupOrigin};
 
 /// A value that arrives later, awaited by the popups waiting on it.
@@ -268,7 +268,8 @@ impl PopupBackend for WaylandBackend {
         token
     }
 
-    fn resize(&self, token: Token, size: (f32, f32)) {
+    fn resize(&self, token: Token, placement: &PopupRequest) {
+        let size = placement.size;
         let Some(id) = self
             .entries
             .borrow()

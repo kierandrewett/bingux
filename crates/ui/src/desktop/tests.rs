@@ -3968,6 +3968,135 @@ fn a_notification_card_in_a_menu_is_as_tall_as_menu_card_height_says() {
     );
 }
 
+/// A small picture stretches a short card to the header, the gap and the picture (`NotificationStack.qml:539`), as
+/// `menu_card_height` says, and the card is filled to that height and no further.
+#[test]
+fn a_small_notification_picture_stretches_a_short_card_in_a_menu() {
+    let plain = menu_note("Lunch", "", &[]);
+    let pictured = CardData {
+        image: Some("/nonexistent/picture.png".to_owned()),
+        ..menu_note("Lunch", "", &[])
+    };
+    let (without, with) = (
+        menu_card_height(&plain, 304.0),
+        menu_card_height(&pictured, 304.0),
+    );
+    assert_eq!(with, 16.0 + 32.0 + 4.0 + 40.0 + 16.0, "the picture's floor");
+    assert!(with > without, "the picture stretches it: {without} {with}");
+    // A tall card is not stretched: its text is taller than the picture's floor.
+    let tall = CardData {
+        image: Some("/nonexistent/picture.png".to_owned()),
+        ..menu_note("Lunch", "One o'clock, as usual.", &[("reply", "Reply")])
+    };
+    assert!(
+        menu_card_height(&tall, 304.0)
+            > menu_card_height(&menu_note("Lunch", "One o'clock, as usual.", &[]), 304.0)
+    );
+    MENU_NOTE.with(|note| *note.borrow_mut() = pictured);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "menu-note-picture",
+            menu_note_specimen,
+            (304.0 + 2.0 * M, with + 2.0 * M + 12.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        assert_close(
+            "inside its foot",
+            shot.at(M + 6.0, M + with - 3.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        assert_close(
+            "under its foot",
+            shot.at(M + 6.0, M + with + 6.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("menu-note-picture");
+    }
+}
+
+thread_local! {
+    static LIST_NOTES: std::cell::RefCell<Vec<CardData>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn note_list_specimen() -> Element {
+    let cards = LIST_NOTES.with(|notes| {
+        notes
+            .borrow()
+            .iter()
+            .enumerate()
+            .map(|(index, data)| (index as u64, notification_card(data.clone()).in_menu(304.0)))
+            .collect()
+    });
+    notification_list(304.0, cards).into_element()
+}
+
+/// The list of an app's notifications is as tall as its cards and the 8 px between them, up to 320, and past that it is a
+/// viewport that scrolls (`DockNotifications.qml:35`), not a taller menu.
+#[test]
+fn the_notifications_of_a_menu_are_a_list_that_scrolls_past_320() {
+    let notes: Vec<CardData> = (0..5)
+        .map(|n| menu_note(&format!("Mail {n}"), "One o'clock, as usual.", &[]))
+        .collect();
+    let one = menu_card_height(&notes[0], 304.0);
+    assert_eq!(notification_list_height(&notes[..1], 304.0, 320.0), one);
+    assert_eq!(
+        notification_list_height(&notes[..2], 304.0, 320.0),
+        2.0 * one + 8.0,
+        "two cards fit, 8 px apart"
+    );
+    assert_eq!(
+        notification_list_height(&notes, 304.0, 320.0),
+        NOTIFICATION_LIST_MAX,
+        "five do not: the list stops at 320"
+    );
+    assert_eq!(notification_list_height(&[], 304.0, 320.0), 0.0);
+    LIST_NOTES.with(|list| *list.borrow_mut() = notes);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "menu-note-list",
+            note_list_specimen,
+            (304.0 + 2.0 * M, NOTIFICATION_LIST_MAX + 2.0 * M + 30.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let card = on_stage(&tokens, DeskPaint::Elevated);
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert_close("the first card", shot.at(M + 6.0, M + 3.0), card);
+        assert_close(
+            "the viewport is cut at 320",
+            shot.at(M + 6.0, M + NOTIFICATION_LIST_MAX + 6.0),
+            stage,
+        );
+        // At the top the second card's head is where the first one's foot and 8 px put it.
+        assert_close(
+            "between the first and the second",
+            shot.at(M + 6.0, M + one + 4.0),
+            stage,
+        );
+        shot.show("menu-note-list-top");
+        // The wheel takes the cards up: after enough of it the last card's foot is the list's.
+        let at = (M + 100.0) * shot.scale;
+        shot.shot.scroll(at, at, -1000.0);
+        shot.shot.settle(Duration::from_millis(400));
+        assert_close(
+            "the last card's foot, scrolled to the end",
+            shot.at(M + 6.0, M + NOTIFICATION_LIST_MAX - 3.0),
+            card,
+        );
+        assert_close(
+            "still cut at 320 once scrolled",
+            shot.at(M + 6.0, M + NOTIFICATION_LIST_MAX + 6.0),
+            stage,
+        );
+        shot.show("menu-note-list-end");
+    }
+}
+
 /// The close button of a card in a menu shows while the pointer is on the card and dismisses it; a button of the card
 /// reports its key; neither reaches a menu row under them.
 #[test]

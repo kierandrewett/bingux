@@ -373,6 +373,11 @@ impl Dock {
             associations: &self.associations,
         };
         self.grouper.refresh(&inputs, now);
+        // The icons' colours (the audio badge, the pin preview, a player's card) are read on a worker now, so they are there
+        // when a tile or a menu first wants them.
+        for group in &self.grouper.groups {
+            bingux_ui::desktop::prefetch_icon_accent(&self.icon_name(group));
+        }
         self.sync_tiles(now);
         self.update_icon_size();
         if self.drag.is_active() && self.drag_group_gone() {
