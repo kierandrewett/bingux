@@ -3,7 +3,8 @@
 //! The D-Bus calls block, so one worker owns the [`Tray`]. It reads the items at start and again whenever its watch fires (or
 //! every 30 s, in case a signal was missed), and does what the plugin asks: a click, the wheel, a menu to read or an event of a
 //! menu entry. What it finds goes back through a queue the plugin drains. When the session bus or the watcher cannot be had
-//! the tray stays empty and the bar shows no tray.
+//! the tray stays empty and the bar shows no tray, and the plugin's log says why; so it does for an item that is listed and cannot
+//! be read.
 
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -19,8 +20,6 @@ use crate::model::TrayItem;
 
 /// How often the items are read when no signal said so.
 const REFRESH: Duration = Duration::from_secs(30);
-/// How long after a change the items are read again.
-const SETTLE: Duration = Duration::from_secs(1);
 
 /// What the plugin asks the worker.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +75,8 @@ pub enum Message {
     MenuFailed {
         key: String,
     },
+    /// What went wrong with the tray, for the plugin's log: it could not start, or an item that is listed could not be read.
+    Trouble(String),
 }
 
 /// The plugin's side.
@@ -100,29 +101,80 @@ pub fn start(wake: &LateWaker) -> Handle {
     let (sender, messages) = wire::channel(wake);
     let _ = std::thread::Builder::new()
         .name("top-bar-tray".to_owned())
-        .spawn(move || {
-            if let Ok(tray) = Bus::session().and_then(Tray::start) {
-                work(&tray, &command_queue, &sender);
+        .spawn(move || match Bus::session().and_then(Tray::start) {
+            Ok(tray) => work(&tray, &command_queue, &sender),
+            Err(error) => {
+                let _ = sender.send(Message::Trouble(format!(
+                    "the tray could not start: {error}"
+                )));
             }
         });
     Handle { commands, messages }
 }
 
+/// What a read of the tray found.
+struct Read {
+    items: Vec<Item>,
+    /// The items that are listed and did not answer, each with why.
+    unread: Vec<(String, String)>,
+}
+
+/// The registered items as they read now, and what could not be read. An item that does not answer keeps what was last read of
+/// it, so a read that fails for a moment does not take an icon out of the bar; one that has never answered is not shown until a
+/// later read finds it ready, as Quickshell's host does not show an item before its properties came (`StatusNotifierHost::items`).
+/// `None` when the watcher could not be asked: what is shown stays.
+fn read_items(tray: &Tray, known: &[Item]) -> Option<Read> {
+    let keys = tray.registered().ok()?;
+    let mut unread = Vec::new();
+    let items = keys
+        .iter()
+        .filter_map(|key| match tray.read(key) {
+            Ok(item) => Some(item),
+            Err(error) => {
+                unread.push((key.clone(), error.to_string()));
+                known.iter().find(|item| item.key == *key).cloned()
+            }
+        })
+        .collect();
+    Some(Read { items, unread })
+}
+
 fn work(tray: &Tray, commands: &Receiver<Command>, sender: &Outbox<Message>) {
-    let watch = tray.watch().ok();
+    let watch = tray.watch();
+    if let Err(error) = &watch {
+        let text = format!("the tray cannot hear changes, so it reads every 30 s: {error}");
+        if sender.send(Message::Trouble(text)).is_err() {
+            return;
+        }
+    }
+    let watch = watch.ok();
     let mut items: Vec<Item> = Vec::new();
+    // The items that are listed and could not be read, so a log line says it once, not at every read.
+    let mut reported: Vec<String> = Vec::new();
     let mut due = Instant::now();
     loop {
         let changed = watch.as_ref().is_some_and(|w| w.changed());
         if changed || Instant::now() >= due {
-            // An item that has just registered may not answer yet, and the tray leaves out one that cannot be read: after a
-            // change the items are read once more a moment later, instead of waiting for the next regular read.
-            due = Instant::now() + if changed { SETTLE } else { REFRESH };
-            let next = tray.items().unwrap_or_default();
-            if next != items {
-                items = next;
-                if sender.send(Message::Items(items.clone())).is_err() {
-                    return;
+            due = Instant::now() + REFRESH;
+            if let Some(Read {
+                items: next,
+                unread,
+            }) = read_items(tray, &items)
+            {
+                for (key, error) in &unread {
+                    if !reported.contains(key) {
+                        let text = format!("the tray item {key} could not be read: {error}");
+                        if sender.send(Message::Trouble(text)).is_err() {
+                            return;
+                        }
+                    }
+                }
+                reported = unread.into_iter().map(|(key, _)| key).collect();
+                if next != items {
+                    items = next;
+                    if sender.send(Message::Items(items.clone())).is_err() {
+                        return;
+                    }
                 }
             }
         }
@@ -224,6 +276,7 @@ pub fn bar_item(item: &Item) -> TrayItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bingux_system::testing::{Fake, PrivateBus};
 
     fn item(id: &str, title: &str, icon_name: &str) -> Item {
         Item {
@@ -263,5 +316,144 @@ mod tests {
         assert!(!is_safe_icon("../etc/passwd"));
         assert!(!is_safe_icon("/usr/share/icons/x.png"));
         assert!(!is_safe_icon(&"a".repeat(300)));
+    }
+
+    const ITEM: &str = "/StatusNotifierItem";
+    const ITEM_INTERFACE: &str = "org.kde.StatusNotifierItem";
+
+    /// The tray worker on a private bus, and what it tells the plugin.
+    struct Worker {
+        commands: Option<mpsc::Sender<Command>>,
+        messages: Receiver<Message>,
+        thread: Option<std::thread::JoinHandle<()>>,
+        shown: Vec<Item>,
+        troubles: Vec<String>,
+    }
+
+    impl Worker {
+        fn start(private: &PrivateBus) -> Self {
+            let bus = private.bus();
+            let (commands, command_queue) = mpsc::channel();
+            let (outbox, messages) = wire::channel::<Message>(&LateWaker::new());
+            let thread = std::thread::spawn(move || {
+                let tray = Tray::start(bus).expect("the tray starts");
+                work(&tray, &command_queue, &outbox);
+            });
+            Self {
+                commands: Some(commands),
+                messages,
+                thread: Some(thread),
+                shown: Vec::new(),
+                troubles: Vec::new(),
+            }
+        }
+
+        /// What the plugin shows once `wanted` holds of it, or `None` when it does not within `wait`.
+        fn shown_when(
+            &mut self,
+            wait: Duration,
+            wanted: impl Fn(&[Item]) -> bool,
+        ) -> Option<Vec<Item>> {
+            let end = Instant::now() + wait;
+            loop {
+                if wanted(&self.shown) {
+                    return Some(self.shown.clone());
+                }
+                let left = end.checked_duration_since(Instant::now())?;
+                match self.messages.recv_timeout(left) {
+                    Ok(Message::Items(items)) => self.shown = items,
+                    Ok(Message::Trouble(text)) => self.troubles.push(text),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    impl Drop for Worker {
+        fn drop(&mut self) {
+            self.commands.take();
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    /// An application that owns `name` on the bus. It serves the item's properties only when asked to.
+    fn application(private: &PrivateBus, name: &str) -> (Bus, Fake) {
+        let bus = private.bus();
+        let fake = Fake::start(&bus, Some(name));
+        (bus, fake)
+    }
+
+    fn serve(fake: &Fake, title: &str) {
+        for (property, value) in [
+            ("Id", "fake"),
+            ("Title", title),
+            ("IconName", "network-wired"),
+        ] {
+            fake.set(ITEM, ITEM_INTERFACE, property, value.to_owned());
+        }
+    }
+
+    fn register(bus: &Bus, name: &str) {
+        let watcher = "org.kde.StatusNotifierWatcher";
+        bingux_system::testing::eventually("the watcher", || bus.name_has_owner(watcher));
+        bus.call_unit(
+            watcher,
+            "/StatusNotifierWatcher",
+            watcher,
+            "RegisterStatusNotifierItem",
+            &(name,),
+        )
+        .expect("the item registers");
+    }
+
+    fn titles(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|item| item.title.as_str()).collect()
+    }
+
+    #[test]
+    fn an_item_that_registers_before_it_answers_is_shown_when_it_signals() {
+        let private = PrivateBus::start();
+        let mut worker = Worker::start(&private);
+        let (bus, fake) = application(&private, "org.example.Early");
+        register(&bus, "org.example.Early");
+        // It does not answer yet: it is not shown, and the tray does not give up on it.
+        assert!(
+            worker
+                .shown_when(Duration::from_millis(800), |items| !items.is_empty())
+                .is_none(),
+            "an item that cannot be read is not shown"
+        );
+        // The log hears of it once, not at every read.
+        assert_eq!(worker.troubles.len(), 1, "{:?}", worker.troubles);
+        assert!(worker.troubles[0].contains("org.example.Early"));
+        serve(&fake, "Early");
+        fake.emit(ITEM, ITEM_INTERFACE, "NewIcon", &());
+        let shown = worker
+            .shown_when(Duration::from_secs(5), |items| items.len() == 1)
+            .expect("the item once it signals");
+        assert_eq!(titles(&shown), ["Early"]);
+    }
+
+    #[test]
+    fn a_read_that_fails_does_not_take_a_shown_item_out_of_the_bar() {
+        let private = PrivateBus::start();
+        let mut worker = Worker::start(&private);
+        let (first_bus, first) = application(&private, "org.example.First");
+        serve(&first, "First");
+        register(&first_bus, "org.example.First");
+        worker
+            .shown_when(Duration::from_secs(5), |items| items.len() == 1)
+            .expect("the first item");
+        // The first item stops answering for a moment; a second one registers, which makes the tray read every item again.
+        first.remove(ITEM);
+        let (second_bus, second) = application(&private, "org.example.Second");
+        serve(&second, "Second");
+        register(&second_bus, "org.example.Second");
+        let shown = worker
+            .shown_when(Duration::from_secs(5), |items| items.len() == 2)
+            .expect("both items");
+        assert_eq!(titles(&shown), ["First", "Second"]);
     }
 }

@@ -205,6 +205,9 @@ impl Plugin {
                     self.hub.wake();
                 }
                 Message::Menu { key, menu } => self.open_tray_menu_of(key, menu),
+                Message::Trouble(text) => self
+                    .host
+                    .log_at(LogLevel::Warn, &format!("top-bar: {text}")),
                 Message::MenuFailed { key } => {
                     self.host.log_at(
                         LogLevel::Warn,
