@@ -1035,6 +1035,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 attach.output.scale,
                 Appearance::default(),
             );
+            // The tray items answer the middle and right buttons, and the metrics readout the right one.
+            content.forward_secondary_buttons(true);
             popups.bind(content.id(), attach);
             content
                 .root_mut()
