@@ -16,6 +16,11 @@
 //! headless run, so the same check runs over every Settings page and every
 //! taxonomy page (`scripts/focus-ring-check.py`) and the Inspector's Layout
 //! tab reports it live.
+//!
+//! A control that lights itself (a menu row's fill or border, which no ring
+//! node can wrap) declares it with a [`marker`] child while it shows focus;
+//! [`probes`] then measures that face too, and [`check`] fails when the face
+//! does not paint the treatment its marker names ([`Drawn`]).
 
 use crate::inspector::snapshot::{Node, Snapshot};
 use crate::motion::{FOCUS_GAP, FOCUS_TRAVEL, FOCUS_WIDTH};
@@ -52,6 +57,56 @@ pub struct RingProbe {
     /// Whether the ring node carries its blur halo (while it arrives or
     /// leaves; a settled ring is crisp).
     pub blurred: bool,
+    /// The treatment a component draws on its own face instead of a ring
+    /// node, when this probe is one (see [`Drawn`]).
+    pub drawn: Option<Drawn>,
+    /// For a [`drawn`](Self::drawn) probe: whether the face paints that
+    /// treatment in the captured frame.
+    pub drawn_shown: bool,
+}
+
+/// A focus treatment a component paints with its own node, with no ring node.
+///
+/// A menu row is lit by its own fill (a list) or by a 2 px border (a stack),
+/// as the QML's rows are, so no `FocusRing` exists for [`probes`] to find. Such
+/// a node says so: while it shows keyboard focus it carries a [`marker`] child
+/// of the matching class, and [`probes`] reads the marker, measures the face it
+/// sits in and checks that the face paints the declared treatment. A node that
+/// is not focused has no marker and no probe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawn {
+    /// A visible border of the focus ring's width on the face.
+    Border,
+    /// A fill on the face that is not transparent.
+    Fill,
+}
+
+impl Drawn {
+    fn class(self) -> &'static str {
+        match self {
+            Drawn::Border => DRAWN_BORDER_CLASS,
+            Drawn::Fill => DRAWN_FILL_CLASS,
+        }
+    }
+}
+
+/// The class of the marker of a face drawn lit by a border.
+pub const DRAWN_BORDER_CLASS: &str = "FocusDrawnBorder";
+/// The class of the marker of a face drawn lit by a fill.
+pub const DRAWN_FILL_CLASS: &str = "FocusDrawnFill";
+
+/// The marker a component adds as a child of the node that draws its own
+/// focus treatment, while that treatment shows. It is absolute, empty and takes
+/// no input, so it changes neither layout nor painting.
+pub fn marker(treatment: Drawn) -> freya::prelude::Rect {
+    use crate::component::ComponentName;
+    use freya::prelude::*;
+    rect()
+        .component(treatment.class())
+        .interactive(false)
+        .position(Position::new_absolute().top(0.0).left(0.0))
+        .width(Size::px(0.0))
+        .height(Size::px(0.0))
 }
 
 /// One ring that is not where its face is painted.
@@ -125,6 +180,18 @@ pub fn check(probes: &[RingProbe]) -> Vec<Mismatch> {
             });
             continue;
         }
+        if let Some(treatment) = probe.drawn.filter(|_| !probe.drawn_shown) {
+            found.push(Mismatch {
+                label: probe.label.clone(),
+                what: match treatment {
+                    Drawn::Border => "the node declares a drawn focus border and paints none",
+                    Drawn::Fill => "the node declares a drawn focus fill and paints none",
+                },
+                expected: probe.face,
+                found: probe.ring,
+            });
+            continue;
+        }
         let radii = expected_radii(probe.face_radii, probe.progress, probe.inside);
         for corner in 0..4 {
             let (want, got) = (radii[corner], probe.ring_radii[corner]);
@@ -150,6 +217,47 @@ pub fn check(probes: &[RingProbe]) -> Vec<Mismatch> {
     found
 }
 
+/// The probe of a face that draws its own focus treatment: `marker` is the
+/// [`marker`] node inside it. The face is its own ring (inside, same box), so
+/// the geometry holds by construction; what is measured is that the face
+/// paints `treatment` at all.
+fn drawn_probe(snapshot: &Snapshot, marker: &Node, treatment: Drawn) -> Option<(u64, RingProbe)> {
+    let face = marker.parent.and_then(|id| snapshot.node(id))?;
+    let face_box = border_box(face)?;
+    if face_box[2] <= 0.0 || face_box[3] <= 0.0 || face.used.hidden {
+        return None;
+    }
+    let props = face.props.as_ref();
+    let radii = props.map_or([0.0; 4], |props| props.corner_radii);
+    let shown = props.is_some_and(|props| match treatment {
+        Drawn::Border => props.borders.iter().any(|border| {
+            let width = border
+                .width
+                .top
+                .max(border.width.left)
+                .max(border.width.bottom)
+                .max(border.width.right);
+            border.is_visible() && width >= FOCUS_WIDTH - TOLERANCE
+        }),
+        Drawn::Fill => props.background.is_some_and(|colour| colour.a() > 0),
+    });
+    Some((
+        marker.id,
+        RingProbe {
+            label: path_of(snapshot, face),
+            face: face_box,
+            face_radii: radii,
+            ring: face_box,
+            progress: 1.0,
+            ring_radii: radii,
+            inside: true,
+            blurred: false,
+            drawn: Some(treatment),
+            drawn_shown: shown,
+        },
+    ))
+}
+
 /// The class name a ring node carries, so a tree walk can find it.
 pub const RING_CLASS: &str = "FocusRing";
 /// The class of a ring drawn inside its face.
@@ -164,6 +272,14 @@ pub fn probes(snapshot: &Snapshot) -> Vec<(u64, RingProbe)> {
         let inside = match ring.a11y.component.as_deref() {
             Some(RING_CLASS) => false,
             Some(RING_INSIDE_CLASS) => true,
+            Some(DRAWN_BORDER_CLASS) => {
+                found.extend(drawn_probe(snapshot, ring, Drawn::Border));
+                continue;
+            }
+            Some(DRAWN_FILL_CLASS) => {
+                found.extend(drawn_probe(snapshot, ring, Drawn::Fill));
+                continue;
+            }
             _ => continue,
         };
         let Some(wrapper) = ring.parent.and_then(|id| snapshot.node(id)) else {
@@ -212,6 +328,8 @@ pub fn probes(snapshot: &Snapshot) -> Vec<(u64, RingProbe)> {
                     .props
                     .as_ref()
                     .is_some_and(|props| !props.shadows.is_empty()),
+                drawn: None,
+                drawn_shown: false,
             },
         ));
     }
@@ -294,6 +412,8 @@ mod tests {
             ring_radii: [8.0 + outset(progress); 4],
             inside: false,
             blurred: false,
+            drawn: None,
+            drawn_shown: false,
         }
     }
 
@@ -445,5 +565,24 @@ mod tests {
             [8.0 + out, 0.0, 4.0 + out, 0.0]
         );
         assert_eq!(expected_radii([8.0; 4], 1.0, true), [8.0; 4]);
+    }
+
+    #[test]
+    fn a_face_that_declares_a_drawn_treatment_must_paint_it() {
+        let mut drawn = probe([0.0, 0.0, 100.0, 38.0], [0.0, 0.0, 100.0, 38.0], 1.0);
+        drawn.inside = true;
+        drawn.ring_radii = drawn.face_radii;
+        drawn.drawn = Some(Drawn::Border);
+        drawn.drawn_shown = true;
+        assert!(check(&[drawn.clone()]).is_empty());
+        drawn.drawn_shown = false;
+        let found = check(&[drawn.clone()]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].what,
+            "the node declares a drawn focus border and paints none"
+        );
+        drawn.drawn = Some(Drawn::Fill);
+        assert_eq!(check(&[drawn]).len(), 1);
     }
 }

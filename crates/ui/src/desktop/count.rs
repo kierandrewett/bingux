@@ -57,13 +57,22 @@ fn label(value: i64) -> String {
 }
 
 /// See [`animated_count`].
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct AnimatedCount {
     value: i64,
     style: TextStyle,
     format: fn(i64) -> String,
     step_values: bool,
     colour: Option<Color>,
+}
+
+impl PartialEq for AnimatedCount {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+            && self.style == other.style
+            && std::ptr::fn_addr_eq(self.format, other.format)
+            && self.step_values == other.step_values
+    }
 }
 
 impl AnimatedCount {

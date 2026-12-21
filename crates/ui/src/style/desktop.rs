@@ -214,6 +214,9 @@ pub enum DeskMotion {
     PopupClose,
     /// A tooltip fades and scales in or out (`Theme.tooltipMotion`, 160, out cubic).
     Tooltip,
+    /// A menu's page slides in over the card when a submenu opens or closes
+    /// (`TrayMenu.qml:193-200`, 160, out cubic).
+    PageSlide,
     /// The common short state change: a slider's track and thumb, a row's chevron
     /// (`Theme.motion`, 120, out cubic where it names one, linear for opacity and colour).
     Quick,
@@ -269,7 +272,7 @@ impl DeskMotion {
     /// The duration in milliseconds, before reduced motion.
     pub const fn ms(self) -> u64 {
         match self {
-            DeskMotion::PopupOpen | DeskMotion::Tooltip => 160,
+            DeskMotion::PopupOpen | DeskMotion::Tooltip | DeskMotion::PageSlide => 160,
             DeskMotion::PopupClose | DeskMotion::Quick | DeskMotion::OsdLevel => 120,
             DeskMotion::StatusIndicator
             | DeskMotion::MediaAction
@@ -594,6 +597,20 @@ pub const DESK_CAPTION: TextStyle = TextStyle {
     size: TextSize::Dense,
     ink: Ink::Desk(DeskPaint::Muted),
     ..DESK_TEXT
+};
+
+/// [`DESK_TEXT`] at the medium weight (`Font.Medium`, 500): the active window of the dock's menu
+/// (`DockAppMenu.qml:320`).
+pub const DESK_TEXT_MEDIUM: TextStyle = TextStyle {
+    weight: FontWeight::MEDIUM,
+    ..DESK_TEXT
+};
+
+/// [`DESK_CAPTION`] at the semibold weight (`Font.DemiBold`): a section header of a menu
+/// (`DockAppMenu.qml:459`).
+pub const DESK_CAPTION_STRONG: TextStyle = TextStyle {
+    weight: FontWeight::SEMI_BOLD,
+    ..DESK_CAPTION
 };
 
 /// A card's heading: 16 px, semibold (`Theme.fontHeading`).

@@ -7,8 +7,8 @@ use crate::component::ComponentName;
 
 use super::symbolic::symbolic_icon;
 use crate::controls::press::use_press;
-use crate::motion::Focusable;
 use crate::controls::{Segmented, Switch};
+use crate::motion::Focusable;
 use crate::style::desktop::space;
 use crate::style::*;
 use crate::surface::{is_activation_key, over, use_enabled, use_tokens};
