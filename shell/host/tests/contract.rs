@@ -1063,6 +1063,77 @@ fn a_popup_that_zooms_scales_about_its_top_edge_by_scaling_and_lifting_along_one
 }
 
 #[test]
+fn a_popups_opening_starts_with_its_first_picture_not_when_it_is_made() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 8.0,
+        close: None,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        zoom_from: Some(0.9),
+        ..plain_popup()
+    });
+    popups.rig.comp.clear_sent();
+    let (_, node) = popups.open();
+    let ops = popups.rig.comp.ops();
+    let first = |wanted: &dyn Fn(&TxOp) -> bool| ops.iter().position(wanted);
+    let picture = first(
+        &|op| matches!(op, TxOp::Set { node: n, key, .. } if n == &node.0 && key == "pixels"),
+    )
+    .expect("the popup's first picture");
+    let played =
+        first(&|op| matches!(op, TxOp::Set { node: n, seconds: Some(_), .. } if n == &node.0))
+            .expect("the popup's motion");
+    assert!(
+        picture < played,
+        "the motion is played over a picture that is there: the picture at {picture}, the motion at {played}"
+    );
+    let invisible = first(&|op| {
+        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), seconds: None, .. }
+            if n == &node.0 && key == "opacity" && *v == 0.0)
+    })
+    .expect("it starts invisible");
+    assert!(invisible < picture, "and stays so until then");
+}
+
+#[test]
+fn a_popup_closed_before_its_first_picture_never_plays_its_opening() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 8.0,
+        close: None,
+    };
+    let mut popups = with_popup(plain_popup);
+    let rig = &mut popups.rig;
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut spec = plain_popup();
+    spec.motion = Some(motion);
+    spec.zoom_from = Some(0.9);
+    rig.comp.clear_sent();
+    // Opened and closed in one turn: the popup is closed before the turn paints it.
+    let id = rig
+        .shell
+        .handle()
+        .open_popup(spec, Box::new(Probe::new(&seen)));
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    let node = rig.shell.popup_node(id).expect("it is fading out");
+    assert_eq!(
+        timed_sets(rig, node, "opacity").len(),
+        1,
+        "only the fade out"
+    );
+    assert!(timed_sets(rig, node, "y").is_empty(), "no slide into place");
+    let zoomed = rig.comp.ops().into_iter().any(|op| {
+        matches!(op, TxOp::Set { node: n, key, seconds: Some(_), .. } if n == node.0 && key == "scale")
+    });
+    assert!(!zoomed, "and no zoom");
+}
+
+#[test]
 fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_it_ended() {
     let motion = PopupMotion {
         seconds: 0.18,

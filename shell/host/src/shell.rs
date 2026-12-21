@@ -138,6 +138,10 @@ pub struct SurfaceId(pub u32);
 pub struct PopupId(pub u32);
 
 /// A motion of a popup's node when it opens or closes.
+///
+/// The opening starts when the popup's first picture reaches the compositor, not when the popup is made: a popup whose first
+/// frame takes longer to draw than the motion lasts (a loaded machine, a cold start) still shows the whole of it. Until then
+/// the node is invisible, at the start of the motion.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PopupMotion {
     /// How long it takes, in seconds.
@@ -545,6 +549,17 @@ struct PopupState {
     spec: Box<PopupSpec>,
     rect: Rect,
     phase: Phase,
+    /// The opening motion, until the first picture is written and it starts.
+    opening: Option<Opening>,
+}
+
+/// What a popup plays when its first picture is written: the fade, the slide into place and the zoom.
+struct Opening {
+    motion: PopupMotion,
+    /// The scale it grows from, about the middle of its top edge.
+    zoom: Option<f64>,
+    /// Where the node comes to rest, in its layer's coordinates.
+    y: f64,
 }
 
 impl PopupState {
@@ -1662,7 +1677,11 @@ impl<S: Stage> Shell<S> {
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
-        let motion = spec.motion;
+        let opening = spec.motion.map(|motion| Opening {
+            motion,
+            zoom,
+            y: local_y,
+        });
         self.popups.push(PopupState {
             id,
             node,
@@ -1670,33 +1689,8 @@ impl<S: Stage> Shell<S> {
             spec,
             rect,
             phase: Phase::Open,
+            opening,
         });
-        if let (Some(motion), Some(from)) = (motion, zoom) {
-            self.zoom(
-                node,
-                &Zoom {
-                    from,
-                    to: 1.0,
-                    seconds: motion.seconds,
-                    delay: 0.0,
-                    curve: motion.curve,
-                },
-            );
-        }
-        if let Some(motion) = motion {
-            for (property, to) in [("opacity", 1.0), ("y", local_y)] {
-                self.animate(
-                    node,
-                    &Motion {
-                        property,
-                        to,
-                        seconds: motion.seconds,
-                        delay: 0.0,
-                        curve: motion.curve,
-                    },
-                );
-            }
-        }
         self.refocus();
         if let Some(on_open) = self
             .popups
@@ -1837,6 +1831,7 @@ impl<S: Stage> Shell<S> {
             return;
         };
         popup.phase = Phase::Closing;
+        popup.opening = None;
         let (node, motion) = (popup.node, popup.spec.motion);
         let _ = self.stage.set(node, "input", Val::Bool(false));
         self.input.forget_node(node);
@@ -1994,6 +1989,7 @@ impl<S: Stage> Shell<S> {
             .map(|(node, _)| *node)
             .collect();
         let mut wrote = false;
+        let mut opened: Vec<(Nid, Opening)> = Vec::new();
         for node in nodes {
             let Some(pane) = self.panes.get_mut(&node) else {
                 continue;
@@ -2025,7 +2021,17 @@ impl<S: Stage> Shell<S> {
                 damage: &rects,
             };
             match self.stage.set_pixels(node, &picture) {
-                Ok(()) => wrote = true,
+                Ok(()) => {
+                    wrote = true;
+                    // A popup's motion starts with the picture it plays on.
+                    let waiting = self
+                        .popups
+                        .iter_mut()
+                        .find(|popup| popup.node == node && popup.is_open());
+                    if let Some(opening) = waiting.and_then(|popup| popup.opening.take()) {
+                        opened.push((node, opening));
+                    }
+                }
                 Err(error) => {
                     self.stage.log(
                         Level::Warn,
@@ -2035,7 +2041,39 @@ impl<S: Stage> Shell<S> {
                 }
             }
         }
+        for (node, opening) in opened {
+            self.play_opening(node, &opening);
+        }
         wrote
+    }
+
+    /// Starts the opening of a popup whose first picture has just been written.
+    fn play_opening(&mut self, node: Nid, opening: &Opening) {
+        let motion = opening.motion;
+        if let Some(from) = opening.zoom {
+            self.zoom(
+                node,
+                &Zoom {
+                    from,
+                    to: 1.0,
+                    seconds: motion.seconds,
+                    delay: 0.0,
+                    curve: motion.curve,
+                },
+            );
+        }
+        for (property, to) in [("opacity", 1.0), ("y", opening.y)] {
+            self.animate(
+                node,
+                &Motion {
+                    property,
+                    to,
+                    seconds: motion.seconds,
+                    delay: 0.0,
+                    curve: motion.curve,
+                },
+            );
+        }
     }
 }
 
