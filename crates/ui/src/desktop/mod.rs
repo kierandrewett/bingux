@@ -28,13 +28,15 @@
 //! [`Tokens::desktop`]: crate::theme::Tokens::desktop
 
 mod bar;
+mod cards;
 mod control;
 mod count;
 mod dock;
+mod folder;
 mod marquee;
+pub(crate) mod menu;
 mod notification;
 mod notification_history;
-pub(crate) mod menu;
 mod osd;
 mod popup;
 mod scope;
@@ -49,6 +51,10 @@ mod tests;
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
+pub use cards::{
+    MEDIA_HEIGHT, MediaAction, MediaCard, MediaView, NoteCard, NoteView, media_card, note_card,
+    note_height, time_label,
+};
 pub use control::{
     ButtonTone, ControlState, DeskButton, control_surface, control_switch, desk_button,
     segment_rail, state_fill,
@@ -58,17 +64,22 @@ pub use dock::{
     AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, Indicators, LoadingPill, Mini,
     Plate, Tile, dock_strip,
 };
-pub use marquee::{MarqueeText, marquee_text};
-pub use notification::{
-    CARD_WIDTH, CardAction, CardData, CardFill, DISMISS_DISTANCE, GroupToggle, NotificationCard, Swipe,
-    notification_card,
+pub use folder::{
+    COLUMNS as FOLDER_COLUMNS, CardCell, CardGeometry, CardIcon, CardPage, CardRect, CellPlate,
+    FolderCardView, FolderChrome, OptionsTarget, PAGE_SIZE as FOLDER_PAGE_SIZE,
+    RADIUS as FOLDER_RADIUS, Rename, folder_card,
 };
-pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
+pub use marquee::{MarqueeText, marquee_text};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
     desk_menu_item, desk_menu_section, desk_menu_separator, desk_row_button, desk_submenu,
 };
+pub use notification::{
+    CARD_WIDTH, CardAction, CardData, CardFill, DISMISS_DISTANCE, GroupToggle, NotificationCard,
+    Swipe, notification_card,
+};
+pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
 pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};

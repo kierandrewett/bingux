@@ -15,10 +15,14 @@ use crate::component::ComponentName;
 
 use super::count::animated_count;
 use super::symbolic::symbolic_icon;
-use crate::style::desktop::Desk;
+use crate::style::desktop::{DESK_CAPTION, DESK_TEXT_STRONG, Desk};
 use crate::style::*;
-use crate::surface::{over, use_tokens};
+use crate::surface::{ink_on, mix, over, use_tokens};
 use crate::theme::{Tokens, accent_for};
+use crate::typography::Ink;
+
+/// The divider between the pinned and the other tiles is a line this wide (`Dock.qml`).
+const DIVIDER: f32 = 1.0;
 
 /// The fill under a tile (`Dock.qml:2245-2253`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -214,16 +218,22 @@ impl Component for DockStrip {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let divider = self.divider.map(|(centre, opacity)| {
+            let half = self.item / 2.0;
             rect()
                 .position(
                     Position::new_absolute()
                         .left(self.origin + centre - 0.5)
                         .top((self.height - self.item / 2.0) / 2.0),
                 )
-                .width(Size::px(1.0))
-                .height(Size::px(self.item / 2.0))
-                .corner_radius(0.5)
-                .background(DeskPaint::Outline.color(&tokens))
+                .width(Size::px(DIVIDER))
+                .height(Size::px(half))
+                .tw(
+                    &tokens,
+                    &[
+                        rounded_px(DIVIDER / 2.0),
+                        fill(DeskPaint::Outline.color(&tokens)),
+                    ],
+                )
                 .opacity(opacity)
         });
         let pad = (self.height - self.item) / 2.0;
@@ -268,7 +278,7 @@ const BADGE: f32 = 24.0;
 impl Component for DockTile {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let accent = self.accent.unwrap_or(tokens.accent);
+        let accent = self.accent.unwrap_or_else(|| Paint::Accent.color(&tokens));
         let tile = &self.tile;
         let plate = match tile.plate {
             Plate::Clear => None,
@@ -276,24 +286,20 @@ impl Component for DockTile {
             Plate::Hover => Some(DeskPaint::Hover),
             Plate::Pressed => Some(DeskPaint::Pressed),
         };
-        let fill = |colour: Option<Color>| {
-            rect()
+        let plate_fill = |colour: Option<Color>| {
+            let plate = rect()
                 .position(Position::new_absolute().left(0.0).top(0.0))
                 .width(Size::px(self.item))
                 .height(Size::px(self.item))
-                .corner_radius(self.radius)
-                .maybe(colour.is_some(), |element| {
-                    element.background(colour.unwrap_or(Color::TRANSPARENT))
-                })
+                .tw(&tokens, &[rounded_px(self.radius)]);
+            match colour {
+                Some(colour) => plate.tw(&tokens, &[fill(colour)]),
+                None => plate,
+            }
         };
         let ring = (tile.ring > 0.0).then(|| {
-            fill(None)
-                .border(
-                    Border::new()
-                        .width(2.0)
-                        .alignment(BorderAlignment::Inner)
-                        .fill(accent),
-                )
+            plate_fill(None)
+                .tw(&tokens, &[ring_of(accent)])
                 .opacity(tile.ring)
         });
         let body = match &tile.body {
@@ -315,7 +321,7 @@ impl Component for DockTile {
             .a11y_alt(tile.name.clone())
             .opacity(tile.opacity)
             .scale(tile.scale)
-            .child(fill(plate.map(|plate| plate.color(&tokens))))
+            .child(plate_fill(plate.map(|plate| plate.color(&tokens))))
             .maybe_child(ring)
             .child(body)
             .child(indicators)
@@ -331,19 +337,18 @@ pub(super) fn at(left: f32, top: f32, width: f32, height: f32) -> Rect {
 }
 
 fn badge(
+    tokens: &Tokens,
     left: f32,
     top: f32,
     opacity: f32,
-    fill: Color,
+    colour: Color,
     content: impl IntoElement,
     wide: Option<f32>,
 ) -> Rect {
     let width = wide.unwrap_or(BADGE).max(BADGE);
     at(left, top, width, BADGE)
-        .corner_radius(BADGE / 2.0)
-        .background(fill)
+        .tw(tokens, &[rounded_px(BADGE / 2.0), fill(colour), center()])
         .opacity(opacity)
-        .center()
         .child(content)
 }
 
@@ -362,12 +367,11 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
     let text = app.label.as_ref().map(|words| {
         let height = if app.show_icon { 16.0 } else { icon };
         at(margin, margin + icon - height, icon, height)
-            .center()
+            .tw(tokens, &[center()])
             .child(
-                label()
-                    .text(words.clone())
-                    .color(DeskPaint::Text.color(tokens))
-                    .font_size(12.0)
+                DESK_CAPTION
+                    .in_ink(Ink::Desk(DeskPaint::Text))
+                    .label(tokens, words.clone())
                     .max_lines(1)
                     .text_overflow(TextOverflow::Ellipsis),
             )
@@ -379,6 +383,7 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
         let count = i64::from(badges.notifications.0.max(1));
         let wide = (f32::from(count.to_string().len() as u16) * 8.0 + 12.0).max(BADGE);
         badge(
+            tokens,
             icon_right - wide + 4.0,
             margin - 4.0,
             badges.notifications.1,
@@ -389,31 +394,34 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
     });
     let audio = (badges.audio > 0.0).then(|| {
         badge(
+            tokens,
             icon_right - BADGE + 4.0,
             icon_bottom - BADGE + 4.0,
             badges.audio,
             accent,
-            symbolic_icon("audio-volume-high-symbolic").colour(on(accent)),
+            symbolic_icon("audio-volume-high-symbolic").colour(ink_on(accent)),
             None,
         )
     });
     let failure = (badges.failure > 0.0).then(|| {
         badge(
+            tokens,
             margin,
             icon_bottom - BADGE,
             badges.failure,
             DeskPaint::Danger.color(tokens),
-            symbolic_icon("dialog-warning-symbolic").colour(Color::from_rgb(0x16, 0x16, 0x16)),
+            symbolic_icon("dialog-warning-symbolic").colour(DeskPaint::BadgeInk.color(tokens)),
             None,
         )
     });
     let pin = (badges.pin > 0.0).then(|| {
         badge(
+            tokens,
             margin - 4.0,
             margin - 4.0,
             badges.pin,
             accent,
-            symbolic_icon("view-pin-symbolic").colour(on(accent)),
+            symbolic_icon("view-pin-symbolic").colour(ink_on(accent)),
             None,
         )
     });
@@ -427,34 +435,6 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
         .maybe_child(audio)
         .maybe_child(failure)
         .maybe_child(pin)
-}
-
-/// Dark ink on a light fill and light ink on a dark one: whichever has more contrast (`IconAccent.qml:10-12`).
-fn on(fill: Color) -> Color {
-    let dark = Color::from_rgb(0x10, 0x10, 0x10);
-    let light = Color::from_rgb(0xfa, 0xfa, 0xfa);
-    if contrast(fill, dark) >= contrast(fill, light) {
-        dark
-    } else {
-        light
-    }
-}
-
-fn luminance(colour: Color) -> f32 {
-    let linear = |channel: u8| {
-        let value = f32::from(channel) / 255.0;
-        if value <= 0.04045 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(colour.r()) + 0.7152 * linear(colour.g()) + 0.0722 * linear(colour.b())
-}
-
-fn contrast(a: Color, b: Color) -> f32 {
-    let (first, second) = (luminance(a), luminance(b));
-    (first.max(second) + 0.05) / (first.min(second) + 0.05)
 }
 
 /// A translucent fill composed over `base` when the surface is flat, as `Theme.surfaceColor` does.
@@ -476,18 +456,22 @@ fn folder_element(folder: &FolderBody, item: f32, tokens: &Tokens) -> Rect {
     let opacity = folder.pulse.unwrap_or(1.0);
     let highlighted = folder.pulse.is_some();
     let border = if highlighted {
-        surface(Color::WHITE.with_af32(0.48), base, tokens)
+        surface(
+            DeskPaint::Highlight.color(tokens).with_af32(0.48),
+            base,
+            tokens,
+        )
     } else {
         tint(0.32)
     };
     let tile = at(margin, margin, size, size)
-        .corner_radius(radius)
-        .background(tint(if folder.open { 0.38 } else { 0.28 }))
-        .border(
-            Border::new()
-                .width(1.0)
-                .alignment(BorderAlignment::Inner)
-                .fill(border),
+        .tw(
+            tokens,
+            &[
+                rounded_px(radius),
+                fill(tint(if folder.open { 0.38 } else { 0.28 })),
+                edge_of(border),
+            ],
         )
         .opacity(opacity);
     let columns = folder.columns.max(1);
@@ -503,14 +487,19 @@ fn folder_element(folder: &FolderBody, item: f32, tokens: &Tokens) -> Rect {
         )
     };
     let cell_radius = (cell * 0.24).max(3.0);
-    let white = |alpha: f32| surface(Color::WHITE.with_af32(alpha), base, tokens);
+    let white = |alpha: f32| {
+        surface(
+            DeskPaint::Highlight.color(tokens).with_af32(alpha),
+            base,
+            tokens,
+        )
+    };
     let minis = (!folder.open).then(|| {
         folder.minis.iter().enumerate().map(|(index, mini)| {
             let (left, top) = place(index);
             let plate = mini.active.then(|| {
                 at(left - 1.0, top - 1.0, cell + 2.0, cell + 2.0)
-                    .corner_radius(cell_radius)
-                    .background(white(0.26))
+                    .tw(tokens, &[rounded_px(cell_radius), fill(white(0.26))])
             });
             rect()
                 .maybe_child(plate)
@@ -523,32 +512,24 @@ fn folder_element(folder: &FolderBody, item: f32, tokens: &Tokens) -> Rect {
     });
     let more = (!folder.open && folder.more > 0).then(|| {
         let (left, top) = place(folder.minis.len());
+        let weight = DESK_TEXT_STRONG;
+        let scale = (cell * 0.5).max(7.0) / weight.size.px();
         at(left, top, cell, cell)
-            .corner_radius(cell_radius)
-            .background(white(0.18))
-            .center()
-            .child(
-                label()
-                    .text(format!("+{}", folder.more.min(99)))
-                    .color(DeskPaint::Text.color(tokens))
-                    .font_size((cell * 0.5).max(7.0))
-                    .font_weight(FontWeight::SEMI_BOLD),
+            .tw(
+                tokens,
+                &[rounded_px(cell_radius), fill(white(0.18)), center()],
             )
+            .child(weight.label_scaled(tokens, format!("+{}", folder.more.min(99)), scale))
     });
     let outside = (!folder.open)
         .then(|| folder.outside_active.clone())
         .flatten()
         .map(|icon| {
             at(margin + size - 19.0, margin - 4.0, 23.0, 23.0)
-                .corner_radius(8.0)
-                .background(base)
-                .border(
-                    Border::new()
-                        .width(1.0)
-                        .alignment(BorderAlignment::Inner)
-                        .fill(colour),
+                .tw(
+                    tokens,
+                    &[rounded_px(8.0), fill(base), edge_of(colour), center()],
                 )
-                .center()
                 .child(app_icon(icon, IconSize::AppSmall).px(17.0))
         });
     rect()
@@ -577,13 +558,14 @@ pub(super) fn indicators_at(
     let muted = DeskPaint::Muted.color(tokens);
     let pill = strip.pill.map(|pill| {
         at((width - 16.0) / 2.0, 1.0, 16.0, 6.0)
-            .corner_radius(3.0)
-            .background(accent.with_af32(pill.track))
+            .tw(
+                tokens,
+                &[rounded_px(3.0), fill(accent.with_af32(pill.track))],
+            )
             .opacity(pill.opacity)
             .child(
                 at(pill.bar.0, pill.bar.2, pill.bar.1, pill.bar.3)
-                    .corner_radius(pill.bar.3 / 2.0)
-                    .background(accent),
+                    .tw(tokens, &[rounded_px(pill.bar.3 / 2.0), fill(accent)]),
             )
     });
     let dots = (strip.dots_opacity > 0.0 && !strip.dots.is_empty()).then(|| {
@@ -594,21 +576,19 @@ pub(super) fn indicators_at(
                 .scale(dot.scale)
                 .child(
                     at((dot.slot - dot.width) / 2.0, 1.0, dot.width, 6.0)
-                        .corner_radius(3.0)
-                        .background(colour),
+                        .tw(tokens, &[rounded_px(3.0), fill(colour)]),
                 )
                 .into_element()
         });
         at(strip.viewport.0, 0.0, strip.viewport.1, 8.0)
-            .overflow(Overflow::Clip)
+            .tw(tokens, &[clip()])
             .opacity(strip.dots_opacity)
             .children(dots)
     });
     let mark = |left: f32, opacity: f32| {
         (opacity > 0.0).then(|| {
             at(left, 3.0, 2.0, 2.0)
-                .corner_radius(1.0)
-                .background(muted)
+                .tw(tokens, &[rounded_px(1.0), fill(muted)])
                 .opacity(opacity)
         })
     };
@@ -618,16 +598,4 @@ pub(super) fn indicators_at(
         .maybe_child(dots)
         .maybe_child(mark(0.0, strip.more_before))
         .maybe_child(mark(width - 2.0, strip.more_after))
-}
-
-/// The colour `amount` of the way from `from` to `to`.
-fn mix(from: Color, to: Color, amount: f32) -> Color {
-    let channel =
-        |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * amount).round() as u8;
-    Color::from_argb(
-        channel(from.a(), to.a()),
-        channel(from.r(), to.r()),
-        channel(from.g(), to.g()),
-        channel(from.b(), to.b()),
-    )
 }

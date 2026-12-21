@@ -2,8 +2,8 @@
 //! tokens they are made of. Every specimen sits on [`stage`], a stand-in for the wallpaper, in a
 //! [`desktop_scope`] that pins the shell's density, as the shell's own surfaces are.
 
-use bingux_ui::desktop::*;
 use bingux_ui::desktop::Tile;
+use bingux_ui::desktop::*;
 use bingux_ui::prelude::*;
 use bingux_ui::style::catalogue::PAINTS;
 use bingux_ui::style::desktop::space;
@@ -1201,78 +1201,83 @@ fn dock_row(plates: [Plate; 3]) -> Element {
 }
 
 pub const DOCK_STRIP: &[Spec] = &[
-    Spec::live("Pinned and running apps: dots under the running ones, a divider", || {
-        on_stage(dock_row([Plate::Active, Plate::Clear, Plate::Clear]))
-    }),
-    Spec::forced("A tile's plate: hover, held down, the focused app's", || {
-        on_stage(dock_row([Plate::Hover, Plate::Pressed, Plate::Active]))
-    }),
-    Spec::forced("Badges: notifications, sound, a failed launch, a pin", || {
-        on_stage(dock_surface(
-            vec![
-                dock_tile(
-                    "mail",
-                    0,
-                    false,
-                    Plate::Clear,
-                    dock_app(
-                        "mail-unread",
-                        Badges {
-                            notifications: (7, 1.0),
-                            ..Badges::default()
-                        },
+    Spec::live(
+        "Pinned and running apps: dots under the running ones, a divider",
+        || on_stage(dock_row([Plate::Active, Plate::Clear, Plate::Clear])),
+    ),
+    Spec::forced(
+        "A tile's plate: hover, held down, the focused app's",
+        || on_stage(dock_row([Plate::Hover, Plate::Pressed, Plate::Active])),
+    ),
+    Spec::forced(
+        "Badges: notifications, sound, a failed launch, a pin",
+        || {
+            on_stage(dock_surface(
+                vec![
+                    dock_tile(
+                        "mail",
+                        0,
+                        false,
+                        Plate::Clear,
+                        dock_app(
+                            "mail-unread",
+                            Badges {
+                                notifications: (7, 1.0),
+                                ..Badges::default()
+                            },
+                        ),
+                        Indicators::default(),
                     ),
-                    Indicators::default(),
-                ),
-                dock_tile(
-                    "music",
-                    1,
-                    false,
-                    Plate::Clear,
-                    dock_app(
-                        "multimedia-player",
-                        Badges {
-                            audio: 1.0,
-                            ..Badges::default()
-                        },
+                    dock_tile(
+                        "music",
+                        1,
+                        false,
+                        Plate::Clear,
+                        dock_app(
+                            "multimedia-player",
+                            Badges {
+                                audio: 1.0,
+                                ..Badges::default()
+                            },
+                        ),
+                        dock_dots(1, 0),
                     ),
-                    dock_dots(1, 0),
-                ),
-                dock_tile(
-                    "broken",
-                    2,
-                    false,
-                    Plate::Clear,
-                    Body::App(AppBody {
-                        icon: "application-x-executable".to_owned(),
-                        show_icon: true,
-                        label: None,
-                        faded: true,
-                        badges: Badges {
-                            failure: 1.0,
-                            ..Badges::default()
-                        },
-                    }),
-                    Indicators::default(),
-                ),
-                dock_tile(
-                    "new",
-                    3,
-                    false,
-                    Plate::Clear,
-                    dock_app(
-                        "text-editor",
-                        Badges {
-                            pin: 1.0,
-                            ..Badges::default()
-                        },
+                    dock_tile(
+                        "broken",
+                        2,
+                        false,
+                        Plate::Clear,
+                        Body::App(AppBody {
+                            icon: "application-x-executable".to_owned(),
+                            show_icon: true,
+                            label: None,
+                            faded: true,
+                            badges: Badges {
+                                failure: 1.0,
+                                ..Badges::default()
+                            },
+                        }),
+                        Indicators::default(),
                     ),
-                    Indicators::default(),
-                ),
-            ],
-            None,
-        ))
-    }),
+                    dock_tile(
+                        "new",
+                        3,
+                        false,
+                        Plate::Clear,
+                        dock_app(
+                            "text-editor",
+                            Badges {
+                                pin: 1.0,
+                                ..Badges::default()
+                            },
+                        ),
+                        Indicators::default(),
+                    ),
+                ],
+                None,
+            ))
+        },
+    ),
     Spec::forced("A tile that is a text label and an icon", || {
         on_stage(dock_surface(
             vec![dock_tile(
@@ -1294,5 +1299,157 @@ pub const DOCK_STRIP: &[Spec] = &[
     }),
     Spec::forced("Flat palette: the software renderer's opaque dock", || {
         on_flat_stage(dock_row([Plate::Active, Plate::Hover, Plate::Clear]))
+    }),
+];
+
+fn folder_cell(name: &str, plate: CellPlate) -> CardCell {
+    CardCell {
+        icon: "utilities-terminal".into(),
+        name: name.into(),
+        plate,
+        focused: false,
+        lifted: false,
+        indicators: Indicators::default(),
+        remove: None,
+    }
+}
+
+fn folder_view(count: usize, pages: usize, options: f32, plates: &[CellPlate]) -> FolderCardView {
+    let names = [
+        "Terminal", "Files", "Music", "Notes", "Mail", "Maps", "Photos", "Clock", "Calendar",
+    ];
+    FolderCardView {
+        geometry: CardGeometry::new(56.0, pages, count.min(FOLDER_PAGE_SIZE), options),
+        name: "Tools".into(),
+        rename: None,
+        name_hover: false,
+        count: format!("{count} apps"),
+        count_strong: false,
+        colour: "blue".into(),
+        options_hover: false,
+        pages: vec![CardPage {
+            shift: 0.0,
+            cells: (0..count.min(FOLDER_PAGE_SIZE))
+                .map(|index| folder_cell(names[index % names.len()], plates[index % plates.len()]))
+                .collect(),
+        }],
+        page: 0,
+        swatches: [
+            "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        flight: 1.0,
+        flying: Vec::new(),
+        carried: Vec::new(),
+        options_target: None,
+        ungroup_label: "Ungroup".into(),
+    }
+}
+
+/// The card in its material: the host draws the fill, so the specimen does.
+fn folder_surface(view: FolderCardView) -> Element {
+    let tokens = use_tokens();
+    let chrome = FolderChrome::of(&tokens);
+    let (width, height) = (view.geometry.width(), view.geometry.height());
+    rect()
+        .width(Size::px(width))
+        .height(Size::px(height))
+        .corner_radius(chrome.radius)
+        .background(Color::from_argb(
+            chrome.surface[3],
+            chrome.surface[0],
+            chrome.surface[1],
+            chrome.surface[2],
+        ))
+        .child(folder_card(view))
+        .into_element()
+}
+
+pub const FOLDER_CARD: &[Spec] = &[
+    Spec::live(
+        "An open folder: its apps in a grid, the focused one's plate",
+        || {
+            on_stage(folder_surface(folder_view(
+                4,
+                1,
+                0.0,
+                &[
+                    CellPlate::Active,
+                    CellPlate::Clear,
+                    CellPlate::Clear,
+                    CellPlate::Clear,
+                ],
+            )))
+        },
+    ),
+    Spec::forced(
+        "A plate under the pointer, and where a drag would drop",
+        || {
+            on_stage(folder_surface(folder_view(
+                4,
+                1,
+                0.0,
+                &[
+                    CellPlate::Hover,
+                    CellPlate::Drop,
+                    CellPlate::Clear,
+                    CellPlate::Clear,
+                ],
+            )))
+        },
+    ),
+    Spec::forced("Nine apps and a second page: the dots", || {
+        on_stage(folder_surface(folder_view(9, 2, 0.0, &[CellPlate::Clear])))
+    }),
+    Spec::forced("The options: the colours and Ungroup", || {
+        on_stage(folder_surface(folder_view(4, 1, 1.0, &[CellPlate::Clear])))
+    }),
+];
+
+pub const MENU_CARDS: &[Spec] = &[
+    Spec::live("A player: art, title, a seek bar and three buttons", || {
+        on_stage(rect().width(Size::px(304.0)).child(media_card(
+            MediaView {
+                title: "A song".into(),
+                artist: "A band".into(),
+                art: String::new(),
+                playing: true,
+                position: 83.0,
+                length: 241.0,
+                can_previous: true,
+                can_toggle: true,
+                can_next: true,
+                can_seek: true,
+                seeks: false,
+            },
+            |_: MediaAction| {},
+        )))
+    }),
+    Spec::forced("A player of long video: the buttons seek", || {
+        on_stage(rect().width(Size::px(304.0)).child(media_card(
+            MediaView {
+                title: "A film".into(),
+                artist: "Video".into(),
+                art: String::new(),
+                playing: false,
+                position: 1200.0,
+                length: 7200.0,
+                can_previous: true,
+                can_toggle: true,
+                can_next: false,
+                can_seek: true,
+                seeks: true,
+            },
+            |_: MediaAction| {},
+        )))
+    }),
+    Spec::forced("A notification of the app", || {
+        on_stage(rect().width(Size::px(304.0)).child(note_card(NoteView {
+            summary: "Lunch".into(),
+            body: "One o'clock, as usual. Bring the notes from the last meeting.".into(),
+            icon: "mail-unread".into(),
+            age: "2 minutes ago".into(),
+        })))
     }),
 ];

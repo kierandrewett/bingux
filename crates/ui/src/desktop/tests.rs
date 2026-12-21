@@ -10,8 +10,8 @@ use std::time::Duration;
 use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
 
-use super::*;
 use super::Tile;
+use super::*;
 use crate::controls::{icon_button, segmented, switch};
 use crate::focus::ring_check::Drawn;
 use crate::icons::Icon;
@@ -3190,7 +3190,14 @@ fn dock_specimen() -> Element {
 #[test]
 fn the_dock_strip_draws_plates_dots_and_the_notification_badge_in_the_qml_s_numbers() {
     for (scheme, flat, scale) in LOOKS {
-        let mut shot = render("dock-strip", dock_specimen, (284.0, 120.0), scale, scheme, flat);
+        let mut shot = render(
+            "dock-strip",
+            dock_specimen,
+            (284.0, 120.0),
+            scale,
+            scheme,
+            flat,
+        );
         let tokens = shot.tokens();
         let stage = DeskPaint::Stage.color(&tokens);
         // The strip starts at the stage's margin; its tiles are 8 down and 8 across (`origin`), 76 apart.
@@ -3306,4 +3313,352 @@ fn a_card_buttons_take_the_click() {
         ["open"],
         "the action button was clicked"
     );
+}
+
+// ---- The dock's folder card, and the cards of its app menu ------------------------------------------------------------
+
+fn folder_cell(plate: CellPlate) -> CardCell {
+    CardCell {
+        icon: "utilities-terminal".into(),
+        name: "Terminal".into(),
+        plate,
+        focused: false,
+        lifted: false,
+        indicators: Indicators::default(),
+        remove: None,
+    }
+}
+
+fn folder_view(apps: usize, pages: usize, options: f32) -> FolderCardView {
+    let plates = [
+        CellPlate::Active,
+        CellPlate::Hover,
+        CellPlate::Drop,
+        CellPlate::Clear,
+    ];
+    FolderCardView {
+        geometry: CardGeometry::new(56.0, pages, apps.min(FOLDER_PAGE_SIZE), options),
+        name: "Tools".into(),
+        rename: None,
+        name_hover: false,
+        count: "4 apps".into(),
+        count_strong: false,
+        colour: "blue".into(),
+        options_hover: false,
+        pages: vec![CardPage {
+            shift: 0.0,
+            cells: (0..apps.min(FOLDER_PAGE_SIZE))
+                .map(|index| folder_cell(plates[index % plates.len()]))
+                .collect(),
+        }],
+        page: 0,
+        swatches: [
+            "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        flight: 1.0,
+        flying: Vec::new(),
+        carried: Vec::new(),
+        options_target: None,
+        ungroup_label: "Ungroup".into(),
+    }
+}
+
+fn folder_specimen() -> Element {
+    folder_card(folder_view(4, 1, 0.0)).into_element()
+}
+
+fn folder_pages_specimen() -> Element {
+    folder_card(folder_view(9, 2, 0.0)).into_element()
+}
+
+fn folder_options_specimen() -> Element {
+    folder_card(folder_view(4, 1, 1.0)).into_element()
+}
+
+/// The fill a translucent tint of `name` makes on the stage: composed over the popup first when the surface is flat.
+fn folder_tint(tokens: &Tokens, name: &str, alpha: f32) -> Color {
+    let colour = crate::theme::accent_for(name, tokens.scheme.is_dark()).with_af32(alpha);
+    let popup = DeskPaint::Popup.color(tokens);
+    let tint = super::dock::surface(colour, popup, tokens);
+    over(tint, DeskPaint::Stage.color(tokens))
+}
+
+/// `DockFolderPopup.qml`: 3 columns of 86 by 90 cells under a 72 px head, 18 px in from the sides; the card is `footerY + 16`
+/// high with one page and `footerY + 36` with several, and the options add 92.
+#[test]
+fn the_folder_card_is_sized_by_its_grid_the_pages_and_the_options() {
+    let one = CardGeometry::new(56.0, 1, 4, 0.0);
+    assert_eq!((one.cell_width(), one.cell_height()), (86.0, 90.0));
+    assert_eq!(one.width(), 3.0 * 86.0 + 36.0);
+    assert_eq!(one.rows(), 2);
+    assert_eq!(one.footer_y(), 72.0 + 2.0 * 90.0 + 8.0);
+    assert_eq!(one.height(), one.footer_y() + 16.0);
+    let paged = CardGeometry::new(56.0, 2, 9, 0.0);
+    assert_eq!(paged.rows(), 3, "a folder with pages always has three rows");
+    assert_eq!(paged.height(), 72.0 + 3.0 * 90.0 + 8.0 + 36.0);
+    let open = CardGeometry::new(56.0, 1, 4, 1.0);
+    assert_eq!(open.height(), one.height() + 92.0);
+    let small = CardGeometry::new(32.0, 1, 4, 0.0);
+    let large = CardGeometry::new(80.0, 1, 4, 0.0);
+    assert_eq!(small.icon, 44.0, "the icons stay between 44 and 64");
+    assert_eq!(large.icon, 64.0);
+    assert_eq!(
+        one.index_at(0.0, 0.0, 0, 4),
+        0,
+        "the grid clamps a point outside it"
+    );
+    assert_eq!(one.index_at(120.0, 80.0, 0, 4), 1);
+    assert_eq!(
+        one.index_at(500.0, 500.0, 0, 4),
+        4,
+        "one past the last app is the end"
+    );
+    assert_eq!(
+        one.index_at(120.0, 80.0, 1, 12),
+        10,
+        "the second page starts at nine"
+    );
+    assert!(one.contains(-6.0, -6.0, 6.0) && !one.contains(-7.0, 0.0, 6.0));
+}
+
+#[test]
+fn the_folder_card_chrome_is_the_popups_fill_with_a_radius_of_28() {
+    let glass = FolderChrome::of(&tokens(Scheme::PreferDark, false));
+    let flat = FolderChrome::of(&tokens(Scheme::PreferDark, true));
+    assert_eq!(glass.radius, 28.0);
+    assert!(glass.blur && !flat.blur, "the blur is the glass look's");
+    assert_eq!(flat.surface[3], 255, "the flat fill is opaque");
+    assert_ne!(glass.outline, glass.outer_outline);
+}
+
+/// `DockFolderPopup.qml:620-622`: an app's plate is the folder's colour at 18 % while the app has the focus, 10 % under the
+/// pointer and 30 % where a drag would drop; it is 14 px wider than the icon, with the icon 7 px down.
+#[test]
+fn the_folder_cards_plates_are_the_folders_colour_at_their_strengths() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "folder-card",
+            folder_specimen,
+            (326.0, 308.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        // A cell's plate starts 8 px in and 70 across; the icon leaves its first 7 px clear.
+        let cell = |index: usize| {
+            (
+                M + 18.0 + (index % 3) as f32 * 86.0,
+                M + 72.0 + (index / 3) as f32 * 90.0,
+            )
+        };
+        let probe = |index: usize| (cell(index).0 + 11.0, cell(index).1 + 35.0);
+        for (index, name, alpha) in [
+            (0, "the focused app's", 0.18),
+            (1, "the hovered", 0.10),
+            (2, "the drop", 0.30),
+        ] {
+            let (x, y) = probe(index);
+            assert_close(
+                &format!("{name} plate"),
+                shot.at(x, y),
+                folder_tint(&tokens, "blue", alpha),
+            );
+        }
+        let (x, y) = probe(3);
+        assert_close(
+            "a clear cell",
+            shot.at(x, y),
+            DeskPaint::Stage.color(&tokens),
+        );
+        // The plate is 70 wide: 8 px of the cell's width is clear on each side.
+        assert_close(
+            "outside the plate",
+            shot.at(cell(0).0 + 3.0, cell(0).1 + 35.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("plates");
+    }
+}
+
+/// The dots of a folder with pages: 7 px in the text colour for the page that shows, in a row 16 px a page.
+#[test]
+fn the_folder_cards_page_dots_mark_the_page_that_shows() {
+    let mut shot = render(
+        "folder-pages",
+        folder_pages_specimen,
+        (326.0, 404.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let geometry = CardGeometry::new(56.0, 2, 9, 0.0);
+    let (x, y, _, height) = geometry.dot(0);
+    assert_close(
+        "the current page's dot",
+        shot.at(M + x + 8.0, M + y + height / 2.0),
+        DeskPaint::Text.color(&tokens),
+    );
+    assert_close(
+        "and nothing between the dots' slots and the card's foot",
+        shot.at(M + x + 8.0, M + geometry.height() - 2.0),
+        DeskPaint::Stage.color(&tokens),
+    );
+    shot.show("dots");
+}
+
+/// The options: nine 22 px swatches 6 px apart from the side, a ring round the folder's own colour, and the Ungroup button.
+#[test]
+fn the_folder_cards_options_show_the_colours_and_ungroup() {
+    let mut shot = render(
+        "folder-options",
+        folder_options_specimen,
+        (326.0, 400.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let geometry = CardGeometry::new(56.0, 1, 4, 1.0);
+    let swatch = |index: usize| {
+        let (x, y, size, _) = geometry.swatch(index);
+        (M + x + size / 2.0, M + y + size / 2.0, size)
+    };
+    let dark = tokens.scheme.is_dark();
+    for (index, name) in [(0, "blue"), (2, "green"), (5, "red")] {
+        let (x, y, _) = swatch(index);
+        assert_close(
+            &format!("the {name} swatch"),
+            shot.at(x, y),
+            crate::theme::accent_for(name, dark),
+        );
+    }
+    let (x, y, size) = swatch(0);
+    assert_close(
+        "the folder's own colour has a ring",
+        shot.at(x - size / 2.0 + 1.0, y),
+        DeskPaint::Text.color(&tokens),
+    );
+    let (x, y, size) = swatch(2);
+    assert_close(
+        "another has none",
+        shot.at(x - size / 2.0 + 1.0, y),
+        crate::theme::accent_for("green", dark),
+    );
+    let (ux, uy, _, uh) = geometry.ungroup();
+    assert_close(
+        "the Ungroup button",
+        shot.at(M + ux + 4.0, M + uy + uh / 2.0),
+        on_stage(&tokens, DeskPaint::Elevated),
+    );
+    shot.show("options");
+}
+
+fn media_view() -> MediaView {
+    MediaView {
+        title: "A song".into(),
+        artist: "A band".into(),
+        art: String::new(),
+        playing: false,
+        position: 50.0,
+        length: 200.0,
+        can_previous: true,
+        can_toggle: true,
+        can_next: false,
+        can_seek: true,
+        seeks: false,
+    }
+}
+
+fn media_specimen() -> Element {
+    media_card(media_view(), |_: MediaAction| {}).into_element()
+}
+
+fn note_view() -> NoteView {
+    NoteView {
+        summary: "Lunch".into(),
+        body: "One o'clock, as usual.".into(),
+        icon: "mail-unread".into(),
+        age: "2 minutes ago".into(),
+    }
+}
+
+fn note_specimen() -> Element {
+    note_card(note_view()).into_element()
+}
+
+#[test]
+fn a_media_card_says_the_time_as_minutes_and_two_digit_seconds() {
+    assert_eq!(time_label(0.0), "0:00");
+    assert_eq!(time_label(187.9), "3:07");
+    assert_eq!(time_label(3600.0), "60:00");
+    assert_eq!(time_label(f64::NAN), "0:00");
+    assert_eq!(time_label(-4.0), "0:00");
+}
+
+/// `MediaControls.qml`: a card in the menu's raised colour, 12 px round, the art row, the seek bar and a row of three round
+/// buttons 44 px across; the play button is filled with the accent and a button the player does not allow is a shade fainter.
+#[test]
+fn a_media_card_is_the_raised_card_with_an_accent_play_button() {
+    for (scheme, flat, scale) in LOOKS {
+        let width = 304.0;
+        let mut shot = render(
+            "media-card",
+            media_specimen,
+            (width + 2.0 * M, MEDIA_HEIGHT + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        assert_close(
+            "the card",
+            shot.at(M + 6.0, M + 100.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        assert_close(
+            "and not past its foot",
+            shot.at(M + 6.0, M + MEDIA_HEIGHT + 3.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("player");
+    }
+}
+
+/// A card is as tall as `note_height` says, so a menu can leave room for it: the padding, a summary line and the body's three.
+#[test]
+fn a_notification_card_is_as_tall_as_note_height_says() {
+    let view = note_view();
+    let height = note_height(&view);
+    let bare = note_height(&NoteView {
+        body: String::new(),
+        ..note_view()
+    });
+    assert!(height > bare, "the body takes room");
+    assert!(bare >= 24.0 + 14.0, "the summary line is 14 px or more");
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "note-card",
+            note_specimen,
+            (304.0 + 2.0 * M, height + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        assert_close(
+            "inside its foot",
+            shot.at(M + 6.0, M + height - 3.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        assert_close(
+            "past it",
+            shot.at(M + 6.0, M + height + 3.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("note");
+    }
 }

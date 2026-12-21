@@ -391,6 +391,10 @@ pub enum DeskPaint {
     RecordingShade,
     /// `ThemeQml.captureHighlight`: the accent at 30 %.
     CaptureHighlight,
+    /// White, the tint of a folder's highlight and of its inner marks (`Color.white` in `Dock.qml`).
+    Highlight,
+    /// The ink on the dock's warning badge (`Dock.qml:2316`).
+    BadgeInk,
     /// A stand-in for the wallpaper behind glass, for a specimen or a test; the shell has the
     /// real one. A plain mid-tone, so a translucent surface over it reads as it does over
     /// a wallpaper.
@@ -465,6 +469,8 @@ impl DeskPaint {
             DeskPaint::CaptureRegionShade => glass(Color::from_argb(136, 0, 0, 0), grey(0.20)),
             DeskPaint::RecordingShade => glass(Color::from_argb(51, 0, 0, 0), grey(0.20)),
             DeskPaint::CaptureHighlight => glass(accent.with_af32(0.30), popup),
+            DeskPaint::Highlight => Color::WHITE,
+            DeskPaint::BadgeInk => Color::from_rgb(0x16, 0x16, 0x16),
             DeskPaint::Stage => Color::from_rgb(0x2a, 0x36, 0x46),
         }
     }

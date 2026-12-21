@@ -23,10 +23,10 @@
 //! - A size is a [`Dim`]. A raw `Size::px` is allowed only for a value
 //!   computed at run time (a measured width, a drag offset, a chart).
 
-pub mod desktop;
-pub mod recipes;
 pub mod catalogue;
+pub mod desktop;
 pub mod painted;
+pub mod recipes;
 pub mod tokens;
 
 use freya::prelude::*;
@@ -34,9 +34,9 @@ use freya::prelude::*;
 use crate::theme::Tokens;
 
 pub use desktop::*;
+pub(crate) use painted::{checker, painted, painted_on_pixels};
 pub use recipes::*;
 pub use tokens::*;
-pub(crate) use painted::{checker, painted, painted_on_pixels};
 
 /// Cross-axis or main-axis alignment.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -110,7 +110,6 @@ const LIFT_OFFSET: f32 = 12.0;
 const LIFT_BLUR: f32 = 32.0;
 const LIFT_OPACITY: f32 = 0.35;
 
-
 /// One utility: a single fact about a box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Util {
@@ -118,6 +117,15 @@ pub enum Util {
     Margin(Sides, Space),
     Gap(Space),
     Rounded(Radius),
+    /// A corner radius measured at run time, in px: a box whose corners follow
+    /// what it sits in (a tile inside a rounded strip, a cell of a grid whose
+    /// size depends on its count). A design radius is `Rounded(Radius)`.
+    RoundedPx(f32),
+    /// A 1 px inner edge in a run-time colour (a tint chosen while the app
+    /// runs, as `Fill` is). A fixed colour is `Border(Line::Edge(..))`.
+    EdgeOf(Color),
+    /// A 2 px inner ring in a run-time colour.
+    RingOf(Color),
     /// `Radius` plus a run-time number of pixels.
     RoundedBy(Radius, f32),
     /// `Radius` times a run-time amount from 0 to 1, for a box whose corners
@@ -259,6 +267,18 @@ pub const fn bg(paint: Paint) -> Util {
 pub const fn fill(colour: Color) -> Util {
     Util::Fill(colour)
 }
+/// A corner radius measured at run time, in px; see `Util::RoundedPx`.
+pub const fn rounded_px(radius: f32) -> Util {
+    Util::RoundedPx(radius)
+}
+/// A 1 px inner edge in a run-time colour; see `Util::EdgeOf`.
+pub const fn edge_of(colour: Color) -> Util {
+    Util::EdgeOf(colour)
+}
+/// A 2 px inner ring in a run-time colour; see `Util::RingOf`.
+pub const fn ring_of(colour: Color) -> Util {
+    Util::RingOf(colour)
+}
 /// A gradient background for a box whose stops are run-time colours, such as
 /// a colour picker's strips. Gradients are not tokens, so this is the one
 /// place the style system paints one.
@@ -364,7 +384,12 @@ impl Radii {
     /// grows by `by` (nested), each square corner stays square.
     pub fn grown(self, by: f32) -> Self {
         let grow = |r: f32| if r > 0.0 { r + by } else { 0.0 };
-        Self { tl: grow(self.tl), tr: grow(self.tr), br: grow(self.br), bl: grow(self.bl) }
+        Self {
+            tl: grow(self.tl),
+            tr: grow(self.tr),
+            br: grow(self.br),
+            bl: grow(self.bl),
+        }
     }
 
     pub fn array(self) -> [f32; 4] {
@@ -580,6 +605,8 @@ fn apply(rect: Rect, tokens: Option<&Tokens>, util: Util) -> Rect {
             | Util::Font(_)
             | Util::Surface { .. }
             | Util::Border(_)
+            | Util::EdgeOf(_)
+            | Util::RingOf(_)
             | Util::Glow(..)
     );
     let tokens = match tokens {
@@ -601,6 +628,8 @@ fn apply(rect: Rect, tokens: Option<&Tokens>, util: Util) -> Rect {
             .border(line_border(tokens, Line::Outline)),
         Util::Bg(paint) => rect.background(paint.color(tokens)),
         Util::Fill(colour) => rect.background(colour),
+        Util::EdgeOf(colour) => rect.border(run_time_border(Dim::Hairline.px(), colour)),
+        Util::RingOf(colour) => rect.border(run_time_border(Dim::Ring.px(), colour)),
         Util::Ink(paint) => rect.color(paint.color(tokens)),
         Util::Font(style) => rect
             .font_size(style.size.px())
@@ -628,7 +657,11 @@ fn apply(rect: Rect, tokens: Option<&Tokens>, util: Util) -> Rect {
         Util::Border(line) => rect.border(line_border(tokens, line)),
         Util::Glow(paint, blur, spread, inset) => rect.shadow(
             Shadow::new()
-                .position(if inset { ShadowPosition::Inset } else { ShadowPosition::Normal })
+                .position(if inset {
+                    ShadowPosition::Inset
+                } else {
+                    ShadowPosition::Normal
+                })
                 .blur(blur)
                 .spread(spread)
                 .color(paint.color(tokens)),
@@ -671,6 +704,7 @@ fn apply_layout(rect: Rect, util: Util) -> Rect {
         Util::RoundedOn(radius, corners, extra) => {
             rect.corner_radius(corners.radii(radius.px()).grown(extra).corner_radius())
         }
+        Util::RoundedPx(radius) => rect.corner_radius(radius),
         Util::RoundedRadii(radii, extra) => rect.corner_radius(radii.grown(extra).corner_radius()),
         Util::Bg(_)
         | Util::Fill(_)
@@ -678,6 +712,8 @@ fn apply_layout(rect: Rect, util: Util) -> Rect {
         | Util::Font(_)
         | Util::Surface { .. }
         | Util::Border(_)
+        | Util::EdgeOf(_)
+        | Util::RingOf(_)
         | Util::Glow(..) => rect,
         Util::Shadow(elevation) => rect.shadow(elevation_shadow(elevation)),
         Util::SheetEdgeShadow(amount) => rect.shadow(
@@ -711,4 +747,12 @@ fn apply_layout(rect: Rect, util: Util) -> Rect {
         Util::Center => rect.center(),
         Util::Clip => rect.overflow(Overflow::Clip),
     }
+}
+
+/// A border `width` px thick on every side, drawn inside the box, in `colour`.
+fn run_time_border(width: f32, colour: Color) -> Border {
+    Border::new()
+        .width(width)
+        .alignment(BorderAlignment::Inner)
+        .fill(colour)
 }
