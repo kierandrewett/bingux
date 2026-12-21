@@ -21,7 +21,6 @@ What the tests prove, each against the compositor's own report (`gnoblinctl stat
 
 from __future__ import annotations
 
-import re
 import time
 from pathlib import Path
 
@@ -164,9 +163,8 @@ class Rig:
         return "no session-lock client" not in self.session.run(["gnoblinctl", "status"], check=False).stdout
 
     def state(self):
-        text = self.session.gnoblinctl("status")
-        found = re.search(r"lock_state\W+([a-z-]+)", text)
-        return found.group(1) if found else ""
+        """The lock's state as `gnoblinctl --json status` says it: `locked` or `unlocked`; empty when there is no lock node."""
+        return self.session._gnoblin_json("status").get("lock_state") or ""
 
     def lock(self):
         self.session.gnoblinctl("lock")
@@ -194,7 +192,7 @@ class Rig:
         self.session.key("Return", settle=0.4)
 
     def unlocked(self):
-        return self.state() == "not-locked" or self.state() == "unlocked"
+        return self.state() in ("unlocked", "not-locked")
 
     def finish(self):
         """Leaves the session unlocked whatever the test did."""
@@ -455,6 +453,120 @@ def test_the_keyboard_layout_selector_lists_the_layouts_and_changes_one(rig):
     desktop.wait_until(
         lambda: desktop.capture().find_text("Keyboard layout", box=card) is None, 20, "the menu to close"
     )
+
+
+def test_the_layout_selector_has_a_tooltip_and_super_space_cycles_with_the_menu_up(rig):
+    desktop = rig.session
+    rig.neighbours()
+    rig.layouts()
+    rig.lock()
+    left, top, width, height = desktop.size
+    pill = (left + width - 32 - 40, top, left + width - 32, top + 32)
+    desktop.wait_until(
+        lambda: not desktop.capture().is_blank(pill, spread=30), 30, "the selector to show the layout in the bar"
+    )
+    # A pointer resting on the selector brings the bubble: the layout's name and the hint, 8 px under the bar's control.
+    desktop.move(left + width - 32 - 20, top + 16)
+    bubble = (left + width - 8 - 340, top + 32, left + width, top + 32 + 8 + 80)
+    desktop.wait_until(
+        lambda: desktop.capture().find_text("Super + Space to switch", box=bubble) is not None,
+        20,
+        "the selector's tooltip",
+    )
+    assert desktop.screenshot("layout-tooltip").find_text("English (UK)", box=bubble), "the bubble names the layout"
+    desktop.move(left + 200, top + 300)
+    desktop.wait_until(
+        lambda: desktop.capture().find_text("Super + Space to switch", box=bubble) is None, 20, "the tooltip to go"
+    )
+    # Super+Space changes the layout with the menu up; letting go of Super closes it.
+    card = (left + width - 8 - 260, top + 32, left + width, top + 32 + 8 + 28 + 2 * 40 + 8 + 16)
+    log = rig.dir / "ctl.log"
+    desktop.key_down("Super_L")
+    try:
+        desktop.key_tap("space", settle=0.4)
+        desktop.wait_until(
+            lambda: desktop.capture().find_text("Keyboard layout", box=card) is not None, 20, "the cycling menu"
+        )
+        desktop.wait_until(
+            lambda: log.exists() and "input select xkb de" in log.read_text(), 20, "gnoblinctl to be asked for German"
+        )
+        desktop.screenshot("layout-cycling")
+    finally:
+        desktop.key_up("Super_L")
+    desktop.wait_until(
+        lambda: desktop.capture().find_text("Keyboard layout", box=card) is None, 20, "the menu to close on release"
+    )
+    assert rig.state() == "locked"
+
+
+# The states the parity pairs compare against the same visit in the previous lock screen, in the order of its script.
+PARITY_STATES = (
+    "01-lock-screen",
+    "02-typing-2-chars",
+    "03-typing-9-chars",
+    "04-wrong-password",
+    "05-try-again-hover",
+    "06-try-again-clicked",
+    "07-typing-correct-password",
+    "08-correct-password-just-submitted",
+    "09-after-correct-password",
+)
+
+
+def test_the_states_of_the_parity_pairs_are_captured_at_1920_by_1080(rig):
+    """Writes the screens a person sees through one visit to the lock to `BINGUX_LOCK_PARITY_DIR`; skipped without it.
+
+    `BINGUX_LOCK_PARITY_WALLPAPER` names the picture of the reference session's wallpaper, so that the glass shows the same
+    thing behind it in both.
+    """
+    import os
+
+    from PIL import Image
+
+    target = os.environ.get("BINGUX_LOCK_PARITY_DIR")
+    if not target:
+        pytest.skip("BINGUX_LOCK_PARITY_DIR is not set")
+    out = Path(target)
+    out.mkdir(parents=True, exist_ok=True)
+    desktop = rig.session
+    output = desktop._objects("output")[0]["id"]
+    desktop.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
+    desktop.relayout()
+    picture = os.environ.get("BINGUX_LOCK_PARITY_WALLPAPER")
+    rig.neighbours(wallpaper=Image.open(picture) if picture else None)
+    desktop.move(1900, 1070)
+    rig.lock()
+    time.sleep(2.0)
+
+    def shot(name):
+        desktop.capture()  # a fresh frame
+        path = desktop.screenshot(name).path
+        (out / f"{name}.png").write_bytes(Path(path).read_bytes())
+
+    shot("01-lock-screen")
+    desktop.type("ab", settle=1.5)
+    shot("02-typing-2-chars")
+    desktop.key("BackSpace")
+    desktop.key("BackSpace", settle=1.0)
+    desktop.type(WRONG[:9], settle=1.0)
+    shot("03-typing-9-chars")
+    rig.submit()
+    time.sleep(5.0)
+    shot("04-wrong-password")
+    desktop.move(960, 957)
+    time.sleep(1.5)
+    shot("05-try-again-hover")
+    desktop.click(960, 957, settle=2.0)
+    shot("06-try-again-clicked")
+    rig.type(PASSWORD)
+    time.sleep(1.5)
+    shot("07-typing-correct-password")
+    rig.submit()
+    time.sleep(1.0)
+    shot("08-correct-password-just-submitted")
+    time.sleep(4.0)
+    shot("09-after-correct-password")
+    assert {path.stem for path in out.glob("*.png")} >= set(PARITY_STATES)
 
 
 def test_the_field_shows_the_wallpaper_behind_it_blurred_only_with_effects(rig):

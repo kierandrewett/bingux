@@ -162,7 +162,7 @@ def plugin_desktop(request, plugin_stack, artifact_root, host_before):
 
 @pytest.fixture(scope="session")
 def lock_desktop(request, plugin_stack, artifact_root, host_before):
-    """One isolated Gnoblin session for the lock screen: Gnoblin's own lock screen is off, so the lock program is the one that draws.
+    """One isolated Gnoblin session for the lock screen: the shipped `gnoblin/bingux.kdl` turns Gnoblin's own lock screen off, so the lock program is the one that draws.
 
     The program is `bingux-lock` built with `test-pam-dir`, so it reads its PAM services from a directory of the test's own
     (never the system's), and the stack is `pam_bxtest.so` of `tests/desktop/lock`: no real account or password is involved.
@@ -174,7 +174,7 @@ def lock_desktop(request, plugin_stack, artifact_root, host_before):
         pytest.skip("the lock test build is missing: run tests/desktop/lock-session.sh")
     config = SessionConfig(
         renderer=request.config.getoption("--renderer"),
-        plugins=(Block("lock-screen", switch=False),),
+        drop_ins=(REPO / "gnoblin" / "bingux.kdl",),
     )
     session = Session(
         plugin_stack,
