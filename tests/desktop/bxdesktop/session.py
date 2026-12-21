@@ -917,6 +917,32 @@ class Session:
         self._pointer.send(f"release {button}")
         time.sleep(settle)
 
+    def press(self, button: str = "left", settle: float = 0.1) -> None:
+        """Hold a button down where the pointer is, until `release`."""
+        assert self._pointer is not None, "the session has no pointer"
+        if button not in ("left", "right", "middle"):
+            raise SessionError(f"the virtual pointer has no {button!r} button")
+        self._pointer.send(f"press {button}")
+        time.sleep(settle)
+
+    def release(self, button: str = "left", settle: float = 0.3) -> None:
+        assert self._pointer is not None, "the session has no pointer"
+        self._pointer.send(f"release {button}")
+        time.sleep(settle)
+
+    def drag(self, start: tuple[int, int], end: tuple[int, int], *, steps: int = 8, release: bool = True) -> None:
+        """Press at `start` and move to `end` in `steps` motions, then let go (or keep the button down with `release=False`)."""
+        self.move(*start, settle=0.15)
+        self.press()
+        for step in range(1, steps + 1):
+            self.move(
+                round(start[0] + (end[0] - start[0]) * step / steps),
+                round(start[1] + (end[1] - start[1]) * step / steps),
+                settle=0.04,
+            )
+        if release:
+            self.release()
+
     def settled(
         self, region: imaging.Box | None = None, timeout: float = 20.0, quiet: float = 0.7
     ) -> imaging.Screenshot:

@@ -4643,8 +4643,9 @@ matches its numbers; the doc comment of each cites the QML file and line it took
 
 Four rules hold for all of them:
 
-- The density and the palette are pinned. Wrap a desktop tree in `desktop_scope(child)`: it provides
-  the regular size class and a mouse, so a touch on the screen does not grow the bar, and
+- The density and the palette are pinned. Wrap a desktop tree in `desktop_scope(child)`, or in `flat_desktop_scope(child)`
+  when the renderer cannot blur (the same scope with the flat palette): it provides the regular size class and a mouse, so a
+  touch on the screen does not grow the bar and a popup as narrow as a phone does not draw its 14 px text at 15, and
   `Tokens::desktop()`, so the shell is dark whatever colour scheme the window or the session is in,
   with the accent `Theme.accentColorFor` gives for that scheme. Tokens that equal a
   shell value at that class are reused (`Radius::Control` is `Theme.radius`, `Dim::SwitchWidth` is

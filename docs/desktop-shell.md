@@ -183,10 +183,19 @@ a click goes through it. `design/surfaces/osd.md` has the geometry, tokens, moti
 
 ## Notification ownership
 
-Gnoblin disables its MessageTray UI in a Bingux session. The Bingux Quickshell
-process owns the desktop-notification service. It supports plain-text body
-content and notification actions. It does not advertise markup, hyperlinks,
-images, inline replies, action icons, or persistence for closed notifications.
+Gnoblin's services role owns `org.freedesktop.Notifications`, and the notifications plugin
+(`shell/plugins/notifications`, `design/surfaces/notifications.md`) is its UI: it asks the service to serve with actions, icons
+and persistence, and no markup, hyperlinks, body images or inline replies. A notification is a toast at the top right of the
+primary output and a card of the history centre, which the bar's bell opens. The plugin is configured under the name
+`bingux-notifications`, because `notifications` is Gnoblin's own block for the service, and Gnoblin's bundled toast plugin is
+turned off so that only one draws them:
+
+```kdl
+notification-toasts false
+bingux-notifications {
+    path "/usr/libexec/bingux/bingux-shell-notifications"
+}
+```
 
 The Control Centre uses the shared `ShellPopup` primitive, hosted in the same
 layer window as notifications. Opening it slides the existing notification
@@ -209,27 +218,22 @@ connections refresh while open and sort connected entries first, and the sound
 slider supports keyboard steps and wheel input. Clear all retains notification
 cards until their normal slide-out animation completes.
 
-All open notifications remain in a newest-first stack. The stack scrolls when
-it exceeds the screen height. Arrival does not hide or expire an older card.
-Normal toasts hide after 2.5 seconds (or a shorter requested timeout). Hiding or
-swiping away a desktop toast retains the notification in the control centre and
-its app's dock badge and menu preview. Clear controls in the centre or dock menu,
-Clear all, and application withdrawals remove retained notifications. A timeout
-of `0` keeps the desktop toast visible until hidden or closed.
-
-When an application replaces a notification ID, the shell keeps the card in its
-current stack position and calculates a new expiry from the
-replacement timeout.
-Open notifications are retained and replayed across Quickshell configuration
-reloads, including their actions and received timestamps. Replayed notifications
-receive a fresh timeout only if their toast was visible; archived notifications
-remain hidden until the control centre or app dock menu is opened.
-Cards show an icon column on the left and the app name, title, and body on the
-right. The received time appears at the top-right, replaced by a dismiss button
-while the card is hovered. A circular indicator fills as the timeout elapses
-and pauses on hover. Notifications without a timeout have no progress ring.
-The top-bar New notification button sends a preview through the same D-Bus
-notification service as applications.
+Toasts stack newest first, each its own card that slides in from the right over 420 ms and re-flows the others over 260 ms.
+A toast stays for the time to read it (at least 4 s, at most 20 s, longer if the sender asked; `0` keeps it) and pauses
+while the pointer is over it, pressed on it or swiping it. When its time is up, or it is swiped 48 px to the right or
+closed with its button, it goes to the history, where its card stays until it is dismissed, cleared, or the sender
+withdraws it. Opening the history archives every toast; Do Not Disturb (`org.gnome.desktop.notifications show-banners`)
+sends new notifications straight to the history. A replaced notification keeps its card and time and shows again.
+The history is kept in `$XDG_STATE_HOME/bingux/notifications/history.json` without buttons. Cards show the application's icon
+at the left and the name, summary and body at the right, the time at the top right (replaced by a dismiss button while the
+card is hovered) and, in a toast, a ring that fills as the time passes.
+The column of toasts scrolls with the wheel (160 px a notch) when it is taller than the output less 52 px, and
+each toast is cut to its output, so one sliding in from the right edge does not show on a neighbouring output. A toast that
+arrives while you have been away for two minutes stays until you dismiss it. Dragging the head of a collapsed stack sideways
+shows the card under it and rolls the count down by one; the history list scrolls under a maximum height; Clear all slides the
+cards out before it removes them. Clicking a card with no default action raises a window of the application or starts it.
+Other plugins reach it with `notifications::history` and `notifications::dnd` exports and the `bingux.panel.*` and
+`bingux.notifications.*` events. What differs from the Quickshell shell is listed in the surface page.
 Cards resolve the application name and missing icon from its desktop entry, with
 sender metadata as a fallback. Hovering anywhere on a card pauses its remaining
 expiry time, including over actions and the dismiss button. Expiry resumes when
