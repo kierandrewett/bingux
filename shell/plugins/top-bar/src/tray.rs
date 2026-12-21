@@ -19,6 +19,8 @@ use crate::model::TrayItem;
 
 /// How often the items are read when no signal said so.
 const REFRESH: Duration = Duration::from_secs(30);
+/// How long after a change the items are read again.
+const SETTLE: Duration = Duration::from_secs(1);
 
 /// What the plugin asks the worker.
 #[derive(Clone, Debug, PartialEq)]
@@ -111,8 +113,11 @@ fn work(tray: &Tray, commands: &Receiver<Command>, sender: &Outbox<Message>) {
     let mut items: Vec<Item> = Vec::new();
     let mut due = Instant::now();
     loop {
-        if watch.as_ref().is_some_and(|w| w.changed()) || Instant::now() >= due {
-            due = Instant::now() + REFRESH;
+        let changed = watch.as_ref().is_some_and(|w| w.changed());
+        if changed || Instant::now() >= due {
+            // An item that has just registered may not answer yet, and the tray leaves out one that cannot be read: after a
+            // change the items are read once more a moment later, instead of waiting for the next regular read.
+            due = Instant::now() + if changed { SETTLE } else { REFRESH };
             let next = tray.items().unwrap_or_default();
             if next != items {
                 items = next;
