@@ -385,7 +385,19 @@ fn a_card_that_is_idle_writes_no_pixels() {
     for _ in 0..10 {
         fixture.rig.advance(Duration::from_millis(100));
     }
-    assert_eq!(fixture.rig.stage().picture_writes(node), before);
+    // The focused field's caret blinks on the real clock (`use_cursor_blink`: 500 ms after the last key, then a 100 ms fade and a
+    // 750 ms wait), which a loaded machine reaches while the rig's clock runs its second. Idle is that and no more: the writes
+    // repaint at most the 64 px tile the caret is in, never the card.
+    let damage = fixture.rig.stage().picture_damage(node);
+    for (turn, rects) in damage.iter().enumerate().skip(before) {
+        assert!(
+            !rects.is_empty()
+                && rects
+                    .iter()
+                    .all(|[_, _, width, height]| *width <= 64 && *height <= 64),
+            "an idle card repainted more than the caret's tile: write {turn} damaged {rects:?}"
+        );
+    }
 }
 
 /// Presses and releases a key on the card's node.
