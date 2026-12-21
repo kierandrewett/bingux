@@ -37,12 +37,41 @@ Facts of each, from the QML:
 - **First-login card**: 480 px wide, the title "Welcome to Bingux", nine shortcut rows, the buttons Open Settings and Got it, shown once.
   `intro.json` in `$XDG_STATE_HOME/bingux/first-login` records it; a person who already has Bingux files is marked done without seeing it.
 
+## The plugin
+
+`shell/plugins/window-tools` is one program plugin. Turn Gnoblin's `window-menu` and `alerts` off, or two of each answer:
+
+```kdl
+window-menu false
+alerts false
+window-tools {
+    path "/path/to/bingux-shell-window-tools"
+}
+```
+
+| Piece                 | Trigger                                                                           | Drawn as                                                           |
+| --------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Window menu           | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier |
+| Move and resize hint  | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends | `desk_dialog` with no buttons, a free card 20 px from the output's corner |
+| Not responding        | a window's `unresponsive` property; Force Quit is the client's `kill`             | `desk_dialog(..).danger()`, a free card that takes the keyboard    |
+| Display labels        | export `window-tools::identify` (JSON array of connectors), `identify-hide`       | `display_label`, a free card in the middle of each named output    |
+| First-login card      | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status` | `desk_dialog(..).rows(..)`, 480 px wide                          |
+
+The carrier is a small invisible surface on each output: the menu's popups need a root to grow from, and the outputs come from it.
+
+Move and Resize use the std library's keyboard mode (`move_with_keys`, `resize_with_keys`), which the hint card explains. The QML
+started a pointer grab (`window.begin_move`); the keyboard mode works however the row was chosen.
+
+Not-responding keeps the QML's queue (one dialog at a time, Wait lasts until the window answers or closes). A dialog's Force Quit
+does not ignore a press in its first half second, as the bundled alert does; the QML had no such guard either.
+
+## Tests
+
+`tests/desktop/session/test_window_tools.py`: the menu from a title bar right click and its rows, Escape and an outside press,
+Maximize and Restore, Hide, Close, Always on Top, `Alt+space`, the move and resize hints, the dialog with Wait, Force Quit and Escape,
+the labels (valid, invalid, unknown connector, the hold), the first-login card (new person, existing person).
+
 ## Status
 
-Done and committed: the components (`desk_dialog`, `desk_dialog_row`, `display_label`, `PopupChrome::dialog`, `PopupChrome::display_label`),
-the pure logic of the four pieces above with unit tests, and the host's support for window views and `chrome_look`.
-
-Not done: the `window-tools` plugin itself (the surfaces per output that carry the menu's popups, the centred dialog and label cards sized
-from their layout, the compositor wiring for `menu` requests, `unresponsive` and the identify and intro exports), the component pixel
-tests and taxonomy entries for the new components, session scenarios, parity shots, and removing the QML. The QML files are therefore still
-in place.
+Written; see the session test results in the commit that added them. Not done: parity shots, removing the QML, the 12 px margin the
+QML's panel window gave a dialog.

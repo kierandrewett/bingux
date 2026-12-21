@@ -56,10 +56,43 @@ One popup of the host at the overlay band, centred on the focused window's outpu
 - The application's name and icon come from a lookup by id, then by case and by the last part of the id, then by an entry whose id or name matches; the QML's `heuristicLookup` also reads `StartupWMClass`.
 - Not started: badges from the desktop's audio and notification state (the card takes them, the plugin does not fill them yet).
 
+## Badges
+
+The sound badge and the notification count on a card's icon are the QML's (`AppIcon.qml:29-34`, `MediaMatch.js`), from
+`shell/plugins/switcher/src/badges.rs`:
+
+- Sound: the plugin runs `bingux-audio-meter` (`BINGUX_AUDIO_METER` names another program), which prints one JSON array of the
+  playing streams per line, and starts it again three seconds after it ends. A stream belongs to the application it names by
+  `application.id`, else by the program that plays it, else by its name.
+- Notifications: the count of the entries in the notification history (`$XDG_STATE_HOME/bingux/notifications/history.json`, read
+  again when the file changes) that name the application by desktop entry, or, with none, by exactly its name.
+- An application is known by its window's application id, its entry's id and its entry's `StartupWMClass`.
+
+The dock needs the same two answers; it should take them from here rather than run a second meter.
+
+## Chords
+
+A chord is matched by the keysym the keymap gives the key with the modifiers down. On a US layout Shift+Tab is `ISO_Left_Tab`,
+and `Alt+Shift+Tab` never fires there (found with a real virtual keyboard in the session test; Gnoblin's bundled switcher binds
+the same spelling), so the key plugin binds `Alt+Shift+ISO_Left_Tab` as well as `Alt+Shift+Tab`, and the same with Super.
+
+## Tests
+
+`tests/desktop/session/test_switcher.py` runs the two plugins in a headless Gnoblin with the bundled `window-switcher`,
+`window-menu` and `alerts` off, and three terminals that fill their windows with one colour each. Input is a virtual keyboard that
+holds Alt between commands (`tests/lib/virtual-keyboard.c`) and the virtual pointer. It covers: the key plugin's events reaching the
+program plugin; live `view` nodes of the windows in the strip, following a window that changes colour; the first step, Tab, Shift+Tab
+and the wrap; the plate; release focusing the chosen window; Return; Escape; a press outside; a press on a card; one window and none;
+keys taken while open; `showDelay` and `enabled`; the strip appearing whole; the fade ending in nothing.
+
+Remaining differences (besides the list above):
+
+- Under the software renderer a `view` of a window is drawn about gamma 2.2 darker than the window (a 38, 69, 235 window is 5, 15,
+  212 in its card). The gles renderer draws it exactly. `test_the_pictures_are_the_windows_own_colours` is a strict `xfail` there.
+- A 100 ms fade is shorter than a screen capture, so the test reads that the strip ends in nothing and never comes back lighter, not
+  its duration.
+
 ## Status
 
-Written: the layout and the strip component, the session model, the preferences, the application lookup, the key plugin's filter, and
-the plugin that joins them with the host's window views. Unit tests cover the session model, the preferences, the lookup and the key
-filter. Not done: component pixel tests and taxonomy entries for the strip, contract tests on the test compositor, session scenarios
-with real Alt+Tab (hold, cycle, reverse, release, Escape, thumbnails), parity shots, the audio and notification badges' data, and
-removing the QML. None of the plugin's behaviour has been run in a Gnoblin session yet.
+Written and run in sessions: everything above. Not done: pixel parity shots against the reference, removing the QML, snap assist
+(needs window-drag events), pad help, the sticky row.
