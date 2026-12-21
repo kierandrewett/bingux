@@ -633,6 +633,7 @@ impl Component for PreviewPane {
                 &tokens,
                 &[
                     flex_row(),
+                    grow_children(),
                     items(Align::Center),
                     gap(Space::new(10.0, 10.0)),
                 ],
@@ -782,6 +783,7 @@ impl Component for PreviewPane {
                         &tokens,
                         &[
                             flex_col(),
+                            grow_children(),
                             p(Space::new(8.0, 8.0)),
                             gap(Space::new(6.0, 6.0)),
                         ],
@@ -804,6 +806,7 @@ impl Component for PreviewPane {
                                 &tokens,
                                 &[
                                     flex_row(),
+                                    grow_children(),
                                     items(Align::Center),
                                     rounded(Radius::Inner),
                                     bg(paint(DeskPaint::Elevated)),
@@ -860,7 +863,10 @@ impl Component for PreviewPane {
                     rect()
                         .width(Size::fill())
                         .height(Size::px(28.0))
-                        .tw(&tokens, &[flex_row(), items(Align::Center)])
+                        .tw(
+                            &tokens,
+                            &[flex_row(), grow_children(), items(Align::Center)],
+                        )
                         .child(
                             rect().width(Size::flex(1.0)).child(
                                 TextStyle {
@@ -874,11 +880,13 @@ impl Component for PreviewPane {
                         .child(
                             super::control::desk_button("Previous", act(PaneAction::PreviousRows))
                                 .flat()
+                                .height(28.0)
                                 .enabled(!view.loading && view.offset > 0),
                         )
                         .child(
                             super::control::desk_button("Next", act(PaneAction::NextRows))
                                 .flat()
+                                .height(28.0)
                                 .enabled(!view.loading && view.has_more),
                         ),
                 )
@@ -974,7 +982,12 @@ impl Component for PreviewPane {
             .height(Size::px(TOOLBAR_HEIGHT))
             .tw(
                 &tokens,
-                &[flex_row(), items(Align::Center), gap(Space::new(4.0, 4.0))],
+                &[
+                    flex_row(),
+                    grow_children(),
+                    items(Align::Center),
+                    gap(Space::new(4.0, 4.0)),
+                ],
             )
             .child(rect().width(Size::px(14.0)))
             .child(
@@ -1059,7 +1072,10 @@ impl Component for PreviewPane {
                         rect()
                             .width(Size::fill())
                             .height(Size::px(24.0))
-                            .tw(&tokens, &[flex_row(), items(Align::Center)])
+                            .tw(
+                                &tokens,
+                                &[flex_row(), grow_children(), items(Align::Center)],
+                            )
                             .child(
                                 rect().width(Size::flex(1.0)).child(
                                     TextStyle {
@@ -1103,7 +1119,7 @@ impl Component for PreviewPane {
             .height(Size::px(self.height))
             .opacity(swap)
             .offset_x(slide)
-            .tw(&tokens, &[flex_col()])
+            .tw(&tokens, &[flex_col(), grow_children()])
             .child(header)
             .child(rule(&tokens))
             .child(viewport)
@@ -1130,6 +1146,7 @@ fn fact_row(fact: &PaneFact, line: bool, tokens: &crate::theme::Tokens) -> Eleme
                     tokens,
                     &[
                         flex_row(),
+                        grow_children(),
                         items(Align::Center),
                         gap(Space::new(10.0, 10.0)),
                     ],

@@ -112,6 +112,7 @@ pub struct DeskButton {
     enabled: bool,
     auto_focus: bool,
     compact: bool,
+    height: Option<f32>,
     padding: Space,
     wrap_to: Option<f32>,
     on_press: EventHandler<()>,
@@ -129,6 +130,7 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         enabled: true,
         auto_focus: false,
         compact: false,
+        height: None,
         padding: space::PAD,
         wrap_to: None,
         on_press: on_press.into(),
@@ -180,6 +182,13 @@ impl DeskButton {
     /// 28 px high with a 10 px corner (`NotificationHistoryPopup.qml`'s "Clear all").
     pub fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+
+    /// A height other than the default, with the corner of the default button: a call site's `implicitHeight` (the database
+    /// pane's "Previous" and "Next" set 28).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -306,15 +315,16 @@ impl Component for DeskButton {
             // the row of content: a minimum width on a row is added to what is in it (the layout takes the box to
             // the minimum first and then stacks the children onto that, so a 36 px minimum made a 12 px padded button
             // 12 px wider than its label and padding), and a column takes the wider of its minimum and its content.
-            .maybe(wrapped.is_none(), |button| {
-                button.tw(
+            .maybe(wrapped.is_none(), |button| match self.height {
+                Some(height) => button.height(Size::px(height)),
+                None => button.tw(
                     &tokens,
                     &[h(if self.compact {
                         Dim::Box7
                     } else {
                         Dim::Control
                     })],
-                )
+                ),
             })
             .maybe(wrapped.is_some(), |button| {
                 button.width(Size::px(self.wrap_to.unwrap_or_default()))
