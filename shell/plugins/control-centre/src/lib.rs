@@ -27,6 +27,7 @@ pub mod placement;
 pub mod plugin;
 pub mod prefs;
 pub mod sources;
+pub mod tailscale;
 pub mod ui;
 pub mod work;
 

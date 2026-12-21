@@ -7,9 +7,11 @@
 pub mod overview;
 pub mod pages;
 pub mod session;
+pub mod tailscale;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 pub use bingux_ui::desktop::MediaAction;
 use bingux_ui::desktop::{desk_icon_button, seek_slider, segment_rail, state_message};
@@ -50,6 +52,16 @@ pub trait Actions {
     fn vpn(&self, id: &str, on: bool);
     fn show_control(&self, name: &str, on: bool);
     fn public_details(&self, open: bool);
+    /// Open the Tailscale page over the VPN page, or go back to the VPN page.
+    fn tailscale_open(&self, open: bool);
+    /// Change the Tailscale page's own state (its tab, search, sort, source, choice and row).
+    fn tailscale_edit(&self, edit: &dyn Fn(&mut crate::tailscale::State));
+    /// Apply the exit node the person chose.
+    fn tailscale_apply(&self);
+    /// Turn one of Tailscale's flags on or off.
+    fn tailscale_flag(&self, flag: &str, on: bool);
+    /// Copy a node's first address to the clipboard.
+    fn tailscale_copy(&self, id: &str);
     /// Choose a session action to confirm, or go back to the list with `None`.
     fn session_choose(&self, action: Option<SessionAction>);
     fn session_run(&self, action: SessionAction);
@@ -96,32 +108,64 @@ impl Component for Root {
         );
         let page = view.page.unwrap_or_else(|| last());
         let actions = &self.ctx.actions;
+        // The page being shown sets the card's height (`controlsHeight`); the one going stays where it was, over it.
+        let layer = |element: Element, leaving: bool| -> Rect {
+            let mut layer = rect().width(Size::fill());
+            if leaving {
+                layer = layer.position(Position::new_absolute().top(0.0).left(0.0));
+            }
+            layer.child(element)
+        };
         let overview = (progress < 1.0).then(|| {
-            rect()
-                .width(Size::fill())
+            layer(overview::overview(&data, actions), view.page.is_some())
                 .opacity(1.0 - progress)
                 .offset_x(-progress * 12.0)
-                .child(overview::overview(&data, actions))
         });
         let detail = (progress > 0.0).then(|| {
-            rect()
-                .width(Size::fill())
+            layer(pages::page(page, &data, &view, actions), view.page.is_none())
                 .opacity(progress)
                 .offset_x((1.0 - progress) * 12.0)
-                .child(pages::page(page, &data, &view, actions))
         });
         let body = rect()
             .width(Size::px(CONTENT_WIDTH))
             .maybe_child(overview)
             .maybe_child(detail);
-        let height = Rc::clone(&self.ctx.height);
+        // The card follows its content's height over 180 ms along out cubic (`ControlCentre.qml:143-148`), but not while it is
+        // opening (`revealScale === 1`): the first 250 ms it jumps.
+        let mut natural = use_state(|| 0.0_f32);
+        let mounted = use_state(Instant::now);
+        let settled = mounted.peek().elapsed() >= SETTLE;
+        let animated = use_tween_curve(
+            natural(),
+            if tokens.reduced_motion || !settled {
+                0
+            } else {
+                HEIGHT_MS
+            },
+            Curve::OutCubic,
+        );
+        let shown = if natural() > 0.0 { animated } else { 0.0 };
+        self.ctx.height.set(shown);
         rect()
             .width(Size::px(CARD_WIDTH as f32 - 2.0))
-            .padding(PADDING - 1.0)
-            .on_sized(move |event: Event<SizedEventData>| height.set(event.area.height()))
-            .child(body)
+            .overflow(Overflow::Clip)
+            .maybe(shown > 0.0, |card| card.height(Size::px(shown)))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding(PADDING - 1.0)
+                    .on_sized(move |event: Event<SizedEventData>| {
+                        natural.set_if_modified(event.area.height())
+                    })
+                    .child(body),
+            )
     }
 }
+
+/// How long the card takes to follow a change of its content's height.
+const HEIGHT_MS: u64 = 180;
+/// The card opens in 160 ms; its height does not animate before this has passed.
+const SETTLE: Duration = Duration::from_millis(250);
 
 /// The back button, the title and what sits at the end of the header of a page (`ControlCentreDetails.qml:339-376`).
 pub fn page_header(

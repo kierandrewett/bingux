@@ -15,7 +15,7 @@ use bingux_system::power::Power;
 use bingux_system::vpn::{Provider, Status, Vpns};
 
 use crate::model::{
-    Bluetooth, BtDevice, Connection, Data, Link, Night, PowerModes, Public, Radio, Vpn, Wifi,
+    Bluetooth, BtDevice, Connection, Data, Link, Night, Node, PowerModes, Public, Radio, Vpn, Wifi,
 };
 
 /// A write to the data, made on the plugin's thread.
@@ -315,6 +315,47 @@ pub fn vpn_subtitle(row: &Provider) -> String {
     word.to_owned()
 }
 
+/// Reads the picture AccountsService keeps for the signed-in account (`ControlCentreOverview.qml:21`): a file that is a PNG or a
+/// JPEG, as the QML's `Image` is ready only for a picture it can decode.
+pub fn read_account(tx: &Sender<Change>) {
+    spawn(tx, |tx| {
+        let picture = std::env::var("USER")
+            .ok()
+            .filter(|user| !user.is_empty() && !user.contains('/'))
+            .map(|user| std::path::PathBuf::from("/var/lib/AccountsService/icons").join(user))
+            .filter(|path| is_picture(path));
+        send(tx, move |data| data.account_image = picture);
+    });
+}
+
+/// Whether `path` starts like a PNG or a JPEG.
+pub fn is_picture(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut head))
+        .is_ok()
+        && (head == [0x89, b'P', b'N', b'G'] || head[..2] == [0xff, 0xd8])
+}
+
+/// A Tailscale node as the page lists it.
+fn node(node: &bingux_system::vpn::Node) -> Node {
+    Node {
+        id: node.id.clone(),
+        name: node.name.clone(),
+        dns: node.dns.clone(),
+        ips: node.ips.clone(),
+        os: node.os.clone(),
+        online: node.online,
+        is_self: node.is_self,
+        exit_option: node.exit_option,
+        provider: node.provider.clone(),
+        country: node.country.clone(),
+        country_code: node.country_code.clone(),
+        city: node.city.clone(),
+    }
+}
+
 /// Reads the optional tiles' state: VPNs, Do Not Disturb, Night Light and the power modes (the services worker's `refresh`).
 pub fn read_controls(tx: &Sender<Change>) {
     spawn(tx, |tx| {
@@ -327,6 +368,9 @@ pub fn read_controls(tx: &Sender<Change>) {
                 subtitle: vpn_subtitle(row),
                 connected: row.connected,
                 can_toggle: row.can_toggle,
+                nodes: row.nodes.iter().map(node).collect(),
+                exit_node: row.exit_node.clone(),
+                preferences: row.preferences.clone(),
             })
             .collect();
         let dnd = dnd_read();
@@ -406,6 +450,44 @@ pub fn set_vpn(tx: &Sender<Change>, id: String, on: bool) {
         let result = Vpns::new(NetworkManager::system().ok()).set_connected(&id, on);
         done(tx, result.is_ok());
     });
+}
+
+/// Chooses Tailscale's exit node by the node's id; an empty id stops using one (`kind: "tailscale"`, `setting: "exit-node"`).
+pub fn set_tailscale_exit(tx: &Sender<Change>, id: String) {
+    spawn(tx, move |tx| {
+        let result = Vpns::new(NetworkManager::system().ok()).set_tailscale_exit_node(&id);
+        done_with(tx, result);
+    });
+}
+
+/// Turns one of Tailscale's flags on or off (`accept-dns`, `accept-routes`, `shields-up`, `exit-node-allow-lan-access`).
+pub fn set_tailscale_flag(tx: &Sender<Change>, flag: String, on: bool) {
+    spawn(tx, move |tx| {
+        let result = Vpns::new(NetworkManager::system().ok()).set_tailscale_flag(&flag, on);
+        done_with(tx, result);
+    });
+}
+
+/// What the page says of a failed Tailscale change: the sentences `control-centre-services.py` raises as its own, and for any
+/// other failure of the program the one sentence it gives for a program that did not succeed.
+pub fn tailscale_error(error: &bingux_system::Error) -> String {
+    use bingux_system::ErrorKind;
+    match error.kind {
+        ErrorKind::NotFound | ErrorKind::Invalid => error.message.clone(),
+        _ if error.message.starts_with("Tailscale must be signed in") => error.message.clone(),
+        _ => "The service could not complete the request. Check its settings or permissions."
+            .to_owned(),
+    }
+}
+
+/// [`done`], with the reason of a failed Tailscale change.
+fn done_with(tx: &Sender<Change>, result: bingux_system::Result<()>) {
+    let error = result.err().map(|error| tailscale_error(&error));
+    send(tx, move |data| {
+        data.busy = false;
+        data.error = error.unwrap_or_default();
+    });
+    read_controls(tx);
 }
 
 /// An action ended: the busy flag clears, a failure is said, and the controls are read again.

@@ -1011,6 +1011,52 @@ fn focus_is_not_taken_back_from_a_window_the_user_chose_meanwhile() {
 }
 
 #[test]
+fn a_popup_that_zooms_scales_about_its_top_edge_by_scaling_and_lifting_along_one_curve() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: None,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        zoom_from: Some(0.9),
+        ..plain_popup()
+    });
+    popups.rig.comp.clear_sent();
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    let ops = rig.comp.ops();
+    let starts_small = ops.iter().any(|op| {
+        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::List(v), seconds: None, .. }
+            if n == &node.0 && key == "scale" && v == &vec![0.9, 0.9, 1.0])
+    });
+    assert!(starts_small, "it starts at 0.9 of its size");
+    // The popup is 200 high and sits at y 32: scaled about its middle its top edge would move down by (1 - 0.9) * 200 / 2 = 10,
+    // so it starts 10 px higher and comes down along the curve the scale grows on.
+    let lifted = ops.iter().any(|op| {
+        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), seconds: None, .. }
+            if n == &node.0 && key == "y" && (*v - 22.0).abs() < 1e-9)
+    });
+    assert!(lifted, "it starts 10 px above its place");
+    let grow = ops.iter().find_map(|op| match op {
+        TxOp::Set { node: n, key, value: MirrorValue::List(v), seconds: Some(seconds), samples, .. }
+            if n == &node.0 && key == "scale" => Some((v.clone(), *seconds, samples.clone())),
+        _ => None,
+    });
+    let (to, seconds, grow_samples) = grow.expect("a timed scale");
+    assert_eq!((to, seconds), (vec![1.0, 1.0, 1.0], 0.16));
+    let down = timed_sets(rig, node, "y");
+    assert_eq!(down.len(), 1);
+    assert_eq!((down[0].0, down[0].1), (32.0, 0.16));
+    assert_eq!(
+        grow_samples.map(|samples| samples.len()),
+        Some(down[0].2.len()),
+        "both are sampled along the same curve"
+    );
+}
+
+#[test]
 fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_it_ended() {
     let motion = PopupMotion {
         seconds: 0.18,

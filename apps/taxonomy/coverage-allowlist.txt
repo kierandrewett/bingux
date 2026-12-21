@@ -113,3 +113,4 @@ healthy_report # the test double's clean security report: test tooling
 file:embed/mod.rs                # EmbedRoot, Appearance, the input and frame types: the host's API, pixels are the hosted root's
 file:popup_windows/backend.rs    # PopupBackend, OpenRequest, Parent, PopupEvent, Token: how a host with surfaces of its own opens a root's popups; the popups themselves are the menu and popover pages
 set_window_radius                # sets the corner radius a host rounds its surfaces to (the Radius::Window token): a number, no pixels of its own
+prepare_thread                   # warms a thread's shared fonts before its first root: a start-up cost moved out of a turn, no pixels of its own

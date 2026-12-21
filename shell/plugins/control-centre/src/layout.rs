@@ -151,13 +151,7 @@ mod tests {
         let mut data = Data::default();
         data.shown.power = true;
         data.shown.awake = true;
-        data.vpns.push(Vpn {
-            id: "x".into(),
-            name: "x".into(),
-            subtitle: String::new(),
-            connected: false,
-            can_toggle: true,
-        });
+        data.vpns.push(Vpn::plain("x", "x", "", false, true));
         assert_eq!(
             names(&data),
             vec![

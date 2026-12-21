@@ -332,6 +332,7 @@ pub fn desk_icon_button(
         highlighted: false,
         enabled: true,
         on_hover: None,
+        picture: None,
     }
 }
 
@@ -345,9 +346,17 @@ pub struct DeskIconButton {
     highlighted: bool,
     enabled: bool,
     on_hover: Option<EventHandler<Option<AnchorRect>>>,
+    picture: Option<std::path::PathBuf>,
 }
 
 impl DeskIconButton {
+    /// A picture in place of the glyph, 24 px round and cropped to fill (`IconButton.imageSource`): the account's. The glyph shows
+    /// until the picture has loaded and when it cannot be read.
+    pub fn picture(mut self, path: Option<std::path::PathBuf>) -> Self {
+        self.picture = path;
+        self
+    }
+
     /// Use a bar control's face (`barStyle`).
     pub fn bar(mut self) -> Self {
         self.bar = true;
@@ -406,11 +415,39 @@ impl Component for DeskIconButton {
         });
         // `IconButton.qml:51`: a disabled glyph is `Theme.muted`; the button is not dimmed.
         let ink = if enabled { DeskPaint::Text } else { DeskPaint::Muted };
-        let glyph = rect().scale(scale).child(
-            symbolic_icon(self.icon.clone())
-                .size(IconSize::Control)
-                .paint(Paint::Desk(ink)),
-        );
+        let icon = symbolic_icon(self.icon.clone())
+            .size(IconSize::Control)
+            .paint(Paint::Desk(ink));
+        let glyph = match &self.picture {
+            Some(path) => {
+                // `IconButton.qml:62-77`: 24 px, round, `PreserveAspectCrop`; the glyph is what shows until it is `Ready`.
+                let placeholder: Element = rect()
+                    .width(Size::px(24.0))
+                    .height(Size::px(24.0))
+                    .main_align(Alignment::Center)
+                    .cross_align(Alignment::Center)
+                    .child(icon)
+                    .into_element();
+                let error = placeholder.clone();
+                rect().scale(scale).child(
+                    rect()
+                        .width(Size::px(24.0))
+                        .height(Size::px(24.0))
+                        .corner_radius(CornerRadius::new_all(12.0))
+                        .overflow(Overflow::Clip)
+                        .child(
+                            ImageViewer::new(path.clone())
+                                .width(Size::px(24.0))
+                                .height(Size::px(24.0))
+                                .aspect_ratio(AspectRatio::Max)
+                                .image_cover(ImageCover::Center)
+                                .loading_placeholder(placeholder)
+                                .error_renderer(move |_: String| error.clone()),
+                        ),
+                )
+            }
+            None => rect().scale(scale).child(icon),
+        };
         let face: Element = if self.bar {
             bar_control_surface(
                 BarState {

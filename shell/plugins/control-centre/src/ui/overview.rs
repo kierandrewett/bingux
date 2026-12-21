@@ -57,11 +57,14 @@ fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
         .height(Size::px(32.0))
         .cross_align(Alignment::Center)
         .spacing(8.0)
-        .child(desk_icon_button(
-            "avatar-default-symbolic",
-            "User account",
-            move |()| account.settings("users"),
-        ))
+        .child(
+            desk_icon_button(
+                "avatar-default-symbolic",
+                "User account",
+                move |()| account.settings("users"),
+            )
+            .picture(data.account_image.clone()),
+        )
         .child(rect().width(Size::flex(1.0)).height(Size::px(32.0)))
         .maybe_child(data.battery.present.then(|| {
             desk_button(data.battery.label(), move |()| {

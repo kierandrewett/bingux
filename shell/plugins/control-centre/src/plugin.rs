@@ -76,9 +76,12 @@ pub fn card_look(flat: bool) -> Look {
     }
 }
 
+/// The scale the card opens from, about the middle of its top edge (`Theme.popupInitialScale`).
+pub const OPEN_SCALE: f64 = 0.9;
+
 /// How the card appears and goes: it fades in over 160 ms and out over 120 ms along out cubic (`Theme.popupOpenMotion`,
-/// `Theme.popupCloseMotion`). The QML also scales it from 0.9 about its top middle; Gnoblin has no transform pivot yet, so
-/// the card fades only (see `design/surfaces/control-centre.md`, "Blocked").
+/// `Theme.popupCloseMotion`), and on opening it grows from [`OPEN_SCALE`] about the middle of its top edge (the host lifts the
+/// card as Gnoblin's scale about the node's middle would otherwise drop its top edge: `PopupSpec::zoom_from`).
 pub fn card_motion() -> PopupMotion {
     PopupMotion {
         seconds: 0.16,
@@ -358,6 +361,7 @@ impl Plugin {
             spec.rect = Some(rect);
             spec.look = card_look(flat);
             spec.motion = Some(card_motion());
+            spec.zoom_from = Some(OPEN_SCALE);
             spec.keyboard = true;
             spec.close_on_escape = false;
             let dismissed = me.clone();
@@ -389,9 +393,13 @@ impl Plugin {
                     measured: Rc::clone(&measured),
                     reported: 0.0,
                     on_key: Box::new(move |key| {
-                        if let Some(plugin) = keys.upgrade() {
-                            plugin.key(key);
-                        }
+                        let plan = keys.upgrade().map(|plugin| plugin.key_plan(key));
+                        let keys = keys.clone();
+                        Box::new(move || {
+                            if let (Some(plugin), Some(plan)) = (keys.upgrade(), plan) {
+                                plugin.follow(plan);
+                            }
+                        })
                     }),
                     on_height: Box::new(move |height| {
                         if let Some(plugin) = sizes.upgrade() {
@@ -417,6 +425,7 @@ impl Plugin {
         let tx = self.queue.sender();
         work::read_controls(&tx);
         work::read_link(&tx);
+        work::read_account(&tx);
         let mut last = self.last.borrow_mut();
         last.controls = Some(Instant::now());
         last.link = Some(Instant::now());
@@ -448,18 +457,121 @@ impl Plugin {
         }
     }
 
-    /// A key the card heard that its content did not use.
-    pub fn key(&self, key: &str) {
+    /// What a key does, decided from the state the card was in when the key came: the search field clears itself on Escape, and
+    /// the key must then not also take the page back (`TailscalePage.qml:67-73`).
+    pub fn key_plan(&self, key: &str) -> KeyPlan {
+        let view = self.model.view.peek();
+        let tailscale = view.tailscale.as_ref();
         match key {
-            "Escape" => {
-                if self.model.view.peek().page.is_some() {
-                    self.page(None, false);
+            "Escape" => match tailscale {
+                Some(state) if state.pending.is_some() => KeyPlan::ClearChoice,
+                Some(state) if !state.query.is_empty() => KeyPlan::ClearSearch,
+                Some(_) => KeyPlan::Back,
+                None if view.page.is_some() => KeyPlan::Back,
+                None => KeyPlan::Close,
+            },
+            "Left" => match tailscale {
+                Some(state) if !state.query.is_empty() => KeyPlan::Nothing,
+                Some(_) => KeyPlan::Back,
+                None if view.page.is_some() => KeyPlan::Back,
+                None => KeyPlan::Nothing,
+            },
+            "Down" | "Up" | "Home" | "End"
+                if tailscale.is_some_and(|state| state.tab != crate::tailscale::Tab::Settings) =>
+            {
+                KeyPlan::Row(match key {
+                    "Down" => RowMove::Next,
+                    "Up" => RowMove::Previous,
+                    "Home" => RowMove::First,
+                    _ => RowMove::Last,
+                })
+            }
+            "Return" | "Enter" if tailscale.is_some_and(|state| state.navigating) => {
+                KeyPlan::Choose
+            }
+            _ => KeyPlan::Nothing,
+        }
+    }
+
+    /// A key the card heard, decided and done at once.
+    pub fn key(&self, key: &str) {
+        self.follow(self.key_plan(key));
+    }
+
+    /// Does what [`key_plan`](Self::key_plan) decided.
+    pub fn follow(&self, plan: KeyPlan) {
+        match plan {
+            KeyPlan::Nothing => {}
+            KeyPlan::Close => self.close(),
+            KeyPlan::Back => {
+                let ts_open = self.model.view.peek().tailscale.is_some();
+                if ts_open {
+                    self.tailscale_open(false);
                 } else {
-                    self.close();
+                    self.page(None, false);
                 }
             }
-            "Left" if self.model.view.peek().page.is_some() => self.page(None, false),
-            _ => {}
+            KeyPlan::ClearChoice => self.tailscale_edit(&|state| state.pending = None),
+            KeyPlan::ClearSearch => self.tailscale_edit(&|state| {
+                state.query.clear();
+                state.current = 0;
+            }),
+            KeyPlan::Row(movement) => {
+                let count = self.table_rows();
+                self.tailscale_edit(&|state| {
+                    let last = count.saturating_sub(1);
+                    state.current = match movement {
+                        RowMove::Next if state.navigating => (state.current + 1).min(last),
+                        RowMove::Next | RowMove::First => 0,
+                        RowMove::Previous => state.current.saturating_sub(1),
+                        RowMove::Last => last,
+                    };
+                    state.navigating = count > 0;
+                });
+            }
+            KeyPlan::Choose => {
+                let node = {
+                    let data = self.model.data.peek();
+                    let view = self.model.view.peek();
+                    match (crate::tailscale::row(&data.vpns), view.tailscale.as_ref()) {
+                        (Some(vpn), Some(state)) => crate::tailscale::filtered(vpn, state)
+                            .get(state.current)
+                            .map(|node| (*node).clone())
+                            .map(|node| (vpn.exit_node == node.id, node)),
+                        _ => None,
+                    }
+                };
+                if let Some((active, node)) = node {
+                    let editable = {
+                        let data = self.model.data.peek();
+                        data.ready
+                            && !data.busy
+                            && crate::tailscale::row(&data.vpns).is_some_and(|vpn| vpn.can_toggle)
+                    };
+                    self.tailscale_edit(&|state| {
+                        if state.tab == crate::tailscale::Tab::Exit
+                            && !active
+                            && editable
+                            && node.online
+                        {
+                            state.pending = Some(crate::tailscale::Pending {
+                                id: node.id.clone(),
+                                label: crate::tailscale::exit_label(&node),
+                            });
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    /// How many rows the Tailscale table has now.
+    fn table_rows(&self) -> usize {
+        let data = self.model.data.peek();
+        let view = self.model.view.peek();
+        match (crate::tailscale::row(&data.vpns), view.tailscale.as_ref()) {
+            (Some(vpn), Some(state)) => crate::tailscale::filtered(vpn, state).len(),
+            _ => 0,
         }
     }
 
@@ -680,6 +792,7 @@ impl Actions for Plugin {
             if page.is_none() {
                 view.details_open = false;
             }
+            view.tailscale = None;
             if page != Some(Page::Session) && !view.session.busy {
                 view.session = Default::default();
             }
@@ -967,6 +1080,84 @@ impl Actions for Plugin {
         }
     }
 
+    fn tailscale_open(&self, open: bool) {
+        self.hub.view(|view| {
+            view.tailscale = open.then(crate::tailscale::State::default);
+        });
+        if open {
+            work::read_controls(&self.queue.sender());
+        }
+    }
+
+    fn tailscale_edit(&self, edit: &dyn Fn(&mut crate::tailscale::State)) {
+        self.hub.view(|view| {
+            if let Some(state) = &mut view.tailscale {
+                edit(state);
+            }
+        });
+    }
+
+    fn tailscale_apply(&self) {
+        let Some(pending) = self
+            .model
+            .view
+            .peek()
+            .tailscale
+            .as_ref()
+            .and_then(|state| state.pending.clone())
+        else {
+            return;
+        };
+        self.change_data(|data| data.busy = true);
+        self.tailscale_edit(&|state| state.pending = None);
+        work::set_tailscale_exit(&self.queue.sender(), pending.id);
+    }
+
+    fn tailscale_flag(&self, flag: &str, on: bool) {
+        self.change_data(|data| data.busy = true);
+        work::set_tailscale_flag(&self.queue.sender(), flag.to_owned(), on);
+    }
+
+    fn tailscale_copy(&self, id: &str) {
+        let data = self.model.data.peek();
+        let address = crate::tailscale::row(&data.vpns)
+            .and_then(|vpn| vpn.nodes.iter().find(|node| node.id == id))
+            .and_then(|node| node.ips.first().cloned());
+        drop(data);
+        let Some(address) = address else { return };
+        if let Some(host) = &self.host {
+            let started = host
+                .command("wl-copy")
+                .stdin(address)
+                .stdout(gnoblin::process::Stream::Discard)
+                .stderr(gnoblin::process::Stream::Discard)
+                .spawn();
+            if let Err(error) = started {
+                host.log_at(
+                    LogLevel::Warn,
+                    &format!("control-centre: the address could not be copied: {error}"),
+                );
+                return;
+            }
+        }
+        let id = id.to_owned();
+        self.tailscale_edit(&|state| state.copied = Some(id.clone()));
+        // "Copied" stays for 1.8 s (`copiedFeedback`).
+        if let (Some(host), Some(me)) = (&self.host, self.me.borrow().upgrade()) {
+            let weak = Rc::downgrade(&me);
+            let id = id.clone();
+            let _ = host.after(1800, move |_| {
+                if let Some(plugin) = weak.upgrade() {
+                    plugin.tailscale_edit(&|state| {
+                        if state.copied.as_deref() == Some(id.as_str()) {
+                            state.copied = None;
+                        }
+                    });
+                }
+            });
+        }
+    }
+
     fn session_choose(&self, action: Option<SessionAction>) {
         if self.model.view.peek().session.busy {
             return;
@@ -1053,12 +1244,39 @@ impl Actions for Plugin {
     }
 }
 
-/// A content that hears the keys the embed root does not use, and reports how tall its tree turned out.
+/// How a key moves the Tailscale table's row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowMove {
+    Next,
+    Previous,
+    First,
+    Last,
+}
+
+/// What a key does to the card (see [`Plugin::key_plan`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyPlan {
+    Nothing,
+    /// Close the card: Escape on the overview.
+    Close,
+    /// One step back: from the Tailscale page to the VPN page, from a page to the overview.
+    Back,
+    /// Drop the exit node that was chosen and not applied.
+    ClearChoice,
+    /// Empty the Tailscale search.
+    ClearSearch,
+    Row(RowMove),
+    /// Choose the row the arrows are on.
+    Choose,
+}
+
+/// A content that hears every key before the embed root does, and reports how tall its tree turned out.
 struct Keyed {
     inner: EmbedContent,
     measured: Rc<Cell<f32>>,
     reported: f32,
-    on_key: Box<dyn Fn(&str)>,
+    /// Decides what a key will do from the state before the content sees it, and answers what to do once it has.
+    on_key: Box<dyn Fn(&str) -> Box<dyn FnOnce()>>,
     on_height: Box<dyn Fn(f32)>,
 }
 
@@ -1068,15 +1286,18 @@ impl Content for Keyed {
     }
 
     fn input(&mut self, input: &Input) {
+        let follow = match input {
+            Input::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                ..
+            } => Some((self.on_key)(key)),
+            _ => None,
+        };
         self.inner.input(input);
-        if let Input::Key {
-            key,
-            pressed: true,
-            repeat: false,
-            ..
-        } = input
-        {
-            (self.on_key)(key);
+        if let Some(follow) = follow {
+            follow();
         }
     }
 

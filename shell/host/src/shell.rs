@@ -194,6 +194,11 @@ pub struct PopupSpec {
     pub look: Look,
     /// How it appears and goes, if it moves.
     pub motion: Option<PopupMotion>,
+    /// The scale it starts at when it opens, about the middle of its top edge, and grows from to 1 along `motion`'s time and
+    /// curve. Gnoblin pivots a node's scale about the node's middle, so the host moves the node up by the amount the
+    /// scale would otherwise shift its top edge down, `(1 - scale) * height / 2`, along the same curve: the two together are
+    /// a scale about the top. It needs `motion`.
+    pub zoom_from: Option<f64>,
     /// Whether Escape closes it (after its content has heard the key).
     pub close_on_escape: bool,
     /// Whether it takes the keyboard.
@@ -223,6 +228,7 @@ impl PopupSpec {
             gap: 0.0,
             look: Look::default(),
             motion: None,
+            zoom_from: None,
             close_on_escape: true,
             keyboard: true,
             grab: false,
@@ -1614,6 +1620,9 @@ impl<S: Stage> Shell<S> {
             Some(motion) => (local_y + motion.slide, true),
             None => (local_y, false),
         };
+        // A scale about the top edge: the scale is about the middle, so the node starts higher by what that moves the top.
+        let zoom = spec.motion.and(spec.zoom_from);
+        let start_y = zoom.map_or(start_y, |from| start_y - (1.0 - from) * rect.height / 2.0);
         let made = self
             .stage
             .set(node, "x", Val::Num(local_x))
@@ -1662,6 +1671,18 @@ impl<S: Stage> Shell<S> {
             rect,
             phase: Phase::Open,
         });
+        if let (Some(motion), Some(from)) = (motion, zoom) {
+            self.zoom(
+                node,
+                &Zoom {
+                    from,
+                    to: 1.0,
+                    seconds: motion.seconds,
+                    delay: 0.0,
+                    curve: motion.curve,
+                },
+            );
+        }
         if let Some(motion) = motion {
             for (property, to) in [("opacity", 1.0), ("y", local_y)] {
                 self.animate(

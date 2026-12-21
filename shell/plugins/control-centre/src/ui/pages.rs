@@ -22,6 +22,13 @@ pub fn page(page: Page, data: &Data, view: &View, actions: &Rc<dyn Actions>) -> 
     if page == Page::Session {
         return session::page(&view.session, actions);
     }
+    if page == Page::Vpn
+        && let Some(state) = &view.tailscale
+    {
+        let fallback = crate::model::Vpn::plain("tailscale", "Tailscale", "", false, false);
+        let vpn = crate::tailscale::row(&data.vpns).unwrap_or(&fallback);
+        return super::tailscale::page(vpn, state, data, actions);
+    }
     let back = {
         let actions = Rc::clone(actions);
         Rc::new(move || actions.page(None, false)) as Rc<dyn Fn()>
@@ -536,16 +543,20 @@ fn vpn(data: &Data, view: &View, actions: &Rc<dyn Actions>) -> Vec<Element> {
     for vpn in &data.vpns {
         let toggle = Rc::clone(actions);
         let (id, connected) = (vpn.id.clone(), vpn.connected);
-        out.push(
-            control_row(vpn.name.clone())
-                .subtitle(vpn.subtitle.clone())
-                .icon("network-vpn-symbolic")
-                .passive()
-                .selected(vpn.connected)
-                .toggle(vpn.connected, move |_: bool| toggle.vpn(&id, !connected))
-                .toggle_enabled(vpn.can_toggle && data.ready && !data.busy)
-                .into_element(),
-        );
+        let mut row = control_row(vpn.name.clone())
+            .subtitle(vpn.subtitle.clone())
+            .icon("network-vpn-symbolic")
+            .passive()
+            .selected(vpn.connected)
+            .toggle(vpn.connected, move |_: bool| toggle.vpn(&id, !connected))
+            .toggle_enabled(vpn.can_toggle && data.ready && !data.busy);
+        if vpn.id == "tailscale" {
+            let open = Rc::clone(actions);
+            row = row
+                .chevron()
+                .on_navigate(move |()| open.tailscale_open(true));
+        }
+        out.push(row.into_element());
     }
     let details = Rc::clone(actions);
     let open = view.details_open;

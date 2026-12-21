@@ -5,6 +5,7 @@
 //! through [`Hub`], which wakes the shell so the root reads what was written.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -175,6 +176,47 @@ pub struct Vpn {
     pub subtitle: String,
     pub connected: bool,
     pub can_toggle: bool,
+    /// Tailscale: this machine and its peers; every other row has none.
+    pub nodes: Vec<Node>,
+    /// Tailscale: the id of the exit node in use, empty for none.
+    pub exit_node: String,
+    /// Tailscale: the flags it reports (`accept-dns`, `accept-routes`, `shields-up`, `exit-node-allow-lan-access`).
+    pub preferences: BTreeMap<String, bool>,
+}
+
+impl Vpn {
+    /// A row with no Tailscale data.
+    pub fn plain(id: &str, name: &str, subtitle: &str, connected: bool, can_toggle: bool) -> Self {
+        Self {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            subtitle: subtitle.to_owned(),
+            connected,
+            can_toggle,
+            nodes: Vec::new(),
+            exit_node: String::new(),
+            preferences: BTreeMap::new(),
+        }
+    }
+}
+
+/// A machine of a Tailscale network, or a location of an exit node provider (`TailscalePage.qml` `nodes`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Node {
+    pub id: String,
+    pub name: String,
+    pub dns: String,
+    pub ips: Vec<String>,
+    pub os: String,
+    pub online: bool,
+    /// This machine.
+    pub is_self: bool,
+    pub exit_option: bool,
+    /// `Mullvad`, `VPN provider` or empty for a machine of the tailnet.
+    pub provider: String,
+    pub country: String,
+    pub country_code: String,
+    pub city: String,
 }
 
 /// The VPN page's public address details.
@@ -391,6 +433,8 @@ pub struct View {
     pub session: Session,
     /// The VPN page's connection details are open.
     pub details_open: bool,
+    /// The Tailscale page is open over the VPN page (`tailscaleOpen`).
+    pub tailscale: Option<crate::tailscale::State>,
 }
 
 impl Default for View {
@@ -400,6 +444,7 @@ impl Default for View {
             input: false,
             session: Session::default(),
             details_open: false,
+            tailscale: None,
         }
     }
 }

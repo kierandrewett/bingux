@@ -576,7 +576,7 @@ impl Row {
 
 /// On a right press opens `items` at the pointer and stops the press there,
 /// so the row is not also pressed. Returns true when a menu opened.
-fn open_row_menu(
+pub(crate) fn open_row_menu(
     overlays: Option<Overlays>,
     items: &[MenuItem],
     event: &Event<PointerEventData>,
@@ -596,7 +596,7 @@ fn open_row_menu(
 /// Starts a touch on a row that has a menu. A touch that rests for a long
 /// press opens the menu where it began, which is how a touch does what a
 /// right click does with a mouse.
-fn begin_row_touch(
+pub(crate) fn begin_row_touch(
     press: Press,
     overlays: Option<Overlays>,
     items: &[MenuItem],

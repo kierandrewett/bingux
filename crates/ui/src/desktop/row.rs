@@ -62,6 +62,7 @@ pub struct ControlRow {
     toggle_enabled: bool,
     on_press: Option<EventHandler<()>>,
     on_navigate: Option<EventHandler<()>>,
+    height: Option<f32>,
 }
 
 /// A row titled `title`.
@@ -85,10 +86,18 @@ pub fn control_row(title: impl Into<String>) -> ControlRow {
         toggle_enabled: true,
         on_press: None,
         on_navigate: None,
+        height: None,
     }
 }
 
 impl ControlRow {
+    /// A height other than the shape's own, as the QML sets one on a row (`implicitHeight: 48` on the Tailscale page's
+    /// current exit node).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
     pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.subtitle = subtitle.into();
         self
@@ -196,7 +205,10 @@ impl ControlRow {
         self.shape != RowShape::Line
     }
 
-    fn height(&self) -> f32 {
+    fn line_height(&self) -> f32 {
+        if let Some(height) = self.height {
+            return height;
+        }
         match self.shape {
             RowShape::Tile => 104.0,
             RowShape::CompactTile if self.subtitle.is_empty() => 84.0,
@@ -539,7 +551,7 @@ impl Component for ControlRow {
             })
             .a11y_alt(accessible)
             .width(Size::fill())
-            .height(Size::px(self.height()))
+            .height(Size::px(self.line_height()))
             .corner_radius(CornerRadius::new_all(self.radius()))
             .tw(&tokens, &[fill(surface_fill)])
             .maybe(ring, |it| {

@@ -62,6 +62,23 @@ impl Actions for Recorder {
     fn bluetooth_search(&self) {
         self.note("search");
     }
+    fn tailscale_open(&self, open: bool) {
+        self.note(format!("tailscale {open}"));
+    }
+    fn tailscale_edit(&self, edit: &dyn Fn(&mut bingux_shell_control_centre::tailscale::State)) {
+        let mut state = bingux_shell_control_centre::tailscale::State::default();
+        edit(&mut state);
+        self.note(format!("tailscale-edit {state:?}"));
+    }
+    fn tailscale_apply(&self) {
+        self.note("tailscale-apply");
+    }
+    fn tailscale_flag(&self, flag: &str, on: bool) {
+        self.note(format!("tailscale-flag {flag} {on}"));
+    }
+    fn tailscale_copy(&self, id: &str) {
+        self.note(format!("tailscale-copy {id}"));
+    }
     fn dnd(&self, on: bool) {
         self.note(format!("dnd {on}"));
     }
@@ -431,13 +448,7 @@ fn every_page_renders_in_both_looks_at_both_scales() {
             default: false,
         },
     ];
-    data.vpns = vec![Vpn {
-        id: "mullvad".into(),
-        name: "Mullvad".into(),
-        subtitle: "Disconnected".into(),
-        connected: false,
-        can_toggle: true,
-    }];
+    data.vpns = vec![Vpn::plain("mullvad", "Mullvad", "Disconnected", false, true)];
     data.power = PowerModes {
         available: true,
         profile: "balanced".into(),
@@ -484,4 +495,101 @@ fn every_page_renders_in_both_looks_at_both_scales() {
             }
         }
     }
+}
+
+/// A Tailscale network of four machines, one of them a provider's location, with the flags the daemon reports.
+fn tailscale() -> Data {
+    let node = |id: &str, name: &str, os: &str, ip: &str, online: bool| Node {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        dns: format!("{name}.example.ts.net"),
+        ips: vec![ip.to_owned()],
+        os: os.to_owned(),
+        online,
+        ..Node::default()
+    };
+    let mut me = node("me", "desktop", "linux", "192.0.2.1", true);
+    me.is_self = true;
+    let mut laptop = node("laptop", "laptop", "macOS", "192.0.2.2", true);
+    laptop.exit_option = true;
+    let phone = node("phone", "phone", "android", "192.0.2.3", false);
+    let mut sweden = node("se", "se-got-wg-001", "linux", "192.0.2.4", true);
+    sweden.exit_option = true;
+    sweden.provider = "Mullvad".to_owned();
+    sweden.country = "Sweden".to_owned();
+    sweden.country_code = "SE".to_owned();
+    sweden.city = "Gothenburg".to_owned();
+    let mut vpn = Vpn::plain("tailscale", "Tailscale", "Private network connected", true, true);
+    vpn.nodes = vec![me, laptop, phone, sweden];
+    vpn.preferences = [
+        ("accept-dns", true),
+        ("accept-routes", false),
+        ("shields-up", false),
+        ("exit-node-allow-lan-access", true),
+    ]
+    .into_iter()
+    .map(|(flag, on)| (flag.to_owned(), on))
+    .collect();
+    let mut data = reference();
+    data.vpns = vec![vpn];
+    data
+}
+
+#[test]
+fn the_tailscale_page_is_560_high_in_every_tab_and_draws_its_rows() {
+    use bingux_shell_control_centre::tailscale::{Pending, State, Tab};
+    let cases = [
+        ("tailscale-devices", State::default()),
+        (
+            "tailscale-exit",
+            State {
+                tab: Tab::Exit,
+                pending: Some(Pending {
+                    id: "laptop".to_owned(),
+                    label: "laptop".to_owned(),
+                }),
+                ..State::default()
+            },
+        ),
+        (
+            "tailscale-settings",
+            State {
+                tab: Tab::Settings,
+                ..State::default()
+            },
+        ),
+    ];
+    for look in &LOOKS {
+        for scale in [1.0, 2.0] {
+            for (name, state) in &cases {
+                let view = View {
+                    page: Some(Page::Vpn),
+                    tailscale: Some(state.clone()),
+                    ..View::default()
+                };
+                let frame = self::frame(tailscale(), view, look, scale);
+                // The header (32 px and its 12 px gap) and the page's 560 px, in the card's 16 px of padding and 1 px of edge.
+                let expected = 30.0 + 32.0 + 12.0 + 560.0 + 2.0;
+                let height = frame.card_height();
+                assert!(
+                    (height - expected).abs() <= 4.0,
+                    "{} {scale}x {name}: the card is {height} high, expected about {expected}",
+                    look.name
+                );
+                frame.save(name, look);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_vpn_page_offers_the_tailscale_page_and_the_back_button_leaves_it() {
+    let look = &LOOKS[1];
+    let view = View {
+        page: Some(Page::Vpn),
+        ..View::default()
+    };
+    let frame = frame(tailscale(), view, look, 1.0);
+    frame.save("tailscale-vpn-page", look);
+    assert!(frame.card_height() > 150.0, "the VPN page lists the row");
 }

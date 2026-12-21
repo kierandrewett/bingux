@@ -33,6 +33,7 @@ mod scope;
 mod slider;
 mod symbolic;
 mod symbolic_set;
+mod table;
 mod tooltip;
 
 #[cfg(all(test, feature = "testing"))]
@@ -56,6 +57,9 @@ pub use row::{
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
+pub use table::{
+    TableCell, TableColumn, TableHeader, TableRow, table_cell, table_header, table_row,
+};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 
 /// A desktop colour as a [`crate::style::Paint`], for the `bg(..)` and `ink(..)` utilities.

@@ -2630,6 +2630,23 @@ pub static ENTRIES: &[Entry] = &[
         body: Body::States(desktop::STATE_MESSAGE),
     },
     Entry {
+        name: "Table pieces",
+        category: Category::Data,
+        page: "Desktop controls",
+        api: "table_header(columns, sorted, descending, on_sort): the 34 px plate of sort buttons; table_row(content, width, height).selected(b).current(b).enabled(b).menu(items).on_press(f): a 6 px row with the selection, hover and focus fills and a right-press menu; table_cell(text, width, ink): one line of tabular 12 px text; DataTable.qml and TableRowSurface.qml",
+        doc: "desktop-components",
+        covers: &[
+            "TableColumn",
+            "TableHeader",
+            "table_header",
+            "TableRow",
+            "table_row",
+            "TableCell",
+            "table_cell",
+        ],
+        body: Body::States(desktop::TABLE),
+    },
+    Entry {
         name: "Media card",
         category: Category::Containers,
         page: "Desktop surfaces",

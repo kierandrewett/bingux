@@ -769,6 +769,39 @@ pub const STATE_MESSAGE: &[Spec] = &[Spec::live("Empty, loading and failed", || 
     ]))
 })];
 
+pub const TABLE: &[Spec] = &[Spec::live("Header, rows, a selection and a menu", || {
+    let names = [("Name", 150.0), ("State", 90.0), ("OS", 80.0)];
+    let columns = || {
+        names
+            .iter()
+            .map(|(key, width)| TableColumn::new(*key, *width))
+            .collect::<Vec<_>>()
+    };
+    let width: f32 = names.iter().map(|(_, width)| width).sum();
+    let line = |name: &str, state: &str, tone: DeskPaint, system: &str| {
+        rect()
+            .horizontal()
+            .width(Size::px(width))
+            .height(Size::fill())
+            .child(table_cell(name, 150.0, DeskPaint::Text))
+            .child(table_cell(state, 90.0, tone))
+            .child(table_cell(system, 80.0, DeskPaint::Muted))
+            .into_element()
+    };
+    on_stage(card(vec![
+        table_header(columns(), Some("Name".to_owned()), false, |_: String| {}).into_element(),
+        table_row(line("laptop", "Online", DeskPaint::Success, "macOS"), width, 34.0)
+            .selected(true)
+            .into_element(),
+        table_row(line("phone", "Offline", DeskPaint::Muted, "android"), width, 34.0)
+            .menu(vec![menu_item("Copy address", |()| {})])
+            .into_element(),
+        table_row(line("server", "Online", DeskPaint::Success, "linux"), width, 34.0)
+            .enabled(false)
+            .into_element(),
+    ]))
+})];
+
 pub const MEDIA_CARD: &[Spec] = &[
     Spec::live("Nothing playing", || {
         on_stage(card(vec![
