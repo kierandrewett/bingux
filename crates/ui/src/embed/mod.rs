@@ -25,9 +25,11 @@
 //!
 //! - **Time.** [`tick`](EmbedRoot::tick) runs what is ready: tasks, animations, events, layout.
 //!   Call it when the host was woken ([`set_waker`](EmbedRoot::set_waker) says when a task became
-//!   ready on another thread), after input, and when [`next_frame_due`](EmbedRoot::next_frame_due)
-//!   says so. [`render`](EmbedRoot::render) paints; it costs nothing while nothing changed, and it
-//!   is what lets animations run on: call it from the time `next_frame_due` gives. A
+//!   ready on another thread, or another root wrote state this one reads), after input, and when
+//!   [`next_frame_due`](EmbedRoot::next_frame_due) says so. [`render`](EmbedRoot::render) paints;
+//!   it costs nothing while nothing changed, and it is what lets animations run on: an animation
+//!   steps on the first tick after a frame, so `next_frame_due` gives a time for it. A host that
+//!   turns only for a wake or that time never stops a motion half way. A
 //!   [`settle`](EmbedRoot::settle) before the first frame lets icons that rasterise on a worker
 //!   arrive, so the first frame is not blank.
 //! - **Units.** Sizes and pointer positions are logical pixels; the buffer is
@@ -484,9 +486,13 @@ impl EmbedRoot {
         self.core.invalidate();
     }
 
-    /// Calls `wake` when something in the root needs [`tick`](Self::tick): a task finished on
-    /// another thread, a timer ran out. It may be called from any thread, so it should only
-    /// wake the host's loop.
+    /// Calls `wake` when something outside the host's own turn needs [`tick`](Self::tick): a task finished or a timer
+    /// ran out (on any thread), or another root wrote state this root reads (a popup's row lighting its opener's).
+    /// It may be called from any thread, so it should only wake the host's loop.
+    ///
+    /// The root calls it once and then waits for the next [`tick`](Self::tick) to ask again: tick on every wake, even
+    /// when nothing seems to have changed. A root with no animation and no input never calls it, and has no
+    /// [`next_frame_due`](Self::next_frame_due) either, so a host that waits for them sleeps through idle time.
     pub fn set_waker(&mut self, wake: impl Fn() + Send + Sync + 'static) {
         self.core.set_wake(Arc::new(wake));
     }
@@ -610,9 +616,10 @@ impl EmbedRoot {
         }
     }
 
-    /// When to draw the next frame, or `None` while nothing changed since the last one. Frames
-    /// are at most 60 a second, so the time may be a little after the call. Ask after
-    /// [`tick`](Self::tick).
+    /// When the root next needs a turn without a wake: `None` while nothing is wanted, otherwise at most 60 times a
+    /// second after the last frame. A frame is wanted when something changed that it has not shown, and a turn is wanted
+    /// when the last frame let an animation step and the step has not run yet: ask after [`tick`](Self::tick) and
+    /// [`render`](Self::render), and sleep until this time or the next wake-up, whichever comes first.
     pub fn next_frame_due(&self) -> Option<Instant> {
         self.core.next_frame_due()
     }

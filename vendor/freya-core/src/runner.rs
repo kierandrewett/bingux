@@ -660,6 +660,26 @@ impl Runner {
         self.poll_dirty_tasks(observer);
     }
 
+    /// Bingux patch: whether a message, a dirty scope or a ready task is waiting for the next
+    /// [`Self::sync_and_update`]. Moves the queued messages to the dirty sets and runs nothing.
+    ///
+    /// For a host that sleeps between turns, asked after a frame has made the animations' tasks ready:
+    /// the channel wakes only the waker the last [`Self::handle_events`] left in it, and only once,
+    /// so the host reads the queue itself and schedules the turn.
+    pub fn has_pending_work(&mut self) -> bool {
+        while let Ok(msg) = self.receiver.try_recv() {
+            match msg {
+                Message::MarkScopeAsDirty(scope_id) => {
+                    self.dirty_scopes.insert(scope_id);
+                }
+                Message::PollTask(task_id) => {
+                    self.dirty_tasks.push_back(task_id);
+                }
+            }
+        }
+        !self.dirty_scopes.is_empty() || !self.dirty_tasks.is_empty()
+    }
+
     /// Poll the dirty tasks, notifying the observer around the batch.
     fn poll_dirty_tasks(&mut self, observer: &mut dyn FnMut(TasksPollStage)) {
         if self.dirty_tasks.is_empty() {

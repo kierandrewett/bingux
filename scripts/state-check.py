@@ -88,21 +88,27 @@ PHONE = lint.PHONE
 ALLOWED: list[dict] = [
     {
         "rule": "state-hover",
-        "capture": r"^taxonomy-controls-desktop-controls",
+        "capture": r":controls_desktop-controls",
         "where": r"SessionSlider",
         "why": "Matches the shell's SessionSlider, which has no hover state (SessionSlider.qml: the handle and track do not change under the pointer).",
     },
     {
         "rule": "state-press",
-        "capture": r"^taxonomy-controls-desktop-controls",
+        "capture": r":controls_desktop-controls",
         "where": r"SessionSlider",
         "why": "Matches the shell's SessionSlider, which has no press state (SessionSlider.qml: only the value moves).",
     },
     {
         "rule": "state-disabled",
-        "capture": r"^taxonomy-controls-desktop-bar",
+        "capture": r":controls_desktop-bar",
         "where": r"DeskIconButton",
         "why": "Matches the shell's IconButton, which shows a disabled button only as a muted glyph at full opacity (IconButton.qml: `color: root.enabled ? Theme.text : Theme.muted`).",
+    },
+    {
+        "rule": "state-disabled",
+        "capture": r":controls_desktop-controls",
+        "where": r"SeekSlider",
+        "why": "Matches the shell's SeekSlider, which dims its track and handle to 0.4 when disabled rather than the whole control (SeekSlider.qml:39, :160); the slider node itself stays at full opacity.",
     },
     {
         "rule": "cursor-map",
