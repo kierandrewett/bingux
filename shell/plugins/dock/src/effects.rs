@@ -4,8 +4,8 @@
 //! after the call that made it, so a test drives the model with a made-up clock and reads what it asked for.
 
 use crate::folders::Layout;
-use crate::state::DockState;
 use crate::launch::Notice;
+use crate::state::DockState;
 use crate::windows::Act;
 
 /// A point or a rectangle of the output, in global logical pixels.

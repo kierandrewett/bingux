@@ -106,9 +106,7 @@ impl Shared {
         let left = (anchor_x - size.0 / 2.0)
             .min(output.x + output.width - size.0 - SIDE)
             .max(output.x + SIDE);
-        let top = (bottom - size.1)
-            .max(output.y + TOP)
-            .min(bottom - size.1);
+        let top = (bottom - size.1).max(output.y + TOP).min(bottom - size.1);
         Rect::new(left.round(), top.round(), size.0, size.1)
     }
 

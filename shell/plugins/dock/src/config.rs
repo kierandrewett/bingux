@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use bingux_config::schema::{Desktop, DockApps, DockFolder};
 
 use crate::folders::{Folder, Layout};
-use crate::state::DockState;
 use crate::layout::Alignment;
+use crate::state::DockState;
 
 /// What a left click on a tile does (`desktop.dock_click`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,7 +237,9 @@ impl Prefs {
         state.pinned.retain(|value| !touched(value));
         state.pinned.extend(added.iter().map(|id| (*id).clone()));
         state.unpinned.retain(|value| !touched(value));
-        state.unpinned.extend(removed.iter().map(|id| (*id).clone()));
+        state
+            .unpinned
+            .extend(removed.iter().map(|id| (*id).clone()));
         state.order = layout.order.clone();
         state
     }
@@ -373,7 +375,8 @@ mod tests {
     }
 
     #[test]
-    fn without_a_saved_layout_the_pins_go_to_the_state_file_and_only_the_folders_to_the_preferences() {
+    fn without_a_saved_layout_the_pins_go_to_the_state_file_and_only_the_folders_to_the_preferences()
+     {
         let prefs = Prefs::default();
         assert!(!prefs.saved);
         let before = Layout::default();
@@ -382,7 +385,10 @@ mod tests {
         layout.order = vec!["a".into()];
         assert!(prefs.patch(&before, &layout).is_none());
         let state = prefs.state_after(&before, &layout, &|id| id.to_owned());
-        assert_eq!((state.pinned.as_slice(), state.order.as_slice()), (&["a".to_owned()][..], &["a".to_owned()][..]));
+        assert_eq!(
+            (state.pinned.as_slice(), state.order.as_slice()),
+            (&["a".to_owned()][..], &["a".to_owned()][..])
+        );
         assert!(state.unpinned.is_empty());
         // Unpinning it notes the removal, and drops the addition.
         let mut after = prefs.clone();
@@ -404,7 +410,8 @@ mod tests {
             order: vec!["b".into(), "a".into()],
             observed: Vec::new(),
         };
-        let prefs = Prefs::default().with_state(state, &|id| id.trim_end_matches(".desktop").to_owned());
+        let prefs =
+            Prefs::default().with_state(state, &|id| id.trim_end_matches(".desktop").to_owned());
         assert_eq!(prefs.layout.pinned, ["a", "b"]);
         assert_eq!(prefs.layout.order, ["b", "a"]);
     }

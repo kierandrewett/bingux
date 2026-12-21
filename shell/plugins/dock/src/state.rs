@@ -78,7 +78,8 @@ pub fn render_list(items: &[String]) -> String {
     items
         .iter()
         .map(|item| {
-            if item.contains([',', '"', '\\', '\n', '\t']) || item.starts_with(char::is_whitespace) {
+            if item.contains([',', '"', '\\', '\n', '\t']) || item.starts_with(char::is_whitespace)
+            {
                 let escaped = item
                     .replace('\\', "\\\\")
                     .replace('"', "\\\"")
@@ -100,7 +101,10 @@ impl DockState {
         let mut inside = false;
         for line in text.lines() {
             let line = line.trim();
-            if let Some(section) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            if let Some(section) = line
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+            {
                 inside = section == "dock";
                 continue;
             }
@@ -141,7 +145,10 @@ impl DockState {
         };
         for line in previous.lines() {
             let trimmed = line.trim();
-            if let Some(section) = trimmed.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            if let Some(section) = trimmed
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+            {
                 if inside {
                     flush(&mut out);
                     inside = false;
@@ -232,7 +239,8 @@ mod tests {
 
     #[test]
     fn writing_replaces_the_four_keys_and_keeps_the_rest() {
-        let previous = "[General]\nx=1\n\n[dock]\nextra=2\norder=old\npinnedApps=@Invalid()\n\n[other]\ny=3\n";
+        let previous =
+            "[General]\nx=1\n\n[dock]\nextra=2\norder=old\npinnedApps=@Invalid()\n\n[other]\ny=3\n";
         let state = DockState {
             order: list(&["a", "b"]),
             pinned: list(&["a"]),
