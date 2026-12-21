@@ -6,27 +6,27 @@ of each window. Letting go of the held modifier focuses the chosen window. It re
 
 It is two Gnoblin plugins, because a held-modifier session needs a hook on the compositor's thread (`design/shell.md`, "Decisions"):
 
-| Plugin                    | Kind    | Does                                                                                                   |
-| ------------------------- | ------- | ------------------------------------------------------------------------------------------------------ |
-| `shell/native/switcher-keys` | native  | Binds the four chords, watches the modifier keys, takes the keys of an open switcher, sends plugin events |
-| `shell/plugins/switcher`  | program | The session, the strip, the pictures and the focus                                                     |
-| `shell/plugins/switcher-wire` | library | The names and arguments of the events between them                                                  |
+| Plugin                        | Kind    | Does                                                                                                      |
+| ----------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `shell/native/switcher-keys`  | native  | Binds the four chords, watches the modifier keys, takes the keys of an open switcher, sends plugin events |
+| `shell/plugins/switcher`      | program | The session, the strip, the pictures and the focus                                                        |
+| `shell/plugins/switcher-wire` | library | The names and arguments of the events between them                                                        |
 
 Turn Gnoblin's bundled `window-switcher` (and `window-menu`, `alerts`) off in `config.kdl`, or two of each run.
 
 ## Opening and closing
 
-| What                                         | Value                                                                                                  | QML                          |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| Chords                                       | `Alt+Tab`, `Alt+Shift+Tab`, `Super+Tab`, `Super+Shift+Tab`; the session holds Alt or Super            | `WindowSwitcher.qml:380-405` |
-| First step                                   | the second window of the focus history, or the last going backwards, or the only one                   | `:164-187`                   |
-| Later steps                                  | Tab again, Right or Left; wrap                                                                         | `:200-214`                   |
-| Use the choice                               | the held modifier let go, Return or Enter, a left press on a card                                      | `:413,207,433`               |
-| Change nothing                               | Escape, a press anywhere else (the host's outside-click catcher; it acts on the release)               | `:204,437`                   |
-| A window closes while open                   | it leaves the strip; the choice stays on its window; an empty list ends the session                     | `:157-162`                   |
-| `showDelay`                                  | 0 to 500 ms in `bingux/switcher.json`; a tap shorter than it switches with no strip                    | `:301-306,450-467`           |
-| `enabled`                                    | false leaves the chords unbound                                                                        | `:379`                       |
-| History                                      | Gnoblin's focus history, focused window first                                                          | `:118-163`                   |
+| What                       | Value                                                                                      | QML                          |
+| -------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------- |
+| Chords                     | `Alt+Tab`, `Alt+Shift+Tab`, `Super+Tab`, `Super+Shift+Tab`; the session holds Alt or Super | `WindowSwitcher.qml:380-405` |
+| First step                 | the second window of the focus history, or the last going backwards, or the only one       | `:164-187`                   |
+| Later steps                | Tab again, Right or Left; wrap                                                             | `:200-214`                   |
+| Use the choice             | the held modifier let go, Return or Enter, a left press on a card                          | `:413,207,433`               |
+| Change nothing             | Escape, a press anywhere else (the host's outside-click catcher; it acts on the release)   | `:204,437`                   |
+| A window closes while open | it leaves the strip; the choice stays on its window; an empty list ends the session        | `:157-162`                   |
+| `showDelay`                | 0 to 500 ms in `bingux/switcher.json`; a tap shorter than it switches with no strip        | `:301-306,450-467`           |
+| `enabled`                  | false leaves the chords unbound                                                            | `:379`                       |
+| History                    | Gnoblin's focus history, focused window first                                              | `:118-163`                   |
 
 ## Geometry
 

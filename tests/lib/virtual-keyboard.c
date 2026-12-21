@@ -1,15 +1,18 @@
-// A virtual keyboard for tests in a private Wayland session, one that keeps its keys down between commands.
+// A virtual keyboard for tests in a private Wayland session, one that keeps its keys down between
+// commands.
 //
 //   virtual-keyboard
 //
-// Reads commands on standard input, one per line, and answers "ok" on standard output after each: `down KEYSYM`, `up KEYSYM`
-// and `tap KEYSYM` (down, then up), where KEYSYM is an X11 keysym name on a US layout (`Alt_L`, `Tab`, `Escape`, `Return`,
-// `Left`, `a`). `wtype` holds a modifier only inside one process, which cannot hold Alt across a screenshot; this one holds it
-// until `up`. Modifier state is the layout's: the keys that go down and up decide it, and it is sent with each key as a
-// `modifiers` event, as a physical keyboard's compositor would. It talks to the compositor named by WAYLAND_DISPLAY only: no host
-// input device is involved.
+// Reads commands on standard input, one per line, and answers "ok" on standard output after each:
+// `down KEYSYM`, `up KEYSYM` and `tap KEYSYM` (down, then up), where KEYSYM is an X11 keysym name
+// on a US layout (`Alt_L`, `Tab`, `Escape`, `Return`, `Left`, `a`). `wtype` holds a modifier only
+// inside one process, which cannot hold Alt across a screenshot; this one holds it until `up`.
+// Modifier state is the layout's: the keys that go down and up decide it, and it is sent with each
+// key as a `modifiers` event, as a physical keyboard's compositor would. It talks to the compositor
+// named by WAYLAND_DISPLAY only: no host input device is involved.
 //
-// Built by tests/desktop/bxdesktop/wlinput.py with the protocol of tests/protocols/virtual-keyboard-unstable-v1.xml.
+// Built by tests/desktop/bxdesktop/wlinput.py with the protocol of
+// tests/protocols/virtual-keyboard-unstable-v1.xml.
 #define _POSIX_C_SOURCE 200809L
 #define _GNU_SOURCE
 
@@ -57,7 +60,8 @@ static uint32_t now(void) {
 static uint32_t code_of(struct xkb_keymap* keymap, xkb_keysym_t sym) {
     struct xkb_state* plain = xkb_state_new(keymap);
     uint32_t found = 0;
-    for (xkb_keycode_t key = xkb_keymap_min_keycode(keymap); key <= xkb_keymap_max_keycode(keymap) && !found; key++)
+    for (xkb_keycode_t key = xkb_keymap_min_keycode(keymap);
+         key <= xkb_keymap_max_keycode(keymap) && !found; key++)
         if (xkb_state_key_get_one_sym(plain, key) == sym)
             found = key - 8;
     xkb_state_unref(plain);
@@ -66,10 +70,11 @@ static uint32_t code_of(struct xkb_keymap* keymap, xkb_keysym_t sym) {
 
 // Sends the modifier state of `state` after a key changed it.
 static void send_modifiers(struct zwp_virtual_keyboard_v1* keyboard, struct xkb_state* state) {
-    zwp_virtual_keyboard_v1_modifiers(keyboard, xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED),
-                                      xkb_state_serialize_mods(state, XKB_STATE_MODS_LATCHED),
-                                      xkb_state_serialize_mods(state, XKB_STATE_MODS_LOCKED),
-                                      xkb_state_serialize_layout(state, XKB_STATE_LAYOUT_EFFECTIVE));
+    zwp_virtual_keyboard_v1_modifiers(
+        keyboard, xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED),
+        xkb_state_serialize_mods(state, XKB_STATE_MODS_LATCHED),
+        xkb_state_serialize_mods(state, XKB_STATE_MODS_LOCKED),
+        xkb_state_serialize_layout(state, XKB_STATE_LAYOUT_EFFECTIVE));
 }
 
 int main(void) {
@@ -84,7 +89,8 @@ int main(void) {
 
     struct xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     struct xkb_rule_names names = {.rules = "evdev", .layout = "us"};
-    struct xkb_keymap* keymap = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    struct xkb_keymap* keymap =
+        xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
     if (!keymap)
         return 1;
     struct xkb_state* state = xkb_state_new(keymap);
@@ -101,7 +107,8 @@ int main(void) {
     munmap(map, size);
     free(text);
 
-    struct zwp_virtual_keyboard_v1* keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(manager, seat);
+    struct zwp_virtual_keyboard_v1* keyboard =
+        zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(manager, seat);
     zwp_virtual_keyboard_v1_keymap(keyboard, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, (uint32_t)size);
     wl_display_roundtrip(display);
 

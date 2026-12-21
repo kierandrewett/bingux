@@ -63,7 +63,9 @@ class Screenshot:
         difference = np.abs(a.astype(np.int16) - b.astype(np.int16)).max(axis=2)
         return float((difference > tolerance).mean())
 
-    def changed_box(self, other: Screenshot, region: Box | None = None, tolerance: int = 6, min_run: int = 40) -> Box | None:
+    def changed_box(
+        self, other: Screenshot, region: Box | None = None, tolerance: int = 6, min_run: int = 40
+    ) -> Box | None:
         """The bounding box of what differs from `other` in `region`, or None when nothing does.
 
         A row or a column counts only when at least `min_run` of its pixels differ, so a text cursor, a blinking dot or an
@@ -120,7 +122,10 @@ class Screenshot:
             source = Path(directory) / "crop.png"
             crop.save(source)
             done = subprocess.run(
-                [tesseract, str(source), "stdout", "--psm", str(psm), "tsv"], capture_output=True, text=True, check=False
+                [tesseract, str(source), "stdout", "--psm", str(psm), "tsv"],
+                capture_output=True,
+                text=True,
+                check=False,
             )
         found = []
         for row in csv.DictReader(io.StringIO(done.stdout), delimiter="\t", quoting=csv.QUOTE_NONE):

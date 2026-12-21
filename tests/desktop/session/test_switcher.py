@@ -226,7 +226,12 @@ def picture_boxes(shot, box) -> dict[str, tuple[int, int, int, int]]:
         rows = np.nonzero(mask.sum(axis=1) >= 60)[0]
         columns = np.nonzero(mask.sum(axis=0) >= 60)[0]
         if len(rows) and len(columns):
-            found[name] = (left + int(columns.min()), top + int(rows.min()), left + int(columns.max()) + 1, top + int(rows.max()) + 1)
+            found[name] = (
+                left + int(columns.min()),
+                top + int(rows.min()),
+                left + int(columns.max()) + 1,
+                top + int(rows.max()) + 1,
+            )
     return found
 
 
@@ -240,7 +245,12 @@ def strip_box(session: Session, baseline, shot=None):
     changed = np.abs(pixels - baseline.pixels.astype(np.int16)).max(axis=2) > 24
     if int(changed.sum()) < 400:
         return None
-    grey = changed & (np.abs(pixels[..., 0] - pixels[..., 1]) < 3) & (np.abs(pixels[..., 1] - pixels[..., 2]) < 3) & (pixels[..., 0] > 12)
+    grey = (
+        changed
+        & (np.abs(pixels[..., 0] - pixels[..., 1]) < 3)
+        & (np.abs(pixels[..., 1] - pixels[..., 2]) < 3)
+        & (pixels[..., 0] > 12)
+    )
     if int(grey.sum()) < 400:
         return None
     levels, counts = np.unique(pixels[..., 0][grey], return_counts=True)
@@ -304,7 +314,6 @@ def open_strip(session: Session, name: str, backwards: bool = False):
     return baseline, box, shot, picture_boxes(shot, box)
 
 
-
 # ---- the two risky paths ----------------------------------------------------------------------------------------------------
 
 
@@ -343,7 +352,8 @@ def test_the_pictures_are_the_windows_own_colours(request, start):
     if request.config.getoption("--renderer") == "software":
         request.applymarker(
             pytest.mark.xfail(
-                strict=True, reason="Gnoblin's software renderer draws a view of a window about gamma 2.2 darker than the window"
+                strict=True,
+                reason="Gnoblin's software renderer draws a view of a window about gamma 2.2 darker than the window",
             )
         )
     session = start()
@@ -351,7 +361,9 @@ def test_the_pictures_are_the_windows_own_colours(request, start):
     release_alt(session)
     for name, (left, top, right, bottom) in pictures.items():
         picture = shot.mean_colour((left + 8, top + 8, right - 8, bottom - 8))
-        assert all(abs(a - b) <= 6 for a, b in zip(picture, COLOURS[name], strict=True)), f"{name}: {picture} against {COLOURS[name]}"
+        assert all(abs(a - b) <= 6 for a, b in zip(picture, COLOURS[name], strict=True)), (
+            f"{name}: {picture} against {COLOURS[name]}"
+        )
 
 
 def test_the_pictures_follow_their_windows_while_the_strip_is_up(start):
@@ -361,8 +373,12 @@ def test_the_pictures_follow_their_windows_while_the_strip_is_up(start):
     assert hue_of(session.capture().mean_colour(tuple(pictures["red"]))) == "red"
     set_colour(session, "red", (240, 220, 20))
     session.wait_until(
-        lambda: session.capture().mean_colour((pictures["red"][0] + 8, pictures["red"][1] + 8, pictures["red"][2] - 8, pictures["red"][3] - 8))[1]
-        > 140,
+        lambda: (
+            session.capture().mean_colour(
+                (pictures["red"][0] + 8, pictures["red"][1] + 8, pictures["red"][2] - 8, pictures["red"][3] - 8)
+            )[1]
+            > 140
+        ),
         15,
         "the red window's card to turn yellow",
     )
@@ -376,7 +392,9 @@ def test_the_pictures_follow_their_windows_while_the_strip_is_up(start):
 def test_the_first_step_chooses_the_window_used_before_and_a_plate_is_behind_it(start):
     session = start()
     _, _, shot, pictures = open_strip(session, "first-step")
-    assert lit_cards(shot, pictures) == ["green"], f"the plate is behind the second window only: {lit_cards(shot, pictures)}"
+    assert lit_cards(shot, pictures) == ["green"], (
+        f"the plate is behind the second window only: {lit_cards(shot, pictures)}"
+    )
     assert status(session)["selected"] == "green"
     release_alt(session)
 
@@ -586,7 +604,9 @@ def test_the_strip_comes_whole_at_once(start):
         a, b = first.mean_colour(region), settled.mean_colour(region)
         assert all(abs(x - y) <= 6 for x, y in zip(a, b, strict=True)), f"{name}: {a} then {b}"
     corner = (box[0] + 10, box[1] + 30)
-    assert abs(int(first.pixels[corner[1], corner[0], 0]) - int(settled.pixels[corner[1], corner[0], 0])) <= 3, "the fill is whole"
+    assert abs(int(first.pixels[corner[1], corner[0], 0]) - int(settled.pixels[corner[1], corner[0], 0])) <= 3, (
+        "the fill is whole"
+    )
     release_alt(session)
 
 

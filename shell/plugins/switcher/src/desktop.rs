@@ -139,7 +139,11 @@ pub mod gnoblin_desktop {
                     })
                 })
                 .collect();
-            let focused = self.g.clients().ok().and_then(|clients| clients.focused().ok().flatten());
+            let focused = self
+                .g
+                .clients()
+                .ok()
+                .and_then(|clients| clients.focused().ok().flatten());
             let centre = focused.and_then(|client| {
                 Some((
                     client.x().ok()? + client.width().ok()? / 2.0,
@@ -150,7 +154,9 @@ pub mod gnoblin_desktop {
                 .and_then(|(cx, cy)| {
                     outputs
                         .iter()
-                        .find(|o| cx >= o.x && cy >= o.y && cx < o.x + o.width && cy < o.y + o.height)
+                        .find(|o| {
+                            cx >= o.x && cy >= o.y && cx < o.x + o.width && cy < o.y + o.height
+                        })
                         .copied()
                 })
                 .or_else(|| outputs.first().copied())
@@ -164,10 +170,11 @@ pub mod gnoblin_desktop {
 
         fn switch_to(&self, id: u64) {
             let wanted = id.to_string();
-            let found = self
-                .clients()
-                .ok()
-                .and_then(|clients| clients.into_iter().find(|c| c.id().is_ok_and(|held| held == wanted)));
+            let found = self.clients().ok().and_then(|clients| {
+                clients
+                    .into_iter()
+                    .find(|c| c.id().is_ok_and(|held| held == wanted))
+            });
             if let Some(client) = found
                 && let Err(error) = Self::focus_window(&client)
             {

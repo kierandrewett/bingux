@@ -140,8 +140,14 @@ mod tests {
 
     #[test]
     fn the_heading_uses_the_title_then_the_app_id_then_a_default() {
-        assert_eq!(hung(1, "Notes", "n").heading(), "\u{201c}Notes\u{201d} is not responding");
-        assert_eq!(hung(1, "", "org.notes").heading(), "\u{201c}org.notes\u{201d} is not responding");
+        assert_eq!(
+            hung(1, "Notes", "n").heading(),
+            "\u{201c}Notes\u{201d} is not responding"
+        );
+        assert_eq!(
+            hung(1, "", "org.notes").heading(),
+            "\u{201c}org.notes\u{201d} is not responding"
+        );
         assert_eq!(
             hung(1, "", "").heading(),
             "\u{201c}This application\u{201d} is not responding"

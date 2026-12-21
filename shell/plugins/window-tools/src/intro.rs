@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 
 /// The shortcuts and gestures the card lists, as `(keys, what they do)` (`FirstLoginIntro.qml:18-55`).
 pub const ENTRIES: [(&str, &str); 9] = [
-    ("Super", "Tap on its own to open search for apps, files and settings."),
+    (
+        "Super",
+        "Tap on its own to open search for apps, files and settings.",
+    ),
     ("Super + .", "Pick an emoji for the focused text field."),
     ("Alt + S", "Capture a screenshot or screen recording."),
     (
@@ -72,7 +75,8 @@ impl Paths {
                 .filter(|path| path.is_absolute())
         };
         let home = var("HOME");
-        let config = var("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|home| home.join(".config")))?;
+        let config =
+            var("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|home| home.join(".config")))?;
         let state = var("XDG_STATE_HOME").or_else(|| home.map(|home| home.join(".local/state")))?;
         let config = config.join("bingux");
         let state = state.join("bingux");
@@ -97,12 +101,20 @@ pub fn decide(paths: &Paths) -> Decision {
                 .ok()
                 .and_then(|value| value.get("completed")?.as_bool())
                 .unwrap_or(false);
-            if completed { Decision::Skip } else { Decision::Show }
+            if completed {
+                Decision::Skip
+            } else {
+                Decision::Show
+            }
         }
         Err(_) => {
             let existing = paths.user_files.iter().any(|file| file.is_file());
             let _ = write(&paths.state, existing);
-            if existing { Decision::Skip } else { Decision::Show }
+            if existing {
+                Decision::Skip
+            } else {
+                Decision::Show
+            }
         }
     }
 }
@@ -161,7 +173,11 @@ mod tests {
         let (paths, root) = paths("existing");
         std::fs::write(&paths.user_files[0], "").unwrap();
         assert_eq!(decide(&paths), Decision::Skip);
-        assert!(std::fs::read_to_string(&paths.state).unwrap().contains("\"completed\":true"));
+        assert!(
+            std::fs::read_to_string(&paths.state)
+                .unwrap()
+                .contains("\"completed\":true")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

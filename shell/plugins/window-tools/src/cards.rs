@@ -8,11 +8,12 @@ use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, chrome_look};
 use bingux_shell_host::{
-    Caps, Content, Curve, Damage, Frame, Handle, Input, OutputInfo, PopupId, PopupMotion, PopupSpec, Rect, Waker,
+    Caps, Content, Curve, Damage, Frame, Handle, Input, OutputInfo, PopupId, PopupMotion,
+    PopupSpec, Rect, Waker,
 };
 use bingux_ui::desktop::{PopupChrome, desktop_scope, flat_desktop_scope};
-use bingux_ui::embed::view::{Element, IntoElement};
 use bingux_ui::embed::Appearance;
+use bingux_ui::embed::view::{Element, IntoElement};
 
 use crate::style::card_tokens;
 

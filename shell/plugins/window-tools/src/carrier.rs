@@ -153,8 +153,7 @@ impl Carrier {
             appearance,
         );
         popups.bind(root.id(), &self.shared.attach);
-        root.root_mut()
-            .set_popup_backend(Rc::new(popups.clone()));
+        root.root_mut().set_popup_backend(Rc::new(popups.clone()));
         if let Some(waker) = self.shared.waker.borrow().as_ref() {
             root.set_waker(waker.clone());
         }
@@ -193,8 +192,10 @@ impl Drop for Carrier {
 
 impl Content for Carrier {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
-        self.output
-            .set((self.shared.attach.output.width as f32, self.shared.attach.output.height as f32));
+        self.output.set((
+            self.shared.attach.output.width as f32,
+            self.shared.attach.output.height as f32,
+        ));
         if self.root.is_none() {
             self.start(caps);
         }

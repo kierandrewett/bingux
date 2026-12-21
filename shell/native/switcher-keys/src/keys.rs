@@ -27,7 +27,9 @@ const ISO_LEFT_TAB: u32 = 0xfe20;
 /// The modifier keysyms: Alt and Meta, Super, Shift, Control, Hyper and the lock keys never end a switch.
 const ALT: [u32; 2] = [0xffe9, 0xffea];
 const SUPER: [u32; 2] = [0xffeb, 0xffec];
-const OTHER_MODIFIERS: [u32; 8] = [0xffe1, 0xffe2, 0xffe3, 0xffe4, 0xffe7, 0xffe8, 0xffed, 0xffee];
+const OTHER_MODIFIERS: [u32; 8] = [
+    0xffe1, 0xffe2, 0xffe3, 0xffe4, 0xffe7, 0xffe8, 0xffed, 0xffee,
+];
 
 /// What a key does to the switcher.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,15 +178,30 @@ impl Keys {
 mod tests {
     use super::*;
 
-    const ALT_L: Key = Key { pressed: true, keysym: 0xffe9, code: 56 };
-    const TAB_KEY: Key = Key { pressed: true, keysym: TAB, code: 15 };
+    const ALT_L: Key = Key {
+        pressed: true,
+        keysym: 0xffe9,
+        code: 56,
+    };
+    const TAB_KEY: Key = Key {
+        pressed: true,
+        keysym: TAB,
+        code: 15,
+    };
 
     fn up(key: Key) -> Key {
-        Key { pressed: false, ..key }
+        Key {
+            pressed: false,
+            ..key
+        }
     }
 
     fn pressed(keysym: u32, code: u32) -> Key {
-        Key { pressed: true, keysym, code }
+        Key {
+            pressed: true,
+            keysym,
+            code,
+        }
     }
 
     #[test]
@@ -194,7 +211,10 @@ mod tests {
         assert_eq!(keys.open(Hold::Alt), (true, false));
         assert_eq!(keys.filter(TAB_KEY), (Verdict::Pass, None));
         assert_eq!(keys.filter(up(TAB_KEY)), (Verdict::Pass, None));
-        assert_eq!(keys.filter(up(ALT_L)), (Verdict::Pass, Some(Action::Commit)));
+        assert_eq!(
+            keys.filter(up(ALT_L)),
+            (Verdict::Pass, Some(Action::Commit))
+        );
         assert!(!keys.is_open());
     }
 
@@ -227,7 +247,10 @@ mod tests {
         keys.filter(right);
         keys.open(Hold::Alt);
         assert_eq!(keys.filter(up(ALT_L)), (Verdict::Pass, None));
-        assert_eq!(keys.filter(up(right)), (Verdict::Pass, Some(Action::Commit)));
+        assert_eq!(
+            keys.filter(up(right)),
+            (Verdict::Pass, Some(Action::Commit))
+        );
     }
 
     #[test]
@@ -238,7 +261,10 @@ mod tests {
         keys.filter(super_l);
         keys.open(Hold::Super);
         assert_eq!(keys.filter(up(ALT_L)), (Verdict::Pass, None));
-        assert_eq!(keys.filter(up(super_l)), (Verdict::Pass, Some(Action::Commit)));
+        assert_eq!(
+            keys.filter(up(super_l)),
+            (Verdict::Pass, Some(Action::Commit))
+        );
     }
 
     #[test]
@@ -249,8 +275,14 @@ mod tests {
         let right = pressed(RIGHT, 106);
         assert_eq!(keys.filter(right), (Verdict::Drop, Some(Action::Step(1))));
         assert_eq!(keys.filter(up(right)), (Verdict::Drop, None));
-        assert_eq!(keys.filter(pressed(LEFT, 105)), (Verdict::Drop, Some(Action::Step(-1))));
-        assert_eq!(keys.filter(pressed(RETURN, 28)), (Verdict::Drop, Some(Action::Commit)));
+        assert_eq!(
+            keys.filter(pressed(LEFT, 105)),
+            (Verdict::Drop, Some(Action::Step(-1)))
+        );
+        assert_eq!(
+            keys.filter(pressed(RETURN, 28)),
+            (Verdict::Drop, Some(Action::Commit))
+        );
         assert!(!keys.is_open());
     }
 
@@ -259,7 +291,10 @@ mod tests {
         let keys = Keys::new();
         keys.filter(ALT_L);
         keys.open(Hold::Alt);
-        assert_eq!(keys.filter(pressed(ESCAPE, 1)), (Verdict::Drop, Some(Action::Cancel)));
+        assert_eq!(
+            keys.filter(pressed(ESCAPE, 1)),
+            (Verdict::Drop, Some(Action::Cancel))
+        );
         assert!(!keys.is_open());
         assert_eq!(keys.filter(up(ALT_L)), (Verdict::Pass, None));
     }

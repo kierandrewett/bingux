@@ -131,7 +131,8 @@ mod tests {
         ] {
             assert_eq!(parse(payload), None, "{payload}");
         }
-        let many = serde_json::to_string(&(0..17).map(|n| format!("c{n}")).collect::<Vec<_>>()).unwrap();
+        let many =
+            serde_json::to_string(&(0..17).map(|n| format!("c{n}")).collect::<Vec<_>>()).unwrap();
         assert_eq!(parse(&many), None);
         let long = serde_json::to_string(&["a".repeat(129)]).unwrap();
         assert_eq!(parse(&long), None);

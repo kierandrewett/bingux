@@ -149,7 +149,9 @@ pub fn history_path() -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
+        })?;
     Some(state.join("bingux/notifications/history.json"))
 }
 
@@ -290,9 +292,7 @@ pub fn startup_class(path: &Path) -> String {
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
             in_entry = line == "[Desktop Entry]";
-        } else if in_entry
-            && let Some(value) = line.strip_prefix("StartupWMClass=")
-        {
+        } else if in_entry && let Some(value) = line.strip_prefix("StartupWMClass=") {
             return value.trim().to_owned();
         }
     }
@@ -335,9 +335,15 @@ mod tests {
                 {"id":6,"properties":{}}]"#,
         )
         .expect("a list");
-        let plays: Vec<bool> = streams.iter().map(|stream| stream.is_of(&own, "")).collect();
+        let plays: Vec<bool> = streams
+            .iter()
+            .map(|stream| stream.is_of(&own, ""))
+            .collect();
         assert_eq!(plays, [true, true, true, false, false, false]);
-        assert!(streams[4].is_of(&names(&["a"]), "Unrelated"), "the entry's name matches a stream's name");
+        assert!(
+            streams[4].is_of(&names(&["a"]), "Unrelated"),
+            "the entry's name matches a stream's name"
+        );
     }
 
     #[test]
@@ -359,7 +365,10 @@ mod tests {
                 {"desktopEntry":"","appName":""}]}"#,
         );
         assert_eq!(notices.len(), 5);
-        let count = notices.iter().filter(|notice| notice.is_of(&own, "Mail")).count();
+        let count = notices
+            .iter()
+            .filter(|notice| notice.is_of(&own, "Mail"))
+            .count();
         assert_eq!(count, 2, "the one with the entry and the one named exactly");
     }
 
@@ -372,19 +381,32 @@ mod tests {
 
     #[test]
     fn the_history_is_read_again_only_when_the_file_changes() {
-        let dir = std::env::temp_dir().join(format!("bingux-switcher-badges-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("bingux-switcher-badges-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("history.json");
         let badges = Badges::new(Some(file.clone()));
         let own = names(&["mail"]);
-        assert_eq!(badges.notifications(&own, ""), 0, "no file, no notifications");
+        assert_eq!(
+            badges.notifications(&own, ""),
+            0,
+            "no file, no notifications"
+        );
         std::fs::write(&file, r#"{"entries":[{"desktopEntry":"mail.desktop"}]}"#).unwrap();
         assert_eq!(badges.notifications(&own, ""), 1);
-        std::fs::write(&file, r#"{"entries":[{"desktopEntry":"mail.desktop"},{"desktopEntry":"mail"}]}"#).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"entries":[{"desktopEntry":"mail.desktop"},{"desktopEntry":"mail"}]}"#,
+        )
+        .unwrap();
         assert_eq!(badges.notifications(&own, ""), 2);
         std::fs::remove_file(&file).unwrap();
-        assert_eq!(badges.notifications(&own, ""), 0, "a file that goes takes its notifications");
+        assert_eq!(
+            badges.notifications(&own, ""),
+            0,
+            "a file that goes takes its notifications"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -404,7 +426,8 @@ mod tests {
 
     #[test]
     fn the_startup_class_is_read_from_the_entry_group_only() {
-        let dir = std::env::temp_dir().join(format!("bingux-switcher-class-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("bingux-switcher-class-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.desktop");

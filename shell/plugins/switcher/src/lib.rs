@@ -71,7 +71,12 @@ fn reduced_motion_env() -> bool {
 /// How often the preferences file is looked at.
 const PREFS_POLL_MS: u32 = 1000;
 
-fn watch_prefs(g: Gnoblin, switcher: Rc<Switcher>, watch: Rc<RefCell<prefs::Watch>>, path: PathBuf) {
+fn watch_prefs(
+    g: Gnoblin,
+    switcher: Rc<Switcher>,
+    watch: Rc<RefCell<prefs::Watch>>,
+    path: PathBuf,
+) {
     if let Some(text) = watch.borrow_mut().changed(&path) {
         match prefs::parse(&text) {
             Ok(prefs) => {
@@ -89,7 +94,12 @@ fn watch_prefs(g: Gnoblin, switcher: Rc<Switcher>, watch: Rc<RefCell<prefs::Watc
     }
     let host = g.host().clone();
     let _ = host.after(PREFS_POLL_MS, move |_| {
-        watch_prefs(g.clone(), Rc::clone(&switcher), Rc::clone(&watch), path.clone());
+        watch_prefs(
+            g.clone(),
+            Rc::clone(&switcher),
+            Rc::clone(&watch),
+            path.clone(),
+        );
     });
 }
 
@@ -202,7 +212,9 @@ fn listen(g: &Gnoblin, switcher: &Rc<Switcher>) -> gnoblin::Result<()> {
     }
     {
         let switcher = Rc::clone(switcher);
-        let _ = host.export("switcher::status", move |_| Ok(Val::Text(switcher.status())))?;
+        let _ = host.export("switcher::status", move |_| {
+            Ok(Val::Text(switcher.status()))
+        })?;
     }
     {
         let switcher = Rc::clone(switcher);

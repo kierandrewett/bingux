@@ -143,14 +143,18 @@ mod tests {
 
     #[test]
     fn the_watch_reports_the_first_look_and_then_only_changes() {
-        let dir = std::env::temp_dir().join(format!("bingux-switcher-prefs-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("bingux-switcher-prefs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("switcher.json");
         let mut watch = Watch::new();
         assert_eq!(watch.changed(&file).as_deref(), Some("{}"));
         assert_eq!(watch.changed(&file), None);
         std::fs::write(&file, r#"{"enabled": false}"#).unwrap();
-        assert_eq!(watch.changed(&file).as_deref(), Some(r#"{"enabled": false}"#));
+        assert_eq!(
+            watch.changed(&file).as_deref(),
+            Some(r#"{"enabled": false}"#)
+        );
         assert_eq!(watch.changed(&file), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }

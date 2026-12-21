@@ -233,11 +233,10 @@ impl Switcher {
             self.wiring.desktop.after(
                 delay,
                 Box::new(move || {
-                    let still = this
-                        .state
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|open| open.generation == generation && open.popup.is_none());
+                    let still =
+                        this.state.borrow().as_ref().is_some_and(|open| {
+                            open.generation == generation && open.popup.is_none()
+                        });
                     if still {
                         this.show();
                     }
@@ -486,7 +485,9 @@ impl Switcher {
         let state = self.state.borrow();
         let (selected, windows) = match state.as_ref() {
             Some(open) => (
-                open.session.selected_window().map(|window| window.title.clone()),
+                open.session
+                    .selected_window()
+                    .map(|window| window.title.clone()),
                 open.session
                     .windows()
                     .iter()

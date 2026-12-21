@@ -43,7 +43,11 @@ fn tell(g: &Gnoblin, action: Action) {
     match action {
         Action::Commit => send(g, wire::COMMIT, &[]),
         Action::Cancel => send(g, wire::CANCEL, &[]),
-        Action::Step(delta) => send(g, wire::STEP, &[Val::Int(i64::from(delta)), Val::Bool(false)]),
+        Action::Step(delta) => send(
+            g,
+            wire::STEP,
+            &[Val::Int(i64::from(delta)), Val::Bool(false)],
+        ),
     }
 }
 

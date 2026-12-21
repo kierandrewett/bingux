@@ -15,12 +15,12 @@ The window menu, the not-responding dialog, the display labels and the first-log
 
 ## The pieces
 
-| Piece                  | QML                                | Component (`bingux_ui::desktop`)                | Logic (`shell/plugins/window-tools`) |
-| ---------------------- | ---------------------------------- | ----------------------------------------------- | ------------------------------------ |
-| Window menu            | `WindowMenu.qml:103-217`           | `desk_menu` with `DeskMenuAt::Point`, compact   | `rows`                               |
-| Not-responding dialog  | `NotRespondingDialog.qml`          | `desk_dialog(..).danger()`                      | `unresponsive`                       |
-| Display labels         | `IdentifySurface.qml`, `IdentifyState.qml` | `display_label`                         | `identify`                           |
-| First-login card       | `FirstLoginIntro.qml`              | `desk_dialog(..)` with `desk_dialog_row`        | `intro`                              |
+| Piece                 | QML                                        | Component (`bingux_ui::desktop`)              | Logic (`shell/plugins/window-tools`) |
+| --------------------- | ------------------------------------------ | --------------------------------------------- | ------------------------------------ |
+| Window menu           | `WindowMenu.qml:103-217`                   | `desk_menu` with `DeskMenuAt::Point`, compact | `rows`                               |
+| Not-responding dialog | `NotRespondingDialog.qml`                  | `desk_dialog(..).danger()`                    | `unresponsive`                       |
+| Display labels        | `IdentifySurface.qml`, `IdentifyState.qml` | `display_label`                               | `identify`                           |
+| First-login card      | `FirstLoginIntro.qml`                      | `desk_dialog(..)` with `desk_dialog_row`      | `intro`                              |
 
 Facts of each, from the QML:
 
@@ -49,13 +49,13 @@ window-tools {
 }
 ```
 
-| Piece                 | Trigger                                                                           | Drawn as                                                           |
-| --------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Window menu           | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier |
-| Move and resize hint  | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends | `desk_dialog` with no buttons, a free card 20 px from the output's corner |
-| Not responding        | a window's `unresponsive` property; Force Quit is the client's `kill`             | `desk_dialog(..).danger()`, a free card that takes the keyboard    |
-| Display labels        | export `window-tools::identify` (JSON array of connectors), `identify-hide`       | `display_label`, a free card in the middle of each named output    |
-| First-login card      | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status` | `desk_dialog(..).rows(..)`, 480 px wide                          |
+| Piece                | Trigger                                                                                    | Drawn as                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Window menu          | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier |
+| Move and resize hint | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends           | `desk_dialog` with no buttons, a free card 20 px from the output's corner             |
+| Not responding       | a window's `unresponsive` property; Force Quit is the client's `kill`                      | `desk_dialog(..).danger()`, a free card that takes the keyboard                       |
+| Display labels       | export `window-tools::identify` (JSON array of connectors), `identify-hide`                | `display_label`, a free card in the middle of each named output                       |
+| First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`       | `desk_dialog(..).rows(..)`, 480 px wide                                               |
 
 The carrier is a small invisible surface on each output: the menu's popups need a root to grow from, and the outputs come from it.
 

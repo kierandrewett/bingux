@@ -69,7 +69,11 @@ pub fn lookup(dirs: &Dirs, app_id: &str) -> Option<DesktopEntry> {
         }
     }
     scan(dirs).into_iter().find(|entry| {
-        let stem = entry.id.strip_suffix(".desktop").unwrap_or(&entry.id).to_lowercase();
+        let stem = entry
+            .id
+            .strip_suffix(".desktop")
+            .unwrap_or(&entry.id)
+            .to_lowercase();
         stem == lower || stem == last || entry.name.to_lowercase() == lower
     })
 }
@@ -163,7 +167,8 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("bingux-switcher-{name}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("bingux-switcher-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
@@ -191,7 +196,10 @@ mod tests {
     fn the_last_part_of_a_reverse_domain_id_is_tried() {
         let root = scratch("last");
         entry(&root, "gedit.desktop", "Text Editor", "gedit");
-        assert_eq!(lookup(&dirs(&root), "org.gnome.gedit").unwrap().name, "Text Editor");
+        assert_eq!(
+            lookup(&dirs(&root), "org.gnome.gedit").unwrap().name,
+            "Text Editor"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -208,7 +216,10 @@ mod tests {
     fn an_entry_with_no_icon_has_the_generic_icon() {
         let root = scratch("noicon");
         entry(&root, "plain.desktop", "Plain", "");
-        assert_eq!(AppInfo::of(lookup(&dirs(&root), "plain")).icon, GENERIC_ICON);
+        assert_eq!(
+            AppInfo::of(lookup(&dirs(&root), "plain")).icon,
+            GENERIC_ICON
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

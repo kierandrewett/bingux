@@ -81,8 +81,14 @@ mod tests {
     #[test]
     fn a_step_round_trips_through_its_arguments() {
         for step in [
-            Step { delta: 1, first: true },
-            Step { delta: -1, first: false },
+            Step {
+                delta: 1,
+                first: true,
+            },
+            Step {
+                delta: -1,
+                first: false,
+            },
         ] {
             let (delta, first) = step.args();
             assert_eq!(Step::from_args(delta, first), Some(step));

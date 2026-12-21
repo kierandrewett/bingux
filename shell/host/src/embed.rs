@@ -20,10 +20,10 @@ use bingux_ui::embed::{
     PopupBackend, PopupEvent, Rect as UiRect, ScrollPhase, ScrollUnit, Token, resolve_popup,
 };
 
+use crate::blur::Blur;
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
-use crate::blur::Blur;
 use crate::follow;
 use crate::look::{Border, Caps, Look, Shadow};
 use crate::place::Rect;

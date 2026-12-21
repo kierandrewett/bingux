@@ -189,7 +189,10 @@ impl Desktop for Live {
 
     fn focused(&self) -> Option<(u64, (f64, f64))> {
         let client = self.g.clients().ok()?.focused().ok()??;
-        Some((client.id().ok()?.parse().ok()?, (client.x().ok()?, client.y().ok()?)))
+        Some((
+            client.id().ok()?.parse().ok()?,
+            (client.x().ok()?, client.y().ok()?),
+        ))
     }
 
     fn kill(&self, id: u64) {

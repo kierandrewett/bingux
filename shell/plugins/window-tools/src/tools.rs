@@ -25,8 +25,7 @@ use crate::unresponsive::{Hung, Queue};
 const HINT_AT: f64 = 20.0;
 
 /// What the not-responding dialog says under its title (`NotRespondingDialog.qml:80`).
-const DIALOG_BODY: &str =
-    "You can wait for it to respond, or force it to quit. Unsaved work in this application is lost.";
+const DIALOG_BODY: &str = "You can wait for it to respond, or force it to quit. Unsaved work in this application is lost.";
 
 /// The dialog on screen: which window it is about.
 struct Shown {
@@ -95,7 +94,9 @@ impl Tools {
     }
 
     fn me(&self) -> Rc<Tools> {
-        self.me.upgrade().expect("the tools are alive while a callback of theirs runs")
+        self.me
+            .upgrade()
+            .expect("the tools are alive while a callback of theirs runs")
     }
 
     /// The output holding the global point (`x`, `y`), else the first.
@@ -162,9 +163,15 @@ impl Tools {
             return;
         };
         let (title, body) = if resize {
-            ("Resize", "Arrow keys resize the window. Return keeps it, Escape puts it back.")
+            (
+                "Resize",
+                "Arrow keys resize the window. Return keeps it, Escape puts it back.",
+            )
         } else {
-            ("Move", "Arrow keys move the window. Return keeps it, Escape puts it back.")
+            (
+                "Move",
+                "Arrow keys move the window. Return keeps it, Escape puts it back.",
+            )
         };
         let popup = cards::open(
             &self.handle,
@@ -198,7 +205,10 @@ impl Tools {
         let info = self.desktop.info(window);
         let hung = Hung {
             id: window,
-            title: info.as_ref().map(|info| info.title.clone()).unwrap_or_default(),
+            title: info
+                .as_ref()
+                .map(|info| info.title.clone())
+                .unwrap_or_default(),
             app_id: info.map(|info| info.app_id).unwrap_or_default(),
         };
         self.queue.borrow_mut().update(hung, unresponsive);
@@ -244,7 +254,8 @@ impl Tools {
                 Place::Middle,
                 "bingux-not-responding",
                 move |size| {
-                    let (wait, quit, dismiss) = (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
+                    let (wait, quit, dismiss) =
+                        (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
                     desk_dialog(heading.clone(), DIALOG_BODY)
                         .danger()
                         .secondary("Wait", move |()| wait.wait())
@@ -380,7 +391,8 @@ impl Tools {
             Place::Middle,
             "bingux-introduction",
             move |size| {
-                let (settings, dismiss, escape) = (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
+                let (settings, dismiss, escape) =
+                    (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
                 desk_dialog(intro::TITLE, intro::BODY)
                     .width(intro::WIDTH)
                     .rows(intro::ENTRIES)

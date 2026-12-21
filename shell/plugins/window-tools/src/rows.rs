@@ -88,7 +88,12 @@ fn item(label: &'static str, action: Action) -> Row {
 /// The nearest other output whose centre lies in the 45 degree cone of `side` from the centre of the window's own
 /// (`WindowMenu.qml:173-210`).
 pub fn nearest(here: usize, outputs: &[OutputBox], side: Side) -> Option<usize> {
-    let centre = |output: &OutputBox| (output.x + output.width / 2.0, output.y + output.height / 2.0);
+    let centre = |output: &OutputBox| {
+        (
+            output.x + output.width / 2.0,
+            output.y + output.height / 2.0,
+        )
+    };
     let origin = centre(outputs.get(here)?);
     let mut best: Option<(usize, f64)> = None;
     for (index, output) in outputs.iter().enumerate() {
@@ -144,10 +149,16 @@ pub fn rows(facts: &Facts, outputs: &[OutputBox]) -> Vec<Row> {
         && let Some(current) = facts.workspace
     {
         if current > 0 {
-            rows.push(item("Move to Workspace Left", Action::Workspace(current - 1)));
+            rows.push(item(
+                "Move to Workspace Left",
+                Action::Workspace(current - 1),
+            ));
         }
         if current + 1 < facts.workspaces {
-            rows.push(item("Move to Workspace Right", Action::Workspace(current + 1)));
+            rows.push(item(
+                "Move to Workspace Right",
+                Action::Workspace(current + 1),
+            ));
         }
     }
     if let Some(here) = facts.output
@@ -201,7 +212,16 @@ mod tests {
     fn a_plain_window_has_the_gnome_rows() {
         assert_eq!(
             labels(&rows(&facts(), &[output(0.0, 0.0)])),
-            ["Hide", "Maximize", "Move", "Resize", "-", "Always on Top", "-", "Close"]
+            [
+                "Hide",
+                "Maximize",
+                "Move",
+                "Resize",
+                "-",
+                "Always on Top",
+                "-",
+                "Close"
+            ]
         );
     }
 
@@ -213,7 +233,15 @@ mod tests {
         };
         assert_eq!(
             labels(&rows(&maximised, &[])),
-            ["Hide", "Restore", "Move", "-", "Always on Top", "-", "Close"]
+            [
+                "Hide",
+                "Restore",
+                "Move",
+                "-",
+                "Always on Top",
+                "-",
+                "Close"
+            ]
         );
     }
 
@@ -236,7 +264,11 @@ mod tests {
         };
         assert!(rows(&above, &[]).iter().any(|row| matches!(
             row,
-            Row::Item { action: Action::ToggleAbove, checked: true, .. }
+            Row::Item {
+                action: Action::ToggleAbove,
+                checked: true,
+                ..
+            }
         )));
     }
 
@@ -268,13 +300,21 @@ mod tests {
 
     #[test]
     fn one_workspace_or_an_unknown_place_has_no_workspace_rows() {
-        assert!(!labels(&rows(&facts(), &[])).iter().any(|l| l.contains("Workspace")));
+        assert!(
+            !labels(&rows(&facts(), &[]))
+                .iter()
+                .any(|l| l.contains("Workspace"))
+        );
         let unknown = Facts {
             workspace: None,
             workspaces: 3,
             ..facts()
         };
-        assert!(!labels(&rows(&unknown, &[])).iter().any(|l| l.contains("Workspace")));
+        assert!(
+            !labels(&rows(&unknown, &[]))
+                .iter()
+                .any(|l| l.contains("Workspace"))
+        );
     }
 
     #[test]

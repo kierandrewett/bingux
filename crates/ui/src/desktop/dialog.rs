@@ -69,7 +69,11 @@ impl DeskDialog {
     }
 
     /// The primary button: the accent button, or the danger one.
-    pub fn primary(mut self, text: impl Into<String>, on_press: impl Into<EventHandler<()>>) -> Self {
+    pub fn primary(
+        mut self,
+        text: impl Into<String>,
+        on_press: impl Into<EventHandler<()>>,
+    ) -> Self {
         self.primary = Some((text.into(), on_press.into()));
         self
     }
@@ -146,9 +150,7 @@ impl Component for DeskDialog {
         let tokens = use_tokens();
         let dismiss = self.on_dismiss.clone();
         let sized = self.on_size.clone();
-        let focus_primary = self
-            .focus_primary
-            .unwrap_or(!self.danger);
+        let focus_primary = self.focus_primary.unwrap_or(!self.danger);
         // `focusDefault` (`ShellDialogCard.qml:408-411`): the primary when asked and present, else
         // the secondary when present, else the primary.
         let primary_first = (focus_primary && self.primary.is_some()) || self.secondary.is_none();
@@ -199,11 +201,9 @@ impl Component for DeskDialog {
             .maybe_child((!self.rows.is_empty()).then(|| {
                 rect()
                     .tw(&tokens, &[w_full(), flex_col(), gap(S2)])
-                    .children(
-                        self.rows
-                            .iter()
-                            .map(|(keys, text)| desk_dialog_row(keys.clone(), text.clone()).into_element()),
-                    )
+                    .children(self.rows.iter().map(|(keys, text)| {
+                        desk_dialog_row(keys.clone(), text.clone()).into_element()
+                    }))
             }))
             .maybe_child(buttons);
         let card = rect()
@@ -231,9 +231,11 @@ impl Component for DeskDialog {
             .child(column);
         match self.draw {
             ChromeDraw::Host => card,
-            ChromeDraw::Tree => {
-                card_frame(card.tw(&tokens, &[rounded_by(Radius::Overlay, 4.0)]), &tokens, Desk::SHELL_RADIUS)
-            }
+            ChromeDraw::Tree => card_frame(
+                card.tw(&tokens, &[rounded_by(Radius::Overlay, 4.0)]),
+                &tokens,
+                Desk::SHELL_RADIUS,
+            ),
         }
     }
 }

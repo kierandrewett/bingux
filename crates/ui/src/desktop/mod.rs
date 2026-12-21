@@ -53,9 +53,9 @@ pub use control::{
     ButtonTone, ControlState, DeskButton, control_surface, control_switch, desk_button,
     segment_rail, state_fill,
 };
+pub use count::{AnimatedCount, animated_count};
 pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
-pub use count::{AnimatedCount, animated_count};
 pub use marquee::{MarqueeText, marquee_text};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,

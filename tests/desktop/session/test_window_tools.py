@@ -36,7 +36,9 @@ from bxdesktop.kdl import Block, SessionConfig, program_plugin
 
 pytestmark = [
     pytest.mark.needs_gnoblin,
-    pytest.mark.skipif(not ocr_available(), reason="tesseract is not installed: the cards' words are read from the screen"),
+    pytest.mark.skipif(
+        not ocr_available(), reason="tesseract is not installed: the cards' words are read from the screen"
+    ),
 ]
 
 EXISTING_USER = {".config/bingux/bingux.toml": "[desktop]\n"}
@@ -261,7 +263,12 @@ class Card:
         for group in np.split(columns, np.nonzero(np.diff(columns) > 4)[0] + 1):
             rows = np.nonzero(marked[:, group[0] : group[-1] + 1].any(axis=1))[0]
             boxes.append(
-                (left + 6 + int(group[0]), bottom - 50 + int(rows[0]), left + 6 + int(group[-1]) + 1, bottom - 50 + int(rows[-1]) + 1)
+                (
+                    left + 6 + int(group[0]),
+                    bottom - 50 + int(rows[0]),
+                    left + 6 + int(group[-1]) + 1,
+                    bottom - 50 + int(rows[-1]) + 1,
+                )
             )
         return boxes
 
@@ -275,7 +282,9 @@ class Card:
         session.click(*centre(boxes[labels.index(squash(label))]), **kwargs)
 
 
-def appear(session: Session, before: Screenshot, wanted: list[str], region: Box | None = None, timeout: float = 20.0) -> Card:
+def appear(
+    session: Session, before: Screenshot, wanted: list[str], region: Box | None = None, timeout: float = 20.0
+) -> Card:
     """The card that has come up over `before`, once it holds still and every phrase of `wanted` is read on it.
 
     It is what differs from `before` in `region` (the part of the screen where the card can be, when something else repaints by
@@ -326,9 +335,13 @@ def test_a_right_click_on_the_title_bar_opens_the_window_menu_with_its_rows(star
     # The card is 1 px from the point of the request, and the title bar at the top of the output is under the bar's room, so the
     # card is slid down to it.
     left, top, _, _ = menu.box
-    assert abs(left - (x + 1)) <= 2 and abs(top - BAR) <= 2, f"the card is at the click ({x}, {y}), under the bar's room: {menu.box}"
+    assert abs(left - (x + 1)) <= 2 and abs(top - BAR) <= 2, (
+        f"the card is at the click ({x}, {y}), under the bar's room: {menu.box}"
+    )
     width, height = menu.size
-    assert abs(width - MENU_SIZE[0]) <= 3 and abs(height - MENU_SIZE[1]) <= 3, f"a card of six rows and two rules: {menu.size}"
+    assert abs(width - MENU_SIZE[0]) <= 3 and abs(height - MENU_SIZE[1]) <= 3, (
+        f"a card of six rows and two rules: {menu.size}"
+    )
     centres = [centre(menu.find(row))[1] for row in ("Hide", "Maximize", "Move", "Resize")]
     pitch = {b - a for a, b in zip(centres, centres[1:])}
     assert max(pitch) - min(pitch) <= 3 and abs(min(pitch) - 40) <= 3, f"rows 38 px high, 2 px apart: {centres}"
@@ -351,14 +364,18 @@ def test_maximize_makes_the_window_fill_the_output_and_the_menu_then_offers_rest
     client = open_terminal(session)
     open_menu(session, client).click(session, "Maximize", settle=0.8)
     # The window list does not carry a maximised or minimised flag: a maximised window is as wide as the output.
-    session.wait_until(lambda: window_now(session, client)["width"] >= session.size[2] - 4, 10, "the window to fill the output")
+    session.wait_until(
+        lambda: window_now(session, client)["width"] >= session.size[2] - 4, 10, "the window to fill the output"
+    )
     width = window_now(session, client)["width"]
     assert width >= session.size[2] - 4, f"the window is as wide as the output: {width}"
     menu = open_menu(session, client, ("Restore", "Close"))
     assert not menu.has("Resize") and not menu.has("Maximize"), "Restore replaces Maximize, and Resize goes"
     session.screenshot("window-menu-maximised")
     menu.click(session, "Restore", settle=0.8)
-    session.wait_until(lambda: window_now(session, client)["width"] < session.size[2] - 4, 10, "the window to be restored")
+    session.wait_until(
+        lambda: window_now(session, client)["width"] < session.size[2] - 4, 10, "the window to be restored"
+    )
 
 
 def test_hide_minimises_the_window(start):
@@ -436,11 +453,15 @@ def test_alt_f8_resizes_with_its_hint_and_escape_puts_the_window_back(start):
     session.screenshot("resize-hint")
     assert abs(hint.box[0] - HINT_AT) <= 2, f"the hint is {HINT_AT} px from the output's left edge: {hint.box}"
     session.key("Right", settle=0.4)
-    session.wait_until(lambda: window_now(session, client)["width"] != before["width"], 10, "an arrow key to resize the window")
+    session.wait_until(
+        lambda: window_now(session, client)["width"] != before["width"], 10, "an arrow key to resize the window"
+    )
     session.key("Escape", settle=0.8)
     session.screenshot("resize-ended")
     session.wait_until(lambda: hint.gone(session, strict=False), 10, "the hint to go")
-    session.wait_until(lambda: window_now(session, client)["width"] == before["width"], 10, "Escape to put the size back")
+    session.wait_until(
+        lambda: window_now(session, client)["width"] == before["width"], 10, "Escape to put the size back"
+    )
 
 
 def hint_region(session: Session) -> Box:
@@ -557,7 +578,9 @@ def test_a_label_names_the_output_and_goes_when_hidden(start):
     assert len(marks) == 2, f"a number over a name: {marks}"
     number = grown(marks[0], card.shot, 10)
     assert marks[0][3] - marks[0][1] >= 40, f"the number is large: {marks[0]}"
-    assert [word.text for word in card.shot.words(number, scale=1, psm=7)] == ["1"], "the number is the output's number, 1"
+    assert [word.text for word in card.shot.words(number, scale=1, psm=7)] == ["1"], (
+        "the number is the output's number, 1"
+    )
     hidden = json.loads(call(session, "window-tools::identify-hide"))
     assert hidden.get("ok") is True, hidden
     session.wait_until(lambda: card.gone(session), 10, "the label to go")
