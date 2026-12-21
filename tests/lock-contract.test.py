@@ -80,6 +80,7 @@ class LockContractTest(unittest.TestCase):
         unit = (ROOT / "data/systemd/bingux-lock.service").read_text()
         target = (ROOT / "data/systemd/bingux.target").read_text()
         self.assertIn("auth include system-auth", pam)
+        self.assertIn("account include system-auth", pam)
         self.assertIn("ExecStart=/usr/bin/bingux-lock", unit)
         self.assertNotIn("[Install]", unit)
         self.assertNotIn("bingux-lock.service", target)

@@ -45,7 +45,8 @@ enrolled finger, a second, fingerprint-only conversation (`bingux-lock-fingerpri
 runs beside the password one; either method unlocks.
 
 The Fedora RPM installs `/etc/pam.d/bingux-lock` as a `%config(noreplace)`
-file containing `auth include system-auth`. This follows the administrator's
+file containing `auth include system-auth` and `account include system-auth` (the program runs `pam_acct_mgmt` after the
+password, and a service with no account stack refuses every account). This follows the administrator's
 Fedora authselect policy. Administrators must test their selected password,
 fingerprint, smart-card and failure-lock configuration before enabling it.
 Other distributions must provide an equivalent dedicated

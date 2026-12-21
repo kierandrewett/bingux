@@ -6,3 +6,4 @@
 # the leading '-' keeps a missing module from logging an error.
 -auth required pam_fprintd.so
 auth required pam_deny.so
+account include system-auth
