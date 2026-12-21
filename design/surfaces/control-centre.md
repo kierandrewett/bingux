@@ -864,12 +864,16 @@ Not a gap:
 - Tooltips on the header buttons: the QML card has none (§3.3: `tooltipEnabled: barLayout` is false in the card, and the reference draws
   none), so there is nothing to port.
 
-Not fixed:
+Fixed after the last parity pairs:
 
-- "Customise controls..." ends 8 to 14 px further from the card's right edge than in the reference. A primary-tone `desk_button`
-  with that label drawn alone is 176 px wide with its label 19 px from each edge, where `ActionButton.qml:28-29` gives the label's
-  width plus 2 x 12 (the label's ink is 138 px); the extra 14 px is inside the button, not in the row. The cause in `DeskButton` is
-  not found, and the unit test that shows it is not in the tree because it fails.
+- "Customise controls..." ended 8 to 14 px further from the card's right edge than in the reference: a `desk_button` was its
+  36 px minimum width plus its content (a row with a minimum width is taken to the minimum before its children are stacked onto
+  it), 176 px for that label where `ActionButton.qml:28-29` gives the label's width plus 2 x 12. The face of `DeskButton` is a
+  column now, and the button is as wide as its label and padding at 1x and 2x (`a_button_is_its_label_and_its_padding_wide_at_1x_and_2x`,
+  with the control centre's primary button among the cases). The overview pair shows the label ending where the reference's does.
+- The card grew about its top edge with two tracks (a scale and a lift of the node) that a busy compositor applied a few frames
+  apart. It is one scale track on a frame whose middle is the card's top edge now, and the session test is strict: every
+  part-grown frame of an opening has its top edge on the card's.
 
 Not done, with the reason:
 
