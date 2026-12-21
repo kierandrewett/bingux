@@ -23,7 +23,9 @@ fn volume(level: f64) -> OsdReading {
     OsdReading::new("audio-volume-medium-symbolic", "Speakers", level, 1.0)
 }
 
-fn two_outputs() -> [(u64, &'static str, (f64, f64, f64, f64), f64); 2] {
+type Output = (u64, &'static str, (f64, f64, f64, f64), f64);
+
+fn two_outputs() -> [Output; 2] {
     [
         (ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
         (TWO, "HDMI-A-1", (1920.0, 0.0, 1280.0, 720.0), 2.0),

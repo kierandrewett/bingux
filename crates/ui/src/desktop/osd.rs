@@ -44,6 +44,14 @@ const FALLBACK_ICON: &str = "dialog-information-symbolic";
 /// card's outline takes.
 const INSET: Space = Space::new(15.0, 15.0);
 
+/// The percentage's text: 20 px, DemiBold, tabular figures (`osdPercentSize`, `OsdCard.qml:155-168`).
+/// The tests measure it with the same style the card draws it in.
+pub(super) const PERCENT_STYLE: TextStyle = TextStyle {
+    size: TextSize::Lead,
+    tabular: true,
+    ..DESK_TEXT_STRONG
+};
+
 /// What an OSD shows: the record the card is drawn from (`OsdState.qml`'s request).
 #[derive(Clone, Debug, PartialEq)]
 pub struct OsdReading {
@@ -61,7 +69,12 @@ pub struct OsdReading {
 
 impl OsdReading {
     /// A reading of `level` out of `max_level`, named by `icon` and `label`.
-    pub fn new(icon: impl Into<String>, label: impl Into<String>, level: f64, max_level: f64) -> Self {
+    pub fn new(
+        icon: impl Into<String>,
+        label: impl Into<String>,
+        level: f64,
+        max_level: f64,
+    ) -> Self {
         Self {
             icon: icon.into(),
             label: label.into(),
@@ -273,8 +286,13 @@ impl Component for OsdCard {
             );
 
         let detail = reading.detail();
+        // The text takes what the tile and the percentage leave (`Layout.fillWidth`): a `w_flex`
+        // child shares the room only under a parent that `grow_children`, so the row says so.
         let text = rect()
-            .tw(&tokens, &[w_flex(), flex_col(), justify(Align::Center), gap(S1)])
+            .tw(
+                &tokens,
+                &[w_flex(), flex_col(), justify(Align::Center), gap(S1)],
+            )
             .child(
                 DESK_HEADING
                     .label_filled(&tokens, reading.title(), palette.ink)
@@ -288,25 +306,29 @@ impl Component for OsdCard {
                     .text_overflow(TextOverflow::Ellipsis)
             }));
 
-        let percent_style = TextStyle {
-            size: TextSize::Lead,
-            tabular: true,
-            ..DESK_TEXT_STRONG
-        };
         let row = rect()
-            .tw(&tokens, &[w_full(), flex_row(), items(Align::Center), gap(space::PAD)])
+            .tw(
+                &tokens,
+                &[
+                    w_full(),
+                    flex_row(),
+                    grow_children(),
+                    items(Align::Center),
+                    gap(space::PAD),
+                ],
+            )
             .child(tile)
             .child(text)
             .maybe_child(has_level.then(|| {
                 animated_count(reading.percent())
-                    .style(percent_style)
+                    .style(PERCENT_STYLE)
                     .format(percent_text)
                     .step_values(false)
                     .colour(palette.ink)
             }));
 
-        let track_width = self.width.unwrap_or_else(|| Dim::DeskOsd.px())
-            - 2.0 * space::POPUP_PAD.fixed_px();
+        let track_width =
+            self.width.unwrap_or_else(|| Dim::DeskOsd.px()) - 2.0 * space::POPUP_PAD.fixed_px();
         let maximum = reading.maximum();
         let bar = has_level.then(|| {
             let notch = (maximum > 1.0).then(|| {
@@ -316,7 +338,14 @@ impl Component for OsdCard {
                             .top(0.0)
                             .left((track_width as f64 / maximum) as f32),
                     )
-                    .tw(&tokens, &[w(Dim::Indicator), h(Dim::SliderTrackActive), fill(palette.surface)])
+                    .tw(
+                        &tokens,
+                        &[
+                            w(Dim::Indicator),
+                            h(Dim::SliderTrackActive),
+                            fill(palette.surface),
+                        ],
+                    )
             });
             rect()
                 .tw(
@@ -333,11 +362,7 @@ impl Component for OsdCard {
                         .width(Size::percent((level * 100.0).clamp(0.0, 100.0)))
                         .tw(
                             &tokens,
-                            &[
-                                h_full(),
-                                rounded(Radius::Mark),
-                                fill(palette.accent),
-                            ],
+                            &[h_full(), rounded(Radius::Mark), fill(palette.accent)],
                         ),
                 )
                 .maybe_child(notch)
@@ -384,7 +409,10 @@ impl Component for OsdCard {
                 palette.outline,
                 palette.outer_outline,
             )
-            .child(surface.tw(&tokens, &[rounded_by(Radius::Tile, -space::EDGE.fixed_px())])),
+            .child(surface.tw(
+                &tokens,
+                &[rounded_by(Radius::Tile, -space::EDGE.fixed_px())],
+            )),
             ChromeDraw::Host => frame.child(surface),
         }
     }

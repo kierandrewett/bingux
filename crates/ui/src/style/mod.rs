@@ -400,9 +400,13 @@ pub const fn w_full() -> Util {
 pub const fn h_full() -> Util {
     Util::H(Extent::Full)
 }
+/// A share of the width the siblings leave. It works only under a parent that
+/// [`grow_children`]: under any other parent the layout gives it everything that is left of
+/// the parent's width, so a sibling after it is pushed out of the parent.
 pub const fn w_flex() -> Util {
     Util::W(Extent::Flex)
 }
+/// A share of the height the siblings leave; see [`w_flex`].
 pub const fn h_flex() -> Util {
     Util::H(Extent::Flex)
 }

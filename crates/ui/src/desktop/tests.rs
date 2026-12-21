@@ -16,6 +16,7 @@ use crate::snapshot::Snapshot;
 use crate::style::*;
 use crate::surface::over;
 use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
+use crate::typography::TextStyle;
 
 /// The room a specimen has round it on the stage: `stage`'s default margin, `S4`.
 const M: f32 = 16.0;
@@ -1065,8 +1066,15 @@ fn a_popup_card_is_320_wide_rounded_20_and_drawn_by_the_tree_or_the_host() {
             colour_to_hex(corner)
         );
         // The inner outline blends over the backdrop, not over the fill: `ShellPopup.qml`.
-        let ring = over(DeskPaint::Outline.color(&tokens), DeskPaint::Stage.color(&tokens));
-        assert_close("the outline over the backdrop", shot.at(M + 160.0, M + 0.3), ring);
+        let ring = over(
+            DeskPaint::Outline.color(&tokens),
+            DeskPaint::Stage.color(&tokens),
+        );
+        assert_close(
+            "the outline over the backdrop",
+            shot.at(M + 160.0, M + 0.3),
+            ring,
+        );
         shot.show("tree");
 
         let mut shot = render("card-host", card_host, (400.0, 200.0), scale, scheme, flat);
@@ -1287,7 +1295,13 @@ fn osd_session() -> Element {
 const OSD_SIZE: (f32, f32) = (400.0, 140.0);
 
 /// Whether any pixel of the rectangle (card coordinates) is within `tolerance` of `colour`.
-fn osd_has(shot: &mut Shot, from: (f32, f32), to: (f32, f32), colour: Color, tolerance: u8) -> bool {
+fn osd_has(
+    shot: &mut Shot,
+    from: (f32, f32),
+    to: (f32, f32),
+    colour: Color,
+    tolerance: u8,
+) -> bool {
     let mut x = from.0;
     while x <= to.0 {
         let mut y = from.1;
@@ -1332,7 +1346,162 @@ fn the_osd_card_is_360_by_100_with_a_tile_a_track_and_a_fill() {
         assert_close("fill end", shot.at(M + 221.0, M + 80.0), palette.accent);
         assert_close("past the fill", shot.at(M + 225.0, M + 80.0), track);
         assert_close("above the track", shot.at(M + 100.0, M + 74.0), card);
+        // The percentage sits at the right, inside the card: ink in the last 60 px of the row.
+        assert!(
+            osd_has(&mut shot, (290.0, 24.0), (343.0, 56.0), palette.ink, 40),
+            "the percentage is drawn inside the card"
+        );
         shot.show("volume");
+    }
+}
+
+/// A device whose name is far longer than the card: the detail line is elided, and the
+/// percentage keeps its place.
+fn osd_long_name() -> Element {
+    osd_card(OsdReading::new(
+        "audio-volume-medium-symbolic",
+        "Built-in Audio Analog Stereo, front panel headphone jack",
+        0.63,
+        1.0,
+    ))
+    .into_element()
+}
+
+/// The boxes the layout gave the parts of the card's row, in logical px.
+struct OsdRow {
+    card: freya::torin::prelude::Area,
+    row: freya::torin::prelude::Area,
+    text: freya::torin::prelude::Area,
+    count: freya::torin::prelude::Area,
+    percent: freya::torin::prelude::Area,
+}
+
+/// Reads the card's row from the laid-out frame: the card, the row, the text column (the child of
+/// the row that holds the title), the percentage's `AnimatedCount` and its label.
+fn osd_row(shot: &mut Shot, title: &str, percent: &str) -> OsdRow {
+    use crate::inspector::snapshot::{Node, Snapshot as Tree};
+    fn component<'a>(tree: &'a Tree, name: &str) -> &'a Node {
+        tree.nodes
+            .iter()
+            .find(|node| node.a11y.component.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the frame has no {name}"))
+    }
+    fn label<'a>(tree: &'a Tree, text: &str) -> &'a Node {
+        tree.nodes
+            .iter()
+            .find(|node| node.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("the frame has no label {text:?}"))
+    }
+    let tree = Tree::capture_headless(shot.shot.runner(), shot.scale);
+    let area = |node: &Node| node.area.expect("the node was laid out");
+    let count = component(&tree, "AnimatedCount");
+    let row = tree
+        .node(count.parent.expect("the count is in a row"))
+        .expect("the row is in the tree");
+    let mut text = label(&tree, title);
+    while text.parent != Some(row.id) {
+        text = tree
+            .node(text.parent.expect("the title is in the row"))
+            .expect("the parent is in the tree");
+    }
+    OsdRow {
+        card: area(component(&tree, "OsdCard")),
+        row: area(row),
+        text: area(text),
+        count: area(count),
+        percent: area(label(&tree, percent)),
+    }
+}
+
+/// `OsdCard.qml`'s row is a `RowLayout`: the tile (48), the text column (`fillWidth`) and the
+/// percentage, 12 apart, in the card's 328 px content box (16 in from each edge). The column
+/// takes what the tile and the percentage leave, and the percentage ends at the content edge:
+/// the box the layout gives it lies inside the card at every scale and in every look.
+///
+/// The test prints what it measures (`cargo test -- --nocapture`): the widths of the card, the
+/// row, the text column and the count, the label's box and the width of the text on its own.
+#[test]
+fn the_osd_percentage_ends_at_the_content_edge_of_the_card() {
+    const EPS: f32 = 0.51;
+    type Reading = (fn() -> Element, &'static str);
+    let readings: [Reading; 3] = [
+        (osd_volume, "63%"),
+        (osd_amplified, "125%"),
+        (osd_long_name, "63%"),
+    ];
+    for (scheme, flat, scale) in LOOKS {
+        for (build, percent) in readings {
+            let mut shot = render("osd-row", build, OSD_SIZE, scale, scheme, flat);
+            let parts = osd_row(&mut shot, "Volume", percent);
+            let measured = crate::controls::text_width(percent, super::osd::PERCENT_STYLE);
+            let proportional = crate::controls::text_width(
+                percent,
+                TextStyle {
+                    tabular: false,
+                    ..super::osd::PERCENT_STYLE
+                },
+            );
+            println!(
+                "[osd row] {scale}x dark={} flat={flat} {percent}: card {:.1}, row {:.1}, text column {:.1} \
+                 (x {:.1} to {:.1}), count {:.1} (x {:.1} to {:.1}), label {:.1}, text_width {measured:.1} \
+                 (proportional figures {proportional:.1}), \
+                 content box x {:.1} to {:.1}",
+                scheme.is_dark(),
+                parts.card.width(),
+                parts.row.width(),
+                parts.text.width(),
+                parts.text.min_x(),
+                parts.text.max_x(),
+                parts.count.width(),
+                parts.count.min_x(),
+                parts.count.max_x(),
+                parts.percent.width(),
+                parts.card.min_x() + 16.0,
+                parts.card.max_x() - 16.0,
+            );
+            let (left, right) = (parts.card.min_x() + 16.0, parts.card.max_x() - 16.0);
+            let what = format!(
+                "{percent} at {scale}x, dark {}, flat {flat}",
+                scheme.is_dark()
+            );
+            assert!(
+                (parts.card.width() - 360.0).abs() <= EPS,
+                "{what}: the card is 360 wide"
+            );
+            assert!(
+                (parts.row.width() - 328.0).abs() <= EPS,
+                "{what}: the row is the content box"
+            );
+            assert!(
+                (parts.count.width() - measured).abs() <= 1.0,
+                "{what}: the count is as wide as its text ({measured:.1}), it is {:.1}",
+                parts.count.width()
+            );
+            assert!(
+                parts.percent.min_x() >= left - EPS && parts.percent.max_x() <= right + EPS,
+                "{what}: the percentage's box is x {:.1} to {:.1}, outside the content box {left:.1} to {right:.1}",
+                parts.percent.min_x(),
+                parts.percent.max_x()
+            );
+            assert!(
+                (parts.count.max_x() - right).abs() <= EPS,
+                "{what}: the count ends at {:.1}, not the content edge {right:.1}",
+                parts.count.max_x()
+            );
+            // The column is what is left of the row after the tile (48), the count and the two gaps (12).
+            let column = parts.row.width() - 48.0 - parts.count.width() - 24.0;
+            assert!(
+                (parts.text.width() - column).abs() <= EPS,
+                "{what}: the text column is {:.1} wide, the room left is {column:.1}",
+                parts.text.width()
+            );
+            assert!(
+                parts.text.max_x() + 12.0 <= parts.count.min_x() + EPS,
+                "{what}: the text column ends at {:.1}, the count starts at {:.1}",
+                parts.text.max_x(),
+                parts.count.min_x()
+            );
+        }
     }
 }
 
@@ -1369,16 +1538,36 @@ fn a_muted_osd_has_a_dim_icon_and_an_empty_track() {
 /// The live icon is the accent.
 #[test]
 fn a_live_osd_icon_is_the_accent() {
-    let mut shot = render("osd-icon", osd_volume, OSD_SIZE, 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "osd-icon",
+        osd_volume,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     let palette = OsdPalette::desktop(&tokens);
-    assert!(osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12));
+    assert!(osd_has(
+        &mut shot,
+        (28.0, 28.0),
+        (52.0, 52.0),
+        palette.accent,
+        12
+    ));
 }
 
 /// A status has no bar and no number, and keeps the card's height: the row sits in the middle.
 #[test]
 fn a_status_osd_has_no_bar_and_centres_its_row() {
-    let mut shot = render("osd-status", osd_status, OSD_SIZE, 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "osd-status",
+        osd_status,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     let palette = OsdPalette::desktop(&tokens);
     let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
@@ -1421,7 +1610,11 @@ fn an_amplified_osd_has_a_notch_at_the_normal_level() {
         "the notch breaks the fill, drew {}",
         colour_to_hex(notch)
     );
-    assert_close("fill after the notch", shot.at(M + 260.0, M + 80.0), palette.accent);
+    assert_close(
+        "fill after the notch",
+        shot.at(M + 260.0, M + 80.0),
+        palette.accent,
+    );
     assert_close(
         "track after the fill",
         shot.at(M + 300.0, M + 80.0),
@@ -1433,7 +1626,14 @@ fn an_amplified_osd_has_a_notch_at_the_normal_level() {
 /// Drawn by a host, the tree paints a square fill and leaves the 1 px ring clear.
 #[test]
 fn a_host_drawn_osd_card_is_square_with_a_clear_ring() {
-    let mut shot = render("osd-host", osd_host, OSD_SIZE, 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "osd-host",
+        osd_host,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     let palette = OsdPalette::desktop(&tokens);
     let stage = DeskPaint::Stage.color(&tokens);
@@ -1446,13 +1646,24 @@ fn a_host_drawn_osd_card_is_square_with_a_clear_ring() {
 /// The lock screen's palette: translucent black, white ink and a white fill.
 #[test]
 fn the_lock_screens_osd_is_white_on_translucent_black() {
-    let mut shot = render("osd-session", osd_session, OSD_SIZE, 1.0, Scheme::PreferDark, false);
+    let mut shot = render(
+        "osd-session",
+        osd_session,
+        OSD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
     let tokens = shot.tokens();
     let palette = OsdPalette::session();
     let stage = DeskPaint::Stage.color(&tokens);
     let card = over(palette.surface, stage);
     assert_close("fill", shot.at(M + 180.0, M + 6.0), card);
-    assert_close("white bar fill", shot.at(M + 100.0, M + 80.0), over(palette.accent, card));
+    assert_close(
+        "white bar fill",
+        shot.at(M + 100.0, M + 80.0),
+        over(palette.accent, card),
+    );
     assert_close(
         "track",
         shot.at(M + 300.0, M + 80.0),

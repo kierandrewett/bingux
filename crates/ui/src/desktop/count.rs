@@ -204,11 +204,13 @@ impl Component for AnimatedCount {
                 .height(Size::px(height))
                 .opacity(opacity)
                 .tw(&tokens, &[center()])
-                .child(match self.colour {
-                    Some(colour) => self.style.label_filled(&tokens, text, colour),
-                    None => self.style.label(&tokens, text),
-                }
-                .max_lines(1))
+                .child(
+                    match self.colour {
+                        Some(colour) => self.style.label_filled(&tokens, text, colour),
+                        None => self.style.label(&tokens, text),
+                    }
+                    .max_lines(1),
+                )
         };
         rect()
             .component("AnimatedCount")
