@@ -6,7 +6,7 @@
 
 What it reports, for one renderer and one output scale:
 
-* the resident memory (`VmRSS`) of the plugin process when idle, after the first popup opened, and after the last one
+* the resident memory (`VmRSS`) of the compositor process (the plugin is a library in it) when idle, after the first popup opened, and after the last one
   closed, read from /proc;
 * for the bar (2560x64 pixels when the output is 1280 wide at scale 2) and the popup (400x600 logical pixels), the time
   `Content::render` took per picture (`render_us`) and the time from the end of that render to the next frame the compositor
@@ -34,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bxdesktop import Session, Stack  # noqa: E402
-from bxdesktop.kdl import Block, SessionConfig, program_plugin  # noqa: E402
+from bxdesktop.kdl import Block, SessionConfig, native_plugin  # noqa: E402
 from bxdesktop.session import processes_in_namespace  # noqa: E402
 
 WRITE = re.compile(
@@ -51,13 +51,22 @@ def rss_kib(pid: int) -> int:
 
 
 def hello_pid(session: Session) -> int:
+    """The compositor's process: `hello` is a library in it, so its memory is the compositor's."""
+    best = (0, 0)
     for pid in processes_in_namespace(session.namespaces.get("pid")):
         try:
-            if b"bingux-shell-hello" in Path(f"/proc/{pid}/cmdline").read_bytes():
-                return pid
+            words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         except OSError:
             continue
-    raise SystemExit("the hello plugin is not running in the session")
+        if (
+            words
+            and Path(words[0].decode(errors="replace")).name == "gnoblin"
+            and "--config" in " ".join(word.decode(errors="replace") for word in words)
+        ):
+            best = max(best, (rss_kib(pid), pid))
+    if not best[1]:
+        raise SystemExit("the compositor is not running in the session")
+    return best[1]
 
 
 def summarise(values: list[float]) -> dict:
@@ -93,16 +102,14 @@ def main() -> int:
     args = parser.parse_args()
 
     stack = Stack.discover(desktop="plugins")
-    hello = stack.shell_binary("bingux-shell-hello")
+    hello = stack.shell_plugin("bingux-shell-hello")
     if hello is None:
         raise SystemExit("bingux-shell-hello is not built (set BINGUX_SHELL_TARGET)")
     config = SessionConfig(
         renderer=args.renderer,
         plugins=(
             Block("safe-areas", switch=True),
-            program_plugin(
-                "hello", hello, menu_items=16, menu_wide=True, probe=True, bar_height=args.bar_height
-            ),
+            native_plugin("hello", hello, menu_items=16, menu_wide=True, probe=True, bar_height=args.bar_height),
         ),
     )
     artefacts = Path(tempfile.mkdtemp(prefix="shell-measure-"))
@@ -143,10 +150,16 @@ def main() -> int:
         result["log_lines"] = log.count("hello-probe")
         result["uptime_after"] = uptime()
     lines = log.splitlines()
-    sized = [(index, match.group(1), f"{match.group(2)}x{match.group(3)}") for index, line in enumerate(lines) if (match := WRITE.search(line))]
+    sized = [
+        (index, match.group(1), f"{match.group(2)}x{match.group(3)}")
+        for index, line in enumerate(lines)
+        if (match := WRITE.search(line))
+    ]
     bar_sizes = [size for _, label, size in sized if label == "bar"]
     # The mode and scale change reshape the bar once; only the writes after the bar has its final size are timed.
-    start = next((index for index, label, size in sized if label == "bar" and size == bar_sizes[-1]), 0) if bar_sizes else 0
+    start = (
+        next((index for index, label, size in sized if label == "bar" and size == bar_sizes[-1]), 0) if bar_sizes else 0
+    )
     writes: dict[str, list[float]] = {}
     sizes: dict[str, str] = {}
     for line in lines[start:]:

@@ -1,0 +1,409 @@
+//! What each turn of the shell costs the plugin thread.
+//!
+//! Every native plugin's callbacks run on one thread, so a turn that takes long delays every other plugin and the frames of the
+//! compositor behind them (`design/shell.md`, "Where painting runs"). The shell times each turn and splits it into the parts
+//! that matter: reading events and running deadlines, the content's `render` (layout, paint, comparison with the last frame),
+//! and the picture write itself (`set_pixels`).
+//!
+//! Two clocks are read: the wall clock, and the thread's own CPU time, which a loaded machine cannot inflate. The budget is
+//! judged on the CPU time.
+//!
+//! - A turn whose CPU time, not counting the picture writes, passes the budget ([`BUDGET`], or `BINGUX_SHELL_TURN_BUDGET_MS`) is
+//!   logged as a warning starting `shell: slow turn`, always. The session tests fail on one.
+//! - A picture write is a copy of the whole picture, so it has a budget of its own, in time for each million pixels
+//!   ([`WRITE_MS_PER_MPX`]); a turn that writes more than that is logged as `shell: slow write`. The session tests fail on one.
+//! - With `BINGUX_SHELL_TIMING=1` every turn that painted, and the first picture of each node, is logged at info level as
+//!   `shell-turn ...` and `shell-first-paint ...`, one `key=value` list a line, for `tests/desktop/shell-turns.py`.
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use crate::stage::Nid;
+
+/// The most CPU time one turn may take: well under a frame of a 60 Hz output (16.7 ms), so a turn of any plugin never makes a
+/// frame late by itself, and several plugins' turns in a row still fit.
+pub const BUDGET: Duration = Duration::from_millis(5);
+
+/// The most CPU time a picture write may take for each million pixels of picture, in milliseconds: the plugin thread copies the whole
+/// picture whatever its damage, 3.5 ms for a million pixels was measured on a machine at four times its cores in load, and a write
+/// is allowed some 70% more than that, with 1 ms over for a small one.
+pub const WRITE_MS_PER_MPX: f64 = 6.0;
+
+/// How much CPU time a turn keeps painting for before it leaves the panes still owed a picture to the next turn: a pane is never split, so a
+/// turn can pass this by one picture, but not by two.
+pub const SLICE: Duration = Duration::from_millis(3);
+
+/// How many pixels of pictures one turn writes before it leaves the rest to the next turn. The plugin thread copies a whole
+/// picture for each write, whatever its damage (about 3 ms of CPU for a million pixels on a busy machine), so this keeps the
+/// writes of a turn to about one budget: one tile of a cover ([`crate::place::TILE_PIXELS`]).
+pub const PIXELS_PER_TURN: u64 = 2_200_000;
+
+/// How much to log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Only the turns over the budget.
+    Budget,
+    /// Every turn that painted, and each node's first picture.
+    Every,
+}
+
+/// The parts of one painted picture.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Painted {
+    /// The content's `render`, in all.
+    pub render: Duration,
+    /// Layout, paint and comparison inside the render, in milliseconds (zero when the content does not say).
+    pub stages: [f64; 3],
+    /// The `set_pixels` call.
+    pub write: Duration,
+    /// The CPU time of the `set_pixels` call.
+    pub write_cpu: Duration,
+    /// The pixels the write named (the whole picture when it had no damage list).
+    pub pixels: u64,
+    /// The pixels of the whole picture, which is what the write copies.
+    pub picture: u64,
+}
+
+/// What a turn went over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// Neither budget.
+    Nothing,
+    /// The turn's CPU time, not counting the picture writes, passed [`BUDGET`].
+    Turn,
+    /// The picture writes took more CPU time than [`WRITE_MS_PER_MPX`] allows.
+    Write,
+}
+
+/// The parts of a turn other than painting.
+#[derive(Clone, Copy, Debug)]
+pub enum Part {
+    /// Reading what the compositor sent and handling it (input, outputs, motion ends).
+    Events,
+    /// Making, moving and removing the surfaces' nodes and contents (a root is built here when an output arrives).
+    Reconcile,
+    /// Key repeats and the deadlines of closing popups and motion.
+    Deadlines,
+    /// The contents' requests: popups opening and closing, windows' views, reserving room. A popup's root is built here.
+    Requests,
+    /// A content's `tick`: a root built a moment ago does its first pump here.
+    Tick,
+}
+
+#[derive(Debug, Default)]
+struct Tally {
+    parts: [Duration; 5],
+    render: Duration,
+    write: Duration,
+    write_cpu: Duration,
+    stages: [f64; 3],
+    painted: u32,
+    pixels: u64,
+    pixels_written: u64,
+}
+
+/// The shell's timer.
+#[derive(Debug)]
+pub struct Timing {
+    mode: Mode,
+    budget: Duration,
+    write_ms_per_mpx: f64,
+    turn: Option<(Instant, Duration)>,
+    tally: Tally,
+    seen: BTreeSet<Nid>,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
+impl Timing {
+    /// Reads `BINGUX_SHELL_TIMING` and `BINGUX_SHELL_TURN_BUDGET_MS`.
+    pub fn from_env() -> Self {
+        let mode = match std::env::var("BINGUX_SHELL_TIMING").as_deref() {
+            Ok("1" | "true" | "all") => Mode::Every,
+            _ => Mode::Budget,
+        };
+        let budget = std::env::var("BINGUX_SHELL_TURN_BUDGET_MS")
+            .ok()
+            .and_then(|text| text.parse::<f64>().ok())
+            .filter(|ms| *ms > 0.0)
+            .map_or(BUDGET, |ms| Duration::from_secs_f64(ms / 1000.0));
+        time_stages();
+        Self {
+            mode,
+            budget,
+            write_ms_per_mpx: WRITE_MS_PER_MPX,
+            turn: None,
+            tally: Tally::default(),
+            seen: BTreeSet::new(),
+        }
+    }
+
+    /// Marks the start of a turn.
+    pub fn begin(&mut self) {
+        // What was recorded since the last turn belongs to no turn of ours.
+        let _ = take_stages();
+        let _ = take_pump();
+        let _ = crate::gnoblin_stage::take_calls();
+        self.turn = Some((Instant::now(), thread_cpu()));
+        self.tally = Tally::default();
+    }
+
+    /// Adds the time since `since` to `part`.
+    pub fn part(&mut self, part: Part, since: Instant) {
+        self.tally.parts[part as usize] += since.elapsed();
+    }
+
+    /// Adds a render that wrote nothing (no damage).
+    pub fn rendered(&mut self, render: Duration, stages: [f64; 3]) {
+        self.tally.render += render;
+        for (sum, part) in self.tally.stages.iter_mut().zip(stages) {
+            *sum += part;
+        }
+    }
+
+    /// Adds one picture's parts to the turn. Answers whether it is the first picture of `node` (and says so in `Every` mode only).
+    pub fn painted(&mut self, node: Nid, parts: &Painted) -> Option<FirstPaint> {
+        self.tally.render += parts.render;
+        self.tally.write += parts.write;
+        self.tally.write_cpu += parts.write_cpu;
+        for (sum, part) in self.tally.stages.iter_mut().zip(parts.stages) {
+            *sum += part;
+        }
+        self.tally.painted += 1;
+        self.tally.pixels += parts.pixels;
+        self.tally.pixels_written += parts.picture;
+        (self.mode == Mode::Every && self.seen.insert(node)).then_some(FirstPaint {
+            render: parts.render,
+            write: parts.write,
+            stages: parts.stages,
+            pixels: parts.pixels,
+        })
+    }
+
+    /// Marks the end of a turn: the line to log and what it is over (`Over::Nothing` for a turn that is only worth a line in
+    /// `Every` mode), or `None` for a turn that is not worth one.
+    pub fn end(&mut self) -> Option<(Over, String)> {
+        let (started, cpu_started) = self.turn.take()?;
+        let wall = started.elapsed();
+        let cpu = thread_cpu().saturating_sub(cpu_started);
+        let paint_cpu = cpu.saturating_sub(self.tally.write_cpu);
+        let allowed = Duration::from_secs_f64(
+            (self.write_ms_per_mpx * self.tally.pixels_written as f64 / 1e6 + 1.0) / 1000.0,
+        );
+        let over = if paint_cpu > self.budget {
+            Over::Turn
+        } else if self.tally.write_cpu > allowed {
+            Over::Write
+        } else {
+            Over::Nothing
+        };
+        let worth = over != Over::Nothing || (self.mode == Mode::Every && self.tally.painted > 0);
+        if !worth {
+            return None;
+        }
+        let tally = &self.tally;
+        let (stage, calls) = crate::gnoblin_stage::take_calls();
+        let pump = take_pump();
+        let micros = |d: Duration| d.as_micros();
+        let ms = |v: f64| (v * 1000.0) as u64;
+        let other =
+            wall.saturating_sub(tally.render + stage + tally.parts.iter().sum::<Duration>());
+        let line = format!(
+            "total_us={} cpu_us={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} write_cpu_us={} stage_us={} stage_calls={} events_us={} reconcile_us={} deadlines_us={} requests_us={} tick_us={} build_us={} apply_us={} fonts_us={} measure_us={} other_us={} painted={} pixels={}",
+            micros(wall),
+            micros(cpu),
+            micros(tally.render),
+            ms(tally.stages[0]),
+            ms(tally.stages[1]),
+            ms(tally.stages[2]),
+            micros(tally.write),
+            micros(tally.write_cpu),
+            micros(stage),
+            calls,
+            micros(tally.parts[0]),
+            micros(tally.parts[1]),
+            micros(tally.parts[2]),
+            micros(tally.parts[3]),
+            micros(tally.parts[4]),
+            ms(pump[0]),
+            ms(pump[1]),
+            ms(pump[2]),
+            ms(pump[3]),
+            micros(other),
+            tally.painted,
+            tally.pixels,
+        );
+        Some((over, line))
+    }
+
+    /// Sets the budget, for a test that needs a turn to pass it.
+    pub fn set_budget(&mut self, budget: Duration) {
+        self.budget = budget;
+    }
+
+    /// Sets how much CPU time a write may take for each million pixels, for a test whose fake compositor and contents are slower.
+    pub fn set_write_budget(&mut self, ms_per_mpx: f64) {
+        self.write_ms_per_mpx = ms_per_mpx;
+    }
+
+    /// The thread's CPU time since the turn began, zero between turns: what the turn's slice is counted in, so that a loaded
+    /// machine does not cut turns short.
+    pub fn elapsed(&self) -> Duration {
+        self.turn
+            .map_or(Duration::ZERO, |(_, cpu)| thread_cpu().saturating_sub(cpu))
+    }
+
+    /// The budget.
+    pub fn budget(&self) -> Duration {
+        self.budget
+    }
+}
+
+/// The first picture a node was given.
+#[derive(Clone, Copy, Debug)]
+pub struct FirstPaint {
+    render: Duration,
+    write: Duration,
+    stages: [f64; 3],
+    pixels: u64,
+}
+
+impl FirstPaint {
+    /// The line for the log.
+    pub fn line(&self, node: Nid) -> String {
+        format!(
+            "node={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} pixels={}",
+            node.0,
+            self.render.as_micros(),
+            (self.stages[0] * 1000.0) as u64,
+            (self.stages[1] * 1000.0) as u64,
+            (self.stages[2] * 1000.0) as u64,
+            self.write.as_micros(),
+            self.pixels,
+        )
+    }
+}
+
+/// The calling thread's CPU time so far.
+pub fn thread_cpu() -> Duration {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    Duration::new(now.tv_sec.unsigned_abs(), now.tv_nsec.unsigned_abs() as u32)
+}
+
+/// Starts the content library's own stage timers (layout, paint, comparison), when there is one.
+pub fn time_stages() {
+    #[cfg(feature = "embed")]
+    bingux_ui::embed::time_frame_stages();
+}
+
+/// The passes of the content library's pumps since the last call, in milliseconds: building the tree, applying it, fonts, layout.
+pub fn take_pump() -> [f64; 4] {
+    #[cfg(feature = "embed")]
+    {
+        let stages = bingux_ui::embed::take_pump_stages();
+        [
+            stages.build_ms,
+            stages.apply_ms,
+            stages.fonts_ms,
+            stages.measure_ms,
+        ]
+    }
+    #[cfg(not(feature = "embed"))]
+    [0.0; 4]
+}
+
+/// Layout, paint and comparison times since the last call, in milliseconds.
+pub fn take_stages() -> [f64; 3] {
+    #[cfg(feature = "embed")]
+    {
+        let stages = bingux_ui::embed::take_frame_stages();
+        [
+            stages.layout_ms.iter().sum(),
+            stages.paint_ms.iter().sum(),
+            stages.compare_ms.iter().sum(),
+        ]
+    }
+    #[cfg(not(feature = "embed"))]
+    [0.0; 3]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spin(time: Duration) {
+        let until = thread_cpu() + time;
+        while thread_cpu() < until {
+            std::hint::spin_loop();
+        }
+    }
+
+    #[test]
+    fn a_turn_over_the_budget_is_reported_with_where_the_time_went() {
+        let mut timing = Timing::from_env();
+        timing.set_budget(Duration::from_millis(5));
+        timing.begin();
+        spin(Duration::from_millis(12));
+        let (over, line) = timing
+            .end()
+            .expect("a turn that is over its budget is reported");
+        assert_eq!(over, Over::Turn);
+        for field in [
+            "total_us=",
+            "cpu_us=",
+            "render_us=",
+            "layout_us=",
+            "paint_us=",
+            "compare_us=",
+            "write_us=",
+            "write_cpu_us=",
+            "stage_us=",
+            "stage_calls=",
+            "events_us=",
+            "reconcile_us=",
+            "deadlines_us=",
+            "requests_us=",
+            "tick_us=",
+            "other_us=",
+            "painted=",
+            "pixels=",
+        ] {
+            assert!(line.contains(field), "the line says {field}: {line}");
+        }
+    }
+
+    #[test]
+    fn a_turn_under_the_budget_is_not_reported_unless_every_turn_is_asked_for() {
+        let mut timing = Timing::from_env();
+        timing.set_budget(Duration::from_secs(5));
+        timing.begin();
+        spin(Duration::from_millis(1));
+        assert!(timing.end().is_none() || timing.mode == Mode::Every);
+    }
+
+    #[test]
+    fn a_write_is_judged_by_its_own_budget_and_not_by_the_turns() {
+        let mut timing = Timing::from_env();
+        timing.set_budget(Duration::from_millis(5));
+        timing.begin();
+        let node = Nid(1);
+        // 12 ms of CPU in a write of one million pixels is over 7 ms: a slow write, and the turn's own CPU time is not.
+        spin(Duration::from_millis(12));
+        timing.painted(
+            node,
+            &Painted {
+                write: Duration::from_millis(12),
+                write_cpu: Duration::from_millis(12),
+                pixels: 1_000_000,
+                picture: 1_000_000,
+                ..Painted::default()
+            },
+        );
+        let (over, _) = timing.end().expect("reported");
+        assert_eq!(over, Over::Write);
+    }
+}

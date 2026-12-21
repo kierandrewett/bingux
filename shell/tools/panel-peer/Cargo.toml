@@ -7,9 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-[[bin]]
-name = "bingux-test-panel-peer"
-path = "src/main.rs"
+[lib]
+name = "bingux_test_panel_peer"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
 
 [dependencies]
 gnoblin.workspace = true

@@ -20,7 +20,7 @@ import time
 
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from bxdesktop.metricsfeed import MetricsFeed
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -37,8 +37,8 @@ DIFFERENCES: list[str] = []
 
 @pytest.fixture(scope="module")
 def binaries(plugin_stack):
-    bar = plugin_stack.shell_binary("bingux-shell-top-bar")
-    peer = plugin_stack.shell_binary("bingux-test-panel-peer")
+    bar = plugin_stack.shell_plugin("bingux-shell-top-bar")
+    peer = plugin_stack.shell_plugin("bingux-test-panel-peer")
     if bar is None or peer is None:
         pytest.skip(
             "bingux-shell-top-bar or bingux-test-panel-peer is not built: `cargo build --manifest-path shell/Cargo.toml` "
@@ -67,8 +67,8 @@ class Launcher:
                 renderer=self.config.getoption("--renderer"),
                 plugins=(
                     Block("safe-areas", switch=True),
-                    program_plugin("top-bar", bar),
-                    program_plugin("panel-peer", peer),
+                    native_plugin("top-bar", bar),
+                    native_plugin("panel-peer", peer),
                 ),
             ),
             services=(),

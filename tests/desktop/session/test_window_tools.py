@@ -32,7 +32,7 @@ import numpy as np
 import pytest
 from bxdesktop import Session
 from bxdesktop.imaging import Box, Screenshot, Word, centre, ocr_available
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = [
     pytest.mark.needs_gnoblin,
@@ -56,7 +56,7 @@ DIALOG_WIDTH = 420
 
 @pytest.fixture
 def binary(plugin_stack):
-    program = plugin_stack.shell_binary("bingux-shell-window-tools")
+    program = plugin_stack.shell_plugin("bingux-shell-window-tools")
     if program is None:
         pytest.skip(
             "bingux-shell-window-tools is not built: `cargo build --manifest-path shell/Cargo.toml -p bingux-shell-window-tools`"
@@ -77,7 +77,7 @@ def start(request, plugin_stack, artifact_root, binary):
                 Block("window-menu", switch=False),
                 Block("alerts", switch=False),
                 Block("window-management", (("check-alive-timeout", 1500),)),
-                program_plugin("window-tools", binary),
+                native_plugin("window-tools", binary),
             ),
         )
         label = f"window-tools-{request.node.name}"

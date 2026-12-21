@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image
 
 BUS = "org.freedesktop.Notifications"
@@ -36,10 +36,10 @@ COPY = ("Files", "folder", "Copy complete", "3 files copied")
 
 
 def start(stack: Stack, out: Path, renderer: str) -> Session:
-    binary = stack.shell_binary("bingux-shell-notifications")
+    binary = stack.shell_plugin("bingux-shell-notifications")
     config = SessionConfig(
         renderer=renderer,
-        plugins=(program_plugin("bingux-notifications", binary),),
+        plugins=(native_plugin("bingux-notifications", binary),),
         blocks=(Block("notification-toasts", switch=False),),
     )
     session = Session(stack, out / "session", name="notifications", desktop="plugins", config=config, services=())

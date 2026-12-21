@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use std::collections::BTreeSet;
+
 use bingux_shell_host::ready::Ready;
 use bingux_shell_host::{
     Attach, Caps, Content, Curve, Damage, Frame, Handle, Input, Motion, Rect, Waker, Zoom,
@@ -83,6 +85,10 @@ pub struct Shared {
     /// output.
     ready: Option<Ready>,
     reporting: Option<Reporting>,
+    /// The tiles of each layer, by their place (whole logical pixels).
+    tiles: [BTreeSet<(i64, i64)>; 2],
+    /// Which tiles of each layer have drawn which version of its picture.
+    drawn: [(u64, BTreeSet<(i64, i64)>); 2],
 }
 
 /// The shared state of one output.
@@ -97,8 +103,10 @@ impl Shared {
         backend: Rc<dyn Backend>,
         ready: Option<Ready>,
     ) -> Self {
+        let mut stage = Stage::new(output, base);
+        stage.set_gated(true);
         Self {
-            stage: Stage::new(output, base),
+            stage,
             handle: None,
             waker: None,
             backend,
@@ -107,6 +115,8 @@ impl Shared {
             now: Instant::now(),
             ready,
             reporting: None,
+            tiles: [BTreeSet::new(), BTreeSet::new()],
+            drawn: [(0, BTreeSet::new()), (0, BTreeSet::new())],
         }
     }
 
@@ -175,6 +185,7 @@ impl Shared {
                 told: Told::Nothing,
             });
         }
+        self.tiles[layer].insert(tile_key(attach.tile));
         self.stage.set_nodes(
             layer,
             Nodes {
@@ -183,6 +194,21 @@ impl Shared {
             },
         );
         self.apply();
+    }
+
+    /// A tile of `layer` drew `version` of the picture, and the host writes it right after. When every tile has, the layer's reveal
+    /// may start.
+    fn tile_drawn(&mut self, layer: usize, tile: (i64, i64), version: u64) {
+        let (seen, drawn) = &mut self.drawn[layer];
+        if *seen != version {
+            *seen = version;
+            drawn.clear();
+        }
+        drawn.insert(tile);
+        if self.tiles[layer].is_subset(drawn) {
+            self.stage.painted(layer, version, self.now);
+            self.apply();
+        }
     }
 
     /// The pixels of the output at `scale`: what every picture is decoded at.
@@ -253,13 +279,34 @@ impl Content for TileContent {
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
-        let shared = self.shared.borrow();
-        let layer = shared.stage.layer(self.layer);
-        let key = (layer.version, (frame.width(), frame.height()));
+        let version = self.shared.borrow().stage.layer(self.layer).version;
+        let key = (version, (frame.width(), frame.height()));
         if self.drawn == Some(key) {
             return Damage::none();
         }
         self.drawn = Some(key);
+        let damage = self.draw(frame);
+        self.shared
+            .borrow_mut()
+            .tile_drawn(self.layer, tile_key(self.tile), version);
+        damage
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        self.shared.borrow_mut().waker = Some(waker);
+    }
+}
+
+/// A tile's place, as a key.
+fn tile_key(tile: Rect) -> (i64, i64) {
+    (tile.x.round() as i64, tile.y.round() as i64)
+}
+
+impl TileContent {
+    /// Copies this tile's piece of the layer's picture into `frame`.
+    fn draw(&self, frame: &mut Frame) -> Damage {
+        let shared = self.shared.borrow();
+        let layer = shared.stage.layer(self.layer);
         let (frame_width, frame_height) = (frame.width() as usize, frame.height() as usize);
         let rows = frame.rows_mut();
         rows.fill(0);
@@ -277,9 +324,5 @@ impl Content for TileContent {
             }
         }
         Damage::full(frame)
-    }
-
-    fn set_waker(&mut self, waker: Waker) {
-        self.shared.borrow_mut().waker = Some(waker);
     }
 }
