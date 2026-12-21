@@ -2,27 +2,27 @@
 
 Bingux supplies one lock-screen client. Gnoblin exposes secure
 `ext-session-lock-v1` support; it does not choose a locker or own idle policy.
-Hyprlock and other conforming clients remain valid alternatives. Bingux uses
-Quickshell's `WlSessionLock`, which creates a real session-lock surface for
-every Wayland output, not a layer-shell or regular window.
+Hyprlock and other conforming clients remain valid alternatives. Bingux's is
+`shell/lock`, a Rust program that draws with bingux-ui on a real session-lock
+surface for every Wayland output (`bingux_ui::session_lock`), not a
+layer-shell or regular window.
 
 ## Lifecycle
 
-`/usr/bin/bingux-lock` starts the independent Quickshell client. It has no
-broker token, D-Bus authority, or policy channel. It requests the Wayland lock
-and creates a lock surface for each output. `WlSessionLock.secure` becomes true
-only when Quickshell receives the compositor's confirmation that every output
-is covered.
+`/usr/bin/bingux-lock` is the independent lock client. It has no broker token,
+D-Bus authority, or policy channel. It requests the Wayland lock and creates a
+lock surface for each output, also for one that appears while the lock is held.
+A password is accepted only after the compositor's `locked` event, which
+confirms that every output is covered.
 
 On authentication success the screen plays its exit (controls fade, the
-wallpaper pushes in) and only then calls `finish()`, which requests
-`unlock_and_destroy` and queues `wl_display.sync` on Quickshell's existing
-Wayland connection. The callback is ordered after the unlock request, so it
-proves the compositor processed that request before the client exits. A
-failed sync is never replaced with a timer: the client remains alive because
-it lacks completion proof. Quickshell maps the protocol's compositor-sent
-`finished` event to `secure=false`; an externally finished lock exits then. A
-lock-client crash while locked must leave the compositor locked and blanked.
+wallpaper pushes in) and only then sends `unlock_and_destroy`, followed by a
+`wl_display.sync` on a queue of its own. The callback is ordered after the unlock
+request, so it proves the compositor processed that request before the client
+exits. A failed sync is never replaced with a timer: the client remains alive
+because it lacks completion proof. The compositor's `finished` event, which
+ends a lock it did not grant or no longer holds, ends the client at once. A
+lock-client crash while locked leaves the compositor locked and blanked.
 
 The packaged `bingux-lock.service` has no `[Install]` section and is not a
 dependency of `bingux.target`. `bingux-statusd`, which already holds the
@@ -36,13 +36,22 @@ running there is no subscriber, and `gnoblinctl session lock` fails with
 
 ## Authentication
 
-`LockAuthentication.qml` uses Quickshell's asynchronous `PamContext`,
-configured as `bingux-lock`. It renders PAM's actual sequence of messages and
+The client runs the PAM conversation itself (`crates/pam`, `shell/lock/src/model.rs`
+for what the screen does in each state), configured as `bingux-lock`. The PAM library
+is opened when a conversation starts, on a thread of its own, so a build needs no PAM
+headers and a stack that waits (a fingerprint reader) never stalls the screen. The
+typed answer is one buffer that is overwritten when it is sent, when the keyboard
+leaves the lock, when a new prompt arrives and when the program ends; it is never in
+the drawn tree, a log, an argument or the environment. It renders PAM's actual sequence of messages and
 accepts both visible and hidden responses, so password changes, one-time codes
 and other multi-prompt stacks work without assuming a single password prompt.
 Responses are cleared immediately and never logged. When fprintd reports an
 enrolled finger, a second, fingerprint-only conversation (`bingux-lock-fingerprint`)
 runs beside the password one; either method unlocks.
+
+A test build (`--features test-pam-dir`) reads its services from a directory named by
+`BINGUX_LOCK_TEST_PAM_DIR`. The program that is installed is built without it, so the
+environment cannot choose the stack that decides who may unlock.
 
 The Fedora RPM installs `/etc/pam.d/bingux-lock` as a `%config(noreplace)`
 file containing `auth include system-auth` and `account include system-auth` (the program runs `pam_acct_mgmt` after the
@@ -172,8 +181,7 @@ provide a portable Gnoblin lock-before-suspend path. A future Bingux-owned
 policy service must wait for a compositor-confirmed locked state before it
 claims that guarantee.
 
-The example starts `bingux-lock` directly. Its launcher execs Quickshell, so
-`pgrep -x bingux-lock` would not reliably identify an existing lock client. If
+The example starts `bingux-lock` directly. If
 an idle listener starts a second client while one lock is active, the
 `ext-session-lock-v1` compositor rejects that request with `finished`; the
 second client exits without affecting the active lock.
@@ -186,6 +194,6 @@ content unavailable once it emits `locked`. The client must not be replaced
 with a layer-shell surface: that only draws above ordinary windows and does
 not secure input or hide the underlying session.
 
-Quickshell 0.2.1 provides the API used here. Quickshell 0.3.1 also contains
-session-lock fixes for sleep, wake, DPMS and output changes, so upgrade before
-enabling this on systems which can take that version.
+`bingux_ui::session_lock` makes a lock surface again when an output's size or integer
+scale changes and makes one for an output that appears while the lock is held. The
+scale is the output's integer scale.

@@ -1,0 +1,14 @@
+//! The Bingux lock screen: an `ext-session-lock-v1` client that draws the screen with bingux-ui and checks the password with
+//! PAM in this process.
+//!
+//! - [`model`]: what the screen says and does in each state of the authentication, with no I/O.
+//! - [`app`]: the program: the PAM conversations, the typed secret, the account and the clock, wired to the screen.
+//! - [`osd`]: the volume card and the keys that change the volume.
+//! - [`account`] and [`clock`]: what the screen shows about the user and the time.
+
+pub mod account;
+pub mod app;
+pub mod clock;
+pub mod indicators;
+pub mod model;
+pub mod osd;

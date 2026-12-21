@@ -1,0 +1,37 @@
+//! `bingux-lock`: takes the session lock and shows the lock screen until the account's password is accepted.
+//!
+//! The compositor keeps the session locked and blank if this program ends any other way.
+
+use bingux_lock::app::{Lock, Settings};
+use bingux_ui::embed::Appearance;
+use bingux_ui::session_lock::run;
+
+/// `BINGUX_SOFTWARE_RENDERING=1` draws the flat look with no motion, as the shell does on a renderer without effects.
+fn software_rendering() -> bool {
+    std::env::var("BINGUX_SOFTWARE_RENDERING").is_ok_and(|value| value == "1")
+}
+
+/// The directory of PAM services a test build reads instead of the system's.
+#[cfg(feature = "test-pam-dir")]
+fn pam_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("BINGUX_LOCK_TEST_PAM_DIR").map(std::path::PathBuf::from)
+}
+
+#[cfg(not(feature = "test-pam-dir"))]
+fn pam_dir() -> Option<std::path::PathBuf> {
+    None
+}
+
+fn main() {
+    let flat = software_rendering();
+    let mut appearance = Appearance::default();
+    appearance.reduced_motion |= flat;
+    let lock = Lock::new(Settings {
+        flat,
+        pam_dir: pam_dir(),
+    });
+    if let Err(error) = run(lock, appearance) {
+        eprintln!("bingux-lock: {error}");
+        std::process::exit(1);
+    }
+}
