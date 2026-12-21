@@ -361,7 +361,10 @@ def test_the_pictures_are_the_windows_own_colours(request, start):
         request.applymarker(
             pytest.mark.xfail(
                 strict=True,
-                reason="Gnoblin's software renderer draws a view of a window about gamma 2.2 darker than the window",
+                reason=(
+                    "Gnoblin's software renderer draws a view of a window about gamma 2.2 darker than the window: "
+                    "https://github.com/kierandrewett/gnoblin/issues/892"
+                ),
             )
         )
     session = start()
