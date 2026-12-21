@@ -159,6 +159,16 @@ fn hardware_of(value: &Value) -> Option<Hardware> {
                     .ok()?,
                 name: text(process.get("name"), 4096)?,
                 command: text(process.get("executable"), 4096).unwrap_or_default(),
+                argv: process
+                    .get("argv")
+                    .and_then(Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .take(512)
+                            .filter_map(|arg| text(Some(arg), 8192))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 cpu: non_negative(process.get("cpuPercent"))?.unwrap_or(0.0),
                 memory: number(process.get("memoryBytes")?).filter(|n| *n >= 0.0)?,
                 disk_read: 0.0,

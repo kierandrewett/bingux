@@ -22,10 +22,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::late_waker::LateWaker;
 use crate::content::{Attach, Content, Cursor, Damage, Frame, Input};
 use crate::curve::Curve;
 use crate::input::InputState;
+use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
 use crate::stage::{Event, GrabId, GrabScope, Level, Nid, OutputInfo, Picture, Stage, Timed, Val};
@@ -352,12 +352,15 @@ enum Request {
     },
 }
 
+/// The flag a queued request sets and the call that asks the plugin thread for a turn.
+type QueueWake = (Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>);
+
 struct Queue {
     requests: Vec<Request>,
     next_popup: u32,
     /// Asks the plugin thread for a turn when a request is queued outside one (from a timer or an event callback): the flag
     /// coalesces asks and the shell clears it when it has served the queue.
-    wake: Option<(Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>)>,
+    wake: Option<QueueWake>,
     /// The outputs as the shell last read them, for [`Handle::output`].
     outputs: Vec<OutputInfo>,
 }

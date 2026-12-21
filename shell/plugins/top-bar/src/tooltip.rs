@@ -33,6 +33,8 @@ struct State {
     card: Option<PopupId>,
     /// Where the bubble hangs from, in the output's coordinates.
     anchor: AnchorRect,
+    /// Whether the bubble goes over its control (a row of a list) rather than under it.
+    above: bool,
     /// The bubble's size as it last measured itself.
     size: (f32, f32),
     /// Counts hides, so a card that came back is not closed by the fade of the one before.
@@ -60,6 +62,7 @@ impl Tooltips {
                 card: None,
                 anchor: AnchorRect::default(),
                 size: (0.0, 0.0),
+                above: false,
                 generation: 0,
                 armed: None,
             })),
@@ -150,11 +153,13 @@ impl Tooltips {
     }
 
     fn show(&self, anchor: AnchorRect, tip: Tip) {
+        let above = tip.above;
         let mut shown = self.model.tip;
         shown.set(TipView { tip, shown: true });
         let mut state = self.inner.borrow_mut();
         state.generation += 1;
         state.anchor = anchor;
+        state.above = above;
         if state.card.is_some() {
             drop(state);
             self.reposition();
@@ -168,7 +173,12 @@ impl Tooltips {
         } else {
             FIRST_SIZE
         };
-        let at = position(&place.output_rect(), anchor, (size.0 as f32, size.1 as f32));
+        let at = position(
+            &place.output_rect(),
+            anchor,
+            (size.0 as f32, size.1 as f32),
+            above,
+        );
         let mut spec = PopupSpec::new("bingux-bar-tooltip", Rect::new(at.0, at.1, 0.0, 0.0), size);
         spec.rect = Some(Rect::new(at.0, at.1, size.0, size.1));
         spec.free = true;
@@ -190,9 +200,13 @@ impl Tooltips {
     }
 
     fn update(&self, anchor: AnchorRect, tip: Tip) {
+        let above = tip.above;
         let mut shown = self.model.tip;
         shown.set(TipView { tip, shown: true });
-        self.inner.borrow_mut().anchor = anchor;
+        let mut state = self.inner.borrow_mut();
+        state.anchor = anchor;
+        state.above = above;
+        drop(state);
         self.reposition();
     }
 
@@ -238,7 +252,7 @@ impl Tooltips {
         } else {
             (FIRST_SIZE.0 as f32, FIRST_SIZE.1 as f32)
         };
-        let at = position(&place.output_rect(), state.anchor, size);
+        let at = position(&place.output_rect(), state.anchor, size, state.above);
         place
             .handle
             .resize_popup(card, (f64::from(size.0), f64::from(size.1)));
@@ -247,9 +261,15 @@ impl Tooltips {
     }
 }
 
-/// Where the card's top left goes, in global logical pixels (`BarTooltip.qml`: centred, 8 px under, kept 8 px inside).
-pub fn position(output: &Rect, anchor: AnchorRect, bubble: (f32, f32)) -> (f64, f64) {
-    let (x, y) = anchor.tooltip_position(bubble, (output.width as f32, output.height as f32));
+/// Where the card's top left goes, in global logical pixels (`BarTooltip.qml`: centred, 8 px under, kept 8 px inside), or over
+/// the control when `above`.
+pub fn position(output: &Rect, anchor: AnchorRect, bubble: (f32, f32), above: bool) -> (f64, f64) {
+    let surface = (output.width as f32, output.height as f32);
+    let (x, y) = if above {
+        anchor.tooltip_position_above(bubble, surface)
+    } else {
+        anchor.tooltip_position(bubble, surface)
+    };
     (output.x + f64::from(x), output.y + f64::from(y))
 }
 
@@ -264,12 +284,16 @@ fn bubble_content(model: Model, measured: Rc<Cell<(f32, f32)>>) -> EmbedContent 
                     .on_sized(move |event: Event<SizedEventData>| {
                         measured.set((event.area.width(), event.area.height()));
                     })
-                    .child(
-                        tooltip_bubble(view.tip.text)
+                    .child({
+                        let bubble = tooltip_bubble(view.tip.text)
                             .supporting(view.tip.supporting)
                             .details(view.tip.details)
-                            .shown(view.shown),
-                    ),
+                            .shown(view.shown);
+                        match view.tip.max_width {
+                            Some(width) => bubble.max_width_px(width),
+                            None => bubble,
+                        }
+                    }),
             )
         },
         (FIRST_SIZE.0 as f32, FIRST_SIZE.1 as f32),

@@ -43,6 +43,8 @@ pub struct Tips {
     due: Option<Instant>,
     /// When the last tooltip went.
     hidden_at: Option<Instant>,
+    /// When the tooltip on show goes by itself (its tip's timeout), if it has one.
+    expires: Option<Instant>,
 }
 
 impl Tips {
@@ -94,6 +96,7 @@ impl Tips {
         }
         self.wanted = None;
         self.due = None;
+        self.expires = None;
         if self.shown.take().is_some() {
             self.hidden_at = Some(now);
             vec![Change::Hide]
@@ -111,8 +114,16 @@ impl Tips {
         }
     }
 
-    /// Time passed: shows the tooltip that is due.
+    /// Time passed: shows the tooltip that is due, and takes down the one whose time is up.
     pub fn tick(&mut self, now: Instant) -> Vec<Change> {
+        if self.expires.is_some_and(|at| at <= now) {
+            // The tooltip stays wanted, so the same hover does not bring it back.
+            self.expires = None;
+            if self.shown.take().is_some() {
+                self.hidden_at = Some(now);
+                return vec![Change::Hide];
+            }
+        }
         let Some(due) = self.due else {
             return Vec::new();
         };
@@ -137,13 +148,17 @@ impl Tips {
                 tip: wanted.tip.clone(),
             }
         };
+        self.expires = wanted.tip.timeout.map(|timeout| now + timeout);
         self.shown = Some(wanted);
         vec![change]
     }
 
     /// When to call [`tick`](Self::tick) next.
     pub fn next_wake(&self) -> Option<Instant> {
-        self.due
+        match (self.due, self.expires) {
+            (Some(due), Some(expires)) => Some(due.min(expires)),
+            (due, expires) => due.or(expires),
+        }
     }
 
     /// The control whose tooltip is wanted now: the pointer is on it and nothing has withdrawn the tooltip.
@@ -168,6 +183,32 @@ mod tests {
             width: 48.0,
             height: 32.0,
         }
+    }
+
+    #[test]
+    fn a_tooltip_with_a_timeout_goes_by_itself_and_the_same_hover_does_not_bring_it_back() {
+        let start = Instant::now();
+        let mut tips = Tips::new();
+        let tip = Tip::new("row").timeout(Some(Duration::from_secs(8)));
+        tips.request(Source::Row("a".into()), anchor(0.0), tip.clone(), start);
+        let shown = tips.tick(start + DELAY);
+        assert!(matches!(shown.as_slice(), [Change::Show { .. }]));
+        assert_eq!(
+            tips.next_wake(),
+            Some(start + DELAY + Duration::from_secs(8))
+        );
+        assert_eq!(
+            tips.tick(start + DELAY + Duration::from_secs(8)),
+            [Change::Hide]
+        );
+        assert!(!tips.is_shown());
+        let again = tips.request(
+            Source::Row("a".into()),
+            anchor(0.0),
+            tip,
+            start + Duration::from_secs(20),
+        );
+        assert!(again.is_empty(), "still the same hover");
     }
 
     #[test]

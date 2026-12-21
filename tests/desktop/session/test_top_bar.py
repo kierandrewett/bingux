@@ -399,3 +399,58 @@ def test_a_tooltip_whose_words_change_while_the_pointer_rests_shows_the_new_ones
     session.wait_until(changed, 6, "the tooltip to say 3 unread notifications", interval=0.2)
     session.screenshot("bell-tooltip-3")
     session.log_report().assert_clean()
+
+
+# ---- the metrics popup's pages ----------------------------------------------------------------------------------------------
+
+UNITS = (
+    '[{"unit":"alpha.service","description":"Alpha daemon","sub":"running"},'
+    '{"unit":"beta.service","description":"Beta job","sub":"failed"},'
+    '{"unit":"gamma.service","description":"Gamma helper","sub":"dead"}]'
+)
+
+
+def fake_systemctl(session: Session) -> None:
+    """A `systemctl` that lists three units and records every other call in `/tmp/systemctl.log`."""
+    fake_program(
+        session,
+        "systemctl",
+        "case \"$*\" in\n"
+        f"*list-units*) echo '{UNITS}' ;;\n"
+        "*) echo \"$@\" >> /tmp/systemctl.log ;;\nesac",
+    )
+
+
+def systemctl_calls(session: Session) -> list[str]:
+    log = session.root / "tmp" / "systemctl.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def find_on_screen(session: Session, phrase: str, region=None, timeout: float = 15.0):
+    """The box of `phrase` on the screen once it can be read there."""
+
+    def found():
+        return session.capture().find_text(phrase, region)
+
+    return session.wait_until(found, timeout, f"{phrase!r} on the screen", interval=0.5)
+
+
+def open_page(session: Session, page: str):
+    """Opens the metrics popup, if it is not open, and chooses its `page` tab. Returns the popup's box found by OCR of the tab."""
+    box = find_on_screen(session, page, (0, BAR_HEIGHT, width_of(session), 200))
+    session.click(box[0] + (box[2] - box[0]) // 2, box[1] + (box[3] - box[1]) // 2, settle=0.8)
+    return box
+
+
+def test_the_metrics_popup_has_the_overview_processes_and_services_pages(start):
+    session = start()
+    fake_systemctl(session)
+    open_popup(session, "metrics", "popup-metrics-overview")
+    for page in ("Processes", "Services"):
+        before = session.capture()
+        open_page(session, page)
+        shot = session.settled(below_bar(session), quiet=0.8)
+        session.screenshot(f"popup-metrics-{page.lower()}")
+        assert shot.changed_fraction(before, below_bar(session)) > 0.01, f"the {page} page replaces the overview"
+    find_on_screen(session, "alpha.service")
+    session.log_report().assert_clean()

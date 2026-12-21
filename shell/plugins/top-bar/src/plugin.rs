@@ -57,6 +57,8 @@ pub struct Plugin {
     monitors_file: Option<std::path::PathBuf>,
     services: crate::services::Handle,
     process_actions: crate::process_action::Handle,
+    /// The desktop entries, once the worker has read them.
+    applications: std::sync::mpsc::Receiver<Vec<bingux_ui::platform::apps::DesktopEntry>>,
     /// When the confirmation of a finished action goes (four seconds after it came).
     status_until: std::cell::Cell<Option<std::time::Instant>>,
 }
@@ -87,6 +89,7 @@ impl Plugin {
             monitors_file,
             services: crate::services::start(wake),
             process_actions: crate::process_action::start(wake),
+            applications: crate::applications::start(wake),
             status_until: std::cell::Cell::default(),
             areas: RefCell::default(),
             output: RefCell::default(),
@@ -120,8 +123,15 @@ impl Plugin {
     /// Says the tooltip's words again if they changed while the pointer rests: the QML tooltip's text is a binding, so the bubble
     /// shows what the control would say now.
     pub fn refresh_tip(&self) {
-        if let Some(slot) = self.tooltips.watching() {
-            Actions::hover(self, slot, true);
+        match self.tooltips.watching() {
+            // A row's words come with its hover; the tooltip goes with the popup that held the row.
+            Some(slot @ Slot::Row(_)) => {
+                if !self.popups.is_open(Panel::Metrics) {
+                    self.tooltips.release(slot);
+                }
+            }
+            Some(slot) => Actions::hover(self, slot, true),
+            None => {}
         }
     }
 
@@ -218,11 +228,13 @@ impl Plugin {
         if confirmed {
             // The confirmation goes by itself: one timer, set when it appears.
             let me = self.me.clone();
-            let _ = self.host.after(STATUS_SHOWN.as_millis() as u32 + 20, move |_| {
-                if let Some(plugin) = me.upgrade() {
-                    plugin.drain_services();
-                }
-            });
+            let _ = self
+                .host
+                .after(STATUS_SHOWN.as_millis() as u32 + 20, move |_| {
+                    if let Some(plugin) = me.upgrade() {
+                        plugin.drain_services();
+                    }
+                });
         }
     }
 
@@ -231,6 +243,15 @@ impl Plugin {
         for said in self.process_actions.drain() {
             let mut note = self.hub.model.process_note;
             note.set(said);
+            self.hub.wake();
+        }
+    }
+
+    /// Takes the desktop entries the worker read, for the icons and names of the Processes page.
+    pub fn drain_applications(&self) {
+        for entries in self.applications.try_iter() {
+            let mut state = self.hub.model.applications;
+            state.set(crate::applications::Applications::new(&entries));
             self.hub.wake();
         }
     }
@@ -596,6 +617,25 @@ impl Actions for Plugin {
         }
     }
 
+    fn row_tip(&self, row: Option<(String, AnchorRect, crate::ui::Tip)>) {
+        let Some((key, anchor, tip)) = row else {
+            if let Some(slot @ Slot::Row(_)) = self.tooltips.watching() {
+                self.tooltips.release(slot);
+            }
+            return;
+        };
+        // The row is in the card's coordinates; the tooltip card is placed in the output's.
+        let (Some(card), Some(output)) = (self.popups.origin(), self.popups.output()) else {
+            return;
+        };
+        let anchor = AnchorRect {
+            x: anchor.x + (card.0 - output.x) as f32,
+            y: anchor.y + (card.1 - output.y) as f32,
+            ..anchor
+        };
+        self.tooltips.request(Slot::Row(key), anchor, tip);
+    }
+
     fn tray_click(&self, key: &str, click: TrayClick) {
         use crate::tray::Command;
         let slot = Slot::Tray(key.to_owned());
@@ -756,10 +796,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         ),
     }
     let take = {
-        let feed = crate::system::start(
-            crate::system::Controls::from_names(&config.controls),
-            &wake,
-        );
+        let feed =
+            crate::system::start(crate::system::Controls::from_names(&config.controls), &wake);
         let metrics = crate::metrics::start(
             crate::metrics::socket_path(std::env::var("XDG_RUNTIME_DIR").ok().as_deref()),
             &wake,
@@ -770,6 +808,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         // What the workers made is read when they wake the loop, never on a timer.
         move || {
             plugin.drain_tray();
+            plugin.drain_applications();
             plugin.drain_calendar();
             plugin.drain_services();
             plugin.drain_process_actions();
@@ -785,7 +824,9 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     // The two timers the QML has: the chart's end moves every two seconds, and the Services page reads again every ten.
     {
         let hub = hub.clone();
-        host.every(2000, move |_| crate::sources::MetricsIngest::tick(&hub, now_ms()))?;
+        host.every(2000, move |_| {
+            crate::sources::MetricsIngest::tick(&hub, now_ms())
+        })?;
         let plugin = plugin.clone();
         host.every(10_000, move |_| plugin.refresh_services())?;
     }

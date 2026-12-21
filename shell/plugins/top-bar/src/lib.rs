@@ -11,6 +11,7 @@
 //!
 //! The behaviour is documented in `design/surfaces/top-bar.md`.
 
+pub mod applications;
 pub mod calendar;
 pub mod calendar_state;
 pub mod clock;
@@ -21,11 +22,11 @@ pub mod metrics;
 pub mod model;
 pub mod plugin;
 pub mod popups;
-pub mod services;
 pub mod preferences;
 pub mod process_action;
 pub mod readout;
 pub mod records;
+pub mod services;
 pub mod sources;
 pub mod system;
 pub mod tips;

@@ -7,12 +7,10 @@ use std::rc::Rc;
 use bingux_ui::embed::view::*;
 use bingux_ui::icons::Icon;
 use bingux_ui::prelude::{menu_item, segmented, use_tokens};
-use bingux_ui::style::{
-    Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DeskPaint, S3, Tw, flex_col, flex_row, gap, items, w_full,
-};
-use bingux_ui::typography::TextStyle;
+use bingux_ui::style::{Align, DESK_HEADING, S3, Tw, flex_col, flex_row, gap, items, w_full};
 
 use super::process_table::ProcessTable;
+use super::state_message::{StateMessage, Tone};
 use super::{Ctx, ServicesCommand};
 use crate::records::{Mode, Record};
 use crate::services::{Action, Scope};
@@ -66,14 +64,6 @@ impl Component for ServicesPage {
                     .child(DESK_HEADING.label(&tokens, "Services")),
             )
             .child(scope);
-        let status = |text: &str, paint: DeskPaint| {
-            TextStyle {
-                ink: bingux_ui::typography::Ink::Desk(paint),
-                ..DESK_TEXT
-            }
-            .label(&tokens, text.to_owned())
-            .into_element()
-        };
         let menu_actions = Rc::clone(&actions);
         let menu: super::process_table::MenuFn = Rc::new(move |units: &[String]| {
             [Action::Start, Action::Stop, Action::Restart]
@@ -94,19 +84,26 @@ impl Component for ServicesPage {
         });
         let body: Element = if view.read_failed {
             let retry = Rc::clone(&actions);
+            // A list that could not be read is not an empty list: the message takes the table's place.
             rect()
-                .tw(&tokens, &[flex_col(), gap(S3), items(Align::Center), w_full()])
-                .child(status("Could not read services", DeskPaint::Danger))
-                .child(DESK_CAPTION.label(
-                    &tokens,
-                    format!(
-                        "Check that the {} service manager is running.",
-                        if view.scope == Scope::User { "user" } else { "system" }
-                    ),
-                ))
-                .child(bingux_ui::desktop::desk_button("Try again", move |()| {
-                    retry.services(ServicesCommand::Refresh);
-                }))
+                .width(Size::fill())
+                .height(Size::px(360.0))
+                .child(
+                    StateMessage::new(Tone::Danger, "Could not read services")
+                        .detail(format!(
+                            "Check that the {} service manager is running.",
+                            if view.scope == Scope::User {
+                                "user"
+                            } else {
+                                "system"
+                            }
+                        ))
+                        .action("Try again", move |()| {
+                            retry.services(ServicesCommand::Refresh);
+                        })
+                        .fill()
+                        .into_element(),
+                )
                 .into_element()
         } else {
             rect()
@@ -117,6 +114,7 @@ impl Component for ServicesPage {
                     total: view.units.len(),
                     records,
                     menu: Some(menu),
+                    actions: Rc::clone(&actions),
                 })
                 .into_element()
         };
@@ -124,15 +122,18 @@ impl Component for ServicesPage {
             .tw(&tokens, &[flex_col(), gap(S3), w_full()])
             .child(heading)
             .maybe_child((!view.action_error.is_empty()).then(|| {
-                rect()
-                    .tw(&tokens, &[flex_col(), w_full()])
-                    .child(status(&view.action_error, DeskPaint::Danger))
-                    .child(DESK_CAPTION.label(&tokens, view.action_detail.clone()))
+                StateMessage::new(Tone::Danger, view.action_error.clone())
+                    .detail(view.action_detail.clone())
+                    .compact()
                     .into_element()
             }))
             .maybe_child(
                 (!view.status.is_empty() && view.action_error.is_empty() && !view.read_failed)
-                    .then(|| status(&view.status, DeskPaint::Success)),
+                    .then(|| {
+                        StateMessage::new(Tone::Success, view.status.clone())
+                            .compact()
+                            .into_element()
+                    }),
             )
             .child(body)
     }

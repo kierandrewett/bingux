@@ -8,22 +8,22 @@ use bingux_ui::desktop::{
     GraphSeries, control_switch, desk_button, graph_peak, graph_window, metric_graph, rate_maximum,
 };
 use bingux_ui::embed::view::*;
-use bingux_ui::surface::tokens_now;
 use bingux_ui::style::{
     Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, Paint, S1, S2, S3,
     S4, Tw, bg, flex_col, flex_row, gap, items, p, w_full,
 };
+use bingux_ui::surface::tokens_now;
 
 use bingux_ui::icons::Icon;
 use bingux_ui::prelude::menu_item;
 
 use super::process_table::ProcessTable;
 use super::{Actions, Ctx, MetricsCommand};
-use crate::process_action::Action as ProcessAction;
-use crate::records::{Mode, Record};
 use crate::config::Monitor;
 use crate::model::{Metrics, Sample};
+use crate::process_action::Action as ProcessAction;
 use crate::readout;
+use crate::records::{Mode, Record};
 
 /// A monitor's history as a graph plots it.
 type Plot = Rc<Vec<(f64, Option<f64>)>>;
@@ -392,19 +392,26 @@ impl Component for ProcessesPage {
         let Some(hardware) = metrics.hardware.as_ref() else {
             return message("No process list yet.").into_element();
         };
+        let applications = model.applications.read().clone();
         let records: Vec<Record> = hardware
             .processes
             .iter()
-            .map(|process| Record {
-                key: format!("{}:{}", process.pid, process.start_time),
-                pid: process.pid,
-                name: process.name.clone(),
-                executable: process.command.clone(),
-                cpu: Some(process.cpu),
-                memory: process.memory,
-                state: process.state.clone(),
-                start_time: process.start_time,
-                ..Record::default()
+            .map(|process| {
+                let found = applications.lookup(&process.name, &process.command);
+                Record {
+                    key: format!("{}:{}", process.pid, process.start_time),
+                    pid: process.pid,
+                    name: process.name.clone(),
+                    executable: process.command.clone(),
+                    cpu: Some(process.cpu),
+                    memory: process.memory,
+                    state: process.state.clone(),
+                    start_time: process.start_time,
+                    command_line: crate::records::command_line(&process.argv),
+                    icon: found.map(|found| found.icon.clone()).unwrap_or_default(),
+                    app_name: found.map(|found| found.name.clone()).unwrap_or_default(),
+                    ..Record::default()
+                }
             })
             .collect();
         let known = Rc::new(records);
@@ -439,14 +446,24 @@ impl Component for ProcessesPage {
                     true,
                 ),
                 item("Pause", Icon::Pause, ProcessAction::Pause, signals),
-                item("Resume", Icon::MediaPlaybackStart, ProcessAction::Resume, signals),
+                item(
+                    "Resume",
+                    Icon::MediaPlaybackStart,
+                    ProcessAction::Resume,
+                    signals,
+                ),
                 item(
                     if many { "End processes" } else { "End process" },
                     Icon::MediaPlaybackStop,
                     ProcessAction::End,
                     signals,
                 ),
-                item("Force quit", Icon::DialogError, ProcessAction::Kill, signals),
+                item(
+                    "Force quit",
+                    Icon::DialogError,
+                    ProcessAction::Kill,
+                    signals,
+                ),
             ]
         });
         rect()
@@ -460,6 +477,7 @@ impl Component for ProcessesPage {
                         total: hardware.process_count as usize,
                         records: known,
                         menu: Some(menu),
+                        actions: Rc::clone(self.ctx.actions()),
                     }),
             )
             .maybe_child((!note.is_empty()).then(|| DESK_CAPTION.label(&tokens, note)))

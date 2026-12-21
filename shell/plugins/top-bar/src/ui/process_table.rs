@@ -4,16 +4,19 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use bingux_ui::app_icon::app_icon;
 use bingux_ui::desktop::{
-    DeskColumn, DeskHeading, desk_table, symbolic_icon, table_text,
+    AnchorRect, DeskColumn, DeskHeading, desk_table, symbolic_icon, table_text,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::{MenuItem, Selection, search_field, use_tokens};
 use bingux_ui::style::{
-    Align, IconSize, DESK_CAPTION, DESK_TEXT, DeskPaint, S2, S3, Tw, flex_col, flex_row, gap, items, w_full,
+    Align, DESK_CAPTION, DESK_TEXT, DeskPaint, IconSize, S2, S3, Tw, flex_col, flex_row, gap,
+    items, w_full,
 };
 use bingux_ui::typography::{Ink, TextStyle};
 
+use super::{Actions, Tip};
 use crate::readout;
 use crate::records::{self, Mode, Record, Sort, Tone};
 
@@ -28,6 +31,8 @@ pub struct ProcessTable {
     /// How many there are before the search, for the count.
     pub total: usize,
     pub menu: Option<MenuFn>,
+    /// Where a row's tooltip is asked for.
+    pub actions: Rc<dyn Actions>,
 }
 
 impl PartialEq for ProcessTable {
@@ -36,6 +41,7 @@ impl PartialEq for ProcessTable {
             && Rc::ptr_eq(&self.records, &other.records)
             && self.total == other.total
             && self.menu.as_ref().map(Rc::as_ptr) == other.menu.as_ref().map(Rc::as_ptr)
+            && Rc::ptr_eq(&self.actions, &other.actions)
     }
 }
 
@@ -124,6 +130,26 @@ impl Component for ProcessTable {
         if let Some(menu) = self.menu.clone() {
             table = table.row_menu(move |keys: &[String]| menu(keys));
         }
+        {
+            let (records, actions) = (Rc::clone(&self.records), Rc::clone(&self.actions));
+            table = table.on_row_hover(move |hover: Option<(String, AnchorRect)>| {
+                let row = hover.and_then(|(key, anchor)| {
+                    let record = records.iter().find(|record| record.key == key)?;
+                    let tip = Tip::new(records::tooltip_text(record, mode))
+                        .above()
+                        .max_width(match mode {
+                            Mode::Processes => 640.0,
+                            Mode::Services => 320.0,
+                        })
+                        .timeout(match mode {
+                            Mode::Processes => None,
+                            Mode::Services => Some(std::time::Duration::from_secs(8)),
+                        });
+                    Some((key, anchor, tip))
+                });
+                actions.row_tip(row);
+            });
+        }
 
         let count = if selected > 0 {
             format!("{selected} selected")
@@ -131,10 +157,16 @@ impl Component for ProcessTable {
             format!("{shown} / {}", self.total)
         };
         rect()
-            .tw(&tokens, &[flex_col(), gap(S3), w_full(), bingux_ui::style::h_full()])
+            .tw(
+                &tokens,
+                &[flex_col(), gap(S3), w_full(), bingux_ui::style::h_full()],
+            )
             .child(
                 rect()
-                    .tw(&tokens, &[flex_row(), items(Align::Center), gap(S2), w_full()])
+                    .tw(
+                        &tokens,
+                        &[flex_row(), items(Align::Center), gap(S2), w_full()],
+                    )
                     .child(
                         rect().width(Size::flex(1.0)).child(
                             search_field(search, move |text: String| {
@@ -172,13 +204,20 @@ fn cells(mode: Mode, record: &Record, tokens: &bingux_ui::theme::Tokens) -> Vec<
         .cross_align(Alignment::Center)
         .padding((0.0, 6.0))
         .child(
-            rect().width(Size::px(24.0)).child(
-                symbolic_icon(match mode {
-                    Mode::Processes => "application-x-executable-symbolic",
-                    Mode::Services => "preferences-system-symbolic",
-                })
-                .size(IconSize::Row),
-            ),
+            rect().width(Size::px(24.0)).child(match mode {
+                Mode::Processes => app_icon(
+                    if record.icon.is_empty() {
+                        "application-x-executable"
+                    } else {
+                        record.icon.as_str()
+                    },
+                    IconSize::Row,
+                )
+                .into_element(),
+                Mode::Services => symbolic_icon("preferences-system-symbolic")
+                    .size(IconSize::Row)
+                    .into_element(),
+            }),
         )
         .child(
             rect()
@@ -193,9 +232,9 @@ fn cells(mode: Mode, record: &Record, tokens: &bingux_ui::theme::Tokens) -> Vec<
                 .maybe_child(
                     (mode == Mode::Services && !record.description.is_empty()).then(|| {
                         DESK_CAPTION
-                        .label(tokens, record.description.clone())
-                        .max_lines(1)
-                        .text_overflow(TextOverflow::Ellipsis)
+                            .label(tokens, record.description.clone())
+                            .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis)
                     }),
                 ),
         )
@@ -214,13 +253,16 @@ fn cells(mode: Mode, record: &Record, tokens: &bingux_ui::theme::Tokens) -> Vec<
                 .background(tone_paint(tone).color(tokens)),
         )
         .child(
-            rect().width(Size::flex(1.0)).padding((0.0, 0.0, 0.0, 6.0)).child(
-                DESK_TEXT
-                    .in_ink(Ink::Desk(tone_paint(tone)))
-                    .label(tokens, records::state_name(&record.state))
-                    .max_lines(1)
-                    .text_overflow(TextOverflow::Ellipsis),
-            ),
+            rect()
+                .width(Size::flex(1.0))
+                .padding((0.0, 0.0, 0.0, 6.0))
+                .child(
+                    DESK_TEXT
+                        .in_ink(Ink::Desk(tone_paint(tone)))
+                        .label(tokens, records::state_name(&record.state))
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis),
+                ),
         )
         .into_element();
     match mode {

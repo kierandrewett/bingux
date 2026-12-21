@@ -80,6 +80,8 @@ pub fn tip_for(slot: &Slot, model: &Model) -> Option<Tip> {
                 .unwrap_or_else(|| "Tray application".to_owned());
             Some(Tip::new(name))
         }
+        // A row's words come with its hover (`Actions::row_tip`), not from the model.
+        Slot::Row(_) => None,
     }
 }
 

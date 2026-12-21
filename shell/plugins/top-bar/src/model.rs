@@ -303,6 +303,8 @@ pub struct Process {
     pub pid: u32,
     pub name: String,
     pub command: String,
+    /// The command line, one entry per argument; empty when it could not be read.
+    pub argv: Vec<String>,
     pub cpu: f64,
     pub memory: f64,
     pub disk_read: f64,
@@ -438,6 +440,8 @@ pub struct Model {
     pub monitors: State<Vec<Monitor>>,
     /// The bar is on its way in: the offset of the slide, 32 to 0 (`enterOffset`), ignored under reduced motion.
     pub entered: State<bool>,
+    /// The installed applications, for the icon and name a process shows.
+    pub applications: State<crate::applications::Applications>,
 }
 
 impl Model {
@@ -463,6 +467,7 @@ impl Model {
             open: State::create_global(Vec::new()),
             monitors: State::create_global(config.monitors.clone()),
             entered: State::create_global(config.continuing),
+            applications: State::create_global(crate::applications::Applications::default()),
         }
     }
 }

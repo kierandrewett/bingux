@@ -129,7 +129,7 @@ fn a_tooltip_hangs_centred_8_px_under_its_control_and_stays_8_px_inside_the_outp
         width: 48.0,
         height: 32.0,
     };
-    let at = tooltip::position(&output, bell, (220.0, 62.0));
+    let at = tooltip::position(&output, bell, (220.0, 62.0), false);
     assert_eq!(
         at,
         (1692.0, 40.0),
@@ -141,10 +141,10 @@ fn a_tooltip_hangs_centred_8_px_under_its_control_and_stays_8_px_inside_the_outp
         width: 48.0,
         height: 32.0,
     };
-    let at = tooltip::position(&output, search, (100.0, 40.0));
+    let at = tooltip::position(&output, search, (100.0, 40.0), false);
     assert_eq!(at.0, 8.0);
     // A second output starts at its own origin.
     let second = Rect::new(1920.0, 0.0, 1280.0, 720.0);
-    let at = tooltip::position(&second, search, (100.0, 40.0));
+    let at = tooltip::position(&second, search, (100.0, 40.0), false);
     assert_eq!(at, (1928.0, 40.0));
 }

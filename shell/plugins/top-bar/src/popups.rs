@@ -84,9 +84,11 @@ pub struct Place {
 impl Place {
     /// The output's rectangle now: a mode or scale change moves the edges the cards keep inside.
     pub fn output_rect(&self) -> Rect {
-        self.handle.output(&self.connector).map_or(self.output, |output| {
-            Rect::new(output.x, output.y, output.width, output.height)
-        })
+        self.handle
+            .output(&self.connector)
+            .map_or(self.output, |output| {
+                Rect::new(output.x, output.y, output.width, output.height)
+            })
     }
 }
 
@@ -101,6 +103,8 @@ pub trait Notify {
 struct Open {
     panel: Panel,
     id: PopupId,
+    /// Where the card's top left is, in global logical pixels.
+    origin: (f64, f64),
 }
 
 /// The card that is up, if any.
@@ -140,6 +144,11 @@ impl Popups {
     /// The output the bar is on, in global logical pixels.
     pub fn output(&self) -> Option<Rect> {
         self.place.borrow().as_ref().map(Place::output_rect)
+    }
+
+    /// Where the open card's top left is, in global logical pixels.
+    pub fn origin(&self) -> Option<(f64, f64)> {
+        self.open.borrow().as_ref().map(|open| open.origin)
     }
 
     /// Whether `panel`'s card is up.
@@ -198,7 +207,11 @@ impl Popups {
             }),
         };
         let id = place.handle.open_popup(spec, Box::new(content));
-        *self.open.borrow_mut() = Some(Open { panel, id });
+        *self.open.borrow_mut() = Some(Open {
+            panel,
+            id,
+            origin: (rect.x, rect.y),
+        });
         self.notify.opened(panel);
     }
 

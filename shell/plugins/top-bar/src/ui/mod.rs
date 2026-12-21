@@ -10,6 +10,7 @@ pub mod calendar;
 pub mod metrics;
 pub mod process_table;
 pub mod services;
+pub mod state_message;
 pub mod widths;
 
 use std::rc::Rc;
@@ -25,6 +26,12 @@ pub struct Tip {
     pub text: String,
     pub supporting: String,
     pub details: Vec<TooltipDetail>,
+    /// The widest the bubble gets, when it is not the usual 320 px.
+    pub max_width: Option<f32>,
+    /// How long the bubble stays up while the pointer rests; none leaves it up.
+    pub timeout: Option<std::time::Duration>,
+    /// The bubble goes above its control (centred, 3 px clear of it) rather than under it.
+    pub above: bool,
 }
 
 impl Tip {
@@ -42,6 +49,21 @@ impl Tip {
 
     pub fn details(mut self, details: Vec<TooltipDetail>) -> Self {
         self.details = details;
+        self
+    }
+
+    pub fn max_width(mut self, max_width: f32) -> Self {
+        self.max_width = Some(max_width);
+        self
+    }
+
+    pub fn timeout(mut self, timeout: Option<std::time::Duration>) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    pub fn above(mut self) -> Self {
+        self.above = true;
         self
     }
 }
@@ -67,6 +89,8 @@ pub enum Slot {
     Capture,
     Privacy(usize),
     Tray(String),
+    /// A row of a table in a popup, by its key: the tooltip is the row's own words, asked for through [`Actions::row_tip`].
+    Row(String),
 }
 
 /// What the calendar popup asks for.
@@ -102,7 +126,10 @@ pub enum MetricsCommand {
     /// Show or hide a monitor in the bar's pill.
     Show(crate::config::Monitor, bool),
     /// Do something to the selected processes, named by pid and start time.
-    Process(crate::process_action::Action, Vec<crate::process_action::Target>),
+    Process(
+        crate::process_action::Action,
+        Vec<crate::process_action::Target>,
+    ),
 }
 
 /// What the Services page asks for.
@@ -128,6 +155,9 @@ pub trait Actions {
     fn area(&self, slot: Slot, area: AnchorRect);
     /// The pointer reached a control (`true`) or left it (`false`); the plugin knows what the tooltip says.
     fn hover(&self, slot: Slot, entered: bool);
+    /// The pointer reached a row of a table in a popup (its key, where it is in the popup, and what its tooltip says), or left
+    /// it (`None`).
+    fn row_tip(&self, row: Option<(String, AnchorRect, Tip)>);
     /// A tray item was clicked.
     fn tray_click(&self, key: &str, click: TrayClick);
     /// The wheel turned over a tray item (`delta` is up positive).

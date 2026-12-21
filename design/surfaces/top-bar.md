@@ -89,6 +89,8 @@ A tooltip is a free card of the host (`PopupSpec.free`, `input: false`) that the
 rest, at once while another tooltip is up or one hid less than a second ago, and fades in over 160 ms; the card is as big as
 the bubble measures itself, 8 px under the control and kept 8 px inside the output. The QML bar has no hide delay.
 
+A row of the Processes or Services table has a tooltip of its own (`ProcessTable.qml`): the bubble hangs centred 3 px over the row (under it when there is no room above), 640 px wide at most for a process and 320 for a unit. A process says its name, its application, its command line and its pid; a unit its name and what it describes. A unit's bubble goes by itself after 8 s, a process's stays while the pointer rests.
+
 ## Blocked on Gnoblin
 
 - Switching keyboard layouts needs the seat's input sources, which the pinned SDK lacks. The layout names and the current
@@ -112,10 +114,14 @@ Not done: the calendar, metrics and keyboard popups and the tray menus, session 
 - **Services page**: `systemctl --user|--system list-units --type=service --all --output=json` on a worker thread when the page
   opens, when the User/System switch changes and every 10 s while the page shows; a list that cannot be read shows "Could not
   read services" with Try again instead of an empty table. Start, stop and restart (row menu) run `systemctl --no-ask-password`
-  and read the list again; a success is confirmed for 4 s, a failure stays until the next action. The table is bingux-ui's data
-  table (search, sort, selection), so rows are one line with a muted description column, not the QML's two-line rows.
-- **Tooltips** follow their words: while the pointer rests, the plugin asks again every 250 ms and on a notification count
-  event, and the bubble shows the new text in place (the QML's `text` is a binding).
+  and read the list again; a success is confirmed for 4 s, a failure stays until the next action. The table is bingux-ui's desktop
+  table (search, sort, selection, row tooltips, sideways scroll when its columns do not fit); a unit's row is two lines, the
+  name and the description. A list that cannot be read and a failed action are state messages (a glyph, a title, a detail line
+  and Try again), as in the QML. The Processes table shows an application's own icon, found from the desktop entries by the
+  rules of `ProcessApplications.js` (without the QML's last guess, `heuristicLookup`, which is the last part of a
+  reverse-domain id here).
+- **Tooltips** follow their words: the plugin asks again whenever its loop is woken (a worker's result, a notification count
+  event), and the bubble shows the new text in place (the QML's `text` is a binding).
 - **Calendar**: the month grid slides to the next or previous month over 240 ms along an out cubic (`slide_pages`), and takes
   the keyboard when the popup opens: arrows move the day, Home goes to today, Page Up/Down a month (with Ctrl a year). The QML
   retraces a reversed slide and coalesces fast clicks; here a new month during a slide starts a fresh slide.

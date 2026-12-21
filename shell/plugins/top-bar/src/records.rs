@@ -25,6 +25,11 @@ pub struct Record {
     /// A process state letter, or a unit's sub-state.
     pub state: String,
     pub start_time: u64,
+    /// The command line as it reads in a shell; empty when the process's could not be read.
+    pub command_line: String,
+    /// The application the process belongs to: its icon name and its name. Empty when it belongs to none.
+    pub icon: String,
+    pub app_name: String,
 }
 
 /// The heading keys of each mode, in order.
@@ -164,7 +169,10 @@ pub fn matches(record: &Record, search: &str, mode: Mode) -> bool {
 
 /// The distinct state names of `records`, in order (`stateGroups`).
 pub fn state_groups(records: &[&Record]) -> Vec<String> {
-    let mut groups: Vec<String> = records.iter().map(|record| state_name(&record.state)).collect();
+    let mut groups: Vec<String> = records
+        .iter()
+        .map(|record| state_name(&record.state))
+        .collect();
     groups.sort_by(|a, b| text_order(a, b));
     groups.dedup();
     groups
@@ -172,11 +180,18 @@ pub fn state_groups(records: &[&Record]) -> Vec<String> {
 
 /// How a person orders words: case ignored, then case.
 fn text_order(a: &str, b: &str) -> Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
+    a.to_lowercase()
+        .cmp(&b.to_lowercase())
+        .then_with(|| a.cmp(b))
 }
 
 /// The rows that match, in the order `sort` asks for (`sortedRecords`).
-pub fn arrange<'a>(records: &'a [Record], search: &str, sort: &Sort, mode: Mode) -> Vec<&'a Record> {
+pub fn arrange<'a>(
+    records: &'a [Record],
+    search: &str,
+    sort: &Sort,
+    mode: Mode,
+) -> Vec<&'a Record> {
     let mut rows: Vec<&Record> = records
         .iter()
         .filter(|record| matches(record, search, mode))
@@ -184,7 +199,10 @@ pub fn arrange<'a>(records: &'a [Record], search: &str, sort: &Sort, mode: Mode)
     let groups = state_groups(&rows);
     rows.sort_by(|a, b| {
         if sort.key == "State" {
-            let start = groups.iter().position(|g| *g == sort.first_state).unwrap_or(0);
+            let start = groups
+                .iter()
+                .position(|g| *g == sort.first_state)
+                .unwrap_or(0);
             let rank = |record: &Record| {
                 let at = groups
                     .iter()
@@ -203,7 +221,12 @@ pub fn arrange<'a>(records: &'a [Record], search: &str, sort: &Sort, mode: Mode)
             "PID" => a.pid.cmp(&b.pid),
             _ => text_order(&a.name, &b.name),
         };
-        (if sort.descending { delta.reverse() } else { delta }).then(a.pid.cmp(&b.pid))
+        (if sort.descending {
+            delta.reverse()
+        } else {
+            delta
+        })
+        .then(a.pid.cmp(&b.pid))
     });
     rows
 }
@@ -223,6 +246,51 @@ pub fn hold<'a>(sorted: Vec<&'a Record>, held: &[String]) -> Vec<&'a Record> {
     }
     out.extend(left.into_iter().flatten());
     out
+}
+
+/// An argument as a shell would be given it: bare when it is made of safe characters, else in single quotes.
+fn shell_word(argument: &str) -> String {
+    let safe = !argument.is_empty()
+        && argument
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if safe {
+        argument.to_owned()
+    } else {
+        format!("'{}'", argument.replace('\'', "'\"'\"'"))
+    }
+}
+
+/// A command line for reading, one word per argument (`ProcessTable.qml`: `commandLine`).
+pub fn command_line(argv: &[String]) -> String {
+    argv.iter()
+        .map(|argument| shell_word(argument))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What a row's tooltip says: a process is its name, its application, its command line and its pid; a unit is its name and
+/// what it describes (`ProcessTable.qml`: `ShellTooltip.text`).
+pub fn tooltip_text(record: &Record, mode: Mode) -> String {
+    match mode {
+        Mode::Services => format!("{}\n{}", record.name, record.description),
+        Mode::Processes => {
+            let application = if record.app_name.is_empty() {
+                String::new()
+            } else {
+                format!(" \u{b7} {}", record.app_name)
+            };
+            let command = if record.command_line.is_empty() {
+                "Command line unavailable"
+            } else {
+                record.command_line.as_str()
+            };
+            format!(
+                "{}{application}\n{command}\nPID {}",
+                record.name, record.pid
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -279,10 +347,16 @@ mod tests {
         assert_eq!(groups, ["Running", "Sleeping"]);
         let first = Sort::new("CPU", true).pressed("State", &groups);
         assert_eq!(first.first_state, "Running");
-        assert_eq!(names(&arrange(&records, "", &first, Mode::Processes)), ["b", "a", "c"]);
+        assert_eq!(
+            names(&arrange(&records, "", &first, Mode::Processes)),
+            ["b", "a", "c"]
+        );
         let second = first.pressed("State", &groups);
         assert_eq!(second.first_state, "Sleeping");
-        assert_eq!(names(&arrange(&records, "", &second, Mode::Processes)), ["a", "c", "b"]);
+        assert_eq!(
+            names(&arrange(&records, "", &second, Mode::Processes)),
+            ["a", "c", "b"]
+        );
         assert_eq!(second.label("State", &groups), "State \u{b7} Sleeping");
     }
 
@@ -294,7 +368,10 @@ mod tests {
         for found in ["FIRE", "usr/lib", "browser", "424"] {
             assert!(matches(&one, found, Mode::Processes), "{found}");
         }
-        assert!(!matches(&one, "424", Mode::Services), "a unit has no pid to search");
+        assert!(
+            !matches(&one, "424", Mode::Services),
+            "a unit has no pid to search"
+        );
         assert!(!matches(&one, "chrome", Mode::Processes));
     }
 
@@ -318,5 +395,34 @@ mod tests {
         assert_eq!(tone_of("dead"), Tone::Muted);
         assert_eq!(state_name(""), "Unknown");
         assert_eq!(state_name("dead"), "dead");
+    }
+
+    #[test]
+    fn a_command_line_quotes_only_the_arguments_that_need_it() {
+        let argv: Vec<String> = ["/bin/tool", "--flag=a,b", "two words", "it's", ""]
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect();
+        assert_eq!(
+            command_line(&argv),
+            "/bin/tool --flag=a,b 'two words' 'it'\"'\"'s' ''"
+        );
+    }
+
+    #[test]
+    fn a_row_tooltip_names_the_application_the_command_and_the_pid() {
+        let mut one = process(7, "viewer", None, 0.0, "S");
+        assert_eq!(
+            tooltip_text(&one, Mode::Processes),
+            "viewer\nCommand line unavailable\nPID 7"
+        );
+        one.app_name = "Image Viewer".into();
+        one.command_line = "viewer a.png".into();
+        assert_eq!(
+            tooltip_text(&one, Mode::Processes),
+            "viewer \u{b7} Image Viewer\nviewer a.png\nPID 7"
+        );
+        one.description = "Shows images".into();
+        assert_eq!(tooltip_text(&one, Mode::Services), "viewer\nShows images");
     }
 }
