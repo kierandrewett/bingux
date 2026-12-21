@@ -37,23 +37,81 @@ COPY = ("Files", "folder", "Copy complete", "3 files copied")
 
 def start(stack: Stack, out: Path, renderer: str) -> Session:
     binary = stack.shell_binary("bingux-shell-notifications")
-    config = SessionConfig(renderer=renderer, plugins=(program_plugin("bingux-notifications", binary),), blocks=(Block("notification-toasts", switch=False),))
+    config = SessionConfig(
+        renderer=renderer,
+        plugins=(program_plugin("bingux-notifications", binary),),
+        blocks=(Block("notification-toasts", switch=False),),
+    )
     session = Session(stack, out / "session", name="notifications", desktop="plugins", config=config, services=())
     session.start()
-    session.wait_until(lambda: any(r["name"] == "bingux-notifications" and r["state"] == "running" for r in session._gnoblin_json("plugin", "list")), 30, "the plugin")
+    session.wait_until(
+        lambda: any(
+            r["name"] == "bingux-notifications" and r["state"] == "running"
+            for r in session._gnoblin_json("plugin", "list")
+        ),
+        30,
+        "the plugin",
+    )
     output = session._objects("output")[0]["id"]
     session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
     session.relayout()
     time.sleep(1.0)
-    session.wait_until(lambda: "gnoblin" in session.run(["gdbus", "call", "--session", "--dest", BUS, "--object-path", PATH, "--method", f"{BUS}.GetServerInformation"], check=False).stdout.lower(), 30, "the notification name")
+    session.wait_until(
+        lambda: (
+            "gnoblin"
+            in session.run(
+                [
+                    "gdbus",
+                    "call",
+                    "--session",
+                    "--dest",
+                    BUS,
+                    "--object-path",
+                    PATH,
+                    "--method",
+                    f"{BUS}.GetServerInformation",
+                ],
+                check=False,
+            ).stdout.lower()
+        ),
+        30,
+        "the notification name",
+    )
     return session
 
 
-def notify(session: Session, note: tuple[str, str, str, str], actions: tuple[str, ...] = (), urgency: int = 1, timeout: int = -1) -> None:
+def notify(
+    session: Session,
+    note: tuple[str, str, str, str],
+    actions: tuple[str, ...] = (),
+    urgency: int = 1,
+    timeout: int = -1,
+) -> None:
     app, icon, summary, body = note
     listing = "[" + ", ".join(f"'{a}'" for a in actions) + "]" if actions else "@as []"
     hints = f"{{'urgency': <byte {urgency}>}}"
-    session.run(["gdbus", "call", "--session", "--dest", BUS, "--object-path", PATH, "--method", f"{BUS}.Notify", "--", app, "0", icon, summary, body, listing, hints, str(timeout)])
+    session.run(
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            BUS,
+            "--object-path",
+            PATH,
+            "--method",
+            f"{BUS}.Notify",
+            "--",
+            app,
+            "0",
+            icon,
+            summary,
+            body,
+            listing,
+            hints,
+            str(timeout),
+        ]
+    )
 
 
 def save(session: Session, directory: Path, name: str, settle: bool = False) -> None:
@@ -161,7 +219,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--renderer", default="gles")
-    parser.add_argument("--reference", type=Path, help="the reference set (~/.cache/bingux-shell-port/reference/gpu): also write side-by-side pairs")
+    parser.add_argument(
+        "--reference",
+        type=Path,
+        help="the reference set (~/.cache/bingux-shell-port/reference/gpu): also write side-by-side pairs",
+    )
     args = parser.parse_args()
     stack = Stack.discover(desktop="plugins")
     shutil.rmtree(args.out, ignore_errors=True)
@@ -200,7 +262,12 @@ def main() -> int:
         save(session, directory, "06-popup-notification-history", settle=True)
         session.key("Escape")
         time.sleep(1.0)
-        for note, actions, urgency in ((FILES, (), 1), (MAIL, ("reply", "Reply", "archive", "Archive"), 1), (CALENDAR, (), 2), (COPY, (), 1)):
+        for note, actions, urgency in (
+            (FILES, (), 1),
+            (MAIL, ("reply", "Reply", "archive", "Archive"), 1),
+            (CALENDAR, (), 2),
+            (COPY, (), 1),
+        ):
             notify(session, note, actions, urgency, timeout=0)
         time.sleep(1.0)
         session.gnoblinctl("plugin", "call", "notifications::history", "open")
@@ -216,7 +283,12 @@ def main() -> int:
         notify(session, CHAT)
         time.sleep(1.6)
         session.move(1700, 110)
-        burst(session, directory / "anim-notification-stack-3-in", 30, lambda: notify(session, ("Mail", "mail-unread-symbolic", "New message", "Third toast arriving")))
+        burst(
+            session,
+            directory / "anim-notification-stack-3-in",
+            30,
+            lambda: notify(session, ("Mail", "mail-unread-symbolic", "New message", "Third toast arriving")),
+        )
     finally:
         session.stop()
     if args.reference:

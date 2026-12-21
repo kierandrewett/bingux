@@ -1,0 +1,87 @@
+# Surface: window tools
+
+The window menu, the not-responding dialog, the display labels and the first-login card. They replace `WindowMenu.qml`,
+`NotRespondingDialog.qml`, `IdentifySurface.qml`, `IdentifyState.qml`, `ShellDialog.qml`, `ShellDialogCard.qml` and
+`FirstLoginIntro.qml` of the Quickshell shell (line numbers are from `shell/bingux`).
+
+## What the Gnoblin SDK cannot do yet
+
+- **Snap assist** (`SnapAssist.qml`) needs window-drag events (start, update, end, with the pointer and modifiers) and a way to
+  offer snap targets. The SDK has neither.
+- **Pad help** (`PadHelpSurface.qml`) needs a tablet-pad help request from the compositor. The SDK has none.
+- **"Always on Visible Workspace"** in the window menu needs a per-window sticky flag. The SDK has none, so the row is left out.
+- The capability flags the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`) are not in the tree:
+  every row is as if the window allows it.
+
+## The pieces
+
+| Piece                 | QML                                        | Component (`bingux_ui::desktop`)              | Logic (`shell/plugins/window-tools`) |
+| --------------------- | ------------------------------------------ | --------------------------------------------- | ------------------------------------ |
+| Window menu           | `WindowMenu.qml:103-217`                   | `desk_menu` with `DeskMenuAt::Point`, compact | `rows`                               |
+| Not-responding dialog | `NotRespondingDialog.qml`                  | `desk_dialog(..).danger()`                    | `unresponsive`                       |
+| Display labels        | `IdentifySurface.qml`, `IdentifyState.qml` | `display_label`                               | `identify`                           |
+| First-login card      | `FirstLoginIntro.qml`                      | `desk_dialog(..)` with `desk_dialog_row`      | `intro`                              |
+
+Facts of each, from the QML:
+
+- **Window menu**: opens at the point of a compositor `menu` request, 1 px clear of it, flipped to the other side near an edge; the
+  rows are Hide or nothing, Maximize or Restore, Move, Resize (not when maximised), a separator, Always on Top (checked while above),
+  Move to Workspace Left and Right, Move to Monitor Up, Down, Left and Right (the nearest output in a 45 degree cone), a separator, Close.
+  It opens in 80 ms and closes in 120 ms (`WindowMenu.qml:16`, `ShellPopup.qml:158-169`).
+- **Not-responding dialog**: 420 px wide, title `"<title, else app id, else This application>" is not responding`, the body "You can wait for it to
+  respond, or force it to quit. Unsaved work in this application is lost.", the buttons Wait and Force Quit (a danger tone), the keyboard on
+  Wait, Escape waits. The windows are taken in order of their ids; Wait lasts until the window answers or closes.
+- **Display labels**: a 96 px number over the connector's name on a card of radius 24, in the middle of each output the request names;
+  numbers follow the request; they fade in over 160 ms and out over 180 ms and go after 5 s, on a request for a hide or when the outputs change.
+  A request is a JSON array of 1 to 16 distinct connector names of letters, digits, `.`, `_` and `-`.
+- **First-login card**: 480 px wide, the title "Welcome to Bingux", nine shortcut rows, the buttons Open Settings and Got it, shown once.
+  `intro.json` in `$XDG_STATE_HOME/bingux/first-login` records it; a person who already has Bingux files is marked done without seeing it.
+
+## The plugin
+
+`shell/plugins/window-tools` is one program plugin. Turn Gnoblin's `window-menu` and `alerts` off, or two of each answer:
+
+```kdl
+window-menu false
+alerts false
+window-tools {
+    path "/path/to/bingux-shell-window-tools"
+}
+```
+
+| Piece                | Trigger                                                                                    | Drawn as                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Window menu          | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier |
+| Move and resize hint | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends           | `desk_dialog` with no buttons, a free card 20 px from the output's corner             |
+| Not responding       | a window's `unresponsive` property; Force Quit is the client's `kill`                      | `desk_dialog(..).danger()`, a free card that takes the keyboard                       |
+| Display labels       | export `window-tools::identify` (JSON array of connectors), `identify-hide`                | `display_label`, a free card in the middle of each named output                       |
+| First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`       | `desk_dialog(..).rows(..)`, 480 px wide                                               |
+
+The carrier is a small invisible surface on each output: the menu's popups need a root to grow from, and the outputs come from it.
+
+Move and Resize use the std library's keyboard mode (`move_with_keys`, `resize_with_keys`), which the hint card explains. The QML
+started a pointer grab (`window.begin_move`); the keyboard mode works however the row was chosen.
+
+Not-responding keeps the QML's queue (one dialog at a time, Wait lasts until the window answers or closes). A dialog's Force Quit
+does not ignore a press in its first half second, as the bundled alert does; the QML had no such guard either.
+
+## Tests
+
+`tests/desktop/session/test_window_tools.py`: the menu from a title bar right click and its rows, Escape and an outside press,
+Maximize and Restore, Hide, Close, Always on Top, `Alt+space`, the move and resize hints, the dialog with Wait, Force Quit and Escape,
+the labels (valid, invalid, unknown connector, the hold), the first-login card (new person, existing person).
+
+What is read from the screen is read from the card alone. A card is what differs from a screenshot taken before it came up
+(`Card` and `appear` in the test file); its words are read with Tesseract from a crop of it, because Tesseract reads nothing from a
+whole output that is mostly flat black, however large the words on it are. A button's words are read from the button's own box,
+stretched to dark on light, and the button is found by its fill. Where a card is, how big it is and that it has gone are read from
+pixels: the menu is 220 by 276 px and 1 px from the point of its request, slid under the bar's 40 px; the hint is 20 px from the
+output's corner; the dialog is 420 px wide and in the middle; the label and the introduction are in the middle too.
+
+The window list of `gnoblinctl` carries no maximised or minimised flag, so Maximize and Restore are read from the window's width and
+Hide from the output going flat black.
+
+## Status
+
+Written; see the session test results in the commit that added them. Not done: parity shots, removing the QML, the 12 px margin the
+QML's panel window gave a dialog.

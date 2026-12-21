@@ -33,6 +33,8 @@ mod control;
 mod count;
 mod dock;
 mod folder;
+mod dialog;
+mod label;
 mod marquee;
 pub(crate) mod menu;
 mod notification;
@@ -41,6 +43,7 @@ mod osd;
 mod popup;
 mod scope;
 mod slider;
+mod switcher;
 mod symbolic;
 mod symbolic_set;
 mod tooltip;
@@ -69,6 +72,8 @@ pub use folder::{
     FolderCardView, FolderChrome, OptionsTarget, PAGE_SIZE as FOLDER_PAGE_SIZE,
     RADIUS as FOLDER_RADIUS, Rename, folder_card,
 };
+pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
+pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeText, marquee_text};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
@@ -84,6 +89,10 @@ pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
+pub use switcher::{
+    CARD_MIN_WIDTH, CARD_PADDING, CardBox, GRID_GAP, HEADER_HEIGHT, SwitcherCard, SwitcherLayout,
+    SwitcherRect, WindowSwitcher, grid_max_width, switcher_layout, window_switcher,
+};
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 

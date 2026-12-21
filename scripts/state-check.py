@@ -346,7 +346,7 @@ def main() -> int:
     parser.add_argument(
         "--taxonomy-pages",
         default="",
-        help="only these taxonomy pages (`containers/desktop-surfaces`, comma-separated), one capture run each, instead of the categories",
+        help="comma-separated taxonomy pages as `category/page` (foundations/desktop,controls/desktop-bar): sweep only these, one process each",
     )
     parser.add_argument("--json", help="write every finding to this file")
     parser.add_argument("--keep", help="keep captures and logs in this directory")

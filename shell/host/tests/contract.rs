@@ -1234,6 +1234,32 @@ fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_
 }
 
 #[test]
+fn a_popup_that_opens_whole_and_has_no_fade_out_closes_at_once() {
+    // A switcher under reduced motion: no time to open, none to leave. The compositor takes no zero-second animation, so the
+    // popup is removed in the turn that closes it and no fade is asked for.
+    let motion = PopupMotion {
+        seconds: 0.0,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: Some((0.0, Curve::OutCubic)),
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    rig.comp.clear_sent();
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    assert!(
+        timed_sets(rig, node, "opacity").is_empty(),
+        "no fade is asked for"
+    );
+    assert!(!rig.comp.exists(node.0), "it is gone in the same turn");
+}
+
+#[test]
 fn a_closing_popup_is_removed_at_its_deadline_if_the_compositor_never_says_it_ended() {
     let motion = PopupMotion {
         seconds: 0.1,
@@ -1779,6 +1805,30 @@ fn a_free_card_has_no_catcher_takes_no_keyboard_and_survives_close_all() {
     assert!(
         rig.comp.named("bingux-cards DP-1").is_none(),
         "the group goes with the last card"
+    );
+}
+
+#[test]
+fn a_free_card_that_asks_for_the_keyboard_has_it_with_no_catcher_and_gives_it_back() {
+    // A dialog that the desktop stays usable beside: the keyboard is the card's while it is up, nothing catches a click outside.
+    let mut popups = with_popup(|| PopupSpec {
+        keyboard: true,
+        ..free_card()
+    });
+    let (id, node) = popups.open();
+    let window = popups.window;
+    let rig = &mut popups.rig;
+    assert_eq!(rig.stage().focus(), Some(node), "the card has the keyboard");
+    assert!(
+        rig.comp.named("bingux-popups-catcher DP-1").is_none(),
+        "and still no catcher under it"
+    );
+    rig.shell.close_popup(id, rig.now);
+    rig.turn();
+    assert_eq!(
+        rig.stage().focus(),
+        Some(Nid(window)),
+        "the window that had the keyboard has it again"
     );
 }
 

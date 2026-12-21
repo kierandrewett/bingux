@@ -280,6 +280,9 @@ pub trait Stage {
     fn create_buffer(&mut self, name: &str) -> Result<Nid>;
     /// Makes a plain `node` called `name`, which groups children and takes a band.
     fn create_group(&mut self, name: &str) -> Result<Nid>;
+    /// Makes a `view` node called `name`, which draws another node's subtree (a window) as a live picture. Its `source` is
+    /// written with [`Val::Node`]. It is in no parent yet.
+    fn create_view(&mut self, name: &str) -> Result<Nid>;
     /// Puts `node` under the root above everything of its band.
     fn insert_top(&mut self, node: Nid) -> Result<()>;
     /// Puts `node` under `parent`, last.

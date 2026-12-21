@@ -265,6 +265,9 @@ class Session:
     _inner_pid: int = field(init=False, default=0)
     _spawned: list[Client] = field(init=False, default_factory=list)
     _pointer: wlinput.VirtualPointer | None = field(init=False, default=None)
+    _keyboard: wlinput.VirtualPointer | None = field(
+        init=False, default=None
+    )  # the same one-line protocol as the pointer
     _killed: dict[int, str] = field(init=False, default_factory=dict)
     _shots: int = field(init=False, default=0)
     started_at: float = field(init=False, default=0.0)
@@ -477,6 +480,7 @@ class Session:
         # Quickshell's directory is only needed when it lives outside /usr.
         read_only = [p for p in read_only if not str(p).startswith(("/usr/bin", "/usr/local/bin"))]
         pointer_program = wlinput.build_virtual_pointer(self.root / "tmp")
+        keyboard_program = wlinput.build_virtual_keyboard(self.root / "tmp")
         status_read, status_write = os.pipe()
         spec = SandboxSpec(
             root=self.root,
@@ -514,7 +518,7 @@ class Session:
             self._wait_for(lambda: bool(self.shell_ipc("shell", "status")), timeout, "the shell's IPC")
             for service in self.services:
                 self._start_service(service)
-        self._start_input(pointer_program)
+        self._start_input(pointer_program, keyboard_program)
         self.namespaces = {
             kind: os.readlink(f"/proc/{self._inner_pid}/ns/{kind}") for kind in ("pid", "mnt", "net", "user")
         }
@@ -565,7 +569,7 @@ class Session:
             return
         self.spawn([str(binary)], name=program).service = True
 
-    def _start_input(self, pointer_program: Path) -> None:
+    def _start_input(self, pointer_program: Path, keyboard_program: Path) -> None:
 
         def start() -> subprocess.Popen:
             _, _, width, height = self.size  # read when the pointer starts, so a changed layout is followed
@@ -579,6 +583,17 @@ class Session:
             )
 
         self._pointer = wlinput.VirtualPointer(start)
+        self._keyboard = wlinput.VirtualPointer(
+            lambda: subprocess.Popen(
+                self._nsenter(["/tmp/" + keyboard_program.name]),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=(self.artefacts / "virtual-keyboard.log").open("ab"),
+                env=self.client_env(),
+                text=True,
+            )
+        )
+        self._keyboard.send("tap Shift_L")  # the keyboard is new to the seat, as the pointer's first motion is
         # The virtual keyboard of the first wtype is new to the seat; a first Shift tap makes it known without a visible effect.
         self.run(["wtype", "-k", "Shift_L"], check=False)
 
@@ -617,6 +632,9 @@ class Session:
         if self._pointer is not None:
             self._pointer.close()
             self._pointer = None
+        if self._keyboard is not None:
+            self._keyboard.close()
+            self._keyboard = None
         killed: dict[int, str] = dict(self._killed)
 
         def kill(pids) -> None:
@@ -855,6 +873,23 @@ class Session:
     def key(self, *chord: str, settle: float = 0.15) -> None:
         """Press a chord: `key("Return")`, `key("Alt_L", "Tab")`. Modifiers are held until the last key is released."""
         self.run(wlinput.wtype_argv(chord))
+        time.sleep(settle)
+
+    def key_down(self, keysym: str, settle: float = 0.15) -> None:
+        """Press a key and keep it down (`Alt_L`) until `key_up`: the keyboard of `tests/lib/virtual-keyboard.c`."""
+        assert self._keyboard is not None, "the session has no keyboard"
+        self._keyboard.send(f"down {keysym}")
+        time.sleep(settle)
+
+    def key_up(self, keysym: str, settle: float = 0.15) -> None:
+        assert self._keyboard is not None, "the session has no keyboard"
+        self._keyboard.send(f"up {keysym}")
+        time.sleep(settle)
+
+    def key_tap(self, keysym: str, settle: float = 0.15) -> None:
+        """Press and release a key while the keys already down stay down: `key_down("Alt_L")`, `key_tap("Tab")`."""
+        assert self._keyboard is not None, "the session has no keyboard"
+        self._keyboard.send(f"tap {keysym}")
         time.sleep(settle)
 
     def type(self, text: str, settle: float = 0.15) -> None:
