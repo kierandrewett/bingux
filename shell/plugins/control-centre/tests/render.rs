@@ -248,7 +248,11 @@ fn png(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
         for byte in bytes {
             crc ^= u32::from(*byte);
             for _ in 0..8 {
-                crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
             }
         }
         !crc
@@ -310,9 +314,17 @@ fn the_overview_is_416_wide_and_about_553_high_with_the_reference_state() {
 fn the_flat_card_is_opaque_and_the_glass_one_translucent() {
     let flat = frame(reference(), View::default(), &LOOKS[1], 1.0);
     assert_eq!(flat.at(200.0, 5.0)[3], 255, "the flat fill is opaque");
-    assert_eq!(&flat.at(200.0, 5.0)[..3], &[0x2c, 0x2c, 0x2c], "and #2c2c2c");
+    assert_eq!(
+        &flat.at(200.0, 5.0)[..3],
+        &[0x2c, 0x2c, 0x2c],
+        "and #2c2c2c"
+    );
     let glass = frame(reference(), View::default(), &LOOKS[0], 1.0);
-    assert_ne!(glass.at(200.0, 5.0), flat.at(200.0, 5.0), "the glass fill is not the flat one");
+    assert_ne!(
+        glass.at(200.0, 5.0),
+        flat.at(200.0, 5.0),
+        "the glass fill is not the flat one"
+    );
 }
 
 #[test]
@@ -320,9 +332,17 @@ fn the_tiles_sit_where_the_reference_has_them() {
     let frame = frame(reference(), View::default(), &LOOKS[1], 1.0);
     // The network tile is the elevated surface (#343436 flat), 188 px wide from the card's content edge, from y 209 to 313.
     let tile = frame.at(16.0 + 100.0, 260.0);
-    assert_eq!(&tile[..3], &[0x34, 0x34, 0x36], "the tile is #343436, got {tile:?}");
+    assert_eq!(
+        &tile[..3],
+        &[0x34, 0x34, 0x36],
+        "the tile is #343436, got {tile:?}"
+    );
     let gap = frame.at(16.0 + 190.0, 260.0);
-    assert_eq!(&gap[..3], &[0x2c, 0x2c, 0x2c], "8 px between the columns, got {gap:?}");
+    assert_eq!(
+        &gap[..3],
+        &[0x2c, 0x2c, 0x2c],
+        "8 px between the columns, got {gap:?}"
+    );
 }
 
 #[test]
@@ -332,12 +352,25 @@ fn pressing_the_tiles_and_buttons_asks_for_what_the_qml_asks_for() {
     let settings = (304.0, 32.0);
     frame.root.pointer_move(settings.0, settings.1);
     frame.paint();
-    frame.root.pointer_down(settings.0, settings.1, bingux_ui::embed::PointerButton::Left);
+    frame.root.pointer_down(
+        settings.0,
+        settings.1,
+        bingux_ui::embed::PointerButton::Left,
+    );
     frame.paint();
-    frame.root.pointer_up(settings.0, settings.1, bingux_ui::embed::PointerButton::Left);
+    frame.root.pointer_up(
+        settings.0,
+        settings.1,
+        bingux_ui::embed::PointerButton::Left,
+    );
     frame.paint();
     assert!(
-        frame.recorder.calls.borrow().iter().any(|call| call == "settings "),
+        frame
+            .recorder
+            .calls
+            .borrow()
+            .iter()
+            .any(|call| call == "settings "),
         "{:?}",
         frame.recorder.calls.borrow()
     );
@@ -408,7 +441,11 @@ fn every_page_renders_in_both_looks_at_both_scales() {
     data.power = PowerModes {
         available: true,
         profile: "balanced".into(),
-        profiles: vec!["performance".into(), "balanced".into(), "power-saver".into()],
+        profiles: vec![
+            "performance".into(),
+            "balanced".into(),
+            "power-saver".into(),
+        ],
     };
     data.inputs = vec![Device {
         id: 3,

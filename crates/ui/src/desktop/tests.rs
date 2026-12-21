@@ -1065,8 +1065,15 @@ fn a_popup_card_is_320_wide_rounded_20_and_drawn_by_the_tree_or_the_host() {
             colour_to_hex(corner)
         );
         // The inner outline blends over the backdrop, not over the fill: `ShellPopup.qml`.
-        let ring = over(DeskPaint::Outline.color(&tokens), DeskPaint::Stage.color(&tokens));
-        assert_close("the outline over the backdrop", shot.at(M + 160.0, M + 0.3), ring);
+        let ring = over(
+            DeskPaint::Outline.color(&tokens),
+            DeskPaint::Stage.color(&tokens),
+        );
+        assert_close(
+            "the outline over the backdrop",
+            shot.at(M + 160.0, M + 0.3),
+            ring,
+        );
         shot.show("tree");
 
         let mut shot = render("card-host", card_host, (400.0, 200.0), scale, scheme, flat);
@@ -1262,12 +1269,31 @@ fn a_tile_is_104_px_on_the_elevated_surface_and_a_compact_one_84() {
         let tokens = shot.tokens();
         let elevated = on_stage(&tokens, DeskPaint::Elevated);
         assert_close("tile face", shot.at(M + 100.0, M + 100.0), elevated);
-        assert_close("under the tile", shot.at(M + 100.0, M + 105.5), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "under the tile",
+            shot.at(M + 100.0, M + 105.5),
+            DeskPaint::Stage.color(&tokens),
+        );
         shot.show("quick");
-        let mut shot = render("row-compact", tile_compact, (200.0, 140.0), scale, scheme, flat);
+        let mut shot = render(
+            "row-compact",
+            tile_compact,
+            (200.0, 140.0),
+            scale,
+            scheme,
+            flat,
+        );
         let tokens = shot.tokens();
-        assert_close("compact face", shot.at(M + 100.0, M + 80.0), on_stage(&tokens, DeskPaint::Elevated));
-        assert_close("under the compact tile", shot.at(M + 100.0, M + 85.5), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "compact face",
+            shot.at(M + 100.0, M + 80.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        assert_close(
+            "under the compact tile",
+            shot.at(M + 100.0, M + 85.5),
+            DeskPaint::Stage.color(&tokens),
+        );
         shot.show("compact");
     }
 }
@@ -1277,11 +1303,26 @@ fn a_row_with_a_subtitle_is_56_px_and_lights_under_the_pointer() {
     for (scheme, flat, scale) in LOOKS {
         let mut shot = render("row-line", row_line, (240.0, 100.0), scale, scheme, flat);
         let tokens = shot.tokens();
-        assert_close("at rest", shot.at(M + 120.0, M + 28.0), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "at rest",
+            shot.at(M + 120.0, M + 28.0),
+            DeskPaint::Stage.color(&tokens),
+        );
         shot.hover(M + 120.0, M + 28.0);
-        let hover = state_fill(&tokens, DeskPaint::Stage.color(&tokens), ControlState { hovered: true, ..ControlState::default() });
+        let hover = state_fill(
+            &tokens,
+            DeskPaint::Stage.color(&tokens),
+            ControlState {
+                hovered: true,
+                ..ControlState::default()
+            },
+        );
         assert_close("hovered", shot.at(M + 120.0, M + 28.0), hover);
-        assert_close("below the row", shot.at(M + 120.0, M + 57.5), DeskPaint::Stage.color(&tokens));
+        assert_close(
+            "below the row",
+            shot.at(M + 120.0, M + 57.5),
+            DeskPaint::Stage.color(&tokens),
+        );
         shot.show("hover");
     }
 }

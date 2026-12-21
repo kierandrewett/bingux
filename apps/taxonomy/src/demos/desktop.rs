@@ -26,7 +26,9 @@ fn on_flat_stage(child: impl IntoElement) -> Element {
 
 /// A popup card that holds `rows`, drawn in the tree.
 fn card(rows: Vec<Element>) -> Element {
-    popup_card(vstack(S2).children(rows)).width(Dim::Menu).into_element()
+    popup_card(vstack(S2).children(rows))
+        .width(Dim::Menu)
+        .into_element()
 }
 
 // ---- Tokens ---------------------------------------------------------------
@@ -287,11 +289,11 @@ pub const BAR_CONTROL: &[Spec] = &[Spec::forced("Every state of the face", || {
     .enumerate()
     {
         let face = bar_control_surface(
-                state,
-                DESK_CAPTION
-                    .in_ink(Ink::Desk(DeskPaint::Text))
-                    .label(&tokens, name),
-            )
+            state,
+            DESK_CAPTION
+                .in_ink(Ink::Desk(DeskPaint::Text))
+                .label(&tokens, name),
+        )
         .face_padding(space::BAR_INSET);
         if index < 3 {
             first = first.child(face);
@@ -583,11 +585,14 @@ pub const POPUP: &[Spec] = &[
     }),
     Spec::forced("Flat palette", || {
         let tokens = use_tokens();
-        on_flat_stage(popup_card(
-            vstack(S2)
-                .child(DESK_HEADING.label(&tokens, "Network"))
-                .child(DESK_CAPTION.label(&tokens, "Opaque, no shadow or blur")),
-        ).width(Dim::Menu))
+        on_flat_stage(
+            popup_card(
+                vstack(S2)
+                    .child(DESK_HEADING.label(&tokens, "Network"))
+                    .child(DESK_CAPTION.label(&tokens, "Opaque, no shadow or blur")),
+            )
+            .width(Dim::Menu),
+        )
     }),
     Spec::forced("The chrome a host draws", || {
         let tokens = use_tokens();
@@ -699,7 +704,10 @@ pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", |
 pub const CONTROL_ROW: &[Spec] = &[
     Spec::live("Rows", || {
         on_stage(card(vec![
-            control_row("Output").icon("audio-speakers-symbolic").selected(true).into_element(),
+            control_row("Output")
+                .icon("audio-speakers-symbolic")
+                .selected(true)
+                .into_element(),
             control_row("Speakers")
                 .subtitle("Built-in audio")
                 .icon("audio-speakers-symbolic")

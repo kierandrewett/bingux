@@ -235,7 +235,9 @@ impl Component for MediaCard {
             .main_align(Alignment::Center)
             .cross_align(Alignment::Center)
             .child(if state.art.is_some() {
-                artwork(state.art.clone(), title.clone()).side(48.0).into_element()
+                artwork(state.art.clone(), title.clone())
+                    .side(48.0)
+                    .into_element()
             } else {
                 symbolic_icon("audio-x-generic-symbolic")
                     .paint(Paint::Desk(DeskPaint::Text))
@@ -276,7 +278,7 @@ impl Component for MediaCard {
                 .range(0.0, length)
                 .label("Position")
             });
-                let time = |value: f64| {
+        let time = |value: f64| {
             animated_count(value.max(0.0).round() as i64)
                 .style(DESK_CAPTION)
                 .format(seconds)

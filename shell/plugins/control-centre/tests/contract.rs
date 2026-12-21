@@ -21,7 +21,11 @@ const TWO: u64 = 31;
 fn setup(outputs: &[(u64, &str, (f64, f64, f64, f64), f64)]) -> (Rig, std::rc::Rc<Plugin>, Hub) {
     let mut rig = Rig::new(outputs);
     let hub = Hub::new(Model::new());
-    let plugin = Plugin::new(None, hub.clone(), std::env::temp_dir().join("bingux-cc-contract"));
+    let plugin = Plugin::new(
+        None,
+        hub.clone(),
+        std::env::temp_dir().join("bingux-cc-contract"),
+    );
     plugin.install(&mut rig.shell);
     rig.start();
     rig.turn();
@@ -47,7 +51,11 @@ fn each_output_has_a_clear_session_overlay_on_the_overlay_band() {
     ]);
     for output in ["DP-1", "DP-2"] {
         let node = rig.node(&format!("bingux-session-fade {output}"));
-        assert_eq!(rig.comp.number(node.0, "opacity"), 0.0, "{output}: clear at rest");
+        assert_eq!(
+            rig.comp.number(node.0, "opacity"),
+            0.0,
+            "{output}: clear at rest"
+        );
     }
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
@@ -73,7 +81,11 @@ fn escape_goes_back_a_page_and_then_closes_the_card() {
     Actions::page(plugin.as_ref(), Some(Page::Bluetooth), false);
     assert_eq!(hub.model.view.peek().page, Some(Page::Bluetooth));
     plugin.key("Escape");
-    assert_eq!(hub.model.view.peek().page, None, "the first Escape leaves the page");
+    assert_eq!(
+        hub.model.view.peek().page,
+        None,
+        "the first Escape leaves the page"
+    );
     assert!(plugin.is_open());
     plugin.key("Escape");
     rig.turn();
@@ -103,7 +115,10 @@ fn a_session_action_fades_the_overlay_in_over_300_ms_along_in_out_cubic() {
             _ => None,
         })
         .collect();
-    assert!(fades.contains(&1.3), "one write to opacity 1 over 0.3 s, got {fades:?}");
+    assert!(
+        fades.contains(&1.3),
+        "one write to opacity 1 over 0.3 s, got {fades:?}"
+    );
     assert!(hub.model.view.peek().session.busy);
 }
 

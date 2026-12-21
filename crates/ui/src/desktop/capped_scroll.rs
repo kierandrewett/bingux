@@ -31,21 +31,20 @@ impl Component for CappedScroll {
         let mut measured = use_state(|| 0.0_f32);
         let inner = rect()
             .width(Size::fill())
-            .on_sized(move |event: Event<SizedEventData>| measured.set_if_modified(event.area.height()))
+            .on_sized(move |event: Event<SizedEventData>| {
+                measured.set_if_modified(event.area.height())
+            })
             .child(self.content.clone());
         let height = if measured() > 0.0 {
             measured().min(self.max)
         } else {
             self.max
         };
-        rect()
-            .component("CappedScroll")
-            .width(Size::fill())
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::px(height))
-                    .child(inner),
-            )
+        rect().component("CappedScroll").width(Size::fill()).child(
+            ScrollView::new()
+                .width(Size::fill())
+                .height(Size::px(height))
+                .child(inner),
+        )
     }
 }

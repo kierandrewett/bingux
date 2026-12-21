@@ -278,7 +278,9 @@ impl Component for RowAction {
             .a11y_focusable(true)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.accessible.clone())
-            .width(Size::px(crate::controls::text_width(&self.label, DESK_CAPTION) + 2.0 * 12.0))
+            .width(Size::px(
+                crate::controls::text_width(&self.label, DESK_CAPTION) + 2.0 * 12.0,
+            ))
             .height(Size::px(32.0))
             .on_pointer_enter(move |_| hovering.set(true))
             .on_pointer_leave(move |_| {
@@ -540,7 +542,9 @@ impl Component for ControlRow {
             .height(Size::px(self.height()))
             .corner_radius(CornerRadius::new_all(self.radius()))
             .tw(&tokens, &[fill(surface_fill)])
-            .maybe(ring, |it| it.tw(&tokens, &[border(Line::Edge(Paint::Accent))]))
+            .maybe(ring, |it| {
+                it.tw(&tokens, &[border(Line::Edge(Paint::Accent))])
+            })
             .on_pointer_enter(move |_| hovering.set(true))
             .on_pointer_leave(move |_| {
                 hovering.set(false);
