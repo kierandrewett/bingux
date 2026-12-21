@@ -6133,6 +6133,11 @@ has a surface but no window system to hand Freya: a Gnoblin plugin drawing into 
 `OverlayHost` with its menus, dialogs and tooltips, the keyboard navigation of the root) and
 the host forwards its input to it.
 
+Every root is a desktop root at the desktop's regular density and a mouse, whatever its width: a card or
+a menu's popup is narrower than a phone, and its width never makes it read as one (its 14 px text stays 14 px).
+`EmbedRoot` provides that once for the root and the popups that grow from it, so a plugin does not have to wrap its tree in
+`desktop_scope` to get it (it still does, for the palette).
+
 State the host owns reaches the tree through `embed::Shared<T>`: the host keeps one and `set`s it, the root's `app`
 closure holds a clone and reads it with `use_value()` (a hook, called on every render), and the next `tick` renders the root
 again. An equal value renders nothing. The OSD plugin feeds its card this way.
