@@ -33,6 +33,10 @@ pub enum Act {
     Activate(WindowId),
     /// Minimise it, or bring it back.
     Minimise(WindowId, bool),
+    /// Maximise it, or put it back.
+    Maximise(WindowId, bool),
+    /// Make it fill the output, or put it back.
+    Fullscreen(WindowId, bool),
     Close(WindowId),
 }
 
@@ -65,6 +69,11 @@ impl Tracker {
             .values()
             .find(|window| window.focused)
             .map(|window| window.id)
+    }
+
+    /// The window that had the keyboard last, kept while a menu takes it for a moment.
+    pub fn last_active(&self) -> Option<WindowId> {
+        self.last_active
     }
 
     /// Takes the compositor's current windows: records focus and minimise changes in the histories and forgets the windows that

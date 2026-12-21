@@ -12,7 +12,7 @@ use gnoblin::stdlib::ShowOptions;
 use gnoblin::stdlib::prelude::*;
 use gnoblin::{Client, Gnoblin, Host, LaunchOptions, LogLevel, Poster};
 
-use crate::folders::Layout;
+use crate::state::DockState;
 use crate::launch::Notice;
 use crate::windows::{Act, Window, WindowId};
 
@@ -27,12 +27,14 @@ pub trait Backend {
     /// Tells the compositor a launch is on its way; and that it is over.
     fn begin_feedback(&self, group: &str, desktop_id: &str);
     fn end_feedback(&self, group: &str);
-    /// Writes the layout to `bingux.toml`.
-    fn save(&self, layout: &Layout, patch: serde_json::Value);
+    /// Writes what the dock saves: to `bingux.toml`, and to the dock's state file.
+    fn save(&self, patch: Option<serde_json::Value>, state: Option<DockState>);
     /// "Could not open <app>".
     fn notify(&self, notice: &Notice);
     /// A tile was used: the search panel closes.
     fn interacted(&self);
+    /// Whether a window is maximised, and whether it is fullscreen.
+    fn window_flags(&self, id: WindowId) -> (bool, bool);
     /// Logs a line.
     fn warn(&self, message: &str);
 }
@@ -169,6 +171,10 @@ impl Backend for Live {
                     .map(|client| client.set_minimised(minimised)),
             ),
             Act::Close(id) => (id, self.client(id).map(|client| client.close())),
+            Act::Maximise(id, on) => (id, self.client(id).map(|client| client.set_maximised(on))),
+            Act::Fullscreen(id, on) => {
+                (id, self.client(id).map(|client| client.set_fullscreen(on)))
+            }
         };
         match result {
             None => self.warn(&format!("window {} is no longer there", id.0)),
@@ -260,15 +266,25 @@ impl Backend for Live {
         }
     }
 
-    fn save(&self, _layout: &Layout, patch: serde_json::Value) {
+    fn save(&self, patch: Option<serde_json::Value>, state: Option<DockState>) {
         let poster = self.poster;
         let spawned = std::thread::Builder::new()
             .name("dock-save".to_owned())
             .spawn(move || {
-                if let Err(error) = bingux_config::save_tree_patch(&patch) {
+                if let Some(patch) = patch
+                    && let Err(error) = bingux_config::save_tree_patch(&patch)
+                {
                     poster.log_at(
                         LogLevel::Warn,
                         &format!("dock: the layout could not be saved: {error}"),
+                    );
+                }
+                if let Some(state) = state
+                    && let Err(error) = state.write()
+                {
+                    poster.log_at(
+                        LogLevel::Warn,
+                        &format!("dock: the dock's state file could not be written: {error}"),
                     );
                 }
             });
@@ -301,6 +317,15 @@ impl Backend for Live {
         if let Err(error) = spawned {
             self.warn(&format!("a notification could not be sent: {error}"));
         }
+    }
+
+    fn window_flags(&self, id: WindowId) -> (bool, bool) {
+        self.client(id).map_or((false, false), |client| {
+            (
+                client.maximised().unwrap_or(false),
+                client.fullscreen().unwrap_or(false),
+            )
+        })
     }
 
     fn interacted(&self) {

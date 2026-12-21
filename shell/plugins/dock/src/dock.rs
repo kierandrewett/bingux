@@ -41,6 +41,8 @@ const AUDIO_FADE_MS: u64 = 2000;
 const DEBOUNCE: Duration = Duration::from_millis(16);
 /// A menu is made ready this long before it opens (`menuPrepare`).
 pub(crate) const MENU_PREPARE: Duration = Duration::from_millis(32);
+/// The order the tiles show is kept in the state file this long after the dock first shows (`orderCache`).
+const OBSERVE_AFTER: Duration = Duration::from_millis(500);
 
 /// One tile's motion.
 #[derive(Clone, Debug)]
@@ -120,16 +122,19 @@ pub struct Dock {
     /// The accent a new folder takes as its colour (`Theme.gnomeAccentName`).
     pub(crate) accent: String,
     pub(crate) now: Instant,
+    /// When the order the tiles show is next written to the state file.
+    pub(crate) observed_due: Option<Instant>,
 }
 
 impl Dock {
     pub fn new(output: Place, prefs: Prefs, reduced: bool, now: Instant) -> Self {
         let icon = f64::from(prefs.size);
+        let observed = prefs.state.observed.clone();
         Self {
             prefs,
             apps: Apps::default(),
             tracker: Tracker::default(),
-            grouper: Grouper::with_observed_order(Vec::new()),
+            grouper: Grouper::with_observed_order(observed),
             launches: Launches::default(),
             tiles: BTreeMap::new(),
             output,
@@ -155,6 +160,7 @@ impl Dock {
             committing: false,
             accent: "blue".to_owned(),
             now,
+            observed_due: None,
         }
     }
 
@@ -164,6 +170,7 @@ impl Dock {
         if self.ready {
             return;
         }
+        self.observed_due = Some(now + OBSERVE_AFTER);
         self.refresh_now(now);
         self.ready = true;
         self.rise.go_from(
@@ -224,7 +231,9 @@ impl Dock {
     }
 
     /// The preferences were read, or changed.
-    pub fn set_prefs(&mut self, prefs: Prefs, now: Instant) {
+    pub fn set_prefs(&mut self, mut prefs: Prefs, now: Instant) {
+        let apps = &self.apps;
+        prefs.resolve(&|id| Grouper::pin_identity(apps, id));
         if self.prefs == prefs {
             return;
         }
@@ -234,7 +243,31 @@ impl Dock {
 
     pub fn set_apps(&mut self, apps: Apps, now: Instant) {
         self.apps = apps;
+        let apps = &self.apps;
+        self.prefs
+            .resolve(&|id| Grouper::pin_identity(apps, id));
         self.refresh_soon(now);
+    }
+
+    /// The order the tiles show is kept in the state file half a second after the dock first shows, so it comes back in the
+    /// same order (`orderCache`, `Dock.qml:323-334`).
+    fn remember_order(&mut self) {
+        let order: Vec<String> = self
+            .grouper
+            .groups
+            .iter()
+            .filter(|group| !group.exiting())
+            .map(|group| group.id.clone())
+            .collect();
+        if order == self.prefs.state.observed {
+            return;
+        }
+        self.prefs.state.observed = order;
+        self.effects.push(Effect::Save {
+            layout: self.prefs.layout.clone(),
+            patch: None,
+            state: Some(self.prefs.state.clone()),
+        });
     }
 
     /// The desktop's accent colour, by name.
@@ -416,6 +449,10 @@ impl Dock {
         self.now = now;
         if self.refresh_due.is_some_and(|due| due <= now) {
             self.refresh_now(now);
+        }
+        if self.observed_due.is_some_and(|due| due <= now) {
+            self.observed_due = None;
+            self.remember_order();
         }
         self.finish_exits(now);
         self.tick_launches(now);
@@ -733,6 +770,7 @@ impl Dock {
         due = sooner(due, self.launches.next_sweep(self.sweep_at));
         due = sooner(due, self.pending.as_ref().map(|(_, deadline)| *deadline));
         due = sooner(due, self.menu.as_ref().and_then(|(_, at)| *at));
+        due = sooner(due, self.observed_due);
         due = sooner(due, self.drag.next_wake());
         due = sooner(due, self.folder.next_wake());
         if self.committing || self.motion_running(now) {
@@ -1307,8 +1345,21 @@ impl Dock {
 
     /// Saves `next` and shows it now.
     pub(crate) fn save(&mut self, next: Layout, now: Instant) {
-        self.prefs.layout = next.clone();
-        self.effects.push(Effect::Save(next));
+        let before = std::mem::replace(&mut self.prefs.layout, next.clone());
+        let patch = self.prefs.patch(&before, &next);
+        let state = (!self.prefs.saved).then(|| {
+            let apps = &self.apps;
+            self.prefs
+                .state_after(&before, &next, &|id| Grouper::pin_identity(apps, id))
+        });
+        if let Some(state) = &state {
+            self.prefs.state = state.clone();
+        }
+        self.effects.push(Effect::Save {
+            layout: next,
+            patch,
+            state,
+        });
         self.refresh_now(now);
     }
 

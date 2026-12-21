@@ -379,14 +379,14 @@ fn dragging_a_tile_along_the_row_makes_room_and_saves_the_new_order() {
     assert!(
         rig.effects()
             .iter()
-            .all(|effect| !matches!(effect, Effect::Save(_)))
+            .all(|effect| !matches!(effect, Effect::Save { .. }))
     );
     rig.advance(120);
     let effects = rig.effects();
     let saved = effects
         .iter()
         .find_map(|effect| match effect {
-            Effect::Save(layout) => Some(layout.clone()),
+            Effect::Save { layout, .. } => Some(layout.clone()),
             _ => None,
         })
         .expect("a save");
@@ -433,7 +433,7 @@ fn resting_a_dragged_app_on_another_for_420_ms_and_releasing_makes_a_folder() {
         .effects()
         .into_iter()
         .find_map(|effect| match effect {
-            Effect::Save(layout) => Some(layout),
+            Effect::Save { layout, .. } => Some(layout),
             _ => None,
         })
         .expect("a folder is saved");
@@ -522,7 +522,7 @@ fn an_unpinned_app_pins_by_the_menu_and_unpins_again() {
         .effects()
         .into_iter()
         .find_map(|effect| match effect {
-            Effect::Save(layout) => Some(layout),
+            Effect::Save { layout, .. } => Some(layout),
             _ => None,
         })
         .expect("a save");
@@ -532,7 +532,7 @@ fn an_unpinned_app_pins_by_the_menu_and_unpins_again() {
         .effects()
         .into_iter()
         .find_map(|effect| match effect {
-            Effect::Save(layout) => Some(layout),
+            Effect::Save { layout, .. } => Some(layout),
             _ => None,
         })
         .expect("a save");

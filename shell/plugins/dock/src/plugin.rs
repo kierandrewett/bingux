@@ -18,6 +18,7 @@ use bingux_shell_host::{
 };
 use bingux_ui::desktop::{DockChrome, DockStrip, desktop_scope, dock_strip};
 use bingux_ui::embed::Appearance;
+use crate::popups::{MenuAction, Menus};
 use bingux_ui::embed::view::{State, WritableUtils};
 use bingux_ui::platform::apps::{self, Dirs};
 use bingux_ui::theme::Tokens;
@@ -68,6 +69,10 @@ pub struct Plugin {
     surfaces: RefCell<Surfaces>,
     tooltip: RefCell<Option<Rc<Tooltip>>>,
     drag_icon: RefCell<Option<Rc<DragIcon>>>,
+    /// The menus of the primary output, once its node exists.
+    menus: RefCell<Option<Menus>>,
+    /// The host's waker, kept for the menus' roots.
+    waker: RefCell<Option<Waker>>,
     caps: Cell<Caps>,
     /// Whether the flat look has been given to the node.
     flat: Cell<bool>,
@@ -83,6 +88,17 @@ thread_local! {
 
 fn active() -> Option<Rc<Plugin>> {
     ACTIVE.with(|active| active.borrow().clone())
+}
+
+/// A row of a menu asked for something: it is done on the plugin's next turn, outside the menu's root.
+pub fn menu_acted() {
+    if let Some(plugin) = active() {
+        let _ = plugin.host.after(0, |_| {
+            if let Some(plugin) = active() {
+                plugin.drain_menu_actions();
+            }
+        });
+    }
 }
 
 /// A program the dock started said it could not start the app. Runs on the plugin's thread.
@@ -135,6 +151,8 @@ impl Plugin {
                 applied: Applied::default(),
                 shown: false,
             }),
+            menus: RefCell::new(None),
+            waker: RefCell::new(None),
             tooltip: RefCell::new(None),
             drag_icon: RefCell::new(None),
             caps: Cell::new(Caps::default()),
@@ -142,6 +160,86 @@ impl Plugin {
             started: Cell::new(false),
             ready,
         })
+    }
+
+    /// Carries out what the model asked of a popup: the app menu over a tile, a folder's menu, and the folder's card.
+    pub fn popup_effect(self: &Rc<Self>, effect: Effect) {
+        let now = Instant::now();
+        let mut menus = self.menus.borrow_mut();
+        let Some(menus) = menus.as_mut() else {
+            return;
+        };
+        match effect {
+            Effect::AppMenu { group, tile } => {
+                let data = self.dock.borrow().app_menu(&group);
+                if let Some(data) = data {
+                    menus.open_app(&data, tile, now);
+                }
+            }
+            Effect::CloseAppMenu => menus.close(),
+            Effect::FolderMenu { folder, at } => menus.open_folder(&folder, at, now),
+            Effect::Folder(_) => {}
+            _ => {}
+        }
+    }
+
+    /// Runs the menus' roots, and tells the model when one has gone.
+    pub fn menus_tick(self: &Rc<Self>, now: Instant) {
+        let gone = self
+            .menus
+            .borrow_mut()
+            .as_mut()
+            .and_then(|menus| menus.tick(now));
+        if gone == Some(true) {
+            self.dock.borrow_mut().menu_closed();
+            self.settle(now);
+        }
+    }
+
+    /// What the rows of the menus asked for is done, on the plugin's own turn.
+    pub fn drain_menu_actions(self: &Rc<Self>) {
+        let actions = self
+            .menus
+            .borrow_mut()
+            .as_mut()
+            .map(Menus::take_actions)
+            .unwrap_or_default();
+        let now = Instant::now();
+        for action in actions {
+            self.menu_action(action, now);
+        }
+        self.settle(now);
+    }
+
+    fn menu_action(self: &Rc<Self>, action: MenuAction, now: Instant) {
+        match action {
+            MenuAction::Pin(group) => self.dock.borrow_mut().menu_pin(&group, now),
+            MenuAction::LaunchNew(group) => self.dock.borrow_mut().launch(&group, true, now),
+            MenuAction::DesktopAction(group, id) => {
+                self.dock.borrow_mut().launch_action(&group, &id);
+            }
+            MenuAction::ActivateWindow(id) => self.dock.borrow_mut().menu_activate(id),
+            MenuAction::CloseWindow(id) => self.dock.borrow_mut().menu_close(id),
+            MenuAction::CancelLaunch(group) => {
+                self.dock.borrow_mut().cancel_launch(&group);
+            }
+            MenuAction::OpenFolder(folder, intent) => {
+                self.dock.borrow_mut().open_folder(&folder, intent, now);
+            }
+            MenuAction::Ungroup(folder) => {
+                self.dock.borrow_mut().ungroup_folder(&folder, now);
+            }
+            MenuAction::Window(act) => self.dock.borrow_mut().window_act(act),
+            MenuAction::WindowActions(id, _) => {
+                let menu = self.dock.borrow().window_menu(id);
+                let flags = self.backend.window_flags(id);
+                let mut menus = self.menus.borrow_mut();
+                if let (Some(menu), Some(menus)) = (menu, menus.as_mut()) {
+                    let at = menus.window_point(id);
+                    menus.open_window(id, menu.minimised, flags, at, now);
+                }
+            }
+        }
     }
 
     pub fn dock(&self) -> std::cell::RefMut<'_, Dock> {
@@ -169,6 +267,18 @@ impl Plugin {
     pub fn set_apps(self: &Rc<Self>, apps: Apps) {
         let now = Instant::now();
         self.dock.borrow_mut().set_apps(apps, now);
+        self.settle(now);
+    }
+
+    pub fn set_notifications(self: &Rc<Self>, notifications: Vec<crate::matching::Notification>) {
+        let now = Instant::now();
+        self.dock.borrow_mut().set_notifications(notifications);
+        self.settle(now);
+    }
+
+    pub fn set_streams(self: &Rc<Self>, streams: Vec<crate::matching::Stream>) {
+        let now = Instant::now();
+        self.dock.borrow_mut().set_streams(streams);
         self.settle(now);
     }
 
@@ -219,10 +329,11 @@ impl Plugin {
             }
             Effect::EndFeedback { group } => self.backend.end_feedback(&group),
             Effect::LaunchGrowth { group } => self.launch_growth(&group, now),
-            Effect::Save(layout) => {
-                let patch = self.dock.borrow().prefs().patch(&layout);
-                self.backend.save(&layout, patch);
-            }
+            Effect::Save {
+                patch,
+                state,
+                layout: _,
+            } => self.backend.save(patch, state),
             Effect::Notify(notice) => self.backend.notify(&notice),
             Effect::Interacted => self.backend.interacted(),
             Effect::Tooltip(card) => self.tooltip_card(card),
@@ -236,7 +347,7 @@ impl Plugin {
                     }
                 }
             }
-            // The menus and the folder card are the plugin's popups, which belong to their own modules.
+            // The menus and the folder card are the plugin's popups.
             Effect::AppMenu { .. }
             | Effect::CloseAppMenu
             | Effect::FolderMenu { .. }
@@ -526,6 +637,12 @@ impl Plugin {
             surfaces.handle = Some(attach.handle.clone());
             surfaces.node = Some(attach.node);
         }
+        {
+            let mut menus = self.menus.borrow_mut();
+            if menus.is_none() {
+                *menus = Some(Menus::new(attach, self.waker.borrow().clone()));
+            }
+        }
         let output = Place {
             x: attach.output.x,
             y: attach.output.y,
@@ -619,16 +736,23 @@ impl Content for DockContent {
     }
 
     fn tick(&mut self, now: Instant) {
+        self.plugin.menus_tick(now);
         self.plugin.settle(now);
         self.inner.tick(now);
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
         let model = self.plugin.next_frame_due();
-        match (model, self.inner.next_frame_due()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let menus = self
+            .plugin
+            .menus
+            .borrow()
+            .as_ref()
+            .and_then(Menus::next_frame_due);
+        [model, self.inner.next_frame_due(), menus]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
@@ -648,6 +772,10 @@ impl Content for DockContent {
     }
 
     fn set_waker(&mut self, waker: Waker) {
+        if let Some(menus) = self.plugin.menus.borrow_mut().as_mut() {
+            menus.set_waker(waker.clone());
+        }
+        *self.plugin.waker.borrow_mut() = Some(waker.clone());
         self.inner.set_waker(waker);
     }
 }
@@ -691,10 +819,15 @@ impl Content for Nothing {
     }
 }
 
-/// Reads `bingux.toml`'s dock preferences.
+/// Reads `bingux.toml`'s dock preferences and the dock's own state file.
 fn read_prefs() -> Result<Prefs, String> {
     bingux_config::load()
-        .map(|loaded| Prefs::from_desktop(&loaded.config.desktop))
+        .map(|loaded| {
+            Prefs::from_desktop(&loaded.config.desktop)
+                .with_state(crate::state::DockState::read(), &|id| {
+                    id.trim_end_matches(".desktop").to_owned()
+                })
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -721,11 +854,14 @@ fn start_workers(host: &Host) {
     let _ = std::thread::Builder::new()
         .name("dock-preferences".to_owned())
         .spawn(move || {
-            let file = bingux_config::config_path();
-            let mut seen = stamp(&file);
+            let files = [
+                bingux_config::config_path(),
+                crate::state::path().unwrap_or_default(),
+            ];
+            let mut seen = files.clone().map(|file| stamp(&file));
             loop {
                 std::thread::sleep(POLL);
-                let now = stamp(&file);
+                let now = files.clone().map(|file| stamp(&file));
                 if now == seen {
                     continue;
                 }
@@ -763,6 +899,62 @@ fn start_workers(host: &Host) {
                     });
                 }
                 std::thread::sleep(POLL_APPS);
+            }
+        });
+    // The notification history the notifications plugin keeps: read again when its file changes.
+    let _ = std::thread::Builder::new()
+        .name("dock-notifications".to_owned())
+        .spawn(move || {
+            let file = crate::feeds::history_path().unwrap_or_default();
+            let mut seen = None;
+            loop {
+                let now = stamp(&file);
+                if seen != Some(now) {
+                    seen = Some(now);
+                    let notifications = std::fs::read_to_string(&file)
+                        .map(|text| crate::feeds::parse_history(&text))
+                        .unwrap_or_default();
+                    let _ = poster.post(move |_| {
+                        if let Some(plugin) = active() {
+                            plugin.set_notifications(notifications);
+                        }
+                    });
+                }
+                std::thread::sleep(POLL);
+            }
+        });
+    // The audio meter: a program that prints the playing streams. Started again three seconds after it ends.
+    let _ = std::thread::Builder::new()
+        .name("dock-audio".to_owned())
+        .spawn(move || {
+            use std::io::{BufRead, BufReader};
+            let program = crate::feeds::meter_command(&|name| std::env::var(name).ok());
+            loop {
+                let child = std::process::Command::new(&program)
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::null())
+                    .stdin(std::process::Stdio::null())
+                    .spawn();
+                if let Ok(mut child) = child {
+                    if let Some(stdout) = child.stdout.take() {
+                        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                            if let Some(streams) = crate::feeds::parse_streams(&line) {
+                                let _ = poster.post(move |_| {
+                                    if let Some(plugin) = active() {
+                                        plugin.set_streams(streams);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    let _ = child.wait();
+                    let _ = poster.post(|_| {
+                        if let Some(plugin) = active() {
+                            plugin.set_streams(Vec::new());
+                        }
+                    });
+                }
+                std::thread::sleep(Duration::from_secs(3));
             }
         });
 }

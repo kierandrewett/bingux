@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use bingux_config::schema::{Desktop, DockApps, DockFolder};
 
 use crate::folders::{Folder, Layout};
+use crate::state::DockState;
 use crate::layout::Alignment;
 
 /// What a left click on a tile does (`desktop.dock_click`).
@@ -59,6 +60,8 @@ pub struct Prefs {
     /// `desktop.dock_apps`: whether the layout is saved in the preferences, or still in the dock's own state file.
     pub saved: bool,
     pub layout: Layout,
+    /// The state file's lists, kept to write what changed on top of them.
+    pub state: DockState,
     display: BTreeMap<String, DisplayOptions>,
     container_display: String,
 }
@@ -116,6 +119,7 @@ impl Prefs {
             reverse: desktop.dock_scroll_direction == "reverse",
             saved: desktop.dock_apps.is_some(),
             layout,
+            state: DockState::default(),
             display: desktop
                 .widget_options
                 .iter()
@@ -171,11 +175,11 @@ impl Prefs {
         }
     }
 
-    /// The part of `bingux.toml` that saving `layout` changes: the folders when they differ, and the pins and order when the
-    /// layout is saved in the preferences.
-    pub fn patch(&self, layout: &Layout) -> serde_json::Value {
+    /// The part of `bingux.toml` that saving `layout` changes, `before` being the layout the file has: the folders when they
+    /// differ, and the pins and order when the layout is saved in the preferences. `None` when the file has nothing to change.
+    pub fn patch(&self, before: &Layout, layout: &Layout) -> Option<serde_json::Value> {
         let mut desktop = serde_json::Map::new();
-        if layout.folders != self.layout.folders {
+        if layout.folders != before.folders {
             desktop.insert(
                 "dock_folders".to_owned(),
                 serde_json::to_value(
@@ -193,15 +197,74 @@ impl Prefs {
                 .unwrap_or_default(),
             );
         }
-        desktop.insert(
-            "dock_apps".to_owned(),
-            serde_json::to_value(DockApps {
-                pinned_apps: layout.pinned.clone(),
-                order: layout.order.clone(),
-            })
-            .unwrap_or_default(),
-        );
-        serde_json::json!({ "desktop": desktop })
+        if self.saved {
+            desktop.insert(
+                "dock_apps".to_owned(),
+                serde_json::to_value(DockApps {
+                    pinned_apps: layout.pinned.clone(),
+                    order: layout.order.clone(),
+                })
+                .unwrap_or_default(),
+            );
+        }
+        (!desktop.is_empty()).then(|| serde_json::json!({ "desktop": desktop }))
+    }
+
+    /// The state file after `layout` replaced `before`, when the layout is not saved in the preferences (`saveLayout`): the pins
+    /// that were added and removed are noted on top of the file's own, and the order is replaced. `identity` maps a pin to the
+    /// identity of its application.
+    pub fn state_after(
+        &self,
+        before: &Layout,
+        layout: &Layout,
+        identity: &dyn Fn(&str) -> String,
+    ) -> DockState {
+        let added: Vec<&String> = layout
+            .pinned
+            .iter()
+            .filter(|id| !before.pinned.contains(id))
+            .collect();
+        let removed: Vec<&String> = before
+            .pinned
+            .iter()
+            .filter(|id| !layout.pinned.contains(id))
+            .collect();
+        let touched = |value: &String| {
+            let value = identity(value);
+            added.iter().any(|id| **id == value) || removed.iter().any(|id| **id == value)
+        };
+        let mut state = self.state.clone();
+        state.pinned.retain(|value| !touched(value));
+        state.pinned.extend(added.iter().map(|id| (*id).clone()));
+        state.unpinned.retain(|value| !touched(value));
+        state.unpinned.extend(removed.iter().map(|id| (*id).clone()));
+        state.order = layout.order.clone();
+        state
+    }
+
+    /// The state file as the dock last read or wrote it, and the layout it makes while the preferences do not save one
+    /// (`pinnedApps`, `appOrder`): the pins of the file less the ones it removed, each as an application's identity.
+    pub fn with_state(mut self, state: DockState, identity: &dyn Fn(&str) -> String) -> Self {
+        self.state = state;
+        self.resolve(identity);
+        self
+    }
+
+    /// Makes the layout of the state file again, for the identities `identity` now gives.
+    pub fn resolve(&mut self, identity: &dyn Fn(&str) -> String) {
+        if self.saved {
+            return;
+        }
+        let removed: Vec<String> = self.state.unpinned.iter().map(|id| identity(id)).collect();
+        let mut pinned: Vec<String> = Vec::new();
+        for id in &self.state.pinned {
+            let id = identity(id);
+            if !id.is_empty() && !removed.contains(&id) && !pinned.contains(&id) {
+                pinned.push(id);
+            }
+        }
+        self.layout.pinned = pinned;
+        self.layout.order = self.state.order.clone();
     }
 }
 
@@ -290,11 +353,13 @@ mod tests {
     }
 
     #[test]
-    fn a_patch_writes_the_layout_and_the_folders_only_when_they_changed() {
-        let prefs = Prefs::default();
+    fn a_saved_layout_patches_the_pins_and_the_folders_only_when_they_changed() {
+        let mut prefs = Prefs::default();
+        prefs.saved = true;
+        let before = Layout::default();
         let mut layout = Layout::default();
         layout.pinned = vec!["a".into()];
-        let patch = prefs.patch(&layout);
+        let patch = prefs.patch(&before, &layout).expect("a patch");
         assert_eq!(patch["desktop"]["dock_apps"]["pinned_apps"][0], "a");
         assert!(patch["desktop"].get("dock_folders").is_none());
         layout.folders.push(Folder {
@@ -303,7 +368,44 @@ mod tests {
             color: "blue".into(),
             apps: vec!["a".into(), "b".into()],
         });
-        let patch = prefs.patch(&layout);
+        let patch = prefs.patch(&before, &layout).expect("a patch");
         assert_eq!(patch["desktop"]["dock_folders"][0]["id"], "folder:1");
+    }
+
+    #[test]
+    fn without_a_saved_layout_the_pins_go_to_the_state_file_and_only_the_folders_to_the_preferences() {
+        let prefs = Prefs::default();
+        assert!(!prefs.saved);
+        let before = Layout::default();
+        let mut layout = Layout::default();
+        layout.pinned = vec!["a".into()];
+        layout.order = vec!["a".into()];
+        assert!(prefs.patch(&before, &layout).is_none());
+        let state = prefs.state_after(&before, &layout, &|id| id.to_owned());
+        assert_eq!((state.pinned.as_slice(), state.order.as_slice()), (&["a".to_owned()][..], &["a".to_owned()][..]));
+        assert!(state.unpinned.is_empty());
+        // Unpinning it notes the removal, and drops the addition.
+        let mut after = prefs.clone();
+        after.state = state;
+        after.layout = layout.clone();
+        let state = after.state_after(&layout, &before, &|id| id.to_owned());
+        assert!(state.pinned.is_empty());
+        assert_eq!(state.unpinned, ["a"]);
+        // And the layout it makes reads the removal back.
+        let read = Prefs::default().with_state(state, &|id| id.to_owned());
+        assert!(read.layout.pinned.is_empty());
+    }
+
+    #[test]
+    fn the_state_file_makes_the_layout_while_the_preferences_hold_none() {
+        let state = DockState {
+            pinned: vec!["a.desktop".into(), "b".into(), "b".into(), "c".into()],
+            unpinned: vec!["c".into()],
+            order: vec!["b".into(), "a".into()],
+            observed: Vec::new(),
+        };
+        let prefs = Prefs::default().with_state(state, &|id| id.trim_end_matches(".desktop").to_owned());
+        assert_eq!(prefs.layout.pinned, ["a", "b"]);
+        assert_eq!(prefs.layout.order, ["b", "a"]);
     }
 }

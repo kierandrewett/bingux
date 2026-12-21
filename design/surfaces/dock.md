@@ -108,8 +108,9 @@ card of its own. A window with no app id that appears while a launch waits joins
 | Windows             | the compositor's tree (`host.windows()`, `on_client_created`, `on_window_property_changed`); `toplevel_id` is read with them |
 | Window actions      | `Client::focus`, `raise`, `set_minimised`, `close`, after showing the window's workspace                          |
 | Applications        | `bingux_ui::platform::apps::scan`, again when an `applications` directory changes                                 |
-| Preferences, layout | `bingux.toml` `[desktop]` (`dock_size`, `dock_alignment`, `dock_click`, ..., `dock_apps`, `dock_folders`), read twice a second |
-| Notifications       | not yet fed: see the page's list of differences                                                                   |
+| Preferences, layout | `bingux.toml` `[desktop]` (`dock_size`, `dock_alignment`, `dock_click`, ..., `dock_apps`, `dock_folders`), read twice a second; while `dock_apps` is not saved, the pins and the order are in `gnoblin/dock.ini` of the configuration directory, in the QML's own format (`pinnedApps` and `unpinnedApps` are the additions and removals, `order`, `observedOrder`), and only `dock_folders` goes to `bingux.toml` |
+| Notifications       | the history file of the notifications plugin, read again when it changes (`feeds.rs`)                             |
+| Audio               | the output of `bingux-audio-meter`, started again three seconds after it exits (`feeds.rs`)                       |
 
 Ordering (`refreshAppGroupsNow`): pinned groups first by the saved order, then running ones by when their newest window
 opened; folder members are hidden in their folder; a group that went keeps its slot until its exit is over.
@@ -125,10 +126,16 @@ Each is a decision or a gap; none is hidden.
 - Dock widgets (`layout.dock`) and the desktop editor's raise and drop area: the editor is not a plugin yet.
 - The tooltip's warm state (a tooltip up or just gone) is the dock's own; the QML shared it with the bar's tooltips.
 - Steam games (`steam-games.py`, `SteamApplications.js`): not ported.
-- Audio and notification badges need their feeds (the audio meter, the notification history); the matching is ported
-  (`matching.rs`) and unit tested, the feeds are not connected yet.
+- Audio badges need `bingux-audio-meter` (or `BINGUX_AUDIO_METER`) and notification badges the history file the notifications
+  plugin writes (`$XDG_STATE_HOME/bingux/notifications/history.json`); a session without them shows no such badge.
 - The activation token a click passes to the launcher (`LaunchActivation`) is not requested.
 - The icon's drop shadow, the cut-out round a badge and the greyscale of a failed launch's icon are GPU effects of the QML
   that bingux-ui has no equivalent of yet.
-- `~/.config/gnoblin/dock.ini`, the QML's own state file when `desktop.dock_apps` is unset, is not read or written: the first
-  change saves the layout to `desktop.dock_apps`.
+- The app menu has no media controls (`Mpris` players) and no notification cards: a menu of an app with notifications is the
+  wider 320 px one, but it shows only its rows. Both need a media-player service and the card component of the notification
+  history.
+- The window-actions menu offers Restore or Minimise, Maximise, Fullscreen and Close. "Move to <workspace>" is not offered: the
+  plugin does not list workspaces yet. The "..." button of a window row opens it at the button's place as the layout
+  arithmetic gives it, within a few pixels of the QML's (the menu component does not report where a row's button is).
+- A window row's "..." and "x" buttons and the menu's keyboard ring are the component's; the arrows walk the rows, and Escape
+  closes.

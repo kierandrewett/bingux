@@ -4,6 +4,7 @@
 //! after the call that made it, so a test drives the model with a made-up clock and reads what it asked for.
 
 use crate::folders::Layout;
+use crate::state::DockState;
 use crate::launch::Notice;
 use crate::windows::Act;
 
@@ -55,8 +56,13 @@ pub enum Effect {
     EndFeedback { group: String },
     /// The icon of the tile grows and fades where the app starts (`SearchLaunchEffect`).
     LaunchGrowth { group: String },
-    /// Write the layout to the preferences.
-    Save(Layout),
+    /// Write the layout: `patch` is what changes in `bingux.toml`, `state` what the dock's own state file holds from now on
+    /// (the layout is not in the preferences yet). Either is `None` when nothing in that file changes.
+    Save {
+        layout: Layout,
+        patch: Option<serde_json::Value>,
+        state: Option<DockState>,
+    },
     /// "Could not open <app>", with a Retry.
     Notify(Notice),
     /// A tile was used: the search panel, if it is up, closes.
