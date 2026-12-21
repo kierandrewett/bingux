@@ -143,10 +143,10 @@ impl NetworkManager {
     pub(crate) fn wait_gone(&self, active: &str, timeout: Duration) -> Result<()> {
         let start = Instant::now();
         loop {
-            let gone = match self.actives() {
-                Ok(actives) => !actives.iter().any(|a| a.path == active && a.state != 4),
-                Err(error) => return Err(error),
-            };
+            let gone = !self
+                .actives()?
+                .iter()
+                .any(|a| a.path == active && a.state != 4);
             if gone {
                 return Ok(());
             }
