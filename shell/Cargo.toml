@@ -5,7 +5,7 @@
 # input filter) gets a workspace of its own.
 [workspace]
 resolver = "3"
-members = ["host", "plugins/dock", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/switcher", "plugins/switcher-wire", "plugins/wallpaper", "plugins/window-tools", "tools/output", "../tests/desktop/plugins/panel-emitter"]
+members = ["host", "plugins/dock", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/switcher", "plugins/switcher-wire", "plugins/top-bar", "plugins/wallpaper", "plugins/window-tools", "tools/output", "tools/panel-peer", "tools/tray-item", "../tests/desktop/plugins/panel-emitter"]
 
 [workspace.package]
 version = "0.1.0"

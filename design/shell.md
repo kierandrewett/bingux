@@ -92,6 +92,14 @@ The table is the starting map; each surface's agent reads its QML in full and co
   dialog provider) gets a small native plugin for that hook alone, which forwards to its program plugin.
 - Surfaces share state through Gnoblin services (notifications, audio, media, battery, privacy), Bingux
   preferences and plugin events (`emit_event`, `on_event`), as the Quickshell processes do over IPC today.
+- One plugin asks another to show a panel with plugin events, not by reaching into it. A control that owns no panel (the
+  top bar's bell, Control Centre pill and search button) emits `bingux.panel.request` with the panel's name
+  (`notifications`, `controls`, `search`), an action (`toggle`, `open`, `close`), the rectangle of the control in global
+  logical pixels and the output's connector; the plugin that owns the panel opens it under that rectangle. A plugin whose
+  panel opened emits `bingux.panel.opened` with the panel's name, and every other plugin closes the popups it holds (the
+  old `closePanelsExcept`); `bingux.panel.closed` says it closed, so the control drops its selected look. State a control
+  shows comes the same way: the notifications plugin emits `bingux.notifications.count` (the history's size) and
+  `bingux.notifications.archived` (a toast was archived). The arguments are booleans, numbers and text only.
 - A popup is a second embed root in the same process, opened through bingux-ui's popup backend: it shares reactive
   state with its surface, draws into its own tight buffer node, and closes on an outside click or Escape. Menus,
   submenus and popovers keep the behaviour they have in apps.

@@ -17,6 +17,7 @@ use crate::component::ComponentName;
 
 use super::paint;
 use crate::app_icon::app_icon;
+use crate::controls::text_width;
 use crate::motion::use_tween_with;
 use crate::style::desktop::space;
 use crate::style::*;
@@ -56,6 +57,26 @@ impl AnchorRect {
             .max(gap);
         (x, y)
     }
+
+    /// Where the top left corner of a bubble goes over this anchor: centred, 3 px clear of its top edge (a tooltip hung on a row
+    /// of a list), kept 8 px from the edges of the surface. With no room above it goes under the anchor the same way.
+    pub fn tooltip_position_above(&self, bubble: (f32, f32), surface: (f32, f32)) -> (f32, f32) {
+        const CLEAR: f32 = 3.0;
+        let edge = S2.fixed_px();
+        let centre = self.x + self.width / 2.0;
+        let x = (centre - bubble.0 / 2.0)
+            .min(surface.0 - bubble.0 - edge)
+            .max(edge);
+        let over = self.y - CLEAR - bubble.1;
+        let y = if over >= edge {
+            over
+        } else {
+            (self.y + self.height + CLEAR)
+                .min(surface.1 - bubble.1 - edge)
+                .max(edge)
+        };
+        (x, y)
+    }
 }
 
 /// One row of a tooltip's detail list: what an audio device, a window or a process is.
@@ -75,7 +96,7 @@ pub fn tooltip_bubble(text: impl Into<String>) -> TooltipBubble {
         text: text.into(),
         supporting: String::new(),
         details: Vec::new(),
-        max_width: Dim::DeskTooltipMax,
+        max_width: Dim::DeskTooltipMax.px(),
         wrap: true,
         shown: true,
     }
@@ -87,7 +108,7 @@ pub struct TooltipBubble {
     text: String,
     supporting: String,
     details: Vec<TooltipDetail>,
-    max_width: Dim,
+    max_width: f32,
     wrap: bool,
     shown: bool,
 }
@@ -112,6 +133,12 @@ impl TooltipBubble {
 
     /// The widest the bubble gets: [`Dim::DeskTooltipMax`] by default.
     pub fn max_width(mut self, max_width: Dim) -> Self {
+        self.max_width = max_width.px();
+        self
+    }
+
+    /// The widest the bubble gets, in logical pixels, for a bubble that holds a long line such as a command line.
+    pub fn max_width_px(mut self, max_width: f32) -> Self {
         self.max_width = max_width;
         self
     }
@@ -194,12 +221,42 @@ impl Component for TooltipBubble {
                 )
                 .into_element()
         });
+        // The bubble is as wide as its longest line, up to the most it may be: a wrapping paragraph left to the layout would be
+        // as narrow as the heading above it.
+        let detail_width = self
+            .details
+            .iter()
+            .map(|detail| {
+                let icon = if detail.icon.is_some() {
+                    IconSize::AppSmall.px() + space::TIP_GAP.px()
+                } else {
+                    0.0
+                };
+                icon + text_width(
+                    &detail.label,
+                    TextStyle {
+                        ink,
+                        ..DESK_TEXT_STRONG
+                    },
+                )
+                .max(text_width(&detail.value, hint))
+            })
+            .fold(0.0_f32, f32::max);
+        // A line break in the text starts a new line: the bubble is as wide as the longest of them.
+        let lines = self
+            .text
+            .lines()
+            .map(|line| text_width(line, body))
+            .fold(0.0_f32, f32::max)
+            .max(text_width(&self.supporting, hint))
+            .max(detail_width);
+        let width = (lines.ceil() + 2.0 * space::TIP_X.px()).min(self.max_width);
         rect()
             .component("TooltipBubble")
+            .width(Size::px(width))
             .tw(
                 &tokens,
                 &[
-                    max_w(self.max_width),
                     px(space::TIP_X),
                     py(space::TIP_Y),
                     flex_col(),

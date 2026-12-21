@@ -28,6 +28,8 @@ pub struct DesktopEntry {
     pub exec: Option<String>,
     /// `Icon`: an icon name or an absolute path. Empty when there is none.
     pub icon: String,
+    /// `StartupWMClass`: the window class the application's windows carry. Empty when there is none.
+    pub startup_class: String,
     pub mime_types: Vec<String>,
     pub terminal: bool,
     /// `TryExec`: the program that must exist for the entry to count.
@@ -155,6 +157,7 @@ pub fn parse_entry(id: &str, text: &str) -> Option<DesktopEntry> {
         name: get("Name").unwrap_or(id).to_owned(),
         exec,
         icon: get("Icon").unwrap_or("").to_owned(),
+        startup_class: get("StartupWMClass").unwrap_or("").to_owned(),
         mime_types: get("MimeType").map(list_of).unwrap_or_default(),
         terminal: get("Terminal") == Some("true"),
         try_exec: get("TryExec")

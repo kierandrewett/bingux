@@ -397,12 +397,15 @@ enum Request {
     },
 }
 
+/// The flag a queued request sets and the call that asks the plugin thread for a turn.
+type QueueWake = (Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>);
+
 struct Queue {
     requests: Vec<Request>,
     next_popup: u32,
     /// Asks the plugin thread for a turn when a request is queued outside one (from a timer or an event callback): the flag
     /// coalesces asks and the shell clears it when it has served the queue.
-    wake: Option<(Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>)>,
+    wake: Option<QueueWake>,
     /// The outputs as the shell last read them, for [`Handle::output`].
     outputs: Vec<OutputInfo>,
 }
@@ -2256,6 +2259,8 @@ impl<S: Stage> Shell<S> {
             // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
             // tests its children, which is what lets the pointer reach what is under and beside a card.
             .and_then(|()| self.stage.set(group, "clip", Val::Bool(true)))
+            // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
+            // tests its children, which is what lets the pointer reach what is under and beside a card.
             .and_then(|()| self.stage.set(group, "input", Val::Bool(false)))
             .map(|()| self.place_node(group, rect))
             .and_then(|()| self.stage.insert_top(group));

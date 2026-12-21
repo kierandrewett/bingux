@@ -79,6 +79,7 @@ pub struct TextField {
     fill: bool,
     well: bool,
     dense: bool,
+    desk: bool,
     flat: bool,
     display: Option<(TextStyle, TextAlign)>,
     password: bool,
@@ -139,6 +140,7 @@ pub fn text_field(value: State<String>, on_submit: impl Into<EventHandler<String
         flat: false,
         display: None,
         dense: false,
+        desk: false,
         password: false,
         multiline: false,
         lines: MULTILINE_ROWS,
@@ -234,6 +236,12 @@ impl TextField {
     /// `Dim::DenseControl` tall and its inset is S0_5 by S2.
     pub fn dense(mut self) -> Self {
         self.dense = true;
+        self
+    }
+
+    /// The desktop's filter field (`FilterField.qml`): the desktop's small text (12 px) and a corner of [`Radius::Field`].
+    pub fn desk(mut self) -> Self {
+        self.desk = true;
         self
     }
 
@@ -590,7 +598,13 @@ impl Component for TextField {
         } else {
             pad_horizontal
         };
-        let radius = if flat { 0.0 } else { Radius::Control.px() };
+        let radius = if flat {
+            0.0
+        } else if self.desk {
+            Radius::Field.px()
+        } else {
+            Radius::Control.px()
+        };
         let layout = InputLayoutThemePartial {
             corner_radius: Some(Preference::Specific(CornerRadius::new_all(radius))),
             padding: Some(Preference::Specific(Gaps::new(
@@ -936,7 +950,7 @@ impl Component for TextField {
                     .size(button)
                     .radius(nested)
                     .refocus(input_id)
-                    .tooltip(&crate::tr!("ui-field-clear")),
+                    .tooltip(crate::tr!("ui-field-clear")),
                 );
             }
             if self.password {
@@ -1204,7 +1218,14 @@ impl Component for TextField {
                 &[
                     flex_col(),
                     gap(S1),
-                    font(self.display.map_or(BODY, |(style, _)| style)),
+                    font(self.display.map_or(
+                        if self.desk {
+                            crate::style::desktop::DESK_SMALL
+                        } else {
+                            BODY
+                        },
+                        |(style, _)| style,
+                    )),
                 ],
             )
             .child(field)

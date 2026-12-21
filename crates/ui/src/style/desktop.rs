@@ -58,8 +58,12 @@ pub mod space {
     pub const POPUP_PAD: Space = Space::new(16.0, 16.0);
     /// `Theme.paddingLarge`: 20 px.
     pub const PAD_LARGE: Space = Space::new(20.0, 20.0);
+    /// The side padding of a cell and of a heading of the desktop table (`DataTable.qml`): 6 px.
+    pub const TABLE_PAD: Space = Space::new(6.0, 6.0);
     /// `Theme.barControlPadding`, the side padding of a bar control: 6 px.
     pub const BAR_PAD: Space = Space::new(6.0, 6.0);
+    /// `Theme.barPrimaryPadding`, the side padding of the clock, the metrics and the controls pill: 16 px.
+    pub const BAR_PRIMARY_PAD: Space = Space::new(16.0, 16.0);
     /// `Theme.activityIndicatorPadding`: 12 px.
     pub const ACTIVITY_PAD: Space = Space::new(12.0, 12.0);
     /// `Theme.barControlInset`, how far a control's face is inset from its 32 px target: 3 px.
@@ -80,6 +84,16 @@ pub mod space {
     pub const TILE_PAD: Space = Space::new(16.0, 16.0);
     /// A control row's gap between its glyph and its text (`ControlRow.qml:154`): 10 px.
     pub const ROW_GAP: Space = Space::new(10.0, 10.0);
+    /// The gap of a processor core's cell (`ProcessorDetails.qml`, the header over the graph): 3 px.
+    pub const CORE_GAP: Space = Space::new(3.0, 3.0);
+    /// The gap of a storage reading over its meter (`HardwareDetails.qml`): 5 px.
+    pub const READING_GAP: Space = Space::new(5.0, 5.0);
+    /// The gap of a usage graph's parts (`SystemPerformance.qml`, `UsageGraph`): 6 px.
+    pub const GRAPH_GAP: Space = Space::new(6.0, 6.0);
+    /// The gap of the lists of readings and details in the metrics popup (`HardwareDetails.qml`, `ProcessorDetails.qml`): 10 px.
+    pub const LIST_GAP: Space = Space::new(10.0, 10.0);
+    /// The gap of the processor block's parts (`ProcessorDetails.qml`): 14 px.
+    pub const BLOCK_GAP: Space = Space::new(14.0, 14.0);
 }
 
 /// The popup card's dimensions the host needs, as data (`ShellPopup.qml`, `Theme.qml`).
@@ -539,7 +553,26 @@ pub const DESK_CAPTION: TextStyle = TextStyle {
     ..DESK_TEXT
 };
 
-/// [`DESK_TEXT`] at the medium weight (`Font.Medium`, 500): the active window of the dock's menu
+/// [`DESK_TEXT`] at `Theme.fontSmall` (12 px) in the text colour: a reading's value, a section's name.
+pub const DESK_SMALL: TextStyle = TextStyle {
+    size: TextSize::Dense,
+    ..DESK_TEXT
+};
+
+/// [`DESK_SMALL`] semibold (`Font.DemiBold`): the title of a section of a popup page.
+pub const DESK_SMALL_STRONG: TextStyle = TextStyle {
+    weight: FontWeight::SEMI_BOLD,
+    ..DESK_SMALL
+};
+
+/// The 10 px muted text under and over a graph and over a core's graph, with tabular digits.
+pub const DESK_MICRO: TextStyle = TextStyle {
+    size: TextSize::Micro,
+    tabular: true,
+    ..DESK_CAPTION
+};
+
+/// [`DESK_TEXT`] at the medium weight (`Font.Medium`, 500): the title of a graph, the active window of the dock's menu
 /// (`DockAppMenu.qml:320`).
 pub const DESK_TEXT_MEDIUM: TextStyle = TextStyle {
     weight: FontWeight::MEDIUM,
@@ -552,6 +585,17 @@ pub const DESK_CAPTION_STRONG: TextStyle = TextStyle {
     weight: FontWeight::SEMI_BOLD,
     ..DESK_CAPTION
 };
+
+/// A rolling number of a graph (`RollingNumber.qml`: medium, tabular digits) at the size `size`: 26 px
+/// ([`TextSize::Metric`]) for a usage, 24 ([`TextSize::Stat`]) for the processor, 18 ([`TextSize::Heading`]) for a rate.
+pub const fn desk_readout(size: TextSize) -> TextStyle {
+    TextStyle {
+        size,
+        weight: FontWeight::MEDIUM,
+        tabular: true,
+        ..DESK_TEXT
+    }
+}
 
 /// A card's heading: 16 px, semibold (`Theme.fontHeading`).
 pub const DESK_HEADING: TextStyle = TextStyle {

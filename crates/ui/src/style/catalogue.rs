@@ -51,6 +51,9 @@ pub const RADII: &[(&str, Radius)] = &[
     ("Segment", Radius::Segment),
     ("Rail", Radius::Rail),
     ("Search", Radius::Search),
+    ("Table", Radius::Table),
+    ("Well", Radius::Well),
+    ("Field", Radius::Field),
 ];
 
 /// The box sizes, by name. Sorted by value at lookup time with [`dims`].

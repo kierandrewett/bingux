@@ -505,6 +505,7 @@ pub struct DeskMenu {
     pub(crate) reveal: Option<RevealOrigin>,
     pub(crate) open_ms: Option<u64>,
     pub(crate) name: String,
+    pub(crate) choice: Option<usize>,
 }
 
 /// A menu of `items`: the list of `TrayMenu.qml` unless [`DeskMenu::stack`] says otherwise.
@@ -519,6 +520,7 @@ pub fn desk_menu(items: Vec<DeskMenuItem>) -> DeskMenu {
         reveal: None,
         open_ms: None,
         name: String::new(),
+        choice: None,
     }
 }
 
@@ -526,6 +528,14 @@ impl DeskMenu {
     /// The column of `DockAppMenu.qml`: sections, buttons and a ring for the keyboard.
     pub fn stack(mut self) -> Self {
         self.layout = MenuLayout::Stack;
+        self
+    }
+
+    /// The menu is a choice among its rows and `row` (an index of [`items`](Self::items)) is the current one
+    /// (`InputSourceSelector.qml`'s selection): the row is lit when the menu opens, the arrows start from it, and what the
+    /// keyboard lights is drawn as the selection fill (the accent at 28 %) rather than the hover fill.
+    pub fn choice(mut self, row: usize) -> Self {
+        self.choice = Some(row);
         self
     }
 

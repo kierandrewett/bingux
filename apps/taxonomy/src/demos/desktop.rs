@@ -3,6 +3,8 @@
 //! [`desktop_scope`] that pins the shell's density, as the shell's own surfaces are.
 
 use bingux_ui::desktop::Tile;
+use std::rc::Rc;
+
 use bingux_ui::desktop::*;
 use bingux_ui::prelude::*;
 use bingux_ui::style::catalogue::PAINTS;
@@ -518,17 +520,48 @@ pub const SWITCH: &[Spec] = &[Spec::live("On, off and disabled", || {
     ]))
 })];
 
-pub const SEGMENTED: &[Spec] = &[Spec::live("Three options", || {
-    let mut mode = use_state(|| "balanced".to_string());
+pub const SEGMENTED: &[Spec] = &[
+    Spec::live("Three options", || {
+        let mut mode = use_state(|| "balanced".to_string());
+        on_stage(card(vec![
+            segment_rail(
+                vec![
+                    ("saver".into(), "Saver".into()),
+                    ("balanced".into(), "Balanced".into()),
+                    ("performance".into(), "Performance".into()),
+                ],
+                &mode.read().clone(),
+                move |next: String| mode.set(next),
+            )
+            .into_element(),
+        ]))
+    }),
+    Spec::live("Compact", || {
+        let mut range = use_state(|| "1m".to_string());
+        on_stage(card(vec![
+            segment_rail(
+                vec![("1m".into(), "1m".into()), ("5m".into(), "5m".into())],
+                &range.read().clone(),
+                move |next: String| range.set(next),
+            )
+            .sized(88.0, 28.0)
+            .small_corners()
+            .into_element(),
+        ]))
+    }),
+];
+
+pub const PAGE_TABS: &[Spec] = &[Spec::live("Three pages", || {
+    let mut page = use_state(|| "usage".to_string());
     on_stage(card(vec![
-        segment_rail(
+        page_tabs(
             vec![
-                ("saver".into(), "Saver".into()),
-                ("balanced".into(), "Balanced".into()),
-                ("performance".into(), "Performance".into()),
+                ("usage".into(), "Overview".into()),
+                ("processes".into(), "Processes".into()),
+                ("services".into(), "Services".into()),
             ],
-            &mode.read().clone(),
-            move |next: String| mode.set(next),
+            &page.read().clone(),
+            move |next: String| page.set(next),
         )
         .into_element(),
     ]))
@@ -602,6 +635,83 @@ pub const MARQUEE: &[Spec] = &[Spec::live("Hover the row", || {
             )
             .into_element(),
     ]))
+})];
+
+pub const METRIC_GRAPH: &[Spec] = &[Spec::forced("A filled line, a gap and two series", || {
+    let tokens = use_tokens();
+    let line = |scale: f64, phase: f64| {
+        Rc::new(
+            (0..60)
+                .map(|n| {
+                    let at = f64::from(n) * 1000.0;
+                    // A gap of several seconds is a break in the line, not a slope across it.
+                    let value = (n != 30 && n != 31 && n != 32)
+                        .then(|| (50.0 + 40.0 * (f64::from(n) / 6.0 + phase).sin()) * scale);
+                    (at, value)
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    on_stage(
+        rect()
+            .tw(&tokens, &[flex_col(), gap(S3), w(Dim::Box24)])
+            .child(
+                metric_graph([GraphSeries::new(line(1.0, 0.0)).ink(Paint::Accent).filled()])
+                    .end(59_000.0)
+                    // ui-lint: allow(a specimen's own height: the graph is as tall as its caller says)
+                    .height(40.0),
+            )
+            .child(
+                metric_graph([
+                    GraphSeries::new(line(1.0, 0.0)).ink(Paint::Accent).filled(),
+                    GraphSeries::new(line(0.5, 2.0)).ink(Paint::Desk(DeskPaint::Muted)),
+                ])
+                .end(59_000.0)
+                // ui-lint: allow(a specimen's own height: the graph is as tall as its caller says)
+                .height(40.0),
+            ),
+    )
+})];
+
+pub const DESK_TABLE: &[Spec] = &[Spec::live("Rows, a sort heading, a menu", || {
+    let tokens = use_tokens();
+    let mut sorted = use_state(|| 0usize);
+    let rows = use_hook(|| {
+        Rc::new(
+            ["gnoblin", "foot", "firefox", "pipewire", "bash"]
+                .iter()
+                .enumerate()
+                .map(|(at, name)| ((*name).to_owned(), at as f64 * 3.5))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let label = |at: usize, title: &str| DeskHeading {
+        label: if sorted() == at {
+            format!("{title} \u{2193}")
+        } else {
+            title.to_owned()
+        },
+        sorted: sorted() == at,
+    };
+    on_stage(
+        rect().tw(&tokens, &[w(Dim::Box24), h(Dim::Box24)]).child(
+            desk_table(
+                rows,
+                vec![DeskColumn::flex(80.0), DeskColumn::fixed(76.0).align_end()],
+                |row: &(String, f64)| row.0.clone(),
+                |row, tokens| {
+                    vec![
+                        table_text(tokens, DESK_TEXT, row.0.clone()),
+                        table_text(tokens, DESK_TEXT, format!("{:.1}%", row.1)),
+                    ]
+                },
+            )
+            .headings(vec![label(0, "Name"), label(1, "CPU")])
+            .on_sort(move |column: usize| sorted.set(column))
+            .row_menu(|keys: &[String]| vec![menu_item(format!("End {}", keys.len()), |()| {})])
+            .label("Processes"),
+        ),
+    )
 })];
 
 pub const SYMBOLIC: &[Spec] = &[Spec::forced(
@@ -748,6 +858,71 @@ pub const TOOLTIP: &[Spec] = &[
         ]))
     }),
 ];
+
+pub const STATUS_INDICATOR: &[Spec] = &[Spec::live("Shown and hidden", || {
+    let mut shown = use_state(|| true);
+    on_stage(card(vec![
+        hstack(S3)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(status_indicator(
+                "network-wireless-signal-excellent-symbolic",
+                "Wi-Fi",
+            ))
+            .child(status_indicator("audio-volume-high-symbolic", "Volume").shown(shown()))
+            .child(status_indicator("bluetooth-active-symbolic", "Bluetooth").available(false))
+            .child(desk_button("Toggle", move |_: ()| shown.set(!shown())))
+            .into_element(),
+    ]))
+})];
+
+pub const NOTIFICATION_BADGE: &[Spec] = &[Spec::live("Counts and the archive pulse", || {
+    let mut count = use_state(|| 4_i64);
+    let mut pulse = use_state(|| 0_u64);
+    on_stage(card(vec![
+        hstack(S3)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(notification_badge(count()).pulse(pulse()))
+            .child(desk_button("+1", move |_: ()| count.set(count() + 1)))
+            .child(desk_button("Pulse", move |_: ()| pulse.set(pulse() + 1)))
+            .child(desk_button("+100", move |_: ()| count.set(count() + 100)))
+            .into_element(),
+    ]))
+})];
+
+pub const ACTIVITY_INDICATOR: &[Spec] = &[Spec::forced(
+    "Recording, saving, sharing and the unfilled marks",
+    || {
+        on_stage(card(vec![
+            hstack(S2)
+                .tw(&use_tokens(), &[items(Align::Center)])
+                .child(
+                    activity_indicator("0:12  Stop")
+                        .filled(true)
+                        .colour(DeskPaint::RecordingIndicator)
+                        .trailing_icon("media-playback-stop-symbolic")
+                        .on_press(|_: ()| {}),
+                )
+                .child(
+                    activity_indicator("Saving\u{2026}")
+                        .filled(true)
+                        .colour(DeskPaint::SavingIndicator)
+                        .trailing_icon("document-save-symbolic"),
+                )
+                .child(
+                    activity_indicator("")
+                        .filled(true)
+                        .colour(DeskPaint::PrivacyIndicator)
+                        .icon("screen-shared-symbolic")
+                        .trailing_icon("media-playback-stop-symbolic")
+                        .on_press(|_: ()| {}),
+                )
+                .child(activity_indicator("").icon("camera-web-symbolic"))
+                .child(activity_indicator("").icon("audio-input-microphone-symbolic"))
+                .child(activity_indicator("").icon("find-location-symbolic"))
+                .into_element(),
+        ]))
+    },
+)];
 
 pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", || {
     let tokens = use_tokens();

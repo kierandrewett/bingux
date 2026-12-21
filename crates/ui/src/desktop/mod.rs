@@ -35,6 +35,7 @@ mod count;
 mod dialog;
 mod dock;
 mod folder;
+mod graph;
 mod label;
 mod marquee;
 pub(crate) mod menu;
@@ -45,9 +46,12 @@ mod osd;
 mod popup;
 mod scope;
 mod slider;
+mod status;
 mod switcher;
 mod symbolic;
 mod symbolic_set;
+mod table;
+mod tabs;
 mod tooltip;
 
 #[cfg(all(test, feature = "testing"))]
@@ -73,6 +77,10 @@ pub use folder::{
     FolderCardView, FolderChrome, OptionsTarget, PAGE_SIZE as FOLDER_PAGE_SIZE,
     RADIUS as FOLDER_RADIUS, Rename, folder_card,
 };
+pub use graph::{
+    GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
+    metric_graph, rate_maximum,
+};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeText, marquee_text};
 pub use menu::{
@@ -92,11 +100,20 @@ pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
+pub use status::{
+    ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,
+    activity_indicator_width, notification_badge, status_indicator,
+};
 pub use switcher::{
     CARD_MIN_WIDTH, CARD_PADDING, CardBox, GRID_GAP, HEADER_HEIGHT, SwitcherCard, SwitcherLayout,
     SwitcherRect, WindowSwitcher, grid_max_width, switcher_layout, window_switcher,
 };
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
+pub use table::{
+    DeskColumn, DeskHeading, DeskTable, HEADING_HEIGHT, column_widths, desk_table, table_step,
+    table_text, table_text_end,
+};
+pub use tabs::{PageTabs, page_tabs};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 
 /// A desktop colour as a [`crate::style::Paint`], for the `bg(..)` and `ink(..)` utilities.
