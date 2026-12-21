@@ -1503,3 +1503,53 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
     let written = picture(&mut backed.rig, node);
     assert_eq!((written.width, written.height), (260, 180));
 }
+
+fn free_card() -> PopupSpec {
+    let mut spec = PopupSpec::new(
+        "card",
+        Rect::new(1500.0, 40.0, 384.0, 100.0),
+        (384.0, 100.0),
+    );
+    spec.rect = Some(Rect::new(1500.0, 40.0, 384.0, 100.0));
+    spec.free = true;
+    spec.keyboard = false;
+    spec.close_on_escape = false;
+    spec
+}
+
+#[test]
+fn a_free_card_has_no_catcher_takes_no_keyboard_and_survives_close_all() {
+    let mut popups = with_popup(free_card);
+    let (id, _) = popups.open();
+    let rig = &mut popups.rig;
+    assert!(
+        rig.comp.named("bingux-popups-catcher DP-1").is_none(),
+        "no catcher under a free card"
+    );
+    assert!(
+        rig.comp.named("bingux-cards DP-1").is_some(),
+        "it has a group of its own"
+    );
+    rig.shell.close_all_popups(rig.now);
+    rig.turn();
+    assert!(
+        rig.shell.open_popups().contains(&id),
+        "close_all_popups leaves a free card"
+    );
+    rig.shell.close_popup(id, rig.now);
+    rig.turn();
+    assert!(
+        rig.comp.named("bingux-cards DP-1").is_none(),
+        "the group goes with the last card"
+    );
+}
+
+#[test]
+fn a_free_card_is_moved_by_id_in_global_pixels() {
+    let mut popups = with_popup(free_card);
+    let (id, node) = popups.open();
+    popups.rig.shell.handle().set_popup_number(id, "x", 1600.0);
+    popups.rig.turn();
+    assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.x), Some(1600.0));
+    assert_eq!(popups.rig.stage().number(node, "x"), 1600.0);
+}

@@ -1955,12 +1955,18 @@ impl<S: Stage> Shell<S> {
     }
 
     fn drop_layer_if_unused(&mut self, output: Nid) {
-        if !self.popups.iter().any(|p| p.output == output && !p.spec.free)
+        if !self
+            .popups
+            .iter()
+            .any(|p| p.output == output && !p.spec.free)
             && let Some(layer) = self.layers.remove(&output)
         {
             let _ = self.stage.destroy(layer.group);
         }
-        if !self.popups.iter().any(|p| p.output == output && p.spec.free)
+        if !self
+            .popups
+            .iter()
+            .any(|p| p.output == output && p.spec.free)
             && let Some(cards) = self.cards.remove(&output)
         {
             let _ = self.stage.destroy(cards.group);
