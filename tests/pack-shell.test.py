@@ -25,7 +25,6 @@ ENTRY_FILES = {
     "LockShell.qml",
     "GreeterShell.qml",
     "PopoutsShell.qml",
-    "WallpaperShell.qml",
     "SearchShell.qml",
     "SwitcherShell.qml",
     "EmojiShell.qml",
@@ -49,7 +48,7 @@ def base_tree(root):
     for name in sorted(ENTRY_FILES):
         write(source, name, f"import QtQuick\n// {name}\n")
     write(source, "Theme.qml", "pragma Singleton\nimport QtQuick\nQtObject {}\n")
-    lines = [f"singleton Theme 1.0 Theme.qml"]
+    lines = ["singleton Theme 1.0 Theme.qml"]
     lines += [f"{Path(name).stem} 1.0 {name}" for name in sorted(ENTRY_FILES)]
     write(source, "qmldir", "\n".join(lines) + "\n")
     write(source, "helpers/run.py", "print('not packed')\n", executable=True)
@@ -61,15 +60,17 @@ def overlay_tree(root, name="installer"):
     write(overlay, "InstallerShell.qml", "import QtQuick\nItem {}\n")
     write(overlay, "InstallerWizard.qml", "import QtQuick\nItem {}\n")
     write(overlay, "InstallerState.qml", "pragma Singleton\nimport QtQuick\nQtObject {}\n")
-    write(overlay, "qmldir.fragment", "singleton InstallerState 1.0 InstallerState.qml\nInstallerWizard 1.0 InstallerWizard.qml\n")
+    write(
+        overlay,
+        "qmldir.fragment",
+        "singleton InstallerState 1.0 InstallerState.qml\nInstallerWizard 1.0 InstallerWizard.qml\n",
+    )
     write(overlay, "data/schema.js", "var schema = {};\n")
     return overlay
 
 
 def pack(*arguments, expect_ok=True):
-    result = subprocess.run(
-        [sys.executable, str(PACKER), *map(str, arguments)], capture_output=True, text=True
-    )
+    result = subprocess.run([sys.executable, str(PACKER), *map(str, arguments)], capture_output=True, text=True)
     if expect_ok and result.returncode != 0:
         raise AssertionError(f"packer failed: {result.stderr}")
     if not expect_ok and result.returncode == 0:
@@ -170,7 +171,12 @@ class PackShell(unittest.TestCase):
 
     def test_entry_for_built_in_mode_fails(self):
         result = pack(
-            "--source", self.source, "--entries", '{"desktop": "InstallerShell.qml"}', self.root / "x.sxa", expect_ok=False
+            "--source",
+            self.source,
+            "--entries",
+            '{"desktop": "InstallerShell.qml"}',
+            self.root / "x.sxa",
+            expect_ok=False,
         )
         self.assertIn("repeats built-in mode desktop", result.stderr)
 
@@ -191,7 +197,9 @@ class PackShell(unittest.TestCase):
         arguments = ["--source", self.source, "--overlay", overlay, "--entries", '{"installer": "InstallerShell.qml"}']
         pack(*arguments, first)
         pack(*arguments, second)
-        self.assertEqual(hashlib.sha256(first.read_bytes()).hexdigest(), hashlib.sha256(second.read_bytes()).hexdigest())
+        self.assertEqual(
+            hashlib.sha256(first.read_bytes()).hexdigest(), hashlib.sha256(second.read_bytes()).hexdigest()
+        )
 
     def test_tree_out_matches_archive_contents(self):
         overlay = overlay_tree(self.root)

@@ -289,6 +289,48 @@ pub const MAX_SIDE: u32 = 8192;
 /// The most bytes of a picture the tree takes.
 pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
+/// The pieces a picture over a whole output of `width` by `height` logical pixels at `scale` is made in, as rectangles in the
+/// output's own logical pixels: one when the picture fits the tree's limits, else a grid of tiles that each do, so nothing is
+/// made smaller. Tile edges are whole multiples of 4 logical pixels (which are whole device pixels at every scale in steps
+/// of a quarter), so neighbouring pictures meet on a pixel edge.
+pub fn tiles(width: f64, height: f64, scale: f64) -> Vec<Rect> {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let (width, height) = (width.max(1.0), height.max(1.0));
+    let (pixels_wide, pixels_high) = ((width * scale).ceil(), (height * scale).ceil());
+    let fits = pixels_wide <= f64::from(MAX_SIDE)
+        && pixels_high <= f64::from(MAX_SIDE)
+        && pixels_wide * pixels_high * 4.0 <= MAX_BYTES as f64;
+    if fits {
+        return vec![Rect::new(0.0, 0.0, width, height)];
+    }
+    // 4000 by 2000 pixels is 30.5 MiB: under the limit with room for the rounding of a fractional scale.
+    let columns = (pixels_wide / 4000.0).ceil().max(1.0) as usize;
+    let rows = (pixels_high / 2000.0).ceil().max(1.0) as usize;
+    let edge = |count: usize, at: usize, extent: f64| {
+        if at == count {
+            extent
+        } else {
+            ((at as f64 * extent / count as f64) / 4.0).round() * 4.0
+        }
+    };
+    let mut tiles = Vec::with_capacity(columns * rows);
+    for row in 0..rows {
+        for column in 0..columns {
+            let (left, right) = (
+                edge(columns, column, width),
+                edge(columns, column + 1, width),
+            );
+            let (top, bottom) = (edge(rows, row, height), edge(rows, row + 1, height));
+            tiles.push(Rect::new(left, top, right - left, bottom - top));
+        }
+    }
+    tiles
+}
+
 /// The picture size in pixels for a node of `width` by `height` logical pixels at `scale`, and the scale it really has. A
 /// picture over the tree's limits is made smaller (the compositor stretches it over the node), evenly on both sides, so a
 /// bar on a very large output is blurrier, never refused.
@@ -503,5 +545,61 @@ mod tests {
         assert!(scale < 2.0 && scale > 1.0, "{scale}");
         let (w, h, _) = picture_size(4000.0, 4000.0, 2.0);
         assert!(u64::from(w) * u64::from(h) * 4 <= MAX_BYTES, "{w}x{h}");
+    }
+
+    #[test]
+    fn a_picture_inside_the_limits_is_one_tile_and_a_larger_one_is_cut_at_full_resolution() {
+        assert_eq!(
+            tiles(1920.0, 1080.0, 1.0),
+            vec![Rect::new(0.0, 0.0, 1920.0, 1080.0)]
+        );
+        assert_eq!(
+            tiles(1920.0, 1080.0, 2.0).len(),
+            1,
+            "3840x2160 pixels fit: 31.6 MiB"
+        );
+        for (width, height, scale) in [
+            (5120.0, 2880.0, 1.0),
+            (3840.0, 2160.0, 2.0),
+            (7680.0, 4320.0, 1.0),
+            (2560.0, 1440.0, 2.0),
+            (1920.0, 1080.0, 4.0),
+        ] {
+            let cut = tiles(width, height, scale);
+            assert!(
+                cut.len() > 1,
+                "{width}x{height} at {scale} is over the limits"
+            );
+            let covered: f64 = cut.iter().map(|tile| tile.width * tile.height).sum();
+            assert!(
+                (covered - width * height).abs() < 0.5,
+                "the tiles cover the output exactly once: {covered} of {}",
+                width * height
+            );
+            for tile in &cut {
+                let (w, h, effective) = picture_size(tile.width, tile.height, scale);
+                assert_eq!(effective, scale, "no tile is shrunk: {tile:?}");
+                assert!(
+                    w <= MAX_SIDE && u64::from(w) * u64::from(h) * 4 <= MAX_BYTES,
+                    "{w}x{h}"
+                );
+                assert!(
+                    tile.x >= 0.0
+                        && tile.right() <= width
+                        && tile.y >= 0.0
+                        && tile.bottom() <= height
+                );
+                assert_eq!(tile.x.fract(), 0.0, "whole logical pixels: {tile:?}");
+            }
+            for (at, first) in cut.iter().enumerate() {
+                for second in &cut[at + 1..] {
+                    let apart = first.right() <= second.x
+                        || second.right() <= first.x
+                        || first.bottom() <= second.y
+                        || second.bottom() <= first.y;
+                    assert!(apart, "{first:?} and {second:?} overlap");
+                }
+            }
+        }
     }
 }

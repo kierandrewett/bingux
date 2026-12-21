@@ -18,7 +18,7 @@ g.configure {
     window_management = {edge_tiling = false},
     autostart = {
         {name = "existing", command = {"true"}},
-        {name = "bingux-background", command = {"false"}},
+        {name = "bingux", command = {"false"}},
     },
     window_rules = {{match = {app_id = "^existing$"}, opacity = 0.7}},
     keybindings = {
@@ -38,13 +38,11 @@ def check(document, loads, disable):
     assert "window_management" not in document, "unconverted public section"
     assert [entry["name"] for entry in document["autostart"]] == [
         "existing",
-        "bingux-background",
         "bingux",
         "bingux-popouts",
     ], "autostart lost entries, changed order or duplicated names"
-    assert document["autostart"][1]["command"] == ["bingux-wallpaper"]
-    assert document["autostart"][2]["command"] == ["bingux", "--no-color"]
-    assert document["autostart"][3]["command"] == ["bingux-popouts"]
+    assert document["autostart"][1]["command"] == ["bingux", "--no-color"]
+    assert document["autostart"][2]["command"] == ["bingux-popouts"]
     rules = document["window-rules"]
     assert len(rules) == 1 + 9 * loads, "ordered rules were replaced or lost"
     assert rules[0]["match"]["app-id"] == "^existing$"
@@ -78,9 +76,7 @@ def check(document, loads, disable):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     gnoblin_loader.add_arguments(parser)
-    parser.add_argument(
-        "--module", type=Path, default=Path(__file__).resolve().parents[1] / "gnoblin/bingux.lua"
-    )
+    parser.add_argument("--module", type=Path, default=Path(__file__).resolve().parents[1] / "gnoblin/bingux.lua")
     parser.add_argument("--require-callback-disable", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bingux-config-loader-") as directory:

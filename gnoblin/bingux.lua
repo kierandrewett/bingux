@@ -49,9 +49,8 @@ local defaults = {
         ["media-previous"] = { command = { "binguxctl", "media", "previous" } },
     },
     autostart = {
-        -- Gnoblin launches this ordered list in order. Keep wallpaper first so
-        -- it can map while the desktop shell starts.
-        { name = "bingux-background", command = { "bingux-wallpaper" } },
+        -- Gnoblin launches this ordered list in order. The wallpaper is the
+        -- `wallpaper` plugin of shell/plugins, started from config.kdl.
         { name = "bingux", command = { "bingux", "--no-color" } },
         -- Search, the window switcher, capture and emoji share one process. It
         -- is a session child, tied to the Gnoblin configuration and stopped

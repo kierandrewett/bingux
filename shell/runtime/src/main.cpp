@@ -47,7 +47,6 @@ const Mode MODES[] = {
     {"lock", "bingux-lock", "LockShell.qml"},
     {"greeter", "bingux-greeter", "GreeterShell.qml"},
     {"popouts", "bingux-popouts", "PopoutsShell.qml"},
-    {"wallpaper", "bingux-wallpaper", "WallpaperShell.qml"},
     {"search", "bingux-search-ui", "SearchShell.qml"},
     {"switcher", "bingux-switcher-ui", "SwitcherShell.qml"},
     {"emoji", "bingux-emoji-ui", "EmojiShell.qml"},

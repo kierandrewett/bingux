@@ -21,7 +21,6 @@ SHELL_COMMANDS = (
     "bingux",
     "bingux-lock",
     "bingux-popouts",
-    "bingux-wallpaper",
     "bingux-search-ui",
     "bingux-switcher-ui",
     "bingux-emoji-ui",
@@ -322,7 +321,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
                 "bingux-capture-ui",
                 "bingux-emoji-ui",
                 "bingux-popouts",
-                "bingux-wallpaper",
                 "binguxctl",
             ):
                 # Match the formatter's spacing: `{"name"` and `{ "name"` both occur.

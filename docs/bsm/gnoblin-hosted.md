@@ -30,16 +30,16 @@ gnoblin --hosted --wayland-display bsm-<session-id>
 
 ## Interfaces for the bridge
 
-| Need                    | Interface                                                                                              |
-| ----------------------- | ------------------------------------------------------------------------------------------------------ |
-| Compositor ready        | Session bus name `org.gnoblin.Hosted1`, `/org/gnoblin/Hosted1`, property `Ready` and `PropertiesChanged`. |
-| Session ended           | `org.gnoblin.Hosted1` leaves the bus.                                                                  |
-| Monitors                | `org.gnome.Mutter.ScreenCast` `RecordVirtual`. Size comes from the consumer. Connectors are `Meta-N`.  |
-| Position and scale      | `org.gnome.Mutter.DisplayConfig` `GetCurrentState`, `ApplyMonitorsConfig`.                             |
-| Input                   | `org.gnome.Mutter.RemoteDesktop` `ConnectToEIS`.                                                       |
-| Required surfaces       | Control socket `$XDG_RUNTIME_DIR/gnoblin/compositor-v1.sock`: `layers.list` plus layer events.         |
-| Lock request            | Control-socket event `gnoblin.session.lock-requested`.                                                 |
-| Logout and power        | Signal `org.gnoblin.Hosted1.ActionRequested(s)`.                                                       |
+| Need               | Interface                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------- |
+| Compositor ready   | Session bus name `org.gnoblin.Hosted1`, `/org/gnoblin/Hosted1`, property `Ready` and `PropertiesChanged`. |
+| Session ended      | `org.gnoblin.Hosted1` leaves the bus.                                                                     |
+| Monitors           | `org.gnome.Mutter.ScreenCast` `RecordVirtual`. Size comes from the consumer. Connectors are `Meta-N`.     |
+| Position and scale | `org.gnome.Mutter.DisplayConfig` `GetCurrentState`, `ApplyMonitorsConfig`.                                |
+| Input              | `org.gnome.Mutter.RemoteDesktop` `ConnectToEIS`.                                                          |
+| Required surfaces  | Control socket `$XDG_RUNTIME_DIR/gnoblin/compositor-v1.sock`: `layers.list` plus layer events.            |
+| Lock request       | Control-socket event `gnoblin.session.lock-requested`.                                                    |
+| Logout and power   | Signal `org.gnoblin.Hosted1.ActionRequested(s)`.                                                          |
 
 ### What `Ready` means
 
@@ -64,7 +64,8 @@ Use `layers.list`, not `layer.list`: the singular call is a legacy shape with on
 `id`, `namespace` and `title`. A `layers.list` record has `id`, `namespace`,
 `monitor_id` (the connector, for example `Meta-0`), `layer`, `anchor`,
 `exclusive_zone`, `geometry` and `mapped`. Bingux's required namespaces are
-`bingux-wallpaper`, `bingux-top-bar` and `bingux-dock`.
+`bingux-top-bar` and `bingux-dock`; the wallpaper, a plugin's nodes, is not in
+this list.
 
 ### Lock, logout and power
 

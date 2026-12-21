@@ -35,7 +35,6 @@ ENTRIES = {
     "lock": "LockShell.qml",
     "greeter": "GreeterShell.qml",
     "popouts": "PopoutsShell.qml",
-    "wallpaper": "WallpaperShell.qml",
     "search": "SearchShell.qml",
     "switcher": "SwitcherShell.qml",
     "emoji": "EmojiShell.qml",
@@ -121,7 +120,7 @@ class Tree:
             if tokens[-3] in names or tokens[-1] in names:
                 raise PackError(f"{directory / FRAGMENT}:{number}: {line!r} repeats a type or file of the base qmldir")
             names.update({tokens[-3], tokens[-1]})
-            if not (directory / tokens[-1]) in self.files:
+            if (directory / tokens[-1]) not in self.files:
                 raise PackError(f"{directory / FRAGMENT}:{number}: {tokens[-1]} is not in the tree")
             added.append(line)
         self.files[qmldir] = ((base_text + "".join(line + "\n" for line in added)).encode(), mode)
