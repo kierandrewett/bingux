@@ -4684,6 +4684,9 @@ Four rules hold for all of them:
 | `popup_card`, `PopupChrome` | `ShellPopup.qml:1-298`, `PanelOutline.qml:1-28`, `PopupShadow.qml:1-61` | `Desk::CARD_RADIUS`, `space::POPUP_PAD`, `Dim::DeskPopup`, `POPUP_SHADOW` | radius 20, padding 16, width 320, outline and 1 px outside stroke, shadow layers (18, 64, 8, .38), (8, 24, 2, .26), (2, 6, 0, .32), open 160 ms from 0.9, close 120 ms |
 | `desk_menu`, `desk_menu_card`, `DeskMenuAt` | `TrayMenu.qml:1-332`, `DockAppMenu.qml:270-480`, `ShellPopup.qml`, `DockPointMenu.qml:1-43` | `Desk::CARD_RADIUS`, `DeskPaint::{Popup, Hover, Pressed, Outline, Elevated}`, `DeskMotion::{PopupOpen, PopupClose, PageSlide}` | rows 38 px 2 apart in a card inset 8, separator 9 (8 in a stack), width the widest label + 64 between 220 and 30 % of the output, a submenu a page under a 36 px Back button (160 ms), hover and pressed fills, a ring of 2 px in a stack, open 160 ms (80 at a point) from 0.9 about the origin, close 120 ms fading |
 | `tooltip_bubble` | `TooltipBubble.qml:1-237`, `BarTooltip.qml:1-98` | `Dim::DeskTooltipMax`, `space::{TIP_X, TIP_Y, TIP_GAP}`, `DeskPaint::{TooltipSurface, TooltipOutline}` | radius 12, padding 12 and 10, up to 320 px, 14 px text with `lineHeight` 1.1, 20 px icons, 160 ms from 0.96, delay 500 ms (0 while warm) |
+| `window_switcher`, `switcher_layout`, `SwitcherCard` | `WindowSwitcher.qml:40-300,523-654`, `AppIcon.qml:114-140` | `Radius::{Overlay, Bar}`, `DeskPaint::{Overlay, Hover, Background}`, `DeskMotion::Quick`, `CARD_PADDING`, `GRID_GAP`, `HEADER_HEIGHT` | wrap width `max(240, 0.4 x output - 16)`, a picture's frame 120 px tall at the window's aspect and at most 320 wide, a card the picture plus 16 by 44, 8 px of padding, a 24 px header with the application's 16 px icon and its badges, cards 4 px apart in centred rows, the chosen card on a plate of the hover fill that fades in over 80 ms |
+| `desk_dialog`, `desk_dialog_row` | `ShellDialogCard.qml`, `FirstLoginIntro.qml:163-190` | `DIALOG_WIDTH`, `space::PAD`, `DeskPaint::Bar`, `ButtonTone` | 420 px wide, 12 px of padding, a title of at most two lines, the body in the muted ink, the buttons at the right 8 px apart (a danger primary is tinted and the safe button has the keyboard), Escape dismisses; a row is its keys in 160 px of semibold text and what they do beside them, 16 px apart |
+| `display_label` | `IdentifySurface.qml:246-282` | `space::PAD_LARGE`, `TextSize::Banner`, `DeskPaint::Popup`, `LABEL_MARGIN` | 20 px of padding round a 96 px semibold number with tabular figures and the connector's name 4 px under it, a card as big as its content, 16 px clear of an output's sides |
 | `symbolic_icon` | `SymbolicIcon.qml`, `BinguxIcons.qml`, `BinguxIconIndex.js`, `BinguxIconAliases.js` | `IconSize`, `DeskPaint::Text` | every file of the icon set by name, the alias table, the generic glyph for an unknown name |
 
 ### The shell's menu
@@ -4704,13 +4707,36 @@ Four rules hold for all of them:
   The menu takes the route of every bingux-ui menu: a root with a popup backend asks it for a surface (a `PopupRequest` whose
   `keep_clear` is `SAFE_AREA`: 8 px at the sides, 40 under the bar, 112 over the dock) and the card is drawn by the popup's own
   root; the opener keeps the keyboard and the shield. A root without a backend draws the card inside itself, placed with the same
-  request. Give a menu the output's size with `.output(w, h)` when the opener is not the whole output (a bar).
+  request. Give a menu the output's size with `.output(w, h)` when the opener is not the whole output (a bar). A host backend that
+  keeps its own room clear (`Placement::safe` of `bingux_shell_host::embed::EmbedPopups`) and the request's `keep_clear` are not
+  added: at each edge the larger holds. A flip tests the output's own edge and the slide then keeps the room, as `ShellPopup.qml`
+  does: a window menu asked for at a point inside the bar's 40 px is slid down to the bar's edge, and one with no room right of
+  the point or under it opens on the other side of it.
 - A row lights under the pointer in the root that draws it, so in a popup the popup's root does it; the keyboard's row is state
   the opener writes and the popup draws (`embed/tests.rs`, `desk_menu`).
 - Motion: `menu.motion(&tokens, at, size)` is the data a host plays on the popup's node: scale 0.9 to 1 and opacity 0 to 1 over
   160 ms (80 for `Point`) along out cubic about `origin`, and a fade of 120 ms to close. Gnoblin pivots a node about its middle,
   so until a node can take a pivot a host asks for `MenuMotion::without_pivot()`, which fades only. A card the root draws itself
   scales about the origin.
+
+### The switcher, the dialog and the display label
+
+These three are cards that a host places, so each leaves its corners, outline, shadow and blur to the host (`ChromeDraw::Host`, the
+default; `ChromeDraw::Tree` draws them for an app that has no host) and reports its size with `on_size`, which a host that centres
+a card reads because the height depends on how the text wraps. Their facts are in `design/surfaces/switcher.md` and
+`design/surfaces/window-tools.md`.
+
+- `window_switcher(cards, layout, selected)` draws the strip of the windows in `layout`, which `switcher_layout(sizes, output_width)`
+  makes from the windows' sizes: one `SwitcherCard` for each (title, icon, an audio badge, a notification count) and the chosen
+  card on its plate. `.on_pick(f)` hears the index of a card pressed with the primary button, `.animated(false)` puts the plate in
+  place at once, and a card whose `placeholder` is set shows the application's icon in its frame while its picture is not there.
+  A card's picture is not drawn by the component: the frame is, and `CardBox::preview_in_strip` is where a host puts a live view of
+  the window over it. Escape and a press outside are the opener's, as for a menu.
+- `desk_dialog(title, body)` takes `.primary(text, f)` and `.secondary(text, f)`, `.danger()`, `.content(element)`,
+  `.rows([(keys, text)])` for a list of shortcuts, `.width(px)` and `.on_dismiss(f)`; either of the title and the body may be
+  empty, and with no buttons it is a hint card.
+- `display_label(number, connector)` is the number over the connector's name; `.accessible_name(text)` is what a screen reader
+  says of it.
 
 `marquee_text` and the two sliders take their text and fills from the same tokens as the
 rest. Not ported here: the avatar image of `IconButton.qml` (`controls::avatar` draws one),
