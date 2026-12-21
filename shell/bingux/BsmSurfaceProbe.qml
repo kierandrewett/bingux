@@ -9,20 +9,16 @@ import Quickshell
 // backing surface while the window is mapped, has a size and its content is
 // ready. Setting `visible` is not enough. It falls back to false when the
 // window is unmapped, and a window recreated by a reload starts at false. It
-// does not fall back on later content changes: a wallpaper crossfade after the
-// first frame must not withdraw readiness. This proves a frame was committed
+// does not fall back on later content changes. This proves a frame was committed
 // to the compositor; that bsm received and presented it is bsm's own check.
 QtObject {
     id: probe
 
     // The PanelWindow to watch.
     property var window: null
-    // wallpaper | bar | dock
+    // bar | dock
     property string role: ""
-    // False while the window has nothing final to show (a configured wallpaper
-    // that is still decoding). Frames swapped meanwhile do not count.
-    property bool contentReady: true
-    // The component whose process owns this window: wallpaper | desktop
+    // The component whose process owns this window: desktop
     property string component: ""
 
     readonly property string output: window && window.screen && window.screen.name ? window.screen.name : ""
@@ -34,7 +30,7 @@ QtObject {
         target: probe.surface
         ignoreUnknownSignals: true
         function onFrameSwapped() {
-            if (!probe.rendered && probe.contentReady && probe.window.width > 0 && probe.window.height > 0)
+            if (!probe.rendered && probe.window.width > 0 && probe.window.height > 0)
                 probe.rendered = true;
         }
     }
