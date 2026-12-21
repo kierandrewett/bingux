@@ -54,6 +54,17 @@ impl Place {
     }
 }
 
+/// Which card to open: what it is for, where it goes and the name its popup node has.
+#[derive(Clone, Copy, Debug)]
+pub struct Card<'a> {
+    /// What the card is for.
+    pub kind: Kind,
+    /// Where it goes on its output.
+    pub place: Place,
+    /// The name of its popup node.
+    pub name: &'a str,
+}
+
 /// A root that tells what size its layout gave it, once and whenever it changes.
 struct Measured {
     inner: EmbedContent,
@@ -108,18 +119,17 @@ impl Content for Measured {
     }
 }
 
-/// Opens a card on `output`. `build` makes the root's element and is given the function the card's layout reports its size to.
-/// `gone` is told when the card is gone, however it ended (the plugin closed it, or the compositor took its node away).
+/// Opens `card` on `output`. `build` makes the root's element and is given the function the card's layout reports its size
+/// to. `gone` is told when the card is gone, however it ended (the plugin closed it, or the compositor took its node away).
 pub fn open(
     handle: &Handle,
     caps: &Caps,
     output: &OutputInfo,
-    kind: Kind,
-    place: Place,
-    name: &str,
+    card: Card<'_>,
     gone: Rc<dyn Fn(PopupId)>,
     build: impl Fn(Rc<dyn Fn((f32, f32))>) -> Element + 'static,
 ) -> PopupId {
+    let Card { kind, place, name } = card;
     let tokens = card_tokens(caps);
     let flat = !caps.program;
     let chrome = match kind {
