@@ -521,3 +521,25 @@ fn a_file_row_asks_for_its_picture_once_and_the_card_repaints_when_it_arrives() 
     );
     assert_eq!(fixture.rig.warnings(), Vec::<String>::new());
 }
+
+#[test]
+fn right_at_the_end_of_a_file_opens_the_preview_beside_the_card_and_left_closes_it() {
+    let mut fixture = fixture(true);
+    fixture.search.open(None);
+    let node = fixture.card();
+    fixture.type_text(node, "ph");
+    fixture.until("the file row", move |rig| {
+        rig.comp.number(node.0, "height") >= 142.0
+    });
+    fixture.settle();
+    tap(&mut fixture, node, "Right");
+    fixture.until("the preview opened beside the card", |rig| {
+        rig.shell.open_popups().len() == 2
+    });
+    fixture.settle();
+    tap(&mut fixture, node, "Left");
+    fixture.until("the preview closed and the card stayed", |rig| {
+        rig.shell.open_popups().len() == 1
+    });
+    assert_eq!(fixture.rig.warnings(), Vec::<String>::new());
+}

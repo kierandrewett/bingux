@@ -718,10 +718,8 @@ impl Core {
             slide: 0.0,
             close: Some((PREVIEW_OUT, Curve::OutCubic)),
         });
-        let (data, bus, flat) = {
-            let core = me.borrow();
-            (core.pane.clone(), core.pane_bus.clone(), core.flat.clone())
-        };
+        // The core is borrowed already, by the call that came here: its own fields, not `me`.
+        let (data, bus, flat) = (self.pane.clone(), self.pane_bus.clone(), self.flat.clone());
         let id = self.handle.open_popup_with(move || {
             let content =
                 PaneContent::new(me, data, bus, flat, (rect.width, rect.height), output.scale);

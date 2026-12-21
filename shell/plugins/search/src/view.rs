@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use bingux_ui::desktop::{MarqueeRun, RowIcon, RowKind, RowPreview, StateTone};
 use bingux_ui::style::{DESK_CAPTION, DESK_TEXT_MEDIUM};
-use bingux_ui::typography::TextStyle;
 
 use crate::groups;
 use crate::layout::{self, Area};
