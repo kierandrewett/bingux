@@ -16,6 +16,7 @@ the QML shell".
 
 from __future__ import annotations
 
+import os
 import shutil
 import stat
 import time
@@ -98,6 +99,7 @@ def start(request, plugin_stack, artifact_root, dock_binary):
         name: str = "",
         apps=APPS,
         notifications: bool = False,
+        notifications_first: bool = False,
         blocks: tuple[Block, ...] = (),
     ) -> Session:
         plugins = [program_plugin("dock", dock_binary)]
@@ -105,7 +107,11 @@ def start(request, plugin_stack, artifact_root, dock_binary):
             binary = plugin_stack.shell_binary("bingux-shell-notifications")
             if binary is None:
                 pytest.skip("bingux-shell-notifications is not built: `cargo build --manifest-path shell/Cargo.toml`")
-            plugins.append(program_plugin("bingux-notifications", binary))
+            # The order of the config is the order the plugins start in: the dock asks for the export before it exists, or after.
+            if notifications_first:
+                plugins.insert(0, program_plugin("bingux-notifications", binary))
+            else:
+                plugins.append(program_plugin("bingux-notifications", binary))
             blocks = (*blocks, Block("notification-toasts", switch=False))
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins), blocks=blocks)
         files: dict[str, bytes | str] = {f".local/share/applications/{app}.desktop": desktop_entry(app) for app in apps}
@@ -119,7 +125,12 @@ def start(request, plugin_stack, artifact_root, dock_binary):
             desktop="plugins",
             config=config,
             services=(),
-            env={"BINGUX_APP_LAUNCHER_HELPER": "/tmp/bin/launch-app", **(env or {})},
+            env={
+                "BINGUX_APP_LAUNCHER_HELPER": "/tmp/bin/launch-app",
+                # The session inherits nothing: a backtrace for a panic in the dock is asked for by the run, not the session.
+                **({"RUST_BACKTRACE": os.environ["RUST_BACKTRACE"]} if "RUST_BACKTRACE" in os.environ else {}),
+                **(env or {}),
+            },
             home_files=files,
         )
         sessions.append(session)
@@ -718,8 +729,10 @@ def open_folder_card(session: Session, geometry: Geometry, card: FolderCard, idl
     """A left click on the folder's tile; the screenshot of the card once it is up and has stopped changing."""
     session.click(geometry.tile_x(tile), geometry.y, settle=0.3)
     try:
+        # What is seen of the card is its outline, its text and its icons: on the GPU renderer the card's fill is the blur of the
+        # black stage behind it, so the fraction of pixels that changed says nothing, and the box of the rows that did does.
         session.wait_until(
-            lambda: session.capture().changed_fraction(idle, card.region, tolerance=6) > 0.2, 15, "the folder's card"
+            lambda: changed_box(idle, session.capture(), card.region) is not None, 15, "the folder's card"
         )
     except TimeoutError:
         session.screenshot("folder-card-not-open")
@@ -884,6 +897,19 @@ def close_menu(session: Session, geometry: Geometry, idle, app: str = "alpha") -
     session.wait_until(
         lambda: session.capture().changed_fraction(idle, above, tolerance=6) < 0.002, 15, "the menu to close"
     )
+
+
+@pytest.mark.parametrize("notifications_first", [False, True], ids=["dock-first", "notifications-first"])
+def test_the_badge_comes_whichever_of_the_dock_and_the_notifications_plugin_starts_first(start, notifications_first):
+    """The dock asks the notifications plugin for its senders when it starts and again on each event it emits; the plugin emits
+    one more right after it registers the export (`design/shell.md`, "Notifications"), so either order ends in a badge."""
+    session = start(notifications=True, notifications_first=notifications_first)
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    notify(session, "Lunch at one", "Bring the notes.", "Alpha", "alpha")
+    session.wait_until(lambda: badge_pixels(session.capture(), geometry) > 50, 20, "the badge on alpha's tile")
+    session.log_report().assert_clean()
 
 
 def test_the_close_button_of_a_notification_card_dismisses_it_and_the_menu_follows_and_the_badge_goes(start):
@@ -1085,7 +1111,8 @@ def test_the_playhead_of_a_playing_card_moves_and_the_seek_bar_asks_the_player_t
     session.click(*play, settle=0.4)
     session.wait_until(lambda: "Play" in log.read_text().split(), 10, "the player to play")
     # Playing: the bar fills and the time moves with the clock, with nothing else said to the player.
-    started = session.settled(seek_row, timeout=3)
+    # The bar moves every frame, so there is no quiet moment to wait for: one frame now and one three seconds on.
+    started = session.capture()
     time.sleep(3.0)
     later = session.capture()
     session.screenshot("playhead-3s")
