@@ -345,6 +345,7 @@ impl Component for SearchInput {
                     }
                 })
                 .enabled(self.clear_enabled)
+                .quiet()
                 .refocus(id);
             if let Some(on_hover) = self.on_clear_hover.clone() {
                 button = button.on_hover(on_hover);

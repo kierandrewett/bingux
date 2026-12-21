@@ -333,6 +333,7 @@ pub fn desk_icon_button(
         enabled: true,
         on_hover: None,
         refocus: None,
+        quiet: false,
     }
 }
 
@@ -347,6 +348,7 @@ pub struct DeskIconButton {
     enabled: bool,
     on_hover: Option<EventHandler<Option<AnchorRect>>>,
     refocus: Option<AccessibilityId>,
+    quiet: bool,
 }
 
 impl DeskIconButton {
@@ -364,6 +366,13 @@ impl DeskIconButton {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// The glyph rests in `muted` and takes the text ink while the pointer is over the button (`SearchOverlay.qml:1187`'s clear
+    /// button), where the default glyph is always the text ink.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
         self
     }
 
@@ -415,7 +424,7 @@ impl Component for DeskIconButton {
             }
         });
         // `IconButton.qml:51`: a disabled glyph is `Theme.muted`; the button is not dimmed.
-        let ink = if enabled {
+        let ink = if enabled && (!self.quiet || hovering()) {
             DeskPaint::Text
         } else {
             DeskPaint::Muted
