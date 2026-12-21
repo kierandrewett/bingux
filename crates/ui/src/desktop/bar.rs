@@ -382,57 +382,55 @@ impl Component for Pill {
                 })
             })
             .maybe(self.on_press.is_some() && enabled, |pill| {
-                pill.on_press(press_handler.clone())
-                    .on_key_down(move |event: Event<KeyboardEventData>| {
+                pill.on_press(press_handler.clone()).on_key_down(
+                    move |event: Event<KeyboardEventData>| {
                         if is_activation_key(&event.key) {
                             event.stop_propagation();
                             if let Some(on_press) = &key_press {
                                 on_press.call(());
                             }
                         }
-                    })
+                    },
+                )
             })
             // One handler for every button: `on_press` above has put its own on the same event, and an element keeps one.
-            .maybe(
-                secondary.is_some() || middle.is_some(),
-                |pill| {
-                    pill.on_pointer_press(move |event: Event<PointerEventData>| {
-                        let button = event.data().button();
-                        match button {
-                            Some(MouseButton::Right) => {
-                                if let Some(secondary) = &secondary {
-                                    event.stop_propagation();
-                                    secondary.call(());
-                                }
+            .maybe(secondary.is_some() || middle.is_some(), |pill| {
+                pill.on_pointer_press(move |event: Event<PointerEventData>| {
+                    let button = event.data().button();
+                    match button {
+                        Some(MouseButton::Right) => {
+                            if let Some(secondary) = &secondary {
+                                event.stop_propagation();
+                                secondary.call(());
                             }
-                            Some(MouseButton::Middle) => {
-                                if let Some(middle) = &middle {
-                                    event.stop_propagation();
-                                    middle.call(());
-                                }
+                        }
+                        Some(MouseButton::Middle) => {
+                            if let Some(middle) = &middle {
+                                event.stop_propagation();
+                                middle.call(());
                             }
-                            _ => {
-                                if let Some(press) = &pointer_press {
-                                    let pressed = event.try_map(|data| match data {
-                                        PointerEventData::Mouse(mouse)
-                                            if mouse.button == Some(MouseButton::Left) =>
-                                        {
-                                            Some(PressEventData::Mouse(mouse))
-                                        }
-                                        PointerEventData::Touch(touch) => {
-                                            Some(PressEventData::Touch(touch))
-                                        }
-                                        _ => None,
-                                    });
-                                    if let Some(pressed) = pressed {
-                                        press.call(pressed);
+                        }
+                        _ => {
+                            if let Some(press) = &pointer_press {
+                                let pressed = event.try_map(|data| match data {
+                                    PointerEventData::Mouse(mouse)
+                                        if mouse.button == Some(MouseButton::Left) =>
+                                    {
+                                        Some(PressEventData::Mouse(mouse))
                                     }
+                                    PointerEventData::Touch(touch) => {
+                                        Some(PressEventData::Touch(touch))
+                                    }
+                                    _ => None,
+                                });
+                                if let Some(pressed) = pressed {
+                                    press.call(pressed);
                                 }
                             }
                         }
-                    })
-                },
-            )
+                    }
+                })
+            })
             .child(surface)
     }
 }

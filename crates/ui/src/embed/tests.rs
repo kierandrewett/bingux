@@ -1942,7 +1942,9 @@ fn an_icon_made_from_pixels_is_drawn_in_its_colours() {
         settle(&mut root, &mut pixels);
         // The buffer is BGRA or RGBA: orange is 255, 122, 0 read either way round.
         orange = pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[1] == 0x7a && ((p[0], p[2]) == (0, 0xff) || (p[0], p[2]) == (0xff, 0)))
             .count();
         if orange > 0 {
@@ -1950,7 +1952,10 @@ fn an_icon_made_from_pixels_is_drawn_in_its_colours() {
         }
         std::thread::sleep(FRAME);
     }
-    assert!(orange >= 100, "the 16 px icon has about 256 orange pixels, found {orange}");
+    assert!(
+        orange >= 100,
+        "the 16 px icon has about 256 orange pixels, found {orange}"
+    );
 }
 
 /// A pill that counts the buttons it hears.
@@ -1967,22 +1972,24 @@ impl Component for Buttons {
     fn render(&self) -> impl IntoElement {
         let (left, right, middle) = (self.0.clone(), self.0.clone(), self.0.clone());
         crate::desktop::desktop_scope(
-            crate::desktop::pill([rect().width(Size::px(40.0)).height(Size::px(16.0)).into_element()])
-                .on_press("Pill", move |()| {
-                    let mut heard = left.get();
-                    heard[0] += 1;
-                    left.set(heard);
-                })
-                .on_secondary(move |()| {
-                    let mut heard = right.get();
-                    heard[1] += 1;
-                    right.set(heard);
-                })
-                .on_middle(move |()| {
-                    let mut heard = middle.get();
-                    heard[2] += 1;
-                    middle.set(heard);
-                }),
+            crate::desktop::pill([rect()
+                .tw_layout(&[w(Dim::Box14), h(Dim::Box1)])
+                .into_element()])
+            .on_press("Pill", move |()| {
+                let mut heard = left.get();
+                heard[0] += 1;
+                left.set(heard);
+            })
+            .on_secondary(move |()| {
+                let mut heard = right.get();
+                heard[1] += 1;
+                right.set(heard);
+            })
+            .on_middle(move |()| {
+                let mut heard = middle.get();
+                heard[2] += 1;
+                middle.set(heard);
+            }),
         )
     }
 }
@@ -1991,12 +1998,21 @@ impl Component for Buttons {
 fn a_pill_answers_the_left_the_right_and_the_middle_button_once_each() {
     let heard = Rc::new(Cell::new([0; 3]));
     let page = Buttons(heard.clone());
-    let mut root = EmbedRoot::new(move || page.clone().into_element(), (120.0, 40.0), 1.0, appearance());
+    let mut root = EmbedRoot::new(
+        move || page.clone().into_element(),
+        (120.0, 40.0),
+        1.0,
+        appearance(),
+    );
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
     root.pointer_move(20.0, 16.0);
     settle(&mut root, &mut pixels);
-    for button in [PointerButton::Left, PointerButton::Right, PointerButton::Middle] {
+    for button in [
+        PointerButton::Left,
+        PointerButton::Right,
+        PointerButton::Middle,
+    ] {
         root.pointer_down(20.0, 16.0, button);
         root.pointer_up(20.0, 16.0, button);
         settle(&mut root, &mut pixels);

@@ -68,7 +68,10 @@ impl DeskNav {
     /// The state a menu opens in: nothing lit, or the row it names as the current choice ([`DeskMenu::choice`]).
     pub(crate) fn opening(menu: &DeskMenu) -> Self {
         let mut nav = Self::default();
-        if let Some(row) = menu.choice.filter(|row| menu.items.get(*row).is_some_and(DeskMenuItem::navigable)) {
+        if let Some(row) = menu
+            .choice
+            .filter(|row| menu.items.get(*row).is_some_and(DeskMenuItem::navigable))
+        {
             nav.show(Vec::new(), Some(Stop { row, button: None }));
         }
         nav
@@ -428,7 +431,10 @@ mod tests {
     fn a_menu_with_a_current_choice_opens_with_that_row_lit_and_the_arrows_go_on_from_it() {
         let menu = menu().choice(4);
         let mut nav = DeskNav::opening(&menu);
-        assert!(nav.keyboard(), "the current choice is lit as the menu opens");
+        assert!(
+            nav.keyboard(),
+            "the current choice is lit as the menu opens"
+        );
         assert_eq!(highlighted_row(&nav), Some(4));
         nav.key(&menu, MenuKey::Up);
         assert_eq!(highlighted_row(&nav), Some(3));

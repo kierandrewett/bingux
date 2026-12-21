@@ -649,7 +649,10 @@ impl Component for RowView {
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::fill())
                     .height(Size::fill())
-                    .tw(&tokens, &[rounded(Radius::Control), fill(paint.color(&tokens))])
+                    .tw(
+                        &tokens,
+                        &[rounded(Radius::Control), fill(paint.color(&tokens))],
+                    )
             }));
         if live {
             // Over and out, not enter and leave: those belong to the deepest element that
