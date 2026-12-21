@@ -630,14 +630,21 @@ fn a_page_opened_over_the_overview_is_the_page_and_the_back_button_returns_to_th
         view.set(page(to));
         moved.root.settle(Duration::from_millis(400));
         moved.paint();
-        assert_eq!(moved.card_height(), wanted.card_height(), "{to:?}: the same height as drawn directly");
+        assert_eq!(
+            moved.card_height(),
+            wanted.card_height(),
+            "{to:?}: the same height as drawn directly"
+        );
         let rows = (wanted.card_height() as u32 * moved.size.0 * 4) as usize;
         let differing = moved.pixels[..rows]
             .iter()
             .zip(&wanted.pixels[..rows])
             .filter(|(a, b)| a.abs_diff(**b) > 2)
             .count();
-        assert!(differing * 200 < rows, "{to:?}: {differing} of {rows} bytes differ from the same page drawn directly");
+        assert!(
+            differing * 200 < rows,
+            "{to:?}: {differing} of {rows} bytes differ from the same page drawn directly"
+        );
     }
 }
 
@@ -653,7 +660,10 @@ fn the_card_animates_to_the_height_of_the_page_it_shows() {
     };
     let overview = frame(reference(), page(None), look, 1.0).card_height();
     let network = frame(reference(), page(Some(Page::Network)), look, 1.0).card_height();
-    assert!(network < overview - 20.0, "the Network page is shorter than the overview");
+    assert!(
+        network < overview - 20.0,
+        "the Network page is shorter than the overview"
+    );
     let mut moved = frame_with(reference(), page(None), look, 1.0, false);
     // The card does not animate its height while it opens: the first 250 ms it jumps.
     std::thread::sleep(Duration::from_millis(300));
@@ -668,8 +678,21 @@ fn the_card_animates_to_the_height_of_the_page_it_shows() {
         moved.root.render(&mut moved.pixels);
         heights.push(moved.card_height());
     }
-    let between = heights.iter().filter(|h| **h > network + 2.0 && **h < overview - 2.0).count();
-    assert!(between >= 2, "frames between the two heights ({network} and {overview}): {heights:?}");
-    assert!(heights.windows(2).all(|pair| pair[1] <= pair[0] + 0.5), "it only shrinks: {heights:?}");
-    assert_eq!(*heights.last().unwrap(), network, "and ends at the page's height: {heights:?}");
+    let between = heights
+        .iter()
+        .filter(|h| **h > network + 2.0 && **h < overview - 2.0)
+        .count();
+    assert!(
+        between >= 2,
+        "frames between the two heights ({network} and {overview}): {heights:?}"
+    );
+    assert!(
+        heights.windows(2).all(|pair| pair[1] <= pair[0] + 0.5),
+        "it only shrinks: {heights:?}"
+    );
+    assert_eq!(
+        *heights.last().unwrap(),
+        network,
+        "and ends at the page's height: {heights:?}"
+    );
 }

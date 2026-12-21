@@ -791,15 +791,27 @@ pub const TABLE: &[Spec] = &[Spec::live("Header, rows, a selection and a menu", 
     };
     on_stage(card(vec![
         table_header(columns(), Some("Name".to_owned()), false, |_: String| {}).into_element(),
-        table_row(line("laptop", "Online", DeskPaint::Success, "macOS"), width, 34.0)
-            .selected(true)
-            .into_element(),
-        table_row(line("phone", "Offline", DeskPaint::Muted, "android"), width, 34.0)
-            .menu(vec![menu_item("Copy address", |()| {})])
-            .into_element(),
-        table_row(line("server", "Online", DeskPaint::Success, "linux"), width, 34.0)
-            .enabled(false)
-            .into_element(),
+        table_row(
+            line("laptop", "Online", DeskPaint::Success, "macOS"),
+            width,
+            34.0,
+        )
+        .selected(true)
+        .into_element(),
+        table_row(
+            line("phone", "Offline", DeskPaint::Muted, "android"),
+            width,
+            34.0,
+        )
+        .menu(vec![menu_item("Copy address", |()| {})])
+        .into_element(),
+        table_row(
+            line("server", "Online", DeskPaint::Success, "linux"),
+            width,
+            34.0,
+        )
+        .enabled(false)
+        .into_element(),
     ]))
 })];
 
