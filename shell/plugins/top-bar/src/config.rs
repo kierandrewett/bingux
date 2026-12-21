@@ -5,7 +5,6 @@
 //!     path "/path/to/bingux-shell-top-bar"
 //!     clock-seconds false         // show seconds in the clock (desktop.clockSeconds)
 //!     metrics true                // the CPU and memory readout (desktop.metrics)
-//!     monitors "cpu" "memory"     // what the readout shows (monitors.ini); at least one
 //! }
 //! ```
 
@@ -97,7 +96,7 @@ impl Default for Config {
 }
 
 /// The keys the block takes.
-const KNOWN: [&str; 5] = ["path", "clock-seconds", "metrics", "monitors", "controls"];
+const KNOWN: [&str; 4] = ["path", "clock-seconds", "metrics", "controls"];
 
 impl Config {
     /// The settings of `block`, with `env` read for the variables. A key that is wrong is ignored and its problem returned, so
@@ -128,18 +127,6 @@ impl Config {
         });
         read("metrics", &mut |node| {
             config.metrics = node.bool()?;
-            Ok(())
-        });
-        read("monitors", &mut |node| {
-            let names = node.strings()?;
-            let mut chosen: Vec<Monitor> = Monitor::ALL
-                .into_iter()
-                .filter(|monitor| names.iter().any(|name| name == monitor.name()))
-                .collect();
-            if chosen.is_empty() {
-                chosen = DEFAULT_MONITORS.to_vec();
-            }
-            config.monitors = chosen;
             Ok(())
         });
         read("controls", &mut |node| {

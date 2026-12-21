@@ -8,7 +8,9 @@ use bingux_ui::calendar::Date;
 use bingux_ui::component::ComponentName;
 use bingux_ui::desktop::{desk_button, desk_icon_button, symbolic_icon};
 use bingux_ui::embed::view::*;
+use bingux_ui::motion::slide_pages;
 use bingux_ui::prelude::use_tokens;
+use bingux_ui::surface::tokens_now;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
     Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, IconSize, Paint,
@@ -68,14 +70,15 @@ impl Component for Calendar {
         rect()
             .tw(&tokens, &[flex_col(), gap(S4), w_full()])
             .child(heading)
-            .child(month_card(&view, &actions))
+            .child(month_card(&view, &self.ctx))
             .child(agenda_heading(&view))
             .child(agenda_card(&view, &actions))
     }
 }
 
-fn month_card(view: &View, actions: &Rc<dyn Actions>) -> Element {
-    let tokens = use_tokens();
+fn month_card(view: &View, ctx: &Ctx) -> Element {
+    let actions = ctx.actions();
+    let tokens = tokens_now();
     let period = {
         let broaden = Rc::clone(actions);
         let mut button = desk_button(view.title(&month_name(view.selected.month)), move |()| {
@@ -125,7 +128,11 @@ fn month_card(view: &View, actions: &Rc<dyn Actions>) -> Element {
         .child(previous)
         .child(next);
     let body: Element = if view.level == 0 {
-        day_grid(view, actions)
+        DayGrid {
+            view: view.clone(),
+            ctx: ctx.clone(),
+        }
+        .into_element()
     } else {
         period_grid(view, actions)
     };
@@ -147,56 +154,119 @@ fn month_card(view: &View, actions: &Rc<dyn Actions>) -> Element {
         .into_element()
 }
 
-/// The weekday names and the six rows of days.
-fn day_grid(view: &View, actions: &Rc<dyn Actions>) -> Element {
-    let tokens = use_tokens();
-    let first = bingux_ui::calendar::Weekday::Mon;
-    let month = view.month();
-    let start = month.first_of_month().week_start(first);
-    let names = rect()
-        .tw(&tokens, &[flex_row(), w_full()])
-        .children((0..7).map(|column| {
-            rect()
-                .width(Size::flex(1.0))
-                .tw(&tokens, &[bingux_ui::style::center()])
-                .child(DESK_CAPTION.label(&tokens, first.plus(column).short()))
-                .into_element()
-        }));
-    let marked: Vec<Date> = (0..42)
-        .map(|offset| start.add_days(offset))
-        .filter(|day| !view.on_day(*day).is_empty())
-        .collect();
-    let rows = (0..6).map(|row| {
-        rect()
+/// The weekday names and the six rows of days, which slide to the next month and answer the arrow keys.
+#[derive(Clone, PartialEq)]
+struct DayGrid {
+    view: View,
+    ctx: Ctx,
+}
+
+/// The month a date is in, as a number that orders months.
+fn month_key(date: Date) -> i64 {
+    i64::from(date.year) * 12 + i64::from(date.month)
+}
+
+impl Component for DayGrid {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let actions = Rc::clone(self.ctx.actions());
+        let view = &self.view;
+        let id = use_a11y();
+        let focus = use_focus(id);
+        // The grid has the keyboard when the popup opens (`grid.forceActiveFocus()`).
+        use_side_effect_with_deps(&(), move |()| id.request_focus());
+        // Which side the next month comes from: the way the month moved last.
+        let shown = use_hook(|| Rc::new(std::cell::Cell::new((month_key(view.month()), 1))));
+        let (before, mut side) = shown.get();
+        let now = month_key(view.month());
+        if now != before {
+            side = if now > before { 1 } else { -1 };
+            shown.set((now, side));
+        }
+        let first = bingux_ui::calendar::Weekday::Mon;
+        let names = rect()
             .tw(&tokens, &[flex_row(), w_full()])
             .children((0..7).map(|column| {
-                let date = start.add_days(row * 7 + column);
-                let on_press = Rc::clone(actions);
-                DayCell {
-                    date,
-                    in_month: date.month == month.month && date.year == month.year,
-                    today: date == view.today,
-                    selected: view.highlighted == Some(date),
-                    focused: date == view.selected,
-                    dot: marked.contains(&date),
-                    on_press: EventHandler::new(move |date: Date| {
-                        on_press.calendar(CalendarCommand::Choose(date));
-                    }),
-                }
-                .into_element()
-            }))
-            .into_element()
-    });
-    rect()
-        .tw(&tokens, &[flex_col(), gap(S2), w_full()])
-        .child(names)
-        .child(
-            rect()
-                .tw(&tokens, &[flex_col(), w_full()])
-                .height(Size::px(240.0))
-                .children(rows),
-        )
-        .into_element()
+                rect()
+                    .width(Size::flex(1.0))
+                    .tw(&tokens, &[bingux_ui::style::center()])
+                    .child(DESK_CAPTION.label(&tokens, first.plus(column).short()))
+                    .into_element()
+            }));
+        let keys = {
+            let (selected, today) = (view.selected, view.today);
+            move |event: Event<KeyboardEventData>| {
+                let command = match &event.key {
+                    Key::Named(NamedKey::ArrowLeft) => CalendarCommand::Select(selected.add_days(-1)),
+                    Key::Named(NamedKey::ArrowRight) => CalendarCommand::Select(selected.add_days(1)),
+                    Key::Named(NamedKey::ArrowUp) => CalendarCommand::Select(selected.add_days(-7)),
+                    Key::Named(NamedKey::ArrowDown) => CalendarCommand::Select(selected.add_days(7)),
+                    Key::Named(NamedKey::Home) => CalendarCommand::Select(today),
+                    Key::Named(key @ (NamedKey::PageUp | NamedKey::PageDown)) => {
+                        let step = if event.modifiers.contains(Modifiers::CONTROL) { 12 } else { 1 };
+                        CalendarCommand::ShiftMonth(if *key == NamedKey::PageUp { -step } else { step })
+                    }
+                    _ => return,
+                };
+                event.stop_propagation();
+                actions.calendar(command);
+            }
+        };
+        let rows = self.rows(focus() == Focus::Keyboard);
+        let grid = rect()
+            .a11y_id(id)
+            .a11y_focusable(true)
+            .on_key_down(keys)
+            .tw(&tokens, &[flex_col(), w_full()])
+            .height(Size::px(240.0))
+            .children(rows)
+            .into_element();
+        rect()
+            .tw(&tokens, &[flex_col(), gap(S2), w_full()])
+            .child(names)
+            .child(
+                rect()
+                    .height(Size::px(240.0))
+                    .child(slide_pages(now as u64, grid).direction(side)),
+            )
+    }
+}
+
+impl DayGrid {
+    /// The six rows of days; `keyboard` says the grid is focused from the keyboard, which rings the selected day.
+    fn rows(&self, keyboard: bool) -> Vec<Element> {
+        let tokens = tokens_now();
+        let view = &self.view;
+        let month = view.month();
+        let start = month.first_of_month().week_start(bingux_ui::calendar::Weekday::Mon);
+        let marked: Vec<Date> = (0..42)
+            .map(|offset| start.add_days(offset))
+            .filter(|day| !view.on_day(*day).is_empty())
+            .collect();
+        (0..6)
+            .map(|row| {
+                rect()
+                    .tw(&tokens, &[flex_row(), w_full()])
+                    .children((0..7).map(|column| {
+                        let date = start.add_days(row * 7 + column);
+                        let on_press = Rc::clone(self.ctx.actions());
+                        DayCell {
+                            date,
+                            in_month: date.month == month.month && date.year == month.year,
+                            today: date == view.today,
+                            selected: view.highlighted == Some(date),
+                            focused: keyboard && date == view.selected,
+                            dot: marked.contains(&date),
+                            on_press: EventHandler::new(move |date: Date| {
+                                on_press.calendar(CalendarCommand::Choose(date));
+                            }),
+                        }
+                        .into_element()
+                    }))
+                    .into_element()
+            })
+            .collect()
+    }
 }
 
 /// A day of the grid: a 40 px cell holding a 36 px face.
@@ -255,7 +325,7 @@ impl Component for DayCell {
                 &[bingux_ui::style::center(), rounded(Radius::Control), clip()],
             )
             .background(base)
-            .maybe(self.selected || self.focused && false, |face| {
+            .maybe(self.selected || self.focused, |face| {
                 face.border(
                     Border::new()
                         .width(BorderWidth {
@@ -265,7 +335,11 @@ impl Component for DayCell {
                             left: 1.0,
                         })
                         .alignment(BorderAlignment::Inner)
-                        .fill(DeskPaint::Outline.color(&tokens)),
+                        .fill(if self.focused {
+                            DeskPaint::Text.color(&tokens)
+                        } else {
+                            DeskPaint::Outline.color(&tokens)
+                        }),
                 )
             })
             .maybe_child(overlay.map(|colour| {
@@ -313,7 +387,7 @@ impl Component for DayCell {
 
 /// The months of a year, the years of a decade or the decades of a century in a 3 by 4 grid, 6 px apart.
 fn period_grid(view: &View, actions: &Rc<dyn Actions>) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let range_start = if view.level == 2 {
         view.browse_year.div_euclid(10) * 10
     } else {
@@ -367,7 +441,7 @@ fn period_grid(view: &View, actions: &Rc<dyn Actions>) -> Element {
 }
 
 fn agenda_heading(view: &View) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let text = if view.selected == view.today {
         "Today".to_owned()
     } else {
@@ -381,7 +455,7 @@ fn agenda_heading(view: &View) -> Element {
 }
 
 fn agenda_card(view: &View, actions: &Rc<dyn Actions>) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let events = view.on_day(view.selected);
     let body: Element = if events.is_empty() {
         state_message(view)
@@ -416,7 +490,7 @@ fn agenda_card(view: &View, actions: &Rc<dyn Actions>) -> Element {
 
 /// The agenda's empty states: loading, error, no calendar and no events.
 fn state_message(view: &View) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let (icon, title, detail, danger) = if view.source.loading {
         (
             "x-office-calendar-symbolic",
@@ -564,7 +638,7 @@ pub fn size(view: &View) -> (f64, f64) {
 
 /// The popup's inset: 16 px round the content.
 pub fn padded(content: impl IntoElement) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     rect()
         .tw(&tokens, &[p(space::POPUP_PAD), w_full()])
         .child(content)

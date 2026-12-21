@@ -8,6 +8,7 @@
 pub mod bar;
 pub mod calendar;
 pub mod metrics;
+pub mod services;
 pub mod widths;
 
 use std::rc::Rc;
@@ -74,6 +75,10 @@ pub enum CalendarCommand {
     Choose(bingux_ui::calendar::Date),
     /// An arrow: the previous (`-1`) or next period.
     Shift(i32),
+    /// The keyboard moved the selected day.
+    Select(bingux_ui::calendar::Date),
+    /// Page Up or Page Down in the grid: that many months on (negative: back).
+    ShiftMonth(i32),
     Today,
     /// The heading: a broader period.
     Broaden,
@@ -97,6 +102,17 @@ pub enum MetricsCommand {
     Show(crate::config::Monitor, bool),
 }
 
+/// What the Services page asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ServicesCommand {
+    /// The User or System switch.
+    Scope(crate::services::Scope),
+    /// Read the list again (Try again).
+    Refresh,
+    /// Start, stop or restart these units.
+    Act(crate::services::Action, Vec<String>),
+}
+
 /// What the views ask of the plugin. Every anchor is in the coordinates of the surface the view is drawn on.
 pub trait Actions {
     /// The search button was pressed.
@@ -117,6 +133,8 @@ pub trait Actions {
     fn volume(&self, delta: f64);
     /// The metrics popup was used.
     fn metrics(&self, command: MetricsCommand);
+    /// The Services page was used.
+    fn services(&self, command: ServicesCommand);
     /// The calendar popup was used.
     fn calendar(&self, command: CalendarCommand);
     /// The screen-sharing indicator was pressed.

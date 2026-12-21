@@ -59,7 +59,6 @@ top-bar {
     path "/path/to/bingux-shell-top-bar"
     clock-seconds false     // desktop.clockSeconds
     metrics true            // desktop.metrics
-    monitors "cpu" "memory" // monitors.ini
 }
 ```
 
@@ -104,3 +103,20 @@ unit tests, the status marks, metric graph and pill extensions in `bingux-ui`, t
 and the More popup.
 
 Not done: the calendar, metrics and keyboard popups and the tray menus, session scenarios, parity, QML removal.
+
+## Metrics popup, tooltips and calendar: what was added after the first port
+
+- **Monitor choices** are read from and written to `~/.config/bingux/monitors.ini` (`[General]`, one `name=true|false` line per
+  monitor, the file Qt's `Settings` wrote), so the readout keeps them across sessions. The last monitor on stays on. There is no
+  `monitors` key in `config.kdl`: the file is the one place the choice lives.
+- **Services page**: `systemctl --user|--system list-units --type=service --all --output=json` on a worker thread when the page
+  opens, when the User/System switch changes and every 10 s while the page shows; a list that cannot be read shows "Could not
+  read services" with Try again instead of an empty table. Start, stop and restart (row menu) run `systemctl --no-ask-password`
+  and read the list again; a success is confirmed for 4 s, a failure stays until the next action. The table is bingux-ui's data
+  table (search, sort, selection), so rows are one line with a muted description column, not the QML's two-line rows.
+- **Tooltips** follow their words: while the pointer rests, the plugin asks again every 250 ms and on a notification count
+  event, and the bubble shows the new text in place (the QML's `text` is a binding).
+- **Calendar**: the month grid slides to the next or previous month over 240 ms along an out cubic (`slide_pages`), and takes
+  the keyboard when the popup opens: arrows move the day, Home goes to today, Page Up/Down a month (with Ctrl a year). The QML
+  retraces a reversed slide and coalesces fast clicks; here a new month during a slide starts a fresh slide.
+- **Free cards** (tooltips) sit in a layer that takes no pointer, so the bar keeps its hover while a tooltip is up.

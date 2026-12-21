@@ -12,6 +12,7 @@ use bingux_ui::desktop::{
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
+use bingux_ui::surface::tokens_now;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
     Align, DeskPaint, Dim, IconSize, Paint, S0, S2, Space, Tw, bg, center, flex_col, flex_row, gap,
@@ -91,7 +92,7 @@ fn readout_view(
     metrics: &Metrics,
     tokens_accent: bool,
 ) -> bingux_ui::embed::view::Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let sample = metrics.sample.as_ref().filter(|_| metrics.available);
     let value = sample.and_then(|sample| readout::numeric(monitor, sample));
     let swap_total = sample.and_then(|sample| sample.swap_total);
@@ -144,7 +145,9 @@ fn readout_view(
                 .width(bingux_ui::embed::view::Size::px(value_w))
                 .child(value_element),
         )
-        .child(rect().width(bingux_ui::embed::view::Size::flex(1.0)))
+        .child(rect().width(bingux_ui::embed::view::Size::px(
+            (total - caption_w - 4.0 - value_w - 42.0).max(0.0),
+        )))
         .child(
             rect()
                 .width(bingux_ui::embed::view::Size::px(42.0))
@@ -168,7 +171,7 @@ fn metrics_pill(
     monitors: &[Monitor],
     selected: bool,
 ) -> bingux_ui::embed::view::Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let actions = Rc::clone(ctx.actions());
     let (press, secondary) = (Rc::clone(&actions), Rc::clone(&actions));
     let columns: Vec<bingux_ui::embed::view::Element> = monitors
@@ -228,7 +231,7 @@ fn keyboard_pill(
                 }
             },
         );
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let label_w = widths::keyboard_label(keyboard);
     let text = rect()
         .width(bingux_ui::embed::view::Size::px(label_w))
@@ -256,7 +259,7 @@ fn controls_pill(
     indicators: &Indicators,
     selected: bool,
 ) -> bingux_ui::embed::view::Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let actions = Rc::clone(ctx.actions());
     let (press, wheel) = (Rc::clone(&actions), Rc::clone(&actions));
     let slot = |icon: &str, label: &str, shown: bool, available: bool| {
@@ -359,7 +362,7 @@ fn more(ctx: &Ctx, selected: bool) -> bingux_ui::embed::view::Element {
 
 /// The microphone and camera marks (`PrivacyIndicators.qml`).
 fn privacy_row(ctx: &Ctx, privacy: &Privacy) -> bingux_ui::embed::view::Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let actions = Rc::clone(ctx.actions());
     let mut row = rect().tw(
         &tokens,
@@ -390,7 +393,7 @@ fn privacy_row(ctx: &Ctx, privacy: &Privacy) -> bingux_ui::embed::view::Element 
 
 /// The tray: 32 px an item (`Tray.qml`).
 fn tray_row(ctx: &Ctx, items: &[TrayItem], open: &[Panel]) -> bingux_ui::embed::view::Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let mut row = rect().tw(&tokens, &[flex_row(), items_center()]);
     for (index, item) in items.iter().take(widths::TRAY_VISIBLE).enumerate() {
         row = row.child(tray_item(ctx, item, open.contains(&Panel::Tray(index))));
@@ -660,7 +663,7 @@ impl Component for Bar {
 /// Text whose digits roll (`RollingNumber.qml`): each run of digits is a number that rolls where it changes, the rest is
 /// plain text.
 fn rolling(text: &str, style: TextStyle) -> bingux_ui::embed::view::Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let mut row = rect().tw(&tokens, &[flex_row(), items(Align::Center)]);
     let mut rest = text;
     while !rest.is_empty() {
@@ -682,11 +685,19 @@ fn rolling(text: &str, style: TextStyle) -> bingux_ui::embed::view::Element {
                 .map(char::len_utf8)
                 .sum();
             let (run, tail) = rest.split_at(other);
-            row = row.child(style.label(&tokens, run.to_owned()));
+            row = row.child(style.label(&tokens, keep_trailing_space(run)));
             rest = tail;
         }
     }
     row.into_element()
+}
+
+/// A run of text with its trailing spaces made unbreakable: a line's width stops before a trailing space, so the gap between
+/// "Mon " and the number after it would close up.
+fn keep_trailing_space(run: &str) -> String {
+    let kept = run.trim_end_matches(' ');
+    let spaces = run.len() - kept.len();
+    format!("{kept}{}", "\u{a0}".repeat(spaces))
 }
 
 /// One icon of the tray: a 32 px control that answers the three buttons and the wheel (`Tray.qml`).

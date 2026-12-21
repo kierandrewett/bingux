@@ -93,6 +93,11 @@ impl Tooltips {
         self.apply(changes);
     }
 
+    /// The control whose tooltip is on show or waiting.
+    pub fn watching(&self) -> Option<Slot> {
+        self.inner.borrow().tips.wanted_source()
+    }
+
     /// Whether a tooltip is on show or waiting.
     pub fn busy(&self) -> bool {
         let state = self.inner.borrow();

@@ -5,7 +5,6 @@
 //!     path "/path/to/bingux-shell-top-bar"
 //!     clock-seconds false         // show seconds in the clock
 //!     metrics true                // the CPU and memory readout
-//!     monitors "cpu" "memory"     // what the readout shows
 //!     controls "vpn" "dnd"        // optional status icons: vpn, dnd, night-light, power
 //! }
 //! ```
@@ -22,6 +21,8 @@ pub mod metrics;
 pub mod model;
 pub mod plugin;
 pub mod popups;
+pub mod services;
+pub mod preferences;
 pub mod readout;
 pub mod sources;
 pub mod system;

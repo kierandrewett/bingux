@@ -146,6 +146,11 @@ impl Tips {
         self.due
     }
 
+    /// The control whose tooltip is wanted now: the pointer is on it and nothing has withdrawn the tooltip.
+    pub fn wanted_source(&self) -> Option<Source> {
+        self.wanted.as_ref().map(|wanted| wanted.source.clone())
+    }
+
     /// Whether a tooltip is on show.
     pub fn is_shown(&self) -> bool {
         self.shown.is_some()
@@ -269,6 +274,17 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn the_control_that_is_wanted_is_named_until_it_is_released() {
+        let start = Instant::now();
+        let mut tips = Tips::new();
+        assert_eq!(tips.wanted_source(), None);
+        tips.request(Source::Bell, anchor(0.0), Tip::new("Notifications"), start);
+        assert_eq!(tips.wanted_source(), Some(Source::Bell));
+        tips.release(Source::Bell, start);
+        assert_eq!(tips.wanted_source(), None);
     }
 
     #[test]

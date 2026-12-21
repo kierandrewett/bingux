@@ -398,10 +398,25 @@ pub struct TipView {
     pub shown: bool,
 }
 
+/// What the metrics popup's Services page shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ServicesView {
+    pub scope: crate::services::Scope,
+    pub units: Vec<crate::services::Unit>,
+    /// The list could not be read: a message takes the table's place.
+    pub read_failed: bool,
+    /// The last action failed: what it says and the line after it.
+    pub action_error: String,
+    pub action_detail: String,
+    /// The confirmation of the last action that worked.
+    pub status: String,
+}
+
 /// Every state the bar and its popups read.
 #[derive(Clone, Copy)]
 pub struct Model {
     pub metrics_view: State<crate::ui::metrics::View>,
+    pub services: State<ServicesView>,
     pub calendar: State<crate::calendar_state::View>,
     pub tip: State<TipView>,
     pub clock: State<Clock>,
@@ -430,6 +445,7 @@ impl Model {
                 crate::calendar_state::Source::default(),
             )),
             metrics_view: State::create_global(crate::ui::metrics::View::default()),
+            services: State::create_global(ServicesView::default()),
             tip: State::create_global(TipView::default()),
             clock: State::create_global(Clock::default()),
             indicators: State::create_global(Indicators::default()),

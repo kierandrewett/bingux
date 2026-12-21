@@ -47,10 +47,15 @@ pub struct Plugin {
     ctx: RefCell<Option<Ctx>>,
     bar_width: std::cell::Cell<f32>,
     tray: crate::tray::Handle,
+    /// Where the monitor choices are kept (`monitors.ini`), if there is a home directory.
+    monitors_file: Option<std::path::PathBuf>,
+    services: crate::services::Handle,
+    /// When the confirmation of a finished action goes (four seconds after it came).
+    status_until: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 impl Plugin {
-    pub fn new(host: Host, hub: Hub) -> Rc<Self> {
+    pub fn new(host: Host, hub: Hub, monitors_file: Option<std::path::PathBuf>) -> Rc<Self> {
         let tooltips = Tooltips::new(host.clone(), hub.model);
         let (host_for_notify, hub_model) = (host.clone(), hub.model);
         Rc::new(Self {
@@ -66,6 +71,9 @@ impl Plugin {
             ctx: RefCell::default(),
             bar_width: std::cell::Cell::default(),
             tray: crate::tray::start(),
+            monitors_file,
+            services: crate::services::start(),
+            status_until: std::cell::Cell::default(),
             areas: RefCell::default(),
             output: RefCell::default(),
             origin: std::cell::Cell::default(),
@@ -95,6 +103,14 @@ impl Plugin {
         });
     }
 
+    /// Says the tooltip's words again if they changed while the pointer rests: the QML tooltip's text is a binding, so the bubble
+    /// shows what the control would say now.
+    pub fn refresh_tip(&self) {
+        if let Some(slot) = self.tooltips.watching() {
+            Actions::hover(self, slot, true);
+        }
+    }
+
     /// Takes what the tray worker found.
     pub fn drain_tray(&self) {
         use crate::tray::Message;
@@ -115,6 +131,73 @@ impl Plugin {
                     );
                 }
             }
+        }
+    }
+
+    /// Asks for the service list again when the Services page is the one showing.
+    pub fn refresh_services(&self) {
+        let view = *self.hub.model.metrics_view.peek();
+        if self.popups.is_open(Panel::Metrics) && view.page == crate::ui::metrics::Page::Services {
+            let scope = self.hub.model.services.peek().scope;
+            self.services.send(crate::services::Request::List(scope));
+        }
+    }
+
+    /// Takes what the services worker found, and drops a confirmation that has been up four seconds.
+    pub fn drain_services(&self) {
+        use crate::services::{Message, Request};
+        let mut state = self.hub.model.services;
+        let mut view = state.peek().clone();
+        let mut changed = false;
+        if self
+            .status_until
+            .get()
+            .is_some_and(|until| until <= std::time::Instant::now())
+        {
+            self.status_until.set(None);
+            view.status.clear();
+            changed = true;
+        }
+        for message in self.services.drain() {
+            changed = true;
+            match message {
+                Message::Listed(scope, result) if scope == view.scope => match result {
+                    Some(units) => {
+                        view.units = units;
+                        view.read_failed = false;
+                    }
+                    None => view.read_failed = true,
+                },
+                Message::Listed(..) => {}
+                Message::Acted {
+                    scope,
+                    action,
+                    units,
+                    ok,
+                } => {
+                    let subject = match units.as_slice() {
+                        [one] => one.clone(),
+                        many => format!("{} services", many.len()),
+                    };
+                    if ok {
+                        view.status = format!("{} {subject}", action.done());
+                        self.status_until
+                            .set(Some(std::time::Instant::now() + std::time::Duration::from_secs(4)));
+                    } else {
+                        view.action_error = format!("Could not {} {subject}.", action.verb());
+                        view.action_detail = if scope == crate::services::Scope::System {
+                            "Changing system services needs administrator permission.".to_owned()
+                        } else {
+                            "Check the service and try again.".to_owned()
+                        };
+                    }
+                    self.services.send(Request::List(view.scope));
+                }
+            }
+        }
+        if changed {
+            state.set(view);
+            self.hub.wake();
         }
     }
 
@@ -171,6 +254,8 @@ impl Plugin {
         match command {
             CalendarCommand::Choose(date) => view.choose(date),
             CalendarCommand::Shift(direction) => view.shift_period(direction),
+            CalendarCommand::Select(date) => view.select(date),
+            CalendarCommand::ShiftMonth(amount) => view.shift_month(amount),
             CalendarCommand::Today => view.go_today(),
             CalendarCommand::Broaden => view.broaden(),
             CalendarCommand::Back => view.back(),
@@ -375,6 +460,37 @@ impl Actions for Plugin {
         self.request("metrics", &Slot::Metrics);
     }
 
+    fn services(&self, command: crate::ui::ServicesCommand) {
+        use crate::services::Request;
+        use crate::ui::ServicesCommand;
+        let mut state = self.hub.model.services;
+        let mut view = state.peek().clone();
+        match command {
+            ServicesCommand::Scope(scope) => {
+                view = crate::model::ServicesView {
+                    scope,
+                    ..crate::model::ServicesView::default()
+                };
+                state.set(view);
+                self.services.send(Request::List(scope));
+            }
+            ServicesCommand::Refresh => self.services.send(Request::List(view.scope)),
+            ServicesCommand::Act(action, units) => {
+                view.action_error.clear();
+                view.action_detail.clear();
+                view.status.clear();
+                let scope = view.scope;
+                state.set(view);
+                self.services.send(Request::Act {
+                    scope,
+                    action,
+                    units,
+                });
+            }
+        }
+        self.hub.wake();
+    }
+
     fn metrics(&self, command: crate::ui::MetricsCommand) {
         use crate::ui::MetricsCommand;
         match command {
@@ -383,6 +499,10 @@ impl Actions for Plugin {
                 let mut view = *state.peek();
                 view.page = page;
                 state.set(view);
+                if page == crate::ui::metrics::Page::Services {
+                    let scope = self.hub.model.services.peek().scope;
+                    self.services.send(crate::services::Request::List(scope));
+                }
             }
             MetricsCommand::Range(long) => {
                 let mut state = self.hub.model.metrics_view;
@@ -398,6 +518,17 @@ impl Actions for Plugin {
                     monitors.sort();
                 } else if !on && monitors.len() > 1 {
                     monitors.retain(|shown| *shown != monitor);
+                }
+                if let Some(path) = &self.monitors_file
+                    && let Err(error) = crate::preferences::save(path, &monitors)
+                {
+                    self.host.log_at(
+                        LogLevel::Warn,
+                        &format!(
+                            "top-bar: the monitor choices could not be saved to {}: {error}",
+                            path.display()
+                        ),
+                    );
                 }
                 state.set(monitors);
             }
@@ -557,13 +688,19 @@ fn tick_clock(host: &Host, hub: &Hub, seconds: bool) {
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let host = g.host().clone();
     let env = |name: &str| std::env::var(name).ok();
-    let (config, problems) = Config::from_block(&g.config()?, &env);
+    let (mut config, problems) = Config::from_block(&g.config()?, &env);
+    let monitors_file = env("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| crate::preferences::location(&home));
+    if let Some(path) = &monitors_file {
+        config.monitors = crate::preferences::load(path);
+    }
     for problem in problems {
         host.log_at(LogLevel::Warn, &format!("top-bar: {problem}"));
     }
     let model = Model::new(&config);
     let hub = Hub::new(model);
-    let plugin = Plugin::new(host.clone(), hub.clone());
+    let plugin = Plugin::new(host.clone(), hub.clone(), monitors_file);
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
     *plugin.ctx.borrow_mut() = Some(ctx.clone());
     tick_clock(&host, &hub, config.clock_seconds);
@@ -587,13 +724,18 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         host.every(250, move |_| {
             plugin.drain_tray();
             plugin.drain_calendar();
+            plugin.drain_services();
             for update in feed.drain() {
                 crate::sources::apply(&hub, update);
             }
             for message in metrics.drain() {
                 ingest.apply(&hub, message, now_ms());
             }
+            plugin.refresh_tip();
             ticks += 1;
+            if ticks.is_multiple_of(40) {
+                plugin.refresh_services();
+            }
             if ticks.is_multiple_of(8) {
                 ingest.tick(&hub, now_ms());
             }
@@ -601,11 +743,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     }
     {
         let (count, open) = (model.notifications, model.open);
+        let for_count = plugin.clone();
         host.on_event(events::COUNT, move |args| {
             if let Some(number) = events::count_of(args) {
                 let mut count = count;
                 let pulse = count.peek().1;
                 count.set((number, pulse));
+                for_count.refresh_tip();
             }
             Ok(())
         })?;

@@ -8,7 +8,7 @@ use bingux_ui::desktop::{
     GraphSeries, control_switch, desk_button, graph_peak, graph_window, metric_graph, rate_maximum,
 };
 use bingux_ui::embed::view::*;
-use bingux_ui::prelude::use_tokens;
+use bingux_ui::surface::tokens_now;
 use bingux_ui::style::{
     Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, Paint, S1, S2, S3,
     S4, Tw, bg, flex_col, flex_row, gap, items, p, w_full,
@@ -61,12 +61,12 @@ impl Component for MetricsPopup {
         if view.customising {
             return customise(&metrics, &monitors, &actions);
         }
-        performance(&metrics, view, &actions)
+        performance(&self.ctx, &metrics, view, &actions)
     }
 }
 
 fn customise(metrics: &Metrics, monitors: &[Monitor], actions: &Rc<dyn Actions>) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let rows = Monitor::ALL.into_iter().map(|monitor| {
         let shown = monitors.contains(&monitor);
         let supported = readout::supported(monitor, metrics.sample.as_ref());
@@ -118,8 +118,8 @@ fn customise(metrics: &Metrics, monitors: &[Monitor], actions: &Rc<dyn Actions>)
         .into_element()
 }
 
-fn performance(metrics: &Metrics, view: View, actions: &Rc<dyn Actions>) -> Element {
-    let tokens = use_tokens();
+fn performance(ctx: &Ctx, metrics: &Metrics, view: View, actions: &Rc<dyn Actions>) -> Element {
+    let tokens = tokens_now();
     let tabs = rect().tw(&tokens, &[flex_row(), w_full()]).children(
         [Page::Usage, Page::Processes, Page::Services]
             .into_iter()
@@ -147,7 +147,7 @@ fn performance(metrics: &Metrics, view: View, actions: &Rc<dyn Actions>) -> Elem
     let body = match view.page {
         Page::Usage => usage(metrics, view, actions),
         Page::Processes => processes(metrics),
-        Page::Services => message("Services are not available yet.").into_element(),
+        Page::Services => super::services::ServicesPage { ctx: ctx.clone() }.into_element(),
     };
     rect()
         .tw(&tokens, &[flex_col(), gap(S4), w_full()])
@@ -158,7 +158,7 @@ fn performance(metrics: &Metrics, view: View, actions: &Rc<dyn Actions>) -> Elem
 }
 
 fn message(text: &str) -> impl IntoElement {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     rect()
         .tw(&tokens, &[w_full(), p(S2)])
         .child(DESK_CAPTION.label(&tokens, text.to_owned()))
@@ -172,7 +172,7 @@ fn graph_block(
     monitors: &[Monitor],
     big: Monitor,
 ) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let duration = if view.long { 300_000.0 } else { 60_000.0 };
     let sample = metrics.sample.as_ref();
     let series: Vec<(Monitor, Plot)> = monitors
@@ -258,7 +258,7 @@ fn graph_block(
 }
 
 fn usage(metrics: &Metrics, view: View, actions: &Rc<dyn Actions>) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let range = {
         let (short, long) = (Rc::clone(actions), Rc::clone(actions));
         rect()
@@ -325,7 +325,7 @@ fn usage(metrics: &Metrics, view: View, actions: &Rc<dyn Actions>) -> Element {
 
 /// The graphics processors and the volumes (`HardwareDetails.qml`, the `gpu` and `storage` pages).
 fn hardware(metrics: &Metrics) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let Some(hardware) = metrics.hardware.as_ref() else {
         return rect().into_element();
     };
@@ -371,7 +371,7 @@ fn hardware(metrics: &Metrics) -> Element {
 
 /// The Processes page: the busiest processes, by processor then memory.
 fn processes(metrics: &Metrics) -> Element {
-    let tokens = use_tokens();
+    let tokens = tokens_now();
     let Some(hardware) = metrics.hardware.as_ref() else {
         return message("No process list yet.").into_element();
     };
