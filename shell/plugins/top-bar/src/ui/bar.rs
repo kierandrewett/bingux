@@ -654,6 +654,9 @@ impl Component for Bar {
             .height(bingux_ui::embed::view::Size::fill())
             .tw(&tokens, &[bg(Paint::Desk(DeskPaint::Bar))])
             .child(divider)
+            .child(super::menus::MenuHost {
+                ctx: self.ctx.clone(),
+            })
             .child(left)
             .child(middle)
             .child(right)

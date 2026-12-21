@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use bingux_shell_host::Waker;
+use bingux_ui::desktop::AnchorRect;
 use bingux_ui::embed::view::State;
 
 use crate::config::{Config, Monitor};
@@ -395,6 +396,23 @@ pub enum Panel {
     Tray(usize),
 }
 
+/// A menu the bar has been asked to open, and the control it hangs from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarMenu {
+    /// The control's box in the bar's coordinates.
+    pub anchor: AnchorRect,
+    /// The popup whose selected look the control takes while the menu is up.
+    pub panel: Panel,
+    pub kind: crate::ui::menus::MenuKind,
+}
+
+/// The menu of the bar that is up, if any. The serial changes with every request, so the same menu asked for twice opens twice.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BarMenus {
+    pub serial: u64,
+    pub open: Option<BarMenu>,
+}
+
 /// The tooltip on show: what it says, and whether the bubble is up or fading out.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TipView {
@@ -430,6 +448,8 @@ pub struct Model {
     pub privacy: State<Privacy>,
     pub metrics: State<Metrics>,
     pub keyboard: State<Keyboard>,
+    /// The tray or keyboard menu the bar is to open or close.
+    pub menus: State<BarMenus>,
     pub tray: State<Vec<TrayItem>>,
     pub capture: State<Capture>,
     /// The unread count of the bell, and a number that changes whenever a toast was archived.
@@ -461,6 +481,7 @@ impl Model {
             privacy: State::create_global(Privacy::default()),
             metrics: State::create_global(Metrics::default()),
             keyboard: State::create_global(Keyboard::default()),
+            menus: State::create_global(BarMenus::default()),
             tray: State::create_global(Vec::new()),
             capture: State::create_global(Capture::default()),
             notifications: State::create_global((0, 0)),

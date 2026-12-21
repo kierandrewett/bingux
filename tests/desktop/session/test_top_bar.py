@@ -286,7 +286,7 @@ def test_pressing_a_control_lightens_its_pill_further(shared, control):
 
 # ---- the popups the bar owns ------------------------------------------------------------------------------------------------
 
-OWN_POPUPS = ["clock", "metrics"]
+OWN_POPUPS = ["clock", "metrics", "keyboard"]
 
 
 def open_popup(session: Session, control: str, name: str):
@@ -327,7 +327,7 @@ def test_a_click_outside_the_popup_closes_it(start, control):
 
 # ---- the other panels -------------------------------------------------------------------------------------------------------
 
-PANELS = {"bell": "notifications", "cluster": "controls", "keyboard": "keyboard", "search": "search"}
+PANELS = {"bell": "notifications", "cluster": "controls", "search": "search"}
 
 
 @pytest.mark.parametrize("control", list(PANELS))
@@ -453,4 +453,59 @@ def test_the_metrics_popup_has_the_overview_processes_and_services_pages(start):
         session.screenshot(f"popup-metrics-{page.lower()}")
         assert shot.changed_fraction(before, below_bar(session)) > 0.01, f"the {page} page replaces the overview"
     find_on_screen(session, "alpha.service")
+    session.log_report().assert_clean()
+
+
+def test_a_list_that_could_not_be_read_is_a_message_with_try_again_not_an_empty_table(start):
+    session = start()
+    fake_program(session, "systemctl", "echo 'Failed to connect to bus' >&2\nexit 1")
+    open_popup(session, "metrics", "popup-metrics-overview")
+    open_page(session, "Services")
+    find_on_screen(session, "Could not read services")
+    session.screenshot("popup-metrics-services-error")
+    # With the manager back, Try again fills the table.
+    fake_systemctl(session)
+    box = find_on_screen(session, "Try again")
+    session.click(box[0] + (box[2] - box[0]) // 2, box[1] + (box[3] - box[1]) // 2, settle=0.8)
+    find_on_screen(session, "alpha.service")
+    session.screenshot("popup-metrics-services-recovered")
+    session.log_report().assert_clean()
+
+
+# ---- the keyboard layout menu -----------------------------------------------------------------------------------------------
+
+
+def test_the_keyboard_menu_lists_the_layouts_and_a_choice_that_fails_says_so_under_them(start):
+    session = start()
+    open_popup(session, "keyboard", "popup-keyboard")
+    for phrase in ("Keyboard layout", "English (US)", "English (UK)", "German"):
+        find_on_screen(session, phrase, below_bar(session))
+    box = find_on_screen(session, "German", below_bar(session))
+    session.click(box[0] + (box[2] - box[0]) // 2, box[1] + (box[3] - box[1]) // 2, settle=1.0)
+    # The compositor's input sources cannot be selected from a plugin yet: the menu opens again with the failure.
+    find_on_screen(session, "Could not change keyboard layout", below_bar(session))
+    session.screenshot("popup-keyboard-failed")
+    session.log_report().assert_clean()
+
+
+# ---- the calendar's keys and its slide ---------------------------------------------------------------------------------------
+
+
+def test_the_calendar_keys_move_the_day_and_the_month_and_escape_closes_it(start):
+    session = start()
+    before, opened = open_popup(session, "clock", "popup-calendar")
+    session.key("Right")
+    moved = session.settled(below_bar(session), quiet=0.6)
+    session.screenshot("popup-calendar-next-day")
+    assert moved.changed_fraction(opened, below_bar(session)) > 0.0005, "the arrow moved the selected day"
+    # Page Down is the next month: the grid slides sideways and the new month's days are drawn.
+    session.key("Next")
+    time.sleep(0.08)
+    sliding = session.capture()
+    settled = session.settled(below_bar(session), quiet=0.6)
+    session.screenshot("popup-calendar-next-month")
+    assert settled.changed_fraction(moved, below_bar(session)) > 0.005, "the month changed"
+    assert sliding.changed_fraction(settled, below_bar(session)) > 0.001, "the grid was still sliding 80 ms in"
+    session.key("Escape")
+    gone(session, before)
     session.log_report().assert_clean()

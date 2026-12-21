@@ -104,7 +104,7 @@ Done: the pure logic of the bar (overflow plan, popup placement, configuration, 
 unit tests, the status marks, metric graph and pill extensions in `bingux-ui`, the bar root, tooltips, every data source above
 and the More popup.
 
-Not done: the calendar, metrics and keyboard popups and the tray menus, session scenarios, parity, QML removal.
+Not done: parity, QML removal. The calendar, the metrics popup, the keyboard layout menu and the tray menus are done (below).
 
 ## Metrics popup, tooltips and calendar: what was added after the first port
 
@@ -120,6 +120,17 @@ Not done: the calendar, metrics and keyboard popups and the tray menus, session 
   and Try again), as in the QML. The Processes table shows an application's own icon, found from the desktop entries by the
   rules of `ProcessApplications.js` (without the QML's last guess, `heuristicLookup`, which is the last part of a
   reverse-domain id here).
+- **Tray menus and the keyboard layout menu** are bingux-ui's desktop menu (`desk_menu`), opened by the bar's own root, which
+  has the host's popup backend: the card is a popup of the bar's surface, 8 px under its control with its right edge on the
+  control's, kept 8 px inside the output, and it closes on a press outside it (the press is swallowed), on Escape and when a row
+  is chosen. The plugin reads the tray item's menu on its worker and hands it to the root (`BarMenus` in the model); a hidden
+  entry is left out, a separator is a line, an entry with children is a page under a Back button, a tick marks a checked entry,
+  and a menu with nothing to choose is not opened. Choosing an entry tells the item (`Event` with `clicked`). The layouts menu
+  is a compact list 260 px wide: the heading "Keyboard layout", a row for each layout with a tick on the one in use, and under
+  them "Could not change keyboard layout" in amber after a choice that failed. A choice always fails for now (see "Blocked on
+  Gnoblin"): the menu opens again with that line, which is what the QML shows when its command fails. Differences from the
+  QML: the keyboard's row is lit by the hover fill and only after an arrow key (the QML also lights the layout in use when
+  the menu opens), and the yellow line is a fixed colour as in the QML.
 - **Tooltips** follow their words: the plugin asks again whenever its loop is woken (a worker's result, a notification count
   event), and the bubble shows the new text in place (the QML's `text` is a binding).
 - **Calendar**: the month grid slides to the next or previous month over 240 ms along an out cubic (`slide_pages`), and takes

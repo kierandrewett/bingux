@@ -32,6 +32,8 @@ impl Actions for Recorded {
     fn hover(&self, _: Slot, _: bool) {}
     fn row_tip(&self, _: Option<(String, AnchorRect, Tip)>) {}
     fn tray_click(&self, _: &str, _: TrayClick) {}
+    fn tray_menu_event(&self, _: &str, _: i32, _: bingux_sni::MenuEvent) {}
+    fn select_keyboard(&self, _: usize) {}
     fn tray_scroll(&self, _: &str, _: f64) {}
     fn volume(&self, _: f64) {}
     fn metrics(&self, command: MetricsCommand) {
@@ -249,6 +251,41 @@ fn every_page_of_the_popup_draws_at_each_scale_and_scheme() {
                 popup.ink(rows) > 500,
                 "the {label} page draws something below its tabs ({name})"
             );
+        }
+    }
+}
+
+impl Popup {
+    /// A press and release of the left button at (`x`, `y`) with the pointer arriving first and a frame between each step.
+    fn click(&mut self, x: f32, y: f32) {
+        use bingux_ui::embed::PointerButton;
+        self.root.pointer_move(x, y);
+        self.settle();
+        self.root.pointer_down(x, y, PointerButton::Left);
+        self.settle();
+        self.root.pointer_up(x, y, PointerButton::Left);
+        self.settle();
+    }
+}
+
+/// Pressing a page tab asks for its page, at 1x and 2x: the tab's whole face takes the press, not only its label.
+#[test]
+fn pressing_a_tab_asks_for_its_page() {
+    for scale in [1.0, 2.0] {
+        let mut popup = popup((520.0, 640.0), scale, Scheme::PreferDark);
+        popup.show(Page::Usage);
+        // The tabs are three equal faces in the first 32 px under the card's edge and padding (1 + 16 px), over 520 - 34 px.
+        let (width, top) = (520.0 - 2.0 * 17.0, 17.0 + 16.0);
+        for (index, expected) in [(1.0, "Processes"), (2.0, "Services"), (0.0, "Usage")] {
+            popup.actions.commands.borrow_mut().clear();
+            popup.click(17.0 + width * (index + 0.5) / 3.0, top);
+            let said = popup.actions.commands.borrow().clone();
+            assert_eq!(
+                said.len(),
+                1,
+                "one command for the {expected} tab at {scale}x, got {said:?}"
+            );
+            assert!(said[0].contains(expected), "{expected} was asked for: {said:?}");
         }
     }
 }

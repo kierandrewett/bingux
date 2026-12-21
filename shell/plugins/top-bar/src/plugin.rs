@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bingux_shell_host::embed::EmbedContent;
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups, Placement};
 use bingux_shell_host::{
     Anchor, Attach, Band, Content, Edge, LateWaker, Outputs, Rect, Size, SurfaceSpec,
 };
@@ -24,15 +24,20 @@ use crate::clock;
 use crate::config::Config;
 use crate::events::{self, Action};
 use crate::layout;
-use crate::model::{Hub, Model, Panel};
+use crate::model::{BarMenu, Hub, Model, Panel};
 use crate::popups::{self, Card, Notify, Place, Popups};
 use crate::tooltip::Tooltips;
 use crate::ui::bar::Bar;
+use crate::ui::menus::MenuKind;
 use crate::ui::{Actions, CalendarCommand, Ctx, Slot, TrayClick};
 use crate::words;
 
 /// How long the confirmation of a finished service action stays on the Services page.
 const STATUS_SHOWN: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// The room the bar's menus keep clear of the output's edges: the bar and the gap under it at the top, the dock's room above the
+/// bottom edge, and the gap at each side (`ShellPopup.qml`).
+const MENU_SAFE: [f32; 4] = [40.0, 8.0, 112.0, 8.0];
 
 /// The bar's height, `Theme.barHeight`.
 pub const BAR_HEIGHT: u32 = 32;
@@ -120,6 +125,64 @@ impl Plugin {
         });
     }
 
+    /// Opens the menu the tray worker read, under its item, unless it has nothing to choose from (`hasMenuItems`).
+    fn open_tray_menu_of(&self, key: String, menu: bingux_sni::Menu) {
+        if !menu
+            .root
+            .children
+            .iter()
+            .any(|entry| entry.visible && !entry.separator)
+        {
+            return;
+        }
+        let index = self
+            .hub
+            .model
+            .tray
+            .peek()
+            .iter()
+            .position(|item| item.key == key)
+            .unwrap_or(0);
+        self.show_menu(
+            Slot::Tray(key.clone()),
+            Panel::Tray(index),
+            MenuKind::Tray {
+                key,
+                menu: Rc::new(menu),
+            },
+        );
+    }
+
+    /// Has the bar open a menu under the control at `slot`; it replaces a card or a menu that is up.
+    fn show_menu(&self, slot: Slot, panel: Panel, kind: MenuKind) {
+        let Some(anchor) = self.area_of(&slot) else {
+            return;
+        };
+        self.popups.close();
+        self.tooltips.clear();
+        let mut state = self.hub.model.menus;
+        let mut menus = state.peek().clone();
+        menus.serial += 1;
+        menus.open = Some(BarMenu {
+            anchor,
+            panel,
+            kind,
+        });
+        state.set(menus);
+        self.hub.wake();
+    }
+
+    /// Closes the menu that is up, if any.
+    pub fn close_menu(&self) {
+        let mut state = self.hub.model.menus;
+        let mut menus = state.peek().clone();
+        if menus.open.take().is_some() {
+            menus.serial += 1;
+            state.set(menus);
+            self.hub.wake();
+        }
+    }
+
     /// Says the tooltip's words again if they changed while the pointer rests: the QML tooltip's text is a binding, so the bubble
     /// shows what the control would say now.
     pub fn refresh_tip(&self) {
@@ -145,9 +208,7 @@ impl Plugin {
                     tray.set(items.iter().map(crate::tray::bar_item).collect());
                     self.hub.wake();
                 }
-                Message::Menu { key, menu } => {
-                    let _ = (key, menu);
-                }
+                Message::Menu { key, menu } => self.open_tray_menu_of(key, menu),
                 Message::MenuFailed { key } => {
                     self.host.log_at(
                         LogLevel::Warn,
@@ -428,6 +489,19 @@ impl Plugin {
                     on_escape: None,
                 }
             }
+            "keyboard" => {
+                let mut keyboard = self.hub.model.keyboard.peek().clone();
+                if !keyboard.available || keyboard.sources.is_empty() || keyboard.busy {
+                    return true;
+                }
+                keyboard.error = false;
+                self.show_menu(
+                    Slot::Keyboard,
+                    Panel::Keyboard,
+                    MenuKind::Keyboard(keyboard),
+                );
+                return true;
+            }
             "calendar" => {
                 let now = now_ms();
                 let mut view = View::opened(now, self.hub.model.calendar.peek().source);
@@ -462,6 +536,7 @@ impl Plugin {
             _ => return false,
         };
         self.tooltips.clear();
+        self.close_menu();
         self.popups.toggle(card);
         true
     }
@@ -664,6 +739,29 @@ impl Actions for Plugin {
         }
     }
 
+    fn tray_menu_event(&self, key: &str, id: i32, event: bingux_sni::MenuEvent) {
+        self.tray.send(crate::tray::Command::Event {
+            key: key.to_owned(),
+            id,
+            event,
+        });
+    }
+
+    fn select_keyboard(&self, index: usize) {
+        // The compositor's input sources cannot be selected from a plugin yet, so a choice fails the way the QML's does when its
+        // command fails: the menu opens again with the failure under the layouts.
+        let _ = index;
+        let mut state = self.hub.model.keyboard;
+        let mut keyboard = state.peek().clone();
+        keyboard.error = true;
+        state.set(keyboard.clone());
+        self.show_menu(
+            Slot::Keyboard,
+            Panel::Keyboard,
+            MenuKind::Keyboard(keyboard),
+        );
+    }
+
     fn tray_scroll(&self, key: &str, delta: f64) {
         self.tray.send(crate::tray::Command::Scroll {
             key: key.to_owned(),
@@ -857,6 +955,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 && !is_own(panel)
             {
                 for_opened.popups.close();
+                for_opened.close_menu();
                 let mut open = open;
                 open.set(panel_named(panel).into_iter().collect());
             }
@@ -917,7 +1016,16 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             let width = attach.output.width as f32;
             let ctx = ctx.clone();
             let live = Rc::clone(&plugin);
-            let content = EmbedContent::new(
+            let popups = EmbedPopups::new(
+                attach.handle.clone(),
+                popups::card_look(),
+                Some(popups::card_motion()),
+            );
+            popups.set_placement(Placement {
+                safe: MENU_SAFE,
+                flip: false,
+            });
+            let mut content = EmbedContent::new(
                 move || {
                     // The output may have changed its mode since the bar was made.
                     let width = live
@@ -936,6 +1044,11 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 attach.output.scale,
                 Appearance::default(),
             );
+            popups.bind(content.id(), attach);
+            content
+                .root_mut()
+                .set_popup_backend(Rc::new(popups.clone()));
+            content.tidy(&popups);
             Box::new(content)
         });
         shell.add_surface(spec, factory);
