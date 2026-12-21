@@ -50,8 +50,8 @@ torin = { path = "../../vendor/torin" }
 winit = { path = "../../vendor/winit" }
 # The Vivarium engine, from its repository next to this one (published as
 # `vivarium` 0.1 on crates.io).
-vivarium = { path = "../../../vivarium/crates/vivarium" }
-vivarium-sys = { path = "../../../vivarium/crates/vivarium-sys" }
+vivarium = { path = "../../../vivarium/bindings/rust/vivarium" }
+vivarium-sys = { path = "../../../vivarium/bindings/rust/vivarium-sys" }
 
 # A debug build runs Freya's layout, Skia glue and the UI controls unoptimised,
 # which makes scrolling visibly slow. Optimise every dependency and bingux-ui;
