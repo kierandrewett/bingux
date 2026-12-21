@@ -14,7 +14,7 @@ use bingux_ui::surface::tokens_now;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
     Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, IconSize, Paint,
-    Radius, S2, S4, Tw, bg, clip, flex_col, flex_row, gap, items, p, rounded, w_full,
+    Radius, S2, S4, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded, w_full,
 };
 
 use super::{Actions, CalendarCommand, Ctx};
@@ -44,7 +44,7 @@ impl Component for Calendar {
         let actions = Rc::clone(self.ctx.actions());
         let today = view.today;
         let heading = rect()
-            .tw(&tokens, &[flex_row(), items(Align::Center), w_full()])
+            .tw(&tokens, &[flex_row(), items(Align::Center), w_full(), grow_children()])
             .child(
                 rect()
                     .width(Size::flex(1.0))
@@ -120,6 +120,7 @@ fn month_card(view: &View, ctx: &Ctx) -> Element {
                 items(Align::Center),
                 gap(bingux_ui::style::S1),
                 w_full(),
+                grow_children(),
             ],
         )
         .child(period)
@@ -185,7 +186,7 @@ impl Component for DayGrid {
         }
         let first = bingux_ui::calendar::Weekday::Mon;
         let names = rect()
-            .tw(&tokens, &[flex_row(), w_full()])
+            .tw(&tokens, &[flex_row(), w_full(), grow_children()])
             .children((0..7).map(|column| {
                 rect()
                     .width(Size::flex(1.0))
@@ -246,7 +247,7 @@ impl DayGrid {
         (0..6)
             .map(|row| {
                 rect()
-                    .tw(&tokens, &[flex_row(), w_full()])
+                    .tw(&tokens, &[flex_row(), w_full(), grow_children()])
                     .children((0..7).map(|column| {
                         let date = start.add_days(row * 7 + column);
                         let on_press = Rc::clone(self.ctx.actions());
@@ -426,7 +427,7 @@ fn period_grid(view: &View, actions: &Rc<dyn Actions>) -> Element {
         .chunks(3)
         .map(|row| {
             rect()
-                .tw(&tokens, &[flex_row(), w_full()])
+                .tw(&tokens, &[flex_row(), w_full(), grow_children()])
                 .spacing(6.0)
                 .children(row.to_vec())
                 .into_element()
