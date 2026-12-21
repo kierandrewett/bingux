@@ -1495,8 +1495,8 @@ fn area_of(
 /// `ActionButton.qml:28-29`: a button is as wide as its label plus `horizontalPadding` on each side (12 px; the buttons of
 /// a notification take 8, `NotificationStack.qml:1199`) plus a 16 px glyph and an 8 px gap for each icon, and 36 px
 /// high (28 for "Clear all"). Read from the layout and from the pixels at 1x and 2x: the fill's edges against the label's box,
-/// and the ink of the text against the fill's edges. The QML draws "Clear all" 73 px wide with its ink 11 px in from each
-/// edge; here the text engine's own width of the label adds to the same 24 px.
+/// and the ink of the text against the fill's edges. The QML draws "Clear all" 79 px wide in Adwaita Sans (the label's
+/// 54.8 px and 12 px of padding either side) with its ink about 12 px in from each edge; this is the same sum.
 #[test]
 fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
     /// What a case is called, how it is built, its label, its horizontal padding, the room of its glyphs and its height.
