@@ -100,11 +100,12 @@ def main() -> int:
                 before = session.capture().pixels[..., :3].astype(int)
                 session.click(700, 500, button="right")
                 save(session, directory, "41-desktop-menu-open")
-                # The card is where the picture changed; its four rows are equal below 8 px of padding.
+                # The card is where the picture changed, with its 1 px outer stroke: rows 38 px high and 2 px apart inside 8 px of
+                # card (`TrayMenu.qml`). The box is in screenshot pixels, the pointer's place in logical ones.
                 changed = abs(session.capture().pixels[..., :3].astype(int) - before).max(axis=-1) > 5
                 rows = changed.any(axis=1).nonzero()[0]
-                top, bottom = int(rows.min()), int(rows.max()) + 1
-                centres = [round(top + 8 + (bottom - top - 16) * (index + 0.5) / 4) for index in range(4)]
+                top = int(rows.min()) / scale
+                centres = [round(top + 1 + 8 + 19 + 40 * index) for index in range(4)]
                 for item, y in enumerate(centres, start=1):
                     session.move(735, y)
                     save(session, directory, f"41-desktop-menu-hover-item-{item}")
