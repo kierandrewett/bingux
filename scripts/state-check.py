@@ -105,6 +105,12 @@ ALLOWED: list[dict] = [
         "why": "Matches the shell's IconButton, which shows a disabled button only as a muted glyph at full opacity (IconButton.qml: `color: root.enabled ? Theme.text : Theme.muted`).",
     },
     {
+        "rule": "state-disabled",
+        "capture": r":controls_desktop-controls",
+        "where": r"SeekSlider",
+        "why": "Matches the shell's SeekSlider, which dims its track and handle to 0.4 when disabled rather than the whole control (SeekSlider.qml:39, :160); the slider node itself stays at full opacity.",
+    },
+    {
         "rule": "cursor-map",
         "capture": r":controls_desktop-controls",
         "where": r"SeekSlider|SessionSlider",
