@@ -200,6 +200,24 @@ RULE_UNMAPPED = {
 # that matches nothing is reported, so the list cannot rot.
 ALLOWED: list[dict] = [
     {
+        "rule": "off-scale-spacing",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r"(PopupCard|column) #\d+",
+        "why": "The popup card's fill sits 1 px inside its 1 px outline, and its padding is the inset less that pixel (7 for a menu's 8, 15 for the shell card's 16), so content is the QML's `contentPadding` from the card's edge (ShellPopup.qml:286).",
+    },
+    {
+        "rule": "off-scale-spacing",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r"DeskMenu(Separator|Row) #\d+",
+        "why": "The shell menu's numbers are the QML's: a separator line 6 px short of its row (TrayMenu.qml:238), a compact row 10 px in (TrayMenu.qml:224), a check column of 18 (TrayMenu.qml:247).",
+    },
+    {
+        "rule": "value-ellipsised",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r'Label #\d+ "A very long single line',
+        "why": "The tooltip specimen of a single line cut with an ellipsis at the bubble's maximum width: it shows the cut on purpose.",
+    },
+    {
         "rule": "dead-space",
         "capture": r"^popup-sound-effects",
         "where": r'Dialog #\d+ "Effects"',

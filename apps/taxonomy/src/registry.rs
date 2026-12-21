@@ -2688,7 +2688,7 @@ pub static ENTRIES: &[Entry] = &[
         body: Body::States(desktop::POPUP),
     },
     Entry {
-        name: "Menu",
+        name: "Desktop menu",
         category: Category::Containers,
         page: "Desktop surfaces",
         api: "desk_menu(items).stack().compact().fixed_width(px).output(w, h).max_height(px).reveal(RevealOrigin).open_ms(ms); desk_menu_item(label, on_press).checked(bool).disabled().icon(app).selected(bool).loading(bool).button(desk_row_button(RowGlyph, name, on_press)); desk_submenu(label, items); desk_menu_separator(); desk_menu_section(label); desk_menu_content(element, height); overlays.show_desk_menu(DeskMenuAt::Desktop | Point | Below(rect) | Above(rect), menu); menu.card_size(path, fading, output); menu.motion(&tokens, at, size) -> MenuMotion: TrayMenu.qml and DockAppMenu.qml on ShellPopup.qml's card",
