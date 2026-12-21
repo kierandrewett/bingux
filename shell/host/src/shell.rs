@@ -214,6 +214,9 @@ pub struct PopupSpec {
     /// by [`Handle::close_all_popups`], and keeps its place while menus open and close. A toast is one. A free card is
     /// moved and animated by [`Handle::set_popup_number`] and [`Handle::animate_popup`].
     pub free: bool,
+    /// Whether the pointer reaches it. A card that only shows something (a tooltip) sets this to `false`, and the pointer
+    /// goes through it to what is beneath.
+    pub input: bool,
 }
 
 impl PopupSpec {
@@ -236,6 +239,7 @@ impl PopupSpec {
             key_target: None,
             hooks: Hooks::default(),
             free: false,
+            input: true,
         }
     }
 }
@@ -1699,6 +1703,13 @@ impl<S: Stage> Shell<S> {
                     Ok(())
                 }
             })
+            .and_then(|()| {
+                if spec.input {
+                    Ok(())
+                } else {
+                    self.stage.set(node, "input", Val::Bool(false))
+                }
+            })
             .and_then(|()| spec.look.apply(&mut self.stage, node, &self.caps))
             .and_then(|()| self.stage.insert_into(node, layer));
         if let Err(error) = made {
@@ -1955,12 +1966,18 @@ impl<S: Stage> Shell<S> {
     }
 
     fn drop_layer_if_unused(&mut self, output: Nid) {
-        if !self.popups.iter().any(|p| p.output == output && !p.spec.free)
+        if !self
+            .popups
+            .iter()
+            .any(|p| p.output == output && !p.spec.free)
             && let Some(layer) = self.layers.remove(&output)
         {
             let _ = self.stage.destroy(layer.group);
         }
-        if !self.popups.iter().any(|p| p.output == output && p.spec.free)
+        if !self
+            .popups
+            .iter()
+            .any(|p| p.output == output && p.spec.free)
             && let Some(cards) = self.cards.remove(&output)
         {
             let _ = self.stage.destroy(cards.group);

@@ -635,8 +635,7 @@ mod tests {
     use std::cell::RefCell;
 
     use bingux_ui::embed::view::{
-        ChildrenExt, ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData,
-        Size, rect,
+        ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, Size, rect,
     };
 
     use super::*;
@@ -676,8 +675,7 @@ mod tests {
             });
             content.tick(Instant::now());
         }
-        let heard = log.borrow().clone();
-        heard
+        log.borrow().clone()
     }
 
     #[test]
