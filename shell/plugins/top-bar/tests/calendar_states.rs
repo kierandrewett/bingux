@@ -10,14 +10,14 @@ mod common;
 use common::Calendar;
 
 /// The agenda card inside the popup, as the layout puts it: the card's 1 px edge and the popup's 16 px padding in from the popup's
-/// sides, 350 px wide and 144 px high, under the date heading (52 px), the month card (338 px) and the agenda heading (44 px), each
-/// followed by a 16 px gap (`ui::calendar::size`).
+/// sides, 350 px wide and 144 px high, under the date heading (52 px), the month card (338 px) and the agenda heading (36 px), each
+/// followed by a 12 px gap (`ui::calendar::size`).
 const EDGE: usize = 1;
 const POPUP_PAD: usize = 16;
 const CARD_X: usize = EDGE + POPUP_PAD;
 const CARD_WIDTH: usize = 384 - 2 * CARD_X;
 const CARD_HEIGHT: usize = 144;
-const CARD_TOP: usize = EDGE + POPUP_PAD + (52 + 16) + (338 + 16) + (44 + 16);
+const CARD_TOP: usize = EDGE + POPUP_PAD + (52 + 12) + (338 + 12) + (36 + 12);
 
 /// How far a pixel's three channels, added up, differ from the card's own colour for it to count as drawn.
 const INK: i32 = 90;

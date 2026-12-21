@@ -9,7 +9,7 @@ mod common;
 use common::Calendar;
 
 /// The grid's rows of the popup (the month card's weekday names and six rows of days sit below the headings).
-const GRID: std::ops::Range<usize> = 150..420;
+const GRID: std::ops::Range<usize> = 160..400;
 
 /// The grid's pixels as the last frame drew them.
 fn grid(calendar: &Calendar) -> Vec<u8> {

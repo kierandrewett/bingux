@@ -13,7 +13,7 @@ use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
     Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, Paint, Radius, S2,
-    S4, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded, w_full,
+    S3, S4, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded, w_full,
 };
 use bingux_ui::surface::tokens_now;
 
@@ -74,7 +74,7 @@ impl Component for Calendar {
                 })
             });
         rect()
-            .tw(&tokens, &[flex_col(), gap(S4), w_full()])
+            .tw(&tokens, &[flex_col(), gap(S3), w_full()])
             .child(heading)
             .child(month_card(&view, &self.ctx))
             .child(agenda_heading(&view))
@@ -500,7 +500,7 @@ fn agenda_heading(view: &View) -> Element {
         view.selected.short()
     };
     rect()
-        .height(Size::px(44.0))
+        .height(Size::px(36.0))
         .tw(&tokens, &[flex_row(), items(Align::Center), w_full()])
         .child(DESK_TEXT_STRONG.label(&tokens, text))
         .into_element()
@@ -637,14 +637,15 @@ impl Component for EventRow {
 pub fn size(view: &View) -> (f64, f64) {
     let _ = (space::POPUP_PAD, DESK_HEADING);
     let _ = view;
-    // padding 16; date heading 52; month card 16 + 32 + 8 + (18 + 8 + 240) + 16; agenda heading 44; agenda card 144; gaps 16.
+    // padding 16; date heading 52; month card 16 + 32 + 8 + (18 + 8 + 240) + 16; agenda heading 36 (`controlHeight` and `spaceSmall`);
+    // agenda card 144; a gap of 12 (`Theme.padding`) between the four parts.
     let height = 16.0
         + 52.0
-        + 16.0
+        + 12.0
         + (16.0 + 32.0 + 8.0 + 18.0 + 8.0 + 240.0 + 16.0)
-        + 16.0
-        + 44.0
-        + 16.0
+        + 12.0
+        + 36.0
+        + 12.0
         + 144.0
         + 16.0;
     (WIDTH, height)
