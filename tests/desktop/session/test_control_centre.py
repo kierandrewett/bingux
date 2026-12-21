@@ -641,15 +641,22 @@ def opening_extents(session: Session, box, closed) -> list[tuple[int, int]]:
     return [card_extent(shot, session) for shot in shots]
 
 
+# How far, in px, a frame's top edge may be from where the card ends: a scaled edge is rounded to a row, and the row is read
+# against a colour threshold.
+TOP_EDGE_SLACK = 3
+
+# How many part-grown frames the test collects, over as many openings as it takes (at most `ATTEMPTS`).
+PART_GROWN_FRAMES = 4
+
+
 def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
     """The open motion (scale 0.9 to 1 about the top edge, 160 ms) seen in screenshots taken by several threads at once.
 
     The motion starts when the card's first picture reaches the compositor, so a card that takes a while to draw still plays all
     of it. The frames of one opening are read at spread-out moments: some show the card before it is there, some whole, and, if
-    the motion is played where it can be seen, some part-grown. The card's top edge is held in place by two tracks of the
-    compositor, the scale about the middle and a lift of the node (`PopupSpec::zoom_from`); they start in the same turn along one
-    curve, but a compositor that is busy applies them a few frames apart, so a frame can show the top edge up to the lift (28 px)
-    off. The test wants a frame with the top edge where the card ends, and none further off than the lift.
+    the motion is played where it can be seen, some part-grown. The card grows by one scale track on a frame whose middle is its
+    top edge (`PopupSpec::zoom_from`), so in every frame the top edge is where the card ends: no part-grown frame has it
+    anywhere else, however busy the compositor is.
     """
     session = start(motion=True)
     box = card_box(session)
@@ -659,27 +666,23 @@ def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
     session.screenshot("opened")
     top, bottom = card_extent(final, session)
     assert bottom - top > 300
-    lift = int(0.05 * (bottom - top)) + 2
     grown: list[tuple[int, int]] = []
-    in_step: list[tuple[int, int]] = []
     extents: list[tuple[int, int]] = []
     for _ in range(ATTEMPTS):
         request(session, "close")
         gone = later(session, box, final)
         extents = opening_extents(session, box, gone)
-        part = [(t, b) for t, b in extents if b > t and (b - t) < (bottom - top) - 6]
-        grown += part
-        in_step = [(t, b) for t, b in grown if abs(t - top) <= 6]
-        if in_step:
+        grown += [(t, b) for t, b in extents if b > t and (b - t) < (bottom - top) - 6]
+        if len(grown) >= PART_GROWN_FRAMES:
             break
     assert grown, (
         f"no frame in {ATTEMPTS} openings shows the card part-grown (the last opening's frames: {extents}; the card ends at {(top, bottom)})"
     )
-    assert in_step, f"no part-grown frame has its top edge where the card ends ({top}): {grown}"
+    off = [(t, b) for t, b in grown if abs(t - top) > TOP_EDGE_SLACK]
+    assert not off, (
+        f"part-grown frames have their top edge off {top} by more than {TOP_EDGE_SLACK} px: {off} of {grown}"
+    )
     for t, b in grown:
-        assert abs(t - top) <= lift, (
-            f"a part-grown frame has its top edge {abs(t - top)} px from {top}, more than the lift: {grown}"
-        )
         assert b < bottom, f"a part-grown frame ends above where the card ends ({bottom}): {grown}"
 
 
