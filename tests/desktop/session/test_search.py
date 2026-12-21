@@ -32,13 +32,25 @@ DOCK = 104
 
 PREVIEW_HELPER = r"""#!/usr/bin/env python3
 import json, sys
+TABLES = {
+    "users": {"columns": ["id", "name"], "rows": [["1", "Ada"], ["2", "Grace"]]},
+    "orders": {"columns": ["sku", "item"], "rows": [["10", "pencil"], ["11", "ruler"], ["12", "eraser"]]},
+}
+def table(name, offset=0):
+    return {"tables": list(TABLES), "table": name, "offset": offset, "hasMore": False, **TABLES[name]}
 print(json.dumps({"ready": True}), flush=True)
 for line in sys.stdin:
     message = json.loads(line)
     if message.get("op") != "request":
         continue
     args = message["args"]
-    if args[0] == "info":
+    with open("/tmp/helper.log", "a") as log:
+        log.write(json.dumps(args) + "\n")
+    if args[0] == "table":
+        data = table(args[2], int(args[3]))
+    elif args[0] == "info" and args[1].endswith(".sqlite"):
+        data = {"kind": "database", "file": {"type": "SQLite database", "sizeBytes": 20480, "modified": 1700000000}, **table("users")}
+    elif args[0] == "info":
         data = {
             "kind": "text",
             "file": {"type": "Plain text", "sizeBytes": 812, "modified": 1700000000},
@@ -50,6 +62,30 @@ for line in sys.stdin:
         data = {"error": "no pages"}
     print(json.dumps({"id": message["id"], "data": data}), flush=True)
 """
+
+
+# The desktop's thumbnailer for PNG files, as a package would install it: it writes a 64 px square of one colour to the file it
+# is given (`%o`).
+THUMBNAILER_ENTRY = """[Thumbnailer Entry]
+TryExec=/tmp/bin/fake-thumbnailer
+Exec=/tmp/bin/fake-thumbnailer %i %o %s
+MimeType=image/png;
+"""
+THUMBNAILER = r"""#!/usr/bin/env python3
+import struct, sys, zlib
+def chunk(kind, data):
+    body = kind + data
+    return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+row = b"\x00" + bytes([255, 0, 255]) * 64
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0))
+png += chunk(b"IDAT", zlib.compress(row * 64)) + chunk(b"IEND", b"")
+open(sys.argv[2], "wb").write(png)
+"""
+HOME_FILES = {
+    ".local/share/thumbnailers/fake.thumbnailer": THUMBNAILER_ENTRY,
+    "Pictures/photo.png": b"not a picture, the thumbnailer does not read it",
+    "Documents/data.sqlite": b"SQLite format 3",
+}
 
 
 def application(identifier: str, title: str, score: float) -> dict:
@@ -78,9 +114,11 @@ def a_file(identifier: str, path: str, score: float) -> dict:
 
 
 class Daemon:
-    """A stand-in for `bingux-searchd`: `fi` finds three applications and a text file, `calc` an answer, anything else nothing."""
+    """A stand-in for `bingux-searchd`: `fi` finds three applications and a text file, `ph` a picture and `da` a database in the
+    session's home, anything else nothing."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, home: str = "/home/user") -> None:
+        self.home = home
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
         self.server = socket.socket(socket.AF_UNIX)
@@ -113,6 +151,8 @@ class Daemon:
                         application("fonts", "Fonts", 0.8),
                         a_file("notes", "/home/user/notes.txt", 0.5),
                     ],
+                    "ph": [a_file("photo", f"{self.home}/Pictures/photo.png", 0.9)],
+                    "da": [a_file("data", f"{self.home}/Documents/data.sqlite", 0.9)],
                 }.get(text, [])
                 reply = {
                     "protocolVersion": 1,
@@ -172,6 +212,7 @@ def start(request, plugin_stack, artifact_root, binaries):
             config=config,
             services=(),
             env={**helper, **(env or {})},
+            home_files=HOME_FILES,
         )
         stand_in = None
         session.start()
@@ -179,8 +220,11 @@ def start(request, plugin_stack, artifact_root, binaries):
         script.parent.mkdir(parents=True, exist_ok=True)
         script.write_text(PREVIEW_HELPER)
         script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        thumbnailer = script.with_name("fake-thumbnailer")
+        thumbnailer.write_text(THUMBNAILER)
+        thumbnailer.chmod(script.stat().st_mode)
         if daemon:
-            stand_in = Daemon(Path(session.runtime) / "bingux" / "search-v1.sock")
+            stand_in = Daemon(session.root / "run" / "bingux" / "search-v1.sock", session.home)
         sessions.append((session, stand_in))
         session.wait_until(lambda: plugin_state(session, "search") == "running", 30, "the search plugin to run")
         session.wait_until(lambda: plugin_state(session, "search-keys") == "running", 30, "the key plugin to run")
@@ -326,3 +370,93 @@ def test_without_a_daemon_the_card_says_search_is_not_available(start):
     session.screenshot("offline")
     box = card_box(session, blank)
     assert box is not None and box[3] - box[1] > 100, "the message made room under the field"
+
+
+def magenta(pixels: np.ndarray, box) -> int:
+    """How many pixels of `box` are the thumbnailer's colour (255, 0, 255), nearly."""
+    x0, y0, x1, y1 = box
+    area = pixels[y0:y1, x0:x1, :3].astype(np.int16)
+    return int(((area[..., 0] > 220) & (area[..., 1] < 40) & (area[..., 2] > 220)).sum())
+
+
+def test_a_file_row_shows_the_picture_the_desktops_thumbnailer_makes(start):
+    session, daemon = start()
+    blank = session.settled().pixels.copy()
+    session.key("Super_L")
+    wait_for_card(session, blank)
+    session.type("ph")
+    session.wait_until(lambda: any(m["query"] == "ph" for m in daemon.of("query")), 10, "the query to reach the daemon")
+    session.wait_until(lambda: (card_box(session, blank) or (0, 0, 0, 0))[3] > 0, 10, "the row")
+    box = card_box(session, blank)
+    # The thumbnailer made the picture and the card repainted with it in the row's 34 px icon slot.
+    session.wait_until(lambda: magenta(session.capture().pixels, box) > 200, 15, "the thumbnail to be drawn in the row")
+    session.screenshot("thumbnail")
+    cache = session.root / "home" / ".cache" / "thumbnails" / "large"
+    assert list(cache.glob("*.png")), "the picture went into the desktop's thumbnail cache for the next time"
+
+
+def test_the_application_menu_opens_on_the_menu_key_and_escape_closes_it_alone(start):
+    session, daemon = start()
+    blank = session.settled().pixels.copy()
+    session.key("Super_L")
+    wait_for_card(session, blank)
+    session.type("fi")
+    session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
+    time.sleep(0.8)
+    card = card_box(session, blank)
+    plain = session.capture().pixels.copy()
+    session.key("Menu")
+    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is not None, 10, "the menu to be drawn")
+    time.sleep(0.4)
+    session.screenshot("application-menu")
+    session.key("Escape")
+    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is None, 10, "the menu to close")
+    assert card_box(session, blank) == card, "Escape closed the menu and left the card"
+    # A right click on the second row opens the menu where the pointer is; "Open" starts the application.
+    x0, y0, x1, y1 = card
+    row = (x0 + 200, y0 + 6 + 52 + 4 + 24 + 50 + 2 + 25)
+    session.move(row[0] + 4, row[1])
+    session.move(row[0], row[1])
+    session.click(button="right")
+    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is not None, 10, "the menu at the pointer")
+    session.screenshot("application-menu-click")
+    session.key("Down")
+    session.key("Return")
+    session.wait_until(lambda: daemon.of("activate"), 10, "the activation to reach the daemon")
+    assert daemon.of("activate")[0]["resultId"] == "firefox", "Open starts the row the menu was opened on"
+
+
+def test_a_database_previews_its_table_and_the_chooser_picks_another(start):
+    session, daemon = start()
+    blank = session.settled().pixels.copy()
+    session.key("Super_L")
+    wait_for_card(session, blank)
+    session.type("da")
+    session.wait_until(lambda: any(m["query"] == "da" for m in daemon.of("query")), 10, "the query to reach the daemon")
+    time.sleep(0.6)
+    narrow = card_box(session, blank)
+    session.key("Right")
+    session.wait_until(
+        lambda: (card_box(session, blank) or narrow)[2] > narrow[2] + 100, 10, "the preview to appear beside the card"
+    )
+    time.sleep(0.8)
+    session.screenshot("database")
+    box = card_box(session, blank)
+    pane_left = narrow[2] + 12
+    chooser = (pane_left + 200, box[1] + 1 + 52 + 1 + 8 + 15)
+    session.click(*chooser)
+    time.sleep(0.8)
+    session.screenshot("database-chooser")
+    session.key("Down")
+    session.key("Down")
+    session.key("Return")
+    log = session.root / "tmp" / "helper.log"
+    session.wait_until(
+        lambda: log.exists() and any(json.loads(line)[:1] == ["table"] for line in log.read_text().splitlines()),
+        10,
+        "the worker to be asked for the other table",
+    )
+    asked = [json.loads(line) for line in log.read_text().splitlines()]
+    assert ["table", f"{session.home}/Documents/data.sqlite", "orders", "0"] in asked, asked
+    time.sleep(0.8)
+    session.screenshot("database-orders")
