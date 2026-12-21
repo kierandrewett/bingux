@@ -109,6 +109,7 @@ impl Content for Measured {
 }
 
 /// Opens a card on `output`. `build` makes the root's element and is given the function the card's layout reports its size to.
+/// `gone` is told when the card is gone, however it ended (the plugin closed it, or the compositor took its node away).
 pub fn open(
     handle: &Handle,
     caps: &Caps,
@@ -116,6 +117,7 @@ pub fn open(
     kind: Kind,
     place: Place,
     name: &str,
+    gone: Rc<dyn Fn(PopupId)>,
     build: impl Fn(Rc<dyn Fn((f32, f32))>) -> Element + 'static,
 ) -> PopupId {
     let tokens = card_tokens(caps);
@@ -144,6 +146,14 @@ pub fn open(
     }
     let size = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
     let id = Rc::new(Cell::new(None::<PopupId>));
+    spec.hooks.on_close = Some(Rc::new({
+        let id = Rc::clone(&id);
+        move || {
+            if let Some(id) = id.get() {
+                gone(id);
+            }
+        }
+    }));
     let report: Rc<dyn Fn((f32, f32))> = {
         let size = Rc::clone(&size);
         Rc::new(move |measured| size.set(measured))
