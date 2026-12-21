@@ -276,6 +276,7 @@ search {
 search-keys {
     path "/path/to/libbingux_search_keys.so"
 }
+overview false         // the bundled overview opens on the same bare Super tap
 ```
 
 ## Not ported

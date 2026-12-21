@@ -144,6 +144,7 @@ search {
 search-keys {
     path "/path/to/libbingux_search_keys.so"
 }
+overview false         // the bundled overview opens on the same bare Super tap
 ```
 
 The lock screen still places its own copy of `OsdCard.qml` in the middle of each lock surface, fed by the status daemon's socket

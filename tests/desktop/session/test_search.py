@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, program_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -125,6 +125,7 @@ class Daemon:
         self.server.bind(str(path))
         self.server.listen(4)
         self.heard: list[dict] = []
+        self.connections = 0
         self.stopping = False
         threading.Thread(target=self._accept, daemon=True).start()
 
@@ -134,6 +135,7 @@ class Daemon:
                 connection, _ = self.server.accept()
             except OSError:
                 return
+            self.connections += 1
             threading.Thread(target=self._serve, args=(connection,), daemon=True).start()
 
     def _serve(self, connection: socket.socket) -> None:
@@ -200,6 +202,8 @@ def start(request, plugin_stack, artifact_root, binaries):
                 program_plugin("search-keys", keys),
                 program_plugin("search", program, bar_height=BAR, dock_clearance=DOCK),
             ),
+            # The bundled overview opens on the same bare Super tap: search is what answers it here.
+            blocks=(Block("overview", switch=False),),
         )
         label = f"search-{request.node.name}{name}"
         helper = {"BINGUX_PREVIEW_HELPER": "/tmp/bin/preview-helper"}
@@ -228,6 +232,10 @@ def start(request, plugin_stack, artifact_root, binaries):
         sessions.append((session, stand_in))
         session.wait_until(lambda: plugin_state(session, "search") == "running", 30, "the search plugin to run")
         session.wait_until(lambda: plugin_state(session, "search-keys") == "running", 30, "the key plugin to run")
+        if stand_in is not None:
+            # The plugin connects with a backoff while there is no socket: a query typed before it has connected is held back
+            # until the connection is made, so the tests start once it has.
+            session.wait_until(lambda: stand_in.connections > 0, 30, "the plugin to connect to the daemon")
         return session, stand_in
 
     yield start
@@ -277,13 +285,14 @@ def test_a_tap_of_super_opens_the_card_above_the_middle_and_a_second_closes_it(s
     box = wait_for_card(session, blank)
     session.screenshot("empty")
     x0, y0, x1, y1 = box
-    # The card is 660 wide and 64 tall with its 1 px strokes; the layer starts under the bar.
-    assert abs((x1 - x0) - (CARD_WIDTH + 2)) <= 3, box
-    assert abs((x0 + x1) / 2 - width / 2) <= 2, "centred"
+    # The card is 660 wide and 64 tall. Its 1 px outline is no lighter than the session's black wallpaper, so what differs from
+    # the blank screen is the card inside the outline: up to 1 px in from each edge.
+    assert CARD_WIDTH - 2 <= x1 - x0 <= CARD_WIDTH, box
+    assert abs((x0 + x1) / 2 - width / 2) <= 1, "centred"
     layer = height - BAR - DOCK
     top = BAR + max(16, min(layer * 0.38 - 34, layer - DOCK - 16 - 64))
-    assert abs(y0 - top) <= 3, f"the card's top {y0} against {top}"
-    assert abs((y1 - y0) - 66) <= 3, box
+    assert top - 1 <= y0 <= top + 2, f"the card's top {y0} against {top}"
+    assert 62 <= y1 - y0 <= 64, box
     session.key("Super_L")
     wait_for_card(session, blank, present=False)
     session.log_report().assert_clean()

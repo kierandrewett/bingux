@@ -4,7 +4,7 @@
     BINGUX_SHELL_TARGET=... GNOBLIN_PREFIX=... python3 parity-search.py OUT_DIR [--renderer gles|software]
 
 It starts a session with the two halves of search and a stand-in for `bingux-searchd` that answers with the records the reference
-session's daemon gave for the same words (`REPLIES`, copied from a run against the daemon itself), then writes the states the
+session's daemon gave for the same words (`parity-search-replies.json`, written from a run against the daemon itself), then writes the states the
 reference calls `10-search-empty`, `10-search-query`, `11-search-calc`, `12-search-file-row`, `13-search-file-preview`,
 `14-search-markdown-preview`, `15-search-app-menu` and `16-search-offline`.
 
@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, program_plugin
 from PIL import Image
 
 BAR = 32
@@ -33,90 +33,12 @@ NOTES = "Shopping list\nMilk\nEggs\nBread\n\nRemember to call the plumber.\n"
 PLAN = "# Project plan\n\nThe plan has **three** steps.\n\n- research\n- build\n- ship\n"
 
 
-def application(identifier: str, desktop: str, title: str, subtitle: str, icon: str, score: float) -> dict:
-    return {
-        "resultId": identifier,
-        "desktopId": desktop,
-        "providerId": "applications",
-        "kind": "application",
-        "title": title,
-        "subtitle": subtitle,
-        "icon": icon,
-        "score": score,
-    }
-
-
-def a_file(identifier: str, path: str, score: float) -> dict:
-    return {
-        "resultId": identifier,
-        "providerId": "files",
-        "kind": "file",
-        "title": path.rsplit("/", 1)[-1],
-        "subtitle": path,
-        "icon": "text-x-generic",
-        "score": score,
-    }
-
-
-WEB = lambda identifier, text: {  # noqa: E731
-    "resultId": identifier,
-    "providerId": "web",
-    "kind": "action",
-    "title": text,
-    "subtitle": "DuckDuckGo",
-    "icon": "duckduckgo",
-    "score": 0.1,
-}
+REPLIES = Path(__file__).with_name("parity-search-replies.json")
 
 
 def replies(home: str) -> dict[str, list[dict]]:
-    return {
-        "fi": [
-            application(
-                "r1",
-                "bingux-files.desktop",
-                "Files",
-                "Browse and organise files and folders",
-                "system-file-manager",
-                0.94,
-            ),
-            application("r2", "bingux-preview.desktop", "Preview", "Look at almost any file", "document-open", 0.72),
-            application(
-                "r3",
-                "bingux-text-editor.desktop",
-                "Text Editor",
-                "Edit text files and code",
-                "accessories-text-editor",
-                0.7,
-            ),
-            WEB("r4", "fi"),
-        ],
-        "2+2": [
-            {
-                "resultId": "r10",
-                "providerId": "calculation",
-                "kind": "calculation",
-                "title": "4",
-                "subtitle": "2+2",
-                "icon": "accessories-calculator",
-                "score": 1.0,
-            },
-            WEB("r11", "2+2"),
-        ],
-        "notes": [
-            a_file("r14", f"{home}/Documents/notes.txt", 0.93),
-            application(
-                "r15",
-                "bingux-text-editor.desktop",
-                "Text Editor",
-                "Edit text files and code",
-                "accessories-text-editor",
-                0.68,
-            ),
-            WEB("r16", "notes"),
-        ],
-        "plan": [a_file("r17", f"{home}/Documents/plan.md", 0.93), WEB("r18", "plan")],
-    }
+    """What the reference session's own `bingux-searchd` answered for each query (`{home}` is where its documents were)."""
+    return json.loads(REPLIES.read_text().replace("{home}", home))
 
 
 PREVIEW_HELPER = r"""#!/usr/bin/env python3
@@ -191,6 +113,7 @@ def start(stack: Stack, out: Path, renderer: str, daemon: bool = True) -> tuple[
             program_plugin("search-keys", keys),
             program_plugin("search", program, bar_height=BAR, dock_clearance=DOCK),
         ),
+        blocks=(Block("overview", switch=False),),
     )
     session = Session(
         stack,
@@ -217,6 +140,11 @@ def start(stack: Stack, out: Path, renderer: str, daemon: bool = True) -> tuple[
         30,
         "the plugins",
     )
+    # The reference session's output is 1920x1080 at scale 1.
+    output = session._objects("output")[0]["id"]
+    session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
+    session.relayout()
+    time.sleep(1.0)
     return session, stand_in
 
 
