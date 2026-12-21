@@ -6,6 +6,8 @@
 //! service, and the tests give them a recording stand-in.
 
 pub mod bar;
+pub mod calendar;
+pub mod metrics;
 pub mod widths;
 
 use std::rc::Rc;
@@ -65,6 +67,36 @@ pub enum Slot {
     Tray(String),
 }
 
+/// What the calendar popup asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CalendarCommand {
+    /// A day was clicked.
+    Choose(bingux_ui::calendar::Date),
+    /// An arrow: the previous (`-1`) or next period.
+    Shift(i32),
+    Today,
+    /// The heading: a broader period.
+    Broaden,
+    /// Escape: one period level back.
+    Back,
+    /// A cell of the period picker: the year and (at the months level) the month, 0 to 11.
+    Period(i32, u8),
+    /// Open the calendar application.
+    OpenApp,
+    /// Open one event in the calendar application.
+    OpenEvent(crate::calendar::Event),
+}
+
+/// What the metrics popup asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MetricsCommand {
+    Page(metrics::Page),
+    /// The 5 minute range (`true`) or the minute.
+    Range(bool),
+    /// Show or hide a monitor in the bar's pill.
+    Show(crate::config::Monitor, bool),
+}
+
 /// What the views ask of the plugin. Every anchor is in the coordinates of the surface the view is drawn on.
 pub trait Actions {
     /// The search button was pressed.
@@ -83,6 +115,10 @@ pub trait Actions {
     fn tray_scroll(&self, key: &str, delta: f64);
     /// The wheel turned over the sound icon of the controls pill: the volume steps.
     fn volume(&self, delta: f64);
+    /// The metrics popup was used.
+    fn metrics(&self, command: MetricsCommand);
+    /// The calendar popup was used.
+    fn calendar(&self, command: CalendarCommand);
     /// The screen-sharing indicator was pressed.
     fn stop_sharing(&self);
     /// The recording indicator was pressed; `hovered_since_ms` is when the pointer arrived, for a trim.

@@ -10,19 +10,24 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bingux_shell_host::embed::EmbedContent;
-use bingux_shell_host::{Anchor, Attach, Band, Content, Edge, Outputs, Size, SurfaceSpec};
+use bingux_shell_host::{Anchor, Attach, Band, Content, Edge, Outputs, Rect, Size, SurfaceSpec};
 use bingux_ui::desktop::{AnchorRect, desktop_scope};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
 use gnoblin::services::Val;
 use gnoblin::{Gnoblin, Host, LogLevel};
 
+use crate::calendar_state::View;
 use crate::clock;
 use crate::config::Config;
 use crate::events::{self, Action};
+use crate::layout;
 use crate::model::{Hub, Model, Panel};
+use crate::popups::{self, Card, Notify, Place, Popups};
+use crate::tooltip::Tooltips;
 use crate::ui::bar::Bar;
-use crate::ui::{Actions, Ctx, Slot, TrayClick};
+use crate::ui::{Actions, CalendarCommand, Ctx, Slot, TrayClick};
+use crate::words;
 
 /// The bar's height, `Theme.barHeight`.
 pub const BAR_HEIGHT: u32 = 32;
@@ -33,15 +38,37 @@ pub struct Plugin {
     hub: Hub,
     areas: RefCell<HashMap<Slot, AnchorRect>>,
     output: RefCell<String>,
+    /// The bar's top left in global logical pixels.
+    origin: std::cell::Cell<(f64, f64)>,
+    tooltips: Tooltips,
+    popups: Rc<Popups>,
+    calendar: crate::calendar::Handle,
+    store: RefCell<crate::calendar::Store>,
+    ctx: RefCell<Option<Ctx>>,
+    bar_width: std::cell::Cell<f32>,
+    tray: crate::tray::Handle,
 }
 
 impl Plugin {
     pub fn new(host: Host, hub: Hub) -> Rc<Self> {
+        let tooltips = Tooltips::new(host.clone(), hub.model);
+        let (host_for_notify, hub_model) = (host.clone(), hub.model);
         Rc::new(Self {
             host,
             hub,
+            tooltips,
+            calendar: crate::calendar::start(),
+            store: RefCell::default(),
+            popups: Popups::new(Rc::new(Notifier {
+                host: host_for_notify,
+                model: hub_model,
+            })),
+            ctx: RefCell::default(),
+            bar_width: std::cell::Cell::default(),
+            tray: crate::tray::start(),
             areas: RefCell::default(),
             output: RefCell::default(),
+            origin: std::cell::Cell::default(),
         })
     }
 
@@ -50,10 +77,259 @@ impl Plugin {
         self.areas.borrow().get(slot).copied()
     }
 
+    /// The middle of a control in global logical pixels, for an item that places a window of its own.
+    fn screen_point(&self, slot: &Slot) -> (i32, i32) {
+        let origin = self.origin.get();
+        self.area_of(slot).map_or((0, 0), |area| {
+            (
+                (origin.0 + f64::from(area.x + area.width / 2.0)).round() as i32,
+                (origin.1 + f64::from(area.y + area.height)).round() as i32,
+            )
+        })
+    }
+
+    /// Asks for the menu of a tray item; it opens when the worker has read it.
+    fn open_tray_menu(&self, key: &str) {
+        self.tray.send(crate::tray::Command::Menu {
+            key: key.to_owned(),
+        });
+    }
+
+    /// Takes what the tray worker found.
+    pub fn drain_tray(&self) {
+        use crate::tray::Message;
+        for message in self.tray.drain() {
+            match message {
+                Message::Items(items) => {
+                    let mut tray = self.hub.model.tray;
+                    tray.set(items.iter().map(crate::tray::bar_item).collect());
+                    self.hub.wake();
+                }
+                Message::Menu { key, menu } => {
+                    let _ = (key, menu);
+                }
+                Message::MenuFailed { key } => {
+                    self.host.log_at(
+                        LogLevel::Warn,
+                        &format!("top-bar: the menu of {key} could not be read"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Takes what the calendar worker found.
+    pub fn drain_calendar(&self) {
+        use crate::calendar::Message;
+        let mut changed = false;
+        let mut view = self.hub.model.calendar.peek().clone();
+        for message in self.calendar.drain() {
+            changed = true;
+            match message {
+                Message::Available(available) => view.source.available = available,
+                Message::Updated(list) => self.store.borrow_mut().update(&list),
+                Message::Removed(ids) => {
+                    for id in ids {
+                        self.store.borrow_mut().remove_prefix(&id);
+                    }
+                }
+                Message::Disappeared(prefix) => self.store.borrow_mut().remove_prefix(&prefix),
+                Message::Loaded => {
+                    view.source.loading = false;
+                    view.source.error = false;
+                }
+                Message::Failed => {
+                    view.source.loading = false;
+                    view.source.error = true;
+                }
+            }
+        }
+        if changed {
+            self.refresh_events(&mut view);
+            let mut state = self.hub.model.calendar;
+            state.set(view);
+            self.hub.wake();
+        }
+    }
+
+    fn refresh_events(&self, view: &mut View) {
+        let (since, until) = view.range();
+        view.events = self.store.borrow().within(since, until);
+    }
+
+    /// Asks the service for the month on show.
+    fn ask_range(&self, view: &mut View) {
+        let (since, until) = view.range();
+        view.source.loading = self.calendar.set_range(since, until);
+        self.refresh_events(view);
+    }
+
+    fn calendar_command(&self, command: CalendarCommand) {
+        let mut state = self.hub.model.calendar;
+        let mut view = state.peek().clone();
+        let month = view.month();
+        match command {
+            CalendarCommand::Choose(date) => view.choose(date),
+            CalendarCommand::Shift(direction) => view.shift_period(direction),
+            CalendarCommand::Today => view.go_today(),
+            CalendarCommand::Broaden => view.broaden(),
+            CalendarCommand::Back => view.back(),
+            CalendarCommand::Period(year, month) => view.choose_period(year, month),
+            CalendarCommand::OpenApp => {
+                self.popups.close();
+                self.launch_calendar(None, None);
+                return;
+            }
+            CalendarCommand::OpenEvent(event) => {
+                self.popups.close();
+                let date = crate::calendar_state::date_of(event.start);
+                self.launch_calendar(Some(date), uuid_of(&event.id));
+                return;
+            }
+        }
+        if view.month() != month {
+            self.ask_range(&mut view);
+        }
+        state.set(view);
+        self.hub.wake();
+    }
+
+    /// Starts the calendar application: the default handler of `text/calendar`, GNOME Calendar when there is none.
+    fn launch_calendar(&self, date: Option<bingux_ui::calendar::Date>, uuid: Option<String>) {
+        let mut args: Vec<String> = Vec::new();
+        if let Some(date) = date {
+            args.push("--date".to_owned());
+            args.push(date.iso());
+        }
+        if let Some(uuid) = uuid {
+            args.push("--uuid".to_owned());
+            args.push(uuid);
+        }
+        let host = self.host.clone();
+        let started = self
+            .host
+            .command("gnome-calendar")
+            .args(args)
+            .on_exit(move |_, exit| {
+                if !exit.success() {
+                    host.log_at(LogLevel::Warn, "top-bar: the calendar could not be opened");
+                }
+            })
+            .spawn();
+        if let Err(error) = started {
+            self.host.log_at(
+                LogLevel::Warn,
+                &format!("top-bar: the calendar could not be opened: {error}"),
+            );
+        }
+    }
+
+    /// Opens or closes a panel this plugin owns; `false` when the panel is another plugin's.
+    fn own_panel(&self, panel: &str, slot: &Slot, anchor: AnchorRect) -> bool {
+        let Some(ctx) = self.ctx.borrow().clone() else {
+            return false;
+        };
+        let origin = self.origin.get();
+        let global = Rect::new(
+            origin.0 + f64::from(anchor.x),
+            origin.1 + f64::from(anchor.y),
+            f64::from(anchor.width),
+            f64::from(anchor.height),
+        );
+        let _ = slot;
+        let width = self.bar_width.get();
+        let card = match panel {
+            "overflow" => {
+                let items = crate::ui::bar::overflowed(&ctx.model(), ctx.config().metrics, width);
+                if items.is_empty() {
+                    return true;
+                }
+                // The widest item and 8 px of padding each side; each control is 32 px tall, 8 px apart.
+                let widest = items.iter().map(|(_, w)| f64::from(*w)).fold(0.0, f64::max);
+                let height = items.len() as f64 * 32.0 + (items.len() - 1) as f64 * 8.0 + 16.0;
+                Card {
+                    panel: Panel::Overflow,
+                    name: "overflow",
+                    anchor: global,
+                    size: ((widest + 16.0).max(200.0), height),
+                    align: layout::Align::Right,
+                    root: Box::new(move || {
+                        popups::card(crate::ui::bar::OverflowList {
+                            ctx: ctx.clone(),
+                            width,
+                        })
+                    }),
+                    keyboard: true,
+                    on_escape: None,
+                }
+            }
+            "metrics" => {
+                let customising = ctx.model().metrics_view.peek().customising;
+                let room = layout::max_popup_height(
+                    place_output(&self.popups).unwrap_or(Rect::new(0.0, 0.0, 1920.0, 1080.0)),
+                    global,
+                );
+                let size = crate::ui::metrics::size(customising, room);
+                Card {
+                    panel: Panel::Metrics,
+                    name: "metrics",
+                    anchor: global,
+                    size,
+                    align: layout::Align::Right,
+                    root: Box::new(move || {
+                        popups::card(crate::ui::calendar::padded(
+                            crate::ui::metrics::MetricsPopup { ctx: ctx.clone() },
+                        ))
+                    }),
+                    keyboard: true,
+                    on_escape: None,
+                }
+            }
+            "calendar" => {
+                let now = now_ms();
+                let mut view = View::opened(now, self.hub.model.calendar.peek().source);
+                self.ask_range(&mut view);
+                let size = crate::ui::calendar::size(&view);
+                let mut state = self.hub.model.calendar;
+                state.set(view);
+                let escape_ctx = ctx.clone();
+                Card {
+                    panel: Panel::Calendar,
+                    name: "calendar",
+                    anchor: global,
+                    size,
+                    align: layout::Align::Centre,
+                    root: Box::new(move || {
+                        popups::card(crate::ui::calendar::padded(crate::ui::calendar::Calendar {
+                            ctx: ctx.clone(),
+                        }))
+                    }),
+                    keyboard: true,
+                    on_escape: Some(Rc::new(move || {
+                        let level = escape_ctx.model().calendar.peek().level;
+                        if level > 0 {
+                            escape_ctx.actions().calendar(CalendarCommand::Back);
+                            true
+                        } else {
+                            false
+                        }
+                    })),
+                }
+            }
+            _ => return false,
+        };
+        self.tooltips.clear();
+        self.popups.toggle(card);
+        true
+    }
+
     fn request(&self, panel: &str, slot: &Slot) {
         let Some(anchor) = self.area_of(slot) else {
             return;
         };
+        if self.own_panel(panel, slot, anchor) {
+            return;
+        }
         let output = self.output.borrow().clone();
         if let Err(error) = self.host.emit_event(
             events::REQUEST,
@@ -73,6 +349,7 @@ impl Actions for Plugin {
     }
 
     fn press(&self, slot: Slot) {
+        self.tooltips.clear();
         match slot {
             Slot::Controls => self.request("controls", &Slot::Controls),
             Slot::Bell => self.request("notifications", &Slot::Bell),
@@ -84,25 +361,169 @@ impl Actions for Plugin {
     }
 
     fn metrics_page(&self, customise: bool) {
-        let _ = customise;
+        self.tooltips.clear();
+        let mut state = self.hub.model.metrics_view;
+        let mut view = *state.peek();
+        // The same control closes it; the other page replaces it (`showPage`).
+        let open = self.popups.is_open(Panel::Metrics);
+        if open && view.customising != customise {
+            self.popups.close();
+        }
+        view.customising = customise;
+        view.page = crate::ui::metrics::Page::Usage;
+        state.set(view);
         self.request("metrics", &Slot::Metrics);
+    }
+
+    fn metrics(&self, command: crate::ui::MetricsCommand) {
+        use crate::ui::MetricsCommand;
+        match command {
+            MetricsCommand::Page(page) => {
+                let mut state = self.hub.model.metrics_view;
+                let mut view = *state.peek();
+                view.page = page;
+                state.set(view);
+            }
+            MetricsCommand::Range(long) => {
+                let mut state = self.hub.model.metrics_view;
+                let mut view = *state.peek();
+                view.long = long;
+                state.set(view);
+            }
+            MetricsCommand::Show(monitor, on) => {
+                let mut state = self.hub.model.monitors;
+                let mut monitors = state.peek().clone();
+                if on && !monitors.contains(&monitor) {
+                    monitors.push(monitor);
+                    monitors.sort();
+                } else if !on && monitors.len() > 1 {
+                    monitors.retain(|shown| *shown != monitor);
+                }
+                state.set(monitors);
+            }
+        }
+        self.hub.wake();
     }
 
     fn area(&self, slot: Slot, area: AnchorRect) {
         self.areas.borrow_mut().insert(slot, area);
     }
 
-    fn hover(&self, _slot: Slot, _entered: bool) {}
+    fn hover(&self, slot: Slot, entered: bool) {
+        if !entered {
+            self.tooltips.release(slot);
+            return;
+        }
+        let model = &self.hub.model;
+        if words::suppressed(&slot, model) {
+            return;
+        }
+        if let (Some(anchor), Some(tip)) = (self.area_of(&slot), words::tip_for(&slot, model)) {
+            self.tooltips.request(slot, anchor, tip);
+        }
+    }
 
-    fn tray_click(&self, _key: &str, _click: TrayClick) {}
+    fn tray_click(&self, key: &str, click: TrayClick) {
+        use crate::tray::Command;
+        let slot = Slot::Tray(key.to_owned());
+        let (x, y) = self.screen_point(&slot);
+        let item = self
+            .hub
+            .model
+            .tray
+            .peek()
+            .iter()
+            .find(|item| item.key == key)
+            .cloned();
+        let Some(item) = item else {
+            return;
+        };
+        let key = key.to_owned();
+        match click {
+            TrayClick::Primary if item.only_menu && item.has_menu => self.open_tray_menu(&key),
+            TrayClick::Primary => self.tray.send(Command::Activate { key, x, y }),
+            TrayClick::Middle => self.tray.send(Command::Secondary { key, x, y }),
+            TrayClick::Secondary if item.has_menu => self.open_tray_menu(&key),
+            TrayClick::Secondary => {}
+        }
+    }
 
-    fn tray_scroll(&self, _key: &str, _delta: f64) {}
+    fn tray_scroll(&self, key: &str, delta: f64) {
+        self.tray.send(crate::tray::Command::Scroll {
+            key: key.to_owned(),
+            delta: delta.round() as i32,
+        });
+    }
 
     fn volume(&self, _delta: f64) {}
+
+    fn calendar(&self, command: CalendarCommand) {
+        self.calendar_command(command);
+    }
 
     fn stop_sharing(&self) {}
 
     fn stop_capture(&self, _hovered_since_ms: Option<i64>) {}
+}
+
+/// Tells the other plugins when a card of the bar opens or closes, and the bar which control is selected.
+struct Notifier {
+    host: Host,
+    model: Model,
+}
+
+fn panel_name(panel: Panel) -> &'static str {
+    match panel {
+        Panel::Calendar => "calendar",
+        Panel::Metrics => "metrics",
+        Panel::Keyboard => "keyboard",
+        Panel::Overflow => "overflow",
+        Panel::Notifications => "notifications",
+        Panel::Controls => "controls",
+        Panel::Tray(_) => "tray",
+    }
+}
+
+impl Notify for Notifier {
+    fn opened(&self, panel: Panel) {
+        let mut open = self.model.open;
+        open.set(vec![panel]);
+        let _ = self
+            .host
+            .emit_event(events::OPENED, &[Val::Text(panel_name(panel).to_owned())]);
+    }
+
+    fn closed(&self, panel: Panel) {
+        let mut open = self.model.open;
+        open.set(Vec::new());
+        let _ = self
+            .host
+            .emit_event(events::CLOSED, &[Val::Text(panel_name(panel).to_owned())]);
+    }
+}
+
+/// The event id's `calendar:series:instance` form that calendar applications open by (`eventCommand`).
+fn uuid_of(id: &str) -> Option<String> {
+    let mut parts: Vec<&str> = id.split('\n').collect();
+    if parts.len() != 3 || parts[0].is_empty() || parts[1].is_empty() {
+        return None;
+    }
+    if parts[2].is_empty() {
+        parts.pop();
+    }
+    Some(parts.join(":"))
+}
+
+fn place_output(popups: &Popups) -> Option<Rect> {
+    popups.output()
+}
+
+/// Whether the bar owns the panel `name`.
+fn is_own(name: &str) -> bool {
+    matches!(
+        name,
+        "calendar" | "metrics" | "keyboard" | "overflow" | "tray"
+    )
 }
 
 /// The time now, in milliseconds since the epoch.
@@ -144,6 +565,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let hub = Hub::new(model);
     let plugin = Plugin::new(host.clone(), hub.clone());
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
+    *plugin.ctx.borrow_mut() = Some(ctx.clone());
     tick_clock(&host, &hub, config.clock_seconds);
     // The sources keep their own bindings alive; the plugin lives as long as the generation.
     match crate::sources::start(g, &hub) {
@@ -152,6 +574,30 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             LogLevel::Warn,
             &format!("top-bar: the services could not be read: {error}"),
         ),
+    }
+    {
+        let feed = crate::system::start(crate::system::Controls::from_names(&config.controls));
+        let metrics = crate::metrics::start(crate::metrics::socket_path(
+            std::env::var("XDG_RUNTIME_DIR").ok().as_deref(),
+        ));
+        let hub = hub.clone();
+        let mut ingest = crate::sources::MetricsIngest::default();
+        let mut ticks = 0u32;
+        let plugin = plugin.clone();
+        host.every(250, move |_| {
+            plugin.drain_tray();
+            plugin.drain_calendar();
+            for update in feed.drain() {
+                crate::sources::apply(&hub, update);
+            }
+            for message in metrics.drain() {
+                ingest.apply(&hub, message, now_ms());
+            }
+            ticks += 1;
+            if ticks.is_multiple_of(8) {
+                ingest.tick(&hub, now_ms());
+            }
+        })?;
     }
     {
         let (count, open) = (model.notifications, model.open);
@@ -169,16 +615,22 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             count.set((number, pulse + 1));
             Ok(())
         })?;
+        let for_opened = plugin.clone();
         host.on_event(events::OPENED, move |args| {
-            if let Some(panel) = events::panel_of(args) {
+            if let Some(panel) = events::panel_of(args)
+                && !is_own(panel)
+            {
+                for_opened.popups.close();
                 let mut open = open;
                 open.set(panel_named(panel).into_iter().collect());
             }
             Ok(())
         })?;
-        host.on_event(events::CLOSED, move |_| {
-            let mut open = open;
-            open.set(Vec::new());
+        host.on_event(events::CLOSED, move |args| {
+            if events::panel_of(args).is_some_and(|panel| !is_own(panel)) {
+                let mut open = open;
+                open.set(Vec::new());
+            }
             Ok(())
         })?;
     }
@@ -200,6 +652,26 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         let plugin = Rc::clone(&plugin);
         let factory = Box::new(move |attach: &Attach| -> Box<dyn Content> {
             *plugin.output.borrow_mut() = attach.output.connector.clone();
+            plugin.origin.set((attach.output.x, attach.output.y));
+            plugin.bar_width.set(attach.output.width as f32);
+            plugin.popups.place(Place {
+                handle: attach.handle.clone(),
+                output: Rect::new(
+                    attach.output.x,
+                    attach.output.y,
+                    attach.output.width,
+                    attach.output.height,
+                ),
+            });
+            plugin.tooltips.place(Place {
+                handle: attach.handle.clone(),
+                output: Rect::new(
+                    attach.output.x,
+                    attach.output.y,
+                    attach.output.width,
+                    attach.output.height,
+                ),
+            });
             let width = attach.output.width as f32;
             let ctx = ctx.clone();
             let content = EmbedContent::new(

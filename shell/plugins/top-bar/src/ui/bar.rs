@@ -14,7 +14,8 @@ use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
-    Align, DeskPaint, Dim, IconSize, Paint, S0, S2, Space, Tw, bg, center, flex_row, gap, h, items,
+    Align, DeskPaint, Dim, IconSize, Paint, S0, S2, Space, Tw, bg, center, flex_col, flex_row, gap,
+    h, items, p,
 };
 use bingux_ui::typography::TextStyle;
 
@@ -23,7 +24,7 @@ use super::{Actions, Ctx, Slot, TrayClick};
 use crate::config::Monitor;
 use crate::layout::{self, Control};
 use crate::model::{
-    Capture, Clock, Indicators, Keyboard, Metrics, Panel, Point, Privacy, TrayItem,
+    Capture, Clock, Indicators, Keyboard, Metrics, Model, Panel, Point, Privacy, TrayItem,
 };
 use crate::readout;
 
@@ -433,8 +434,12 @@ fn capture_pill(ctx: &Ctx, capture: &Capture, label: &str) -> bingux_ui::embed::
 }
 
 impl Bar {
-    fn control(&self, control: Control, parts: &Parts) -> Option<bingux_ui::embed::view::Element> {
-        let ctx = &self.ctx;
+    /// One control of the right zone as the bar draws it; the More popup draws the same ones.
+    pub(crate) fn control(
+        ctx: &Ctx,
+        control: Control,
+        parts: &Parts,
+    ) -> Option<bingux_ui::embed::view::Element> {
         Some(match control {
             Control::Capture => capture_pill(ctx, &parts.capture, &parts.capture_label),
             Control::Tray => tray_row(ctx, &parts.tray, &parts.open),
@@ -465,7 +470,7 @@ impl Bar {
 }
 
 /// What the bar read from the model in this render.
-struct Parts {
+pub(crate) struct Parts {
     capture: Capture,
     capture_label: String,
     tray: Vec<TrayItem>,
@@ -490,14 +495,12 @@ fn capture_label(capture: &Capture) -> String {
     }
 }
 
-impl Component for Bar {
-    fn render(&self) -> impl IntoElement {
-        let tokens = use_tokens();
-        let model = self.ctx.model();
-        let clock_state = model.clock.read().clone();
+impl Parts {
+    /// Reads every state the right zone shows (subscribes the calling root to them).
+    pub(crate) fn read(model: &Model) -> Self {
         let (count, pulse) = *model.notifications.read();
         let capture = model.capture.read().clone();
-        let parts = Parts {
+        Parts {
             capture_label: capture_label(&capture),
             capture,
             tray: model.tray.read().clone(),
@@ -509,7 +512,76 @@ impl Component for Bar {
             count,
             pulse,
             open: model.open.read().clone(),
-        };
+        }
+    }
+
+    /// The widths of the controls now.
+    pub(crate) fn widths(&self, show_metrics: bool) -> layout::Widths {
+        widths::right(
+            &self.indicators,
+            &self.keyboard,
+            &self.tray,
+            &self.privacy,
+            &self.capture,
+            &self.capture_label,
+            self.count,
+            show_metrics.then_some(self.monitors.as_slice()),
+        )
+    }
+}
+
+/// The controls that moved into the More popup for a bar `width` px wide, with each one's width.
+pub fn overflowed(model: &Model, show_metrics: bool, width: f32) -> Vec<(Control, f32)> {
+    let parts = Parts::read(model);
+    let w = parts.widths(show_metrics);
+    let clock_state = model.clock.peek().clone();
+    let clock_w = widths::clock(&clock_state.date, &clock_state.time);
+    let plan = layout::plan(
+        &w,
+        layout::controls_budget(f64::from(width), f64::from(clock_w)),
+    );
+    plan.overflow
+        .into_iter()
+        .map(|control| {
+            let each = match control {
+                Control::Tray => w.tray,
+                Control::Metrics => w.metrics,
+                _ => None,
+            };
+            (control, each.unwrap_or(0.0) as f32)
+        })
+        .collect()
+}
+
+/// The More popup's list: the overflowed controls in one column, 8 px apart (`shell.qml:633-694`).
+#[derive(Clone, PartialEq)]
+pub struct OverflowList {
+    pub ctx: Ctx,
+    pub width: f32,
+}
+
+impl Component for OverflowList {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let model = self.ctx.model();
+        let parts = Parts::read(&model);
+        let items = overflowed(&model, self.ctx.config().metrics, self.width);
+        rect()
+            .tw(&tokens, &[flex_col(), gap(space::BAR_GAP), p(S2)])
+            .children(
+                items
+                    .into_iter()
+                    .filter_map(|(control, _)| Bar::control(&self.ctx, control, &parts)),
+            )
+    }
+}
+
+impl Component for Bar {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let model = self.ctx.model();
+        let clock_state = model.clock.read().clone();
+        let parts = Parts::read(&model);
         let show_metrics = self.ctx.config().metrics;
         let w = widths::right(
             &parts.indicators,
@@ -529,7 +601,7 @@ impl Component for Bar {
         let right: Vec<bingux_ui::embed::view::Element> = plan
             .shown
             .iter()
-            .filter_map(|control| self.control(*control, &parts))
+            .filter_map(|control| Bar::control(&self.ctx, *control, &parts))
             .collect();
         let selected_clock = parts.open.contains(&Panel::Calendar);
         let left = rect()

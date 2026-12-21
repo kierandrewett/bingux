@@ -12,6 +12,7 @@ use bingux_shell_host::Waker;
 use bingux_ui::embed::view::State;
 
 use crate::config::{Config, Monitor};
+use crate::ui::Tip;
 
 /// The date and the time as the bar writes them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -390,9 +391,19 @@ pub enum Panel {
     Tray(usize),
 }
 
+/// The tooltip on show: what it says, and whether the bubble is up or fading out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TipView {
+    pub tip: Tip,
+    pub shown: bool,
+}
+
 /// Every state the bar and its popups read.
 #[derive(Clone, Copy)]
 pub struct Model {
+    pub metrics_view: State<crate::ui::metrics::View>,
+    pub calendar: State<crate::calendar_state::View>,
+    pub tip: State<TipView>,
     pub clock: State<Clock>,
     pub indicators: State<Indicators>,
     pub privacy: State<Privacy>,
@@ -414,6 +425,12 @@ impl Model {
     /// The states, made on the plugin's thread.
     pub fn new(config: &Config) -> Self {
         Self {
+            calendar: State::create_global(crate::calendar_state::View::opened(
+                0,
+                crate::calendar_state::Source::default(),
+            )),
+            metrics_view: State::create_global(crate::ui::metrics::View::default()),
+            tip: State::create_global(TipView::default()),
             clock: State::create_global(Clock::default()),
             indicators: State::create_global(Indicators::default()),
             privacy: State::create_global(Privacy::default()),

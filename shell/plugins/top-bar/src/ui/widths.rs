@@ -144,6 +144,7 @@ pub fn capture(capture: &Capture, label: &str) -> f32 {
 }
 
 /// All of the right zone's present controls.
+#[allow(clippy::too_many_arguments)]
 pub fn right(
     indicators: &Indicators,
     keyboard_state: &Keyboard,

@@ -70,6 +70,8 @@ pub struct Config {
     pub clock_seconds: bool,
     /// `desktop.metrics`: the metrics pill is in the bar.
     pub metrics: bool,
+    /// The optional status indicators shown (`vpn`, `dnd`, `night-light`, `power`): the Control Centre's "show in bar" choices.
+    pub controls: Vec<String>,
     /// The monitors the pill shows, in `Monitor::ALL` order.
     pub monitors: Vec<Monitor>,
     /// `BINGUX_REDUCED_MOTION=1`.
@@ -85,6 +87,7 @@ impl Default for Config {
         Self {
             clock_seconds: false,
             metrics: true,
+            controls: vec!["vpn".to_owned(), "dnd".to_owned()],
             monitors: DEFAULT_MONITORS.to_vec(),
             reduced_motion: false,
             flat: None,
@@ -94,7 +97,7 @@ impl Default for Config {
 }
 
 /// The keys the block takes.
-const KNOWN: [&str; 4] = ["path", "clock-seconds", "metrics", "monitors"];
+const KNOWN: [&str; 5] = ["path", "clock-seconds", "metrics", "monitors", "controls"];
 
 impl Config {
     /// The settings of `block`, with `env` read for the variables. A key that is wrong is ignored and its problem returned, so
@@ -137,6 +140,10 @@ impl Config {
                 chosen = DEFAULT_MONITORS.to_vec();
             }
             config.monitors = chosen;
+            Ok(())
+        });
+        read("controls", &mut |node| {
+            config.controls = node.strings()?;
             Ok(())
         });
         let flag = |name: &str| env(name).map(|value| value == "1");

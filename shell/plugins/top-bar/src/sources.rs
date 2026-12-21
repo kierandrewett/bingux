@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use bingux_ui::embed::view::{Readable, Writable};
+use bingux_ui::embed::view::WritableUtils;
 use gnoblin::Gnoblin;
 use gnoblin::services::Listener;
 use gnoblin::services::audio::{Audio, AudioDevice, AudioDirection};
@@ -180,6 +180,82 @@ fn refresh_privacy(
             microphone_apps: microphone_apps(&audio),
         };
         if next != *state.peek() {
+            state.set(next);
+            hub.wake();
+        }
+    }
+}
+
+/// Writes what the system worker read into the model.
+pub fn apply(hub: &Hub, update: crate::system::Update) {
+    use crate::system::{self, Update};
+    indicators(hub, |state| match update {
+        Update::Network(link) => state.link = link,
+        Update::Bluetooth(count) => state.bluetooth = count,
+        Update::Vpn(rows) => {
+            state.vpn = if rows.is_empty() {
+                Extra::default()
+            } else {
+                system::vpn_extra(&rows)
+            }
+        }
+        Update::DoNotDisturb(on) => state.dnd = system::dnd_extra(on),
+        Update::NightLight(night) => state.night_light = system::night_light_extra(night),
+        Update::Power(profile) => state.power = system::power_extra(profile.as_deref()),
+    });
+}
+
+/// What the plugin keeps between metrics records.
+#[derive(Default)]
+pub struct MetricsIngest {
+    last_sampled: Option<i64>,
+}
+
+impl MetricsIngest {
+    /// Writes a message of the metrics worker into the model (`Metrics.qml`: `ingest`, `armFreshnessTimeout`).
+    pub fn apply(&mut self, hub: &Hub, message: crate::metrics::Message, now_ms: i64) {
+        use crate::metrics::{self, Message};
+        let mut state = hub.model.metrics;
+        let mut next = state.peek().clone();
+        match message {
+            Message::Down => next.available = false,
+            Message::Record(record) => {
+                let fresh = record.sampled_at.is_none() || record.sampled_at != self.last_sampled;
+                if fresh {
+                    self.last_sampled = record.sampled_at;
+                    let point = metrics::point_of(&record.sample, now_ms);
+                    next.history = metrics::append(&next.history, point);
+                    next.sample = Some(record.sample.clone());
+                }
+                next.available = true;
+                next.chart_time = now_ms;
+                if record.hardware.is_some() {
+                    next.hardware = record.hardware.clone();
+                }
+                if let Some((sources, current)) = record.input.clone() {
+                    let mut keyboard = hub.model.keyboard;
+                    let mut kb = keyboard.peek().clone();
+                    kb.available = true;
+                    kb.sources = sources;
+                    kb.current = current;
+                    if kb != *keyboard.peek() {
+                        keyboard.set(kb);
+                    }
+                }
+            }
+        }
+        if next != *state.peek() {
+            state.set(next);
+        }
+        hub.wake();
+    }
+
+    /// The two second tick that moves the chart's end (`SystemMetrics.qml`).
+    pub fn tick(&self, hub: &Hub, now_ms: i64) {
+        let mut state = hub.model.metrics;
+        let mut next = state.peek().clone();
+        if next.sample.is_some() {
+            next.chart_time = now_ms;
             state.set(next);
             hub.wake();
         }

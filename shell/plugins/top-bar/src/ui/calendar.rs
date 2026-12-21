@@ -1,0 +1,572 @@
+//! The calendar popup's content (`CalendarPopup.qml`, `CalendarMonthGrid.qml`, `CalendarPeriodPicker.qml`): today's date and the
+//! Open Calendar button, the month card with its heading, Today and arrows, the 6 by 7 grid of 40 px cells or the period
+//! picker, and the agenda of the selected day.
+
+use std::rc::Rc;
+
+use bingux_ui::calendar::Date;
+use bingux_ui::component::ComponentName;
+use bingux_ui::desktop::{desk_button, desk_icon_button, symbolic_icon};
+use bingux_ui::embed::view::*;
+use bingux_ui::prelude::use_tokens;
+use bingux_ui::style::desktop::space;
+use bingux_ui::style::{
+    Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, IconSize, Paint,
+    Radius, S2, S4, Tw, bg, clip, flex_col, flex_row, gap, items, p, rounded, w_full,
+};
+
+use super::{Actions, CalendarCommand, Ctx};
+use crate::calendar::Event as Appointment;
+use crate::calendar_state::{View, event_time};
+
+/// The popup's width (`popupWidth`).
+pub const WIDTH: f64 = 384.0;
+/// The agenda card's height (`Theme.calendarAgendaHeight`).
+pub const AGENDA: f32 = 144.0;
+
+/// Names a month and a weekday the way the person's locale writes them.
+fn month_name(month: u8) -> String {
+    bingux_ui::calendar::date::month_name(month)
+}
+
+/// The calendar root.
+#[derive(Clone, PartialEq)]
+pub struct Calendar {
+    pub ctx: Ctx,
+}
+
+impl Component for Calendar {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let view = self.ctx.model().calendar.read().clone();
+        let actions = Rc::clone(self.ctx.actions());
+        let today = view.today;
+        let heading = rect()
+            .tw(&tokens, &[flex_row(), items(Align::Center), w_full()])
+            .child(
+                rect()
+                    .width(Size::flex(1.0))
+                    .tw(&tokens, &[flex_col(), gap(bingux_ui::style::S1)])
+                    .child(DESK_CAPTION.label(&tokens, today.weekday().name()))
+                    .child(
+                        bingux_ui::typography::TextStyle {
+                            size: bingux_ui::style::TextSize::Stat,
+                            ..DESK_TEXT_STRONG
+                        }
+                        .label(
+                            &tokens,
+                            format!("{} {}", today.day, month_name(today.month)),
+                        ),
+                    ),
+            )
+            .child({
+                let open = Rc::clone(&actions);
+                desk_icon_button("x-office-calendar-symbolic", "Open Calendar", move |()| {
+                    open.calendar(CalendarCommand::OpenApp);
+                })
+            });
+        rect()
+            .tw(&tokens, &[flex_col(), gap(S4), w_full()])
+            .child(heading)
+            .child(month_card(&view, &actions))
+            .child(agenda_heading(&view))
+            .child(agenda_card(&view, &actions))
+    }
+}
+
+fn month_card(view: &View, actions: &Rc<dyn Actions>) -> Element {
+    let tokens = use_tokens();
+    let period = {
+        let broaden = Rc::clone(actions);
+        let mut button = desk_button(view.title(&month_name(view.selected.month)), move |()| {
+            broaden.calendar(CalendarCommand::Broaden)
+        })
+        .flat()
+        .align_left();
+        if view.level >= 3 {
+            button = button.enabled(false);
+        }
+        button
+    };
+    let today_button = {
+        let go = Rc::clone(actions);
+        desk_button("Today", move |()| go.calendar(CalendarCommand::Today))
+            .enabled(view.away_from_today())
+    };
+    let word = ["month", "year", "decade", "century"][usize::from(view.level.min(3))];
+    let (previous, next) = {
+        let (a, b) = (Rc::clone(actions), Rc::clone(actions));
+        (
+            desk_icon_button(
+                "go-previous-symbolic",
+                format!("Previous {word}"),
+                move |()| {
+                    a.calendar(CalendarCommand::Shift(-1));
+                },
+            ),
+            desk_icon_button("go-next-symbolic", format!("Next {word}"), move |()| {
+                b.calendar(CalendarCommand::Shift(1));
+            }),
+        )
+    };
+    let header = rect()
+        .tw(
+            &tokens,
+            &[
+                flex_row(),
+                items(Align::Center),
+                gap(bingux_ui::style::S1),
+                w_full(),
+            ],
+        )
+        .child(period)
+        .child(rect().width(Size::flex(1.0)))
+        .child(today_button)
+        .child(previous)
+        .child(next);
+    let body: Element = if view.level == 0 {
+        day_grid(view, actions)
+    } else {
+        period_grid(view, actions)
+    };
+    rect()
+        .tw(
+            &tokens,
+            &[
+                flex_col(),
+                gap(S2),
+                w_full(),
+                p(S4),
+                clip(),
+                rounded(Radius::Card),
+                bg(Paint::Desk(DeskPaint::Elevated)),
+            ],
+        )
+        .child(header)
+        .child(body)
+        .into_element()
+}
+
+/// The weekday names and the six rows of days.
+fn day_grid(view: &View, actions: &Rc<dyn Actions>) -> Element {
+    let tokens = use_tokens();
+    let first = bingux_ui::calendar::Weekday::Mon;
+    let month = view.month();
+    let start = month.first_of_month().week_start(first);
+    let names = rect()
+        .tw(&tokens, &[flex_row(), w_full()])
+        .children((0..7).map(|column| {
+            rect()
+                .width(Size::flex(1.0))
+                .tw(&tokens, &[bingux_ui::style::center()])
+                .child(DESK_CAPTION.label(&tokens, first.plus(column).short()))
+                .into_element()
+        }));
+    let marked: Vec<Date> = (0..42)
+        .map(|offset| start.add_days(offset))
+        .filter(|day| !view.on_day(*day).is_empty())
+        .collect();
+    let rows = (0..6).map(|row| {
+        rect()
+            .tw(&tokens, &[flex_row(), w_full()])
+            .children((0..7).map(|column| {
+                let date = start.add_days(row * 7 + column);
+                let on_press = Rc::clone(actions);
+                DayCell {
+                    date,
+                    in_month: date.month == month.month && date.year == month.year,
+                    today: date == view.today,
+                    selected: view.highlighted == Some(date),
+                    focused: date == view.selected,
+                    dot: marked.contains(&date),
+                    on_press: EventHandler::new(move |date: Date| {
+                        on_press.calendar(CalendarCommand::Choose(date));
+                    }),
+                }
+                .into_element()
+            }))
+            .into_element()
+    });
+    rect()
+        .tw(&tokens, &[flex_col(), gap(S2), w_full()])
+        .child(names)
+        .child(
+            rect()
+                .tw(&tokens, &[flex_col(), w_full()])
+                .height(Size::px(240.0))
+                .children(rows),
+        )
+        .into_element()
+}
+
+/// A day of the grid: a 40 px cell holding a 36 px face.
+#[derive(Clone, PartialEq)]
+struct DayCell {
+    date: Date,
+    in_month: bool,
+    today: bool,
+    selected: bool,
+    focused: bool,
+    dot: bool,
+    on_press: EventHandler<Date>,
+}
+
+impl Component for DayCell {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let mut hovering = use_state(|| false);
+        let date = self.date;
+        let on_press = self.on_press.clone();
+        let accent = Paint::Accent.color(&tokens);
+        let hover = DeskPaint::Hover.color(&tokens);
+        let overlay = if !hovering() {
+            None
+        } else if self.today {
+            Some(Color::from_argb(0x29, 255, 255, 255))
+        } else if self.selected {
+            Some(DeskPaint::Pressed.color(&tokens))
+        } else {
+            Some(hover)
+        };
+        let ink = if self.today {
+            DeskPaint::Background.color(&tokens)
+        } else if self.in_month {
+            DeskPaint::Text.color(&tokens)
+        } else {
+            DeskPaint::Muted.color(&tokens)
+        };
+        let base = if self.today {
+            accent
+        } else if self.selected {
+            hover
+        } else {
+            Color::TRANSPARENT
+        };
+        let style = if self.selected || self.today {
+            DESK_TEXT_STRONG
+        } else {
+            DESK_TEXT
+        };
+        let face = rect()
+            .width(Size::px(36.0))
+            .height(Size::px(36.0))
+            .tw(
+                &tokens,
+                &[bingux_ui::style::center(), rounded(Radius::Control), clip()],
+            )
+            .background(base)
+            .maybe(self.selected || self.focused && false, |face| {
+                face.border(
+                    Border::new()
+                        .width(BorderWidth {
+                            top: 1.0,
+                            right: 1.0,
+                            bottom: 1.0,
+                            left: 1.0,
+                        })
+                        .alignment(BorderAlignment::Inner)
+                        .fill(DeskPaint::Outline.color(&tokens)),
+                )
+            })
+            .maybe_child(overlay.map(|colour| {
+                rect()
+                    .position(Position::new_absolute().top(0.0).left(0.0))
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .background(colour)
+                    .into_element()
+            }))
+            .child(
+                rect()
+                    .opacity(if self.in_month { 1.0 } else { 0.4 })
+                    .child(style.label_filled(&tokens, self.date.day.to_string(), ink)),
+            )
+            .maybe_child(self.dot.then(|| {
+                rect()
+                    .position(Position::new_absolute().bottom(3.0).left(16.0))
+                    .width(Size::px(4.0))
+                    .height(Size::px(4.0))
+                    .tw(&tokens, &[rounded(Radius::Mark)])
+                    .background(if self.today {
+                        DeskPaint::Background.color(&tokens)
+                    } else {
+                        DeskPaint::Muted.color(&tokens)
+                    })
+                    .into_element()
+            }));
+        rect()
+            .component("CalendarDay")
+            .a11y_role(AccessibilityRole::Button)
+            .a11y_alt(date.long())
+            .width(Size::flex(1.0))
+            .height(Size::px(40.0))
+            .tw(&tokens, &[bingux_ui::style::center()])
+            .on_pointer_enter(move |_| hovering.set(true))
+            .on_pointer_leave(move |_| hovering.set(false))
+            .on_press(move |event: Event<PressEventData>| {
+                event.stop_propagation();
+                on_press.call(date);
+            })
+            .child(face)
+    }
+}
+
+/// The months of a year, the years of a decade or the decades of a century in a 3 by 4 grid, 6 px apart.
+fn period_grid(view: &View, actions: &Rc<dyn Actions>) -> Element {
+    let tokens = use_tokens();
+    let range_start = if view.level == 2 {
+        view.browse_year.div_euclid(10) * 10
+    } else {
+        view.browse_year.div_euclid(100) * 100
+    };
+    let cells = (0..12i32).map(|index| {
+        let cell_year = if view.level == 1 {
+            view.browse_year
+        } else {
+            range_start + (index - 1) * if view.level == 2 { 1 } else { 10 }
+        };
+        let text = match view.level {
+            1 => bingux_ui::calendar::date::month_short(u8::try_from(index + 1).unwrap_or(1)),
+            2 => cell_year.to_string(),
+            _ => format!("{cell_year}\u{2013}{}", cell_year + 9),
+        };
+        let outside = view.level > 1 && (index == 0 || index == 11);
+        let usable = (1..=9999).contains(&cell_year) && (view.level < 3 || cell_year + 9 <= 9999);
+        let choose = Rc::clone(actions);
+        let month = u8::try_from(if view.level == 1 { index } else { 0 }).unwrap_or(0);
+        rect()
+            .width(Size::flex(1.0))
+            .height(Size::px(54.0))
+            .opacity(if outside { 0.5 } else { 1.0 })
+            .child(
+                desk_button(text, move |()| {
+                    choose.calendar(CalendarCommand::Period(cell_year, month));
+                })
+                .flat()
+                .enabled(usable),
+            )
+            .into_element()
+    });
+    let rows: Vec<Element> = cells
+        .collect::<Vec<_>>()
+        .chunks(3)
+        .map(|row| {
+            rect()
+                .tw(&tokens, &[flex_row(), w_full()])
+                .spacing(6.0)
+                .children(row.to_vec())
+                .into_element()
+        })
+        .collect();
+    rect()
+        .tw(&tokens, &[flex_col(), w_full()])
+        .spacing(6.0)
+        .height(Size::px(240.0 + 20.0))
+        .children(rows)
+        .into_element()
+}
+
+fn agenda_heading(view: &View) -> Element {
+    let tokens = use_tokens();
+    let text = if view.selected == view.today {
+        "Today".to_owned()
+    } else {
+        view.selected.short()
+    };
+    rect()
+        .height(Size::px(44.0))
+        .tw(&tokens, &[flex_row(), items(Align::Center), w_full()])
+        .child(DESK_TEXT_STRONG.label(&tokens, text))
+        .into_element()
+}
+
+fn agenda_card(view: &View, actions: &Rc<dyn Actions>) -> Element {
+    let tokens = use_tokens();
+    let events = view.on_day(view.selected);
+    let body: Element = if events.is_empty() {
+        state_message(view)
+    } else {
+        rect()
+            .tw(
+                &tokens,
+                &[flex_col(), gap(bingux_ui::style::S0_5), w_full()],
+            )
+            .children(
+                events
+                    .into_iter()
+                    .map(|event| event_row(event, view.selected, actions)),
+            )
+            .into_element()
+    };
+    rect()
+        .height(Size::px(AGENDA))
+        .tw(
+            &tokens,
+            &[
+                w_full(),
+                p(S2),
+                clip(),
+                rounded(Radius::Card),
+                bg(Paint::Desk(DeskPaint::Elevated)),
+            ],
+        )
+        .child(body)
+        .into_element()
+}
+
+/// The agenda's empty states: loading, error, no calendar and no events.
+fn state_message(view: &View) -> Element {
+    let tokens = use_tokens();
+    let (icon, title, detail, danger) = if view.source.loading {
+        (
+            "x-office-calendar-symbolic",
+            "Loading events\u{2026}",
+            "",
+            false,
+        )
+    } else if view.source.error {
+        (
+            "dialog-error-symbolic",
+            "Could not load events",
+            "Open Calendar to check your accounts.",
+            true,
+        )
+    } else if view.source.available {
+        (
+            "x-office-calendar-symbolic",
+            "No events",
+            "Nothing is scheduled for this day.",
+            false,
+        )
+    } else {
+        (
+            "x-office-calendar-symbolic",
+            "No calendar connected",
+            "Add an account or a calendar in your calendar app.",
+            false,
+        )
+    };
+    let ink = if danger {
+        DeskPaint::Danger.color(&tokens)
+    } else {
+        DeskPaint::Muted.color(&tokens)
+    };
+    rect()
+        .expanded()
+        .tw(
+            &tokens,
+            &[
+                flex_col(),
+                bingux_ui::style::center(),
+                gap(bingux_ui::style::S1),
+            ],
+        )
+        .maybe_child((!view.source.loading).then(|| {
+            symbolic_icon(icon)
+                .size(IconSize::Control)
+                .colour(ink)
+                .into_element()
+        }))
+        .child(DESK_TEXT_STRONG.label(&tokens, title))
+        .maybe_child(
+            (!detail.is_empty()).then(|| DESK_CAPTION.label(&tokens, detail).into_element()),
+        )
+        .into_element()
+}
+
+/// An event of the agenda: its title, up to two lines, and when (`eventButton`).
+fn event_row(event: Appointment, day: Date, actions: &Rc<dyn Actions>) -> Element {
+    let open = Rc::clone(actions);
+    let when = event_time(&event, day);
+    let title = event.title.clone();
+    EventRow {
+        title,
+        when,
+        on_press: EventHandler::new(move |()| {
+            open.calendar(CalendarCommand::OpenEvent(event.clone()));
+        }),
+    }
+    .into_element()
+}
+
+#[derive(Clone, PartialEq)]
+struct EventRow {
+    title: String,
+    when: String,
+    on_press: EventHandler<()>,
+}
+
+impl Component for EventRow {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let mut hovering = use_state(|| false);
+        let mut pressing = use_state(|| false);
+        let on_press = self.on_press.clone();
+        let fill = if pressing() {
+            DeskPaint::Pressed.color(&tokens)
+        } else if hovering() {
+            DeskPaint::Hover.color(&tokens)
+        } else {
+            Color::TRANSPARENT
+        };
+        rect()
+            .component("CalendarEvent")
+            .a11y_role(AccessibilityRole::Button)
+            .a11y_alt(format!("{}, {}", self.title, self.when))
+            .tw(
+                &tokens,
+                &[
+                    w_full(),
+                    p(S2),
+                    flex_col(),
+                    gap(bingux_ui::style::S0_5),
+                    rounded(Radius::Inner),
+                ],
+            )
+            .background(fill)
+            .on_pointer_enter(move |_| hovering.set(true))
+            .on_pointer_leave(move |_| {
+                hovering.set(false);
+                pressing.set_if_modified(false);
+            })
+            .on_pointer_down(move |_| pressing.set(true))
+            .on_global_pointer_up(move |_| pressing.set_if_modified(false))
+            .on_press(move |event: Event<PressEventData>| {
+                event.stop_propagation();
+                on_press.call(());
+            })
+            .child(
+                DESK_TEXT_STRONG
+                    .label(&tokens, self.title.clone())
+                    .max_lines(2)
+                    .text_overflow(TextOverflow::Ellipsis),
+            )
+            .child(DESK_CAPTION.label(&tokens, self.when.clone()))
+    }
+}
+
+/// The calendar card's size: the popup's width, and the height its parts add up to.
+pub fn size(view: &View) -> (f64, f64) {
+    let _ = (space::POPUP_PAD, DESK_HEADING);
+    let _ = view;
+    // padding 16; date heading 52; month card 16 + 32 + 8 + (18 + 8 + 240) + 16; agenda heading 44; agenda card 144; gaps 16.
+    let height = 16.0
+        + 52.0
+        + 16.0
+        + (16.0 + 32.0 + 8.0 + 18.0 + 8.0 + 240.0 + 16.0)
+        + 16.0
+        + 44.0
+        + 16.0
+        + 144.0
+        + 16.0;
+    (WIDTH, height)
+}
+
+/// The popup's inset: 16 px round the content.
+pub fn padded(content: impl IntoElement) -> Element {
+    let tokens = use_tokens();
+    rect()
+        .tw(&tokens, &[p(space::POPUP_PAD), w_full()])
+        .child(content)
+        .into_element()
+}

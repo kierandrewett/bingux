@@ -26,6 +26,8 @@ bingux-system = { path = "../../../crates/system" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
+# The calendar service's signals carry the events, so the bus is read directly.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [dev-dependencies]
 bingux-ui = { workspace = true, features = ["testing"] }

@@ -67,17 +67,40 @@ The environment variables `BINGUX_REDUCED_MOTION`, `BINGUX_SOFTWARE_RENDERING` a
 reads them. Custom layouts (`desktop.layout`), widget options, spacers, panel widgets and extension widgets are not ported:
 the layout is the default one.
 
+## Data sources
+
+| Indicator | Source | Refresh | Failure |
+| --- | --- | --- | --- |
+| Clock | the system clock | each minute (each second with `clock-seconds`) | none |
+| Battery, sound, microphone mute, privacy | Gnoblin services | change events | the indicator is hidden |
+| Network | `nmcli -t -f DEVICE,TYPE,STATE device` under a 2 s timeout | every 5 s | an unsuccessful run is "unknown": no icon |
+| Bluetooth | `bingux-system` (BlueZ) | change events, and every 30 s | no adapter or powered off: hidden |
+| VPN, do not disturb, night light, power mode | `bingux-system`, `gsettings` | every 5 s | the row is hidden or reads "Unavailable" |
+| Tray | `bingux-sni` on the session bus | change events, and every 30 s | no tray |
+| Metrics, hardware, keyboard layouts | `bingux-statusd`, `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` | one record a second; reconnect after 250 ms, doubling to 5 s | a record that breaks the contract or a feed silent for 5 s drops the connection; the readout shows "Usage unavailable" |
+| Calendar events | `org.gnome.Shell.CalendarServer` on the session bus | signals after `SetTimeRange` | "Calendar service unavailable" |
+
+Blocking calls run on worker threads that hand their findings to the plugin thread through a queue drained every 250 ms.
+`config.kdl` chooses the optional status icons: `controls "vpn" "dnd" "night-light" "power"` (the first two by default, as in
+the QML).
+
+## Tooltips
+
+A tooltip is a free card of the host (`PopupSpec.free`, `input: false`) that the pointer goes through. It shows after 500 ms of
+rest, at once while another tooltip is up or one hid less than a second ago, and fades in over 160 ms; the card is as big as
+the bubble measures itself, 8 px under the control and kept 8 px inside the output. The QML bar has no hide delay.
+
 ## Blocked on Gnoblin
 
-- Listing and switching keyboard layouts needs the seat's input sources, which the pinned SDK lacks. The selector is hidden
-  while there are none. The layout names are to be derived from the XKB registry in the plugin.
+- Switching keyboard layouts needs the seat's input sources, which the pinned SDK lacks. The layout names and the current
+  layout are read from the metrics feed; with `bingux-statusd` not running the selector is hidden.
 - Screen sharing, recordings by other applications and location need a capture list the SDK lacks. Their indicators and
   stop actions are not drawn.
 
 ## Done and not done
 
 Done: the pure logic of the bar (overflow plan, popup placement, configuration, clock, metrics wording, tooltip timing) with
-unit tests, the status marks, metric graph and pill extensions in `bingux-ui`, and a first bar root.
+unit tests, the status marks, metric graph and pill extensions in `bingux-ui`, the bar root, tooltips, every data source above
+and the More popup.
 
-Not done: tooltips on the host's free card, data sources, every popup (calendar, keyboard menu, overflow, tray menus,
-metrics), session scenarios, parity, QML removal.
+Not done: the calendar, metrics and keyboard popups and the tray menus, session scenarios, parity, QML removal.
