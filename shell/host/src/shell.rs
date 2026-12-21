@@ -1845,6 +1845,9 @@ impl<S: Stage> Shell<S> {
         let made = self
             .stage
             .set(group, "clip", Val::Bool(true))
+            // A group takes input by default, and the topmost node under the point takes it: one card's group would hold the
+            // presses of every card below it. The card is what takes a press.
+            .and_then(|()| self.stage.set(group, "input", Val::Bool(false)))
             .map(|()| self.place_node(group, local))
             .and_then(|()| self.stage.insert_into(group, layer));
         if let Err(error) = made {
@@ -1913,6 +1916,8 @@ impl<S: Stage> Shell<S> {
             .stage
             .set(group, "band", Val::from(Band::Overlay.name()))
             .and_then(|()| self.stage.set(group, "clip", Val::Bool(true)))
+            // No catcher: the group over the output must not take a click beside a card either.
+            .and_then(|()| self.stage.set(group, "input", Val::Bool(false)))
             .map(|()| self.place_node(group, rect))
             .and_then(|()| self.stage.insert_top(group));
         if let Err(error) = made {

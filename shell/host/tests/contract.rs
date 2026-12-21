@@ -1610,6 +1610,43 @@ fn a_clip_that_only_changes_size_leaves_the_card_and_one_that_moves_writes_it_ag
 }
 
 #[test]
+fn the_groups_of_free_cards_take_no_input_however_the_clip_and_the_place_change_after_they_open() {
+    // Gnoblin gives the topmost node under the pointer the hit, a group among them: a card's clip group that took input
+    // would hold the presses of every card drawn under it. Whatever the opener does to the clip and the place of a card
+    // after it opened, the groups stay out of the way and the card's own rectangle is where it is drawn.
+    let mut popups = with_popup(clipped_card);
+    let (id, node) = popups.open();
+    let group = Nid(popups
+        .rig
+        .comp
+        .named(&format!("card#{} clip", id.0))
+        .expect("a group of its own"));
+    let cards = popups
+        .rig
+        .comp
+        .named("bingux-cards DP-1")
+        .expect("the cards' group");
+    let handle = popups.rig.shell.handle();
+    handle.set_popup_clip(id, Rect::new(1524.0, 40.0, 396.0, 700.0));
+    handle.set_popup_number(id, "y", 300.0);
+    handle.resize_popup(id, (384.0, 148.0));
+    popups.rig.turn();
+    assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 700.0));
+    assert_eq!(
+        rect_of(&popups.rig, node),
+        (-24.0, 260.0, 384.0, 148.0),
+        "drawn where the opener put it, inside the clip"
+    );
+    for (what, group) in [("the card's clip group", group.0), ("the cards' group", cards)] {
+        assert_eq!(
+            popups.rig.comp.value(group, "input"),
+            Some(MirrorValue::Bool(false)),
+            "{what} takes no input"
+        );
+    }
+}
+
+#[test]
 fn the_clipping_group_goes_with_its_card_and_every_free_group_clips_to_its_output() {
     let mut popups = with_popup(clipped_card);
     let (id, _) = popups.open();
