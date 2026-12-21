@@ -1,6 +1,6 @@
 //! The plugin's side of the world: Gnoblin's notification service, the timer, the history file, and Do Not Disturb.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -35,6 +35,8 @@ pub struct Live {
     apps: RefCell<Catalogue>,
     /// The watch for the user being away and the listener it tells, kept for as long as the plugin runs.
     away: RefCell<Option<(IdleWatch, IdleListener)>>,
+    /// The claim of the notification name was refused because the agent was not on the session bus yet.
+    waiting: Cell<bool>,
 }
 
 impl Live {
@@ -48,6 +50,7 @@ impl Live {
             timer: RefCell::new(None),
             apps: RefCell::new(Catalogue::default()),
             away: RefCell::new(None),
+            waiting: Cell::new(false),
         })
     }
 
@@ -300,6 +303,60 @@ fn save_image(state: &std::path::Path, id: u32, bytes: impl AsRef<[u8]>) -> Opti
     Some(path)
 }
 
+/// Whether a refusal of `serve` is only for now: `unavailable`, the notification agent is not on the session bus yet. The agent
+/// belongs to the services role, which starts with the session and can be later than a plugin, and Gnoblin does not make a
+/// refused claim again. Its schema says `serve` fails with `unavailable` "while the agent is not on the session bus" and that the
+/// client "reads it again as soon as it appears"; the service tells that as the change event of `available`
+/// (`on_available_changed`; `docs/services/overview.md`, "When a service cannot read": "It starts reading when the system service
+/// appears, and tells that like any other change"). The claim is made again on that event, not on a timer. Every other refusal
+/// (`busy`, `denied`) is final.
+fn agent_is_missing(code: &str) -> bool {
+    code == "unavailable"
+}
+
+/// Claims the notification name. When the agent is not on the bus yet the claim is made again when the service says it is.
+fn serve(live: &Rc<Live>) -> gnoblin::Result<()> {
+    let notifications = Notifications::get(&live.gnoblin.objects()?.services()?)?;
+    let options = ServerOptions {
+        actions: Some(true),
+        icon_static: Some(true),
+        persistence: Some(true),
+        ..ServerOptions::default()
+    };
+    let refused = Rc::clone(live);
+    notifications
+        .serve_with(&options)?
+        .catch(move |g, error, code| {
+            g.log(&format!("notifications: not serving ({code}): {error}"));
+            refused.waiting.set(agent_is_missing(&code.to_string()));
+            // The agent may have come between the refusal and now.
+            claim_if_waiting(&refused);
+            Ok(())
+        })?;
+    Ok(())
+}
+
+/// Whether the service has the notification agent on the session bus now.
+fn agent_is_there(live: &Live) -> bool {
+    let read = || -> gnoblin::Result<bool> {
+        let notifications = Notifications::get(&live.gnoblin.objects()?.services()?)?;
+        notifications.available()
+    };
+    read().unwrap_or(false)
+}
+
+/// Makes the claim again if the last one was refused because the agent was missing and the service has it now.
+fn claim_if_waiting(live: &Rc<Live>) {
+    if live.waiting.get() && agent_is_there(live) {
+        live.waiting.set(false);
+        if let Err(error) = serve(live) {
+            live.warn(&format!(
+                "the notification name could not be claimed: {error}"
+            ));
+        }
+    }
+}
+
 /// Serves the notification name and feeds the hub.
 ///
 /// # Errors
@@ -307,18 +364,17 @@ fn save_image(state: &std::path::Path, id: u32, bytes: impl AsRef<[u8]>) -> Opti
 /// The service could not be reached.
 pub fn attach(g: &Gnoblin, live: &Rc<Live>, hub: &Rc<Hub>) -> gnoblin::Result<()> {
     let notifications = Notifications::get(&g.objects()?.services()?)?;
-    let options = ServerOptions {
-        actions: Some(true),
-        icon_static: Some(true),
-        persistence: Some(true),
-        ..ServerOptions::default()
-    };
-    notifications
-        .serve_with(&options)?
-        .catch(|g, error, code| {
-            g.log(&format!("notifications: not serving ({code}): {error}"));
-            Ok(())
-        })?;
+    serve(live)?;
+    {
+        let live = Rc::clone(live);
+        notifications
+            .on_available_changed(move |_, available| {
+                if available {
+                    claim_if_waiting(&live);
+                }
+            })?
+            .keep();
+    }
     let added = {
         let (live, hub) = (Rc::clone(live), Rc::clone(hub));
         move |notification: &Notification| {
@@ -415,5 +471,18 @@ pub mod dnd {
                     }
                 }
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::agent_is_missing;
+
+    #[test]
+    fn the_name_is_claimed_again_only_for_a_refusal_that_is_for_now() {
+        assert!(agent_is_missing("unavailable"));
+        for final_refusal in ["busy", "denied", "invalid_argument", "timed_out", ""] {
+            assert!(!agent_is_missing(final_refusal), "{final_refusal}");
+        }
     }
 }
