@@ -45,6 +45,9 @@ const MOST_ROUNDS: usize = 4;
 /// whose top is half the band above the card's top edge: Gnoblin pivots a node's scale about the middle of its rectangle, and
 /// the middle of the band is the card's top edge. Scaling the frame therefore scales the card about the middle of its top edge
 /// with one track, whatever height the card has meanwhile. The band is not empty so that it is an ordinary node of the tree.
+///
+/// The frame exists only because Gnoblin has no origin property for a node's scale. When it has a node pivot, the host sets
+/// it to the middle of the card's top edge, scales the card itself, and the frame and this band go.
 const PIVOT_BAND: f64 = 2.0;
 
 /// A layer of the compositor's stack, from the wallpaper to the overlay.

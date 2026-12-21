@@ -874,6 +874,9 @@ Fixed after the last parity pairs:
 - The card grew about its top edge with two tracks (a scale and a lift of the node) that a busy compositor applied a few frames
   apart. It is one scale track on a frame whose middle is the card's top edge now, and the session test is strict: every
   part-grown frame of an opening has its top edge on the card's.
+- The frame is a group node (`PIVOT_BAND` in `shell/host/src/shell.rs`, 2 px high, the card inside it) that exists only because
+  Gnoblin scales a node about the middle of its rectangle and has no origin property. When Gnoblin has a node pivot, the
+  host sets it to the middle of the card's top edge, scales the card itself, and the frame goes.
 
 Not done, with the reason:
 

@@ -11,7 +11,8 @@ Both are cropped to the same box around the card. For each case and look the scr
 16 px gap) and an `INDEX.md` with each card's height and, for the flat look, the mean absolute difference in levels over the rows
 inside both cards (the glass look shows the wallpaper through the card, which the plugin session has not, so it has no number).
 The numbers rise with every row that differs in data, so look at the pair; `DIFFERENCES` in `session/test_control_centre.py` says
-what is not a bug.
+what is not a bug. The reference machine drew Noto Sans, whose lines are taller than the shell's own face; set
+`BINGUX_PARITY_FONT="Noto Sans"` when taking the plugin's captures to compare card heights line for line.
 """
 
 from __future__ import annotations

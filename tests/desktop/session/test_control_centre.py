@@ -45,9 +45,10 @@ DIFFERENCES = [
     "compared for layout; rows with data are drawn by the render tests.",
     "Fonts differ: the reference machine has no Adwaita Sans, so Qt drew it in Noto Sans, whose lines are about 1.36 times the size "
     "(the shell's face: 1.21). Wrapped and stacked text is 2 to 4 px taller there, and a row under it sits that much lower, as the "
-    "subtitle of a tile and the paragraph of the Display page do. (Setting `appearance.font_family` to Noto Sans in the plugin "
-    "session does not help: `theme::font_files` keeps the first four files by name, which for that family are the Black and Bold "
-    "ones, so every line comes out bold.)",
+    'subtitle of a tile and the paragraph of the Display page do. (`BINGUX_PARITY_FONT="Noto Sans"` makes a capture run draw the '
+    "plugin in that face; its line pitch does not change, because the desktop text styles have a fixed leading of 1.21 times the "
+    "size, so the cards of the Display and VPN pages stay 4 px shorter than the reference's. Whether the QML on a machine that has "
+    "Adwaita Sans lays them out the same is not established: that needs the reference taken again on such a machine.)",
 ]
 
 CARD_WIDTH = 416
@@ -141,10 +142,17 @@ def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_b
         label = f"control-centre-{request.node.name}{name}"
         path = f"/tmp/bin:{plugin_stack.gnoblin_prefix}/bin:/usr/local/bin:/usr/bin:/bin"
         files: dict[str, str | bytes] = {}
+        settings = ""
         if shown:
             tiles = {"vpn": False, "dnd": True, "night_light": False, "power": False, "awake": False} | shown
             body = "\n".join(f"{key} = {str(value).lower()}" for key, value in tiles.items())
-            files[".config/bingux/bingux.toml"] = f"[desktop.control_centre]\n{body}\n"
+            settings += f"[desktop.control_centre]\n{body}\n"
+        # The reference session drew Noto Sans (no Adwaita Sans on that machine): a parity run that wants its line heights
+        # names the same family here.
+        if font := os.environ.get("BINGUX_PARITY_FONT"):
+            settings += f'[appearance]\nfont_family = "{font}"\n'
+        if settings:
+            files[".config/bingux/bingux.toml"] = settings
         session = Session(
             plugin_stack,
             artifact_root / label,
