@@ -759,7 +759,7 @@ mod tests {
         use bingux_ui::prelude::{SpinnerSize, spinner};
         // The first root of a process reads the interface font: that is a cold cost, not the wait this test is about.
         drop(EmbedContent::new(
-            || rect(),
+            rect,
             (10.0, 10.0),
             1.0,
             Appearance::default(),

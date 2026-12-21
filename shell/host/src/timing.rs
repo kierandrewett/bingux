@@ -308,3 +308,80 @@ pub fn take_stages() -> [f64; 3] {
     #[cfg(not(feature = "embed"))]
     [0.0; 3]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spin(time: Duration) {
+        let until = thread_cpu() + time;
+        while thread_cpu() < until {
+            std::hint::spin_loop();
+        }
+    }
+
+    #[test]
+    fn a_turn_over_the_budget_is_reported_with_where_the_time_went() {
+        let mut timing = Timing::from_env();
+        timing.set_budget(Duration::from_millis(5));
+        timing.begin();
+        spin(Duration::from_millis(12));
+        let (over, line) = timing
+            .end()
+            .expect("a turn that is over its budget is reported");
+        assert_eq!(over, Over::Turn);
+        for field in [
+            "total_us=",
+            "cpu_us=",
+            "render_us=",
+            "layout_us=",
+            "paint_us=",
+            "compare_us=",
+            "write_us=",
+            "write_cpu_us=",
+            "stage_us=",
+            "stage_calls=",
+            "events_us=",
+            "reconcile_us=",
+            "deadlines_us=",
+            "requests_us=",
+            "tick_us=",
+            "other_us=",
+            "painted=",
+            "pixels=",
+        ] {
+            assert!(line.contains(field), "the line says {field}: {line}");
+        }
+    }
+
+    #[test]
+    fn a_turn_under_the_budget_is_not_reported_unless_every_turn_is_asked_for() {
+        let mut timing = Timing::from_env();
+        timing.set_budget(Duration::from_secs(5));
+        timing.begin();
+        spin(Duration::from_millis(1));
+        assert!(timing.end().is_none() || timing.mode == Mode::Every);
+    }
+
+    #[test]
+    fn a_write_is_judged_by_its_own_budget_and_not_by_the_turns() {
+        let mut timing = Timing::from_env();
+        timing.set_budget(Duration::from_millis(5));
+        timing.begin();
+        let node = Nid(1);
+        // 12 ms of CPU in a write of one million pixels is over 7 ms: a slow write, and the turn's own CPU time is not.
+        spin(Duration::from_millis(12));
+        timing.painted(
+            node,
+            &Painted {
+                write: Duration::from_millis(12),
+                write_cpu: Duration::from_millis(12),
+                pixels: 1_000_000,
+                picture: 1_000_000,
+                ..Painted::default()
+            },
+        );
+        let (over, _) = timing.end().expect("reported");
+        assert_eq!(over, Over::Write);
+    }
+}

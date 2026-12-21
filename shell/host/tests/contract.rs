@@ -1375,61 +1375,6 @@ fn an_output_with_no_size_gets_no_node_and_no_warning() {
 
 // ---- the cost of a turn ------------------------------------------------------------------------------------------------
 
-fn slow_turn_warnings(rig: &Rig) -> Vec<String> {
-    rig.logs
-        .borrow()
-        .iter()
-        .filter(|(level, text)| *level == Level::Warn && text.contains("slow turn"))
-        .map(|(_, text)| text.clone())
-        .collect()
-}
-
-#[test]
-fn a_turn_that_spends_more_cpu_than_its_budget_is_logged_as_slow_with_where_it_went() {
-    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
-    let seen = Rc::new(RefCell::new(Seen::default()));
-    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
-    rig.shell.set_turn_budget(Duration::from_millis(5));
-    rig.start();
-    assert!(
-        slow_turn_warnings(&rig).is_empty(),
-        "the first paint of a bar is far under the budget"
-    );
-    // A frame that is due and takes 12 ms of CPU to paint.
-    seen.borrow_mut().due = Some(rig.now);
-    seen.borrow_mut().spin = Some(Duration::from_millis(12));
-    rig.turn();
-    let slow = slow_turn_warnings(&rig);
-    assert_eq!(slow.len(), 1, "one turn was slow: {slow:?}");
-    for field in [
-        "total_us=",
-        "cpu_us=",
-        "render_us=",
-        "layout_us=",
-        "paint_us=",
-        "compare_us=",
-        "write_us=",
-        "stage_us=",
-        "stage_calls=",
-        "painted=1",
-        "pixels=",
-    ] {
-        assert!(
-            slow[0].contains(field),
-            "the line says {field}: {}",
-            slow[0]
-        );
-    }
-    rig.now += Duration::from_millis(40);
-    seen.borrow_mut().due = Some(rig.now);
-    rig.turn();
-    assert_eq!(
-        slow_turn_warnings(&rig).len(),
-        1,
-        "the next, ordinary turn is not logged"
-    );
-}
-
 #[test]
 fn an_idle_turn_is_never_logged() {
     let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
