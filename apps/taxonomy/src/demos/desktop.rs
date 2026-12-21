@@ -702,6 +702,75 @@ pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", |
     ))
 })];
 
+// ---- The on-screen display ------------------------------------------------
+
+pub const OSD: &[Spec] = &[
+    Spec::forced("Volume, a muted volume and a microphone", || {
+        on_stage(
+            vstack(S4)
+                .child(osd_card(OsdReading::new(
+                    "audio-volume-medium-symbolic",
+                    "Speakers",
+                    0.63,
+                    1.0,
+                )))
+                .child(osd_card(OsdReading::new(
+                    "audio-volume-muted-symbolic",
+                    "Speakers",
+                    0.0,
+                    1.0,
+                )))
+                .child(osd_card(OsdReading::new(
+                    "microphone-sensitivity-medium-symbolic",
+                    "",
+                    0.63,
+                    1.0,
+                ))),
+        )
+    }),
+    Spec::forced(
+        "A status, an amplified level and an unavailable action",
+        || {
+            on_stage(
+                vstack(S4)
+                    .child(osd_card(OsdReading::status(
+                        "display-brightness-symbolic",
+                        "",
+                    )))
+                    .child(osd_card(OsdReading::new(
+                        "audio-volume-overamplified-symbolic",
+                        "Speakers",
+                        1.25,
+                        1.5,
+                    )))
+                    .child(osd_card(OsdReading::status(
+                        "action-unavailable-symbolic",
+                        "Brightness",
+                    ))),
+            )
+        },
+    ),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(osd_card(OsdReading::new(
+            "audio-volume-high-symbolic",
+            "Speakers",
+            0.8,
+            1.0,
+        )))
+    }),
+    Spec::forced("The lock screen's colours", || {
+        on_stage(
+            osd_card(OsdReading::new(
+                "audio-volume-high-symbolic",
+                "Speakers",
+                0.55,
+                1.0,
+            ))
+            .palette(bingux_ui::style::desktop::OsdPalette::session()),
+        )
+    }),
+];
+
 // ---- Menus ----------------------------------------------------------------
 
 /// A tray item's menu: plain rows, a ticked one, a submenu, a disabled one, two separators.

@@ -684,27 +684,12 @@ fn from_hsv(hue: f32, saturation: f32, value: f32, alpha: u8) -> Color {
 /// card and not over the fill, as the QML's does (a reference frame reads 65 where a line over
 /// the fill reads 70).
 pub(crate) fn card_frame(rect: Rect, tokens: &Tokens, radius: f32) -> Rect {
-    let stroke = |alignment: BorderAlignment, colour: Color| {
-        Border::new()
-            .width(BorderWidth {
-                top: 1.0,
-                right: 1.0,
-                bottom: 1.0,
-                left: 1.0,
-            })
-            .alignment(alignment)
-            .fill(colour)
-    };
-    let mut rect = rect
-        .corner_radius(radius)
-        .border(stroke(
-            BorderAlignment::Inner,
-            DeskPaint::Outline.color(tokens),
-        ))
-        .border(stroke(
-            BorderAlignment::Outer,
-            DeskPaint::OuterOutline.color(tokens),
-        ));
+    let mut rect = outlined_frame(
+        rect,
+        radius,
+        DeskPaint::Outline.color(tokens),
+        Some(DeskPaint::OuterOutline.color(tokens)),
+    );
     if !tokens.reduce_transparency {
         for layer in POPUP_SHADOW {
             rect = rect.shadow(
@@ -719,4 +704,83 @@ pub(crate) fn card_frame(rect: Rect, tokens: &Tokens, radius: f32) -> Rect {
         }
     }
     rect
+}
+
+/// `rect` rounded by `radius` with a 1 px line of `inner` just inside its edge and, when `outer` is
+/// given, a 1 px stroke of it just outside: a card with no shadow (`OsdCard.qml` and its
+/// `PanelOutline`). Paints no fill, as [`card_frame`] does not.
+pub(crate) fn outlined_frame(rect: Rect, radius: f32, inner: Color, outer: Option<Color>) -> Rect {
+    let stroke = |alignment: BorderAlignment, colour: Color| {
+        Border::new()
+            .width(BorderWidth {
+                top: 1.0,
+                right: 1.0,
+                bottom: 1.0,
+                left: 1.0,
+            })
+            .alignment(alignment)
+            .fill(colour)
+    };
+    let rect = rect
+        .corner_radius(radius)
+        .border(stroke(BorderAlignment::Inner, inner));
+    match outer {
+        Some(outer) => rect.border(stroke(BorderAlignment::Outer, outer)),
+        None => rect,
+    }
+}
+
+/// The colours of an OSD card (`OsdCard.qml`'s `color`, `ink`, `inkMuted`, `accent`, `tileColor`
+/// and `trackColor`, and the outline). The desktop's are the shell's tokens; the lock screen's
+/// (`SessionOsd.qml:85-92`) are a translucent black with white ink, because its wallpaper is
+/// arbitrary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OsdPalette {
+    /// The fill of the card, and of the notch at the normal level of an amplified bar.
+    pub surface: Color,
+    /// The 1 px line inside the card's edge.
+    pub outline: Color,
+    /// The 1 px stroke outside it (`PanelOutline`), none on the lock screen.
+    pub outer_outline: Option<Color>,
+    /// The title and the percentage.
+    pub ink: Color,
+    /// The detail line and a muted or unavailable icon.
+    pub muted: Color,
+    /// A live icon and the filled part of the bar.
+    pub accent: Color,
+    /// The tile behind the icon.
+    pub tile: Color,
+    /// The bar's track.
+    pub track: Color,
+}
+
+impl OsdPalette {
+    /// The desktop's: `Theme.popupSurface`, `outline`, `panelOuterOutline`, `text`, `muted`,
+    /// `accent`, `elevated`, and `outline` again for the track.
+    pub fn desktop(tokens: &Tokens) -> Self {
+        Self {
+            surface: DeskPaint::Popup.color(tokens),
+            outline: DeskPaint::Outline.color(tokens),
+            outer_outline: Some(DeskPaint::OuterOutline.color(tokens)),
+            ink: DeskPaint::Text.color(tokens),
+            muted: DeskPaint::Muted.color(tokens),
+            accent: tokens.accent,
+            tile: DeskPaint::Elevated.color(tokens),
+            track: DeskPaint::Outline.color(tokens),
+        }
+    }
+
+    /// The lock screen's (`SessionOsd.qml:85-92`).
+    pub fn session() -> Self {
+        Self {
+            surface: rgba(0.0, 0.0, 0.0, 0.42),
+            outline: rgba(1.0, 1.0, 1.0, 0.16),
+            outer_outline: None,
+            ink: rgba(1.0, 1.0, 1.0, 1.0),
+            muted: rgba(1.0, 1.0, 1.0, 0.72),
+            accent: rgba(1.0, 1.0, 1.0, 1.0),
+            tile: rgba(1.0, 1.0, 1.0, 0.12),
+            track: rgba(1.0, 1.0, 1.0, 0.22),
+        }
+    }
 }

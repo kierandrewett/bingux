@@ -58,6 +58,7 @@ mod core;
 mod damage;
 mod keys;
 mod popup;
+mod shared;
 #[cfg(all(test, feature = "testing"))]
 mod tests;
 
@@ -77,6 +78,7 @@ pub use crate::popup_windows::place::{
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
 pub use core::prepare_thread;
+pub use shared::Shared;
 
 /// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per
 /// occurrence: layout of the tree, painting into the buffer, and comparing the buffer with the last frame's for damage.

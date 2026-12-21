@@ -444,6 +444,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-osd"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+]
+
+[[package]]
 name = "bingux-shell-wallpaper"
 version = "0.1.0"
 dependencies = [

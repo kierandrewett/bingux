@@ -4679,6 +4679,7 @@ Four rules hold for all of them:
 | `seek_slider` | `SeekSlider.qml:1-175` | `Dim::Control`, `Box5`, `SliderTrack`, `SliderTrackActive`, `SliderThumb`, `DeskPaint::{Outline, SliderWarning}` | 36 px row, track 6 px (8 px in use) over 120 ms, handle 20, thumb 16 at 130 % (110 % pressed), preview at 32 %, boost zone and marker |
 | `session_slider` | `SessionSlider.qml:1-136` | `Dim::Box5`, `Box1`, `SliderThumb`, `Paint::Track` | 20 px row, 4 px track at 22 %, 16 px handle, 15 px labels, keys by `step`, Page keys by a tenth |
 | `animated_count` | `AnimatedCount.qml:1-89` | `DeskMotion`, `TextSize::Dense`, `DESK_TEXT_STRONG` | 12 px semibold, `99+`, rolls through each value of a change up to 5 at `max(70, 180 / n)` ms, one 180 ms roll beyond |
+| `osd_card` | `OsdCard.qml:1-199` | `Desk::OSD_HEIGHT`, `Desk::SHELL_RADIUS`, `Dim::DeskOsd`, `DeskMotion::OsdLevel`, `OsdPalette` | 360 by 100 card: 48 px tile, title and detail from the icon's name, rolling percentage, 8 px bar with a notch above a maximum of 1; `ChromeDraw::Host` leaves the outline ring clear; `OsdPalette::session()` is the lock screen's white-on-black |
 | `animated_number` | `RollingNumber.qml:1-143` | `ROLL_MS` | already in `motion`: 140 ms out cubic per digit |
 | `marquee_text` | `MarqueeText.qml:1-126` | `DeskMotion::{MarqueeDwell, MarqueeRest}` | 500 ms dwell, 32 px a second, 32 px gap, 800 ms rest, 12 px edge fade |
 | `popup_card`, `PopupChrome` | `ShellPopup.qml:1-298`, `PanelOutline.qml:1-28`, `PopupShadow.qml:1-61` | `Desk::CARD_RADIUS`, `space::POPUP_PAD`, `Dim::DeskPopup`, `POPUP_SHADOW` | radius 20, padding 16, width 320, outline and 1 px outside stroke, shadow layers (18, 64, 8, .38), (8, 24, 2, .26), (2, 6, 0, .32), open 160 ms from 0.9, close 120 ms |
@@ -6123,6 +6124,10 @@ has a surface but no window system to hand Freya: a Gnoblin plugin drawing into 
 (`design/shell.md`). An `EmbedRoot` mounts what an application's window root mounts (the tokens,
 `OverlayHost` with its menus, dialogs and tooltips, the keyboard navigation of the root) and
 the host forwards its input to it.
+
+State the host owns reaches the tree through `embed::Shared<T>`: the host keeps one and `set`s it, the root's `app`
+closure holds a clone and reads it with `use_value()` (a hook, called on every render), and the next `tick` renders the root
+again. An equal value renders nothing. The OSD plugin feeds its card this way.
 
 ### Features
 

@@ -405,7 +405,11 @@ impl Component for DeskIconButton {
             }
         });
         // `IconButton.qml:51`: a disabled glyph is `Theme.muted`; the button is not dimmed.
-        let ink = if enabled { DeskPaint::Text } else { DeskPaint::Muted };
+        let ink = if enabled {
+            DeskPaint::Text
+        } else {
+            DeskPaint::Muted
+        };
         let glyph = rect().scale(scale).child(
             symbolic_icon(self.icon.clone())
                 .size(IconSize::Control)
