@@ -1097,11 +1097,106 @@ fn a_shared_value_the_host_writes_renders_the_root_again() {
     assert!(!damage.is_empty(), "a new value renders");
     assert_ne!(dark, pixels);
     drop(root);
-    assert!(shared.set(false), "a value is still settable with no reader");
+    assert!(
+        shared.set(false),
+        "a value is still settable with no reader"
+    );
 }
 
 #[test]
 fn preparing_the_thread_is_harmless_to_repeat_and_to_follow_with_a_root() {
     prepare_thread();
     prepare_thread();
+}
+
+/// KNOWN FAILURE, not fixed yet: a root whose host turns only when asked never finishes a motion that starts after the
+/// root's first frame. In the OSD plugin (a session on the box, 2026-12) a card given a second reading showed the first
+/// reading's percentage for good and its bar never slid; the shell's turns stopped after two frames, with no wake after the
+/// frame that should have let the animation take its first step. A host that ticks every 16 ms whatever happens (see
+/// `a_shared_value_the_host_writes_renders_the_root_again` and the loop of `settle`) never sees it. Remove `ignore` when the
+/// root keeps asking its host for turns until its motion has ended.
+///
+/// What a plugin that keeps one card for every reading does: the host writes a new reading into a
+/// `Shared` value and the root, drawn on the host's frame clock, gets to the new count and the new
+/// bar once the motion is over. Nothing is shown before the first reading, and a change that comes
+/// while the card is on show slides the bar.
+#[test]
+#[ignore = "known failure: a motion that starts after the first frame stalls under a host that turns only when asked"]
+fn a_card_that_is_given_a_new_reading_shows_it_when_its_motion_ends() {
+    use crate::desktop::{ChromeDraw, OsdReading, desktop_scope, osd_card};
+
+    #[derive(Clone, PartialEq)]
+    struct Face {
+        reading: Option<OsdReading>,
+        slide: bool,
+    }
+    let reading = |icon: &str, level: f64| OsdReading::new(icon, "Speakers", level, 1.0);
+    let shared = Shared::new(Face {
+        reading: None,
+        slide: false,
+    });
+    let reader = shared.clone();
+    let mut root = EmbedRoot::new(
+        move || {
+            let face = reader.use_value();
+            match face.reading {
+                None => rect().into_element(),
+                Some(reading) => desktop_scope(
+                    osd_card(reading)
+                        .draw(ChromeDraw::Host)
+                        .animate_level(face.slide),
+                )
+                .into_element(),
+            }
+        },
+        (360.0, 100.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    let shows = |root: &EmbedRoot, text: &str| root.core.labels().iter().any(|label| label == text);
+
+    // A host that turns only when asked, as the shell does: when the root woke it, or a frame is due. Each turn
+    // ticks the root and draws a frame, which has damage or not. Returns the frames that had something to draw.
+    let woken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    root.set_waker({
+        let woken = woken.clone();
+        move || woken.store(true, std::sync::atomic::Ordering::SeqCst)
+    });
+    let mut frames = |root: &mut EmbedRoot, count: usize| {
+        let mut drawn = 0;
+        for _ in 0..count {
+            let now = Instant::now();
+            let asked = woken.swap(false, std::sync::atomic::Ordering::SeqCst);
+            if asked || root.next_frame_due().is_some_and(|due| due <= now) {
+                root.tick(now);
+                if !root.render(&mut pixels).is_empty() {
+                    drawn += 1;
+                }
+            }
+            std::thread::sleep(FRAME);
+        }
+        drawn
+    };
+
+    shared.set(Face {
+        reading: Some(reading("audio-volume-low-symbolic", 0.2)),
+        slide: false,
+    });
+    frames(&mut root, 25);
+    assert!(shows(&root, "20%"), "the first reading: {:?}", root.core.labels());
+
+    // A change while the card is on show: the bar slides and the count rolls over several frames.
+    shared.set(Face {
+        reading: Some(reading("audio-volume-high-symbolic", 0.9)),
+        slide: true,
+    });
+    let drawn = frames(&mut root, 25);
+    assert!(
+        shows(&root, "90%") && !shows(&root, "20%"),
+        "{:?}: the count shows the new reading",
+        root.core.labels()
+    );
+    assert!(drawn >= 4, "the bar and the count move over several frames, {drawn} were drawn");
 }
