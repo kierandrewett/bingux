@@ -387,7 +387,9 @@ def test_the_wheel_scrolls_a_column_of_toasts_taller_than_the_output(start):
     wait_count(session, len(lines))
     # The history knows a toast before its window is on screen: wait for the column to fill the output's height.
     session.wait_until(lambda: session.capture().changed_fraction(base, COLUMN, tolerance=12) > 0.3, 60, "the column of toasts to be drawn")
-    session.move(1700, 400)
+    # The pointer goes on a toast (the gaps between toasts are not part of any window).
+    left, top, right, bottom = cards(session.settled(COLUMN), base)[1]
+    session.move((left + right) // 2, (top + bottom) // 2)
     before = session.settled(COLUMN)
     save(before, session, "column-top")
     session.scroll(1)
