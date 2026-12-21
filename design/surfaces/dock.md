@@ -106,7 +106,7 @@ fill, a white outline at 11 % inside the edge, a black stroke outside it, the bl
   to their cells over 260 ms, out cubic, the labels and dots coming in over the last 30 %; the card fades in over 120 ms and out
   over 170 ms. Under reduced motion (software rendering) everything is at once.
 - **Pointer**: a click on an app opens or focuses it as a click on its tile would, and closes the card. 8 px of drag with the button
-  down carries it (it is drawn at 30 % in its cell and an icon of 1.08 follows the pointer): over the card it settles into the cell
+  down carries it (it is drawn at 30 % in its cell and an icon of 1.08 follows the pointer, at 0.8 once it is outside the card; the icon is a free card of its own over the whole output, `DockFolderPopup.qml:281-293`, so it is not cut at the card's edge): over the card it settles into the cell
   under the pointer, a side of the card (34 px) turns the page every 550 ms, and outside it ("Release to take out of the folder"
   replaces the count) the apps' drop lands where `finishMemberDrag` says (on another folder's tile it joins that folder, on the
   dock's row it takes that place, anywhere else it goes just after its folder). A press on the grid that is not on an app and a
@@ -174,8 +174,11 @@ Each is a decision or a gap; none is hidden.
   export's `latest`). The close button and the buttons call `bingux.notifications.dismiss` and `bingux.notifications.invoke`; a
   click on a card with something to do invokes `default` and closes the menu. The cards are one list (`notification_list`) 8 px apart in
   a viewport of at most 320 px that scrolls, as `DockNotifications.qml:35` does; the menu does not grow with them. A small picture
-  stretches a short card to the header, the gap and the picture (`NotificationStack.qml:539`). The QML fades the list's bottom edge
-  while there is more under it (a masked layer, off under software rendering); the list shows a scroll bar and no fade.
+  stretches a short card to the header, the gap and the picture (`NotificationStack.qml:539`). While there is more under the fold, and the palette is not the flat one of software
+  rendering, the list's bottom 64 px fade (`NotificationStack.qml:346-380`: a mask whose alpha runs from 1 to `1 - bottomFade`
+  through `smoothstep`; `layer.enabled` is off under the QML's software rendering). The engine has no mask layer, so the fade is
+  the menu's surface (`DeskPaint::Popup`) painted over the foot with the alpha the mask takes away; where the QML lets the glass
+  show through the cards, the surface lies over them instead.
 - The window-actions menu offers Restore or Minimise, Maximise, Fullscreen, "Move to <workspace>" for every other workspace (when
   there is more than one) and Close. The "..." button of a window row opens it at the button's place as the layout
   arithmetic gives it, within a few pixels of the QML's (the menu component does not report where a row's button is).

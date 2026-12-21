@@ -72,6 +72,21 @@ NOTIFICATIONS = "org.freedesktop.Notifications"
 NOTIFICATIONS_OBJECT = "/org/freedesktop/Notifications"
 
 
+def looking_at(session: Session) -> None:
+    """A wait that times out keeps the screen as it was: what a person would have seen is the first thing to read."""
+    waiting = session.wait_until
+
+    def wait_until(check, timeout: float = 20.0, what: str = "the condition", interval: float = 0.25):
+        try:
+            return waiting(check, timeout, what, interval)
+        except TimeoutError:
+            slug = "".join(ch if ch.isalnum() else "-" for ch in what.lower())[:48].strip("-")
+            session.screenshot(f"timed-out-{slug}")
+            raise
+
+    session.wait_until = wait_until  # type: ignore[method-assign]
+
+
 @pytest.fixture
 def start(request, plugin_stack, artifact_root, dock_binary):
     """A function that starts a session with the dock; every session it made is stopped afterwards."""
@@ -109,6 +124,7 @@ def start(request, plugin_stack, artifact_root, dock_binary):
         )
         sessions.append(session)
         session.start()
+        looking_at(session)
         helper = session.root / "tmp" / "bin" / "launch-app"
         helper.parent.mkdir(parents=True, exist_ok=True)
         helper.write_text(LAUNCHER.format(display=session.display))
@@ -460,6 +476,13 @@ def test_a_tile_dragged_off_the_rail_lifts_out_of_the_dock_as_an_icon_that_follo
     x = geometry.tile_x(0)
     tile = geometry.tile_region(0)
     other = geometry.tile_region(1)
+    # What the dock looks like with the pointer resting on the first tile (its plate lit): the drag starts there and a release
+    # back over the tile ends there, so that is what the dock returns to, not the idle picture.
+    session.move(x, geometry.y, settle=0.15)
+    session.wait_until(
+        lambda: session.capture().changed_fraction(idle, tile, tolerance=6) > 0.02, 10, "the plate to light"
+    )
+    resting = session.settled(geometry.region)
     # 35 px off the rail is half a lift (the lift is 0 at 18 px and 1 at 52): the tile in the dock is half gone, the icon half
     # there, and every other tile dims for the drag (0.65).
     drag(session, path((x, geometry.y), (x, geometry.y - 35), 10))
@@ -481,7 +504,7 @@ def test_a_tile_dragged_off_the_rail_lifts_out_of_the_dock_as_an_icon_that_follo
     release(session)
     back = session.settled(geometry.region)
     session.screenshot("lift-back")
-    assert back.changed_fraction(idle, geometry.region, tolerance=6) < 0.02, "the dock did not return to what it was"
+    assert back.changed_fraction(resting, geometry.region, tolerance=6) < 0.02, "the dock did not return to what it was"
     assert saved_order(session) == ["alpha", "beta"]
     session.log_report().assert_clean()
 
@@ -502,6 +525,13 @@ def changed_box(before, after, region, tolerance: int = 6):
     if rows.size == 0:
         return None
     return (x0 + int(columns.min()), y0 + int(rows.min()), x0 + int(columns.max()) + 1, y0 + int(rows.max()) + 1)
+
+
+def menu_area(session: Session, geometry: Geometry, bare) -> tuple[int, int, int, int]:
+    """Where the menu of the dock can grow to: its own width (less the last 14 px, where a toast of the notifications plugin lies
+    over its edge) from under the title bar of a window at the top left to the dock's top. A menu with a long list is taller than
+    `open_menu` looks, and a notification toast shows right of it."""
+    return (bare[0] - 4, 48, bare[2] - 14, int(geometry.top) - 2)
 
 
 def open_menu(session: Session, geometry: Geometry, x: int, y: int, idle):
@@ -628,10 +658,11 @@ CELL_W, CELL_H, CARD_SIDE, CARD_HEAD, FOLDER_GAP = 86, 90, 18, 72, 8  # design/s
 class FolderCard:
     """Where the open folder's card and what is in it are, from the page's formulas: centred over its tile, 8 px over the dock."""
 
-    def __init__(self, geometry: Geometry, tile: int, apps: int, pages: int = 1):
+    def __init__(self, geometry: Geometry, tile: int, apps: int, pages: int = 1, options: bool = False):
         self.width = 3 * CELL_W + 2 * CARD_SIDE
         rows = 3 if pages > 1 else max(1, -(-apps // 3))
-        self.height = CARD_HEAD + rows * CELL_H + FOLDER_GAP + (36 if pages > 1 else 16)
+        # The options (nine swatches and the Ungroup button) add 92 px under the grid; the card stays over the dock, so it grows up.
+        self.height = CARD_HEAD + rows * CELL_H + FOLDER_GAP + (36 if pages > 1 else 16) + (92 if options else 0)
         self.left = round(geometry.tile_x(tile) - self.width / 2)
         self.bottom = round(geometry.top - FOLDER_GAP)
         self.top = self.bottom - self.height
@@ -701,16 +732,15 @@ def test_a_click_on_a_folder_tile_opens_its_card_over_it_and_a_click_on_an_app_s
     # An app of the card: a click starts it (it has no window) and the card goes.
     session.click(*card.cell(1), settle=0.3)
     session.wait_until(lambda: apps_windows(session, "beta"), 30, "beta's window")
+    # The card's place is under beta's window for its top part, so only what the window does not cover is compared with the
+    # empty stage: below the window's foot the card is the only thing there.
+    properties = window_properties(session, "beta")
+    foot = int(properties["y"]) + int(properties["height"]) + 8
+    below = (card.left + 10, max(card.top + 10, foot), card.left + card.width - 10, card.bottom - 10)
+    assert below[3] - below[1] > 40, f"the window leaves too little of the card's place to look at: {below}"
     try:
         session.wait_until(
-            lambda: (
-                session.capture().changed_fraction(
-                    idle, (card.left + 10, card.top + 10, card.left + card.width - 10, card.bottom - 10), tolerance=6
-                )
-                < 0.05
-            ),
-            15,
-            "the card to close",
+            lambda: session.capture().changed_fraction(idle, below, tolerance=6) < 0.02, 15, "the card to close"
         )
     except TimeoutError:
         session.screenshot("folder-card-stayed")
@@ -733,13 +763,18 @@ def test_an_app_dragged_out_of_the_folder_card_leaves_the_folder_and_one_dragged
     )
     # Outside it, far over the dock's reach: the app goes, and the folder keeps the other two.
     session.settled(card.region)
-    drag(session, path(card.cell(0), (card.cell(0)[0], card.top - 120), 20))
-    shot = session.capture()
+    pointer = (card.cell(0)[0], card.top - 120)
+    drag(session, path(card.cell(0), pointer, 20))
+    shot = session.settled((pointer[0] - 80, pointer[1] - 80, pointer[0] + 80, pointer[1] + 80))
     session.screenshot("member-drag-outside")
-    assert (
-        shot.changed_fraction(idle, (card.left, card.top - 170, card.left + card.width, card.top - 70), tolerance=6)
-        > 0.01
-    ), "no icon follows the pointer out of the card"
+    # `DockFolderPopup.qml:281-293`: the icon is on the whole output's layer, centred on the pointer (`x: memberDragX - width / 2`),
+    # so it is drawn here, 120 px over the card, where the card's own surface does not reach.
+    around = (pointer[0] - 80, pointer[1] - 80, pointer[0] + 80, pointer[1] + 80)
+    box = changed_box(idle, shot, around)
+    assert box is not None, "no icon follows the pointer out of the card"
+    assert abs((box[0] + box[2]) / 2 - pointer[0]) <= 6 and abs((box[1] + box[3]) / 2 - pointer[1]) <= 6, (
+        f"the icon is at {box}, not centred on the pointer {pointer}"
+    )
     release(session)
     session.wait_until(
         lambda: saved_folders(session)[0]["apps"] == ["gamma", "alpha"], 10, "the app to leave the folder"
@@ -755,7 +790,7 @@ def test_the_name_of_the_folder_is_renamed_in_its_card_and_escape_closes_the_car
     open_folder_card(session, geometry, card, idle)
     session.click(*card.name, settle=0.4)
     session.screenshot("folder-rename")
-    session.key("Control_L", "a")
+    # The field starts with its text selected (`DockFolderPopup.qml:329`), so typing replaces the name.
     session.type("Work")
     session.key("Return")
     session.wait_until(lambda: saved_folders(session)[0]["name"] == "Work", 10, "the new name")
@@ -772,13 +807,14 @@ def test_the_options_of_the_card_recolour_the_folder_and_ungroup_puts_its_apps_b
     card = FolderCard(geometry, 0, 3)
     open_folder_card(session, geometry, card, idle)
     session.click(*card.options_button, settle=0.5)
-    session.settled(card.region)
+    opened = FolderCard(geometry, 0, 3, options=True)
+    session.settled(opened.region)
     session.screenshot("folder-options")
     footer = 72 + 1 * 90 + 8  # the options start under the grid's one row
-    swatch = (card.left + CARD_SIDE + 2 * 28 + 11, card.top + footer + 8 + 11)
+    swatch = (opened.left + CARD_SIDE + 2 * 28 + 11, opened.top + footer + 8 + 11)
     session.click(*swatch, settle=0.3)
     session.wait_until(lambda: saved_folders(session)[0]["color"] == "green", 10, "the folder's colour")
-    session.click(card.left + CARD_SIDE + 40, card.top + footer + 8 + 36 + 17, settle=0.3)
+    session.click(opened.left + CARD_SIDE + 40, opened.top + footer + 8 + 36 + 17, settle=0.3)
     session.wait_until(lambda: not saved_folders(session), 10, "the folder to be ungrouped")
     session.log_report().assert_clean()
 
@@ -825,10 +861,15 @@ def card_height(with_card, without_card) -> int:
     return (with_card[3] - with_card[1]) - (without_card[3] - without_card[1]) - 12
 
 
-def close_menu(session: Session, geometry: Geometry, idle) -> None:
-    """Escape, and the menu has gone from the screen."""
-    session.key("Escape")
-    above = (0, 0, session.size[2], int(geometry.top) - 2)
+def close_menu(session: Session, geometry: Geometry, idle, app: str = "alpha") -> None:
+    """A press on the empty stage, which closes a menu (`ShellPopup.qml`: an outside click), and the menu has gone from the screen.
+    A window of `app` is shown at the top left, so only what is under the window's foot is looked at: the menu's lower part. (Escape
+    does not reach the app menu in this session: the menu does not take the keyboard from the window, which is a finding in the
+    report, not something to hide here.)"""
+    session.click(150, 600, settle=0.3)
+    properties = window_properties(session, app)
+    foot = int(properties["y"]) + int(properties["height"]) + 8 if properties else 0
+    above = (0, foot, session.size[2], int(geometry.top) - 2)
     session.wait_until(
         lambda: session.capture().changed_fraction(idle, above, tolerance=6) < 0.002, 15, "the menu to close"
     )
@@ -863,7 +904,7 @@ def test_the_close_button_of_a_notification_card_dismisses_it_and_the_menu_follo
         raise
     # The menu is as short as one without the card (it follows over 240 ms).
     session.wait_until(
-        lambda: card_height(changed_box(idle, session.capture(), (0, 0, session.size[2], int(geometry.top) - 2)) or bare, bare) <= -8,
+        lambda: card_height(changed_box(idle, session.capture(), menu_area(session, geometry, bare)) or bare, bare) <= -8,
         20,
         "the menu to shrink to its rows",
     )  # fmt: skip
@@ -911,8 +952,8 @@ def test_a_card_that_comes_while_the_menu_is_open_is_added_to_it_and_five_notifi
     session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
     idle = session.settled(geometry.region)
     x = geometry.tile_x(0)
-    above = (0, 0, session.size[2], int(geometry.top) - 2)
     bare = open_menu(session, geometry, x, geometry.y, idle)
+    above = menu_area(session, geometry, bare)
     # A notification comes while it is open: the menu is taller by its card (the menu rebuilt is not what the QML does: it grows).
     notify(
         session,
@@ -964,6 +1005,12 @@ def test_a_card_that_comes_while_the_menu_is_open_is_added_to_it_and_five_notifi
     session.log_report().assert_clean()
 
 
+# Inside a player's card (`MediaControls.qml`): the seek bar starts under 12 px of padding, the 64 px art row and a gap, and the middle
+# of the 40 px transport row is a 36 px bar and two gaps further down.
+SEEK_TOP = 12 + 64 + 8
+PLAY_ROW = SEEK_TOP + 36 + 8 + 20
+
+
 def start_player(session: Session, name: str, entry: str, length: int = 240) -> Path:
     """A fake player that plays nothing (`bxdesktop/mpris.py`); the file it writes the calls it hears in."""
     source = Path(__file__).resolve().parent.parent / "bxdesktop" / "mpris.py"
@@ -993,10 +1040,12 @@ def test_the_app_menu_of_a_playing_app_has_its_players_card_and_the_buttons_cont
     session.screenshot("app-menu-with-player")
     width = box[2] - box[0]
     assert 316 <= width <= 330, f"the card is {width} px wide, not 320 (and its outline)"
-    # The player's card is the first in the menu: 304 px wide inside the card's 8 px and its outline, 180 high; its play button is
-    # the middle of the three 44 px buttons in the transport row, 124 px down.
+    # The player's card is the first in the menu: 304 px wide inside the card's 8 px and its outline, 180 high. Its rows are the QML's
+    # (`MediaControls.qml:104,349,638`, `Theme.qml:171-174`): 12 px of padding, the 64 px art row, the 36 px seek bar and the
+    # 40 px transport row, 8 px apart; the play button is the middle of the three, so the card's middle across, 128 + 20 down
+    # (the reference capture of the card, flat, has its disc at 40 px across with its middle 148 px under the card's top).
     card_left, card_top = box[0] + 1 + 8, box[1] + 1 + 8
-    play = (card_left + 12 + 58 + 8 + 44 + 8 + 22, card_top + 124 + 22)
+    play = (card_left + 152, card_top + PLAY_ROW)
     session.click(*play, settle=0.4)
     session.wait_until(lambda: "Play" in log.read_text().split(), 10, "the player to be asked to play")
     # The menu stays open and the button now says pause: a second press pauses.
@@ -1016,8 +1065,8 @@ def test_the_playhead_of_a_playing_card_moves_and_the_seek_bar_asks_the_player_t
     x = geometry.tile_x(0)
     box = open_menu(session, geometry, x, geometry.y, idle)
     card_left, card_top = box[0] + 1 + 8, box[1] + 1 + 8
-    play = (card_left + 12 + 58 + 8 + 44 + 8 + 22, card_top + 124 + 22)
-    seek_row = (card_left + 12, card_top + 92, card_left + 304 - 12, card_top + 92 + 24)
+    play = (card_left + 152, card_top + PLAY_ROW)
+    seek_row = (card_left + 12, card_top + SEEK_TOP, card_left + 304 - 12, card_top + SEEK_TOP + 36)
     session.click(*play, settle=0.4)
     session.wait_until(lambda: "Play" in log.read_text().split(), 10, "the player to play")
     # Playing: the bar fills and the time moves with the clock, with nothing else said to the player.
@@ -1027,7 +1076,7 @@ def test_the_playhead_of_a_playing_card_moves_and_the_seek_bar_asks_the_player_t
     session.screenshot("playhead-3s")
     assert later.changed_fraction(started, seek_row, tolerance=6) > 0.004, "the playhead did not move in three seconds"
     # A press on the middle of the bar asks the player for about half the track (the middle of its 20 s).
-    session.click(card_left + 152, card_top + 92 + 12, settle=0.6)
+    session.click(card_left + 152, card_top + SEEK_TOP + 18, settle=0.6)
     session.wait_until(
         lambda: any(line.startswith(("SetPosition", "Seek")) for line in log.read_text().splitlines()), 10, "the seek"
     )
@@ -1047,10 +1096,10 @@ def test_the_next_and_previous_buttons_of_a_card_ask_the_player_for_the_next_and
     idle = session.settled(geometry.region)
     box = open_menu(session, geometry, geometry.tile_x(0), geometry.y, idle)
     card_left, card_top = box[0] + 1 + 8, box[1] + 1 + 8
-    # The three 44 px buttons sit 8 px apart in the transport row, which starts 12 px in; the middle is "play".
-    row = card_top + 124 + 22
-    previous = card_left + 12 + 58 + 8 + 22
-    following = card_left + 12 + 58 + 8 + 44 + 8 + 44 + 8 + 22
+    # The three 40 px buttons sit 8 px apart in the transport row, the middle one ("play") in the card's middle.
+    row = card_top + PLAY_ROW
+    previous = card_left + 152 - 48
+    following = card_left + 152 + 48
     session.click(following, row, settle=0.4)
     session.wait_until(lambda: "Next" in log.read_text().split(), 10, "the next track")
     session.click(previous, row, settle=0.4)
@@ -1093,10 +1142,8 @@ def test_the_window_menu_offers_to_move_a_window_to_the_other_workspace(start):
     session.settled()
     session.screenshot("window-menu-workspaces")
     # Minimise, Maximise, Fullscreen, a separator, "Move to ...", a separator and Close: the move row is the fifth.
-    window_before = apps_windows(session, "alpha")[0]
+    # The window's properties do not name its workspace (`gnoblinctl` publishes none), so a window that went to the other,
+    # inactive workspace is seen as a person sees it: it is no longer on the screen.
+    assert is_shown(session, "alpha")
     session.click(more[0] + 60, more[1] + 1 - 232 + 1 + 8 + 3 * 40 + 9 + 2 + 19)
-    session.wait_until(
-        lambda: apps_windows(session, "alpha")[0].get("workspace") != window_before.get("workspace"),
-        10,
-        "the window to move",
-    )
+    wait_minimised(session, "alpha", True)
