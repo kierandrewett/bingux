@@ -1,19 +1,22 @@
-//! A window's frame in the compositor's tree: its nodes, and applying what the [model](crate::model) asks of them.
+//! A window's frame in the compositor's tree: its bar, mounted by the shell host, its handles, and applying what the
+//! [model](crate::model) asks of them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use bingux_ui::shell::FrameMetrics;
+use bingux_shell_host::stage::Val as StageVal;
+use bingux_shell_host::{Handle as HostHandle, MountId, MountSpec, Nid};
+use bingux_ui::embed::Appearance;
 use gnoblin::stdlib::prelude::*;
 use gnoblin::stdlib::{ClientState, FrameInset};
-use gnoblin::tree::{Node, NodeId, Pixels, Value, Window};
+use gnoblin::tree::{Node, NodeId, Value, Window};
 use gnoblin::{Client, Gnoblin, Host, Subscription};
 
-use crate::gesture::{Bar, Closing};
-use crate::input;
+use crate::bar::Bar;
+use crate::gesture::{Bar as Gesture, Closing};
+use crate::input::{self, FrameSink};
 use crate::model::{Facts, FrameModel, Handle, Part, Prop, Update, Write};
-use crate::painter::Painter;
 use crate::turns::Turns;
 
 /// The tag that asks for a window to have no frame.
@@ -35,28 +38,27 @@ pub const FOLLOWED: [&str; 10] = [
 
 /// One window's frame.
 pub struct WindowFrame {
-    /// The bar: its picture is the fill, stretched over it.
-    pub bar: Node,
-    /// The title, on the bar, as wide as it shows.
-    pub title: Node,
-    /// The window buttons on the bar, in the order of [`bingux_ui::shell::FrameButton::ALL`].
-    pub buttons: Vec<Node>,
+    /// The plugin's side of the bar's root.
+    pub bar: Bar,
+    /// The bar's content as the shell host has it mounted.
+    pub mount: MountId,
+    /// The bar's node, once the host has made it.
+    pub node: Rc<Cell<Option<Nid>>>,
+    /// Properties of the bar's node written before the node existed, written when it does.
+    pub pending: Rc<RefCell<Vec<(&'static str, bool)>>>,
     /// The resize handles, in the order of [`Handle::ALL`].
     pub handles: Vec<Node>,
     pub model: FrameModel,
-    pub gesture: Bar,
+    pub gesture: Gesture,
+    /// Where the primary button last went down on the bar, in the bar's coordinates.
+    pub pressed_at: (f64, f64),
     pub closing: Closing,
     pub listening: Vec<Subscription>,
 }
 
 impl WindowFrame {
-    fn node(&self, part: Part) -> &Node {
-        match part {
-            Part::Bar => &self.bar,
-            Part::Title => &self.title,
-            Part::Button(at) => &self.buttons[at],
-            Part::Handle(at) => &self.handles[at],
-        }
+    fn handle_node(&self, at: usize) -> &Node {
+        &self.handles[at]
     }
 }
 
@@ -64,9 +66,8 @@ impl WindowFrame {
 pub struct Frames {
     pub g: Gnoblin,
     pub std: gnoblin::stdlib::Objects,
-    pub painter: Painter,
+    pub host: HostHandle,
     pub frames: HashMap<NodeId, WindowFrame>,
-    pub metrics: FrameMetrics,
     /// How far the handles reach outside a window, from the block of `config.kdl`.
     pub reach: f64,
     pub turns: Rc<Turns>,
@@ -118,78 +119,74 @@ pub fn sync(shared: &Shared, host: &Host, id: NodeId) -> gnoblin::Result<()> {
             let frame = build(shared, host, &window)?;
             shared.borrow_mut().frames.insert(id, frame);
         }
-        place(shared, &window)
+        place(shared, host, &window)
     })
 }
 
-/// Makes the nodes of a frame and listens to their input. What never changes with the window's size is written with the first
-/// update.
+/// Makes the bar's root and mounts it under the window, makes the handles, and listens to their input. The bar's own input goes
+/// through its root, by the sink.
 fn build(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<WindowFrame> {
     let id = window.id();
-    let bar = host.create_node("buffer")?;
-    bar.set("name", "titlebar")?;
+    let handle = shared.borrow().host.clone();
+    let sink = Rc::new(FrameSink::new(Rc::downgrade(shared), host.clone(), id));
+    let (bar, content) = Bar::new(
+        &window.title()?,
+        window.get_f64("width")? as f32,
+        sink,
+        handle.caps(),
+        Appearance::default(),
+    );
+    let chrome = f64::from(bar.chrome());
+    let node = Rc::new(Cell::new(None));
+    let pending: Rc<RefCell<Vec<(&'static str, bool)>>> = Rc::default();
+    let mut spec = MountSpec::new("titlebar", Nid(id.0), (window.get_f64("width")?, chrome));
     // The bar is a frame node from the start: it sits above the window's content, never over it.
-    bar.set("placement", "frame")?;
-    bar.insert_into(window, None)?;
+    spec.set = vec![
+        ("placement", StageVal::from("frame")),
+        ("x", StageVal::Num(0.0)),
+        ("y", StageVal::Num(-chrome)),
+    ];
+    {
+        let (node, pending, host) = (Rc::clone(&node), Rc::clone(&pending), host.clone());
+        spec.on_node = Some(Rc::new(move |made| {
+            node.set(Some(made));
+            for (key, value) in pending.borrow_mut().drain(..) {
+                if let Err(error) = host.node(NodeId(made.0)).set(key, value) {
+                    host.log(&format!(
+                        "window-frames: the bar's {key} was not written: {error}"
+                    ));
+                }
+            }
+        }));
+    }
+    let mount = handle.mount(spec, content);
     let mut listening = Vec::new();
-    {
-        let shared = Rc::clone(shared);
-        listening.push(host.on_node_event(&bar, move |host, event| {
-            let turns = Rc::clone(&shared.borrow().turns);
-            turns.run("bar", || input::on_bar(&shared, host, id, event))
-        })?);
-    }
-    {
-        let shared = Rc::clone(shared);
-        listening.push(
-            host.on_property_changed(&bar, "buffer_scale", move |host, _, _| {
-                let turns = Rc::clone(&shared.borrow().turns);
-                turns.run("scale", || place(&shared, &host.window(id)?))
-            })?,
-        );
-    }
-    // The title takes no input, so a press on it is a press on the bar.
-    let title = host.create_node("buffer")?;
-    title.set("name", "title")?;
-    title.insert_into(&bar, None)?;
-    let mut buttons = Vec::new();
-    for button in bingux_ui::shell::FrameButton::ALL {
-        let node = host.create_node("buffer")?;
-        node.set("name", "window-button")?;
-        node.insert_into(&bar, None)?;
-        let shared = Rc::clone(shared);
-        listening.push(host.on_node_event(&node, move |host, event| {
-            let turns = Rc::clone(&shared.borrow().turns);
-            turns.run("button", || {
-                input::on_button(&shared, host, id, button, event)
-            })
-        })?);
-        buttons.push(node);
-    }
     let mut handles = Vec::new();
-    for handle in Handle::ALL {
-        let node = host.create_node("node")?;
-        node.set("name", "resize-handle")?;
-        node.set("input_mode", "capture")?;
+    for which in Handle::ALL {
+        let made = host.create_node("node")?;
+        made.set("name", "resize-handle")?;
+        made.set("input_mode", "capture")?;
         // The handle lies outside the window, over whatever is beside it: it gives way to any window there.
-        node.set("yield_to_windows", true)?;
-        node.insert_into(window, None)?;
+        made.set("yield_to_windows", true)?;
+        made.insert_into(window, None)?;
         let shared = Rc::clone(shared);
-        listening.push(host.on_node_event(&node, move |host, event| {
+        listening.push(host.on_node_event(&made, move |host, event| {
             let turns = Rc::clone(&shared.borrow().turns);
             turns.run("handle", || {
-                input::on_handle(&shared, host, id, handle, event)
+                input::on_handle(&shared, host, id, which, event)
             })
         })?);
-        handles.push(node);
+        handles.push(made);
     }
     Ok(WindowFrame {
         bar,
-        title,
-        buttons,
+        mount,
+        node,
+        pending,
         handles,
         model: FrameModel::new(),
-        gesture: Bar::new(),
+        gesture: Gesture::new(),
+        pressed_at: (0.0, 0.0),
         closing: Closing::default(),
         listening,
     })
@@ -197,8 +194,12 @@ fn build(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<Windo
 
 /// Takes the frame of the window `id` away.
 pub fn forget(shared: &Shared, id: NodeId) {
-    let Some(frame) = shared.borrow_mut().frames.remove(&id) else {
-        return;
+    let (frame, handle) = {
+        let mut frames = shared.borrow_mut();
+        let Some(frame) = frames.frames.remove(&id) else {
+            return;
+        };
+        (frame, frames.host.clone())
     };
     for subscription in frame.listening {
         // A subscription of a node that went with its window is already gone.
@@ -208,11 +209,7 @@ pub fn forget(shared: &Shared, id: NodeId) {
     for node in frame.handles {
         let _ = node.destroy();
     }
-    for node in frame.buttons {
-        let _ = node.destroy();
-    }
-    let _ = frame.title.destroy();
-    let _ = frame.bar.destroy();
+    handle.unmount(frame.mount);
 }
 
 /// Tells the window's layout how much room the frame takes above it.
@@ -230,38 +227,41 @@ pub fn write_inset(shared: &Shared, id: NodeId, top: f64) -> gnoblin::Result<()>
     Ok(())
 }
 
-/// Places the frame's nodes from the window's size and state, and puts on them the pictures that changed (a resize paints none:
-/// see [`crate::model`]). Only what changed is written.
-pub fn place(shared: &Shared, window: &Window) -> gnoblin::Result<()> {
+/// Places the frame's nodes from the window's size and state, and tells the bar's root what it cannot know of the window (its
+/// title, whether it has the keyboard, whether it fills the output). Only what changed is written.
+pub fn place(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<()> {
     let id = window.id();
     let title = window.title()?;
+    let (focused, maximised) = (window.is_focused()?, window.is_maximised()?);
     let width = window.get_f64("width")?;
     let height = window.get_f64("height")?;
-    let facts_of = |scale: f64, reach: f64| -> gnoblin::Result<Facts> {
-        Ok(Facts {
-            title: title.clone(),
-            width,
-            height,
-            focused: window.is_focused()?,
-            maximised: window.is_maximised()?,
-            fullscreen: window.is_fullscreen()?,
-            tiled: window.is_tiled()?,
-            scale,
-            reach,
-        })
-    };
+    let (fullscreen, tiled) = (window.is_fullscreen()?, window.is_tiled()?);
     let mut guard = shared.borrow_mut();
     let frames = &mut *guard;
     let Some(frame) = frames.frames.get_mut(&id) else {
         return Ok(());
     };
-    let scale = frame.bar.get_f64("buffer_scale").unwrap_or(1.0).max(1.0);
-    let facts = facts_of(scale, frames.reach)?;
-    let metrics = frames.metrics;
-    let update = frame
-        .model
-        .update(&facts, &metrics, |title| metrics.title_width(title));
-    apply(frame, &mut frames.painter, &frames.turns, &update)?;
+    let changed = [
+        frame.bar.set_title(&title),
+        frame.bar.set_active(focused),
+        frame.bar.set_maximised(maximised || fullscreen),
+    ];
+    if changed.iter().any(|changed| *changed)
+        && let Some(node) = frame.node.get()
+    {
+        frames.host.repaint(node);
+    }
+    let facts = Facts {
+        width,
+        height,
+        fullscreen,
+        maximised,
+        tiled,
+        reach: frames.reach,
+        chrome: f64::from(frame.bar.chrome()),
+    };
+    let update = frame.model.update(&facts);
+    apply(frame, &frames.host, host, &update)?;
     drop(guard);
     match update.inset {
         Some(top) => write_inset(shared, id, top),
@@ -269,44 +269,33 @@ pub fn place(shared: &Shared, window: &Window) -> gnoblin::Result<()> {
     }
 }
 
-/// Writes the properties and puts the pictures an update names on the frame's nodes.
+/// Writes the properties an update names and gives the bar the size it asks for.
 fn apply(
     frame: &WindowFrame,
-    painter: &mut Painter,
-    turns: &Turns,
+    handle: &HostHandle,
+    host: &Host,
     update: &Update,
 ) -> gnoblin::Result<()> {
     for Write { part, key, value } in &update.writes {
-        let node = frame.node(*part);
-        match value {
-            Prop::Num(number) => node.set(key, *number)?,
-            Prop::Bool(flag) => node.set(key, *flag)?,
-            Prop::Text(text) => node.set(key, text.as_str())?,
-            Prop::Texts(texts) => node.set(key, Value::Texts(texts.clone()))?,
+        match (part, value) {
+            (Part::Handle(at), Prop::Num(number)) => frame.handle_node(*at).set(key, *number)?,
+            (Part::Handle(at), Prop::Bool(flag)) => frame.handle_node(*at).set(key, *flag)?,
+            (Part::Bar, Prop::Bool(flag)) => match frame.node.get() {
+                Some(node) => host.node(NodeId(node.0)).set(key, *flag)?,
+                None => frame.pending.borrow_mut().push((key, *flag)),
+            },
+            (Part::Bar, Prop::Num(_)) => {}
         }
     }
-    for (part, want) in &update.pictures {
-        let before = painter.stats().painted;
-        let picture = painter.picture(&want.part, want.size, want.scale);
-        if painter.stats().painted > before {
-            turns.painted();
-        }
-        let pixels = u64::from(picture.width) * u64::from(picture.height);
-        turns.write(pixels, || {
-            frame.node(*part).set_pixels(&Pixels {
-                width: picture.width,
-                height: picture.height,
-                rows: &picture.rows,
-                damage: &[],
-            })
-        })?;
+    if let Some(size) = update.bar {
+        handle.resize_mount(frame.mount, size);
     }
     Ok(())
 }
 
-/// What the frames are, read back from the tree: for each window its bar, title, buttons and handles as the compositor holds them.
-/// The export `window-frames::status` answers it, so that a session test can ask where a button is and what it is labelled without
-/// finding it in a picture.
+/// What the frames are, read back from the tree: for each window its bar, buttons and handles as the compositor and the bar's
+/// layout hold them. The export `window-frames::status` answers it, so that a session test can ask where a button is and what it
+/// is labelled without finding it in a picture.
 pub fn status(shared: &Shared, host: &Host) -> String {
     let frames = shared.borrow();
     let number = |node: &Node, key: &str| node.get_f64(key).ok();
@@ -325,12 +314,13 @@ pub fn status(shared: &Shared, host: &Host) -> String {
         .into_iter()
         .map(|(id, frame)| {
             let window = host.window(*id).ok();
+            let bar = frame.node.get().map(|node| host.node(NodeId(node.0)));
             serde_json::json!({
                 "window": id.0,
                 // The window's application id, which `gnoblinctl window list` shows too: how a test or a user finds a frame's window
                 // (the node's own id is not the `id` that list shows).
                 "app_id": window.as_ref().and_then(|window| window.get_text("app_id").ok()),
-                "title": frame.bar.get_text("label").ok(),
+                "title": frame.bar.title(),
                 "content": window.as_ref().map(|window| serde_json::json!({
                     "x": number(window, "x"),
                     "y": number(window, "y"),
@@ -340,27 +330,23 @@ pub fn status(shared: &Shared, host: &Host) -> String {
                 })),
                 "maximised": window.as_ref().and_then(|window| window.get_bool("maximised").ok()),
                 "minimised": window.as_ref().and_then(|window| window.get_bool("minimised").ok()),
-                "scale": number(&frame.bar, "buffer_scale"),
-                "bar": place(&frame.bar),
-                "title_node": place(&frame.title),
-                "buttons": frame.buttons.iter().map(|button| {
-                    let mut place = place(button);
-                    place["label"] = serde_json::json!(button.get_text("label").ok());
-                    place["tags"] = match button.get("tags") {
-                        Ok(Value::Texts(tags)) => serde_json::json!(tags),
-                        _ => serde_json::json!([]),
-                    };
-                    place
-                }).collect::<Vec<_>>(),
+                "scale": bar.as_ref().and_then(|bar| number(bar, "buffer_scale")),
+                "chrome": frame.bar.chrome(),
+                "bar": bar.as_ref().map(&place),
+                "buttons": frame.bar.buttons().into_iter().map(|button| serde_json::json!({
+                    "x": button.rect[0],
+                    "y": button.rect[1],
+                    "width": button.rect[2],
+                    "height": button.rect[3],
+                    "label": button.label,
+                })).collect::<Vec<_>>(),
                 "handles": frame.handles.iter().map(place).collect::<Vec<_>>(),
                 "closing": frame.closing == Closing::Fading,
             })
         })
         .collect();
-    let stats = frames.painter.stats();
     serde_json::json!({
         "frames": windows,
-        "painter": { "painted": stats.painted, "reused": stats.reused },
         "cursor": crate::seat(host).and_then(|seat| seat.get_text("cursor_shape").ok()).unwrap_or_default(),
     })
     .to_string()

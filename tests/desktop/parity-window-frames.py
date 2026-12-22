@@ -5,8 +5,9 @@ and a number (design/surfaces/window-frames.md, "Parity").
     BINGUX_SHELL_TARGET=... GNOBLIN_PREFIX=... python3 parity-window-frames.py OUT_DIR [--app PATH] [--renderer gles]
 
 For each colour scheme (dark, light) and each output scale (1, 2) it starts a session with only the plugin on, opens a bingux-ui
-program (`--app`, by default `bingux-taxonomy`) and a foot terminal titled as the program is, one over the other at the same width
-and x, and writes, for each state:
+program (`--app`: the `title_only` example of `crates/ui`, a window whose header is `HeaderBar::new(title).slim(true)` with the
+window buttons and nothing else) and a foot terminal titled as the program is, one over the other at the same width and x, and
+writes, for each state:
 
     compare-<scheme>-<scale>x-<state>.png   the program's bar over the frame's bar, with a 6 px gap
     index.md                                every picture, and how far the two bars are from each other (mean and largest difference
@@ -35,7 +36,7 @@ from bxdesktop import Session, Stack
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image
 
-FRAME = 49
+FRAME = 33
 WIDTH = 700
 HEIGHT = 420
 STATES = ("rest", "hover-close", "held-close", "hover-maximise", "terminal-without-the-keyboard")
@@ -114,12 +115,16 @@ def crop(shot, scale: float, x: float, y: float) -> np.ndarray:
 def difference(reference: np.ndarray, framed: np.ndarray, scale: float) -> dict:
     spread = np.abs(reference.astype(int) - framed.astype(int)).max(axis=2)
     fill = spread[:, round(8 * scale) : round(60 * scale)]
+    title = spread[:, round((WIDTH / 2 - 80) * scale) : round((WIDTH / 2 + 80) * scale)]
     buttons = spread[:, round((WIDTH - 100) * scale) :]
     return {
         "fill_mean": float(fill.mean()),
         "fill_max": int(fill.max()),
+        "title_mean": float(title.mean()),
+        "title_max": int(title.max()),
         "buttons_mean": float(buttons.mean()),
         "buttons_max": int(buttons.max()),
+        "whole_max": int(spread.max()),
     }
 
 
@@ -130,7 +135,7 @@ def one_scheme(stack: Stack, args, app_binary: Path, scheme: str, scale: float, 
         # comparison wants them: every window at the top, the terminal below it with its frame under the program's window.
         add_rules(session, (("everything", None, 100, 60), ("terminal", "frame", 100, 60 + HEIGHT + 40)))
         app = session.launch([str(app_binary)], timeout=60)
-        title = app.window.get("title") or "Taxonomy"
+        title = app.window.get("title") or "Terminal"
         time.sleep(0.8)
         above = window_of(session, app)
         terminal = session.launch(
@@ -217,9 +222,17 @@ def main() -> int:
     parser.add_argument("--renderer", default="gles")
     args = parser.parse_args()
     stack = Stack.discover(desktop="plugins")
-    app_binary = args.app or stack.binary("bingux-taxonomy")
+    app_binary = args.app
+    if app_binary is None and stack.shell_target is not None:
+        # `cargo build --release --example title_only` in crates/ui, with the same target directory as the plugin's build.
+        app_binary = next(
+            (c for p in ("release", "debug") if (c := stack.shell_target / p / "examples" / "title_only").is_file()),
+            None,
+        )
     if app_binary is None:
-        raise SystemExit("no bingux-ui program to compare with: build bingux-taxonomy or give --app PATH")
+        raise SystemExit(
+            "no bingux-ui program to compare with: `cargo build --example title_only` in crates/ui, or give --app PATH"
+        )
     shutil.rmtree(args.out, ignore_errors=True)
     args.out.mkdir(parents=True)
     rows: list[tuple[str, dict]] = []
@@ -231,11 +244,11 @@ def main() -> int:
         "",
         f"The bar of `{app_binary.name}` (top of each picture) and the frame the plugin draws on a terminal (below it), "
         f"renderer `{args.renderer}`.",
-        "Differences are of one channel, 0 to 255, over the bar's fill (x 8 to 60 logical px) and over the window buttons "
-        "(the last 100 px).",
+        "Differences are of one channel, 0 to 255, over the bar's fill (x 8 to 60 logical px), over the title (the middle 160 px), over "
+        "the window buttons (the last 100 px) and over the whole bar.",
         "",
-        "| Picture | Fill mean | Fill max | Buttons mean | Buttons max |",
-        "| --- | --- | --- | --- | --- |",
+        "| Picture | Fill mean | Fill max | Title mean | Title max | Buttons mean | Buttons max | Whole max |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for name, numbers in rows:
         lines.append(
