@@ -643,9 +643,11 @@ impl Menus {
         if done {
             let app = open.app;
             self.close_now();
-            return Some(app);
+            // An app menu that was put away for this menu and finished in the same turn has gone too: the model has to hear it,
+            // or it keeps the tile's menu as open and the next right click on the tile closes a menu that is not there.
+            return Some(app || gone == Some(true));
         }
-        None
+        gone
     }
 
     /// When a root next has to run without anything arriving: its own animation, or the end of the time its menu is given to
