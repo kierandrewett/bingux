@@ -1505,7 +1505,7 @@ impl<S: Stage> Shell<S> {
                     phase: crate::content::TouchPhase::Down,
                     ..
                 }
-        ) && let Keyboard::Held { before, holder } = self.focus.keyboard
+        ) && let Keyboard::Held { before, holder, .. } = self.focus.keyboard
             && holder == node
             && self.stage.focus() != Some(node)
             && self
