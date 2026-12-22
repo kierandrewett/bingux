@@ -118,18 +118,18 @@ thread_local! {
     };
 }
 
-/// The families a label falls back through: the interface font first, as the
-/// app registers it as the default.
+/// The families a label asks for: what the app registers as the default, after the monospace family for a monospace label
+/// (`TextStyle::label` names it, and Freya adds the default after it). The same list the label is laid out with, so that
+/// measuring asks the system for no family the label never uses: each family the collection has not seen is a fontconfig
+/// query, which made the first measurement of a style take milliseconds.
 static FAMILIES: LazyLock<[Vec<String>; 2]> = LazyLock::new(|| {
     let rest = || {
-        freya_core::style::default_fonts::default_fonts()
+        crate::theme::fallback_families()
             .into_iter()
             .map(|font| font.to_string())
     };
     [
-        std::iter::once(crate::theme::font_family().to_owned())
-            .chain(rest())
-            .collect(),
+        rest().collect(),
         std::iter::once(mono_family().to_owned())
             .chain(rest())
             .collect(),
@@ -565,4 +565,23 @@ fn begin_touch(
         EventHandler::new(move |at: (f32, f32)| overlays.show_menu(at, items.clone()))
     });
     press.begin(event, long);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A measurement asks for the families a label is laid out with and no others: every family a collection has not seen is a
+    /// query to the system's font manager, and measuring with a longer list than the label's made the first measurement of each
+    /// style take milliseconds on the plugin thread.
+    #[test]
+    fn a_measurement_names_the_families_a_label_draws_with() {
+        let fallback: Vec<String> = crate::theme::fallback_families()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(FAMILIES[0], fallback);
+        assert_eq!(FAMILIES[1][0], mono_family());
+        assert_eq!(FAMILIES[1][1..], fallback[..]);
+    }
 }

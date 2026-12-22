@@ -34,6 +34,12 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
   popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
   the host, and the events the host sends an opener about a popup stop once the opener is gone (`docs/bingux-ui.md`, "Popups").
+- A write is a request. A popup takes the keyboard by writing the seat's `focus`, which waits behind the transaction in flight and
+  may be refused, so the compositor holds it some frames after the host wrote it, and a key sent in between goes to whatever had
+  the keyboard before and is lost. The host tells the opener the popup has the keyboard (`Hooks::on_keyboard`) only once the
+  compositor has answered the write and the seat's focus is the popup's node (`Stage::when_answered`), and it writes the focus
+  again, up to three times, when the answer says the compositor did not keep it. An opener whose popup must hear the next key
+  (the notification history reports itself open by it) uses `on_keyboard`, not `on_open`.
 
 ## Crates
 
@@ -203,19 +209,17 @@ the numbers do not show. The rules instead:
   plugin's own, whose answers come back through `g.host().poster()`.
 - Known items over the budget, with where the time goes (the host splits a turn into `events`, `reconcile`, `deadlines`, `requests`,
   render with layout, paint and comparison, and the picture write; the numbers are from `shell-turns.py` on a busy machine):
-    - A toast arriving costs 6 to 13 ms of CPU (layout 1 to 5 ms and first paint 1 to 5 ms of it, the rest building the tree) and,
-      on the wall clock, 200 ms: `requests_us` is 205 to 215 ms of a 210 ms turn while the thread's CPU time is 9 ms and the stage
-      calls take 0.2 ms. The thread is asleep in `EmbedContent::from_root`, which calls `EmbedRoot::settle(200 ms)` after building a
-      root: a loop that pumps the root and sleeps 4 ms until three pumps in a row have nothing to do, so that the first frame has the
-      icons and fonts a worker was still loading. Every root built (a toast, the first card of the OSD, a menu) stops the shared
-      plugin thread for as long as that takes, up to 200 ms. The CPU budget does not see it. The fix is not to block: build the root,
-      paint what it has, and let the root's waker ask for the next turn when an icon or a font arrives (the host already repaints on
-      a wake). It needs the first-frame screenshot tests rerun, because a frame is then painted before its icons are in; it is
-      not done here.
-    - The first card of the OSD (17 to 21 ms CPU) and the first menu or dialog of the window tools (9 to 41 ms) are cold costs of a
-      first root of a kind: the text engine and fonts of the plugin library (`prepare_thread`, run on the second turn) and the
-      first layout of a tree. A plugin library has its own text engine, so each plugin pays this once; sharing one would need a
-      common Skia library (not done).
+    - First roots (the first OSD card, window menu, toast and switcher strip) cost 10 to 20 ms of CPU each, and now 1 to 6 ms
+      (`docs/desktop-testing.md`, "First roots"). The cost was a text measurement that named families a label never draws
+      with, so the first measurement of each style asked fontconfig for four fonts the system does not have, and the interface
+      font's typefaces, which the plugin thread decoded itself in `prepare_thread` (60 ms). Measurement now uses the labels' own
+      families, the typefaces are made on the warm-up thread and only registered by the plugin thread, and a turn that has used
+      its 3 ms slice by the time a pane has ticked leaves that pane's first frame to the next turn.
+    - The plugin thread never waits for the warm-up thread. Everything the warm-up makes (the font files and family names, the
+      typefaces) is a `Computed` (`crates/ui/src/computed.rs`): a thread that finds it unmade makes it itself and the first to finish
+      publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took on a loaded
+      machine (the plugin host cut such a post off at its 2 s budget). `prepare_thread` does nothing until the warm-up has
+      ended (Skia's font manager and the FreeType lock are held in it), and a root built before that makes its fonts itself.
     - The wallpaper's whole-picture write (30 ms at 4K) is covered by the tiles and the pacing above, and has its own budget.
       **Reload and shutdown.** Gnoblin never unmaps a retired plugin library (`gnoblin-plugin-host`, `native.rs`, `retire.rs`:
       `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go
@@ -320,8 +324,9 @@ through one export and one event, never from `history.json`, and acts on a card 
 - A reader ignores keys it does not know. The plugin adds keys under the same `version` and raises it before it removes or
   retypes one.
 
-The history centre is open (`notifications::history status` says `"open":true`) only once its popup is made and has the
-keyboard, so a key sent after the status says open is heard; a request to open it is served in the host's next turn.
+The history centre is open (`notifications::history status` says `"open":true`) only once its popup is made and the compositor
+has given it the keyboard (`Hooks::on_keyboard`), so a key sent after the status says open is heard; a request to open it is
+served in the host's next turn.
 
 ## The audio meter
 

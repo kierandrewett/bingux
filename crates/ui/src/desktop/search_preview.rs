@@ -27,12 +27,14 @@ use crate::prelude::use_overlays;
 use crate::style::desktop::{DESK_CAPTION, DESK_TEXT, DESK_TEXT_STRONG};
 use crate::style::*;
 use crate::surface::use_tokens;
-use crate::typography::{Ink, TextStyle};
+use crate::typography::{Ink, TextStyle, document_paragraph};
 
 /// The heights of the bands (`SearchPreview.qml:215`, `:434`, `:512`, `:522`).
 pub const HEADER_HEIGHT: f32 = 52.0;
 pub const TOOLBAR_HEIGHT: f32 = 32.0;
 pub const FACT_ROW: f32 = 21.0;
+/// A row of the table of facts less the 1 px line under it.
+const FACT_BODY: f32 = FACT_ROW - 1.0;
 const FACTS_HEAD: f32 = 36.0;
 const FACTS_MAX_ROWS: f32 = 168.0;
 
@@ -315,7 +317,7 @@ impl Component for PreviewButton {
             .a11y_alt(self.label.clone())
             .a11y_focusable(self.enabled)
             .width(Size::px(self.width))
-            .height(Size::px(28.0))
+            .tw(&tokens, &[h(Dim::Box7)])
             .scale(scale)
             .maybe(self.enabled, |button| {
                 button
@@ -344,8 +346,7 @@ impl Component for PreviewButton {
                 rect()
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(self.width))
-                    .height(Size::px(28.0))
-                    .tw(&tokens, &[center()])
+                    .tw(&tokens, &[h(Dim::Box7), center()])
                     .child(content),
             )
     }
@@ -374,15 +375,12 @@ fn noise_layer(
         .interactive(false)
         .child(
             rect()
-                .width(Size::fill())
-                .height(Size::fill())
-                .direction(Direction::Vertical)
+                .tw_layout(&[w_full(), h_full(), flex_col()])
                 .children((0..rows).map(|row| {
                     rect()
                         .key(row)
-                        .width(Size::fill())
+                        .tw_layout(&[w_full(), flex_row()])
                         .height(Size::px(NOISE_TILE))
-                        .direction(Direction::Horizontal)
                         .children((0..columns).map(|column| {
                             ImageViewer::new((key.to_owned(), bytes::Bytes::from_static(image)))
                                 .key(column)
@@ -397,10 +395,10 @@ fn noise_layer(
 }
 
 fn rule(tokens: &crate::theme::Tokens) -> Rect {
-    rect()
-        .width(Size::fill())
-        .height(Size::px(1.0))
-        .tw(tokens, &[bg(paint(DeskPaint::Outline))])
+    rect().tw(
+        tokens,
+        &[w_full(), h(Dim::Hairline), bg(paint(DeskPaint::Outline))],
+    )
 }
 
 /// The grid of a database table: a heading row and the rows, each cell 140 px wide at least, scrolled both ways.
@@ -411,7 +409,7 @@ fn grid(view: &DbView, zoom: f32, viewport_width: f32, tokens: &crate::theme::To
     let line = |cells: &[String], heading: bool| -> Element {
         rect()
             .height(Size::px(height))
-            .direction(Direction::Horizontal)
+            .tw(tokens, &[flex_row()])
             .children(cells.iter().map(|cell| {
                 rect()
                     .width(Size::px(column))
@@ -461,6 +459,7 @@ fn page_view(page: &PanePage, width: f32, sheet: bool, tokens: &crate::theme::To
     } else {
         width
     };
+    let message_room = width.min(Dim::PreviewMessage.px());
     let mut frame = rect().width(Size::px(width)).height(Size::px(height));
     match (&page.image, &page.error) {
         (Some(bytes), _) => {
@@ -468,7 +467,7 @@ fn page_view(page: &PanePage, width: f32, sheet: bool, tokens: &crate::theme::To
                 .width(Size::px(width))
                 .height(Size::px(height));
             if sheet {
-                frame = frame.tw(tokens, &[fill(Color::WHITE)]);
+                frame = frame.tw(tokens, &[bg(paint(DeskPaint::PreviewSheet))]);
             }
             frame.child(image).into_element()
         }
@@ -479,7 +478,7 @@ fn page_view(page: &PanePage, width: f32, sheet: bool, tokens: &crate::theme::To
                     .in_ink(Ink::Desk(DeskPaint::Muted))
                     .paragraph(tokens, error.clone())
                     .max_lines(6)
-                    .width(Size::px(width.min(280.0) - 0.0)),
+                    .width(Size::px(message_room)),
             )
             .into_element(),
         (None, None) => frame
@@ -597,12 +596,12 @@ impl Component for PreviewPane {
             DeskMotion::PreviewFade.curve(),
         );
         let background = if self.light {
-            Color::from_rgb(0xf4, 0xf4, 0xf4)
+            DeskPaint::PreviewLight.color(&tokens)
         } else {
-            Color::from_rgb(0x22, 0x22, 0x22)
+            DeskPaint::PreviewDark.color(&tokens)
         };
         let ink = if self.light {
-            Color::from_rgb(0x22, 0x22, 0x22)
+            DeskPaint::PreviewDark.color(&tokens)
         } else {
             DeskPaint::Text.color(&tokens)
         };
@@ -638,11 +637,10 @@ impl Component for PreviewPane {
                     gap(Space::new(10.0, 10.0)),
                 ],
             )
-            .child(rect().width(Size::px(4.0)))
+            .child(rect().tw(&tokens, &[w(Dim::Box1)]))
             .child(
                 rect()
-                    .width(Size::px(24.0))
-                    .height(Size::px(28.0))
+                    .tw(&tokens, &[w(Dim::Box6), h(Dim::Box7)])
                     .child(header_icon),
             )
             .child(
@@ -663,7 +661,7 @@ impl Component for PreviewPane {
                         .label(
                             &tokens,
                             if self.summary.is_empty() {
-                                "Preview".to_owned()
+                                crate::tr!("ui-search-preview-summary-default")
                             } else {
                                 self.summary.clone()
                             },
@@ -757,23 +755,23 @@ impl Component for PreviewPane {
                         DeskMenuAt::Below(AnchorRect::of(&combo_area.read())),
                         desk_menu(items)
                             .output(output.0, output.1)
-                            .name("Database table"),
+                            .name(crate::tr!("ui-search-preview-table")),
                     );
                 };
                 let mut combo_state = combo;
                 let status = if view.rows.is_empty() {
-                    "No rows".to_owned()
+                    crate::tr!("ui-search-preview-no-rows")
                 } else {
-                    format!(
-                        "Rows {}\u{2013}{}",
-                        view.offset + 1,
-                        view.offset + view.rows.len()
+                    crate::tr!(
+                        "ui-search-preview-rows",
+                        first = (view.offset + 1) as i64,
+                        last = (view.offset + view.rows.len()) as i64
                     )
                 };
                 let message = if !view.error.is_empty() {
                     Some(view.error.clone())
                 } else if view.tables.is_empty() {
-                    Some("No tables in this database".to_owned())
+                    Some(crate::tr!("ui-search-preview-no-tables"))
                 } else {
                     None
                 };
@@ -792,9 +790,8 @@ impl Component for PreviewPane {
                         rect()
                             .component("DatabaseTable")
                             .a11y_role(AccessibilityRole::Button)
-                            .a11y_alt("Database table")
-                            .width(Size::fill())
-                            .height(Size::px(30.0))
+                            .a11y_alt(crate::tr!("ui-search-preview-table"))
+                            .tw(&tokens, &[w_full(), h(Dim::Box7_5)])
                             .on_sized(move |event: Event<SizedEventData>| {
                                 combo_state.set(event.area)
                             })
@@ -861,8 +858,7 @@ impl Component for PreviewPane {
                 );
                 body.child(
                     rect()
-                        .width(Size::fill())
-                        .height(Size::px(28.0))
+                        .tw(&tokens, &[w_full(), h(Dim::Box7)])
                         .tw(
                             &tokens,
                             &[flex_row(), grow_children(), items(Align::Center)],
@@ -878,16 +874,22 @@ impl Component for PreviewPane {
                             ),
                         )
                         .child(
-                            super::control::desk_button("Previous", act(PaneAction::PreviousRows))
-                                .flat()
-                                .height(28.0)
-                                .enabled(!view.loading && view.offset > 0),
+                            super::control::desk_button(
+                                crate::tr!("ui-search-preview-previous-rows"),
+                                act(PaneAction::PreviousRows),
+                            )
+                            .flat()
+                            .height(Dim::Box7)
+                            .enabled(!view.loading && view.offset > 0),
                         )
                         .child(
-                            super::control::desk_button("Next", act(PaneAction::NextRows))
-                                .flat()
-                                .height(28.0)
-                                .enabled(!view.loading && view.has_more),
+                            super::control::desk_button(
+                                crate::tr!("ui-search-preview-next-rows"),
+                                act(PaneAction::NextRows),
+                            )
+                            .flat()
+                            .height(Dim::Box7)
+                            .enabled(!view.loading && view.has_more),
                         ),
                 )
                 .into_element()
@@ -902,6 +904,7 @@ impl Component for PreviewPane {
                             .width(Size::fill())
                             .tw(&tokens, &[p(Space::new(16.0, 16.0))])
                             .child(super::rich_text::rich_text(
+                                &tokens,
                                 html,
                                 13.0 * self.zoom,
                                 ink,
@@ -912,9 +915,7 @@ impl Component for PreviewPane {
                     .into_element()
             }
             PaneBody::Text { text, plain } => {
-                let mut paragraph = paragraph()
-                    .color(ink)
-                    .font_size(13.0 * self.zoom)
+                let mut paragraph = document_paragraph(13.0 * self.zoom, ink)
                     .width(Size::fill())
                     .span(text.clone());
                 if *plain {
@@ -989,7 +990,7 @@ impl Component for PreviewPane {
                     gap(Space::new(4.0, 4.0)),
                 ],
             )
-            .child(rect().width(Size::px(14.0)))
+            .child(rect().tw(&tokens, &[w(Dim::Box3_5)]))
             .child(
                 rect().width(Size::flex(1.0)).child(
                     TextStyle {
@@ -1007,10 +1008,10 @@ impl Component for PreviewPane {
                     "weather-clear-symbolic"
                 }),
                 None,
-                if self.light {
-                    "Use dark background"
+                &if self.light {
+                    crate::tr!("ui-search-preview-background-dark")
                 } else {
-                    "Use light background"
+                    crate::tr!("ui-search-preview-background-light")
                 },
                 28.0,
                 PaneAction::Background,
@@ -1020,7 +1021,7 @@ impl Component for PreviewPane {
             .child(button(
                 Some("zoom-out-symbolic"),
                 None,
-                "Zoom out",
+                &crate::tr!("ui-search-preview-zoom-out"),
                 28.0,
                 PaneAction::ZoomOut,
                 enabled && self.zoom > 0.5,
@@ -1028,8 +1029,11 @@ impl Component for PreviewPane {
             ))
             .child(button(
                 None,
-                Some(format!("{}%", (self.zoom * 100.0).round())),
-                "Reset zoom to 100% (Ctrl+0)",
+                Some(crate::tr!(
+                    "ui-search-preview-zoom-level",
+                    percent = (self.zoom * 100.0).round() as i64
+                )),
+                &crate::tr!("ui-search-preview-zoom-reset"),
                 48.0,
                 PaneAction::ZoomReset,
                 enabled,
@@ -1038,7 +1042,7 @@ impl Component for PreviewPane {
             .child(button(
                 Some("zoom-in-symbolic"),
                 None,
-                "Zoom in",
+                &crate::tr!("ui-search-preview-zoom-in"),
                 28.0,
                 PaneAction::ZoomIn,
                 enabled && self.zoom < 4.0,
@@ -1047,13 +1051,13 @@ impl Component for PreviewPane {
             .child(button(
                 Some("zoom-fit-best-symbolic"),
                 None,
-                "Reset zoom (Ctrl+0)",
+                &crate::tr!("ui-search-preview-zoom-fit"),
                 28.0,
                 PaneAction::Fit,
                 enabled,
                 0.0,
             ))
-            .child(rect().width(Size::px(8.0)));
+            .child(rect().tw(&tokens, &[w(Dim::Box2)]));
 
         // The facts.
         let rows = self.facts.len() as f32;
@@ -1070,30 +1074,32 @@ impl Component for PreviewPane {
                     .tw(&tokens, &[flex_col()])
                     .child(
                         rect()
-                            .width(Size::fill())
-                            .height(Size::px(24.0))
                             .tw(
                                 &tokens,
-                                &[flex_row(), grow_children(), items(Align::Center)],
+                                &[
+                                    w_full(),
+                                    h(Dim::Box6),
+                                    flex_row(),
+                                    grow_children(),
+                                    items(Align::Center),
+                                ],
                             )
                             .child(
                                 rect().width(Size::flex(1.0)).child(
-                                    TextStyle {
-                                        weight: FontWeight::SEMI_BOLD,
-                                        ..DESK_CAPTION
-                                    }
-                                    .in_ink(Ink::Desk(DeskPaint::Text))
-                                    .label(&tokens, "Information")
-                                    .max_lines(1),
+                                    DESK_CAPTION
+                                        .semibold()
+                                        .in_ink(Ink::Desk(DeskPaint::Text))
+                                        .label(&tokens, crate::tr!("ui-search-preview-information"))
+                                        .max_lines(1),
                                 ),
                             )
                             .child(button(
                                 Some("pan-down-symbolic"),
                                 None,
-                                if self.information_open {
-                                    "Hide information"
+                                &if self.information_open {
+                                    crate::tr!("ui-search-preview-information-hide")
                                 } else {
-                                    "Show information"
+                                    crate::tr!("ui-search-preview-information-show")
                                 },
                                 28.0,
                                 PaneAction::Information,
@@ -1141,7 +1147,7 @@ fn fact_row(fact: &PaneFact, line: bool, tokens: &crate::theme::Tokens) -> Eleme
         .child(
             rect()
                 .width(Size::fill())
-                .height(Size::px(FACT_ROW - 1.0))
+                .height(Size::px(FACT_BODY))
                 .tw(
                     tokens,
                     &[
@@ -1152,7 +1158,7 @@ fn fact_row(fact: &PaneFact, line: bool, tokens: &crate::theme::Tokens) -> Eleme
                     ],
                 )
                 .child(
-                    rect().width(Size::px(98.0)).child(
+                    rect().tw(tokens, &[w(Dim::FactLabel)]).child(
                         small
                             .label(tokens, fact.label.clone())
                             .max_lines(1)
@@ -1164,18 +1170,16 @@ fn fact_row(fact: &PaneFact, line: bool, tokens: &crate::theme::Tokens) -> Eleme
                         .width(Size::flex(1.0))
                         .tw(tokens, &[flex_row(), justify(Align::End)])
                         .child(
-                            TextStyle {
-                                weight: FontWeight::MEDIUM,
-                                ..small
-                            }
-                            .in_ink(Ink::Desk(DeskPaint::Text))
-                            .label(tokens, fact.value.clone())
-                            .max_lines(1)
-                            .text_overflow(if fact.middle {
-                                TextOverflow::Ellipsis
-                            } else {
-                                TextOverflow::Ellipsis
-                            }),
+                            small
+                                .medium()
+                                .in_ink(Ink::Desk(DeskPaint::Text))
+                                .label(tokens, fact.value.clone())
+                                .max_lines(1)
+                                .text_overflow(if fact.middle {
+                                    TextOverflow::Ellipsis
+                                } else {
+                                    TextOverflow::Ellipsis
+                                }),
                         ),
                 ),
         )
@@ -1183,9 +1187,14 @@ fn fact_row(fact: &PaneFact, line: bool, tokens: &crate::theme::Tokens) -> Eleme
             row.child(
                 rect()
                     .position(Position::new_absolute().bottom(0.0).left(0.0))
-                    .width(Size::fill())
-                    .height(Size::px(1.0))
-                    .tw(tokens, &[bg(paint(DeskPaint::SearchRowSeparator))]),
+                    .tw(
+                        tokens,
+                        &[
+                            w_full(),
+                            h(Dim::Hairline),
+                            bg(paint(DeskPaint::SearchRowSeparator)),
+                        ],
+                    ),
             )
         })
         .into_element()

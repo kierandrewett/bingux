@@ -1148,9 +1148,10 @@ fn a_shared_value_the_host_writes_renders_the_root_again() {
     let mut root = EmbedRoot::new(
         move || {
             let on = reader.use_value();
+            let tokens = crate::surface::use_tokens();
             rect()
                 .expanded()
-                .background(if on { Color::WHITE } else { Color::BLACK })
+                .tw(&tokens, &[bg(if on { Paint::Accent } else { Paint::Bg })])
         },
         (40.0, 40.0),
         1.0,
@@ -1399,9 +1400,9 @@ mod desk_menu {
         for scale in [1.0, 2.0] {
             let root = EmbedRoot::new(
                 || {
-                    label()
-                        .text("Change Background…")
-                        .font_size(crate::style::TextSize::Md.px())
+                    let tokens = crate::surface::use_tokens();
+                    crate::style::desktop::DESK_TEXT
+                        .label(&tokens, "Change Background…")
                         .into_element()
                 },
                 (220.0, 60.0),
@@ -1735,8 +1736,22 @@ mod desk_menu {
 
 #[test]
 fn preparing_the_thread_is_harmless_to_repeat_and_to_follow_with_a_root() {
-    prepare_thread();
-    prepare_thread();
+    warm_process_caches();
+    assert!(
+        prepare_thread(),
+        "the typefaces exist once the warm-up has run"
+    );
+    assert!(prepare_thread());
+}
+
+/// The interface font's typefaces are made on the warm-up thread and only registered by the thread that lays text out.
+#[test]
+fn typefaces_made_on_another_thread_lay_text_out_on_this_one() {
+    std::thread::spawn(warm_process_caches)
+        .join()
+        .expect("the warm-up thread ends");
+    assert!(prepare_thread());
+    assert!(super::core::shared_text_width("Hello, world") > 20.0);
 }
 
 // ----- a host that turns only when its root asks it to

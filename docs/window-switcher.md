@@ -1,7 +1,8 @@
 # Window switcher
 
 Bingux runs the chooser, search, capture and the emoji picker together in one
-process, started by the `bingux-popouts` Gnoblin autostart entry. It is separate
+process, `bingux-popouts`. The session file `gnoblin/bingux.kdl` does not start it: the switcher and
+search are Gnoblin plugins now (`design/surfaces/switcher.md`, `design/surfaces/search.md`). It is separate
 from the main desktop, so none of these shortcuts waits for the main UI process,
 and it starts after the dock is mapped so it never competes with the bar and
 dock while they load. Until it starts, Alt+Tab and Super+Tab use the
@@ -15,7 +16,7 @@ Stop through `UiSession`. Opening a companion closes the other companions. Captu
 Alt+S and Super+Period through the persistent compositor connection, so keyboard
 activation does not start `binguxctl` or Quickshell. Set `BINGUX_CAPTURE_SHORTCUT`
 or `BINGUX_EMOJI_SHORTCUT` in the corresponding service to change those bindings.
-Do not also register those keys as command shortcuts in `init.lua`.
+Do not also register those keys as command shortcuts in `config.kdl`.
 Emoji accepts input at the compositor anchor while accessibility caret lookup
 runs separately. The capture toolbar has no entrance fade; its fresh frozen
 preview still requires compositor readback before it can open.
@@ -127,27 +128,9 @@ to 500. Invalid settings retain the last valid configuration. The native
 package installs this file with these defaults; copy it to
 `$XDG_CONFIG_HOME/bingux/switcher.json` to change them.
 
-The compositor bridge is built into Gnoblin and starts with the session. Bingux
-does not install a bridge script. Gnoblin loads the installed Bingux integration,
-`/usr/share/gnoblin/conf.d/bingux.lua`, from its system drop-in directory; it clears
-Mutter's four default switcher bindings so the switcher can register its own
-shortcuts.
-
-Use the same backdrop blur as Bingux popouts, with compositor animations
-disabled so shortcut presentation remains immediate. The switcher publishes
-its panel bounds through `BlurRegion` to limit the blur work:
-
-```lua
-gnoblin.configure {
-    window_rules = {{
-        match = { layer = "^bingux-switcher$" },
-        animation = "none",
-        opacity = 1.0,
-        blur_ignore_shadows = true,
-        blur = 24,
-    }},
-}
-```
+The switcher plugin is enabled by the installed session file, `conf.d/bingux.kdl`, which also switches off Gnoblin's bundled
+`window-switcher` so only one answers Alt+Tab and Super+Tab. Its blur and its corners are node effects of the strip's own
+buffer, not window rules.
 
 `ShortcutSession.qml` is reusable by other Quickshell components. It maintains
 a persistent socket, registers accelerators, forwards input events, and

@@ -7,7 +7,7 @@ logic here.
 
 What is taken from where:
 
-* the shell's QML, the Lua module (`gnoblin/bingux.lua`) and the helper
+* the shell's QML and the helper
   scripts come from this checkout, so a test exercises the change under review;
 * the compositor comes from the installed Gnoblin prefix;
 * Quickshell, the native QML plugins (`Bingux.Text`, `Bingux.Effects`,

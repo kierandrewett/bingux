@@ -2,14 +2,33 @@
 """Check staged installation paths without installing into the host."""
 
 from pathlib import Path
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# The installer's own tables, so a plugin added to one place and not to the others fails here.
+_spec = importlib.util.spec_from_file_location("install_shell", ROOT / "scripts/install-shell.py")
+install_shell = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(install_shell)
+SHELL_PLUGINS = install_shell.SHELL_PLUGINS
+
+
+def library_name(plugin):
+    return "libbingux_shell_" + plugin.replace("-", "_") + ".so"
+
+
+def block_name(plugin):
+    """The name of a plugin's block in config.kdl, which is the plugin's name to Gnoblin. `notifications` is Gnoblin's own section
+    for its notification service, so the plugin of that name is `bingux-notifications`."""
+    return "bingux-notifications" if plugin == "notifications" else plugin
+
 
 # Every build output the installer copies, as placeholder files.
 BUILD_OUTPUTS = (
@@ -24,6 +43,7 @@ BUILD_OUTPUTS = (
     "cargo/release/bingux-searchd",
     "cargo/release/bingux-statusd",
     "cargo/release/bingux-session",
+    "cargo/release/bingux-lock",
     "cargo/release/bingux-config",
     "cargo/release/bingux-helper",
     "cargo/release/bingux-settings",
@@ -37,6 +57,7 @@ BUILD_OUTPUTS = (
     "cargo/release/bingux-taxonomy",
     "cargo/release/bingux-preview-host",
     "cargo/release/bingux-effects",
+    *("cargo/release/" + library_name(name) for name in SHELL_PLUGINS),
     "cargo/release/xdg-desktop-portal-bingux",
     "cargo/release/bingux-global-shortcuts",
 )
@@ -67,6 +88,32 @@ def write_build_fixtures(build):
 
 
 class InstallTest(unittest.TestCase):
+    def check_session_file(self, kdl, plugin_dir, bin_dir, libexec_dir):
+        """What every copy of gnoblin/bingux.kdl holds, with the paths of its install written in."""
+        blocks = dict(re.findall(r"^([a-z][a-z0-9-]*) \{\n(.*?)^\}", kdl, re.M | re.S))
+        for name in SHELL_PLUGINS:
+            self.assertIn(block_name(name), blocks, f"the plugin {name} has no block")
+            self.assertIn(f'    path "{plugin_dir}/{library_name(name)}"\n', blocks[block_name(name)])
+        # A block with a `path` is a plugin that ships: no other one, and none twice.
+        self.assertEqual(
+            sorted(name for name, body in blocks.items() if "    path " in body),
+            sorted(block_name(name) for name in SHELL_PLUGINS),
+        )
+        openers = re.findall(r"^([a-z][a-z0-9-]*) \{$", kdl, re.M)
+        self.assertEqual(len(openers), len(set(openers)), "a block is written twice")
+        # The bundled plugins a Bingux surface replaces are off, each with the reason beside it.
+        for name in ("window-switcher", "window-menu", "alerts", "notification-toasts", "overview", "launcher"):
+            self.assertRegex(kdl, rf"(?m)^{name} false // \S", f"{name} is not switched off with a reason")
+        # The programs that stay programs are started from the installed paths.
+        self.assertIn(f"exec {bin_dir}/bingux-statusd", kdl)
+        self.assertIn(f"exec {libexec_dir}/search-service", kdl)
+        if plugin_dir != "/usr/lib/bingux/plugins":
+            self.assertNotIn("/usr/lib/bingux/plugins", kdl)
+        if bin_dir != "/usr/bin":
+            self.assertNotIn("/usr/bin/", kdl)
+        if libexec_dir != "/usr/libexec/bingux":
+            self.assertNotIn("/usr/libexec/bingux", kdl)
+
     def test_user_upgrade_migrates_legacy_launcher_without_losing_search_settings(self):
         with tempfile.TemporaryDirectory() as name:
             base = Path(name)
@@ -167,12 +214,17 @@ class InstallTest(unittest.TestCase):
             self.assertTrue((stage / "usr/bin/bingux-shell").stat().st_mode & 0o111)
             for name in (
                 "bingux",
-                "bingux-lock",
                 "bingux-popouts",
             ):
                 link = stage / "usr/bin" / name
                 self.assertTrue(link.is_symlink())
                 self.assertEqual(os.readlink(link), "bingux-shell")
+            # The lock screen is a program of its own (shell/lock), copied from the Cargo build: not a name of
+            # bingux-shell, which would start the Quickshell lock that no longer exists.
+            lock = stage / "usr/bin/bingux-lock"
+            self.assertFalse(lock.is_symlink())
+            self.assertTrue(lock.stat().st_mode & 0o111)
+            self.assertEqual(lock.read_bytes(), (build / "cargo/release/bingux-lock").read_bytes())
             self.assertIn(
                 '"$BINGUX_QUICKSHELL" --shell-dir',
                 (stage / "usr/bin/binguxctl").read_text(),
@@ -203,17 +255,15 @@ class InstallTest(unittest.TestCase):
             # The shell's icons ship in the archive; no theme is installed beside it.
             self.assertFalse((stage / "usr/share/bingux/icons").exists())
             self.assertFalse((stage / "usr/share/icons/Adwaita").exists())
-            self.assertTrue((stage / "usr/share/gnoblin/conf.d/bingux.lua").is_file())
-            integration = (stage / "usr/share/gnoblin/conf.d/bingux.lua").read_text()
-            self.assertIn('["ext-background-effect-v1"] = true', integration)
-            self.assertIn('layer = "^bingux-capture$"', integration)
-            self.assertIn('layer = "^bingux-capture-controls$"', integration)
-            self.assertIn(
-                'bingux = { "/usr/libexec/bingux/bingux-frame", "--compact" }',
-                integration,
-            )
-            self.assertIn('mode = "auto"', integration)
-            self.assertIn('["remove-csd"] = true', integration)
+            self.assertFalse((stage / "usr/share/gnoblin/conf.d/bingux.lua").exists())
+            # Two lock screens would both draw: the session's config.kdl turns Gnoblin's own off.
+            kdl = (stage / "usr/share/gnoblin/conf.d/bingux.kdl").read_text()
+            self.assertIn("\nlock-screen false\n", kdl)
+            self.check_session_file(kdl, "/usr/lib/bingux/plugins", "/usr/bin", "/usr/libexec/bingux")
+            for name in SHELL_PLUGINS:
+                library = stage / "usr/lib/bingux/plugins" / library_name(name)
+                self.assertTrue(library.stat().st_mode & 0o111, library)
+                self.assertEqual(library.read_bytes(), (build / "cargo/release" / library_name(name)).read_bytes())
             self.assertTrue((stage / "usr/lib/bingux/qml/Bingux/Text/qmldir").is_file())
             self.assertTrue((stage / "usr/lib/bingux/qml/Bingux/Effects/libbinguxeffects.so").is_file())
             self.assertTrue((stage / "usr/lib/bingux/qml/Bingux/Wayland/libbinguxwaylandsync.so").is_file())
@@ -239,8 +289,8 @@ class InstallTest(unittest.TestCase):
             self.assertIn("WantedBy=gnoblin-session.target", target_unit)
             self.assertNotIn("gnome-session@gnoblin.target", target_unit)
             self.assertNotIn("WantedBy=graphical-session.target", target_unit)
-            # Only the helper daemons are pulled in. The shell and its surfaces come from
-            # Gnoblin's Lua autostart, so wanting them here would start a second copy.
+            # Only the helper daemons are pulled in. The shell's surfaces are Gnoblin plugins that config.kdl
+            # enables, so wanting them here would start a second copy.
             wants = next(line for line in target_unit.splitlines() if line.startswith("Wants="))
             self.assertEqual(
                 set(wants[len("Wants=") :].split()),
@@ -385,6 +435,13 @@ class InstallTest(unittest.TestCase):
             unit = (prefix / "lib/systemd/user/xdg-desktop-portal-bingux.service").read_text()
             self.assertIn("ExecStart=/opt/bingux/libexec/bingux/xdg-desktop-portal-bingux", unit)
             self.assertIn("Environment=BINGUXCTL=/opt/bingux/bin/binguxctl", unit)
+            # The session file names this prefix's plugin libraries and programs, not /usr.
+            self.check_session_file(
+                (prefix / "share/gnoblin/conf.d/bingux.kdl").read_text(),
+                "/opt/bingux/lib/bingux/plugins",
+                "/opt/bingux/bin",
+                "/opt/bingux/libexec/bingux",
+            )
 
     def test_missing_build_fails_before_install(self):
         with tempfile.TemporaryDirectory() as name:
@@ -430,20 +487,26 @@ class InstallTest(unittest.TestCase):
             )
             self.assertTrue((prefix / ".bingux-install.json").is_file())
             self.assertTrue((prefix / "lib/bingux/bingux-shell.sxa").is_file())
-            self.assertTrue((prefix / "share/gnoblin/conf.d/bingux.lua").is_file())
-            user_integration = (prefix / "share/gnoblin/conf.d/bingux.lua").read_text()
-            self.assertIn(
-                f'bingux = {{ "{prefix}/libexec/bingux/bingux-frame", "--compact" }}',
-                user_integration,
+            self.assertTrue((prefix / "share/gnoblin/conf.d/bingux.kdl").is_file())
+            self.assertFalse((prefix / "share/gnoblin/conf.d/bingux.lua").exists())
+            self.check_session_file(
+                (prefix / "share/gnoblin/conf.d/bingux.kdl").read_text(),
+                f"{prefix}/lib/bingux/plugins",
+                f"{prefix}/bin",
+                f"{prefix}/libexec/bingux",
             )
-            self.assertIn('mode = "auto"', user_integration)
-            self.assertIn('["remove-csd"] = true', user_integration)
-            init = config / "gnoblin/init.lua"
-            dropin = config / "gnoblin/conf.d/bingux.lua"
-            self.assertTrue(init.is_file())
-            self.assertIn('gnoblin.load("conf.d/**/*.lua")', init.read_text())
+            for name in SHELL_PLUGINS:
+                self.assertTrue((prefix / "lib/bingux/plugins" / library_name(name)).stat().st_mode & 0o111)
+            # Gnoblin is configured by config.kdl alone: no Lua file or loader is written.
+            created = config / "gnoblin/config.kdl"
+            dropin = config / "gnoblin/conf.d/bingux.kdl"
+            self.assertEqual(
+                created.read_text(), install_shell.GNOBLIN_INCLUDE_COMMENT + "\n" + install_shell.GNOBLIN_INCLUDE + "\n"
+            )
+            self.assertFalse((config / "gnoblin/init.lua").exists())
+            self.assertFalse((config / "gnoblin/conf.d/bingux.lua").exists())
             self.assertTrue(dropin.is_symlink())
-            self.assertEqual(dropin.resolve(), (prefix / "share/gnoblin/conf.d/bingux.lua").resolve())
+            self.assertEqual(dropin.resolve(), (prefix / "share/gnoblin/conf.d/bingux.kdl").resolve())
             launcher = home / ".local/bin/bingux"
             self.assertTrue(launcher.is_symlink())
             self.assertEqual(launcher.resolve(), (prefix / "bin/bingux").resolve())
@@ -475,7 +538,113 @@ class InstallTest(unittest.TestCase):
             self.assertFalse(unit.exists())
             self.assertFalse((config / "bingux").exists())
             self.assertFalse(dropin.exists())
-            self.assertTrue(init.exists())
+            self.assertFalse(created.exists())
+
+    def install(self, prefix, environment, *arguments):
+        subprocess.run(
+            [
+                "python3",
+                str(ROOT / "scripts/install-shell.py"),
+                "--user",
+                "--no-systemd",
+                "--prefix",
+                str(prefix),
+                *arguments,
+            ],
+            env=environment,
+            check=True,
+            capture_output=True,
+        )
+
+    def uninstall(self, prefix, environment):
+        subprocess.run(
+            [
+                "python3",
+                str(ROOT / "scripts/install-shell.py"),
+                "--user",
+                "--uninstall",
+                "--no-systemd",
+                "--prefix",
+                str(prefix),
+            ],
+            env=environment,
+            check=True,
+            capture_output=True,
+        )
+
+    def test_install_writes_the_include_once_and_keeps_the_users_config(self):
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name)
+            build, prefix = base / "build", base / "install"
+            home, config = base / "home", base / "config"
+            write_build_fixtures(build)
+            environment = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(config)}
+            path = config / "gnoblin/config.kdl"
+            path.parent.mkdir(parents=True)
+            own = '// mine\nwindow-state {\n    focus-mode "hover"\n}\nlauncher true\n'
+            path.write_text(own)
+            line = install_shell.GNOBLIN_INCLUDE
+            for _ in range(2):
+                self.install(prefix, environment, "--build-dir", str(build))
+                text = path.read_text()
+                # The include stands first, so what follows it (the user's own settings) wins; it is there once.
+                self.assertEqual(text.count(line), 1)
+                self.assertEqual(text, install_shell.GNOBLIN_INCLUDE_COMMENT + "\n" + line + "\n\n" + own)
+            self.uninstall(prefix, environment)
+            self.assertEqual(path.read_text(), own)
+
+    def test_a_users_own_include_is_not_repeated_or_removed(self):
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name)
+            build, prefix = base / "build", base / "install"
+            home, config = base / "home", base / "config"
+            write_build_fixtures(build)
+            environment = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(config)}
+            path = config / "gnoblin/config.kdl"
+            path.parent.mkdir(parents=True)
+            own = 'window-state {\n    focus-mode "hover"\n}\n' + install_shell.GNOBLIN_INCLUDE + "\nlauncher true\n"
+            path.write_text(own)
+            self.install(prefix, environment, "--build-dir", str(build))
+            self.assertEqual(path.read_text(), own)
+            self.uninstall(prefix, environment)
+            self.assertEqual(path.read_text(), own)
+
+    def test_an_upgrade_removes_the_links_the_older_install_made_and_this_one_does_not(self):
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name)
+            build, prefix = base / "build", base / "install"
+            home, config = base / "home", base / "config"
+            write_build_fixtures(build)
+            environment = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(config)}
+            self.install(prefix, environment, "--build-dir", str(build))
+            # A link in conf.d that an earlier install made, recorded in its manifest, and a drop-in of the user's own.
+            old_target = prefix / "share/gnoblin/conf.d/old-integration"
+            old_link = config / "gnoblin/conf.d/old-integration"
+            old_link.symlink_to(old_target)
+            manifest_path = prefix / ".bingux-install.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["links"].append({"path": str(old_link), "target": str(old_target)})
+            manifest_path.write_text(json.dumps(manifest))
+            other = config / "gnoblin/conf.d/mine.kdl"
+            other.write_text("launcher false\n")
+            self.install(prefix, environment, "--build-dir", str(build))
+            self.assertFalse(old_link.is_symlink())
+            self.assertTrue((config / "gnoblin/conf.d/bingux.kdl").is_symlink())
+            self.assertEqual(other.read_text(), "launcher false\n")
+
+    def test_every_plugin_of_the_workspace_is_built_installed_and_has_its_block(self):
+        crates = {path.name for path in (ROOT / "shell/plugins").iterdir() if path.is_dir()} - {"hello"}
+        self.assertEqual(crates, set(SHELL_PLUGINS), "a plugin crate and SHELL_PLUGINS disagree")
+        listed = re.search(r"^SHELL_PLUGIN_CRATES \?= (.*)$", (ROOT / "Makefile").read_text(), re.M)
+        self.assertEqual(set(listed.group(1).split()), set(SHELL_PLUGINS), "the Makefile builds other plugins")
+        members = (ROOT / "shell/Cargo.toml").read_text()
+        for name in SHELL_PLUGINS:
+            manifest = (ROOT / "shell/plugins" / name / "Cargo.toml").read_text()
+            # The library the compositor loads is named by `[lib] name`, which is what the installer copies.
+            self.assertIn('name = "' + library_name(name)[len("lib") : -len(".so")] + '"', manifest)
+            self.assertIn('"plugins/' + name + '"', members)
+        kdl = (ROOT / "gnoblin/bingux.kdl").read_text()
+        self.check_session_file(kdl, "/usr/lib/bingux/plugins", "/usr/bin", "/usr/libexec/bingux")
 
     def test_user_install_does_not_take_over_unmanaged_directory(self):
         with tempfile.TemporaryDirectory() as name:

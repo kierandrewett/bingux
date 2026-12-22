@@ -231,7 +231,7 @@ pub const SIZES: &[Spec] = &[
             ])
         },
     ),
-    Spec::forced("Units: 21.5 °C, 12 km/h, 1013 hPa, 45 %", || {
+    Spec::forced("Units: 21.5 °C, 12 km/h, 1013 hPa, 45%", || {
         table(|l| {
             format!(
                 "{}   {}   {}   {}",

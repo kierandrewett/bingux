@@ -232,6 +232,13 @@ ALLOWED: list[tuple[str, str, str, str]] = [
         "text metrics probes: drawn invisible to measure a line's height, never shown",
     ),
     (
+        "*",
+        r"^crates/ui/src/embed/core\.rs$",
+        r"^Aa Bb 0123456789% .*$",
+        "the text the layout warm-up lays out once, so the text libraries load their script and glyph tables before "
+        "the first label of a root: a spread of Latin, CJK and Arabic glyphs, laid out and dropped, never drawn or read",
+    ),
+    (
         "hand-formatted",
         r"^apps/media/src/strings\.rs$",
         r"^\{text\}×$",

@@ -20,7 +20,7 @@ use crate::app_icon::app_icon;
 use crate::component::ComponentName;
 use crate::controls::path_label::{text_lines, text_width};
 use crate::controls::press::use_press;
-use crate::style::desktop::space;
+use crate::style::desktop::{outlined_frame, space};
 use crate::style::*;
 use crate::surface::{is_activation_key, use_tokens};
 use crate::typography::TextStyle;
@@ -128,28 +128,6 @@ pub enum CardFill {
     Translucent,
     /// Opaque: the head card and a card of an expanded group.
     Opaque,
-}
-
-/// `rect` rounded by `radius` with a 1 px line of `inner` just inside its edge and one of `outer` just outside.
-pub(super) fn outlined_frame(rect: Rect, radius: f32, inner: Color, outer: Option<Color>) -> Rect {
-    let stroke = |alignment: BorderAlignment, colour: Color| {
-        Border::new()
-            .width(BorderWidth {
-                top: 1.0,
-                right: 1.0,
-                bottom: 1.0,
-                left: 1.0,
-            })
-            .alignment(alignment)
-            .fill(colour)
-    };
-    let rect = rect
-        .corner_radius(radius)
-        .border(stroke(BorderAlignment::Inner, inner));
-    match outer {
-        Some(outer) => rect.border(stroke(BorderAlignment::Outer, outer)),
-        None => rect,
-    }
 }
 
 /// A card for `data`.
@@ -427,10 +405,14 @@ impl Component for NotificationCard {
         // The header: name, ring, and the time or the close button.
         let ring = self.expiry.filter(|_| !self.history).map(|elapsed| {
             let quantised = (elapsed * 100.0).round() / 100.0;
-            let svg = ring_svg(quantised, DeskPaint::Outline.color(&tokens), tokens.accent);
+            let ring_edge = Dim::Box4.px();
+            let svg = ring_svg(
+                quantised,
+                DeskPaint::Outline.color(&tokens),
+                Paint::Accent.color(&tokens),
+            );
             rect()
-                .width(Size::px(16.0))
-                .height(Size::px(16.0))
+                .tw(&tokens, &[w(Dim::Box4), h(Dim::Box4)])
                 .a11y_role(AccessibilityRole::ProgressIndicator)
                 .a11y_alt(crate::tr!(
                     "ui-notification-timeout",
@@ -438,8 +420,8 @@ impl Component for NotificationCard {
                 ))
                 .child(
                     SvgViewer::new((svg.clone(), Bytes::from(svg)))
-                        .width(Size::px(16.0))
-                        .height(Size::px(16.0)),
+                        .width(Size::px(ring_edge))
+                        .height(Size::px(ring_edge)),
                 )
         });
         let on_dismiss = self.on_dismiss.clone();
@@ -455,13 +437,13 @@ impl Component for NotificationCard {
                     h(Dim::Control),
                     center(),
                     rounded(Radius::Control),
-                    fill(if closing_down() {
-                        DeskPaint::Pressed.color(&tokens)
+                    if closing_down() {
+                        fill(DeskPaint::Pressed.color(&tokens))
                     } else if closing() {
-                        DeskPaint::Hover.color(&tokens)
+                        fill(DeskPaint::Hover.color(&tokens))
                     } else {
-                        Color::TRANSPARENT
-                    }),
+                        bg(Paint::Transparent)
+                    },
                 ],
             )
             .opacity(if hovered { 1.0 } else { 0.0 })
@@ -500,21 +482,18 @@ impl Component for NotificationCard {
             .height(Size::px(HEADER))
             .child(
                 rect().width(Size::flex(1.0)).child(
-                    TextStyle {
-                        weight: FontWeight::MEDIUM,
-                        ..DESK_TEXT
-                    }
-                    .label_filled(
-                        &tokens,
-                        if data.app_name.is_empty() {
-                            crate::tr!("ui-notification-default-title")
-                        } else {
-                            data.app_name.clone()
-                        },
-                        text,
-                    )
-                    .max_lines(1)
-                    .text_overflow(TextOverflow::Ellipsis),
+                    DESK_TEXT_MEDIUM
+                        .label_filled(
+                            &tokens,
+                            if data.app_name.is_empty() {
+                                crate::tr!("ui-notification-default-title")
+                            } else {
+                                data.app_name.clone()
+                            },
+                            text,
+                        )
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis),
                 ),
             )
             .maybe_child(ring)
@@ -526,7 +505,7 @@ impl Component for NotificationCard {
                         rect()
                             .width(Size::px(HEADER))
                             .height(Size::px(HEADER))
-                            .center()
+                            .tw(&tokens, &[center()])
                             .opacity(if hovered { 0.0 } else { 1.0 })
                             .a11y_alt(crate::tr!(
                                 "ui-notification-received",
@@ -583,7 +562,7 @@ impl Component for NotificationCard {
             let mut row = rect()
                 .tw(&tokens, &[flex_row(), gap(S2)])
                 .width(Size::px(column_width));
-            row = row.content(Content::wrap_spacing(8.0));
+            row = row.tw(&tokens, &[wrap(S2)]);
             for action in &data.actions {
                 let key = action.key.clone();
                 let handler = self.on_action.clone();
@@ -615,13 +594,9 @@ impl Component for NotificationCard {
                 crate::tr!("ui-notification-group-more")
             };
             let roll = group.roll.clamp(0.0, 1.0);
-            let counter_style = TextStyle {
-                weight: FontWeight::MEDIUM,
-                ..DESK_CAPTION
-            };
+            let counter_style = DESK_CAPTION_MEDIUM;
             let counter = rect()
-                .overflow(Overflow::Clip)
-                .padding(Gaps::new(0.0, 0.0, 2.0, 0.0))
+                .tw(&tokens, &[clip(), pb(Space::new(2.0, 2.0))])
                 .child(
                     rect().offset_y(1.0 - roll * 8.0).opacity(1.0 - roll).child(
                         counter_style
@@ -662,6 +637,7 @@ impl Component for NotificationCard {
                         items(Align::Center),
                         gap(S2),
                         px(Space::new(11.0, 10.0)),
+                        rounded(Radius::Chip),
                         fill(if toggling_down() {
                             DeskPaint::Pressed.color(&tokens)
                         } else if toggling() {
@@ -671,7 +647,6 @@ impl Component for NotificationCard {
                         }),
                     ],
                 )
-                .corner_radius(14.0)
                 .on_pointer_over(move |_| toggling.set(true))
                 .on_pointer_out(move |_| {
                     toggling.set(false);
@@ -693,12 +668,9 @@ impl Component for NotificationCard {
                         .tw(&tokens, &[flex_row(), items(Align::Center), gap(S1)])
                         .child(counter)
                         .child(
-                            TextStyle {
-                                weight: FontWeight::MEDIUM,
-                                ..DESK_CAPTION
-                            }
-                            .label_filled(&tokens, label, ink)
-                            .max_lines(1),
+                            DESK_CAPTION_MEDIUM
+                                .label_filled(&tokens, label, ink)
+                                .max_lines(1),
                         ),
                 )
                 .child(
@@ -722,8 +694,15 @@ impl Component for NotificationCard {
             .maybe_child(toggle);
 
         let natural = rect()
-            .tw(&tokens, &[w_full(), flex_row(), gap(space::PAD)])
-            .padding(Gaps::new(PAD, PAD, PAD, PAD))
+            .tw(
+                &tokens,
+                &[
+                    w_full(),
+                    flex_row(),
+                    gap(space::PAD),
+                    p(Space::new(PAD, PAD)),
+                ],
+            )
             // ui-lint: allow(a floor under the card's content, the header, gap and picture of a card with a small picture)
             .min_height(Size::px(2.0 * PAD + content_floor(small_image)))
             .child(
@@ -783,7 +762,7 @@ impl Component for NotificationCard {
                     .width(Size::fill())
                     .height(Size::fill())
                     .opacity(overlay_opacity)
-                    .background(DeskPaint::Pressed.color(&tokens)),
+                    .tw(&tokens, &[fill(DeskPaint::Pressed.color(&tokens))]),
             )
             .child(natural);
 

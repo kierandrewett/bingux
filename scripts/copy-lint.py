@@ -21,11 +21,14 @@ CK-06 of design/rules.md. The rules this holds are Kieran's, by ID:
          are the odd one out), sentence case rather than Title Case, and one string
          does not mix straight and curly quotes
 
-Two sources:
+Three sources:
 
   * the source: every string literal in the apps' and bingux-ui's non-test Rust
     that reads as copy (a lexer skips comments, attributes, `#[cfg(test)]` blocks,
     log and panic messages, command arguments and test files),
+  * the English catalogues of the same code (`locale/en-US/*.ftl`): copy that
+    `tr!` reads is written there, not in a Rust literal, so each message,
+    attribute and select variant is judged like a literal,
   * the captures (`--captures`, on by default when the three binaries are built):
     the text of every label in every Settings page, popup, taxonomy page and Files
     state (BINGUX_UI_PROBE, scripts/probe_lib.py), which is also where a subtitle
@@ -62,6 +65,14 @@ SOURCES = [
     "crates/weather/src",
     "crates/ui/src",
     "apps/taxonomy/src",
+]
+# The English catalogues of the code above. A placeable reads `{name}` when judged, as a format argument does.
+CATALOGUES = [
+    "apps/settings/locale/en-US",
+    "apps/files/locale/en-US",
+    "apps/weather/locale/en-US",
+    "crates/ui/locale/en-US",
+    "apps/taxonomy/locale/en-US",
 ]
 
 # ---- the rules ------------------------------------------------------------------
@@ -209,17 +220,18 @@ NOT_COPY = re.compile(
     r"\bvar\(\s*)$"
 )
 
-# Findings that are right by design: rule, capture regex (file:line or capture name), target regex, reason.
+# Findings that are right by design: rule, capture regex (file:line, catalogue file:line message, or capture name),
+# target regex, reason.
 ALLOWED: list[dict] = [
     {
         "rule": "computer-label",
-        "capture": r"bluetooth\.rs",
+        "capture": r"settings\.ftl:\d+ bluetooth-kind-computer$",
         "where": r"Computer",
         "why": "A Bluetooth device's class (phone, headset, computer): the kind of a peer, not a name for this machine.",
     },
     {
         "rule": "computer-label",
-        "capture": r"files/named\.rs",
+        "capture": r"bingux-ui\.ftl:\d+ ui-files-root-computer$",
         "where": r"Computer",
         "why": "Root::name is the canonical name of the file system root in history rows and tab titles; the crumb and the address bar already say host_name() (docs/files.md, 'Computer | file:/// | the computer's name'). TX-09 stays open for the history menu and tab title.",
     },
@@ -230,16 +242,16 @@ ALLOWED: list[dict] = [
         "why": "A sample option in the taxonomy's selection specimens.",
     },
     {
-        "rule": "filler",
-        "capture": r"resilience/(boundary|mod)\.rs",
-        "where": r"Something went wrong",
-        "why": "The last-resort crash toast, documented in docs/bingux-ui.md ('Panics are never fatal') and held by resilience/tests.rs; the text after the colon says what failed.",
+        "rule": "show-more",
+        "capture": r"bingux-ui\.ftl:\d+ ui-preview-text-show-more$",
+        "where": r"Show more",
+        "why": "The text preview reads a big file in chunks and the button asks for the next one: a file's bytes, not a list (TX-10 is about lists, which lazy-load). A scroll-triggered read would be the better design: open.",
     },
     {
         "rule": "show-more",
-        "capture": r"preview/viewers/text\.rs",
+        "capture": r"bingux-ui\.ftl:\d+ ui-notification-group-more$",
         "where": r"Show more",
-        "why": "The text preview reads a big file in chunks and the button asks for the next one: a file's bytes, not a list (TX-10 is about lists, which lazy-load). A scroll-triggered read would be the better design: open.",
+        "why": "The toggle under a collapsed group of notifications opens the rest of a group whose size it states: it loads nothing, and the desktop's notification design names it this way.",
     },
     {
         "rule": "show-more",
@@ -252,6 +264,18 @@ ALLOWED: list[dict] = [
         "capture": r"vpn/plugins\.rs",
         "where": r"Juniper Network Connect|Pulse Connect Secure",
         "why": "Product names of two VPN clients.",
+    },
+    {
+        "rule": "title-case",
+        "capture": r"files/view\.rs",
+        "where": r"Ctrl\+Plus, Ctrl\+Minus, Ctrl\+0",
+        "why": "Key names in a key hint: Plus and Minus are the names of the two keys, spelled as the shortcut parser spells them.",
+    },
+    {
+        "rule": "percent-space",
+        "capture": r"document/recents\.rs",
+        "where": r"%u&apos;",
+        "why": "`%u` is a field code of an Exec line of a desktop entry, written into recently-used.xbel as the specification has it; no person reads it.",
     },
     {
         "rule": "three-dots",
@@ -545,6 +569,73 @@ def source_files() -> list[Path]:
     return files
 
 
+# ---- catalogues -----------------------------------------------------------------------
+
+FLUENT_ENTRY = re.compile(r"^(-?[A-Za-z][\w-]*)\s*=\s?(.*)$")
+FLUENT_ATTRIBUTE = re.compile(r"^\s+\.([\w-]+)\s*=\s?(.*)$")
+FLUENT_VARIANT = re.compile(r"^\s+\*?\[([^\]]+)\]\s?(.*)$")
+FLUENT_SELECT = re.compile(r"\{\s*(?:[A-Z]+\(\s*)?\$[\w-]+[^{}]*->\s*$")
+FLUENT_PLACEABLE = re.compile(r"\{\s*(?:[A-Z]+\(\s*)?\$([\w-]+)[^{}]*\}")
+
+
+def messages(text: str) -> list[tuple[int, str, str]]:
+    """(line, name, text) of each message, attribute and select variant of one Fluent file.
+
+    A pattern that continues on indented lines is joined with spaces. A select's variants are judged one by one (the
+    text before `{ $x ->` on the message line is not part of them). A placeable reads `{name}`."""
+    found: list[tuple[int, str, str]] = []
+    current: list = []  # [line, name, parts] of the pattern being read
+
+    def flush() -> None:
+        if current:
+            line, name, parts = current
+            value = " ".join(part.strip() for part in parts if part.strip())
+            value = FLUENT_PLACEABLE.sub(lambda match: "{" + match.group(1) + "}", value)
+            if value:
+                found.append((line, name, value))
+            current.clear()
+
+    message = ""
+    for number, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip() or raw.startswith("#"):
+            flush()
+        elif entry := FLUENT_ENTRY.match(raw):
+            flush()
+            message = entry.group(1)
+            current.extend([number, message, [FLUENT_SELECT.sub("", entry.group(2))]])
+        elif attribute := FLUENT_ATTRIBUTE.match(raw):
+            flush()
+            current.extend([number, f"{message}.{attribute.group(1)}", [FLUENT_SELECT.sub("", attribute.group(2))]])
+        elif variant := FLUENT_VARIANT.match(raw):
+            flush()
+            current.extend([number, f"{message}[{variant.group(1)}]", [variant.group(2)]])
+        elif raw.strip() == "}":
+            flush()
+        elif current:
+            current[2].append(raw)
+    flush()
+    return found
+
+
+def catalogue_files() -> list[Path]:
+    return sorted(path for root in CATALOGUES for path in (ROOT / root).glob("*.ftl"))
+
+
+def catalogue_findings(files: list[Path]) -> tuple[list[Finding], int]:
+    found: list[Finding] = []
+    count = 0
+    for path in files:
+        rel = path.relative_to(ROOT)
+        for line, name, value in messages(path.read_text(errors="replace")):
+            if not reads_as_copy(value):
+                continue
+            count += 1
+            for rule, ids, what in judge(value):
+                shown = value if len(value) <= 70 else value[:67] + "..."
+                found.append(Finding(rule, ids, f"{rel}:{line} {name}", f'"{shown}"', what))
+    return found, count
+
+
 # ---- captures -------------------------------------------------------------------------
 
 SUBTITLED = {"Row", "PageHead", "StatusPage", "PropertyRow", "Banner", "ProfileCard"}
@@ -699,6 +790,10 @@ def main() -> int:
 
     findings, strings = source_findings(source_files())
     print(f"source: {strings} strings that read as copy in {len(source_files())} files")
+    more, catalogued = catalogue_findings(catalogue_files())
+    findings += more
+    strings += catalogued
+    print(f"catalogues: {catalogued} messages that read as copy in {len(catalogue_files())} files")
     results: list[dict] = []
     texts = 0
     workdir = Path("/nonexistent")

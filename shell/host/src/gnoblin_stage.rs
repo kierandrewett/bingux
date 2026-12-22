@@ -547,6 +547,17 @@ impl Stage for GnoblinStage {
         })
     }
 
+    fn when_answered(&mut self, token: u64) -> Result<()> {
+        let (events, wake) = (Rc::clone(&self.events), Rc::clone(&self.wake));
+        self.host
+            .flush(move |_| {
+                events.borrow_mut().push(Event::Answered(token));
+                wake();
+            })
+            .map(|_| ())
+            .map_err(|e| fail("flush", e))
+    }
+
     fn grab(&mut self, node: Nid, scope: GrabScope) -> Result<GrabId> {
         timed(|| {
             let scope = match scope {
