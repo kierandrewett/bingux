@@ -187,7 +187,7 @@ pub struct DockStrip {
 pub struct DockChrome {
     /// The corner radius: `Theme.shellRadius`.
     pub radius: f32,
-    /// The fill: [`DeskPaint::Bar`], translucent, or flat and opaque.
+    /// The fill: [`DeskPaint::Bar`], translucent, or flat and opaque. The picture holds it ([`filled_dock_strip`]).
     pub surface: [u8; 4],
     /// The 1 px line just inside the edge.
     pub outline: [u8; 4],
@@ -213,6 +213,36 @@ impl DockChrome {
 /// The strip of tiles `strip` describes. Wrap it in [`desktop_scope`](super::desktop_scope).
 pub fn dock_strip(strip: DockStrip) -> DockStrip {
     strip
+}
+
+/// The strip on the surface's fill ([`DockChrome::surface`]) in the surface's corners. The fill is in the picture, so that it is
+/// there whichever effects the renderer draws for the node: the host adds the outlines and the blur behind it.
+pub fn filled_dock_strip(strip: DockStrip) -> FilledDockStrip {
+    FilledDockStrip { strip }
+}
+
+/// See [`filled_dock_strip`].
+#[derive(Clone, PartialEq)]
+pub struct FilledDockStrip {
+    strip: DockStrip,
+}
+
+impl Component for FilledDockStrip {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let chrome = DockChrome::of(&tokens);
+        rect()
+            .width(Size::px(self.strip.width))
+            .height(Size::px(self.strip.height))
+            .corner_radius(chrome.radius)
+            .background(Color::from_argb(
+                chrome.surface[3],
+                chrome.surface[0],
+                chrome.surface[1],
+                chrome.surface[2],
+            ))
+            .child(self.strip.clone())
+    }
 }
 
 impl Component for DockStrip {
@@ -275,6 +305,12 @@ struct DockTile {
 
 /// A badge is a circle 24 px across (`Theme.dockBadgeSize`).
 const BADGE: f32 = 24.0;
+
+/// How many layers over the tile's other nodes a badge is painted. Freya paints by depth first and tree order second, so a node
+/// nested deeper than the badge (the icon's own tile, and the glyph in it, are three and four levels down the tile) would be
+/// painted over it. In `AppIcon.qml` the badges are siblings after the image and so are above it: this puts them above whatever
+/// the image is made of.
+const BADGE_LAYER: i16 = 8;
 
 impl Component for DockTile {
     fn render(&self) -> impl IntoElement {
@@ -348,6 +384,7 @@ fn badge(
 ) -> Rect {
     let width = wide.unwrap_or(BADGE).max(BADGE);
     at(left, top, width, BADGE)
+        .layer(Layer::Relative(BADGE_LAYER))
         .tw(tokens, &[rounded_px(BADGE / 2.0), fill(colour), center()])
         .opacity(opacity)
         .child(content)

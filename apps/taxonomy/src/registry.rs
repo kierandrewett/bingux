@@ -2950,6 +2950,7 @@ pub static ENTRIES: &[Entry] = &[
             "Plate",
             "Tile",
             "dock_strip",
+            "filled_dock_strip",
         ],
         body: Body::States(desktop::DOCK_STRIP),
     },

@@ -3329,6 +3329,56 @@ fn the_dock_strip_draws_plates_dots_and_the_notification_badge_in_the_qml_s_numb
     }
 }
 
+/// `AppIcon.qml:127-141`: the notification badge is 24 px across with its top 4 px above the icon's top and its right edge 4 px past
+/// the icon's right edge (`anchors.margins: -4`), and it is above the icon. The icon is a tile of its own, nested deeper in the tree
+/// than the badge's circle, and Freya paints deeper nodes over shallower ones: the circle must be painted over it all the same.
+#[test]
+fn the_notification_badge_is_a_24_px_circle_4_px_past_the_icons_top_right_corner_and_over_the_icon()
+{
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "dock-badge",
+            dock_specimen,
+            (284.0, 120.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let badge = DeskPaint::NotificationBadge.color(&tokens);
+        // The first tile, 8 px in from the strip's corner; its icon is 56 px at 8 px in, so its top right corner is at 64, 8.
+        let (x0, y0) = (M + 8.0, M + 8.0);
+        let bitmap = shot.bitmap();
+        let (mut left, mut right, mut top, mut bottom) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        let mut inside = 0;
+        for y in 0..72 {
+            for x in 0..72 {
+                if close(bitmap.at(x0 + x as f32, y0 + y as f32), badge, 12) {
+                    (left, right) = (left.min(x), right.max(x));
+                    (top, bottom) = (top.min(y), bottom.max(y));
+                    // Over the icon: a pixel of the circle that the icon's tile also covers.
+                    if x < 64 && y >= 8 {
+                        inside += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            (43..=45).contains(&left) && (3..=5).contains(&top),
+            "the circle starts at 44, 4 of the tile (4 px past the icon's corner, 24 px across), not {left}, {top}"
+        );
+        assert!(
+            (66..=68).contains(&right) && (26..=28).contains(&bottom),
+            "the circle ends at 67, 27 of the tile, not {right}, {bottom}"
+        );
+        assert!(
+            inside > 200,
+            "the circle is over the icon: {inside} of its pixels are where the icon is, of about 300"
+        );
+        shot.show("badge");
+    }
+}
+
 // ---- The launcher: result rows, the input row and the state message -------
 
 /// A row in a 648 px column (the search card's inner width) as the launcher draws it.

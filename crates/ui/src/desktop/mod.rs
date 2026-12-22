@@ -77,7 +77,7 @@ pub use count::{AnimatedCount, animated_count};
 pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
 pub use dock::{
     AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, Indicators, LoadingPill, Mini,
-    Plate, Tile, dock_strip,
+    Plate, Tile, dock_strip, filled_dock_strip,
 };
 pub use folder::{
     COLUMNS as FOLDER_COLUMNS, CardCell, CardGeometry, CardIcon, CardPage, CardRect, CellPlate,
