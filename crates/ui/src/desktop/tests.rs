@@ -4397,8 +4397,8 @@ fn the_chosen_row_of_a_menu_is_on_the_elevated_surface_and_a_flat_one_is_not() {
                 scheme,
                 false,
             );
-            // Inside the row at its middle height, left of its label and clear of the rounded corners.
-            let (x, y) = (8.0, 30.0);
+            // Inside the row, past the stage's 16 px margin, at its middle height and left of its label.
+            let (x, y) = (M + 4.0, 30.0);
             let (chosen, flat, raised) = (chosen.at(x, y), flat.at(x, y), raised.at(x, y));
             assert_eq!(
                 chosen, raised,
