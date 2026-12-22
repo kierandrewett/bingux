@@ -25,9 +25,9 @@ def library_name(plugin):
 
 
 def block_name(plugin):
-    """The name of a plugin's block in config.kdl, which is the plugin's name to Gnoblin. `notifications` is Gnoblin's own section
-    for its notification service, so the plugin of that name is `bingux-notifications`."""
-    return "bingux-notifications" if plugin == "notifications" else plugin
+    """The name of a plugin's block in config.kdl, which is the plugin's name to Gnoblin. `notifications` and `window-frames` are
+    the names of Gnoblin's own sections, so the plugins of those names are `bingux-notifications` and `bingux-window-frames`."""
+    return {"notifications": "bingux-notifications", "window-frames": "bingux-window-frames"}.get(plugin, plugin)
 
 
 # Every build output the installer copies, as placeholder files.
@@ -37,7 +37,6 @@ BUILD_OUTPUTS = (
     "wayland-sync/libbinguxwaylandsync.so",
     "bingux-audio-meter",
     "bingux-image-clipboard",
-    "bingux-frame",
     "bingux-shell/quickshell/src/bingux-shell",
     "bingux-shell.sxa",
     "cargo/release/bingux-searchd",
@@ -215,7 +214,7 @@ class InstallTest(unittest.TestCase):
                 ],
                 check=True,
             )
-            for name in ("binguxctl", "bingux-frame"):
+            for name in ("binguxctl",):
                 launcher = stage / "usr/bin" / name
                 self.assertTrue(launcher.stat().st_mode & 0o111)
                 subprocess.run(["sh", "-n", str(launcher)], check=True)
@@ -520,9 +519,6 @@ class InstallTest(unittest.TestCase):
             launcher = home / ".local/bin/bingux"
             self.assertTrue(launcher.is_symlink())
             self.assertEqual(launcher.resolve(), (prefix / "bin/bingux").resolve())
-            frame_command = home / ".local/bin/bingux-frame"
-            self.assertTrue(frame_command.is_symlink())
-            self.assertEqual(frame_command.resolve(), (prefix / "bin/bingux-frame").resolve())
             self.assertTrue((home / ".local/bin/bingux-uninstall").is_symlink())
             unit = config / "systemd/user/bingux.service"
             self.assertTrue(unit.is_symlink())
@@ -543,7 +539,6 @@ class InstallTest(unittest.TestCase):
             )
             self.assertFalse(prefix.exists())
             self.assertFalse(launcher.exists())
-            self.assertFalse(frame_command.exists())
             self.assertFalse((home / ".local/bin/bingux-uninstall").exists())
             self.assertFalse(unit.exists())
             self.assertFalse((config / "bingux").exists())

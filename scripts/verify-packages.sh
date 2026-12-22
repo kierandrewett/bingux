@@ -168,6 +168,11 @@ done
 test -f /usr/lib/systemd/user/bingux.target
 test -f /usr/lib/systemd/user-preset/90-bingux.preset
 test -f /usr/share/gnoblin/conf.d/bingux.kdl
+# bingux-lock is the lock screen program (never run here: it would take the session lock), not a link to the shell
+# runtime and not a test build that reads its PAM services from an environment variable.
+test -f /usr/bin/bingux-lock && test ! -L /usr/bin/bingux-lock || fail "/usr/bin/bingux-lock is not a program of its own"
+grep -q ext_session_lock_manager_v1 /usr/bin/bingux-lock || fail "/usr/bin/bingux-lock does not speak ext-session-lock-v1"
+! grep -q BINGUX_LOCK_TEST_PAM_DIR /usr/bin/bingux-lock || fail "/usr/bin/bingux-lock is a test build"
 # Nothing of Bingux OS is in the packages: no session manager, login screen, greetd or boot splash files.
 for path in /usr/bin/bsm /usr/bin/bingux-greeter /usr/bin/bingux-greeter-session /usr/lib/systemd/system/bsm.service \
     /usr/share/bingux/greeter /etc/bsm /etc/pam.d/bsm-login /usr/lib/sysusers.d/bsm.conf; do

@@ -408,13 +408,18 @@ class Session:
         autostart = Block(
             "autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries)
         )
-        return SessionConfig(self.config.renderer, (autostart, *self.config.plugins), self.config.blocks)
+        return SessionConfig(
+            self.config.renderer, (autostart, *self.config.plugins), self.config.blocks, self.config.drop_ins
+        )
 
     def _prepare(self) -> None:
         home = self.root / "home"
         config = home / ".config" / "gnoblin"
         config.mkdir(parents=True)
         (config / "config.kdl").write_text(self._config().render())
+        for drop_in in self.config.drop_ins:
+            (config / "conf.d").mkdir(exist_ok=True)
+            (config / "conf.d" / drop_in.name).write_bytes(drop_in.read_bytes())
         for relative, content in self.home_files.items():
             target = home / relative
             target.parent.mkdir(parents=True, exist_ok=True)

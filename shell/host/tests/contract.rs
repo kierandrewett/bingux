@@ -41,6 +41,8 @@ struct Seen {
     damage: Option<Vec<[u32; 4]>>,
     /// A frame is due at this time without any input.
     due: Option<Instant>,
+    /// A frame is due "now", as a content that is animating says it: the instant of each look.
+    due_now: bool,
     /// The next render burns this much CPU time first, as a slow paint would.
     spin: Option<Duration>,
     /// Each time the content was told where its node is: the node, the output's connector, the node's origin, the number of
@@ -104,7 +106,11 @@ impl Content for Probe {
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
-        self.seen.borrow().due
+        let seen = self.seen.borrow();
+        if seen.due_now {
+            return Some(Instant::now());
+        }
+        seen.due
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
@@ -1421,6 +1427,36 @@ impl Popups {
     fn layer(&self) -> Option<Nid> {
         self.rig.comp.named("bingux-popups DP-1").map(Nid)
     }
+}
+
+#[test]
+fn the_content_of_a_popup_can_keep_the_pointer_and_give_it_back() {
+    let mut popups = with_popup(plain_popup);
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    assert!(rig.comp.claimed().is_empty());
+
+    rig.shell.handle().grab_popup_pointer(id);
+    rig.turn();
+    assert_eq!(rig.comp.claimed(), ["pointer"], "one pointer grab");
+    assert_eq!(
+        rig.comp.borrow().claims[0].second,
+        i64::try_from(node.0).expect("an id"),
+        "for the popup's node"
+    );
+
+    rig.shell.handle().release_pointer();
+    rig.turn();
+    assert!(rig.comp.claimed().is_empty(), "given back");
+
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    rig.shell.handle().grab_popup_pointer(id);
+    rig.turn();
+    assert!(
+        rig.comp.claimed().is_empty(),
+        "a popup that is not open is not grabbed"
+    );
 }
 
 #[test]
@@ -2859,5 +2895,23 @@ fn the_keyboard_is_written_again_when_the_compositor_answers_without_holding_it(
     assert!(
         warnings[0].contains("did not keep the keyboard"),
         "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_content_that_says_a_frame_is_due_now_is_ticked_in_the_turn_that_asks() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    rig.turn();
+    let ticks = seen.borrow().ticks;
+    // The turn's instant is taken before the content is asked, so the instant the content answers is later than it.
+    seen.borrow_mut().due_now = true;
+    rig.now = Instant::now();
+    rig.turn();
+    assert!(
+        seen.borrow().ticks > ticks,
+        "a content that animates was not ticked: its frame was due only at the instant of the look"
     );
 }

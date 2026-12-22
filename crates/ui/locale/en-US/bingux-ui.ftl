@@ -2631,3 +2631,22 @@ ui-notes-insert-link = [Link text](https://example.com)
 ui-notes-insert-image = ![Image description](file:///path/to/image.png)
 # $number (Number) - the column's place, from 1
 ui-notes-insert-column = Column { $number }
+
+## The lock screen
+
+# The link under a refused password that asks for the password again.
+ui-session-try-again = Try again
+# Title of the menu of keyboard layouts, and the name of that menu for assistive technology.
+ui-session-layout-heading = Keyboard layout
+# Spoken name of the keyboard layout selector in the lock screen's bar. $name (Text) - the layout in use, such as "English (UK)".
+ui-session-layout-pill = Keyboard layout { $name }
+# Spoken name of the keyboard layout selector when the compositor reports no layout.
+ui-session-layout-pill-none = Keyboard layout unavailable
+# Tooltip of the keyboard layout selector when the compositor reports no layout.
+ui-session-layout-unavailable = Language unavailable
+# The second line of the keyboard layout selector's tooltip.
+ui-session-layout-hint = Super + Space to switch
+# Spoken name of the notification bell in the lock screen's bar, which does nothing while the session is locked.
+ui-session-bar-notifications = Notifications
+# Spoken name of the search button in the lock screen's bar, which is disabled while the session is locked.
+ui-session-bar-search = Search

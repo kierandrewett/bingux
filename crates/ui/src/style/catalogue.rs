@@ -174,8 +174,10 @@ const DIMS: &[(&str, Dim)] = &[
     ("Box1", Dim::Box1),
     ("Box6", Dim::Box6),
     ("Box8", Dim::Box8),
+    ("Box10", Dim::Box10),
     ("Box12", Dim::Box12),
     ("Box14", Dim::Box14),
+    ("Box16", Dim::Box16),
     ("Box18", Dim::Box18),
     ("Box22", Dim::Box22),
     ("Box2", Dim::Box2),
@@ -349,6 +351,8 @@ pub const PAINTS: &[(&str, Paint)] = &[
         "Desk(CaptureHighlight)",
         Paint::Desk(DeskPaint::CaptureHighlight),
     ),
+    ("Desk(Highlight)", Paint::Desk(DeskPaint::Highlight)),
+    ("Desk(BadgeInk)", Paint::Desk(DeskPaint::BadgeInk)),
     ("Desk(Stage)", Paint::Desk(DeskPaint::Stage)),
 ];
 

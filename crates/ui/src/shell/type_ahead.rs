@@ -25,9 +25,9 @@ use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 
-use crate::controls::direction::{Direction, use_direction};
 use super::menu_nav::{Ms, NavKey};
 use super::menu_query::{self, Candidate, Mark, Pill, Reaction, TypeAhead};
+use crate::controls::direction::{Direction, use_direction};
 use crate::search_highlight;
 use crate::theme::Tokens;
 use crate::typography::{BODY, Ink};
@@ -64,8 +64,20 @@ pub(crate) fn nav_key(event: &Event<KeyboardEventData>, direction: Direction) ->
                 NamedKey::Escape => NavKey::Escape,
                 // The menu's Right is towards the end: it opens a submenu, which a window that
                 // reads from the right opens on the left, so there the key is Left.
-                NamedKey::ArrowLeft => if rtl { NavKey::Right } else { NavKey::Left },
-                NamedKey::ArrowRight => if rtl { NavKey::Left } else { NavKey::Right },
+                NamedKey::ArrowLeft => {
+                    if rtl {
+                        NavKey::Right
+                    } else {
+                        NavKey::Left
+                    }
+                }
+                NamedKey::ArrowRight => {
+                    if rtl {
+                        NavKey::Left
+                    } else {
+                        NavKey::Right
+                    }
+                }
                 NamedKey::ArrowDown => NavKey::Down,
                 NamedKey::ArrowUp => NavKey::Up,
                 NamedKey::Home => NavKey::Home,
@@ -94,8 +106,7 @@ pub(crate) fn nav_key(event: &Event<KeyboardEventData>, direction: Direction) ->
                 return Some(NavKey::Space);
             }
             text.chars().next().map(NavKey::Char)
-        }
-        // `Key` has no other variants.
+        } // `Key` has no other variants.
     }
 }
 

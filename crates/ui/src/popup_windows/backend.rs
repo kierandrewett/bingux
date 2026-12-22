@@ -122,8 +122,10 @@ pub trait PopupBackend {
     /// or `Refused` once. The backend is called from a component's render or handler: it must
     /// not block, and must not touch the opener's root from inside this call.
     fn open(&self, request: OpenRequest) -> Token;
-    /// Gives the popup's card a new size (logical pixels, without the gutter).
-    fn resize(&self, token: Token, size: (f32, f32));
+    /// Gives the popup's card a new size: `placement` is the request the opener now wants, the same anchor and
+    /// rules as when it opened with the card's new size (logical pixels, without the gutter). A card anchored at
+    /// its bottom or right edge keeps that edge, so the backend places it again, not only resizes it.
+    fn resize(&self, token: Token, placement: &PopupRequest);
     /// Closes the popup and every popup opened from it, the newest first.
     fn close(&self, token: Token);
 }

@@ -64,13 +64,15 @@ symlinks to the binary and select the same modes:
 | Command              | Mode       | Entry file          |
 | -------------------- | ---------- | ------------------- |
 | `bingux`             | `desktop`  | `shell.qml`         |
-| `bingux-lock`        | `lock`     | `LockShell.qml`     |
 | `bingux-greeter`     | `greeter`  | `GreeterShell.qml`  |
 | `bingux-popouts`     | `popouts`  | `PopoutsShell.qml`  |
 | `bingux-search-ui`   | `search`   | `SearchShell.qml`   |
 | `bingux-switcher-ui` | `switcher` | `SwitcherShell.qml` |
 | `bingux-emoji-ui`    | `emoji`    | `EmojiShell.qml`    |
 | `bingux-capture-ui`  | `capture`  | `CaptureShell.qml`  |
+
+`bingux-lock` is not one of them. The lock screen is a Rust program, `shell/lock`,
+installed as its own binary (see [locking](locking.md)).
 
 `bingux-greeter` is the login screen of Bingux OS; only the image's install
 (`make install OS_IMAGE=1`) creates that link. The shell archive holds its entry

@@ -50,10 +50,12 @@ pub fn seek_slider(value: f64, on_moved: impl Into<EventHandler<f64>>) -> SeekSl
         warning_from: None,
         muted: false,
         accent: Paint::Accent,
+        accent_colour: None,
         enabled: true,
         width: None,
         label: None,
         on_moved: on_moved.into(),
+        on_hold: None,
     }
 }
 
@@ -67,10 +69,12 @@ pub struct SeekSlider {
     warning_from: Option<f64>,
     muted: bool,
     accent: Paint,
+    accent_colour: Option<Color>,
     enabled: bool,
     width: Option<Dim>,
     label: Option<String>,
     on_moved: EventHandler<f64>,
+    on_hold: Option<EventHandler<bool>>,
 }
 
 impl SeekSlider {
@@ -103,6 +107,20 @@ impl SeekSlider {
     /// The colour of the fill while the slider is in use: the accent by default (`accent`).
     pub fn accent(mut self, accent: Paint) -> Self {
         self.accent = accent;
+        self
+    }
+
+    /// A colour of the fill that is not a token's: a player card's, taken from its application's icon (`accent` of
+    /// `SeekSlider.qml`). It wins over [`SeekSlider::accent`].
+    pub fn accent_colour(mut self, accent: Color) -> Self {
+        self.accent_colour = Some(accent);
+        self
+    }
+
+    /// Told `true` when the pointer takes the handle and `false` when it lets it go (`pressed`), for an owner that moves
+    /// the value itself while it is not held.
+    pub fn on_hold(mut self, on_hold: impl Into<EventHandler<bool>>) -> Self {
+        self.on_hold = Some(on_hold.into());
         self
     }
 
@@ -182,18 +200,29 @@ impl Component for SeekSlider {
         };
         let capture = use_capture({
             let on_moved = on_moved.clone();
+            let on_hold = self.on_hold.clone();
+            let hold = move |held: bool| {
+                if let Some(on_hold) = &on_hold {
+                    on_hold.call(held);
+                }
+            };
             move |event: CaptureEvent| match event.phase {
                 Phase::Start => {
                     a11y_id.request_focus();
                     pressing.set(true);
+                    hold(true);
                     on_moved.call(percent_at(event.local.0));
                 }
                 Phase::Move => on_moved.call(percent_at(event.local.0)),
                 Phase::End => {
                     on_moved.call(percent_at(event.local.0));
                     pressing.set_if_modified(false);
+                    hold(false);
                 }
-                Phase::Cancel => pressing.set_if_modified(false),
+                Phase::Cancel => {
+                    pressing.set_if_modified(false);
+                    hold(false);
+                }
             }
         });
         let tracker = capture.clone();
@@ -245,7 +274,9 @@ impl Component for SeekSlider {
             preview
         };
 
-        let accent = self.accent.color(&tokens);
+        let accent = self
+            .accent_colour
+            .unwrap_or_else(|| self.accent.color(&tokens));
         let text = DeskPaint::Text.color(&tokens);
         let fill_colour = if self.muted || !enabled {
             DeskPaint::Muted.color(&tokens)

@@ -3,7 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Greetd
 
-// SessionScreen authentication contract over greetd. greetd owns the PAM
+// Authentication contract of the greeter screen over greetd. greetd owns the PAM
 // conversation and the privileged session start; this object only relays
 // prompts and the chosen session command.
 QtObject {

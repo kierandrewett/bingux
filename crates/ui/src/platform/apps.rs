@@ -38,6 +38,18 @@ pub struct DesktopEntry {
     pub no_display: bool,
     /// `Path`: the working directory.
     pub working_directory: Option<PathBuf>,
+    /// The entry's desktop actions (`Actions` and the `[Desktop Action ..]` groups), in the order it lists them.
+    pub actions: Vec<DesktopAction>,
+}
+
+/// One of an entry's desktop actions: "New window", "Compose".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopAction {
+    /// The action's id, as `Actions` lists it.
+    pub id: String,
+    pub name: String,
+    /// The action's `Icon`, empty when it has none.
+    pub icon: String,
 }
 
 /// The directories the lookups read, so a test can give its own.
@@ -153,6 +165,19 @@ pub fn parse_entry(id: &str, text: &str) -> Option<DesktopEntry> {
         working_directory: get("Path")
             .map(PathBuf::from)
             .filter(|dir| dir.is_absolute()),
+        actions: get("Actions")
+            .map(list_of)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| {
+                let group = groups.get(&format!("Desktop Action {id}"))?;
+                Some(DesktopAction {
+                    name: group.get("Name")?.clone(),
+                    icon: group.get("Icon").cloned().unwrap_or_default(),
+                    id,
+                })
+            })
+            .collect(),
     })
 }
 
@@ -621,6 +646,32 @@ Exec=viewer --open %f\nIcon=viewer-icon\nMimeType=image/png;image/jpeg;\n\
         format!(
             "[Desktop Entry]\nType=Application\nName={name}\nExec={name} %U\nMimeType={mime};\n"
         )
+    }
+
+    #[test]
+    fn the_startup_class_and_the_listed_actions_are_read_and_an_unlisted_group_is_not_an_action() {
+        let entry = parse_entry(
+            "viewer.desktop",
+            "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer\nStartupWMClass=ViewerWindow\n\
+Actions=new-window;missing;private;\n\
+[Desktop Action new-window]\nName=New Window\nExec=viewer --new\nIcon=window-new\n\
+[Desktop Action private]\nName=Private Window\nExec=viewer --private\n\
+[Desktop Action unlisted]\nName=Unlisted\nExec=viewer --unlisted\n",
+        )
+        .expect("an application");
+        assert_eq!(entry.startup_class, "ViewerWindow");
+        let actions: Vec<(&str, &str, &str)> = entry
+            .actions
+            .iter()
+            .map(|a| (a.id.as_str(), a.name.as_str(), a.icon.as_str()))
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                ("new-window", "New Window", "window-new"),
+                ("private", "Private Window", "")
+            ]
+        );
     }
 
     #[test]

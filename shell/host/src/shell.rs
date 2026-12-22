@@ -38,6 +38,12 @@ pub const SETTLE: Duration = Duration::from_millis(30);
 /// How long past its motion a closing popup waits for the compositor's `track_ended` before it is removed anyway.
 const CLOSE_GRACE: Duration = Duration::from_millis(250);
 
+/// How much later than the turn's instant a content's frame may be due and still be painted in that turn. A content that is
+/// animating answers [`Content::next_frame_due`] with "now", read when the shell asks, which is after the turn began: against the
+/// turn's own instant that frame is never due, and the content waited for some other event to turn (a badge that fades in stayed at
+/// 0 until the pointer moved). A frame 2 ms early is not seen; a frame that never comes is.
+const DUE_SLACK: Duration = Duration::from_millis(2);
+
 /// The most damage rectangles one write carries (`BUFFER_MAX_DAMAGE`).
 const MOST_DAMAGE: usize = 64;
 
@@ -408,6 +414,7 @@ enum Request {
         connector: String,
     },
     GrabPointer(Nid),
+    GrabPopupPointer(PopupId),
     ReleasePointer,
     Repaint(Nid),
     Set {
@@ -670,6 +677,12 @@ impl Handle {
     /// dropped.
     pub fn grab_pointer(&self, node: Nid) {
         self.push(Request::GrabPointer(node));
+    }
+
+    /// As [`grab_pointer`](Self::grab_pointer), for the content of a popup: an app dragged out of a card goes on being heard
+    /// where the card ends. Nothing happens when the popup is not open.
+    pub fn grab_popup_pointer(&self, id: PopupId) {
+        self.push(Request::GrabPopupPointer(id));
     }
 
     /// Gives the pointer back (see [`grab_pointer`](Self::grab_pointer)). Nothing happens when it is not held.
@@ -2124,6 +2137,16 @@ impl<S: Stage> Shell<S> {
                     self.reserve(&live);
                 }
                 Request::GrabPointer(node) => self.grab_pointer(node),
+                Request::GrabPopupPointer(id) => {
+                    if let Some(node) = self
+                        .popups
+                        .iter()
+                        .find(|popup| popup.id == id && popup.is_open())
+                        .map(|popup| popup.node)
+                    {
+                        self.grab_pointer(node);
+                    }
+                }
                 Request::ReleasePointer => self.release_pointer(),
                 Request::Repaint(node) => {
                     if let Some(pane) = self.panes.get_mut(&node) {
@@ -2692,6 +2715,8 @@ impl<S: Stage> Shell<S> {
         let made = self
             .stage
             .set(group, "band", Val::from(Band::Overlay.name()))
+            // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
+            // tests its children, which is what lets the pointer reach what is under and beside a card.
             .and_then(|()| self.stage.set(group, "clip", Val::Bool(true)))
             // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
             // tests its children, which is what lets the pointer reach what is under and beside a card.
@@ -3204,7 +3229,11 @@ impl<S: Stage> Shell<S> {
             .iter()
             .filter(|(_, pane)| {
                 pane.owed != Owed::Nothing
-                    || (scheduled && pane.content.next_frame_due().is_some_and(|due| due <= now))
+                    || (scheduled
+                        && pane
+                            .content
+                            .next_frame_due()
+                            .is_some_and(|due| due <= now + DUE_SLACK))
             })
             .map(|(node, _)| *node)
             .collect();

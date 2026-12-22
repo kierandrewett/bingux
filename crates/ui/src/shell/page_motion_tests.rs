@@ -48,18 +48,15 @@ impl Component for Marked {
     fn render(&self) -> impl IntoElement {
         let router = crate::nav::use_router();
         let opens = self.opens;
-        rect()
-            .component(self.class)
-            .width(Size::fill())
-            .child(
-                crate::rows::row("Open the subpage")
-                    .navigates()
-                    .on_press(move |_| {
-                        if opens {
-                            router.push(&Location::new("motion").join("network").join("saved"));
-                        }
-                    }),
-            )
+        rect().component(self.class).width(Size::fill()).child(
+            crate::rows::row("Open the subpage")
+                .navigates()
+                .on_press(move |_| {
+                    if opens {
+                        router.push(&Location::new("motion").join("network").join("saved"));
+                    }
+                }),
+        )
     }
 }
 
@@ -71,15 +68,33 @@ fn table() -> Arc<RouteTable> {
             .title("Network")
             .icon(Icon::Network)
             .group("Connections")
-            .page(|_| Marked { class: "MarkRoot", opens: true }.into())
+            .page(|_| {
+                Marked {
+                    class: "MarkRoot",
+                    opens: true,
+                }
+                .into()
+            })
             .root("sound")
             .title("Sound")
             .icon(Icon::Sound)
             .group("Hardware")
-            .page(|_| Marked { class: "MarkOther", opens: false }.into())
+            .page(|_| {
+                Marked {
+                    class: "MarkOther",
+                    opens: false,
+                }
+                .into()
+            })
             .route("network/saved")
             .title("Saved networks")
-            .page(|_| Marked { class: "MarkSub", opens: false }.into()),
+            .page(|_| {
+                Marked {
+                    class: "MarkSub",
+                    opens: false,
+                }
+                .into()
+            }),
     )
 }
 
@@ -113,7 +128,8 @@ fn open(at: &'static str, size: (f32, f32)) -> Snapshot {
 fn marker(shot: &mut Snapshot, class: &'static str) -> Option<Area> {
     shot.runner()
         .find_many(|node, element| {
-            (element.accessibility().builder.class_name() == Some(class)).then(|| node.layout().area)
+            (element.accessibility().builder.class_name() == Some(class))
+                .then(|| node.layout().area)
         })
         .into_iter()
         .next()
@@ -134,13 +150,23 @@ fn press(shot: &mut Snapshot, text: &str) {
     let at = shot
         .runner()
         .find_many(|node, element| {
-            let shown: String = Label::try_downcast(element).map(|label| label.text.to_string()).or_else(|| {
-                Paragraph::try_downcast(element)
-                    .map(|paragraph| paragraph.spans.iter().map(|span| span.text.to_string()).collect())
-            })?;
+            let shown: String = Label::try_downcast(element)
+                .map(|label| label.text.to_string())
+                .or_else(|| {
+                    Paragraph::try_downcast(element).map(|paragraph| {
+                        paragraph
+                            .spans
+                            .iter()
+                            .map(|span| span.text.to_string())
+                            .collect()
+                    })
+                })?;
             (shown == text).then(|| {
                 let area = node.layout().area;
-                (area.min_x() + area.width() / 2.0, area.min_y() + area.height() / 2.0)
+                (
+                    area.min_x() + area.width() / 2.0,
+                    area.min_y() + area.height() / 2.0,
+                )
             })
         })
         .into_iter()
@@ -168,9 +194,17 @@ impl Run {
     }
 
     fn print(&self, label: &str) {
-        println!("# {label}: over on step {} ({} ms)", self.done, self.done as u64 * STEP_MS);
+        println!(
+            "# {label}: over on step {} ({} ms)",
+            self.done,
+            self.done as u64 * STEP_MS
+        );
         for (k, x) in self.at.iter().enumerate() {
-            println!("{:5} ms  {x:8.1} px  {:6.3}", k as u64 * STEP_MS, x / self.width);
+            println!(
+                "{:5} ms  {x:8.1} px  {:6.3}",
+                k as u64 * STEP_MS,
+                x / self.width
+            );
         }
     }
 }
@@ -204,7 +238,10 @@ fn run(at: &'static str, size: (f32, f32), way: Way, class: &'static str) -> Run
                 .into_iter()
                 .find(|button| button.name == "Back")
                 .expect("a Back button is on screen");
-            shot.click(back.area.min_x() + back.area.width() / 2.0, back.area.min_y() + back.area.height() / 2.0);
+            shot.click(
+                back.area.min_x() + back.area.width() / 2.0,
+                back.area.min_y() + back.area.height() / 2.0,
+            );
         }
         Way::AltLeft => {
             shot.key_with(Key::Named(NamedKey::ArrowLeft), Modifiers::ALT);
@@ -275,7 +312,11 @@ fn run(at: &'static str, size: (f32, f32), way: Way, class: &'static str) -> Run
         Some(_) => at.len(),
         None => at.iter().position(|x| x.abs() < 0.01).unwrap_or(at.len()),
     };
-    Run { at, done, width: size.0 }
+    Run {
+        at,
+        done,
+        width: size.0,
+    }
 }
 
 #[test]
@@ -286,7 +327,10 @@ fn a_subpage_close_is_its_open_played_backwards_on_a_desktop_window() {
     for way in [Way::BackButton, Way::AltLeft, Way::Sidebar] {
         let closing = run("network/saved", DESKTOP, way, "MarkSub");
         closing.print(&format!("desktop close ({way:?})"));
-        assert_eq!(closing.done, STEPS, "{way:?}: a close takes as long as an open");
+        assert_eq!(
+            closing.done, STEPS,
+            "{way:?}: a close takes as long as an open"
+        );
         // The page is where the opening page was, the same time before the end.
         for k in 0..STEPS {
             let (back, forth) = (closing.share(k), opening.share(STEPS - k));
@@ -315,7 +359,10 @@ fn a_subpage_close_is_its_open_played_backwards_on_a_phone() {
     for way in [Way::BackButton, Way::AltLeft] {
         let closing = run("network/saved", PHONE, way, "MarkSub");
         closing.print(&format!("phone close ({way:?})"));
-        assert_eq!(closing.done, STEPS, "{way:?}: a close takes as long as an open");
+        assert_eq!(
+            closing.done, STEPS,
+            "{way:?}: a close takes as long as an open"
+        );
         // The phone's close is predictive back: the screen also shrinks and
         // goes past the edge (a 5 % margin), so its centre ends at 1.05 of the
         // width and runs a little ahead of the plain slide while it shrinks
@@ -337,10 +384,17 @@ fn a_subpage_close_is_its_open_played_backwards_on_a_phone() {
 fn a_swipe_released_past_its_threshold_closes_over_the_same_time() {
     let closing = run("network/saved", PHONE, Way::Swipe(200.0), "MarkSub");
     closing.print("phone close (swipe released at 200 px)");
-    assert_eq!(closing.done, STEPS, "a released swipe takes as long as a press of Back");
+    assert_eq!(
+        closing.done, STEPS,
+        "a released swipe takes as long as a press of Back"
+    );
     // It carries on from the finger: never back, and ahead of where it was let go.
     for k in 1..closing.at.len() {
-        assert!(closing.at[k] >= closing.at[k - 1] - 0.01, "{k}: {:?}", closing.at);
+        assert!(
+            closing.at[k] >= closing.at[k - 1] - 0.01,
+            "{k}: {:?}",
+            closing.at
+        );
     }
     assert!(closing.at[0] > 0.0, "it starts where the finger left it");
 }
@@ -350,7 +404,10 @@ fn a_fling_carries_on_at_the_speed_of_the_finger_and_does_not_stall() {
     let rest = run("network/saved", PHONE, Way::Swipe(160.0), "MarkSub");
     let fling = run("network/saved", PHONE, Way::Fling(160.0), "MarkSub");
     fling.print("phone close (fling released at 160 px)");
-    assert_eq!(fling.done, STEPS, "a fling takes as long as a press of Back");
+    assert_eq!(
+        fling.done, STEPS,
+        "a fling takes as long as a press of Back"
+    );
     for k in 1..fling.at.len() {
         assert!(fling.at[k] >= fling.at[k - 1] - 0.01, "{k}: {:?}", fling.at);
     }
@@ -358,7 +415,10 @@ fn a_fling_carries_on_at_the_speed_of_the_finger_and_does_not_stall() {
     // let go moving carries on at its speed: at least twice as far in the first
     // frame, never a stall where it lifted.
     let (slow, fast) = (rest.at[1] - rest.at[0], fling.at[1] - fling.at[0]);
-    assert!(fast > 2.0 * slow && fast > 6.0, "from rest {slow:.1} px, flung {fast:.1} px");
+    assert!(
+        fast > 2.0 * slow && fast > 6.0,
+        "from rest {slow:.1} px, flung {fast:.1} px"
+    );
 }
 
 #[test]

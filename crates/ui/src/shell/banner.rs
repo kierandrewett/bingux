@@ -249,7 +249,11 @@ impl Component for Banner {
         // (a share of the line, never less than its longest word), the rule of
         // a label beside its control (`controls::adaptive`): at 200 % text on a
         // phone the message wrapped a letter to a line beside "Try again".
-        let glyph_room = if self.glyph().is_some() { IconSize::Row.px() + S1.px() + S2.px() } else { 0.0 };
+        let glyph_room = if self.glyph().is_some() {
+            IconSize::Row.px() + S1.px() + S2.px()
+        } else {
+            0.0
+        };
         let squeezed = !floating
             && !self.actions.is_empty()
             && crate::controls::adaptive::choose_line(
@@ -282,36 +286,41 @@ impl Component for Banner {
             .tw(&tokens, &[flex_col()])
             .maybe(self.title.is_some(), |column| column.tw(&tokens, &[py(S1)]))
             .maybe(!floating, |column| column.width(Size::flex(1.0)))
-            .maybe_child(
-                self.title
-                    .clone()
-                    .map(|title| line(EMPHASIS, title)),
-            )
+            .maybe_child(self.title.clone().map(|title| line(EMPHASIS, title)))
             .child(line(BODY, self.text.clone()));
         // The message sits on the middle line of a row at least a button tall
         // (the strut), so a banner with no buttons is as tall as one with them.
         let text = rect()
             .tw(&tokens, &[flex_row(), items(Align::Center)])
-            .maybe(!floating, |row| row.tw(&tokens, &[grow_children()]).width(Size::flex(1.0)))
+            .maybe(!floating, |row| {
+                row.tw(&tokens, &[grow_children()]).width(Size::flex(1.0))
+            })
             .child(rect().tw_layout(&[h(NOTICE_BUTTON)]))
             .child(column);
         let glyph = self.glyph().map(|glyph| {
-            rect()
-                .tw(&tokens, &[mr(S1)])
-                .child(icons::icon(glyph, IconSize::Row, Paint::NoticeGlyph(kind).color(&tokens)))
+            rect().tw(&tokens, &[mr(S1)]).child(icons::icon(
+                glyph,
+                IconSize::Row,
+                Paint::NoticeGlyph(kind).color(&tokens),
+            ))
         });
-        let actions: Vec<Element> = self.actions.iter().enumerate().map(|(index, (label, on_press))| {
-            NoticeAction {
-                label: label.clone(),
-                kind,
-                radius: button_radius,
-                hover,
-                pressed,
-                on_press: on_press.clone(),
-                id: self.button_ids.get(index).copied(),
-            }
-            .into_element()
-        }).collect();
+        let actions: Vec<Element> = self
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(index, (label, on_press))| {
+                NoticeAction {
+                    label: label.clone(),
+                    kind,
+                    radius: button_radius,
+                    hover,
+                    pressed,
+                    on_press: on_press.clone(),
+                    id: self.button_ids.get(index).copied(),
+                }
+                .into_element()
+            })
+            .collect();
         // The buttons' own width, measured wherever they are, for `squeezed`.
         let actions = rect()
             .tw(&tokens, &[flex_row(), items(Align::Center)])
@@ -361,8 +370,12 @@ impl Component for Banner {
                     border(Line::Stroke(Dim::Hairline, Paint::NoticeEdge(kind))),
                 ],
             )
-            .maybe(floating, |bar| bar.tw(&tokens, &[shadow(Elevation::Raised)]))
-            .maybe(!floating, |bar| bar.tw(&tokens, &[w_full(), grow_children()]))
+            .maybe(floating, |bar| {
+                bar.tw(&tokens, &[shadow(Elevation::Raised)])
+            })
+            .maybe(!floating, |bar| {
+                bar.tw(&tokens, &[w_full(), grow_children()])
+            })
             .on_sized(move |event: Event<SizedEventData>| {
                 tall.set_if_modified(event.area.height() > tall_above);
                 bar_width.set_if_modified(event.area.width());
@@ -371,7 +384,16 @@ impl Component for Banner {
             bar.tw(&tokens, &[flex_col()])
                 .child(
                     rect()
-                        .tw(&tokens, &[flex_row(), items(Align::Center), gap(S2), w_full(), grow_children()])
+                        .tw(
+                            &tokens,
+                            &[
+                                flex_row(),
+                                items(Align::Center),
+                                gap(S2),
+                                w_full(),
+                                grow_children(),
+                            ],
+                        )
                         .maybe_child(glyph)
                         .child(text)
                         .maybe_child(dismiss),

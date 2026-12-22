@@ -150,7 +150,7 @@ impl NativePopup {
                     && inner.size.get() != want.placement.size
                 {
                     inner.size.set(want.placement.size);
-                    backend.resize(token, want.placement.size);
+                    backend.resize(token, &want.placement);
                 }
             }
             Phase::Refused => {}

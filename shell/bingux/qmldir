@@ -29,8 +29,6 @@ MenuNavigator 1.0 MenuNavigator.qml
 NotificationState 1.0 NotificationState.qml
 SessionActivity 1.0 SessionActivity.qml
 NotificationSurface 1.0 NotificationSurface.qml
-OsdState 1.0 OsdState.qml
-OsdCard 1.0 OsdCard.qml
 NotRespondingDialog 1.0 NotRespondingDialog.qml
 WorkspaceChangeState 1.0 WorkspaceChangeState.qml
 WorkspaceChangeSurface 1.0 WorkspaceChangeSurface.qml
@@ -158,19 +156,16 @@ singleton BinguxPreferences 1.0 BinguxPreferences.qml
 singleton CompositorEnvironment 1.0 CompositorEnvironment.qml
 singleton SessionContext 1.0 SessionContext.qml
 singleton SessionServices 1.0 SessionServices.qml
-SessionScreen 1.0 SessionScreen.qml
 KioskScreen 1.0 KioskScreen.qml
 KioskCard 1.0 KioskCard.qml
 KioskPage 1.0 KioskPage.qml
 KioskPageStack 1.0 KioskPageStack.qml
-SessionOsd 1.0 SessionOsd.qml
 SessionLink 1.0 SessionLink.qml
 SessionGlass 1.0 SessionGlass.qml
 SessionRow 1.0 SessionRow.qml
 SessionShadow 1.0 SessionShadow.qml
 StatusBar 1.0 StatusBar.qml
 SessionSlider 1.0 SessionSlider.qml
-LockAuthentication 1.0 LockAuthentication.qml
 GreeterAuthentication 1.0 GreeterAuthentication.qml
 GreeterCatalog 1.0 GreeterCatalog.qml
 GreeterScreen 1.0 GreeterScreen.qml
