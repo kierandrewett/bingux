@@ -4,7 +4,7 @@
 
 use bingux_lock::app::{Lock, Settings};
 use bingux_ui::embed::Appearance;
-use bingux_ui::session_lock::run_with;
+use bingux_ui::session_lock::{LookSource, run_following};
 
 /// `BINGUX_SOFTWARE_RENDERING=1` draws the flat look with no motion, as the shell does on a renderer without effects.
 fn software_rendering() -> bool {
@@ -42,7 +42,9 @@ fn main() {
         flat,
         pam_dir: pam_dir(),
     });
-    if let Err(error) = run_with(lock, appearance, frame_dir()) {
+    // The scheme and the accent are the desktop's, now and while the screen is up (`Theme.qml` kept reading them in the QML
+    // lock); the flat renderer's reduced motion stays.
+    if let Err(error) = run_following(lock, appearance, LookSource::session(), frame_dir()) {
         eprintln!("bingux-lock: {error}");
         std::process::exit(1);
     }

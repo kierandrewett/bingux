@@ -94,6 +94,25 @@ def near(colour, expected, tolerance=40):
     return all(abs(a - b) <= tolerance for a, b in zip(colour, expected, strict=True))
 
 
+# `Theme.accentColorFor`: the GNOME accents, and under `prefer-dark` each is lifted 22 % towards white. The lock screen's backdrop
+# with no wallpaper is the accent darkened by 1.7 at the top and by 3.6 at the bottom (`AuthTheme.qml:40-41`).
+ACCENTS = {"blue": (0.208, 0.518, 0.894), "red": (0.902, 0.176, 0.259), "green": (0.227, 0.580, 0.290)}
+INTERFACE = "org.gnome.desktop.interface"
+
+
+def tint_at(accent, scheme, fraction):
+    """The backdrop's colour `fraction` (0 top, 1 bottom) of the way down, in 0-255 channels."""
+    import colorsys
+
+    base = ACCENTS[accent]
+    if scheme == "prefer-dark":
+        base = tuple(c + (1 - c) * 0.22 for c in base)
+    hue, saturation, value = colorsys.rgb_to_hsv(*base)
+    top = colorsys.hsv_to_rgb(hue, saturation, value / 1.7)
+    bottom = colorsys.hsv_to_rgb(hue, saturation, value / 3.6)
+    return tuple(round(255 * (a + (b - a) * fraction)) for a, b in zip(top, bottom, strict=True))
+
+
 class Screen:
     """The session, with what a person sees read from the frames the lock program writes and not from `grim`.
 
@@ -796,3 +815,43 @@ def test_the_field_shows_the_wallpaper_behind_it_blurred_only_with_effects(rig):
         assert not blurred, "software rendering draws no blur: the seam is sharp inside the field too"
     else:
         assert blurred, "the wallpaper behind the field is blurred"
+
+
+def test_the_screen_follows_the_accent_and_the_scheme_chosen_while_it_is_locked(rig):
+    """`Theme.qml` kept reading `accent-color` and `color-scheme` for as long as the QML lock ran: an accent chosen in Settings
+    tinted the locked screen at once, and the colour scheme only decided how soft the accent was, never whether the lock is light.
+    With no wallpaper the backdrop is the accent darkened; the lock program follows both keys while it is up."""
+    desktop = rig.session
+    rig.neighbours()
+
+    def gsettings(key, value):
+        desktop.run(["gsettings", "set", INTERFACE, key, value])
+
+    gsettings("color-scheme", "'prefer-dark'")
+    gsettings("accent-color", "'blue'")
+    rig.lock()
+    left, top, width, height = desktop.size
+    # A column at the left, half way down: clear of the bar, the clock and the card.
+    sample = (left + 8, top + height // 2 - 12, left + 40, top + height // 2 + 12)
+
+    def backdrop():
+        return desktop.capture().mean_colour(sample)
+
+    def follows(accent, scheme):
+        return near(backdrop(), tint_at(accent, scheme, 0.5), tolerance=14)
+
+    desktop.wait_until(lambda: follows("blue", "prefer-dark"), 30, "the lock to draw the blue tint")
+    desktop.screenshot("blue")
+
+    gsettings("accent-color", "'red'")
+    desktop.wait_until(lambda: follows("red", "prefer-dark"), 30, "the locked screen to take the new accent")
+    desktop.screenshot("red")
+    assert not follows("blue", "prefer-dark"), "the blue tint is gone"
+
+    # The scheme changes how soft the accent is and nothing else: the screen stays dark, with white ink.
+    gsettings("color-scheme", "'prefer-light'")
+    desktop.wait_until(lambda: follows("red", "prefer-light"), 30, "the locked screen to take the new colour scheme")
+    desktop.screenshot("red-light-scheme")
+    assert max(backdrop()) < 140, "the lock never goes light"
+    assert rig.state() == "locked"
+    unlocked_by_password(rig)

@@ -6219,6 +6219,15 @@ app until it quits. The app is a `LockApp`:
 - `Control::unlock()` sends `unlock_and_destroy` and then a `wl_display.sync` on a queue of its own. `unlock_confirmed` says the
   compositor processed the request; `sync_failed` says it cannot be proved, and the program stays.
 
+`session_lock::run_following(app, appearance, LookSource::session(), frames)` is `run` for a screen that follows the desktop's
+colour scheme and accent, as the shell's own surfaces do (`shell/host`, `follow`): a reader thread reads
+`Appearance::session()` once the lock is held and again whenever `gsettings monitor`, the portal or `bingux.toml` says
+something changed, and the loop gives every root the scheme and the accent that differ (`EmbedRoot::set_appearance`), roots
+made later too. Reduced motion and the corner radius stay as `appearance` gave them, since the flat renderer's reduced motion is
+not the person's setting. A `BINGUX_COLOR_SCHEME` or `BINGUX_ACCENT` pin wins, as for every window. `LookSource::new(read, listen)`
+takes a source of your own; the lock screen's tint (`SessionPalette::tint`) is the accent darkened, so an accent chosen while the
+screen is up tints it at once.
+
 The scale is the compositor's preferred fractional scale for the surface when it offers `wp_fractional_scale_v1` and
 `wp_viewporter` (the buffer is made for that scale, attached at scale 1, and the viewport maps it to the surface's logical
 size), and the output's integer scale otherwise. A surface is drawn again when the output's size or scale changes. A program

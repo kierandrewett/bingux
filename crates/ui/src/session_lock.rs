@@ -62,6 +62,10 @@ use sctk::{
 
 use crate::embed::{Appearance, EmbedRoot, KeyEvent, Modifiers, PointerButton};
 
+mod look;
+
+pub use look::LookSource;
+
 /// An output the lock covers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Output {
@@ -229,6 +233,8 @@ struct Core<A: LockApp> {
     exit: bool,
     /// Set in a test run only: where the pixels of each attached buffer are written.
     frames: Option<FrameDump>,
+    /// What reads the desktop's scheme and accent while the lock is up, when the program follows them ([`run_following`]).
+    _look: Option<look::Follower>,
 }
 
 /// The sync that proves the compositor processed the unlock.
@@ -324,6 +330,31 @@ pub fn run_with<A: LockApp>(
     appearance: Appearance,
     frames: Option<std::path::PathBuf>,
 ) -> Result<(), Error> {
+    run_looking(app, appearance, None, frames)
+}
+
+/// [`run_with`] for a screen that follows the desktop's look: the colour scheme and the accent `look` reads, once the lock is
+/// held and again whenever they change, even while the screen is up. `appearance` is what the first frames are made with, and
+/// what the rest of the look (reduced motion, the corner) is kept from.
+///
+/// # Errors
+///
+/// As [`run`].
+pub fn run_following<A: LockApp>(
+    app: A,
+    appearance: Appearance,
+    look: LookSource,
+    frames: Option<std::path::PathBuf>,
+) -> Result<(), Error> {
+    run_looking(app, appearance, Some(look), frames)
+}
+
+fn run_looking<A: LockApp>(
+    app: A,
+    appearance: Appearance,
+    look: Option<LookSource>,
+    frames: Option<std::path::PathBuf>,
+) -> Result<(), Error> {
     let frames = frames.map(FrameDump::new);
     let conn =
         Connection::connect_to_env().map_err(|error| fail("the Wayland connection", error))?;
@@ -362,6 +393,7 @@ pub fn run_with<A: LockApp>(
         kept: HashSet::new(),
         exit: false,
         frames,
+        _look: None,
     };
 
     // The outputs must be known before the lock surfaces are made, so a first round trip collects them.
@@ -393,6 +425,22 @@ pub fn run_with<A: LockApp>(
     handle
         .insert_source(wake_source, |(), _, core| core.draw_all())
         .map_err(|error| fail("the wake source", error))?;
+
+    // The desktop's look is read once the lock is held, so that taking the lock waits for nothing: the first frames are made with
+    // `appearance`, and a root takes the person's scheme and accent as soon as they are read.
+    if let Some(look) = look {
+        let (looks, heard): (Sender<Appearance>, Channel<Appearance>) = channel::channel();
+        handle
+            .insert_source(heard, |event, _, core| {
+                if let channel::Event::Msg(live) = event {
+                    core.follow(&live);
+                }
+            })
+            .map_err(|error| fail("the look source", error))?;
+        core._look = Some(look::start(look, move |live| {
+            let _ = looks.send(live);
+        }));
+    }
 
     let mut control = core.control();
     core.app.start(&mut control);
@@ -439,6 +487,19 @@ impl<A: LockApp> Core<A> {
         if control.quit {
             self.exit = true;
         }
+    }
+
+    /// Gives every root the scheme and the accent the desktop has now, and roots made later too.
+    fn follow(&mut self, live: &Appearance) {
+        if !look::take_followed(&mut self.appearance, live) {
+            return;
+        }
+        for face in &mut self.faces {
+            if let Some(root) = face.root.as_mut() {
+                root.set_appearance(self.appearance.clone());
+            }
+        }
+        self.draw_all();
     }
 
     fn deliver(&mut self, message: A::Message) {

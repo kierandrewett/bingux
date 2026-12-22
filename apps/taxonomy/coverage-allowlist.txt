@@ -112,6 +112,7 @@ healthy_report # the test double's clean security report: test tooling
 # window, such as a compositor plugin. It has no appearance of its own: the components it hosts are
 # shown on their pages, and its tests render them into a buffer.
 file:session_lock.rs  # the client path of a program that locks the screen (LockApp, Control, Poster, run): windowing and the Wayland lock protocol, no pixels of its own; the lock screen it hosts is the Lock screen page
+file:session_lock/look.rs  # `LookSource`, the lock client's source of the desktop's colour scheme and accent: a listener and a reader thread, no pixels of its own
 file:embed/mod.rs                # EmbedRoot, Appearance, the input and frame types, and PopupBackend, OpenRequest, Parent, PopupEvent, Token (how a host with surfaces of its own opens a root's popups): the host's API, pixels are the hosted root's; the popups themselves are the menu and popover pages
 file:embed/shared.rs             # Shared: a value the host owns and writes, which renders the root that reads it again: the host's API, no pixels of its own
 prepare_thread                   # builds a thread's shared interface fonts and text engine before its first root, so a plugin's first menu or toast does not build them inside an input turn: no pixels of its own

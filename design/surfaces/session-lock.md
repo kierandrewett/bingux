@@ -23,7 +23,11 @@ SSh `SessionShadow.qml`, SO `SessionOsd.qml`, SB `StatusBar.qml`, T `Theme.qml`.
 - Every output carries the prompt: `interactive` defaults to true (SS:32) and `LockShell` never sets it (LS:81-93). The
   comment at SS:31 is wrong.
 - `AuthTheme.apply()` is never called on the lock (AT:56-62), so the lock is always the dark scheme with white ink, the
-  locale's clock format and the system accent. Only the shell's reduced-motion setting reaches it.
+  locale's clock format and the system accent. Only the shell's reduced-motion setting reaches it. The system accent is
+  live: `Theme.accent` follows `org.gnome.desktop.interface` `accent-color` through a `gsettings monitor` for as long as the
+  lock runs (T:133-139,276-372; the lock is neither the greeter nor a kiosk), and `color-scheme` only decides how soft that
+  accent is (T:293-295), never whether the lock is light. So an accent chosen while the screen is locked tints it at once. The
+  port follows both keys the same way (`session_lock::run_following`) and keeps the white ink under every scheme.
 
 ## Why the lock is a program and not a plugin
 
