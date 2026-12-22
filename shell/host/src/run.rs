@@ -40,7 +40,7 @@ struct Running {
     host: Host,
     timer: Option<Timer>,
     prepared: Prepared,
-    /// Warms the system font manager off the plugin thread (`embed` builds); dropped, and joined, with the generation.
+    /// Warms the process's font manager and localiser off the plugin thread (`embed` builds); dropped, and joined, with the generation.
     _fonts: Option<crate::worker::Worker>,
 }
 
@@ -143,14 +143,14 @@ fn arm(running: &mut Running) {
     }
 }
 
-/// Starts the thread that initialises fontconfig for the process, so no turn does (`embed` builds).
+/// Starts the thread that initialises fontconfig and the localiser for the process, so no turn does (`embed` builds).
 fn warm_fonts() -> Option<crate::worker::Worker> {
     #[cfg(feature = "embed")]
     {
         crate::worker::Worker::spawn(
             "bingux-fonts",
             || {},
-            |_| bingux_ui::embed::warm_system_fonts(),
+            |_| bingux_ui::embed::warm_process_caches(),
         )
         .ok()
     }

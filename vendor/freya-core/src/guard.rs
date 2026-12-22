@@ -518,7 +518,12 @@ pub(crate) fn name_current_scope(name: &'static str) {
 pub fn render(name: &'static str, run: impl FnOnce() -> Element) -> Element {
     name_current_scope(name);
     let depth = Depth::enter();
-    match catch_unwind(AssertUnwindSafe(run)) {
+    let started = crate::bingux_frame::enabled().then(std::time::Instant::now);
+    let result = catch_unwind(AssertUnwindSafe(run));
+    if let Some(started) = started {
+        crate::bingux_frame::component(name, started.elapsed());
+    }
+    match result {
         Ok(element) => element,
         Err(payload) => {
             drop(depth);

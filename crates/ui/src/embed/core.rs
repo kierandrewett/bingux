@@ -262,11 +262,20 @@ pub fn prepare_thread() {
     });
 }
 
-/// Initialises the system font manager: fontconfig reads its configuration and the cache of every installed font the first time
-/// the process asks it for a family, a style or a fallback for a character, which takes tens of milliseconds and is done once for
-/// the whole process. The first root's first layout otherwise does it, on whichever thread builds that root. Safe on any thread:
-/// the shell calls it from a thread of its own as soon as a plugin starts.
-pub fn warm_system_fonts() {
+/// Builds, once for the process, what the first root would otherwise build inside its turn and what any thread may build:
+///
+/// - the interface font's files and the names of the interface and monospace families, which each run `fc-list` or `fc-match`
+///   and wait for it;
+/// - the system font manager: fontconfig reads its configuration and the cache of every installed font the first time it is asked
+///   for a family, a style or a fallback for a character, which takes tens of milliseconds;
+/// - the localiser's bundles, which parse the catalogue of the interface language.
+///
+/// The shell calls it from a thread of its own as soon as a plugin starts; a root made before it ends waits for what it needs.
+pub fn warm_process_caches() {
+    // The interface and the monospace families and the interface font's files: each asks fontconfig by running `fc-list` or
+    // `fc-match` and waiting for it, the first time in the process, which is whichever thread builds the first root.
+    let _ = interface_fonts();
+    let _ = crate::typography::mono_family();
     let system = FontMgr::default();
     let _ = system.count_families();
     let _ = system.match_family("sans-serif").count();
@@ -276,6 +285,38 @@ pub fn warm_system_fonts() {
         &[] as &[&str],
         i32::from(b'a'),
     );
+    // The messages of the interface language: parsing the catalogue takes milliseconds the first text of a root would wait for.
+    crate::i18n::warm();
+    warm_text_layout();
+}
+
+/// Lays out a paragraph with a font collection of this thread's own and drops it: the first layout of the process loads the
+/// text libraries' tables (script and line-break data, shaping, the glyph caches), which is tens of milliseconds, and nothing
+/// of it belongs to a thread or a collection. A root that laid its first label out itself would spend them in its turn.
+fn warm_text_layout() {
+    use freya::engine::prelude::{
+        FontStyle, ParagraphBuilder, ParagraphStyle, TextStyle as SkTextStyle,
+    };
+    let shared = SharedFonts::new();
+    for (size, weight) in [(12.0, 400), (20.0, 600)] {
+        let mut text = SkTextStyle::new();
+        text.set_font_size(size);
+        text.set_font_families(&shared.default);
+        text.set_font_style(FontStyle::new(
+            weight.into(),
+            freya::engine::prelude::Width::NORMAL,
+            freya::engine::prelude::Slant::Upright,
+        ));
+        let mut style = ParagraphStyle::new();
+        style.set_text_style(&text);
+        let mut builder = ParagraphBuilder::new(&style, shared.collection.clone());
+        builder.push_style(&text);
+        builder.add_text(
+            "Aa Bb 0123456789 % \u{2026} \u{2192} \u{65e5}\u{672c}\u{8a9e} \u{627}\u{644}",
+        );
+        let mut paragraph = builder.build();
+        paragraph.layout(240.0);
+    }
 }
 
 impl Fonts {
