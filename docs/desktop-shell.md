@@ -24,7 +24,8 @@ to show seconds; the clock then redraws
 every second. Bingux is not a compositor and does not modify GNOME Shell UI.
 The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)). Alt+Tab is the `switcher`
 plugin ([Window switcher](#window-switcher)), and the window menu, the Not Responding dialog, the display labels and the
-first-login card are the `window-tools` plugin ([Window tools](#window-tools)). Panels and the dock keep their own pointer menus.
+first-login card are the `window-tools` plugin ([Window tools](#window-tools)). The titlebars of windows the compositor frames are the
+`bingux-window-frames` plugin ([Window frames](#window-frames)). Panels and the dock keep their own pointer menus.
 
 The tray uses `QsMenuAnchor` for left and right menu actions. Pixmap-only tray items, including the disconnected Tailscale item in the validation VM, use a visible local glyph fallback when the layer-shell icon provider cannot render the image URL.
 The reference implementation uses Quickshell 0.2.1 for layer-shell surfaces. Quickshell supplies `zwlr_layer_shell_v1`, `zwlr_foreign_toplevel_manager_v1`, StatusNotifierItem menus, desktop-entry actions, and the desktop-notification service used by this shell. Bingux pins the exact Quickshell package through its flake lock.
@@ -732,6 +733,21 @@ window-tools {
 - First login: a card of the shortcuts this desktop sets up, shown a second after the plugin starts to a person who has no
   Bingux files. A person who has some is recorded as done and never sees it. `window-tools::intro` takes `show`, `dismiss` and
   `status`. The record is `$XDG_STATE_HOME/bingux/first-login/intro.json`.
+
+## Window frames
+
+The Bingux desktop turns Gnoblin's bundled `window-frames` off and loads the `bingux-window-frames` plugin
+(`shell/plugins/window-frames`) in its place. It draws the titlebar and resize handles of windows the compositor frames with
+bingux-ui's frame bar. Use and settings are in [Window frames](window-frames.md), the facts in `design/surfaces/window-frames.md`.
+
+```kdl
+window-frames false
+bingux-window-frames {
+    path "/path/to/libbingux_shell_window_frames.so"
+}
+```
+
+The GTK helper `bingux-frame` and the `frame-renderers` settings are removed: Gnoblin dropped the protocol they used.
 
 ## Not Responding dialog
 

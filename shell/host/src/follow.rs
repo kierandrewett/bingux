@@ -157,8 +157,10 @@ pub(crate) fn generation() -> u64 {
     })
 }
 
-/// What the follower has left since `seen` generations, and the generation it is: `None` when nothing new.
-pub(crate) fn since(seen: u64) -> Option<(u64, Appearance)> {
+/// What the follower has left since `seen` generations, and the generation it is: `None` when nothing new. A content that is not a
+/// surface's (a plugin that draws pictures for nodes of its own) reads the desktop's scheme and accent here, on the plugin thread,
+/// when the shell's turn for a [`Waker`] runs ([`crate::Shell::on_wake`]).
+pub fn since(seen: u64) -> Option<(u64, Appearance)> {
     MAILBOX.with(|slot| {
         let slot = slot.borrow();
         let mailbox = slot.as_ref()?;
@@ -176,7 +178,7 @@ pub(crate) fn since(seen: u64) -> Option<(u64, Appearance)> {
 }
 
 /// `appearance` with the scheme and accent the follower has read, as a root made now should have them.
-pub(crate) fn overlay(mut appearance: Appearance) -> Appearance {
+pub fn overlay(mut appearance: Appearance) -> Appearance {
     if let Some((_, live)) = since(0) {
         take_followed(&mut appearance, &live);
     }
