@@ -34,7 +34,7 @@ import time
 
 import numpy as np
 import pytest
-from bxdesktop import Session
+from bxdesktop import Session, backdrop
 from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
@@ -58,10 +58,15 @@ def osd_binary(plugin_stack):
 def start(request, plugin_stack, artifact_root, osd_binary):
     sessions: list[Session] = []
 
-    def start(env: dict[str, str] | None = None, name: str = "", **settings) -> Session:
+    def start(env: dict[str, str] | None = None, name: str = "", wallpaper: bool = False, **settings) -> Session:
+        """With `wallpaper`, the desktop behind the card is a bright solid picture, so a card that draws black around itself
+        shows (the compositor's own background is black)."""
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(native_plugin("osd", osd_binary, **settings),),
+            plugins=(
+                *((backdrop.plugin(plugin_stack),) if wallpaper else ()),
+                native_plugin("osd", osd_binary, **settings),
+            ),
         )
         label = f"osd-{request.node.name}{name}"
         session = Session(
@@ -73,10 +78,13 @@ def start(request, plugin_stack, artifact_root, osd_binary):
             config=config,
             services=(),
             env=env or {},
+            home_files=backdrop.HOME_FILES if wallpaper else {},
         )
         sessions.append(session)
         session.start()
         session.wait_until(lambda: plugin_state(session) == "running", 30, "the osd plugin to run")
+        if wallpaper:
+            backdrop.show(session)
         return session
 
     yield start
@@ -182,6 +190,20 @@ def test_a_volume_card_appears_at_the_bottom_centre_and_goes(start):
     assert abs(y1 - (height - BOTTOM_GAP)) <= 2, f"{BOTTOM_GAP} px up from the bottom: {box}"
     # It is gone 1.5 s + 180 ms later.
     session.wait_until(lambda: changed_box(blank, session.capture().pixels) is None, 6, "the card to go", interval=0.3)
+    session.log_report().assert_clean()
+
+
+def test_a_card_leaves_the_desktop_showing_outside_its_rounded_corners(start):
+    """The card is a buffer of its own size over the desktop: the pixels outside its rounded corners are clear, so the picture
+    behind it shows there and nowhere in or around the card is black."""
+    session = start(wallpaper=True)
+    blank = session.settled().pixels.copy()
+    shot, box = card_box(session, blank, "audio-volume-medium-symbolic", "Speakers", 0.63, 1.0)
+    session.screenshot("volume-over-wallpaper")
+    assert box is not None, "a card was drawn"
+    x0, y0, x1, y1 = box
+    black = backdrop.black_pixels(shot, (x0 - 8, y0 - 8, x1 + 8, y1 + 8))
+    assert not black, f"{len(black)} black pixels in and around the card: {black[:6]}"
     session.log_report().assert_clean()
 
 

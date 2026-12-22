@@ -2239,3 +2239,98 @@ fn a_pill_answers_the_left_the_right_and_the_middle_button_once_each() {
     }
     assert_eq!(heard.get(), [1, 1, 1], "left, right and middle");
 }
+
+/// The cells of the box `left..right` by `top..bottom` that lie outside the rounded shape of a card of corner radius `radius`:
+/// the corner cells whose middle is more than `radius` and a little from the corner's circle centre.
+fn outside_the_corners(
+    (left, top, right, bottom): (usize, usize, usize, usize),
+    radius: f32,
+) -> Vec<(usize, usize)> {
+    let mut cells = Vec::new();
+    for y in top..bottom {
+        for x in left..right {
+            let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dx = (left as f32 + radius - cx).max(cx - (right as f32 - radius));
+            let dy = (top as f32 + radius - cy).max(cy - (bottom as f32 - radius));
+            if dx > 0.0 && dy > 0.0 && dx.hypot(dy) > radius + 0.75 {
+                cells.push((x, y));
+            }
+        }
+    }
+    cells
+}
+
+/// The bubble of a tooltip, in a root as the shell's tooltip card makes it, painted into a buffer of its own: every pixel
+/// outside the bubble's rounded corners is clear, as the card is laid over the desktop and the desktop must show through.
+#[test]
+fn a_tooltip_buffer_is_clear_outside_the_rounded_corners_of_its_bubble() {
+    for scale in [1.0_f64, 2.0] {
+        let mut root = EmbedRoot::new(
+            || {
+                crate::desktop::desktop_scope(
+                    rect().child(crate::desktop::tooltip_bubble("Notifications")),
+                )
+                .into_element()
+            },
+            (320.0, 96.0),
+            scale,
+            appearance(),
+        );
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        let (width, height) = root.pixel_size();
+        let (width, height) = (width as usize, height as usize);
+        let alpha = |x: usize, y: usize| pixels[(y * width + x) * 4 + 3];
+        let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+        for y in 0..height {
+            for x in 0..width {
+                if alpha(x, y) != 0 {
+                    left = left.min(x);
+                    top = top.min(y);
+                    right = right.max(x + 1);
+                    bottom = bottom.max(y + 1);
+                }
+            }
+        }
+        assert!(
+            right > left && bottom > top,
+            "the bubble drew something at scale {scale}"
+        );
+        let cells = outside_the_corners((left, top, right, bottom), 12.0 * scale as f32);
+        assert!(!cells.is_empty());
+        let opaque: Vec<_> = cells
+            .iter()
+            .filter(|&&(x, y)| alpha(x, y) > 2)
+            .map(|&(x, y)| {
+                let at = (y * width + x) * 4;
+                (x, y, pixels[at..at + 4].to_vec())
+            })
+            .collect();
+        assert!(
+            opaque.is_empty(),
+            "at scale {scale} the bubble is {left},{top} to {right},{bottom}, and {} of {} pixels outside its rounded corners are not clear: {:?}",
+            opaque.len(),
+            cells.len(),
+            &opaque[..opaque.len().min(6)]
+        );
+    }
+}
+
+/// A root laid over the desktop paints nothing but what its page draws: a page that draws nothing leaves a clear buffer, and
+/// the window's own backdrop (black, behind a window's page) is not in it.
+#[test]
+fn an_embed_root_with_an_empty_page_is_clear() {
+    let mut root = EmbedRoot::new(|| rect().into_element(), (64.0, 32.0), 1.0, appearance());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    let painted = pixels
+        .chunks(4)
+        .filter(|pixel| pixel != &[0, 0, 0, 0])
+        .count();
+    assert_eq!(
+        painted,
+        0,
+        "{painted} of {} pixels are not clear",
+        pixels.len() / 4
+    );
+}
