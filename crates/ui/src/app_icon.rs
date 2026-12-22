@@ -401,7 +401,7 @@ pub fn app_icon(name: impl Into<String>, size: IconSize) -> AppIcon {
     AppIcon {
         name: name.into(),
         size,
-        px: None,
+        edge: None,
     }
 }
 
@@ -409,14 +409,14 @@ pub fn app_icon(name: impl Into<String>, size: IconSize) -> AppIcon {
 pub struct AppIcon {
     name: String,
     size: IconSize,
-    px: Option<f32>,
+    edge: Option<f32>,
 }
 
 impl AppIcon {
-    /// Draws the icon `px` logical pixels square instead of at its token's size, for a surface whose icon size the person
-    /// chooses (the dock's). The token still says what the generic glyph and the empty tile look like.
-    pub fn px(mut self, px: f32) -> Self {
-        self.px = Some(px);
+    /// Draw the icon in a square of `edge` logical pixels instead of the size token's, for a row whose
+    /// icon slot is not one of the steps (a launcher result's 34 px).
+    pub fn edge(mut self, edge: f32) -> Self {
+        self.edge = Some(edge);
         self
     }
 }
@@ -424,7 +424,7 @@ impl AppIcon {
 impl Component for AppIcon {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let size = self.px.unwrap_or_else(|| self.size.px());
+        let size = self.edge.unwrap_or_else(|| self.size.px());
         // Ask for twice the size so the icon stays sharp on a HiDPI output.
         let found = use_resolved(&self.name, (size * 2.0).ceil() as u32);
         let found = if slot_of(&self.name, &found) == IconSlot::Generic {

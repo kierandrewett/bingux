@@ -240,6 +240,40 @@ impl Fake {
             .count()
     }
 
+    /// The damage of each picture the shell wrote to `node`, oldest first, as `[x, y, width, height]` in pixels; a write with no
+    /// rectangle repainted the whole picture.
+    pub fn picture_damage(&self, node: Nid) -> Vec<Vec<[u32; 4]>> {
+        self.comp
+            .ops()
+            .into_iter()
+            .filter_map(|op| match op {
+                gnoblin_tree_client::tree_mirror::TxOp::Set {
+                    node: n,
+                    key,
+                    value: MirrorValue::Bytes(bytes),
+                    ..
+                } if n == node.0 && key == "pixels" => Some(bytes),
+                _ => None,
+            })
+            .map(|bytes| {
+                let word = |at: usize| {
+                    u32::from_le_bytes(bytes[at * 4..at * 4 + 4].try_into().expect("four bytes"))
+                };
+                (0..word(3) as usize)
+                    .map(|rect| {
+                        let first = 4 + rect * 4;
+                        [
+                            word(first),
+                            word(first + 1),
+                            word(first + 2),
+                            word(first + 3),
+                        ]
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// Every write of any `pixels` since the last [`FakeCompositor::clear_sent`].
     pub fn any_picture_writes(&self) -> usize {
         self.comp

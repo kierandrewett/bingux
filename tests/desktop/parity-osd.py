@@ -8,10 +8,10 @@ export, writing the shots under OUT_DIR/<renderer>/scale-<n>/ with the reference
 `09-osd-brightness`, ...). At scale 1 it also writes the entrance bursts (`anim-osd-volume-in/NNN_<epoch-ms>.png`), a replacement
 during the fade out, and two outputs. Further cards the reference set lacks follow the same naming with `x-` in front.
 
-The plugin draws the shell's own defaults (the dark scheme's accent) unless the environment pins another: `--scheme default` runs the
-session with `BINGUX_COLOR_SCHEME=default`, the scheme the reference session had (its desktop settings were never set), so the accent
-is the one the reference drew. A burst is one grim loop inside the session, started before the card is asked for, so the frames are as
-close together as grim manages.
+Unpinned, the plugin follows the session's desktop settings, as the QML does: a fresh session is on the default scheme, and the accent
+is the one the reference drew. `--scheme dark` pins `BINGUX_COLOR_SCHEME=dark` (the dark scheme's accent, which reproduces the earlier
+dark pairs) and `--scheme default` pins the default one. A burst is one grim loop inside the session, started before the card is asked
+for, so the frames are as close together as grim manages.
 """
 
 from __future__ import annotations
@@ -104,7 +104,9 @@ def main() -> int:
     parser.add_argument("out", type=Path)
     parser.add_argument("--renderer", default="gles")
     parser.add_argument(
-        "--scheme", default=None, help="BINGUX_COLOR_SCHEME for the session (default: the shell's own, dark)"
+        "--scheme",
+        default=None,
+        help="BINGUX_COLOR_SCHEME to pin for the session (default: none, so the session's own settings)",
     )
     parser.add_argument("--scales", default="1,1.25,1.5,2")
     parser.add_argument("--no-two-outputs", action="store_true")

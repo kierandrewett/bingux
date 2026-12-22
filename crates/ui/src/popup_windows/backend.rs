@@ -52,6 +52,9 @@ pub struct OpenRequest {
     pub(crate) on_event: Rc<dyn Fn(PopupEvent)>,
     /// The backend's [`gutter`](PopupBackend::gutter) when the popup was asked for.
     pub(crate) gutter: f32,
+    /// The embed root the popup grew from, through any popups between: the root whose contexts the popup's tree reads. `None`
+    /// for a popup that is not an embed root's.
+    pub(crate) window: Option<u64>,
 }
 
 impl OpenRequest {
@@ -64,6 +67,12 @@ impl OpenRequest {
     /// What the popup is a popup of.
     pub fn parent(&self) -> Parent {
         self.parent
+    }
+
+    /// The embed root the popup grew from, through any popups between ([`EmbedRoot::id`](crate::embed::EmbedRoot::id)): the
+    /// root whose state the popup's tree reads, and so the one it cannot outlive. `None` when the opener is not an embed root.
+    pub fn window(&self) -> Option<u64> {
+        self.window
     }
 
     /// The transparent margin the card is drawn inside, on each side (the backend's

@@ -173,6 +173,7 @@ pub use places_view::{PlacesMenu, PlacesSidebar};
 pub use search::{Deep, DeepResults, Find, RunKey, use_search_run};
 pub use skeleton::skeleton;
 pub use states::{empty_state, error_state, loading_state};
+pub(crate) use thumbnails::cached_picture;
 pub use view::FileView;
 pub use view_state::{load as remembered, save as remember};
 pub use zoom::default_zoom_px;

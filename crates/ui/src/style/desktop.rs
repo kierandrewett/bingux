@@ -266,6 +266,10 @@ pub enum DeskMotion {
     SearchOpen,
     /// The search card closes (`Theme.searchExitMotion`, 65).
     SearchClose,
+    /// The icon of an activated launcher row grows to four times its size and fades (`SearchLaunchEffect.qml:63-82`, 260).
+    LaunchEffect,
+    /// The selection chevron of a launcher row slides in (`SearchResult.qml:438`, 230).
+    SearchEntrance,
     /// The preview pane fades (`Theme.previewMotion`, 180).
     PreviewFade,
     /// The preview opens (`Theme.previewOpenMotion`, 200).
@@ -306,6 +310,8 @@ impl DeskMotion {
             DeskMotion::NotificationStack => 320,
             DeskMotion::MediaArt => 220,
             DeskMotion::CalendarPage | DeskMotion::MenuResize => 240,
+            DeskMotion::SearchEntrance => 230,
+            DeskMotion::LaunchEffect => 260,
             DeskMotion::SearchOpen => 90,
             DeskMotion::SearchClose => 65,
             DeskMotion::PreviewOpen => 200,
@@ -370,6 +376,9 @@ pub enum DeskPaint {
     Text,
     /// `ThemeQml.muted` (#b0b0b0).
     Muted,
+    /// `ThemeQml.accent`, the GNOME accent as the shell shows it (lifted towards white under
+    /// `prefer-dark`): a search match, the calculator's result, the selected row's label.
+    Accent,
     /// `ThemeQml.success` (#8ff0a4).
     Success,
     /// `ThemeQml.warning` (#f9f06b).
@@ -465,6 +474,7 @@ impl DeskPaint {
             DeskPaint::Text => tokens.text,
             DeskPaint::Muted if !tokens.high_contrast => Color::from_rgb(0xb0, 0xb0, 0xb0),
             DeskPaint::Muted => tokens.muted,
+            DeskPaint::Accent => accent,
             DeskPaint::Success => Color::from_rgb(0x8f, 0xf0, 0xa4),
             DeskPaint::Warning => Color::from_rgb(0xf9, 0xf0, 0x6b),
             DeskPaint::Danger => Color::from_rgb(0xff, 0x7b, 0x63),

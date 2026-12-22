@@ -30,6 +30,10 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   the content. A content that counts the popups it opened (`EmbedPopups::open_count_of`) is woken when one goes (`Hooks::on_close`
   and `EmbedPopups::set_waker`), and one that must act at a time (a menu's opener root leaving after its fade) names that time
   in `next_frame_due`; a wake that is always "a moment from now" never comes.
+- A popup cannot outlive the root that opened it. A popup's root reads the opener's tokens and state, which go with the opener's
+  root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
+  popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
+  the host, and the events the host sends an opener about a popup stop once the opener is gone (`docs/bingux-ui.md`, "Popups").
 
 ## Crates
 
@@ -93,14 +97,17 @@ The table is the starting map; each surface's agent reads its QML in full and co
   there is no forwarding plugin. What stays a program, and why, is listed in "Native plugins".
 - Surfaces share state through Gnoblin services (notifications, audio, media, battery, privacy), Bingux
   preferences and plugin events (`emit_event`, `on_event`), as the Quickshell processes do over IPC today.
-- One plugin asks another to show a panel with plugin events, not by reaching into it. A control that owns no panel (the
+- Plugins talk to each other with exports and events (`g.call_export`, `emit_event` and `on_event`), never with a private
+  channel or by reaching into one another. A control that owns no panel (the
   top bar's bell, Control Centre pill and search button) emits `bingux.panel.request` with the panel's name
   (`notifications`, `controls`, `search`), an action (`toggle`, `open`, `close`), the rectangle of the control in global
   logical pixels and the output's connector; the plugin that owns the panel opens it under that rectangle. A plugin whose
   panel opened emits `bingux.panel.opened` with the panel's name, and every other plugin closes the popups it holds (the
   old `closePanelsExcept`); `bingux.panel.closed` says it closed, so the control drops its selected look. State a control
   shows comes the same way: the notifications plugin emits `bingux.notifications.count` (the history's size) and
-  `bingux.notifications.archived` (a toast was archived). The arguments are booleans, numbers and text only.
+  `bingux.notifications.archived` (a toast was archived), and exports actions for shortcuts (`notifications::history`,
+  `notifications::dnd`; `design/surfaces/notifications.md` has the exact lists). The arguments are booleans, numbers and
+  text only.
 - A popup is a second embed root in the same process, opened through bingux-ui's popup backend: it shares reactive
   state with its surface, draws into its own tight buffer node, and closes on an outside click or Escape. Menus,
   submenus and popovers keep the behaviour they have in apps.
@@ -110,7 +117,9 @@ The table is the starting map; each surface's agent reads its QML in full and co
   repainted.
 - Buffers stay tight to the card they draw. Corners, shadows, borders and backdrop blur are node effects, so hit
   tests stay on the card and blur works on the GPU. When the renderer lacks `program` effects, surfaces use the
-  flat palette, as the QML does in software mode.
+  flat palette, as the QML does in software mode. A shadow that comes from a token (`POPUP_SHADOW`) goes to the compositor
+  through one conversion, `bingux_shell_host::embed::token_shadow` (opacity x 0.55, blur x 0.6: the node shadow draws the QML's
+  numbers stronger and wider than Qt's `RectangularShadow`), which `chrome_look` applies to every card built from a popup chrome.
 - A surface that must cover a whole output (the wallpaper, full-screen overlays) splits its picture into tiles,
   each its own `buffer` node, when one picture would pass Gnoblin's limits (32 MiB of pixels or 8192 pixels on a
   side): a 5K output at scale 1, or 4K at scale 2, needs several tiles. Tiles are drawn at full resolution; nothing
@@ -120,13 +129,6 @@ The table is the starting map; each surface's agent reads its QML in full and co
   calendar, notifications) are on one output only, the one the QML bar picks. The host supports both, and each
   plugin's surface spec says which it uses. Showing the bar and dock on every output is a separate feature, not part
   of the port.
-- Plugins talk to each other with exports and events (`g.call_export`, `emit_event` and `on_event`), never with a private
-  channel. A panel that a bar control opens is asked for with the event `bingux.panel.request` (the panel's name,
-  `toggle`, `open` or `close`, the control's rectangle in global logical pixels and the output's connector); a panel that
-  opened or closed says so with `bingux.panel.opened` and `bingux.panel.closed` (its name), and every other panel closes on
-  `opened`. A plugin that owns a number the bar shows emits it as an event (`bingux.notifications.count`, `.archived`) and
-  exports an action for shortcuts (`notifications::history`, `notifications::dnd`). `design/surfaces/notifications.md` has
-  the exact lists.
 - A card that floats over the desktop (a toast) is a free card of the host: its own node, with no click catcher under it,
   moved and animated by id. A menu is a popup with a catcher.
 - A pointer press that starts a drag keeps the pointer for the node that took it, so the drag goes on outside the node
@@ -141,6 +143,14 @@ The table is the starting map; each surface's agent reads its QML in full and co
   root made later starts with them. Only the scheme and accent are followed: `Theme.qml` follows nothing else of GNOME
   (its reduced motion is `BINGUX_REDUCED_MOTION` or software rendering, fixed for the run, and it has no text scale). The
   desktop's surfaces are dark in every scheme and the scheme changes only the accent (`desktop_scope`).
+- A card's node effects (corners, outlines, shadow, blur) are a function of the appearance and of what the renderer draws, not a
+  value a plugin computes once: `EmbedPopups::new` takes `Fn(&Appearance, &Caps) -> Look`, and a content that sits in a node of its own
+  (an OSD card, a toast, a free card, a strip, the search card) calls `EmbedContent::follow_look`. The content works the look out for
+  the first node (`EmbedContent::look` for a popup's spec) and again, in the turn that gives its root the new scheme or accent, whenever
+  the look has changed. Reduced motion from a flat renderer goes through `EmbedContent::set_reduced_motion`, which keeps the followed
+  scheme and accent. No plugin keeps its own copy of a start-up appearance to draw a look from. Today a card's look is the same in every
+  scheme and accent (`Theme.qml` has one set of surfaces), so no pixel shows it; the look is a function so that one that does
+  depend on them (an accent edge, a contrast mode that is followed live) follows like the content does.
 - Every embed root, a surface's, a card's or a popup's, is drawn at the desktop's regular density with a mouse, whatever its
   width: a 220 px menu card is not a phone, so its 14 px text stays 14 px. `EmbedRoot` pins it once for the root and for the
   popups that grow from it; a plugin adds no scope for it (`desktop_scope` and `flat_desktop_scope` are for the palette).
@@ -218,7 +228,8 @@ the numbers do not show. The rules instead:
 
 **Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
 `panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin
-running (`tests/desktop/session/test_host_hello.py`). Not contained: an abort or a fault in C and C++ code (Skia, FreeType,
+running (`tests/desktop/session/test_host_hello.py`). A turn that unwinds still clears the flag that records "a turn was asked
+for", so a request queued after the panic asks the plugin thread for a new turn (`shell/host/tests/contract.rs`). Not contained: an abort or a fault in C and C++ code (Skia, FreeType,
 fontconfig), a stack overflow, running out of memory, `process::exit`, and a callback that never returns (after 30 s Gnoblin lets go
 of every plugin; a locked session stays locked). Each of those ends or hangs the compositor, not only the plugin.
 
@@ -237,7 +248,7 @@ a common library the plugins link dynamically; that is not done, and the memory 
 - `bingux-searchd`: a daemon with its own index and socket that outlives the shell; a plugin only asks it.
 - the preview worker: renders documents for the search preview with untrusted file parsers, so a fault ends the worker, not the compositor.
 - `bingux-statusd`: the metrics and state feed other programs read over its sockets; it runs whether or not the shell does.
-- `bingux-audio-meter`: a child program that listens to the sound server and prints streams; the switcher starts it and kills it on retire.
+- `bingux-audio-meter`: a child program that listens to the sound server and prints streams. One plugin of the session starts it and tells the others the lists ("The audio meter" below); it kills it on retire.
 - the `gsettings monitor` children: `gsettings` has no library API without GLib in the compositor; the notifications plugin starts one and kills it on retire.
 
 ## Notifications

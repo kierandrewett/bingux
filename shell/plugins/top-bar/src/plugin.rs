@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
 use bingux_shell_host::{
     Anchor, Attach, Band, Content, Edge, LateWaker, Outputs, Rect, Size, SurfaceSpec,
 };
@@ -1016,7 +1016,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             let live = Rc::clone(&plugin);
             let popups = EmbedPopups::new(
                 attach.handle.clone(),
-                popups::card_look(),
+                menu_look,
                 Some(popups::card_motion()),
             );
             let mut content = EmbedContent::new(

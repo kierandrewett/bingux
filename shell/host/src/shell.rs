@@ -398,6 +398,15 @@ enum Request {
     },
 }
 
+/// Clears the flag that says a turn was asked for, when the turn that serves the queue ends or unwinds.
+struct Served(Arc<AtomicBool>);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The flag a queued request sets and the call that asks the plugin thread for a turn.
 type QueueWake = (Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>);
 
@@ -962,6 +971,9 @@ impl<S: Stage> Shell<S> {
         }
         self.timing.begin();
         self.turn_pixels = 0;
+        // A panic in a content's turn unwinds out of here (the compositor catches it and delivers the next event). The flag is
+        // cleared then too: left set, no request queued afterwards would ask the plugin thread for a turn again.
+        let _served = Served(Arc::clone(&self.asked));
         self.pump_rounds(now);
         if let Some((over, line)) = self.timing.end() {
             match over {
@@ -1025,7 +1037,6 @@ impl<S: Stage> Shell<S> {
                 break;
             }
         }
-        self.asked.store(false, Ordering::Release);
     }
 
     /// When the shell next needs a turn without anything arriving: the end of a settle wait, a key repeat, a content's next
@@ -2140,6 +2151,19 @@ impl<S: Stage> Shell<S> {
         }
         let scale = self.scale_of(node, output.scale);
         let mut content = content;
+        content.attached(&Attach {
+            node,
+            stack: node,
+            output: output.clone(),
+            origin: (rect.x, rect.y),
+            tile: Rect::new(
+                rect.x - output.x,
+                rect.y - output.y,
+                rect.width,
+                rect.height,
+            ),
+            handle: self.handle.clone(),
+        });
         content.set_waker(self.waker());
         let mut pane = Pane {
             content,

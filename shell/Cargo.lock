@@ -488,6 +488,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-search"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bingux-config",
+ "bingux-files",
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "jiff",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bingux-shell-switcher"
 version = "0.1.0"
 dependencies = [

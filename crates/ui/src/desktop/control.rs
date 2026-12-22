@@ -112,6 +112,7 @@ pub struct DeskButton {
     enabled: bool,
     auto_focus: bool,
     compact: bool,
+    height: Option<f32>,
     short: bool,
     padding: Space,
     wrap_to: Option<f32>,
@@ -130,6 +131,7 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         enabled: true,
         auto_focus: false,
         compact: false,
+        height: None,
         short: false,
         padding: space::PAD,
         wrap_to: None,
@@ -182,6 +184,13 @@ impl DeskButton {
     /// 28 px high with a 10 px corner (`NotificationHistoryPopup.qml`'s "Clear all").
     pub fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+
+    /// A height other than the default, with the corner of the default button: a call site's `implicitHeight` (the database
+    /// pane's "Previous" and "Next" set 28).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -311,8 +320,9 @@ impl Component for DeskButton {
             .a11y_auto_focus(self.auto_focus && enabled)
             .a11y_alt(self.text.clone())
             // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high.
-            .maybe(wrapped.is_none(), |button| {
-                button.tw(
+            .maybe(wrapped.is_none(), |button| match self.height {
+                Some(height) => button.height(Size::px(height)),
+                None => button.tw(
                     &tokens,
                     &[h(if self.compact {
                         Dim::Box7
@@ -321,7 +331,7 @@ impl Component for DeskButton {
                     } else {
                         Dim::Control
                     })],
-                )
+                ),
             })
             .maybe(wrapped.is_some(), |button| {
                 button.width(Size::px(self.wrap_to.unwrap_or_default()))

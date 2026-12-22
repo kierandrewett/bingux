@@ -129,6 +129,21 @@ than 0.004 or a mute flip on the same default device, gathered over 50 ms), and 
 plugins and shortcuts ask for a card with the export `osd::show ICON LABEL [LEVEL [MAX]]`. It does not show the compositor's own
 OSD requests, which have no Gnoblin equivalent. The card is `bingux_ui::desktop::osd_card`.
 
+The desktop's search is the native Gnoblin plugin `shell/plugins/search`, which also reads the bare Super tap in the compositor's input
+path (facts in `design/surfaces/search.md`). It does what `SearchOverlay.qml` does: the card, the application menu, the preview pane
+of a file with its facts, pages, text, rich text and database tables, and the pictures of file rows, which come from the freedesktop
+thumbnail cache and the installed thumbnailers (`thumbnailers/*.thumbnailer`). Data still comes from `bingux-searchd` over its socket
+and from the preview worker; the plugin reads `previews.enabled`, `previews.prewarm` and `previews.max_megabytes` from `bingux.toml`.
+The bar's search button, `search::open`, `search::close`, `search::toggle` and `search::query TEXT` reach it. The preview of audio and
+video is not drawn yet (see "The media pane" in the design page). Switch it on in `~/.config/gnoblin/config.kdl`:
+
+```kdl
+search {
+    path "/path/to/libbingux_shell_search.so"
+}
+overview false         // the bundled overview opens on the same bare Super tap
+```
+
 The lock screen still places its own copy of `OsdCard.qml` in the middle of each lock surface, fed by the status daemon's socket
 above, and handles the volume keys itself, because the desktop plugin is hidden behind the lock and Gnoblin's key bindings do not
 run while locked. See [Volume keys and feedback](locking.md#volume-keys-and-feedback).

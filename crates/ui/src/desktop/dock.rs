@@ -363,7 +363,7 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
     let image = (app.show_icon).then(|| {
         at(margin, margin, icon, body_height.max(0.0))
             .opacity(if app.faded { 0.5 } else { 1.0 })
-            .child(app_icon(app.icon.clone(), IconSize::App).px(body_height.min(icon)))
+            .child(app_icon(app.icon.clone(), IconSize::App).edge(body_height.min(icon)))
     });
     let text = app.label.as_ref().map(|words| {
         let height = if app.show_icon { 16.0 } else { icon };
@@ -512,7 +512,7 @@ fn folder_element(folder: &FolderBody, item: f32, tokens: &Tokens) -> Rect {
                 .maybe_child(plate)
                 .child(
                     at(left, top, cell, cell)
-                        .child(app_icon(mini.icon.clone(), IconSize::App).px(cell)),
+                        .child(app_icon(mini.icon.clone(), IconSize::App).edge(cell)),
                 )
                 .into_element()
         })
@@ -537,7 +537,7 @@ fn folder_element(folder: &FolderBody, item: f32, tokens: &Tokens) -> Rect {
                     tokens,
                     &[rounded_px(8.0), fill(base), edge_of(colour), center()],
                 )
-                .child(app_icon(icon, IconSize::AppSmall).px(17.0))
+                .child(app_icon(icon, IconSize::AppSmall).edge(17.0))
         });
     rect()
         .position(Position::new_absolute().left(0.0).top(0.0))

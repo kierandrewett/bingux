@@ -478,7 +478,7 @@ impl Component for FolderCardView {
             at(icon.x, icon.y, icon.size, icon.size)
                 .opacity(icon.opacity)
                 .scale(icon.scale)
-                .child(app_icon(icon.icon.clone(), IconSize::App).px(icon.size))
+                .child(app_icon(icon.icon.clone(), IconSize::App).edge(icon.size))
                 .into_element()
         };
         rect()
@@ -538,7 +538,7 @@ impl FolderCardView {
                         geometry.icon,
                     )
                     .opacity(lift)
-                    .child(app_icon(cell.icon.clone(), IconSize::App).px(geometry.icon))
+                    .child(app_icon(cell.icon.clone(), IconSize::App).edge(geometry.icon))
                 });
                 let label_opacity = ((self.flight - 0.7) * 3.0).clamp(0.0, 0.9) * lift;
                 let name = at(1.0, geometry.icon + 18.0, width - 2.0, 16.0)

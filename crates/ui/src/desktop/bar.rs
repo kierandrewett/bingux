@@ -451,6 +451,8 @@ pub fn desk_icon_button(
         highlighted: false,
         enabled: true,
         on_hover: None,
+        refocus: None,
+        quiet: false,
     }
 }
 
@@ -464,6 +466,8 @@ pub struct DeskIconButton {
     highlighted: bool,
     enabled: bool,
     on_hover: Option<EventHandler<Option<AnchorRect>>>,
+    refocus: Option<AccessibilityId>,
+    quiet: bool,
 }
 
 impl DeskIconButton {
@@ -481,6 +485,20 @@ impl DeskIconButton {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// The glyph rests in `muted` and takes the text ink while the pointer is over the button (`SearchOverlay.qml:1187`'s clear
+    /// button), where the default glyph is always the text ink.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
+    }
+
+    /// Give the keyboard to the control with this id after a press instead of keeping it on the button: the clear
+    /// button of a field leaves the caret in the field.
+    pub fn refocus(mut self, target: AccessibilityId) -> Self {
+        self.refocus = Some(target);
         self
     }
 
@@ -510,6 +528,7 @@ impl Component for DeskIconButton {
         let hover_in = self.on_hover.clone();
         let hover_out = self.on_hover.clone();
         let hover_focus = self.on_hover.clone();
+        let focus_after = self.refocus.unwrap_or(a11y_id);
         // `IconButton.qml:39-45`: the glyph shrinks while the button is down.
         let scale = use_tween_curve(
             if down { Desk::PRESS_SCALE } else { 1.0 },
@@ -524,7 +543,7 @@ impl Component for DeskIconButton {
             }
         });
         // `IconButton.qml:51`: a disabled glyph is `Theme.muted`; the button is not dimmed.
-        let ink = if enabled {
+        let ink = if enabled && (!self.quiet || hovering()) {
             DeskPaint::Text
         } else {
             DeskPaint::Muted
@@ -605,7 +624,7 @@ impl Component for DeskIconButton {
                         event.stop_propagation();
                         if press.tap(&event) {
                             on_press.call(());
-                            a11y_id.request_focus();
+                            focus_after.request_focus();
                         }
                     })
                     .on_key_down(move |event: Event<KeyboardEventData>| {

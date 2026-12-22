@@ -4674,7 +4674,10 @@ Four rules hold for all of them:
   outside stroke, the three shadow layers, whether the compositor blurs under it, the padding and
   the open and close times as plain numbers, for a host that draws corners, strokes and shadows as
   node effects and lets the tree paint a square fill (`ChromeDraw::Host`). A tree that draws it all
-  uses `ChromeDraw::Tree`.
+  uses `ChromeDraw::Tree`. The shadow layers are the QML's numbers (`PopupShadow.qml`); the compositor's node shadow draws the same
+  numbers stronger and wider than Qt's `RectangularShadow`, so a host turns each layer into node parameters with
+  `bingux_shell_host::embed::token_shadow` (opacity x 0.55, blur x 0.6, measured against the reference session's shadow), which
+  `chrome_look` uses. A surface takes its shadow from the token through `chrome_look`, never by copying the layers.
 
 ### What the components match
 
@@ -6318,6 +6321,15 @@ popup grew from, and tell it what became of the popup with `request.notify(...)`
 opener), `Dismissed` on an outside click or Escape on the grab (the menu closes). Submenus ask the
 same backend with `Parent::Popup`. A host's refusal affects one popup; only the application's own
 `xdg_popup` backend remembers a refusal for the rest of the session.
+
+A popup cannot outlive its opener. The popup's root reads the opener's tokens, overlays and every state the opener
+provided, and those states go when the opener's root is dropped, in whatever order a host or a plugin drops its
+roots and cards. The embed layer keeps the rule, so a host needs no ordering of its own: every popup of a root is a
+panel's, and the panel closes it when its root is dropped (`use_drop`; a nested popup closes with its parent); a popup root whose opener is gone (`EmbedRoot::orphaned`) takes no input, ticks nothing, draws nothing and asks for
+no frame, so a card that is still fading out in the host is frozen until the host drops it; the events of
+`request.notify(...)` are dropped once the opener is gone, because they write its state; and a host that builds the
+popup in its next turn checks `EmbedRoot::exists(request.window())` first. `bingux_shell_host::embed::EmbedPopups`
+does all of that, and `shell/host/tests/embed_popups.rs` is its contract.
 
 ### Testing
 

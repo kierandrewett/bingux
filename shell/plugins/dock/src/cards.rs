@@ -301,7 +301,7 @@ impl DragIcon {
                 let content = EmbedContent::new(
                     move || {
                         let view = state.read().clone();
-                        desktop_scope(app_icon(view.icon, IconSize::App).px(size as f32))
+                        desktop_scope(app_icon(view.icon, IconSize::App).edge(size as f32))
                     },
                     (size as f32, size as f32),
                     1.0,
@@ -413,7 +413,7 @@ pub fn launch_growth(
                         .height(Size::px(side))
                         .opacity(1.0 - p)
                         .scale(k)
-                        .child(app_icon(name.clone(), IconSize::AppLarge).px(side)),
+                        .child(app_icon(name.clone(), IconSize::AppLarge).edge(side)),
                 ),
             )
         },

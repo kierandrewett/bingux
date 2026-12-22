@@ -58,9 +58,39 @@ fn ui_modifiers(modifiers: Modifiers) -> UiModifiers {
     }
 }
 
+/// How much of a shadow token's opacity the compositor's node shadow needs to look like the QML's `RectangularShadow`
+/// (`PopupShadow.qml`) for the same layer. The two renderers read the same numbers differently: the node shadow is stronger and
+/// wider than Qt's, so a layer taken as listed draws too dark and too far out.
+///
+/// Measured on a gles session with the reference wallpaper: the luminance profile under the empty search card's bottom edge, 4 to 95
+/// px out, against the reference session's (the backdrop is 36). The layers as listed gave a squared error of 626 (11 at the edge,
+/// the reference 18); opacity x 0.55 with blur x 0.6 gave 15.7, and the other pairs of a sweep gave 18 to 55 or worse.
+pub const SHADOW_OPACITY: f32 = 0.55;
+/// How much of a shadow token's blur radius the node shadow takes: see [`SHADOW_OPACITY`].
+pub const SHADOW_BLUR: f64 = 0.6;
+
+/// The node shadow that draws a shadow token's layer as the QML does: the one place the host turns a token (`POPUP_SHADOW`, the
+/// layers of `PopupShadow.qml`) into the compositor's parameters, so every surface that takes its shadow from the token gets the
+/// conversion ([`SHADOW_OPACITY`], [`SHADOW_BLUR`]) and none repeats it. Offsets and spread are the same in both renderers.
+pub fn token_shadow(layer: &bingux_ui::style::desktop::ShadowLayer) -> Shadow {
+    Shadow {
+        offset_x: f64::from(layer.x),
+        offset_y: f64::from(layer.y),
+        blur: f64::from(layer.blur) * SHADOW_BLUR,
+        spread: f64::from(layer.spread),
+        colour: Rgba::new(
+            0,
+            0,
+            0,
+            (layer.opacity * SHADOW_OPACITY * 255.0).round() as u8,
+        ),
+        inset: false,
+    }
+}
+
 /// The look a card of `chrome` has as node effects: its corner radius, the inner outline over the backdrop, the black stroke
-/// outside it, the shadow layers and the blur, each only when the chrome has it (a flat chrome has no shadow and no blur). The
-/// buffer stays tight to the card and the tree paints only the fill, as [`ChromeDraw::Host`] says.
+/// outside it, the shadow layers ([`token_shadow`]) and the blur, each only when the chrome has it (a flat chrome has no shadow and
+/// no blur). The buffer stays tight to the card and the tree paints only the fill, as [`ChromeDraw::Host`] says.
 ///
 /// [`ChromeDraw::Host`]: bingux_ui::desktop::ChromeDraw::Host
 pub fn chrome_look(chrome: &bingux_ui::desktop::PopupChrome) -> Look {
@@ -82,21 +112,37 @@ pub fn chrome_look(chrome: &bingux_ui::desktop::PopupChrome) -> Look {
     Look {
         radius: f64::from(chrome.radius),
         background: None,
-        shadows: chrome
-            .shadows
-            .iter()
-            .map(|layer| Shadow {
-                offset_x: f64::from(layer.x),
-                offset_y: f64::from(layer.y),
-                blur: f64::from(layer.blur),
-                spread: f64::from(layer.spread),
-                colour: Rgba::new(0, 0, 0, (layer.opacity * 255.0).round() as u8),
-                inset: false,
-            })
-            .collect(),
+        shadows: chrome.shadows.iter().map(token_shadow).collect(),
         borders,
         blur: chrome.blur.then(Blur::default),
     }
+}
+
+/// The tokens a popup card of the shell's menus is drawn with in `appearance` on a renderer with `caps`: its scheme and accent, with
+/// motion off when the appearance, the compositor or a flat renderer says so, and opaque when the renderer cannot blur or the
+/// process asks for opaque surfaces.
+pub fn menu_tokens(appearance: &Appearance, caps: &Caps) -> bingux_ui::theme::Tokens {
+    let flat = !caps.program;
+    let access = bingux_ui::access::Access::current();
+    bingux_ui::theme::Tokens::with_access(
+        bingux_ui::theme::accent_named(&appearance.accent).unwrap_or("blue"),
+        appearance.scheme,
+        bingux_ui::access::Access {
+            reduced_motion: appearance.reduced_motion || caps.reduced_motion || flat,
+            reduce_transparency: flat || access.reduce_transparency,
+            ..access
+        },
+    )
+}
+
+/// The look of the shell's menus and panel cards (`ShellPopup.qml`, `PanelOutline.qml`): [`chrome_look`] of the popup chrome in
+/// [`menu_tokens`], with no shadow (the QML's menus set no `windowShadow`). It is the form [`EmbedPopups::new`] takes.
+pub fn menu_look(appearance: &Appearance, caps: &Caps) -> Look {
+    let mut look = chrome_look(&bingux_ui::desktop::PopupChrome::of(&menu_tokens(
+        appearance, caps,
+    )));
+    look.shadows.clear();
+    look
 }
 
 fn host_cursor(name: &'static str) -> Cursor {
@@ -112,6 +158,19 @@ fn host_cursor(name: &'static str) -> Cursor {
         "ns-resize" => Cursor::NsResize,
         other => Cursor::Other(other),
     }
+}
+
+/// A node's look as a function of the desktop's appearance and what the renderer draws: the form every card's look takes, so that
+/// it can be worked out again when the scheme or the accent changes ([`EmbedContent::follow_look`]).
+pub type LookOf = Rc<dyn Fn(&Appearance, &Caps) -> Look>;
+
+/// The look a content keeps its node in, and where the node is.
+struct Looking {
+    of: LookOf,
+    /// The host and the node, once the content is attached.
+    target: Option<(Handle, Nid)>,
+    /// What was last written to the node (or put in the popup's spec), so that an unchanged look is not written again.
+    applied: Option<Look>,
 }
 
 /// The root of an [`EmbedContent`], which gives it up when the content is dropped (to the pool of popup roots).
@@ -154,6 +213,8 @@ pub struct EmbedContent {
     appearance: Option<Appearance>,
     /// How many appearances of the follower ([`crate::follow`]) the root has taken.
     seen: u64,
+    /// The look of the node the content draws in, kept in step with the appearance ([`Self::follow_look`]).
+    looking: Option<Looking>,
 }
 
 impl EmbedContent {
@@ -187,6 +248,85 @@ impl EmbedContent {
             popups: None,
             appearance: None,
             seen: follow::generation(),
+            looking: None,
+        }
+    }
+
+    /// The appearance the root draws with now: its own, or the follower's for a popup's root, which reads its opener's.
+    fn appearance_now(&self) -> Appearance {
+        self.appearance.clone().unwrap_or_else(follow::current)
+    }
+
+    /// The appearance this content's root was made with and follows, with the changes since: `None` for a popup's root, which has
+    /// none of its own.
+    pub fn appearance(&self) -> Option<&Appearance> {
+        self.appearance.as_ref()
+    }
+
+    /// Turns reduced motion on or off for the root, and keeps the scheme and the accent the root follows. A flat renderer
+    /// plays no motion, and says so here: replacing the appearance with a start-up one would drop what the follower gave it.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        let Some(current) = self.appearance.as_mut() else {
+            return;
+        };
+        if current.reduced_motion == reduced {
+            return;
+        }
+        current.reduced_motion = reduced;
+        let current = current.clone();
+        self.root.set_appearance(current);
+        self.relook();
+    }
+
+    /// Makes the look of the node this content draws in a function of the appearance: the host writes it when the content is
+    /// attached ([`Content::attached`]: a popup's content is attached by the host, a surface's by its factory) and writes it again,
+    /// in the turn that gives the root the new scheme or accent, whenever the look it gives has changed. The content hands the
+    /// node's look to nobody else: a plugin never keeps an appearance of its own to draw a look from.
+    pub fn follow_look(&mut self, look: impl Fn(&Appearance, &Caps) -> Look + 'static) {
+        self.follow_look_of(Rc::new(look));
+    }
+
+    fn follow_look_of(&mut self, of: LookOf) {
+        self.looking = Some(Looking {
+            of,
+            target: None,
+            applied: None,
+        });
+    }
+
+    /// Says the node the look is kept on is gone (a popup closed): nothing is written until the content is attached again.
+    pub fn detach(&mut self) {
+        if let Some(looking) = self.looking.as_mut() {
+            looking.target = None;
+            looking.applied = None;
+        }
+    }
+
+    /// The look of the node now, for the [`PopupSpec`] of a popup this content is the content of (the look the host writes when it
+    /// makes the node; it is not written again once the content is attached). [`Look::default`] when no look is followed.
+    pub fn look(&mut self, caps: &Caps) -> Look {
+        let appearance = self.appearance_now();
+        let Some(looking) = self.looking.as_mut() else {
+            return Look::default();
+        };
+        let look = (looking.of)(&appearance, caps);
+        looking.applied = Some(look.clone());
+        look
+    }
+
+    /// Writes the node's look again if the appearance changed it.
+    fn relook(&mut self) {
+        let appearance = self.appearance_now();
+        let Some(looking) = self.looking.as_mut() else {
+            return;
+        };
+        let Some((handle, node)) = looking.target.as_ref() else {
+            return;
+        };
+        let look = (looking.of)(&appearance, &handle.caps());
+        if looking.applied.as_ref() != Some(&look) {
+            handle.set_look(*node, look.clone());
+            looking.applied = Some(look);
         }
     }
 
@@ -207,6 +347,7 @@ impl EmbedContent {
             // A popup's root reads its opener's tokens: it only has to draw again, once the opener has changed.
             None => self.root.set_appearance(live),
         }
+        self.relook();
         self.restore = None;
         self.painted.clear();
         if let Some(inner) = self.pool.upgrade() {
@@ -371,6 +512,13 @@ impl Content for EmbedContent {
         host_cursor(self.root.cursor().name)
     }
 
+    fn attached(&mut self, attach: &Attach) {
+        if let Some(looking) = self.looking.as_mut() {
+            looking.target = Some((attach.handle.clone(), attach.node));
+        }
+        self.relook();
+    }
+
     fn set_waker(&mut self, waker: Waker) {
         self.root.set_waker(move || waker.wake());
     }
@@ -427,7 +575,7 @@ fn memory_pressure() -> bool {
 
 struct Inner {
     handle: Handle,
-    look: Look,
+    look: LookOf,
     motion: Option<PopupMotion>,
     roots: RefCell<HashMap<u64, RootInfo>>,
     popups: RefCell<HashMap<Token, PopupInfo>>,
@@ -449,12 +597,17 @@ pub struct EmbedPopups {
 
 impl EmbedPopups {
     /// A backend whose popups have `look` (their corners, shadow, border and blur are node effects: the buffers are tight)
-    /// and move as `motion` says.
-    pub fn new(handle: Handle, look: Look, motion: Option<PopupMotion>) -> Self {
+    /// and move as `motion` says. The look is a function of the appearance: a popup that is open when the scheme or the accent
+    /// changes has its look worked out again.
+    pub fn new(
+        handle: Handle,
+        look: impl Fn(&Appearance, &Caps) -> Look + 'static,
+        motion: Option<PopupMotion>,
+    ) -> Self {
         Self {
             inner: Rc::new(Inner {
                 handle,
-                look,
+                look: Rc::new(look),
                 motion,
                 roots: RefCell::default(),
                 popups: RefCell::default(),
@@ -489,9 +642,13 @@ impl EmbedPopups {
         );
     }
 
-    /// Forgets a root that is gone.
+    /// Forgets a root that is gone, and the popup roots kept for its menus.
     pub fn unbind(&self, root_id: u64) {
         self.inner.roots.borrow_mut().remove(&root_id);
+        self.inner
+            .pool
+            .borrow_mut()
+            .retain(|kept| kept.root.opener() != Some(root_id));
     }
 
     /// The popups asked for and not closed, for the tests.
@@ -548,7 +705,7 @@ impl Inner {
             pool.clear();
             return;
         }
-        pool.retain(|kept| now.duration_since(kept.since) < KEEP);
+        pool.retain(|kept| now.duration_since(kept.since) < KEEP && !kept.root.orphaned());
     }
 
     /// When the oldest kept root is due to go.
@@ -568,6 +725,13 @@ impl Inner {
     ) -> Option<(PopupSpec, Box<dyn Content>)> {
         let notify = request.notifier();
         let parent = request.parent();
+        // The root that asked has gone since: its state is what the card reads, and nobody is left to hear of the popup.
+        if request
+            .window()
+            .is_some_and(|window| !EmbedRoot::exists(window))
+        {
+            return None;
+        }
         let (root_id, origin, parent_popup) = match parent {
             Parent::Window(id) => {
                 let roots = self.roots.borrow();
@@ -614,7 +778,6 @@ impl Inner {
         };
         let mut spec = PopupSpec::new("bingux-popup", Rect::default(), (rect.width, rect.height));
         spec.rect = Some(rect);
-        spec.look = self.look.clone();
         spec.motion = self.motion;
         // The opener handles Escape and everything else: it keeps the keyboard and closes the menu through the backend.
         spec.close_on_escape = false;
@@ -642,6 +805,8 @@ impl Inner {
             })),
         };
         let mut popup = EmbedContent::from_root(root);
+        popup.follow_look_of(Rc::clone(&self.look));
+        spec.look = popup.look(&self.handle.caps());
         popup.restore = restore;
         popup.pool = Rc::downgrade(self);
         let mut content: Box<dyn Content> = Box::new(popup);
@@ -746,10 +911,12 @@ impl PopupBackend for EmbedPopups {
 mod tests {
     use std::cell::RefCell;
 
+    use bingux_ui::desktop::PopupChrome;
     use bingux_ui::embed::view::{
         ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, Size, rect,
     };
     use bingux_ui::embed::{Adjust, Edge, Insets, PopupRequest};
+    use bingux_ui::style::desktop::POPUP_SHADOW;
 
     use super::*;
 
@@ -801,6 +968,113 @@ mod tests {
     fn a_root_that_does_not_ask_hears_the_primary_button_only() {
         let heard = heard(false, &[Button::Left, Button::Right, Button::Middle]);
         assert_eq!(heard, ["Some(Left)"]);
+    }
+
+    fn dark_tokens(flat: bool) -> bingux_ui::theme::Tokens {
+        let tokens =
+            bingux_ui::theme::Tokens::new("blue", bingux_ui::theme::Scheme::PreferDark, false);
+        if flat {
+            tokens.flat_desktop()
+        } else {
+            tokens.desktop()
+        }
+    }
+
+    #[test]
+    fn a_shadow_token_layer_is_drawn_at_the_strength_qt_draws_it() {
+        // `POPUP_SHADOW`'s first layer: 0, 18, blur 64, spread 8, opacity 0.38.
+        let shadow = token_shadow(&POPUP_SHADOW[0]);
+        assert_eq!(
+            (shadow.offset_x, shadow.offset_y, shadow.spread),
+            (0.0, 18.0, 8.0)
+        );
+        assert!(
+            (shadow.blur - 64.0 * SHADOW_BLUR).abs() < 1e-9,
+            "the blur is scaled: {shadow:?}"
+        );
+        assert_eq!(shadow.colour, Rgba::new(0, 0, 0, 53), "0.38 x 0.55 of 255");
+        assert!(!shadow.inset);
+    }
+
+    #[test]
+    fn every_card_that_takes_the_popup_shadow_from_the_token_gets_the_conversion() {
+        let expected: Vec<Shadow> = POPUP_SHADOW.iter().map(token_shadow).collect();
+        let tokens = dark_tokens(false);
+        for chrome in [PopupChrome::of(&tokens), PopupChrome::overlay(&tokens)] {
+            assert_eq!(chrome_look(&chrome).shadows, expected);
+        }
+    }
+
+    #[test]
+    fn a_flat_card_has_no_shadow_and_no_blur() {
+        let look = chrome_look(&PopupChrome::of(&dark_tokens(true)));
+        assert!(look.shadows.is_empty());
+        assert!(look.blur.is_none());
+    }
+
+    const GPU: Caps = Caps {
+        shadow: true,
+        inset_shadow: true,
+        border: true,
+        background: true,
+        program: true,
+        reduced_motion: false,
+    };
+
+    #[test]
+    fn a_menu_has_no_shadow_and_a_renderer_without_blur_gets_the_flat_palette() {
+        let appearance = Appearance::default();
+        let gpu = menu_look(&appearance, &GPU);
+        assert!(
+            gpu.shadows.is_empty(),
+            "the QML's menus set no `windowShadow`"
+        );
+        assert!(gpu.blur.is_some());
+        let software = menu_look(
+            &appearance,
+            &Caps {
+                program: false,
+                ..GPU
+            },
+        );
+        assert!(software.shadows.is_empty() && software.blur.is_none());
+        assert_ne!(gpu.borders, software.borders, "the flat outline is opaque");
+    }
+
+    #[test]
+    fn a_look_is_worked_out_from_the_appearance_it_is_given() {
+        // `Theme.qml` has one set of surfaces: the scheme changes the accent and no edge of a card.
+        let dark = menu_look(&Appearance::default(), &GPU);
+        let light = menu_look(
+            &Appearance {
+                scheme: bingux_ui::theme::Scheme::PreferLight,
+                accent: "red".to_owned(),
+                ..Appearance::default()
+            },
+            &GPU,
+        );
+        assert_eq!(dark, light);
+    }
+
+    #[test]
+    fn turning_reduced_motion_on_keeps_the_scheme_and_accent_the_root_follows() {
+        let mut content = EmbedContent::new(
+            rect,
+            (10.0, 10.0),
+            1.0,
+            Appearance {
+                accent: "red".to_owned(),
+                scheme: bingux_ui::theme::Scheme::PreferLight,
+                ..Appearance::default()
+            },
+        );
+        content.set_reduced_motion(true);
+        let kept = content
+            .appearance()
+            .expect("a surface's root has an appearance");
+        assert!(kept.reduced_motion);
+        assert_eq!(kept.accent, "red");
+        assert_eq!(kept.scheme, bingux_ui::theme::Scheme::PreferLight);
     }
 
     const OUTPUT: UiRect = UiRect {
