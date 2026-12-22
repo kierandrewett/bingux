@@ -160,9 +160,14 @@ def plugin_desktop(request, plugin_stack, artifact_root, host_before):
     session.assert_ended()
 
 
-@pytest.fixture(scope="session")
-def lock_desktop(request, plugin_stack, artifact_root, host_before):
-    """One isolated Gnoblin session for the lock screen: the shipped `gnoblin/bingux.kdl` turns Gnoblin's own lock screen off, so the lock program is the one that draws.
+@pytest.fixture
+def start_lock(request, plugin_stack, artifact_root, host_before):
+    """Starts an isolated Gnoblin session for the lock screen, as many as a test asks for; each ends with the test.
+
+    The shipped `gnoblin/bingux.kdl` turns Gnoblin's own lock screen off, so the lock program is the one that draws. A scenario
+    never shares a session with another: a lock outlives the test that took it (the compositor keeps a session locked when
+    its locker dies, and only the locker's password check unlocks it), so a test that failed halfway would hand the next one a
+    locked session. Ending the session is the one teardown that cannot depend on what the test did.
 
     The program is `bingux-lock` built with `test-pam-dir`, so it reads its PAM services from a directory of the test's own
     (never the system's), and the stack is `pam_bxtest.so` of `tests/desktop/lock`: no real account or password is involved.
@@ -172,22 +177,38 @@ def lock_desktop(request, plugin_stack, artifact_root, host_before):
     module = os.environ.get("BINGUX_LOCK_PAM_MODULE")
     if not binary or not module or not Path(binary).is_file() or not Path(module).is_file():
         pytest.skip("the lock test build is missing: run tests/desktop/lock-session.sh")
-    config = SessionConfig(
-        renderer=request.config.getoption("--renderer"),
-        drop_ins=(REPO / "gnoblin" / "bingux.kdl",),
-    )
-    session = Session(
-        plugin_stack,
-        artifact_root / "lock",
-        name="lock",
-        gpu=request.config.getoption("--gpu"),
-        desktop="plugins",
-        config=config,
-        services=(),
-    )
-    session.start()
-    session.lock_binary = binary
-    session.pam_module = module
-    yield session
-    session.stop()
-    session.assert_ended()
+    sessions: list[Session] = []
+
+    def start(*, plugins=(), services=(), name="", home_files=None) -> Session:
+        config = SessionConfig(
+            renderer=request.config.getoption("--renderer"),
+            drop_ins=(REPO / "gnoblin" / "bingux.kdl",),
+            plugins=plugins,
+        )
+        label = f"lock-{request.node.name}{name}"
+        session = Session(
+            plugin_stack,
+            artifact_root / label,
+            name=label,
+            gpu=request.config.getoption("--gpu"),
+            desktop="plugins",
+            config=config,
+            services=services,
+            home_files=home_files or {},
+        )
+        sessions.append(session)
+        session.start()
+        session.lock_binary = binary
+        session.pam_module = module
+        return session
+
+    yield start
+    for session in sessions:
+        session.stop()
+        session.assert_ended()
+
+
+@pytest.fixture
+def lock_desktop(start_lock):
+    """One fresh Gnoblin session for the lock screen (see `start_lock`)."""
+    return start_lock()

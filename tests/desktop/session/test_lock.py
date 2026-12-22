@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 from bxdesktop import imaging
+from bxdesktop.kdl import Block
 from bxdesktop.session import SessionError
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -46,6 +47,15 @@ case "$1" in
     wallpaper) [ -f /tmp/lock/wallpaper.png ] && echo '{"wallpaper":"/tmp/lock/wallpaper.png"}' ;;
     users) echo '{"users":[]}' ;;
     biometrics) if [ -f /tmp/lock/fingerprint ]; then echo '{"fingerprint":true,"face":false}'; else echo '{"fingerprint":false,"face":false}'; fi ;;
+esac
+"""
+
+# `systemctl --user start --no-block bingux-lock.service`, as `bingux-statusd` runs it when Gnoblin asks for a lock: the request is
+# logged and the unit's program (the lock program of the test build, through the launcher on the PATH) is started.
+FAKE_SYSTEMCTL = """#!/bin/sh
+echo "$@" >> /tmp/lock/systemctl.log
+case "$*" in
+    *bingux-lock.service*) ( /tmp/bin/bingux-lock </dev/null >/dev/null 2>&1 & ) ;;
 esac
 """
 
@@ -224,6 +234,14 @@ class Rig:
         )
         launcher.chmod(0o755)
 
+    def install_systemctl(self):
+        """The stand-in for `systemctl` that starts the lock program where the user manager would start `bingux-lock.service`."""
+        stand_in = Path(self.session.root) / "tmp" / "bin" / "systemctl"
+        stand_in.parent.mkdir(exist_ok=True)
+        stand_in.write_text(FAKE_SYSTEMCTL)
+        stand_in.chmod(0o755)
+        (self.dir / "systemctl.log").unlink(missing_ok=True)
+
     def clear_frames(self):
         for stale in self.session.frames_dir.glob("*.ppm"):
             stale.unlink()
@@ -282,11 +300,31 @@ class Rig:
     def submit(self):
         self.session.key("Return", settle=0.4)
 
+    def status_box(self):
+        """Where the status line is: the 100 px above the field's top, 400 px wide, centred."""
+        _, _, width, height = self.size
+        return (width // 2 - 200, height * 9 // 10 - 120, width // 2 + 200, height * 9 // 10 - 20)
+
+    def refused(self):
+        """Whether the status line is showing the danger colour (a refusal, too many tries or a service error)."""
+        return self.session.capture().find_colour(DANGER, tolerance=40, box=self.status_box()) is not None
+
+    def retry(self):
+        """After a refusal: Tab to "Try again" and press Space on it. The danger line goes and the prompt comes back.
+
+        The field is disabled while a refusal shows (`design/surfaces/session-lock.md`, "States and input"), so a password typed
+        straight after one goes nowhere: a person has to ask for another try first.
+        """
+        self.session.wait_until(self.refused, 20, "the refusal to show in the danger colour")
+        self.session.key("Tab", settle=0.3)
+        self.session.key("space", settle=0.6)
+        self.session.wait_until(lambda: not self.refused(), 20, "the danger line to go when trying again")
+
     def unlocked(self):
         return self.state() in ("unlocked", "not-locked")
 
     def finish(self):
-        """Leaves the session unlocked whatever the test did: a program that died leaves the lock to a new one."""
+        """Hands a lock whose program died to a new program, and unlocks it with the password."""
         if self.unlocked():
             return
         self.stack()
@@ -304,22 +342,20 @@ class Rig:
 
 @pytest.fixture
 def rig(lock_desktop, request):
+    """One scenario on a session of its own (`start_lock`): it starts unlocked, and what the test leaves locked ends with it."""
     desktop = lock_desktop
     rig = Rig(desktop)
+    assert rig.unlocked(), f"a scenario starts on an unlocked session, not {rig.state()!r}"
     rig.stack()
     rig.clear_frames()
     cursor = desktop.log_cursor()
     yield rig
-    try:
-        rig.finish()
-    finally:
-        desktop.run(["pkill", "-f", "metrics-v1-stand-in"], check=False)
-        failed = getattr(request.node, "report_call", None) is not None and request.node.report_call.failed
-        if failed:
-            try:
-                rig.screenshot(f"FAILED-{request.node.name}")
-            except Exception:  # a screenshot of a failure must never hide the failure
-                pass
+    failed = getattr(request.node, "report_call", None) is not None and request.node.report_call.failed
+    if failed:
+        try:
+            rig.screenshot(f"FAILED-{request.node.name}")
+        except Exception:  # a screenshot of a failure must never hide the failure
+            pass
     desktop.log_report(cursor).assert_clean()
 
 
@@ -367,23 +403,10 @@ def test_a_wrong_password_says_so_in_the_danger_colour_and_offers_another_try(ri
     rig.lock()
     rig.type(WRONG)
     rig.submit()
-    _, _, width, height = desktop.size
-    status = (width // 2 - 200, height * 9 // 10 - 120, width // 2 + 200, height * 9 // 10 - 20)
-    desktop.wait_until(
-        lambda: desktop.capture().find_colour(DANGER, tolerance=40, box=status) is not None,
-        20,
-        "the failure to show in the danger colour",
-    )
+    desktop.wait_until(rig.refused, 20, "the failure to show in the danger colour")
     desktop.screenshot("refused")
     assert rig.state() == "locked", "a wrong password does not unlock"
-    # "Try again": pressing Space on it after Tab starts a new conversation and the prompt comes back.
-    desktop.key("Tab", settle=0.3)
-    desktop.key("space", settle=0.6)
-    desktop.wait_until(
-        lambda: desktop.capture().find_colour(DANGER, tolerance=40, box=status) is None,
-        20,
-        "the danger line to go when trying again",
-    )
+    rig.retry()
     assert rig.state() == "locked"
 
 
@@ -409,7 +432,7 @@ def test_keys_typed_while_locked_reach_no_window_behind_and_the_first_keys_after
         rig.lock(drawn=False)
         rig.type(WRONG)
         rig.submit()
-        time.sleep(0.5)
+        rig.retry()
         assert not sink.exists() or sink.read_text() == "", (
             "nothing typed on the lock screen reached the window behind it"
         )
@@ -432,9 +455,12 @@ def test_keys_typed_while_locked_reach_no_window_behind_and_the_first_keys_after
 
 def test_every_output_is_covered_and_has_a_field(rig):
     desktop = rig.session
-    done = desktop.run(["gnoblinctl", "output", "add", "800x600"], check=False)
-    if done.returncode != 0:
-        pytest.skip(f"this Gnoblin cannot add a virtual output: {done.stderr.strip()}")
+    tool = desktop.stack.shell_binary("bingux-test-output")
+    if tool is None:
+        pytest.skip("bingux-test-output is not built: tests/desktop/lock-session.sh builds it")
+    # A second output beside the first, plugged in the way the other session suites do it.
+    desktop.run([str(tool), "add", "800", "600", "100"])
+    desktop.wait_until(lambda: len(desktop._objects("output")) == 2, 20, "the second output")
     desktop.relayout()
     rig.lock()
     frames = desktop.frames()
@@ -474,19 +500,12 @@ def test_a_one_time_code_prompt_is_answered_with_what_is_shown(rig):
 
 
 def test_too_many_tries_is_said_in_the_stacks_words(rig):
-    desktop = rig.session
     rig.stack(options="tries=2 error=Denied")
     rig.lock()
-    _, _, width, height = desktop.size
-    status = (width // 2 - 200, height * 9 // 10 - 120, width // 2 + 200, height * 9 // 10 - 20)
     for _ in range(2):
         rig.type(WRONG)
         rig.submit()
-        desktop.wait_until(
-            lambda: desktop.capture().find_colour(DANGER, tolerance=40, box=status) is not None, 20, "a refusal"
-        )
-        desktop.key("Tab", settle=0.3)
-        desktop.key("space", settle=0.8)
+        rig.retry()
     assert rig.state() == "locked", "the stack's limit of tries does not unlock either"
 
 
@@ -503,7 +522,7 @@ def test_a_typed_password_is_in_no_log(rig):
     rig.lock(drawn=False)
     rig.type(WRONG)
     rig.submit()
-    time.sleep(0.5)
+    rig.retry()
     rig.type(PASSWORD)
     rig.submit()
     desktop.wait_until(rig.unlocked, 30, "the session to unlock")
@@ -585,6 +604,54 @@ def test_the_layout_selector_has_a_tooltip_and_super_space_cycles_with_the_menu_
         lambda: desktop.capture().find_text("Keyboard layout", box=card) is None, 20, "the menu to close on release"
     )
     assert rig.state() == "locked"
+
+
+def statusd_rig(start_lock, *, plugins=()):
+    """A session that runs `bingux-statusd`, the answerer of Gnoblin's lock requests, and a rig whose `systemctl` starts the program."""
+    session = start_lock(plugins=plugins)
+    statusd = session.stack.binary("bingux-statusd")
+    if statusd is None:
+        pytest.skip("bingux-statusd is not built: tests/desktop/lock-session.sh builds it")
+    # A session of plugins starts no service of its own: the daemon is started here, as the user manager starts it.
+    session.spawn([str(statusd)], name="bingux-statusd")
+    rig = Rig(session)
+    rig.stack()
+    rig.neighbours()
+    rig.install_launcher()
+    rig.install_systemctl()
+    assert rig.unlocked(), f"the session starts unlocked, not {rig.state()!r}"
+    return rig
+
+
+def unlocked_by_password(rig):
+    rig.session.wait_until(rig.field_drawn, 30, "the lock screen to draw its field")
+    rig.type(PASSWORD)
+    rig.submit()
+    rig.session.wait_until(rig.unlocked, 30, "the session to unlock")
+
+
+def test_the_idle_plugins_lock_after_a_time_starts_the_lock_program_through_statusd(start_lock):
+    """`idle { lock-after }` asks Gnoblin for a lock; `bingux-statusd` hears the request and starts `bingux-lock.service`."""
+    rig = statusd_rig(start_lock, plugins=(Block("idle", (("lock-after", 3),)),))
+    rig.session.wait_until(lambda: rig.state() == "locked", 40, "the idle lock request to lock the session")
+    log = rig.dir / "systemctl.log"
+    assert log.exists() and "--user start --no-block bingux-lock.service" in log.read_text(), "statusd started the unit"
+    assert rig.lock_program_running()
+    unlocked_by_password(rig)
+
+
+def test_a_lock_request_of_the_session_starts_the_lock_program_through_statusd(start_lock):
+    """`gnoblinctl lock` is the request every other source (the lock key of another locker, `loginctl lock-session`, the sleep
+    that logind announces) makes: the same Gnoblin event reaches `bingux-statusd`, which starts `bingux-lock.service`."""
+    rig = statusd_rig(start_lock)
+    # statusd subscribes on start; the request is refused while no client is subscribed to lock requests.
+    rig.session.wait_until(
+        lambda: rig.session.run(["gnoblinctl", "lock"], check=False).returncode == 0, 30, "a client to be subscribed to lock requests"
+    )
+    rig.session.wait_until(lambda: rig.state() == "locked", 30, "the lock request to lock the session")
+    log = rig.dir / "systemctl.log"
+    assert log.exists() and "--user start --no-block bingux-lock.service" in log.read_text(), "statusd started the unit"
+    unlocked_by_password(rig)
 
 
 # The states the parity pairs compare against the same visit in the previous lock screen, in the order of its script.

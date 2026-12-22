@@ -516,6 +516,13 @@ counts refusals to `PAM_MAXTRIES`, and stands in for a finger with a file. No ac
 takes part. The program people run is built without that feature, so the environment cannot choose the stack that decides
 who may unlock.
 
+Every scenario runs in a Gnoblin session of its own (`start_lock` in `tests/desktop/conftest.py`). A lock outlives the test that
+took it: the compositor keeps a session locked when its locker dies, and only the locker's password check unlocks it, so a test
+that failed halfway would hand the next one a locked session. Ending the session is the one teardown that does not depend on
+what the test did, and the fixture asserts that a scenario starts unlocked. The script also builds `bingux-test-output` (the
+way the other session suites plug a second output into a headless Gnoblin; `gnoblinctl` has no verb for it) and `bingux-statusd`
+(the answerer of Gnoblin's lock requests), which the tests find in the Cargo target.
+
 `session/test_lock.py` starts the program, which takes the lock itself as any `ext-session-lock-v1` locker does (the desktop's
 `bingux-statusd` starts it when the compositor asks for a lock; `gnoblinctl lock` alone covers the outputs with the blank cover
 and then refuses a locker), types with `wtype` and reads the compositor's `lock_state` (`gnoblinctl --json status`) and the
