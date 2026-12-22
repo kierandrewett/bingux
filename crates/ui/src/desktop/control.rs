@@ -311,6 +311,14 @@ impl Component for DeskButton {
             })
             .maybe_child(self.trailing_icon.as_ref().map(glyph));
 
+        // `ActionButton.qml:37` draws the ring while the button has active focus, whatever gave it focus: a Tab, a click, or
+        // `forceActiveFocus()` (the dialogs' default button, which has it on the first frame). It is not `visualFocus`, so a
+        // pointer focus draws it too; the window's keyboard modality, which `focus()` folds in, does not hide it.
+        let ring = if focus().is_focused() {
+            Focus::Keyboard
+        } else {
+            Focus::Not
+        };
         rect()
             .component("DeskButton")
             .a11y_id(a11y_id)
@@ -390,7 +398,7 @@ impl Component for DeskButton {
                     })
             })
             .child(content)
-            .focusable_inside(focus())
+            .focusable_inside(ring)
     }
 }
 
