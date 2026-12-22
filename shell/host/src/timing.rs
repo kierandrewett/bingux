@@ -119,18 +119,28 @@ impl Default for Timing {
     }
 }
 
+/// Reads `BINGUX_SHELL_TIMING`: whether every turn is logged, or only the ones over the budget.
+pub fn mode_from_env() -> Mode {
+    match std::env::var("BINGUX_SHELL_TIMING").as_deref() {
+        Ok("1" | "true" | "all") => Mode::Every,
+        _ => Mode::Budget,
+    }
+}
+
+/// Reads `BINGUX_SHELL_TURN_BUDGET_MS`: how much CPU time a turn may take, [`BUDGET`] when it is not set.
+pub fn budget_from_env() -> Duration {
+    std::env::var("BINGUX_SHELL_TURN_BUDGET_MS")
+        .ok()
+        .and_then(|text| text.parse::<f64>().ok())
+        .filter(|ms| *ms > 0.0)
+        .map_or(BUDGET, |ms| Duration::from_secs_f64(ms / 1000.0))
+}
+
 impl Timing {
     /// Reads `BINGUX_SHELL_TIMING` and `BINGUX_SHELL_TURN_BUDGET_MS`.
     pub fn from_env() -> Self {
-        let mode = match std::env::var("BINGUX_SHELL_TIMING").as_deref() {
-            Ok("1" | "true" | "all") => Mode::Every,
-            _ => Mode::Budget,
-        };
-        let budget = std::env::var("BINGUX_SHELL_TURN_BUDGET_MS")
-            .ok()
-            .and_then(|text| text.parse::<f64>().ok())
-            .filter(|ms| *ms > 0.0)
-            .map_or(BUDGET, |ms| Duration::from_secs_f64(ms / 1000.0));
+        let mode = mode_from_env();
+        let budget = budget_from_env();
         time_stages();
         Self {
             mode,

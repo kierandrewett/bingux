@@ -18,6 +18,7 @@ use super::popup::ChromeDraw;
 use super::symbolic::symbolic_icon;
 use crate::app_icon::app_icon;
 use crate::component::ComponentName;
+use crate::controls::path_label::{text_lines, text_width};
 use crate::controls::press::use_press;
 use crate::style::desktop::{outlined_frame, space};
 use crate::style::*;
@@ -38,6 +39,8 @@ const SPACING: f32 = 4.0;
 const SMALL_IMAGE: f32 = 40.0;
 /// The tallest a large picture grows.
 const LARGE_IMAGE_MAX: f32 = 240.0;
+/// The corner of a card in a menu (`Theme.menuWidgetRadius`: the menu's 20 less its 8 px inset).
+const MENU_RADIUS: f32 = 12.0;
 /// How far the next card of a collapsed stack peeks out, and how far in it is drawn, per step.
 pub(super) const STACK_DOWN: f32 = 8.0;
 pub(super) const STACK_IN: f32 = 6.0;
@@ -135,6 +138,7 @@ pub fn notification_card(data: CardData) -> NotificationCard {
         draw: ChromeDraw::Tree,
         fill: CardFill::Opaque,
         history: false,
+        menu: false,
         expiry: None,
         expanded: false,
         group: None,
@@ -148,6 +152,87 @@ pub fn notification_card(data: CardData) -> NotificationCard {
     }
 }
 
+/// How tall the card of `data` is in a menu `width` wide (see [`NotificationCard::in_menu`]): the room the card's content takes
+/// laid out as it is drawn, which a menu has to know before the card exists. The summary takes up to two lines, the body up to
+/// three, a large picture is as tall as it gets, and the buttons wrap onto as many rows as `width` makes.
+pub fn menu_card_height(data: &CardData, width: f32) -> f32 {
+    let column_width = width - PAD - (PAD + ICON + space::PAD.fixed_px());
+    let small_image = data.image.is_some() && !data.large_image;
+    let text_width_px = column_width - if small_image { SMALL_IMAGE + 8.0 } else { 0.0 };
+    let line = |style: TextStyle| style.size.px_in(SizeClass::Regular) * style.leading;
+    let summary = if data.summary.is_empty() {
+        crate::tr!("ui-notification-default-title")
+    } else {
+        data.summary.clone()
+    };
+    let mut column = HEADER
+        + SPACING
+        + text_lines(&summary, DESK_TEXT_STRONG, text_width_px, 2) as f32 * line(DESK_TEXT_STRONG);
+    let body = TextStyle {
+        leading: 1.2,
+        ..DESK_TEXT
+    };
+    let body_lines = text_lines(&data.body, body, text_width_px, 3);
+    if body_lines > 0 {
+        column += SPACING + body_lines as f32 * line(body);
+    }
+    if data.image.is_some() && data.large_image {
+        column += SPACING + LARGE_IMAGE_MAX;
+    }
+    if !data.actions.is_empty() {
+        column += SPACING + buttons_height(&data.actions, column_width);
+    }
+    PAD + column.max(content_floor(small_image)) + PAD
+}
+
+/// The least a card's content is tall: the icon, or with a small picture the header, the gap and the picture
+/// (`NotificationStack.qml:539`: `naturalHeight` is the larger of the column and `notificationHeaderHeight + notificationSpacing
+/// + 40`), so a card of one line is as tall as its picture.
+fn content_floor(small_image: bool) -> f32 {
+    if small_image {
+        HEADER + SPACING + SMALL_IMAGE
+    } else {
+        ICON
+    }
+}
+
+/// The rows of a card's buttons, 8 px apart, `width` wide: each button is as wide as its label, its glyph and 8 px either side
+/// (at least 36), and a label wider than the room wraps inside a button of the room's width.
+fn buttons_height(actions: &[CardAction], width: f32) -> f32 {
+    let (control, gap) = (36.0, S2.fixed_px());
+    let mut used = 0.0;
+    let mut tallest = 0.0_f32;
+    let mut height = 0.0;
+    for action in actions {
+        let glyph = if action_icon(&action.key).is_some() {
+            16.0 + gap
+        } else {
+            0.0
+        };
+        let natural = (text_width(&action.label, DESK_TEXT) + glyph + 2.0 * gap).max(control);
+        let (wide, tall) = if natural > width {
+            let room = (width - 2.0 * gap - glyph).max(0.0);
+            let lines = text_lines(&action.label, DESK_TEXT, room, usize::MAX);
+            (
+                width,
+                (lines as f32 * DESK_TEXT.size.px_in(SizeClass::Regular) * DESK_TEXT.leading
+                    + 2.0 * gap)
+                    .max(control),
+            )
+        } else {
+            (natural, control)
+        };
+        if used > 0.0 && used + gap + wide > width {
+            height += tallest + gap;
+            used = 0.0;
+            tallest = 0.0;
+        }
+        used += if used > 0.0 { gap + wide } else { wide };
+        tallest = tallest.max(tall);
+    }
+    height + tallest
+}
+
 /// See [`notification_card`].
 #[derive(Clone, PartialEq)]
 pub struct NotificationCard {
@@ -156,6 +241,7 @@ pub struct NotificationCard {
     draw: ChromeDraw,
     fill: CardFill,
     history: bool,
+    menu: bool,
     expiry: Option<f32>,
     expanded: bool,
     group: Option<GroupToggle>,
@@ -173,6 +259,21 @@ impl NotificationCard {
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
         self
+    }
+
+    /// The card as a menu holds it (`DockNotifications.qml`: `cardBackground: Theme.menuWidgetBackground`, `cardRadius:
+    /// Theme.menuWidgetRadius`, no border and no shadow, `historyMode`): `width` wide, in the menu's raised colour with a 12 px
+    /// corner and no outline. Heights are [`menu_card_height`].
+    pub fn in_menu(mut self, width: f32) -> Self {
+        self.width = width;
+        self.menu = true;
+        self.history = true;
+        self
+    }
+
+    /// How tall the card is as a menu holds it: [`menu_card_height`] at the card's width.
+    pub(super) fn menu_height(&self) -> f32 {
+        menu_card_height(&self.data, self.width)
     }
 
     /// Who draws the corners and the outlines: the tree, or the host as node effects.
@@ -602,6 +703,8 @@ impl Component for NotificationCard {
                     p(Space::new(PAD, PAD)),
                 ],
             )
+            // ui-lint: allow(a floor under the card's content, the header, gap and picture of a card with a small picture)
+            .min_height(Size::px(2.0 * PAD + content_floor(small_image)))
             .child(
                 rect()
                     .width(Size::px(ICON))
@@ -640,12 +743,16 @@ impl Component for NotificationCard {
         } else {
             0.0
         };
-        let surface = match self.fill {
-            CardFill::Opaque => {
-                let c = DeskPaint::Popup.color(&tokens);
-                colour_from_argb(255, c.r(), c.g(), c.b())
+        let surface = if self.menu {
+            DeskPaint::Elevated.color(&tokens)
+        } else {
+            match self.fill {
+                CardFill::Opaque => {
+                    let c = DeskPaint::Popup.color(&tokens);
+                    colour_from_argb(255, c.r(), c.g(), c.b())
+                }
+                CardFill::Translucent => DeskPaint::Popup.color(&tokens),
             }
-            CardFill::Translucent => DeskPaint::Popup.color(&tokens),
         };
         let layer = rect()
             .tw(&tokens, &[w_full(), clip(), fill(surface)])
@@ -673,7 +780,7 @@ impl Component for NotificationCard {
             .a11y_role(AccessibilityRole::Group)
             .a11y_alt(format!("{}: {}", data.app_name, data.summary))
             .width(Size::px(self.width))
-            .tw(&tokens, &[p(space::EDGE)])
+            .maybe(!self.menu, |frame| frame.tw(&tokens, &[p(space::EDGE)]))
             // `over` and `out`, not `enter` and `leave`: those fire for the card's own area only, so the pointer going onto the
             // close button or an action would count as leaving the card, hide the close button and drop the click.
             .on_pointer_over(move |_| {
@@ -740,6 +847,11 @@ impl Component for NotificationCard {
                     handler.call(());
                 }
             });
+        if self.menu {
+            return frame
+                .child(layer.tw(&tokens, &[rounded_px(MENU_RADIUS)]))
+                .into_element();
+        }
         match self.draw {
             ChromeDraw::Tree => outlined_frame(
                 frame,
@@ -750,8 +862,9 @@ impl Component for NotificationCard {
             .child(layer.tw(
                 &tokens,
                 &[rounded_by(Radius::Overlay, -space::EDGE.fixed_px())],
-            )),
-            ChromeDraw::Host => frame.child(layer),
+            ))
+            .into_element(),
+            ChromeDraw::Host => frame.child(layer).into_element(),
         }
     }
 }

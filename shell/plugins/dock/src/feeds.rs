@@ -1,0 +1,139 @@
+//! The feed of the tiles' notification badges and cards: the notifications plugin's per-app export.
+//!
+//! The notifications plugin exports `bingux.notifications.apps`, which answers one JSON text with how many notifications each sender
+//! has and the newest few of them, and emits an event whenever the answer changes (`design/shell.md`, "Notifications"); the dock asks
+//! once when it starts and again on each event ([`bingux_shell_host::notifications::follow`]). The sound of the tiles' badges comes
+//! from [`bingux_shell_host::sound`].
+
+use crate::matching::{Card, Notification};
+
+/// How many cards of a sender the dock reads at most.
+pub const CARDS_PER_SENDER: usize = 5;
+
+/// The senders an answer of [`bingux_shell_host::notifications::APPS_EXPORT`] lists: `{"version": 1, "groups": [{"desktop_entry", "app_name", "unread", "latest":
+/// [{"id", "summary", "body", "icon", "time_ms"}]}]}`. Keys it does not know are ignored; text that is not an answer is no
+/// notifications.
+pub fn parse_apps(text: &str) -> Vec<Notification> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let text_of = |item: &serde_json::Value, key: &str| {
+        item.get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let number_of = |item: &serde_json::Value, key: &str| {
+        item.get(key)
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or_default()
+    };
+    value
+        .get("groups")
+        .and_then(serde_json::Value::as_array)
+        .map(|groups| {
+            groups
+                .iter()
+                .map(|group| Notification {
+                    desktop_entry: text_of(group, "desktop_entry"),
+                    app_name: text_of(group, "app_name"),
+                    count: usize::try_from(number_of(group, "unread")).unwrap_or_default(),
+                    latest: group
+                        .get("latest")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|cards| {
+                            cards
+                                .iter()
+                                .take(CARDS_PER_SENDER)
+                                .map(|card| Card {
+                                    id: number_of(card, "id"),
+                                    summary: text_of(card, "summary"),
+                                    body: text_of(card, "body"),
+                                    icon: text_of(card, "icon"),
+                                    time_ms: number_of(card, "time_ms"),
+                                    app_name: text_of(card, "app_name"),
+                                    time: text_of(card, "time"),
+                                    time_spoken: text_of(card, "time_spoken"),
+                                    image: card
+                                        .get("image")
+                                        .and_then(serde_json::Value::as_str)
+                                        .map(str::to_owned),
+                                    large_image: card
+                                        .get("large_image")
+                                        .and_then(serde_json::Value::as_bool)
+                                        .unwrap_or_default(),
+                                    actions: card
+                                        .get("actions")
+                                        .and_then(serde_json::Value::as_array)
+                                        .map(|actions| {
+                                            actions
+                                                .iter()
+                                                .map(|action| {
+                                                    (
+                                                        text_of(action, "key"),
+                                                        text_of(action, "label"),
+                                                    )
+                                                })
+                                                .collect()
+                                        })
+                                        .unwrap_or_default(),
+                                    clickable: card
+                                        .get("clickable")
+                                        .and_then(serde_json::Value::as_bool)
+                                        .unwrap_or_default(),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_per_app_export_gives_each_sender_its_count_and_newest_cards() {
+        let text = r#"{"version":1,"groups":[
+            {"desktop_entry":"org.example.Mail","app_name":"Mail","unread":3,"extra":1,
+             "latest":[{"id":41,"summary":"Re: lunch","body":"Sure","icon":"mail","time_ms":1700,
+              "app_name":"Mail","time":"13:06","time_spoken":"Sat 20 Dec, 13:06","image":"/tmp/a.png","large_image":true,
+              "actions":[{"key":"reply","label":"Reply"}],"clickable":true}]},
+            {"app_name":"Old sender","unread":1,"latest":[]}]}"#;
+        assert_eq!(
+            parse_apps(text),
+            [
+                Notification {
+                    desktop_entry: "org.example.Mail".into(),
+                    app_name: "Mail".into(),
+                    count: 3,
+                    latest: vec![Card {
+                        id: 41,
+                        summary: "Re: lunch".into(),
+                        body: "Sure".into(),
+                        icon: "mail".into(),
+                        time_ms: 1700,
+                        app_name: "Mail".into(),
+                        time: "13:06".into(),
+                        time_spoken: "Sat 20 Dec, 13:06".into(),
+                        image: Some("/tmp/a.png".into()),
+                        large_image: true,
+                        actions: vec![("reply".into(), "Reply".into())],
+                        clickable: true,
+                    }]
+                },
+                Notification {
+                    desktop_entry: String::new(),
+                    app_name: "Old sender".into(),
+                    count: 1,
+                    latest: Vec::new()
+                }
+            ]
+        );
+        assert!(parse_apps("not json").is_empty());
+        assert!(parse_apps("{}").is_empty());
+    }
+}

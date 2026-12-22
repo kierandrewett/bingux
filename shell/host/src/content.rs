@@ -270,7 +270,9 @@ pub trait Content {
     }
 
     /// When the content next needs a frame without any input: `Some(now)` while an animation runs, a later instant for a
-    /// delayed one, `None` when it is still. The host paints only for this, for input, and for a resize.
+    /// delayed one, `None` when it is still. The host paints only for this, for input, and for a resize. `now` is the instant of
+    /// the call: the host counts a frame as due when it is due within a couple of milliseconds of the turn's own instant, which
+    /// began earlier than the call.
     fn next_frame_due(&self) -> Option<Instant>;
 
     /// Paints into `frame` and says what changed. Returns [`Damage::none`] when nothing did, and the host then writes no
@@ -285,6 +287,13 @@ pub trait Content {
     /// What the picture means, as text for the node's `label` (it is not drawn).
     fn label(&self) -> String {
         String::new()
+    }
+
+    /// The output the content is on changed (its mode, scale, place or role) after the content was made. Called from the
+    /// host's settle turn, once per settled burst of changes, after [`resize`](Self::resize) if the content's own size or scale
+    /// changed too; the host paints the content afterwards. A content made after the change was given it in its [`Attach`].
+    fn output_changed(&mut self, output: &crate::stage::OutputInfo) {
+        let _ = output;
     }
 
     /// A timed write the host made on this content's node ended.

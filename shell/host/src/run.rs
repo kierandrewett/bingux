@@ -16,7 +16,7 @@ use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
 
 use crate::gnoblin_stage::GnoblinStage;
 use crate::shell::Shell;
-use crate::timing::{Meter, SLOW_CALLBACK};
+use crate::timing::{self, Meter, SLOW_CALLBACK};
 
 /// The shortest wait the timer is armed for, in milliseconds: a content that is always due is painted once per millisecond
 /// at most, never in a tight loop.
@@ -225,6 +225,33 @@ fn warm_fonts(host: &Host) -> Option<crate::worker::Worker> {
         let _ = host;
         None
     }
+}
+
+/// Runs `entry`, the callback Gnoblin makes on the plugin thread when it loads the plugin `plugin`, and holds it to the budget of a
+/// turn on the thread's CPU clock ([`timing::BUDGET`]): the entry is a turn like any other, and every plugin that loads after this
+/// one waits for it. Over the budget it logs `shell: slow turn (...): entry of <plugin>` as a turn does, which the session tests
+/// fail on; with `BINGUX_SHELL_TIMING=1` each entry logs `shell-entry plugin=<plugin> cpu_us=<n>` at info level.
+pub fn timed_entry<T>(g: &Gnoblin, plugin: &str, entry: impl FnOnce() -> T) -> T {
+    let before = timing::thread_cpu();
+    let result = entry();
+    let cpu = timing::thread_cpu().saturating_sub(before);
+    let budget = timing::budget_from_env();
+    if cpu > budget {
+        g.host().log_at(
+            LogLevel::Warn,
+            &format!(
+                "shell: slow turn (budget {} us of cpu, writes apart): entry of {plugin}: cpu_us={}",
+                budget.as_micros(),
+                cpu.as_micros()
+            ),
+        );
+    } else if timing::mode_from_env() == timing::Mode::Every {
+        g.host().log_at(
+            LogLevel::Info,
+            &format!("shell-entry plugin={plugin} cpu_us={}", cpu.as_micros()),
+        );
+    }
+    result
 }
 
 /// Starts the shell of a native plugin: `build` adds the surfaces, then they appear on every output and the loop runs

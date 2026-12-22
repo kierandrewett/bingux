@@ -29,6 +29,10 @@
 //! cannot (Gnoblin pivots a node about its middle) asks for [`MenuMotion::without_pivot`], which
 //! fades only: the scale would grow the card from the wrong point. A menu drawn inside its root
 //! scales about the origin itself.
+//!
+//! A stack follows its rows: when the opener shows it again with rows that came or went, the card takes 240 ms along out
+//! cubic to its new width and height ([`DeskMotion::MenuResize`](crate::style::DeskMotion), `DockAppMenu.qml:55-67`), and the
+//! popup backend places it again at each step, so it keeps the edge it hangs from. A list's page change is not animated.
 
 mod layer;
 mod nav;

@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use bingux_ui::embed::{
     Appearance, EmbedRoot, KeyEvent, Modifiers as UiModifiers, OpenRequest, Parent, PointerButton,
-    PopupBackend, PopupEvent, Rect as UiRect, ScrollPhase, ScrollUnit, Token, resolve_popup,
+    PopupBackend, PopupEvent, PopupRequest, Rect as UiRect, ScrollPhase, ScrollUnit, Token,
+    resolve_popup,
 };
 
 use crate::blur::Blur;
@@ -554,6 +555,9 @@ struct PopupInfo {
     root: u64,
     /// Its card, in global logical pixels, once the host has placed it.
     rect: Rect,
+    /// What the card was placed against: its parent's origin and the output it is kept on, to place it again when its size
+    /// changes.
+    place: Option<((f32, f32), UiRect)>,
 }
 
 /// Decorates the content of a popup before the host takes it.
@@ -593,6 +597,8 @@ struct Inner {
     wrap: RefCell<Option<Wrap>>,
     /// The roots of popups that closed, in the order they closed: a menu that opens again takes its own back.
     pool: RefCell<Vec<Kept>>,
+    /// Asks the host for a turn when a popup has gone, for an opener that counts its popups ([`EmbedPopups::open_count_of`]).
+    waker: RefCell<Option<Waker>>,
 }
 
 /// bingux-ui's [`PopupBackend`] over the host's popups. Install one `Rc<EmbedPopups>` on every root of a surface
@@ -621,8 +627,15 @@ impl EmbedPopups {
                 next: Cell::new(1),
                 wrap: RefCell::new(None),
                 pool: RefCell::default(),
+                waker: RefCell::new(None),
             }),
         }
+    }
+
+    /// Makes the host take a turn whenever a popup of this backend has gone, however it ended (an outside click, its node
+    /// leaving the tree, the opener closing it), so a content that counts [`open_count_of`](Self::open_count_of) hears of it.
+    pub fn set_waker(&self, waker: Waker) {
+        *self.inner.waker.borrow_mut() = Some(waker);
     }
 
     /// Makes `wrap` decorate the content of each popup this backend makes.
@@ -654,6 +667,16 @@ impl EmbedPopups {
     /// The popups asked for and not closed, for the tests.
     pub fn open_count(&self) -> usize {
         self.inner.popups.borrow().len()
+    }
+
+    /// The popups the root `root_id` asked for and that are not closed: a root must outlive them, because they read its state.
+    pub fn open_count_of(&self, root_id: u64) -> usize {
+        self.inner
+            .popups
+            .borrow()
+            .values()
+            .filter(|info| info.root == root_id)
+            .count()
     }
 }
 
@@ -760,6 +783,7 @@ impl Inner {
         );
         if let Some(info) = self.popups.borrow_mut().get_mut(&token) {
             info.rect = rect;
+            info.place = Some(((origin.0 as f32, origin.1 as f32), bounds));
         }
         let (root, restore) = match self.take_kept(&request, token) {
             Some((root, pixels)) => (root, Some(pixels)),
@@ -779,6 +803,19 @@ impl Inner {
                 move || notify(PopupEvent::Ready)
             })),
             on_dismiss: Some(Rc::new(move || notify(PopupEvent::Dismissed))),
+            // A popup the user dismissed is closed by the host: its opener answers `Dismissed` by forgetting the token, so it
+            // never calls `close` for it. The record goes when the popup does, however it ended.
+            on_close: Some(Rc::new({
+                let inner = Rc::downgrade(self);
+                move || {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.popups.borrow_mut().remove(&token);
+                        if let Some(waker) = inner.waker.borrow().as_ref() {
+                            waker.wake();
+                        }
+                    }
+                }
+            })),
             ..Hooks::default()
         };
         let mut popup = EmbedContent::from_root(root);
@@ -833,24 +870,47 @@ impl PopupBackend for EmbedPopups {
                 id,
                 root,
                 rect: Rect::default(),
+                place: None,
             },
         );
         token
     }
 
-    fn resize(&self, token: Token, size: (f32, f32)) {
-        let id = {
+    fn resize(&self, token: Token, placement: &PopupRequest) {
+        let (id, moved, rect) = {
             let mut popups = self.inner.popups.borrow_mut();
             let Some(info) = popups.get_mut(&token) else {
                 return;
             };
-            info.rect.width = f64::from(size.0);
-            info.rect.height = f64::from(size.1);
-            info.id
+            // A card placed against an anchor keeps the edge it hangs from when its size changes (an app menu over its tile
+            // grows upward): it is placed again, and moves when that puts it somewhere else.
+            let placed = info.place.map(|(origin, bounds)| {
+                let card = resolve_popup(placement, origin, bounds);
+                Rect::new(
+                    f64::from(card.x),
+                    f64::from(card.y),
+                    f64::from(card.width),
+                    f64::from(card.height),
+                )
+            });
+            let rect = placed.unwrap_or(Rect::new(
+                info.rect.x,
+                info.rect.y,
+                f64::from(placement.size.0),
+                f64::from(placement.size.1),
+            ));
+            let moved = (rect.x != info.rect.x, rect.y != info.rect.y);
+            info.rect = rect;
+            (info.id, moved, rect)
         };
-        self.inner
-            .handle
-            .resize_popup(id, (f64::from(size.0), f64::from(size.1)));
+        let handle = &self.inner.handle;
+        if moved.0 {
+            handle.set_popup_number(id, "x", rect.x);
+        }
+        if moved.1 {
+            handle.set_popup_number(id, "y", rect.y);
+        }
+        handle.resize_popup(id, (rect.width, rect.height));
     }
 
     fn close(&self, token: Token) {
@@ -873,6 +933,56 @@ mod tests {
     use bingux_ui::style::desktop::POPUP_SHADOW;
 
     use super::*;
+
+    /// The buttons a root heard, by the name freya gives them.
+    fn heard(secondary: bool, pressed: &[Button]) -> Vec<String> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&log);
+        let mut content = EmbedContent::new(
+            move || {
+                let sink = Rc::clone(&sink);
+                rect()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .on_pointer_down(move |event: Event<PointerEventData>| {
+                        sink.borrow_mut()
+                            .push(format!("{:?}", event.data().button()));
+                    })
+                    .into_element()
+            },
+            (100.0, 100.0),
+            1.0,
+            Appearance::default(),
+        );
+        content.forward_secondary_buttons(secondary);
+        let caps = Caps::default();
+        content.resize(100.0, 100.0, 1.0, &caps);
+        let mut frame = Frame::new(100, 100);
+        content.render(&mut frame);
+        for button in pressed {
+            content.input(&Input::PointerMove { x: 50.0, y: 50.0 });
+            content.input(&Input::PointerButton {
+                x: 50.0,
+                y: 50.0,
+                button: *button,
+                pressed: true,
+            });
+            content.tick(Instant::now());
+        }
+        log.borrow().clone()
+    }
+
+    #[test]
+    fn a_root_that_asks_for_them_hears_the_right_and_middle_buttons() {
+        let heard = heard(true, &[Button::Left, Button::Right, Button::Middle]);
+        assert_eq!(heard, ["Some(Left)", "Some(Right)", "Some(Middle)"]);
+    }
+
+    #[test]
+    fn a_root_that_does_not_ask_hears_the_primary_button_only() {
+        let heard = heard(false, &[Button::Left, Button::Right, Button::Middle]);
+        assert_eq!(heard, ["Some(Left)"]);
+    }
 
     fn dark_tokens(flat: bool) -> bingux_ui::theme::Tokens {
         let tokens =
@@ -1149,55 +1259,5 @@ mod tests {
             "a root was made in {took:?}: it must not wait for a first frame to settle"
         );
         drop(content);
-    }
-
-    /// The buttons a root heard, by the name freya gives them.
-    fn heard(secondary: bool, pressed: &[Button]) -> Vec<String> {
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let sink = Rc::clone(&log);
-        let mut content = EmbedContent::new(
-            move || {
-                let sink = Rc::clone(&sink);
-                rect()
-                    .width(Size::fill())
-                    .height(Size::fill())
-                    .on_pointer_down(move |event: Event<PointerEventData>| {
-                        sink.borrow_mut()
-                            .push(format!("{:?}", event.data().button()));
-                    })
-                    .into_element()
-            },
-            (100.0, 100.0),
-            1.0,
-            Appearance::default(),
-        );
-        content.forward_secondary_buttons(secondary);
-        let caps = Caps::default();
-        content.resize(100.0, 100.0, 1.0, &caps);
-        let mut frame = Frame::new(100, 100);
-        content.render(&mut frame);
-        for button in pressed {
-            content.input(&Input::PointerMove { x: 50.0, y: 50.0 });
-            content.input(&Input::PointerButton {
-                x: 50.0,
-                y: 50.0,
-                button: *button,
-                pressed: true,
-            });
-            content.tick(Instant::now());
-        }
-        log.borrow().clone()
-    }
-
-    #[test]
-    fn a_root_that_asks_for_them_hears_the_right_and_middle_buttons() {
-        let heard = heard(true, &[Button::Left, Button::Right, Button::Middle]);
-        assert_eq!(heard, ["Some(Left)", "Some(Right)", "Some(Middle)"]);
-    }
-
-    #[test]
-    fn a_root_that_does_not_ask_hears_the_primary_button_only() {
-        let heard = heard(false, &[Button::Left, Button::Right, Button::Middle]);
-        assert_eq!(heard, ["Some(Left)"]);
     }
 }

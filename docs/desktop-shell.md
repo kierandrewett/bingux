@@ -647,13 +647,13 @@ see [package management](package-management.md#after-installing)). A line of you
 
 The file holds:
 
-| Part                                   | What it does                                                                                                                                                                     |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One block for each shell plugin        | `wallpaper`, `bingux-notifications`, `top-bar`, `osd`, `switcher`, `window-tools` and `search`, each with its installed `path` and its own settings written with their defaults. |
-| The bundled plugins the shell replaces | `window-switcher`, `window-menu`, `alerts`, `notification-toasts`, `overview`, `launcher` and `lock-screen` are `false`, each with the surface that replaces it beside it.       |
-| `safe-areas true` and `window-state`   | Windows stay clear of the bar; new windows may take the focus (wl-copy needs it) and a drop at a screen edge tiles.                                                              |
-| `autostart`                            | `bingux-statusd` and `bingux-searchd`, the programs that stay programs. A session with `bingux.target` enabled leaves them to their systemd units; any other starts them itself. |
-| `idle` and the `bingux-lock` shortcut  | Super+L, logind's lock request and the lock before sleep start `bingux-lock` (or ask bsm), as `docs/locking.md` says.                                                            |
+| Part                                   | What it does                                                                                                                                                                             |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One block for each shell plugin        | `wallpaper`, `bingux-notifications`, `top-bar`, `dock`, `osd`, `switcher`, `window-tools` and `search`, each with its installed `path` and its own settings written with their defaults. |
+| The bundled plugins the shell replaces | `window-switcher`, `window-menu`, `alerts`, `notification-toasts`, `overview`, `launcher` and `lock-screen` are `false`, each with the surface that replaces it beside it.               |
+| `safe-areas true` and `window-state`   | Windows stay clear of the bar; new windows may take the focus (wl-copy needs it) and a drop at a screen edge tiles.                                                                      |
+| `autostart`                            | `bingux-statusd` and `bingux-searchd`, the programs that stay programs. A session with `bingux.target` enabled leaves them to their systemd units; any other starts them itself.         |
+| `idle` and the `bingux-lock` shortcut  | Super+L, logind's lock request and the lock before sleep start `bingux-lock` (or ask bsm), as `docs/locking.md` says.                                                                    |
 
 Gnoblin loads plugins in the order their blocks are written, and a plugin that reads another's export when it starts comes after
 it: the notifications plugin is before the top bar. To change a setting, write the block again after the include in your own
@@ -665,7 +665,7 @@ A plugin that merges later gets its block in the same change: the `path` the ins
 they and the file disagree), its settings with their defaults, and a `false` line for the bundled plugin it replaces.
 
 `gnoblinctl config validate` checks the file, and `gnoblinctl plugin list` shows each plugin's state, its library and the reason
-one did not start. Surfaces that are still Quickshell programs (the dock, the Control Centre, the sidebar, capture and the emoji
+one did not start. Surfaces that are still Quickshell programs (the Control Centre, the sidebar, capture and the emoji
 picker) have no block yet, and the session file does not start them.
 
 ### Programs the plugins start

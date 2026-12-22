@@ -12,6 +12,7 @@ use freya::prelude::*;
 use super::Modifiers;
 use super::*;
 use crate::group::Group;
+use crate::popup_windows::place::PopupRequest;
 use crate::rows::row;
 use crate::shell::menu::{menu_item, menu_separator};
 use crate::shell::overlays::Overlays;
@@ -464,6 +465,8 @@ struct TestHost {
     asked: RefCell<Vec<(Token, OpenRequest)>>,
     closed: RefCell<Vec<Token>>,
     resized: RefCell<Vec<(Token, (f32, f32))>>,
+    /// Each placement the card was asked to be placed again with, in order.
+    replaced: RefCell<Vec<PopupRequest>>,
     next: std::cell::Cell<Token>,
 }
 
@@ -484,8 +487,9 @@ impl PopupBackend for TestHost {
         token
     }
 
-    fn resize(&self, token: Token, size: (f32, f32)) {
-        self.resized.borrow_mut().push((token, size));
+    fn resize(&self, token: Token, placement: &PopupRequest) {
+        self.resized.borrow_mut().push((token, placement.size));
+        self.replaced.borrow_mut().push(*placement);
     }
 
     fn close(&self, token: Token) {
@@ -1624,6 +1628,109 @@ mod desk_menu {
         settle(&mut open.root, &mut open.pixels);
         assert!(open.closed());
         assert!(open.log.borrow().is_empty());
+    }
+
+    // ---- A stack menu follows its rows (`DockAppMenu.qml:55-67`) ----
+
+    /// A page that keeps an app-menu-like stack of as many rows as its state says open over a tile, shown again when the number
+    /// changes, as the dock does when a card or a player comes while the menu is open.
+    #[derive(Clone, PartialEq)]
+    struct StackPage {
+        rows: State<usize>,
+    }
+
+    fn stack(rows: usize) -> crate::desktop::DeskMenu {
+        desk_menu(
+            (0..rows)
+                .map(|row| desk_menu_item(format!("Row {row}"), |_: ()| {}))
+                .collect(),
+        )
+        .stack()
+        .fixed_width(280.0)
+        .output(800.0, 600.0)
+    }
+
+    impl Component for StackPage {
+        fn render(&self) -> impl IntoElement {
+            let _ = use_tokens();
+            let overlays = use_overlays();
+            let rows = *self.rows.read();
+            use_side_effect_with_deps(&rows, move |&rows: &usize| {
+                let tile = crate::desktop::AnchorRect {
+                    x: 360.0,
+                    y: 520.0,
+                    width: 80.0,
+                    height: 64.0,
+                };
+                overlays.show_desk_menu(DeskMenuAt::Above(tile), stack(rows));
+            });
+            rect().expanded()
+        }
+    }
+
+    #[test]
+    fn a_stack_menu_shown_again_with_more_rows_grows_over_240_ms_keeping_the_edge_it_hangs_from() {
+        let host = Rc::new(TestHost::default());
+        let rows = State::create_global(2_usize);
+        let page = StackPage { rows };
+        let mut root = EmbedRoot::new(
+            move || page.clone().into_element(),
+            (800.0, 600.0),
+            1.0,
+            appearance(),
+        );
+        root.set_popup_backend(host.clone());
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        let first = host.asked.borrow()[0].1.placement().size;
+        assert_eq!(
+            first,
+            (280.0, 2.0 * 38.0 + 2.0 + 16.0),
+            "two rows, opened at once"
+        );
+        assert!(host.resized.borrow().is_empty(), "opening is not a resize");
+        // Three more rows while it is open.
+        let mut rows = rows;
+        rows.set(5);
+        let started = Instant::now();
+        // The opener draws nothing (its card is the popup's), so a quiet frame does not say the motion is over: run frames for
+        // as long as the motion lasts and a little more.
+        while started.elapsed() < Duration::from_millis(500) {
+            frame(&mut root, &mut pixels);
+            std::thread::sleep(FRAME);
+        }
+        let sizes: Vec<f32> = host
+            .resized
+            .borrow()
+            .iter()
+            .map(|(_, size)| size.1)
+            .collect();
+        let last = 5.0 * 38.0 + 4.0 * 2.0 + 16.0;
+        assert!(
+            (sizes.last().expect("resized") - last).abs() < 0.01,
+            "it ends as tall as its rows: {sizes:?}"
+        );
+        assert!(
+            sizes.windows(2).all(|pair| pair[0] <= pair[1]),
+            "it only grows: {sizes:?}"
+        );
+        let between = sizes.iter().filter(|h| **h > first.1 && **h < last).count();
+        assert!(between >= 4, "it grew in steps, not at once: {sizes:?}");
+        assert!(
+            started.elapsed() >= Duration::from_millis(200),
+            "over 240 ms"
+        );
+        // The card hangs from the tile: its bottom edge is where it was for every step.
+        let anchors: Vec<f32> = host
+            .replaced
+            .borrow()
+            .iter()
+            .map(|request| request.anchor.y)
+            .collect();
+        assert!(
+            anchors.windows(2).all(|pair| pair[0] == pair[1]),
+            "the same anchor every step: {anchors:?}"
+        );
     }
 }
 
