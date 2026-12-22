@@ -127,7 +127,14 @@ SCENARIOS: dict[str, dict] = {
 # must match "<scenario>:<capture>", a regex that must match the component
 # path or the node's description, and why the text is meant to behave so. An
 # entry that matches nothing is reported, so the list cannot rot.
-ALLOWED: list[dict] = []
+ALLOWED: list[dict] = [
+    {
+        "rule": "outside-parent",
+        "capture": r"taxonomy:containers_desktop-surfaces",
+        "where": r"SessionClock Label #\d+",
+        "why": "The lock clock's time box is Qt's: `lineHeight: 0.85` shortens the box to 0.85 of the line and the 120 px glyphs hang 22 px below it, with nothing under (AuthClock.qml:350-354); the label keeps the natural line so the digits sit where Qt puts them.",
+    },
+]
 #
 # The rules of design/rules.json each kind of finding holds, by the layout rule that finds it (read by
 # scripts/rules-check.py), so a report shows what was found, not one rule for everything. The scenario
@@ -190,7 +197,12 @@ def scenario_jobs(name: str, spec: dict, only: str | None, pages: list[str]) -> 
             SKIPPED[name] = skipped
             binary = str(lint.TARGET / "debug" / "bingux-taxonomy")
             jobs += [
-                {"name": f"taxonomy-{page.replace('/', '_')}", "argv": [binary, "--snapshot"], "pages": [page], "taxonomy": True}
+                {
+                    "name": f"taxonomy-{page.replace('/', '_')}",
+                    "argv": [binary, "--snapshot"],
+                    "pages": [page],
+                    "taxonomy": True,
+                }
                 for page in probe_lib.taxonomy_pages()
                 if page not in skipped
             ]
@@ -244,6 +256,7 @@ def main() -> int:
     workdir = Path(args.keep) if args.keep else Path(tempfile.mkdtemp(prefix="overflow-check-"))
     workdir.mkdir(parents=True, exist_ok=True)
     results = []
+
     # A page run as its own job takes five times a capture's time; the whole-taxonomy run, thirty.
     def timeout_of(job: dict) -> int:
         return args.timeout * (30 if job["name"].endswith("taxonomy") else 5 if job.get("taxonomy") else 1)
@@ -255,8 +268,10 @@ def main() -> int:
             results.append(result)
             print(f"{result['status']:>10}  {result['name']}  ({len(result['shots'])} captures)", flush=True)
     for scenario, pages_skipped in SKIPPED.items():
-        print(f"partly run: {scenario} did not capture the taxonomy page(s) {', '.join(pages_skipped)} "
-              "(freya-testing 0.5.0-rc.10 panics on them with a text scale: `unwrap()` on `None` at src/lib.rs:663); every other page ran")
+        print(
+            f"partly run: {scenario} did not capture the taxonomy page(s) {', '.join(pages_skipped)} "
+            "(freya-testing 0.5.0-rc.10 panics on them with a text scale: `unwrap()` on `None` at src/lib.rs:663); every other page ran"
+        )
 
     findings = []
     broken = []
