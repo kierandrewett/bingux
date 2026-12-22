@@ -512,6 +512,8 @@ def test_too_many_tries_is_said_in_the_stacks_words(rig):
 def test_a_finger_unlocks_beside_the_password_conversation(rig):
     desktop = rig.session
     rig.stack(fingerprint=True)
+    # The program asks `bingux-session biometrics` whether a finger is enrolled; the stand-in answers from the stack's marker file.
+    rig.neighbours()
     rig.lock(drawn=False)
     rig.finger.write_text("touch\n")
     desktop.wait_until(rig.unlocked, 30, "the finger to unlock the session")
@@ -545,7 +547,8 @@ def test_the_keyboard_layout_selector_lists_the_layouts_and_changes_one(rig):
         lambda: not desktop.capture().is_blank(pill, spread=30), 30, "the selector to show the layout in the bar"
     )
     desktop.click(left + width - 32 - 20, top + 16)
-    card = (left + width - 8 - 260, top + 32, left + width, top + 32 + 8 + 28 + 2 * 40 + 8 + 16)
+    # The card is 260 px wide with its right edge on the selector's, which is inside the bar's 8 px and the bell: read 300 px.
+    card = (left + width - 300, top + 32, left + width, top + 32 + 8 + 28 + 2 * 40 + 8 + 16)
     desktop.wait_until(
         lambda: desktop.capture().find_text("Keyboard layout", box=card) is not None, 20, "the layout menu to open"
     )
@@ -586,7 +589,8 @@ def test_the_layout_selector_has_a_tooltip_and_super_space_cycles_with_the_menu_
         lambda: desktop.capture().find_text("Super + Space to switch", box=bubble) is None, 20, "the tooltip to go"
     )
     # Super+Space changes the layout with the menu up; letting go of Super closes it.
-    card = (left + width - 8 - 260, top + 32, left + width, top + 32 + 8 + 28 + 2 * 40 + 8 + 16)
+    # The card is 260 px wide with its right edge on the selector's, which is inside the bar's 8 px and the bell: read 300 px.
+    card = (left + width - 300, top + 32, left + width, top + 32 + 8 + 28 + 2 * 40 + 8 + 16)
     log = rig.dir / "ctl.log"
     desktop.key_down("Super_L")
     try:
