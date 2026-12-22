@@ -229,7 +229,7 @@ callback` (warn) for any plugin callback that held the thread that long, split i
       was 11 ms: the metrics popup's sixteen were one turn of 183 ms of CPU. They are rasterised on a worker now, the last picture
       stays up until the next lands (`SvgViewer::keep_previous`), and each goes when nothing shows it. A day of the calendar renders
       when what it shows changes: a cell that compared the handler it was given (a new one at each render of the grid) rendered 126
-      times, three passes of 42 cells, when the popup opened (62 ms of layout); it renders about 45 times.
+      times, three passes of 42 cells, when the popup opened (62 ms of layout); it renders 42 times.
     - A card that has an icon shows whole: the OSD root draws `osd_idle` before its first record (the icons the desktop's senders ask for,
       rasterised ahead in the tints the card uses), and an entrance waits until `EmbedRoot::is_whole` says the tree is built and every
       picture in it has landed (`design/surfaces/osd.md`).

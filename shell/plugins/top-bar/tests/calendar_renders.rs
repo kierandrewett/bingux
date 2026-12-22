@@ -14,7 +14,7 @@ fn opening_the_popup_renders_each_day_of_the_grid_once() {
     let times = bingux_ui::embed::take_component_times();
     let days = times
         .iter()
-        .find(|(name, ..)| name == "DayCell")
+        .find(|(name, ..)| name.ends_with("::DayCell"))
         .map_or(0, |(_, _, count)| *count);
     assert!(days >= 42, "the grid's days were drawn: {times:?}");
     assert!(
