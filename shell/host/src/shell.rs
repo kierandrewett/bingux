@@ -2419,7 +2419,7 @@ impl<S: Stage> Shell<S> {
             .collect();
         for output in gone {
             if let Some(layer) = self.layers.remove(&output) {
-                let _ = self.stage.destroy(layer.group);
+                self.destroy_layer(&layer);
             }
         }
         for output in live {
@@ -2461,6 +2461,14 @@ impl<S: Stage> Shell<S> {
         }
     }
 
+    /// Takes a popup layer out of the tree: the catcher first, then its group. The catcher is destroyed on its own, and not only
+    /// with its parent, so the stage forgets it: a node that left with its parent is reported gone later, by which time the
+    /// compositor may have given its id to the next layer's catcher, and that report would close the next layer's popups.
+    fn destroy_layer(&mut self, layer: &Layer) {
+        let _ = self.stage.destroy(layer.catcher);
+        let _ = self.stage.destroy(layer.group);
+    }
+
     fn drop_layer_if_unused(&mut self, output: Nid) {
         if !self
             .popups
@@ -2468,7 +2476,7 @@ impl<S: Stage> Shell<S> {
             .any(|p| p.output == output && !p.spec.free)
             && let Some(layer) = self.layers.remove(&output)
         {
-            let _ = self.stage.destroy(layer.group);
+            self.destroy_layer(&layer);
         }
         if !self
             .popups

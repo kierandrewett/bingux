@@ -147,6 +147,7 @@ impl Timing {
         // What was recorded since the last turn belongs to no turn of ours.
         let _ = take_stages();
         let _ = take_pump();
+        let _ = take_components();
         let _ = crate::gnoblin_stage::take_calls();
         self.turn = Some((Instant::now(), thread_cpu()));
         self.tally = Tally::default();
@@ -208,12 +209,13 @@ impl Timing {
         let tally = &self.tally;
         let (stage, calls) = crate::gnoblin_stage::take_calls();
         let pump = take_pump();
+        let components_text = components_field(take_components());
         let micros = |d: Duration| d.as_micros();
         let ms = |v: f64| (v * 1000.0) as u64;
         let other =
             wall.saturating_sub(tally.render + stage + tally.parts.iter().sum::<Duration>());
         let line = format!(
-            "total_us={} cpu_us={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} write_cpu_us={} stage_us={} stage_calls={} events_us={} reconcile_us={} deadlines_us={} requests_us={} tick_us={} build_us={} apply_us={} fonts_us={} measure_us={} other_us={} painted={} pixels={}",
+            "total_us={} cpu_us={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} write_cpu_us={} stage_us={} stage_calls={} events_us={} reconcile_us={} deadlines_us={} requests_us={} tick_us={} build_us={} apply_us={} fonts_us={} measure_us={} other_us={}{} painted={} pixels={}",
             micros(wall),
             micros(cpu),
             micros(tally.render),
@@ -234,6 +236,7 @@ impl Timing {
             ms(pump[2]),
             ms(pump[3]),
             micros(other),
+            components_text,
             tally.painted,
             tally.pixels,
         );
@@ -314,6 +317,32 @@ pub fn take_pump() -> [f64; 4] {
     }
     #[cfg(not(feature = "embed"))]
     [0.0; 4]
+}
+
+/// How long each component's own render took on this thread since the last call: `(type name, milliseconds, renders)`, longest first.
+pub fn take_components() -> Vec<(String, f64, usize)> {
+    #[cfg(feature = "embed")]
+    return bingux_ui::embed::take_component_times();
+    #[cfg(not(feature = "embed"))]
+    Vec::new()
+}
+
+/// The ` components=name:ms:count,...` field of a turn line: the six longest components of at least 0.3 ms, or nothing.
+fn components_field(list: Vec<(String, f64, usize)>) -> String {
+    let parts: Vec<String> = list
+        .into_iter()
+        .filter(|(_, ms, _)| *ms >= 0.3)
+        .take(6)
+        .map(|(name, ms, count)| {
+            let short = name.rsplit("::").next().unwrap_or(&name);
+            format!("{short}:{ms:.1}:{count}")
+        })
+        .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" components={}", parts.join(","))
+    }
 }
 
 /// Layout, paint and comparison times since the last call, in milliseconds.

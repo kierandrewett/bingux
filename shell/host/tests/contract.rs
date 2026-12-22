@@ -1327,6 +1327,47 @@ fn a_popup_that_opens_whole_and_has_no_fade_out_closes_at_once() {
 }
 
 #[test]
+fn the_layer_of_the_last_popup_is_destroyed_whole_so_that_no_late_report_can_name_the_next_layers_node()
+ {
+    // The compositor gives the ids of destroyed nodes to the nodes made next, and it reports a child that left with its parent
+    // only later. A catcher destroyed only with its group would be reported gone after the next popup's layer had taken its
+    // id, and the host would close that layer's popups: a history opened again just after it closed never heard Escape. So the
+    // host destroys the catcher itself, which makes the stage forget it, and then the group.
+    let motion = PopupMotion {
+        seconds: 0.0,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: Some((0.0, Curve::OutCubic)),
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (id, _) = popups.open();
+    let rig = &mut popups.rig;
+    let catcher = rig.node("bingux-popups-catcher DP-1");
+    let group = rig.node("bingux-popups DP-1");
+    rig.comp.clear_sent();
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    let destroyed: Vec<u64> = rig
+        .comp
+        .ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            TxOp::Destroy { node } => Some(node),
+            _ => None,
+        })
+        .collect();
+    let at = |node: Nid| destroyed.iter().position(|destroyed| *destroyed == node.0);
+    assert!(
+        at(catcher).is_some() && at(group).is_some(),
+        "both the catcher and the group were destroyed by the host: {destroyed:?}"
+    );
+    assert!(at(catcher) < at(group), "the catcher first");
+}
+
+#[test]
 fn a_closing_popup_is_removed_at_its_deadline_if_the_compositor_never_says_it_ended() {
     let motion = PopupMotion {
         seconds: 0.1,
