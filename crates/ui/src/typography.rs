@@ -92,6 +92,11 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
+    /// The height of one line of this style: its size times its leading.
+    pub fn line(self) -> f32 {
+        self.size.px() * self.leading
+    }
+
     /// The same style in another colour.
     pub const fn in_ink(self, ink: Ink) -> Self {
         Self { ink, ..self }

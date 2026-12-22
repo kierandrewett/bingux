@@ -29,10 +29,11 @@ use crate::controls::path_label::text_width;
 use crate::controls::press::use_press;
 use crate::motion::{use_cycle, use_tween_eased, use_tween_with};
 use crate::shell::overlays::use_overlays;
-use crate::style::desktop::{SessionPalette, outlined_frame};
+pub use crate::style::desktop::{CLOCK_TIME, monogram_colours, monogram_hue};
+use crate::style::desktop::{SessionPalette, avatar_lifted, mix_colour, outlined_frame};
 use crate::style::*;
 use crate::surface::{is_activation_key, tokens_now, use_enabled, use_tokens};
-use crate::typography::{Ink, TextStyle};
+use crate::typography::TextStyle;
 
 /// The width of the response field (`AuthCard.qml:195`).
 pub const FIELD_WIDTH: f32 = 200.0;
@@ -51,6 +52,8 @@ pub const AVATAR_SIZE: f32 = 72.0;
 pub const SESSION_CARD_WIDTH: f32 = 480.0;
 /// A link's height (`SessionLink.qml:350`).
 const LINK_HEIGHT: f32 = 28.0;
+/// The room a link's label has to itself: 10 px each side (`SessionLink.qml:349`).
+const LINK_PAD: f32 = 20.0;
 /// The blink of the caret: a whole period, as Qt's default cursor flash time (`QStyleHints::cursorFlashTime`).
 const CARET_PERIOD_MS: u64 = 1060;
 
@@ -150,16 +153,6 @@ fn use_run(key: u64, ms: u64) -> f32 {
     }
 }
 
-fn lerp(from: Color, to: Color, at: f32) -> Color {
-    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * at).round() as u8;
-    Color::from_argb(
-        mix(from.a(), to.a()),
-        mix(from.r(), to.r()),
-        mix(from.g(), to.g()),
-        mix(from.b(), to.b()),
-    )
-}
-
 // ---- The clock ---------------------------------------------------------------------------------------------------------
 
 /// What the clock says.
@@ -173,34 +166,20 @@ pub struct ClockFace {
     pub period: Option<String>,
 }
 
-/// The time's style (`AuthClock.qml:350-353`): 120 px Light, letters 3 px closer, a line 0.85 of the font's own height.
-pub const CLOCK_TIME: TextStyle = TextStyle {
-    size: TextSize::Clock,
-    weight: FontWeight::LIGHT,
-    ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21 * 0.85,
-    tracking: -3.0,
-    tabular: false,
-    mono: false,
-};
+/// The date's style (`AuthClock.qml:341-345`): 20 px semibold.
 const CLOCK_DATE: TextStyle = TextStyle {
     size: TextSize::Lead,
-    weight: FontWeight::SEMI_BOLD,
-    ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21,
-    tracking: 0.0,
-    tabular: false,
-    mono: false,
+    ..DESK_TEXT_STRONG
 };
+/// The period's style (`AuthClock.qml:358-362`): semibold, beside the time.
 const CLOCK_PERIOD: TextStyle = TextStyle {
     size: TextSize::ClockPeriod,
-    weight: FontWeight::SEMI_BOLD,
-    ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21,
-    tracking: 0.0,
-    tabular: false,
-    mono: false,
+    ..DESK_TEXT_STRONG
 };
+
+/// The room between the time and its period, and how far the period's line sits above the time's (`AuthClock.qml:337-368`).
+const PERIOD_GAP: f32 = 8.0;
+const PERIOD_RISE: f32 = 12.0;
 
 /// The date and the time (`AuthClock.qml`).
 pub fn session_clock(face: ClockFace) -> SessionClock {
@@ -223,21 +202,22 @@ impl Component for SessionClock {
             .label_filled(&tokens, face.date.clone(), palette.ink.with_af32(0.9))
             .max_lines(1);
         let time_width = text_width(&face.time, CLOCK_TIME);
+        let time_line = CLOCK_TIME.line();
         let time = CLOCK_TIME
             .label_filled(&tokens, face.time.clone(), palette.ink)
             .max_lines(1);
         // The time stays centred; the period hangs off its right edge on the same baseline (`AuthClock.qml:337-368`).
         let time_box = rect()
             .width(Size::px(time_width))
-            .height(Size::px(CLOCK_TIME.size.px() * CLOCK_TIME.leading))
+            .height(Size::px(time_line))
             .child(time)
             .maybe_child(face.period.as_ref().map(|period| {
                 rect()
-                    .position(Position::new_absolute().left(time_width + 8.0).top(
-                        CLOCK_TIME.size.px() * CLOCK_TIME.leading
-                            - CLOCK_PERIOD.size.px() * CLOCK_PERIOD.leading
-                            - 12.0,
-                    ))
+                    .position(
+                        Position::new_absolute()
+                            .left(time_width + PERIOD_GAP)
+                            .top(time_line - CLOCK_PERIOD.line() - PERIOD_RISE),
+                    )
                     .child(
                         CLOCK_PERIOD
                             .label_filled(&tokens, period.clone(), palette.ink.with_af32(0.8))
@@ -252,11 +232,7 @@ impl Component for SessionClock {
                 None => format!("{}, {}", face.date, face.time),
             })
             .maybe(shadowed, |clock| {
-                clock.text_shadow(TextShadow::new(
-                    Color::BLACK.with_af32(0.4),
-                    (0.0, 4.0),
-                    6.0,
-                ))
+                clock.text_shadow(TextShadow::new(palette.clock_shadow, (0.0, 4.0), 6.0))
             })
             .tw(
                 &tokens,
@@ -284,45 +260,6 @@ pub fn initials(name: &str) -> String {
         .chain(last)
         .flat_map(char::to_uppercase)
         .collect()
-}
-
-/// The monogram's hue, 0 to 1: `(hash * 31 + code) mod 360` over the name's UTF-16 units, divided by 360
-/// (`UserAvatar.qml:282-287`).
-pub fn monogram_hue(name: &str) -> f32 {
-    let hash = name
-        .encode_utf16()
-        .fold(0_u32, |hash, unit| (hash * 31 + u32::from(unit)) % 360);
-    hash as f32 / 360.0
-}
-
-/// `Qt.hsla(h, s, l, 1)`.
-fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color {
-    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
-    let sector = hue * 6.0;
-    let x = chroma * (1.0 - (sector.rem_euclid(2.0) - 1.0).abs());
-    let (r, g, b) = match sector as u32 {
-        0 => (chroma, x, 0.0),
-        1 => (x, chroma, 0.0),
-        2 => (0.0, chroma, x),
-        3 => (0.0, x, chroma),
-        4 => (x, 0.0, chroma),
-        _ => (chroma, 0.0, x),
-    };
-    let m = lightness - chroma / 2.0;
-    let byte = |value: f32| ((value + m) * 255.0).round().clamp(0.0, 255.0) as u8;
-    Color::from_rgb(byte(r), byte(g), byte(b))
-}
-
-/// The monogram's gradient, top and bottom (`UserAvatar.qml:288-289`).
-pub fn monogram_colours(name: &str) -> (Color, Color) {
-    if name.trim().is_empty() {
-        return (
-            Color::from_rgb(0xb8, 0xbe, 0xc6),
-            Color::from_rgb(0x8d, 0x94, 0x9c),
-        );
-    }
-    let hue = monogram_hue(name);
-    (hsl(hue, 0.42, 0.72), hsl(hue, 0.48, 0.52))
 }
 
 /// The account's picture in a circle of `size` px, or a monogram (`UserAvatar.qml`).
@@ -360,15 +297,14 @@ impl Component for SessionAvatar {
         let single = letters.chars().count() < 2;
         let letter_style = TextStyle {
             size: TextSize::Lg,
-            weight: FontWeight::MEDIUM,
-            ink: Ink::Desk(DeskPaint::Text),
-            leading: 1.21,
             tracking: if single { 0.0 } else { -1.0 },
-            tabular: false,
-            mono: false,
+            ..DESK_TEXT_MEDIUM
         };
         let monogram = gradient_fill(
-            rect().width(Size::fill()).height(Size::fill()).center(),
+            rect()
+                .width(Size::fill())
+                .height(Size::fill())
+                .tw(&tokens, &[center()]),
             LinearGradient::new()
                 .angle(0.0)
                 .stop(GradientStop::new(top, 0.0))
@@ -376,7 +312,8 @@ impl Component for SessionAvatar {
         )
         .child(
             letter_style
-                .label_filled(&tokens, letters, Color::WHITE)
+                .label_filled(&tokens, letters, palette.ink)
+                // ui-lint: allow(the letter is a fraction of the avatar's diameter, which the host chooses)
                 .font_size((size * if single { 0.42 } else { 0.36 }).round())
                 .max_lines(1),
         );
@@ -406,22 +343,15 @@ impl Component for SessionAvatar {
             .a11y_alt(self.name.clone())
             .width(Size::px(size))
             .height(Size::px(size))
-            .corner_radius(size / 2.0)
+            .tw(&tokens, &[rounded(Radius::Pill)])
             .maybe(!tokens.reduce_transparency, |avatar| {
-                avatar.shadow(
-                    Shadow::new()
-                        .position(ShadowPosition::Normal)
-                        .y(6.0)
-                        .blur(18.0)
-                        .color(Color::BLACK.with_af32(0.35)),
-                )
+                avatar_lifted(avatar, &palette)
             })
             .child(
                 rect()
                     .width(Size::fill())
                     .height(Size::fill())
-                    .corner_radius(size / 2.0)
-                    .overflow(Overflow::Clip)
+                    .tw(&tokens, &[rounded(Radius::Pill), clip()])
                     .child(picture),
             )
             .child(ring.position(Position::new_absolute().top(0.0).left(0.0)))
@@ -463,25 +393,18 @@ impl Component for SessionLink {
         } else if hovering() || focused {
             palette.link_hover
         } else {
-            Color::TRANSPARENT
+            palette.link_rest
         };
-        let label = TextStyle {
-            size: TextSize::Dense,
-            weight: FontWeight::NORMAL,
-            ink: Ink::Desk(DeskPaint::Text),
-            leading: 1.21,
-            tracking: 0.0,
-            tabular: false,
-            mono: false,
-        }
-        .label_filled(&tokens, self.text.clone(), Color::WHITE)
-        .max_lines(1);
+        let label = DESK_SMALL
+            .label_filled(&tokens, self.text.clone(), palette.ink)
+            .max_lines(1);
         let face = rect()
-            .width(Size::px(text_width(&self.text, LINK_LABEL) + 20.0))
+            .width(Size::px(text_width(&self.text, DESK_SMALL) + LINK_PAD))
             .height(Size::px(LINK_HEIGHT))
-            .center()
-            .corner_radius(LINK_HEIGHT / 2.0)
-            .background(fill_colour)
+            .tw(
+                &tokens,
+                &[center(), rounded(Radius::Pill), fill(fill_colour)],
+            )
             .child(label);
         let face = if focused {
             outlined_frame(face, LINK_HEIGHT / 2.0, palette.link_ring, None)
@@ -524,17 +447,6 @@ impl Component for SessionLink {
     }
 }
 
-/// The label of a link: 12 px (`Theme.fontSmall`).
-const LINK_LABEL: TextStyle = TextStyle {
-    size: TextSize::Dense,
-    weight: FontWeight::NORMAL,
-    ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21,
-    tracking: 0.0,
-    tabular: false,
-    mono: false,
-};
-
 // ---- The field ---------------------------------------------------------------------------------------------------------
 
 /// The field's text style: 13 px (`Theme.fontSmall + 1`, `AuthCard.qml:205`).
@@ -551,12 +463,7 @@ const TINT_LAYER: i16 = -12;
 
 const FIELD_TEXT: TextStyle = TextStyle {
     size: TextSize::Sm,
-    weight: FontWeight::NORMAL,
-    ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21,
-    tracking: 0.0,
-    tabular: false,
-    mono: false,
+    ..DESK_TEXT
 };
 
 /// The response field of the lock (`AuthCard.qml:190-291`): a glass pill with the answer as dots, a caret while it has the
@@ -596,7 +503,7 @@ impl Component for SessionField {
         let motion = DeskMotion::Quick.duration(&tokens);
         let focus_now = if view.focused { 1.0 } else { 0.0 };
         let focus = use_tween_with(focus_now, focus_now, motion, Function::Linear);
-        let outline = dim(lerp(
+        let outline = dim(mix_colour(
             palette.glass_outline,
             palette.glass_outline_focus,
             focus,
@@ -616,8 +523,7 @@ impl Component for SessionField {
             .position(Position::new_absolute().top(0.0).left(FIELD_LEFT))
             .width(Size::px(room))
             .height(Size::px(FIELD_HEIGHT))
-            .overflow(Overflow::Clip)
-            .main_align(Alignment::Center)
+            .tw(&tokens, &[clip(), justify(Align::Center)])
             .maybe_child((!empty).then(|| {
                 FIELD_TEXT
                     .label_filled(&tokens, shown.clone(), dim(palette.ink))
@@ -629,15 +535,15 @@ impl Component for SessionField {
                     .max_lines(1)
                     .text_overflow(TextOverflow::Ellipsis)
             }));
+        let caret_height = FIELD_TEXT.line();
         let caret = rect()
             .position(
                 Position::new_absolute()
-                    .top((FIELD_HEIGHT - FIELD_TEXT.size.px() * 1.21) / 2.0)
+                    .top((FIELD_HEIGHT - caret_height) / 2.0)
                     .left(FIELD_LEFT + text_end.min(room)),
             )
-            .width(Size::px(1.0))
-            .height(Size::px(FIELD_TEXT.size.px() * 1.21))
-            .background(palette.ink);
+            .height(Size::px(caret_height))
+            .tw(&tokens, &[w(Dim::Hairline), fill(palette.ink)]);
 
         let arrow = (!empty).then(|| {
             let on_submit = self.on_submit.clone();
@@ -653,13 +559,18 @@ impl Component for SessionField {
                 )
                 .width(Size::px(ARROW))
                 .height(Size::px(ARROW))
-                .corner_radius(ARROW / 2.0)
-                .center()
-                .background(if pressing() {
-                    dim(palette.arrow_pressed)
-                } else {
-                    dim(palette.arrow)
-                })
+                .tw(
+                    &tokens,
+                    &[
+                        center(),
+                        rounded(Radius::Pill),
+                        fill(if pressing() {
+                            dim(palette.arrow_pressed)
+                        } else {
+                            dim(palette.arrow)
+                        }),
+                    ],
+                )
                 .child(
                     symbolic_icon("go-next-symbolic")
                         .size(IconSize::Mark)
@@ -689,7 +600,7 @@ impl Component for SessionField {
             rect()
                 .width(Size::fill())
                 .height(Size::fill())
-                .background(dim(palette.glass)),
+                .tw(&tokens, &[fill(dim(palette.glass))]),
             FIELD_HEIGHT / 2.0,
             outline,
             None,
@@ -710,8 +621,7 @@ impl Component for SessionField {
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(FIELD_WIDTH))
                     .height(Size::px(FIELD_HEIGHT))
-                    .corner_radius(FIELD_HEIGHT / 2.0)
-                    .overflow(Overflow::Clip)
+                    .tw(&tokens, &[rounded(Radius::Pill), clip()])
                     .child(
                         rect()
                             .position(Position::new_absolute().top(-y).left(-x))
@@ -812,19 +722,22 @@ impl Component for SessionCard {
         let pulse = pulse_opacity(use_run(key_of(&view.status), quick * 2));
 
         let name_shadow = !tokens.reduce_transparency;
-        let name = DESK_HEADING_WHITE
+        let name = DESK_HEADING
             .label_filled(&tokens, view.name.clone(), palette.ink)
             .max_lines(1)
             .text_overflow(TextOverflow::Ellipsis)
             .text_align(TextAlign::Center)
             .width(Size::fill());
-        let status = STATUS_TEXT
-            .paragraph(&tokens, view.status.clone())
-            .color(if view.error {
-                palette.danger
-            } else {
-                palette.ink_muted
-            })
+        let status = DESK_SMALL
+            .paragraph_filled(
+                &tokens,
+                view.status.clone(),
+                if view.error {
+                    palette.danger
+                } else {
+                    palette.ink_muted
+                },
+            )
             .text_align(TextAlign::Center)
             .width(Size::fill());
 
@@ -837,11 +750,7 @@ impl Component for SessionCard {
                 rect()
                     .width(Size::fill())
                     .maybe(name_shadow, |label| {
-                        label.text_shadow(TextShadow::new(
-                            Color::BLACK.with_af32(0.45),
-                            (0.0, 1.0),
-                            3.0,
-                        ))
+                        label.text_shadow(TextShadow::new(palette.name_shadow, (0.0, 1.0), 3.0))
                     })
                     .a11y_role(AccessibilityRole::Heading)
                     .child(name),
@@ -849,7 +758,7 @@ impl Component for SessionCard {
             .child(
                 rect()
                     .width(Size::fill())
-                    .margin(Gaps::new(-2.0, 0.0, 0.0, 0.0))
+                    .tw(&tokens, &[mt(STATUS_PULL)])
                     .opacity(pulse)
                     .a11y_role(AccessibilityRole::Label)
                     .a11y_alt(view.status.clone())
@@ -857,29 +766,20 @@ impl Component for SessionCard {
             )
             .child(
                 rect()
-                    .margin(Gaps::new(4.0, 0.0, 0.0, 0.0))
+                    .tw(&tokens, &[mt(S1)])
                     .offset_x(shake)
                     .child(session_field(view.field.clone(), self.on_submit.clone())),
             )
             .maybe_child(
-                view.retry
-                    .then(|| session_link("Try again", self.on_retry.clone())),
+                view.retry.then(|| {
+                    session_link(crate::tr!("ui-session-try-again"), self.on_retry.clone())
+                }),
             )
     }
 }
 
-const DESK_HEADING_WHITE: TextStyle = TextStyle {
-    size: TextSize::Lg,
-    weight: FontWeight::SEMI_BOLD,
-    ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21,
-    tracking: 0.0,
-    tabular: false,
-    mono: false,
-};
-
-/// The status line: 12 px (`Theme.fontSmall`, `AuthCard.qml:159`).
-const STATUS_TEXT: TextStyle = LINK_LABEL;
+/// The status line sits 2 px closer to the name than the card's gap (`AuthCard.qml:159`).
+const STATUS_PULL: Space = Space::new(-2.0, -2.0);
 
 // ---- The background ----------------------------------------------------------------------------------------------------
 
@@ -909,7 +809,7 @@ impl Component for SessionBackground {
             .component("SessionBackground")
             .width(Size::fill())
             .height(Size::fill())
-            .overflow(Overflow::Clip)
+            .tw(&tokens, &[clip()])
             .child(tint)
             .maybe_child(self.picture.as_ref().map(|path| {
                 rect()
@@ -939,6 +839,7 @@ pub struct SessionScrim;
 
 impl Component for SessionScrim {
     fn render(&self) -> impl IntoElement {
+        let [top, middle, bottom] = SessionPalette::scrim();
         gradient_fill(
             rect()
                 .component("SessionScrim")
@@ -946,9 +847,9 @@ impl Component for SessionScrim {
                 .height(Size::fill()),
             LinearGradient::new()
                 .angle(0.0)
-                .stop(GradientStop::new(Color::BLACK.with_af32(0.22), 0.0))
-                .stop(GradientStop::new(Color::BLACK.with_af32(0.04), 50.0))
-                .stop(GradientStop::new(Color::BLACK.with_af32(0.42), 100.0)),
+                .stop(GradientStop::new(top, 0.0))
+                .stop(GradientStop::new(middle, 50.0))
+                .stop(GradientStop::new(bottom, 100.0)),
         )
     }
 }
@@ -1080,7 +981,7 @@ impl Component for SessionScreen {
             .position(Position::new_absolute().top(0.0).left(0.0))
             .width(Size::px(width))
             .height(Size::px(height))
-            .overflow(Overflow::Clip)
+            .tw(&tokens, &[clip()])
             .child(gradient_fill(
                 rect()
                     .layer(Layer::Relative(TINT_LAYER))
@@ -1148,7 +1049,7 @@ impl Component for SessionScreen {
             .component("SessionScreen")
             .width(Size::fill())
             .height(Size::fill())
-            .overflow(Overflow::Clip)
+            .tw(&tokens, &[clip()])
             .on_sized(move |event: Event<SizedEventData>| {
                 size.set_if_modified((event.area.width(), event.area.height()));
             })
@@ -1274,26 +1175,28 @@ pub struct SessionLayoutPill {
 const BAR_PRIMARY_PAD: Space = Space::new(16.0, 16.0);
 /// The gap between the controls of the bar's right zone (`Theme.barControlGap`).
 const BAR_CONTROL_GAP: Space = Space::new(2.0, 2.0);
+/// The room a menu's text row adds to its line: 4 px above and below (`InputSourceSelector.qml`).
+const MENU_ROW_PAD: f32 = 8.0;
+/// The lines the error under the rows may take.
+const ERROR_LINES: usize = 3;
 /// The menu's width (`InputSourceSelector.qml`, `popupWidth`).
 const LAYOUT_MENU_WIDTH: f32 = 260.0;
 /// The room each side of the label in the selector (`Theme.barPrimaryPadding`).
 const LAYOUT_PAD: f32 = 16.0;
-/// The colour of the error words under the rows (`InputSourceSelector.qml`, `#f4a340`).
-fn layout_warning() -> Color {
-    Color::from_rgb(0xf4, 0xa3, 0x40)
-}
-
 /// The menu of `view`: the heading, a row for each layout, the error when there is one.
 fn layout_menu(view: &LayoutView, on_select: &EventHandler<usize>, lit: usize) -> DeskMenu {
     // Called while the pill renders: the rows hold event handlers, which need the render's scope, so a press or an effect
     // cannot build them.
     let tokens = tokens_now();
-    let line = DESK_CAPTION.leading * TextSize::Dense.px();
+    let palette = SessionPalette::lock(&tokens);
+    let line = DESK_CAPTION.line();
     let mut rows = vec![desk_menu_content(
-        rect()
-            .padding(Gaps::new(4.0, 8.0, 4.0, 8.0))
-            .child(DESK_CAPTION.label(&tokens, "Keyboard layout").max_lines(1)),
-        line + 8.0,
+        rect().tw(&tokens, &[py(S1), px(S2)]).child(
+            DESK_CAPTION
+                .label(&tokens, crate::tr!("ui-session-layout-heading"))
+                .max_lines(1),
+        ),
+        line + MENU_ROW_PAD,
     )];
     for (index, choice) in view.choices.iter().enumerate() {
         let on_select = on_select.clone();
@@ -1304,18 +1207,18 @@ fn layout_menu(view: &LayoutView, on_select: &EventHandler<usize>, lit: usize) -
     }
     if let Some(error) = &view.error {
         rows.push(desk_menu_content(
-            rect().padding(Gaps::new(4.0, 8.0, 4.0, 8.0)).child(
+            rect().tw(&tokens, &[py(S1), px(S2)]).child(
                 DESK_CAPTION
-                    .label_filled(&tokens, error.clone(), layout_warning())
-                    .max_lines(3),
+                    .label_filled(&tokens, error.clone(), palette.layout_warning)
+                    .max_lines(ERROR_LINES),
             ),
-            3.0 * line + 8.0,
+            ERROR_LINES as f32 * line + MENU_ROW_PAD,
         ));
     }
     let menu = desk_menu(rows)
         .compact()
         .fixed_width(LAYOUT_MENU_WIDTH)
-        .name("Keyboard layout");
+        .name(crate::tr!("ui-session-layout-heading"));
     // The row of `lit` is lit from the start: the heading is the first row.
     if view.choices.is_empty() {
         menu
@@ -1397,8 +1300,10 @@ impl Component for SessionLayoutPill {
         let tip_name = view
             .current
             .and_then(|index| view.choices.get(index))
-            .map_or("Language unavailable", |choice| choice.name.as_str())
-            .to_owned();
+            .map_or_else(
+                || crate::tr!("ui-session-layout-unavailable"),
+                |choice| choice.name.clone(),
+            );
         let mut tip_task = use_state(|| None::<TaskHandle>);
         use_side_effect_with_deps(&tip_wanted, move |&wanted: &bool| {
             if let Some(task) = tip_task.write().take() {
@@ -1408,7 +1313,8 @@ impl Component for SessionLayoutPill {
                 overlays.hide_desk_tip();
                 return;
             }
-            let bubble = tooltip_bubble(tip_name.clone()).supporting("Super + Space to switch");
+            let bubble =
+                tooltip_bubble(tip_name.clone()).supporting(crate::tr!("ui-session-layout-hint"));
             let task = spawn(async move {
                 if !overlays.desk_tip_warm() {
                     timer(Duration::from_millis(Desk::TOOLTIP_DELAY_MS)).await;
@@ -1425,10 +1331,10 @@ impl Component for SessionLayoutPill {
             .fold(text_width("--", DESK_TEXT_STRONG), f32::max)
             .ceil();
         // The pill's name for assistive technology (`Accessible.name`).
-        let name = view
-            .current
-            .and_then(|index| view.choices.get(index))
-            .map_or("unavailable", |choice| choice.name.as_str());
+        let name = match view.current.and_then(|index| view.choices.get(index)) {
+            Some(choice) => crate::tr!("ui-session-layout-pill", name = choice.name.as_str()),
+            None => crate::tr!("ui-session-layout-pill-none"),
+        };
         let state = BarState {
             hovered: enabled && hovering(),
             pressed: enabled && pressing(),
@@ -1448,25 +1354,28 @@ impl Component for SessionLayoutPill {
             .collect();
         // The label rolls to the new layout's name as the count of `AnimatedCount.qml` does, straight to it however far it is
         // (`stepValues: false`).
-        let label = rect().width(Size::px(widest)).center().child(
-            animated_count(view.current.unwrap_or(0) as i64)
-                .style(DESK_TEXT_STRONG)
-                .labels(labels)
-                .step_values(false)
-                .colour(ink.color(&tokens)),
-        );
+        let label = rect()
+            .width(Size::px(widest))
+            .tw(&tokens, &[center()])
+            .child(
+                animated_count(view.current.unwrap_or(0) as i64)
+                    .style(DESK_TEXT_STRONG)
+                    .labels(labels)
+                    .step_values(false)
+                    .colour(ink.color(&tokens)),
+            );
         let face = bar_control_surface(state, label)
             .fill_width()
             .face_padding(Space::new(LAYOUT_PAD - 3.0, LAYOUT_PAD - 3.0))
             .focus(focus());
         rect()
             .component("SessionLayoutPill")
-            .width(Size::px(widest + 2.0 * LAYOUT_PAD))
+            .width(Size::px(widest + LAYOUT_PAD + LAYOUT_PAD))
             .a11y_id(a11y_id)
             .a11y_focusable(enabled)
             .a11y_enabled(enabled)
             .a11y_role(AccessibilityRole::Button)
-            .a11y_alt(format!("Keyboard layout {name}"))
+            .a11y_alt(name)
             .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area))
             .maybe(enabled, |pill| {
                 pill.on_pointer_enter(move |_| hovering.set(true))
@@ -1537,14 +1446,18 @@ impl Component for SessionBar {
         });
         let bell = desk_icon_button(
             "preferences-system-notifications-symbolic",
-            "Notifications",
+            crate::tr!("ui-session-bar-notifications"),
             |()| {},
         )
         .bar();
         let search = rect().opacity(0.4).child(
-            desk_icon_button("system-search-symbolic", "Search", |()| {})
-                .bar()
-                .enabled(false),
+            desk_icon_button(
+                "system-search-symbolic",
+                crate::tr!("ui-session-bar-search"),
+                |()| {},
+            )
+            .bar()
+            .enabled(false),
         );
         let zone = |align: Align| {
             rect().tw(
@@ -1582,8 +1495,14 @@ impl Component for SessionBar {
             .child(
                 rect()
                     .position(Position::new_absolute().bottom(0.0).left(0.0))
-                    .height(Size::px(1.0))
-                    .tw(&tokens, &[w_full(), bg(Paint::Desk(DeskPaint::BarDivider))]),
+                    .tw(
+                        &tokens,
+                        &[
+                            w_full(),
+                            h(Dim::Hairline),
+                            bg(Paint::Desk(DeskPaint::BarDivider)),
+                        ],
+                    ),
             )
     }
 }
@@ -1641,7 +1560,7 @@ impl Component for SessionOsd {
             .component("SessionOsd")
             .width(Size::fill())
             .height(Size::fill())
-            .center()
+            .tw(&tokens, &[center()])
             .maybe_child(card.map(|card| {
                 rect()
                     .opacity(fade)
@@ -1666,28 +1585,6 @@ mod tests {
     }
 
     #[test]
-    fn the_hue_follows_the_name_as_the_qml_hashes_it() {
-        // `(hash * 31 + code) mod 360` over "node": n=110, o=111, d=100, e=101.
-        let expected = ((((110 * 31 + 111) % 360) * 31 + 100) % 360 * 31 + 101) % 360;
-        assert_eq!(monogram_hue("node"), expected as f32 / 360.0);
-        assert!(
-            (monogram_hue("node") - 2.0 / 360.0).abs() < 1e-6,
-            "the reference account is the hue of 2 degrees"
-        );
-    }
-
-    #[test]
-    fn an_unnamed_account_is_grey() {
-        assert_eq!(
-            monogram_colours("  "),
-            (
-                Color::from_rgb(0xb8, 0xbe, 0xc6),
-                Color::from_rgb(0x8d, 0x94, 0x9c)
-            )
-        );
-    }
-
-    #[test]
     fn the_shake_goes_left_right_left_and_home() {
         assert_eq!(shake_offset(0.0), 0.0);
         assert_eq!(shake_offset(0.25), -8.0);
@@ -1702,12 +1599,5 @@ mod tests {
         assert_eq!(pulse_opacity(0.0), 1.0);
         assert!((pulse_opacity(0.5) - 0.4).abs() < 1e-6);
         assert_eq!(pulse_opacity(1.0), 1.0);
-    }
-
-    #[test]
-    fn hsl_matches_the_primary_cases() {
-        assert_eq!(hsl(0.0, 1.0, 0.5), Color::from_rgb(255, 0, 0));
-        assert_eq!(hsl(1.0 / 3.0, 1.0, 0.5), Color::from_rgb(0, 255, 0));
-        assert_eq!(hsl(0.0, 0.0, 0.5), Color::from_rgb(128, 128, 128));
     }
 }

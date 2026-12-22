@@ -1097,6 +1097,9 @@ fn lock_field(text: FieldText, enabled: bool, focused: bool) -> FieldView {
     }
 }
 
+/// The width the card specimens are laid out at: narrower than the 480 px the lock gives it, so the sizes show.
+const LOCK_CARD_WIDTH: f32 = 360.0;
+
 fn lock_card(status: &str, error: bool, field: FieldView, retry: bool) -> Element {
     session_card(
         CardView {
@@ -1111,7 +1114,7 @@ fn lock_card(status: &str, error: bool, field: FieldView, retry: bool) -> Elemen
         |()| {},
         |()| {},
     )
-    .width(360.0)
+    .width(LOCK_CARD_WIDTH)
     .into_element()
 }
 
