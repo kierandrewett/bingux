@@ -88,14 +88,17 @@ The table is the starting map; each surface's agent reads its QML in full and co
   there is no forwarding plugin. What stays a program, and why, is listed in "Native plugins".
 - Surfaces share state through Gnoblin services (notifications, audio, media, battery, privacy), Bingux
   preferences and plugin events (`emit_event`, `on_event`), as the Quickshell processes do over IPC today.
-- One plugin asks another to show a panel with plugin events, not by reaching into it. A control that owns no panel (the
+- Plugins talk to each other with exports and events (`g.call_export`, `emit_event` and `on_event`), never with a private
+  channel or by reaching into one another. A control that owns no panel (the
   top bar's bell, Control Centre pill and search button) emits `bingux.panel.request` with the panel's name
   (`notifications`, `controls`, `search`), an action (`toggle`, `open`, `close`), the rectangle of the control in global
   logical pixels and the output's connector; the plugin that owns the panel opens it under that rectangle. A plugin whose
   panel opened emits `bingux.panel.opened` with the panel's name, and every other plugin closes the popups it holds (the
   old `closePanelsExcept`); `bingux.panel.closed` says it closed, so the control drops its selected look. State a control
   shows comes the same way: the notifications plugin emits `bingux.notifications.count` (the history's size) and
-  `bingux.notifications.archived` (a toast was archived). The arguments are booleans, numbers and text only.
+  `bingux.notifications.archived` (a toast was archived), and exports actions for shortcuts (`notifications::history`,
+  `notifications::dnd`; `design/surfaces/notifications.md` has the exact lists). The arguments are booleans, numbers and
+  text only.
 - A popup is a second embed root in the same process, opened through bingux-ui's popup backend: it shares reactive
   state with its surface, draws into its own tight buffer node, and closes on an outside click or Escape. Menus,
   submenus and popovers keep the behaviour they have in apps.
@@ -115,13 +118,6 @@ The table is the starting map; each surface's agent reads its QML in full and co
   calendar, notifications) are on one output only, the one the QML bar picks. The host supports both, and each
   plugin's surface spec says which it uses. Showing the bar and dock on every output is a separate feature, not part
   of the port.
-- Plugins talk to each other with exports and events (`g.call_export`, `emit_event` and `on_event`), never with a private
-  channel. A panel that a bar control opens is asked for with the event `bingux.panel.request` (the panel's name,
-  `toggle`, `open` or `close`, the control's rectangle in global logical pixels and the output's connector); a panel that
-  opened or closed says so with `bingux.panel.opened` and `bingux.panel.closed` (its name), and every other panel closes on
-  `opened`. A plugin that owns a number the bar shows emits it as an event (`bingux.notifications.count`, `.archived`) and
-  exports an action for shortcuts (`notifications::history`, `notifications::dnd`). `design/surfaces/notifications.md` has
-  the exact lists.
 - A card that floats over the desktop (a toast) is a free card of the host: its own node, with no click catcher under it,
   moved and animated by id. A menu is a popup with a catcher.
 - Every surface follows the desktop's colour scheme and accent live, as `Theme.qml` does, and a plugin does nothing for it.
