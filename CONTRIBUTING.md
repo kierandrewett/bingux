@@ -53,8 +53,8 @@ python3 tests/extensions.test.py
 node --test tests/desktop-layout.test.mjs tests/control-layout.test.mjs
 ```
 
-For the packaged Gnoblin autostart integration, see
-[`tests/bingux-autostart-config.md`](tests/bingux-autostart-config.md).
+For the Gnoblin session file (`gnoblin/bingux.kdl`, which enables the shell's plugins) and what the installer writes,
+`python3 tests/standalone-install.py` is the check; a plugin that merges gets its block there in the same change.
 
 A change to a Bingux Settings page must keep its layout still while its data
 loads. Build `apps/settings` with `--features snapshot`, then run

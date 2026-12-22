@@ -401,7 +401,7 @@ class Session:
         """The config of this run: what the test asked for, plus the autostart the QML shell needs."""
         if self.desktop != "quickshell":
             return self.config
-        # What gnoblin/bingux.lua autostarted under the old compositor: the wallpaper first, so it can map while the shell starts.
+        # The autostart the Quickshell session had before its surfaces became plugins: the wallpaper first, so it can map while the shell starts.
         entries = (("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
         autostart = Block(
             "autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries)

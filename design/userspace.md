@@ -136,7 +136,7 @@ names them explicitly (section 5).
 | Search-app manifest         | `/usr/share/bingux/search-apps/bingux-settings.json`                                                                    | `bingux-settings`                                             |
 | User units                  | `/usr/lib/systemd/user/bingux*.service`, `bingux.target`                                                                | `bingux`; `bingux-effects@.service` in `bingux-audio-effects` |
 | User preset                 | `/usr/lib/systemd/user-preset/90-bingux.preset`                                                                         | `bingux`                                                      |
-| Gnoblin drop-in             | `/usr/share/gnoblin/conf.d/bingux.lua`                                                                                  | `bingux`                                                      |
+| Gnoblin session file        | `/usr/share/gnoblin/conf.d/bingux.kdl`, the plugins in `/usr/lib/bingux/plugins`                                        | `bingux`                                                      |
 | PAM service                 | `/etc/pam.d/bingux-lock` (`%config(noreplace)`)                                                                         | `bingux`                                                      |
 | Licences                    | `/usr/share/licenses/<package>/`, plus `COPYING` and a `*.LICENSE.dependencies` file per program                        | each package                                                  |
 
@@ -171,9 +171,9 @@ command}`; the installer fills `@BINDIR@`. Settings keeps a snapshot index in
 - **Systemd user units.** `bingux.target` is wanted by `gnoblin-session.target`
   and pulls in `bingux-searchd.service` and `bingux-statusd.service`.
   `90-bingux.preset` enables the target (`systemd-update-helper` on Fedora and
-  `bingux.install` on Arch apply it at installation). The shell surfaces
-  (`bingux`, `bingux-popouts`, wallpaper) start from Gnoblin's Lua autostart,
-  not from systemd. `bingux-effects@output.service` and
+  `bingux.install` on Arch apply it at installation). The shell's surfaces are
+  Gnoblin plugins that `conf.d/bingux.kdl` enables in the user's `config.kdl`,
+  not systemd units. `bingux-effects@output.service` and
   `bingux-effects@input.service` are enabled by Settings when the user turns
   effects on; the preset keeps them disabled.
 - **Shell to apps.** The shell opens Settings by `bingux-settings PANEL`. The

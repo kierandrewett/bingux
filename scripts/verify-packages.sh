@@ -167,7 +167,6 @@ for program in bingux-config bingux-effects bingux-helper bingux-session bingux-
 done
 test -f /usr/lib/systemd/user/bingux.target
 test -f /usr/lib/systemd/user-preset/90-bingux.preset
-test -f /usr/share/gnoblin/conf.d/bingux.lua
 test -f /usr/share/gnoblin/conf.d/bingux.kdl
 # bingux-lock is the lock screen program (never run here: it would take the session lock), not a link to the shell
 # runtime and not a test build that reads its PAM services from an environment variable.

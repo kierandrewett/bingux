@@ -2,7 +2,7 @@
 Description=Bingux helper services
 # Gnoblin's standalone session activates gnoblin-session.target and does not use
 # gnome-session, so that is the target this hangs off. The shell and its surfaces
-# are started by Gnoblin's Lua autostart; only the helper daemons belong here.
+# are Gnoblin plugins that config.kdl enables; only the helper daemons belong here.
 PartOf=graphical-session.target
 After=graphical-session.target
 # Gnoblin runs `systemctl --user start gnoblin-session.target` before it starts
