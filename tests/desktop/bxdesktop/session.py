@@ -401,7 +401,7 @@ class Session:
         """The config of this run: what the test asked for, plus the autostart the QML shell needs."""
         if self.desktop != "quickshell":
             return self.config
-        # What gnoblin/bingux.lua autostarted under the old compositor: the wallpaper first, so it can map while the shell starts.
+        # The autostart the Quickshell session had before its surfaces became plugins: the wallpaper first, so it can map while the shell starts.
         entries = (("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
         autostart = Block(
             "autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries)
@@ -417,6 +417,7 @@ class Session:
             target = home / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content if isinstance(content, bytes) else content.encode())
+        self._install_app_icons(home)
         # The commands the autostart names, as the packaged launchers run them.
         for command, entry in (
             ("bingux", ""),
@@ -434,6 +435,15 @@ class Session:
                 shutil.copy2(source, services / source.name)
         (self.root / "tmp" / "dbus.conf").write_text(self._dbus_config(services))
         (self.root / "tmp" / "init.sh").write_text(self._init_script())
+
+    def _install_app_icons(self, home: Path) -> None:
+        """The Bingux applications' icons, where `make install` puts them (`scripts/install-shell.py`): the hicolor theme's
+        scalable apps. The sandbox has no prefix of the build, so they go to the user's icon directory, which every icon lookup
+        searches first; the rows of search and the dock then show what a real session shows."""
+        target = home / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps"
+        target.mkdir(parents=True, exist_ok=True)
+        for icon in sorted((self.stack.repo / "apps").glob("*/bingux-*.svg")):
+            shutil.copy2(icon, target / icon.name)
 
     def _dbus_config(self, services: Path) -> str:
         gnoblin_services = self.stack.gnoblin_prefix / "share" / "dbus-1" / "services"

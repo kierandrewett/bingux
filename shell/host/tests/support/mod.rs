@@ -49,6 +49,8 @@ pub struct Fake {
     made: BTreeSet<u64>,
     /// Whether the stage tells the shell that a node left the tree. A stage that does not still refuses writes to the node.
     tells_gone: bool,
+    /// The tokens of `when_answered` that the compositor has not answered yet.
+    awaiting: Vec<u64>,
 }
 
 fn value(value: Val) -> MirrorValue {
@@ -119,6 +121,7 @@ impl Fake {
             reserves: BTreeMap::new(),
             made: BTreeSet::new(),
             tells_gone: true,
+            awaiting: Vec::new(),
         }
     }
 
@@ -128,6 +131,11 @@ impl Fake {
             let sent = self.session.flush().expect("a flush");
             let pumped = self.session.pump().expect("a pump");
             let quiet = pumped.is_empty() && !sent;
+            if self.session.is_settled() {
+                for token in self.awaiting.drain(..) {
+                    self.pending.push(Event::Answered(token));
+                }
+            }
             for change in &pumped.changes {
                 match change {
                     Changed::Created { class, .. } | Changed::Destroyed { class, .. }
@@ -238,6 +246,40 @@ impl Fake {
             .into_iter()
             .filter(|op| matches!(op, gnoblin_tree_client::tree_mirror::TxOp::Set { node: n, key, .. } if *n == node.0 && key == "pixels"))
             .count()
+    }
+
+    /// The damage of each picture the shell wrote to `node`, oldest first, as `[x, y, width, height]` in pixels; a write with no
+    /// rectangle repainted the whole picture.
+    pub fn picture_damage(&self, node: Nid) -> Vec<Vec<[u32; 4]>> {
+        self.comp
+            .ops()
+            .into_iter()
+            .filter_map(|op| match op {
+                gnoblin_tree_client::tree_mirror::TxOp::Set {
+                    node: n,
+                    key,
+                    value: MirrorValue::Bytes(bytes),
+                    ..
+                } if n == node.0 && key == "pixels" => Some(bytes),
+                _ => None,
+            })
+            .map(|bytes| {
+                let word = |at: usize| {
+                    u32::from_le_bytes(bytes[at * 4..at * 4 + 4].try_into().expect("four bytes"))
+                };
+                (0..word(3) as usize)
+                    .map(|rect| {
+                        let first = 4 + rect * 4;
+                        [
+                            word(first),
+                            word(first + 1),
+                            word(first + 2),
+                            word(first + 3),
+                        ]
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// Every write of any `pixels` since the last [`FakeCompositor::clear_sent`].
@@ -525,6 +567,11 @@ impl Stage for Fake {
                 TxAnimation::default(),
             )
             .map_err(|e| refused("focus", e))
+    }
+
+    fn when_answered(&mut self, token: u64) -> Result<()> {
+        self.awaiting.push(token);
+        Ok(())
     }
 
     fn grab(&mut self, node: Nid, scope: GrabScope) -> Result<GrabId> {

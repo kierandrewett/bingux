@@ -401,6 +401,7 @@ pub fn app_icon(name: impl Into<String>, size: IconSize) -> AppIcon {
     AppIcon {
         name: name.into(),
         size,
+        edge: None,
     }
 }
 
@@ -408,12 +409,22 @@ pub fn app_icon(name: impl Into<String>, size: IconSize) -> AppIcon {
 pub struct AppIcon {
     name: String,
     size: IconSize,
+    edge: Option<f32>,
+}
+
+impl AppIcon {
+    /// Draw the icon in a square of `edge` logical pixels instead of the size token's, for a row whose
+    /// icon slot is not one of the steps (a launcher result's 34 px).
+    pub fn edge(mut self, edge: f32) -> Self {
+        self.edge = Some(edge);
+        self
+    }
 }
 
 impl Component for AppIcon {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let size = self.size.px();
+        let size = self.edge.unwrap_or_else(|| self.size.px());
         // Ask for twice the size so the icon stays sharp on a HiDPI output.
         let found = use_resolved(&self.name, (size * 2.0).ceil() as u32);
         let found = if slot_of(&self.name, &found) == IconSlot::Generic {
@@ -510,6 +521,27 @@ impl Component for PixmapIcon {
     }
 }
 
+/// The CRC-32 of each byte value, as PNG chunks use it (polynomial 0xEDB88320, reflected).
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut index = 0;
+    while index < 256 {
+        let mut crc = index as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 1 == 1 {
+                0xEDB8_8320 ^ (crc >> 1)
+            } else {
+                crc >> 1
+            };
+            bit += 1;
+        }
+        table[index] = crc;
+        index += 1;
+    }
+    table
+};
+
 /// `rgba` as a PNG file of stored (uncompressed) blocks: the pixels are small and already in memory, so no compressor is needed.
 fn png_of(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
@@ -519,14 +551,7 @@ fn png_of(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
         out.extend_from_slice(data);
         let mut crc = !0u32;
         for byte in &out[start..] {
-            crc ^= u32::from(*byte);
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 {
-                    0xEDB8_8320 ^ (crc >> 1)
-                } else {
-                    crc >> 1
-                };
-            }
+            crc = CRC_TABLE[usize::from((crc as u8) ^ *byte)] ^ (crc >> 8);
         }
         out.extend_from_slice(&(!crc).to_be_bytes());
     }
@@ -544,10 +569,15 @@ fn png_of(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
         zlib.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
         zlib.extend_from_slice(block);
     }
+    // Adler-32, reduced once for each 5552 bytes: the most that cannot overflow a `u32` between two reductions.
     let (mut a, mut b) = (1u32, 0u32);
-    for byte in &raw {
-        a = (a + u32::from(*byte)) % 65_521;
-        b = (b + a) % 65_521;
+    for block in raw.chunks(5552) {
+        for byte in block {
+            a += u32::from(*byte);
+            b += a;
+        }
+        a %= 65_521;
+        b %= 65_521;
     }
     zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
     let mut header = Vec::with_capacity(13);
@@ -572,6 +602,20 @@ mod pixmap_tests {
         let png = png_of(4, 3, &pixels);
         let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the file decodes");
         assert_eq!((image.width(), image.height()), (4, 3));
+    }
+
+    /// A pixmap bigger than one Adler block and one stored block (65535 bytes): the checksums are reduced between blocks, and the
+    /// decoder, which checks both, accepts the file.
+    #[test]
+    fn a_large_pixmap_keeps_valid_checksums() {
+        use freya::engine::prelude::{SkData, SkImage};
+        let (width, height) = (200usize, 120usize);
+        let pixels: Vec<u8> = (0..width * height * 4)
+            .map(|n| (n * 31 + n / 7) as u8)
+            .collect();
+        let png = png_of(width as u32, height as u32, &pixels);
+        let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the file decodes");
+        assert_eq!((image.width(), image.height()), (200, 120));
     }
 }
 

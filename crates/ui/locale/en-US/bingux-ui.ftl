@@ -2450,6 +2450,43 @@ ui-notification-empty = No notifications
 # The button that removes every notification from the history centre.
 ui-notification-clear-all = Clear all
 
+## The launcher's file preview
+
+# The line under a previewed file's name when the file has no description of its kind.
+ui-search-preview-summary-default = Preview
+# Name of the menu that picks which table of a database to show, and of the button that opens it.
+ui-search-preview-table = Database table
+# Shown under a database table's headings when it has no rows.
+ui-search-preview-no-rows = No rows
+# Which rows of a database table are on screen. $first (Integer) - the first row's number; $last (Integer) - the last's.
+ui-search-preview-rows = Rows { NUMBER($first, useGrouping: "false") }–{ NUMBER($last, useGrouping: "false") }
+# Shown when a database file has no tables.
+ui-search-preview-no-tables = No tables in this database
+# Name of the button that shows the next page of rows of a database table.
+ui-search-preview-next-rows = Next
+# Name of the button that shows the previous page of rows of a database table.
+ui-search-preview-previous-rows = Previous
+# Name of the button that gives the preview a dark background while it has a light one.
+ui-search-preview-background-dark = Use dark background
+# Name of the button that gives the preview a light background while it has a dark one.
+ui-search-preview-background-light = Use light background
+# Name of the button that makes the previewed file smaller.
+ui-search-preview-zoom-out = Zoom out
+# Name of the button that makes the previewed file larger.
+ui-search-preview-zoom-in = Zoom in
+# The zoom level on the button that sets it back to 100%. $percent (Integer) - the zoom level.
+ui-search-preview-zoom-level = { NUMBER($percent, useGrouping: "false") }%
+# Name of the button that shows the zoom level and sets it back to 100%.
+ui-search-preview-zoom-reset = Reset zoom to 100% (Ctrl+0)
+# Name of the button that fits the previewed file to the preview.
+ui-search-preview-zoom-fit = Reset zoom (Ctrl+0)
+# The heading of the table of facts about a previewed file.
+ui-search-preview-information = Information
+# Name of the button that folds the table of facts away.
+ui-search-preview-information-hide = Hide information
+# Name of the button that unfolds the table of facts.
+ui-search-preview-information-show = Show information
+
 ## The on-screen display (volume, microphone, brightness)
 
 # Title of the on-screen display when the volume changes.

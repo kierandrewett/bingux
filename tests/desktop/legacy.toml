@@ -26,7 +26,7 @@ patterns = [
   "tests/install-dependencies.py", "tests/standalone-install.py", "tests/packaging.py", "tests/pkgsmith/*", "tests/shell-archive.py",
   "tests/pack-shell.test.py", "tests/qmldir-complete.py", "tests/quality-tools.py", "tests/rules-check.test.py",
   "tests/rules-tests.json", "tests/app-env.test.py", "tests/bingux-config.test.py", "tests/binguxctl.test.py",
-  "tests/os-icons.test.py", "tests/icon-cache*", "tests/bingux-autostart-config.*", "tests/gnoblin-config-loader.py",
+  "tests/os-icons.test.py", "tests/icon-cache*",
   "tests/installer-gnoblin-config.py", "tests/installer-merged-tree.py", "tests/lib/*", "tests/fixtures/*",
   "tests/qml/*", "tests/desktop-layout.test.mjs", "tests/control-layout.test.mjs", "tests/popup-placement.test.mjs",
   "tests/snap-layouts.test.cjs", "tests/live-session.test.py", "tests/session-context.test.py",

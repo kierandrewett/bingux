@@ -744,6 +744,48 @@ fn a_dropped_root_leaves_nothing_behind() {
     }
 }
 
+/// The first row of the page menu's card, in the card's own pixels (a card has a gutter of 8 px around it).
+const FIRST_ROW: (f32, f32) = (60.0, 30.0);
+/// A point lower in the card.
+const LOWER_IN_THE_CARD: (f32, f32) = (60.0, 70.0);
+
+#[test]
+fn a_popup_root_whose_opener_is_gone_takes_no_input_runs_nothing_and_draws_nothing() {
+    let (root, _pixels, mut popup, mut popup_pixels, _host) = open_page_menu();
+    let opener = root.id();
+    assert!(!popup.orphaned());
+    assert_eq!(popup.opener(), Some(opener));
+    popup.pointer_move(FIRST_ROW.0, FIRST_ROW.1);
+    popup.tick(Instant::now());
+
+    drop(root);
+    assert!(popup.orphaned() && !EmbedRoot::exists(opener));
+    popup.pointer_move(LOWER_IN_THE_CARD.0, LOWER_IN_THE_CARD.1);
+    popup.tick(Instant::now());
+    assert_eq!(popup.next_frame_due(), None, "an orphan wants no frame");
+    let drew = popup.render(&mut popup_pixels);
+    assert!(drew.is_empty(), "an orphan draws nothing: {drew:?}");
+    let mut shown = vec![0_u8; popup_pixels.len()];
+    assert!(
+        popup.restore_frame(&mut shown, &popup_pixels).is_none(),
+        "and gives back nothing it saved"
+    );
+}
+
+#[test]
+fn what_a_backend_tells_an_opener_that_is_gone_is_not_delivered() {
+    let (root, _pixels, _popup, _popup_pixels, host) = open_page_menu();
+    drop(root);
+    let asked = host.asked.borrow();
+    let (_, request) = &asked[0];
+    // A dismissal writes the opener's state, which went with it.
+    let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        request.notify(PopupEvent::Dismissed);
+        request.notify(PopupEvent::Refused);
+    }));
+    assert!(told.is_ok(), "the notice reached a state that is gone");
+}
+
 /// A bar with one menu button, as a shell draws it.
 #[derive(PartialEq, Clone)]
 struct ButtonBar;
@@ -1102,9 +1144,10 @@ fn a_shared_value_the_host_writes_renders_the_root_again() {
     let mut root = EmbedRoot::new(
         move || {
             let on = reader.use_value();
+            let tokens = crate::surface::use_tokens();
             rect()
                 .expanded()
-                .background(if on { Color::WHITE } else { Color::BLACK })
+                .tw(&tokens, &[bg(if on { Paint::Accent } else { Paint::Bg })])
         },
         (40.0, 40.0),
         1.0,
@@ -1353,9 +1396,9 @@ mod desk_menu {
         for scale in [1.0, 2.0] {
             let root = EmbedRoot::new(
                 || {
-                    label()
-                        .text("Change Background…")
-                        .font_size(crate::style::TextSize::Md.px())
+                    let tokens = crate::surface::use_tokens();
+                    crate::style::desktop::DESK_TEXT
+                        .label(&tokens, "Change Background…")
                         .into_element()
                 },
                 (220.0, 60.0),
@@ -1586,8 +1629,22 @@ mod desk_menu {
 
 #[test]
 fn preparing_the_thread_is_harmless_to_repeat_and_to_follow_with_a_root() {
-    prepare_thread();
-    prepare_thread();
+    warm_process_caches();
+    assert!(
+        prepare_thread(),
+        "the typefaces exist once the warm-up has run"
+    );
+    assert!(prepare_thread());
+}
+
+/// The interface font's typefaces are made on the warm-up thread and only registered by the thread that lays text out.
+#[test]
+fn typefaces_made_on_another_thread_lay_text_out_on_this_one() {
+    std::thread::spawn(warm_process_caches)
+        .join()
+        .expect("the warm-up thread ends");
+    assert!(prepare_thread());
+    assert!(super::core::shared_text_width("Hello, world") > 20.0);
 }
 
 // ----- a host that turns only when its root asks it to

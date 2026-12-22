@@ -187,6 +187,7 @@ mod stacking {
             origin: (0.0, 0.0),
             on_event: Rc::new(|_| {}),
             gutter: 0.0,
+            window: None,
         })
     }
 

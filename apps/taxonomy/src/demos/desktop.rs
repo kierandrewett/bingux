@@ -114,7 +114,7 @@ pub const COLOURS: &[Spec] = &[
         let mut column = vstack(S2).child(
             typography::BODY.in_ink(Ink::Muted).label(
                 &tokens,
-                "prefer-dark lifts the accent 22 % towards white; default and prefer-light use it as it is (accentColorFor)",
+                "prefer-dark lifts the accent 22% towards white; default and prefer-light use it as it is (accentColorFor)",
             ),
         );
         for accent in bingux_ui::theme::accent_names() {
@@ -212,6 +212,8 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
         DeskMotion::CalendarPage,
         DeskMotion::SearchOpen,
         DeskMotion::SearchClose,
+        DeskMotion::SearchEntrance,
+        DeskMotion::LaunchEffect,
         DeskMotion::PreviewFade,
         DeskMotion::PreviewOpen,
         DeskMotion::PreviewClose,
@@ -1198,7 +1200,7 @@ pub const EMOJI: &[Spec] = &[
 fn tray_menu() -> DeskMenu {
     desk_menu(vec![
         desk_menu_item("Open Mail", |_| {}),
-        desk_menu_item("Preferences...", |_| {}),
+        desk_menu_item("Preferences…", |_| {}),
         desk_menu_separator(),
         desk_menu_item("Do not disturb", |_| {}).checked(true),
         desk_submenu(
@@ -1235,7 +1237,7 @@ fn window_menu() -> DeskMenu {
         desk_menu_item("Resize", |_| {}).disabled(),
         desk_menu_separator(),
         desk_menu_item("Always on Top", |_| {}).checked(true),
-        desk_menu_item("Always on Visible Workspace", |_| {}),
+        desk_menu_item("Always on visible workspace", |_| {}),
         desk_menu_separator(),
         desk_menu_item("Close", |_| {}),
     ])
@@ -1247,7 +1249,7 @@ fn window_menu() -> DeskMenu {
 fn dock_menu() -> DeskMenu {
     desk_menu(vec![
         desk_menu_item("Pin to dock", |_| {}),
-        desk_menu_item("Launch new...", |_| {}),
+        desk_menu_item("Launch new…", |_| {}),
         desk_menu_separator(),
         desk_menu_section("Terminal"),
         desk_menu_item("New window", |_| {}),
@@ -1258,7 +1260,7 @@ fn dock_menu() -> DeskMenu {
             .selected(true)
             .button(desk_row_button(RowGlyph::More, "Window actions", |_| {}))
             .button(desk_row_button(RowGlyph::Close, "Close", |_| {})),
-        desk_menu_item("Loading...", |_| {})
+        desk_menu_item("Loading…", |_| {})
             .icon("org.gnome.Console")
             .loading(true),
     ])
@@ -1330,7 +1332,7 @@ pub const MENU: &[Spec] = &[
                         );
                     }
                 })
-                .child(DESK_CAPTION.label(&tokens, "Right click here")),
+                .child(DESK_CAPTION.label(&tokens, "Right-click for actions")),
         )
     }),
     Spec::forced("Where each kind of menu goes, and how it opens", || {
@@ -1362,6 +1364,216 @@ pub const MENU: &[Spec] = &[
         column.into_element()
     }),
 ];
+
+// ---- The launcher ---------------------------------------------------------
+
+fn plain(text: &str) -> Vec<MarqueeRun> {
+    vec![MarqueeRun::plain(text)]
+}
+
+fn matched(before: &str, hit: &str, after: &str) -> Vec<MarqueeRun> {
+    let mut runs = Vec::new();
+    for (text, accent) in [(before, false), (hit, true), (after, false)] {
+        if !text.is_empty() {
+            runs.push(MarqueeRun {
+                text: text.to_owned(),
+                accent,
+            });
+        }
+    }
+    runs
+}
+
+pub const SEARCH_ROWS: &[Spec] = &[
+    Spec::forced("An application row, selected, and one at rest", || {
+        on_stage(
+            vstack(S1)
+                .child(
+                    search_row(RowKind::Standard)
+                        .icon(RowIcon::Symbolic("folder-symbolic".to_owned()))
+                        .title(matched("", "Fi", "les"))
+                        .subtitle(plain("Browse files and folders"))
+                        .selected(true),
+                )
+                .child(
+                    search_row(RowKind::Standard)
+                        .icon(RowIcon::Symbolic("web-browser-symbolic".to_owned()))
+                        .title(matched("", "Fi", "refox"))
+                        .subtitle(plain("Browse the web")),
+                ),
+        )
+    }),
+    Spec::forced(
+        "A result that is dimmed while the next query is awaited",
+        || {
+            on_stage(
+                search_row(RowKind::Standard)
+                    .icon(RowIcon::Symbolic("folder-symbolic".to_owned()))
+                    .title(plain("Files"))
+                    .subtitle(plain("Browse files and folders"))
+                    .selected(true)
+                    .enabled(false),
+            )
+        },
+    ),
+    Spec::forced("A web search, a calculation and the weather", || {
+        on_stage(
+            vstack(S1)
+                .child(
+                    search_row(RowKind::Web)
+                        .icon(RowIcon::Symbolic("system-search-symbolic".to_owned()))
+                        .title(plain("rust lifetimes"))
+                        .engine("DuckDuckGo"),
+                )
+                .child(
+                    search_row(RowKind::Calculation)
+                        .icon(RowIcon::Symbolic(
+                            "accessories-calculator-symbolic".to_owned(),
+                        ))
+                        .title(plain("42"))
+                        .subtitle(plain("6 * 7")),
+                )
+                .child(
+                    search_row(RowKind::Weather)
+                        .icon(RowIcon::Symbolic("weather-clear-symbolic".to_owned()))
+                        .title(plain("Weather"))
+                        .subtitle(plain("Clear sky: 14 C (feels like 12 C), wind 9 km/h"))
+                        .provider("Weather"),
+                ),
+        )
+    }),
+    Spec::forced(
+        "A file row with a preview on offer, closed and open",
+        || {
+            on_stage(
+                vstack(S1)
+                    .child(
+                        search_row(RowKind::Standard)
+                            .icon(RowIcon::Symbolic("text-x-generic-symbolic".to_owned()))
+                            .title(plain("notes.txt"))
+                            .subtitle(plain("/home/user/notes.txt"))
+                            .selected(true)
+                            .preview(Some(RowPreview {
+                                label: "Preview".to_owned(),
+                                open: false,
+                            })),
+                    )
+                    .child(
+                        search_row(RowKind::Standard)
+                            .icon(RowIcon::Symbolic("text-x-generic-symbolic".to_owned()))
+                            .title(plain("notes.txt"))
+                            .subtitle(plain("/home/user/notes.txt"))
+                            .selected(true)
+                            .preview(Some(RowPreview {
+                                label: "Hide".to_owned(),
+                                open: true,
+                            })),
+                    ),
+            )
+        },
+    ),
+];
+
+pub const SEARCH_INPUT: &[Spec] = &[Spec::forced(
+    "Empty, and typed with a hint and a status",
+    || {
+        on_stage(
+            vstack(S1)
+                .child(search_input(use_state(String::new)).placeholder("Search apps, files, web…"))
+                .child(
+                    search_input(use_state(|| "fi".to_owned()))
+                        .hint("les")
+                        .status("Searching")
+                        .clear_label("Clear search"),
+                ),
+        )
+    },
+)];
+
+pub const STATE_MESSAGES: &[Spec] = &[Spec::forced("Neutral, warning and danger", || {
+    on_stage(
+        vstack(S1)
+            .child(
+                state_message(StateTone::Neutral, "system-search-symbolic", "No results")
+                    .detail("Try a different word, or fewer words."),
+            )
+            .child(
+                state_message(
+                    StateTone::Warning,
+                    "network-offline-symbolic",
+                    "Search is not available",
+                )
+                .detail("Search keeps trying to reconnect."),
+            )
+            .child(
+                state_message(StateTone::Danger, "dialog-error-symbolic", "Search failed")
+                    .action("Try again", |()| {}),
+            ),
+    )
+})];
+
+pub const SEARCH_PREVIEW: &[Spec] = &[Spec::forced("Loading, a message and text", || {
+    on_stage(
+        hstack(S4)
+            .child(
+                rect()
+                    .tw_layout(&[w(Dim::DeskPreviewWidth), h(Dim::DeskPreviewHeight)])
+                    .child(search_preview("report.pdf").summary("PDF document · 1.2 MiB")),
+            )
+            .child(
+                rect()
+                    .tw_layout(&[w(Dim::DeskPreviewWidth), h(Dim::DeskPreviewHeight)])
+                    .child(
+                        search_preview("archive.zip")
+                            .body(PaneBody::Message(
+                                "This file is too large to preview (20 MB limit).".to_owned(),
+                            ))
+                            .summary("ZIP archive · 40.0 MiB"),
+                    ),
+            )
+            .child(
+                rect()
+                    .tw_layout(&[w(Dim::DeskPreviewWidth), h(Dim::DeskPreviewHeight)])
+                    .child(
+                        search_preview("notes.txt")
+                            .summary("Plain text · 812 B")
+                            .body(PaneBody::Text {
+                                text: "A line of the file.\nAnother line.".to_owned(),
+                                plain: true,
+                            })
+                            .label("Preview")
+                            .controls_enabled(true)
+                            .facts(vec![
+                                PaneFact {
+                                    label: "Modified".to_owned(),
+                                    value: "21 Dec 2026, 10:00".to_owned(),
+                                    middle: false,
+                                },
+                                PaneFact {
+                                    label: "Where".to_owned(),
+                                    value: "/home/user/Documents".to_owned(),
+                                    middle: true,
+                                },
+                            ]),
+                    ),
+            ),
+    )
+})];
+
+/// The side of the icon the burst specimen draws, before the burst grows it.
+const BURST_ICON: f32 = 34.0;
+
+pub const ICON_BURST: &[Spec] = &[Spec::forced("An icon at the start of its burst", || {
+    on_stage(
+        rect()
+            .width(Size::px(burst_edge(BURST_ICON)))
+            .height(Size::px(burst_edge(BURST_ICON)))
+            .child(icon_burst(
+                RowIcon::Symbolic("folder-symbolic".to_owned()),
+                BURST_ICON,
+            )),
+    )
+})];
 
 // ---- The window switcher, the dialog and the display label ---------------------
 

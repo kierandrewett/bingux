@@ -70,9 +70,16 @@ pacman does not install recommended packages. Name the apps you want, as in the 
 
 ### After installing
 
-Log out, choose **Gnoblin** at the login screen and log in. Bingux starts with the session. The package works after
-the install: Gnoblin loads the Bingux integration, `/usr/share/gnoblin/conf.d/bingux.lua`, from its system drop-in
-directory, so you add nothing to your Gnoblin configuration.
+Gnoblin reads one file, `~/.config/gnoblin/config.kdl`, and no system directory by itself. The package installs the Bingux
+session file, `/usr/share/gnoblin/conf.d/bingux.kdl`: every shell plugin, the bundled Gnoblin plugins they replace switched
+off, and the helper programs. Add this line to the top of `config.kdl` once (create the file if you have none), so that a
+line of your own after it wins:
+
+```kdl
+include "/usr/share/gnoblin/conf.d/*.kdl"
+```
+
+Then log out, choose **Gnoblin** at the login screen and log in. Bingux starts with the session.
 
 ## Open the apps
 

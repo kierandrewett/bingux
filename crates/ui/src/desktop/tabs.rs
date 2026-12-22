@@ -88,13 +88,11 @@ impl Component for PageTab {
         } else {
             Ink::Desk(DeskPaint::Muted)
         };
-        let style = TextStyle {
-            weight: if self.selected {
-                FontWeight::SEMI_BOLD
-            } else {
-                FontWeight::NORMAL
-            },
-            ..DESK_CAPTION.in_ink(ink)
+        let style = DESK_CAPTION.in_ink(ink);
+        let style = if self.selected {
+            style.semibold()
+        } else {
+            style
         };
         let face = if lit {
             DeskPaint::Hover.color(&tokens)
@@ -164,13 +162,18 @@ impl Component for PageTab {
                     .width(Size::fill())
                     .tw(&tokens, &[flex_row(), justify(Align::Center)])
                     .child(
-                        // ui-lint: allow(a 2 px line as wide as the label it underlines, which is measured at run time)
+                        // A line as wide as the label it underlines, which is measured at run time.
                         rect()
                             .width(Size::px(label_width()))
-                            .height(Size::px(2.0))
-                            .opacity(line)
-                            .corner_radius(1.0)
-                            .background(DeskPaint::Text.color(&tokens)),
+                            .tw(
+                                &tokens,
+                                &[
+                                    h(Dim::Indicator),
+                                    rounded(Radius::Pill),
+                                    fill(DeskPaint::Text.color(&tokens)),
+                                ],
+                            )
+                            .opacity(line),
                     ),
             )
             .focusable_inside(focus())

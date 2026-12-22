@@ -209,6 +209,10 @@ pub struct InputProbe {
     pub caret: Option<InputCaret>,
     /// The selected range as (start, end) carets in reading order, when a range is selected.
     pub selection: Option<(InputCaret, InputCaret)>,
+    /// The caret's position in characters, when focused and not showing a placeholder.
+    pub cursor: Option<usize>,
+    /// How many characters the text holds.
+    pub chars: usize,
 }
 
 /// An edit the surrounding UI asks of an [`Input`] through [`Input::request`]. The input clears it after running it.
@@ -758,6 +762,8 @@ impl Component for Input {
                     .get_selection_range()
                     .filter(|(start, end)| start != end && shows_caret)
                     .map(|(start, end)| (caret_at(start), caret_at(end))),
+                cursor: shows_caret.then(|| editor.cursor_pos()),
+                chars: editor.rope().len_chars(),
             };
             probe_state.set_if_modified(next);
         };
