@@ -63,10 +63,57 @@ impl PartialEq for MenuRoot {
 impl Component for MenuRoot {
     fn render(&self) -> impl IntoElement {
         let face = self.face.use_value();
-        let card = popup_card(content(&face, &self.actions))
-            .draw(ChromeDraw::Host)
-            .width_px(WIDTH)
-            .inset(S1);
+        let cursor = use_state(|| None::<usize>);
+        let id = use_a11y();
+        use_side_effect_with_deps(&(), move |_: &()| id.request_focus());
+        let keys = {
+            let panels = face.panels.clone();
+            let choose = Rc::clone(&self.actions);
+            let mut cursor = cursor;
+            move |event: Event<KeyboardEventData>| {
+                // `MenuNavigator.qml`: Down and Up move through the rows and wrap, the first Down lands on the first row and the
+                // first Up on the last; Return and Space choose the row.
+                let rows = panels.len();
+                if rows == 0 {
+                    return;
+                }
+                let at = *cursor.peek();
+                match &event.key {
+                    Key::Named(NamedKey::ArrowDown) => {
+                        event.stop_propagation();
+                        cursor.set(Some(at.map_or(0, |at| (at + 1) % rows)));
+                    }
+                    Key::Named(NamedKey::ArrowUp) => {
+                        event.stop_propagation();
+                        cursor.set(Some(at.map_or(rows - 1, |at| (at + rows - 1) % rows)));
+                    }
+                    Key::Named(NamedKey::Enter) => {
+                        if let Some(at) = at {
+                            event.stop_propagation();
+                            choose.select(panels[at]);
+                        }
+                    }
+                    Key::Character(text) if text == " " => {
+                        if let Some(at) = at {
+                            event.stop_propagation();
+                            choose.select(panels[at]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let card = popup_card(
+            rect()
+                .width(Size::fill())
+                .a11y_id(id)
+                .a11y_focusable(true)
+                .on_key_down(keys)
+                .child(content(&face, &self.actions, *cursor.read())),
+        )
+        .draw(ChromeDraw::Host)
+        .width_px(WIDTH)
+        .inset(S1);
         if face.flat {
             flat_desktop_scope(card).into_element()
         } else {
@@ -85,20 +132,20 @@ fn rule() -> Element {
         .into_element()
 }
 
-fn content(face: &Face, actions: &SharedActions) -> Element {
+fn content(face: &Face, actions: &SharedActions, cursor: Option<usize>) -> Element {
     let tokens = use_tokens();
     let mut column = rect()
         .width(Size::fill())
         .direction(Direction::Vertical)
         .spacing(GAP);
-    for panel in &face.panels {
+    for (index, panel) in face.panels.iter().enumerate() {
         let (choose, panel) = (Rc::clone(actions), *panel);
         let row = desk_button(panel.label(), move |()| choose.select(panel))
             .icon(panel.icon())
             .flat()
             .align_left()
             .fill_width()
-            .selected(face.content == Some(panel))
+            .selected(face.content == Some(panel) || cursor == Some(index))
             .inset_corner(INSET);
         column = column.child(row);
     }

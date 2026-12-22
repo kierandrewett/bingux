@@ -633,6 +633,7 @@ fn tick_clock(host: &Host, hub: &Hub, seconds: bool) {
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    let began = std::time::Instant::now();
     let host = g.host().clone();
     let env = |name: &str| std::env::var(name).ok();
     let (mut config, problems) = Config::from_block(&g.config()?, &env);
@@ -720,7 +721,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Ok(())
         })?;
     }
-    bingux_shell_host::start(g, move |shell| {
+    let started = bingux_shell_host::start(g, move |shell| {
         shell.bind(&wake);
         shell.on_wake(take);
         // Whatever the workers made before the shell existed.
@@ -819,7 +820,15 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 &format!("top-bar: the sidebar's insets are not followed: {error}"),
             );
         }
-    })
+    });
+    host.log_at(
+        LogLevel::Info,
+        &format!(
+            "top-bar: init took {:.1} ms",
+            began.elapsed().as_secs_f64() * 1000.0
+        ),
+    );
+    started
 }
 
 /// What the bar's tree reads of its place.

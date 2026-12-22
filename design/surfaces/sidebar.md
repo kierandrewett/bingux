@@ -71,7 +71,7 @@ popup card of the shell's menu look, 272 px wide (the lower bound of the QML's w
 shot of the open menu exists to settle it): one 36 px row per panel offered (16 px corner, 2 px apart, the current one on the elevated
 surface), a rule, the label "Sidebar position" (12 px DemiBold, muted) and a 40 px segmented rail with one panel icon turned to each
 edge, then a last rule. It opens 4 px under the picker, kept 8 px from the output's sides and above the dock's room, and closes on a
-second press, an outside press, a choice or an edge change. Arrow-key navigation of the rows is not ported yet.
+second press, an outside press, a choice or an edge change. Down and Up move through the rows and wrap (the first Down lands on the first row, the first Up on the last), Return and Space choose the row, as `MenuNavigator.qml` does (`TerminalSidebar.qml:985-1014`); the row the keys are on takes the chosen row's fill.
 
 ## Pop-out
 
@@ -121,3 +121,11 @@ popping out keep the note being typed, the task draft and the running shell (`do
 `bingux-config`, watched for changes), `BINGUX_REDUCED_MOTION=1` and `BINGUX_SOFTWARE_RENDERING`. The state it remembers is the
 QML's own files: `~/.config/bingux/sidebar.ini` (`wasOpen`, `detached`, `edge`, `contentType`, `widthFraction`, `heightFraction`),
 `sidebar-notes.ini`, `sidebar-tasks.ini` and `sidebar-system.ini`. The `config.kdl` block takes only `path`.
+
+## Tooltips
+
+The QML sidebar's own files have none: `TerminalSidebar.qml`, `SidebarTasks.qml`, `SidebarMedia.qml`, `SidebarMonitor.qml` and `SidebarCalendar.qml` hold no `ToolTip` (a search for `ToolTip` and `tooltip` finds nothing). The tooltips a person sees in the System panel come from the shared metrics components (a table row's words), and the Media card's from its transport buttons. The sidebar plugin has no tooltip card, so those two are not shown: a card needs the top bar's `Tooltips` (`shell/plugins/top-bar/src/tooltip.rs`) moved to a shared place, which is not done.
+
+## The dock
+
+The dock follows the sidebar's room the way the OSD does (`shell/plugins/osd/src/lib.rs:103,192`): make its surface with `spec.inset = true` and call `bingux_shell_host::inset::follow(&plugin, shell.handle(), |_, _| {})` once. The event is `bingux.sidebar.inset` (connector, left, right, top, bottom, corner), and `bingux.sidebar.request` asks for the numbers again. It waits on `sp/dock` reaching `feat/shell-plugins` (it is not there yet); then it is those two lines and a session test beside the OSD's.

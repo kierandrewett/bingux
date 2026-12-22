@@ -382,3 +382,18 @@ def test_a_panel_that_is_kept_but_not_shown_draws_nothing(start):
     # width would draw a column of single letters.
     strip = (VIEW[0], VIEW[1] + 80, VIEW[0] + 14, HEIGHT - 80)
     assert region_ink(session, strip) is None, "a hidden panel leaks into the viewport"
+
+
+def test_the_content_menu_is_chosen_with_the_arrow_keys_and_return(start):
+    """`MenuNavigator.qml`: the first Down lands on the first row, Down moves on, Return chooses."""
+    session = start()
+    call(session, "open")
+    wait_open(session, True, "the sidebar to open")
+    session.click(PANEL_LEFT + 60, BAR_HEIGHT // 2)
+    session.wait_until(lambda: status(session)["menuOpen"], 5, "the content menu")
+    time.sleep(0.8)
+    session.key("Down")
+    session.key("Down")
+    session.key("Return")
+    session.wait_until(lambda: status(session)["contentType"] == "notes", 5, "Return to choose the second row")
+    session.wait_until(lambda: not status(session)["menuOpen"], 5, "the menu to close")
