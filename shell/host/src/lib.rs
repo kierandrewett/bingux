@@ -35,6 +35,7 @@ pub mod placeholder;
 pub mod ready;
 mod run;
 pub mod shell;
+pub mod sound;
 pub mod stage;
 pub mod timing;
 pub mod worker;

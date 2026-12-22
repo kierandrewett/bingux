@@ -1,10 +1,9 @@
 //! What the badges on a card say: whether the window's application plays sound, and how many notifications it has.
 //!
-//! Both are the QML's (`AppIcon.qml:29-34`, `MediaMatch.js`). The sound comes from `bingux-audio-meter`, a program that prints one
-//! JSON array of the playing streams per line whenever they change (`DockActivity.qml`); it is started again three seconds
-//! after it ends. The notifications are those of the notification history the notifications plugin keeps in
-//! `$XDG_STATE_HOME/bingux/notifications/history.json` (the QML's `NotificationState.allEntries`), read again when the file
-//! changes.
+//! Both are the QML's (`AppIcon.qml:29-34`, `MediaMatch.js`). The sound comes from `bingux-audio-meter`, which one plugin of the
+//! session runs and tells the others of (`bingux_shell_host::sound`; the dock reads it too). The notifications are those of the
+//! notification history the notifications plugin keeps in `$XDG_STATE_HOME/bingux/notifications/history.json` (the QML's
+//! `NotificationState.allEntries`), read again when the file changes.
 //!
 //! An application is known by a set of names: its window's application id, its entry's id and its entry's startup class, lower
 //! case and without `.desktop`. A stream names its application by `application.id`, else by the program that plays it, else by
@@ -12,19 +11,13 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-use bingux_shell_host::{Stop, Worker};
+pub use bingux_shell_host::sound::Stream;
 use serde_json::Value;
 
 use crate::apps::AppInfo;
-
-/// How long the meter is left alone after it ends before it is started again (`DockActivity.qml:28`).
-const RESTART: Duration = Duration::from_secs(3);
 
 /// `value` as the QML compares it: without `.desktop`, in lower case.
 fn normalise(value: &str) -> String {
@@ -47,58 +40,21 @@ pub fn identities(app_id: &str, info: Option<&AppInfo>) -> HashSet<String> {
         .collect()
 }
 
-/// What a playing stream says of the program that plays it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Stream {
-    /// `application.id`, else `application.desktop`.
-    pub desktop_id: String,
-    /// `application.process.binary`.
-    pub binary: String,
-    /// `application.name`, else `node.name`.
-    pub name: String,
-}
-
-impl Stream {
-    fn of(node: &Value) -> Self {
-        let properties = &node["properties"];
-        let text = |key: &str| {
-            properties[key]
-                .as_str()
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-        };
-        Self {
-            desktop_id: text("application.id")
-                .or_else(|| text("application.desktop"))
-                .unwrap_or_default(),
-            binary: text("application.process.binary").unwrap_or_default(),
-            name: text("application.name")
-                .or_else(|| text("node.name"))
-                .unwrap_or_default(),
-        }
+/// Whether the application known by `names` (and, apart from its case, by `entry_name`) plays `stream` (`matchesAudio`): by the
+/// stream's `application.id` when it has one, else by the program that plays it, else by its name.
+fn plays(stream: &Stream, names: &HashSet<String>, entry_name: &str) -> bool {
+    if !stream.desktop_id.is_empty() {
+        return names.contains(&normalise(&stream.desktop_id));
     }
-
-    /// Whether the application known by `names` (and, apart from its case, by `entry_name`) plays this stream (`matchesAudio`).
-    fn is_of(&self, names: &HashSet<String>, entry_name: &str) -> bool {
-        if !self.desktop_id.is_empty() {
-            return names.contains(&normalise(&self.desktop_id));
-        }
-        if !self.binary.is_empty() {
-            let binary = self.binary.rsplit('/').next().unwrap_or_default();
-            return names.contains(&normalise(binary));
-        }
-        if self.name.is_empty() {
-            return false;
-        }
-        names.contains(&normalise(&self.name))
-            || (!entry_name.is_empty() && normalise(entry_name) == normalise(&self.name))
+    if !stream.binary.is_empty() {
+        let binary = stream.binary.rsplit('/').next().unwrap_or_default();
+        return names.contains(&normalise(binary));
     }
-}
-
-/// The streams one line of the meter's output lists, or `None` for a line that is not a list.
-pub fn parse_streams(line: &str) -> Option<Vec<Stream>> {
-    let value: Value = serde_json::from_str(line).ok()?;
-    Some(value.as_array()?.iter().map(Stream::of).collect())
+    if stream.name.is_empty() {
+        return false;
+    }
+    names.contains(&normalise(&stream.name))
+        || (!entry_name.is_empty() && normalise(entry_name) == normalise(&stream.name))
 }
 
 /// A notification of the history, as far as matching goes.
@@ -210,7 +166,7 @@ impl Badges {
         self.streams
             .borrow()
             .iter()
-            .any(|stream| stream.is_of(names, entry_name))
+            .any(|stream| plays(stream, names, entry_name))
     }
 
     /// How many notifications the application has.
@@ -223,107 +179,6 @@ impl Badges {
             .filter(|notice| notice.is_of(names, entry_name))
             .count();
         u32::try_from(count).unwrap_or(u32::MAX)
-    }
-}
-
-/// The meter's program: `BINGUX_AUDIO_METER`, else `bingux-audio-meter` on the path.
-fn meter_program() -> String {
-    std::env::var("BINGUX_AUDIO_METER")
-        .ok()
-        .filter(|program| !program.is_empty())
-        .unwrap_or_else(|| "bingux-audio-meter".to_owned())
-}
-
-/// One run of the meter: its lists go to `update` until it ends or `stop` is set (the child is killed then, which ends the read).
-/// `child` holds the running child so that [`start_meter`]'s wake-up can kill it.
-fn run_meter(
-    program: &str,
-    update: &dyn Fn(Vec<Stream>),
-    child: &Mutex<Option<Child>>,
-    stop: &Stop,
-) -> std::io::Result<()> {
-    let mut started = Command::new(program)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .stdin(Stdio::null())
-        .spawn()?;
-    let output = started.stdout.take();
-    {
-        let mut slot = child.lock().unwrap_or_else(PoisonError::into_inner);
-        if stop.is_set() {
-            let _ = started.kill();
-        }
-        *slot = Some(started);
-    }
-    if let Some(output) = output {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            if let Some(streams) = parse_streams(&line) {
-                update(streams);
-            }
-        }
-    }
-    let ended = child.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let Some(mut ended) = ended {
-        let _ = ended.wait();
-    }
-    Ok(())
-}
-
-/// Starts the thread that keeps the meter running, and answers the [`Worker`] that owns it: dropping it kills the meter and joins
-/// the thread. `post` runs a closure on the plugin's thread, where `update` is called with each list; an empty list follows the
-/// end of the meter.
-pub fn start_meter(
-    post: impl Fn(Box<dyn FnOnce() + Send>) + Send + Sync + 'static,
-    update: fn(Vec<Stream>),
-) -> Option<Worker> {
-    let post = Arc::new(post);
-    let child: Arc<Mutex<Option<Child>>> = Arc::default();
-    let killer = Arc::clone(&child);
-    let spawned = Worker::spawn(
-        "switcher-audio",
-        move || {
-            if let Some(running) = killer
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_mut()
-            {
-                let _ = running.kill();
-            }
-        },
-        move |stop| {
-            let program = meter_program();
-            let mut reported = false;
-            while !stop.is_set() {
-                let post_each = Arc::clone(&post);
-                let result = run_meter(
-                    &program,
-                    &move |streams| {
-                        post_each(Box::new(move || update(streams)));
-                    },
-                    &child,
-                    stop,
-                );
-                if let Err(error) = result
-                    && !std::mem::replace(&mut reported, true)
-                {
-                    eprintln!("switcher: {program} did not start, so no card shows sound: {error}");
-                }
-                if stop.is_set() {
-                    break;
-                }
-                post(Box::new(move || update(Vec::new())));
-                if stop.sleep(RESTART) {
-                    break;
-                }
-            }
-        },
-    );
-    match spawned {
-        Ok(worker) => Some(worker),
-        Err(error) => {
-            eprintln!("switcher: the audio meter could not start: {error}");
-            None
-        }
     }
 }
 
@@ -346,6 +201,7 @@ pub fn startup_class(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bingux_shell_host::sound::parse_streams;
 
     fn names(list: &[&str]) -> HashSet<String> {
         list.iter().map(|name| normalise(name)).collect()
@@ -379,22 +235,15 @@ mod tests {
                 {"id":6,"properties":{}}]"#,
         )
         .expect("a list");
-        let plays: Vec<bool> = streams
+        let matched: Vec<bool> = streams
             .iter()
-            .map(|stream| stream.is_of(&own, ""))
+            .map(|stream| plays(stream, &own, ""))
             .collect();
-        assert_eq!(plays, [true, true, true, false, false, false]);
+        assert_eq!(matched, [true, true, true, false, false, false]);
         assert!(
-            streams[4].is_of(&names(&["a"]), "Unrelated"),
+            plays(&streams[4], &names(&["a"]), "Unrelated"),
             "the entry's name matches a stream's name"
         );
-    }
-
-    #[test]
-    fn a_line_that_is_not_a_list_is_no_list() {
-        assert_eq!(parse_streams("[]"), Some(Vec::new()));
-        assert_eq!(parse_streams("{}"), None);
-        assert_eq!(parse_streams("not json"), None);
     }
 
     #[test]

@@ -322,3 +322,33 @@ through one export and one event, never from `history.json`, and acts on a card 
 
 The history centre is open (`notifications::history status` says `"open":true`) only once its popup is made and has the
 keyboard, so a key sent after the status says open is heard; a request to open it is served in the host's next turn.
+
+## The audio meter
+
+The dock's tiles and the switcher's cards both show which application plays sound, and both need the lists `bingux-audio-meter`
+prints. The session runs one meter, whichever of the two plugins are loaded: one plugin owns it and the others read it through one
+export and two events, as the notifications are shared (`bingux_shell_host::sound` holds it, so no plugin writes it again).
+
+- **Export `bingux.audio.streams`** takes no arguments and answers the meter's last list, as the meter printed it: a JSON array of
+  `{"id", "properties": {"application.id", "application.desktop", "application.process.binary", "application.name",
+"node.name"}}`, `[]` before the first. The plugin that holds the export owns the meter.
+- **Event `bingux.audio.changed`** takes no arguments. The owner emits it after each change of the list, the end of the meter
+  included (the list is `[]` until it is started again, three seconds later). A reader calls the export again on each one.
+- **Event `bingux.audio.released`** takes no arguments. The owner emits it when it lets go (its plugin was turned off or reloaded),
+  after it killed the meter and gave up the export.
+
+A plugin that starts (`Sound::start`) listens to both events, then asks for the export. An answer makes it a reader. No answer
+makes it the owner: it starts the meter on a `Worker`, exports the list and emits `bingux.audio.changed` for every change. Plugins
+start one after another on the one plugin thread, so the second always finds the first's export: there is no moment with two
+meters, in either load order and with either plugin turned off. A reader that hears `bingux.audio.released` asks again and, with
+nobody answering, becomes the owner.
+
+Why this and not the alternatives:
+
+- **One plugin always owns it** (say the switcher, with the dock reading it): the dock then does not work with the switcher turned
+  off, which the dock must. Ownership that falls to whichever plugin is there needs the export and the release event above anyway.
+- **A meter that several readers connect to** (a socket the meter serves): a program that outlives the shell and has to be
+  started, found and cleaned up by something. The compositor's export table already finds the owner and ends it with its plugin.
+- **Reading the owner's files**: a plugin never reads another's files; the export is the one channel.
+
+Nothing polls. A reader sleeps until an event, and the meter's thread sleeps in the kernel on its pipe.

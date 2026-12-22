@@ -457,6 +457,7 @@ dependencies = [
  "gnoblin-testkit",
  "gnoblin-tree-client",
  "rustix 1.1.6",
+ "serde_json",
 ]
 
 [[package]]
