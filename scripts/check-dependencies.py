@@ -90,7 +90,7 @@ def main():
         # The first group builds the QML plugins, daemons, helpers and the
         # applications (GStreamer and poppler are the preview host's); the second
         # builds bingux-shell (Quickshell) from shell/runtime.
-        packages = ("gio-2.0", "libpulse", "wayland-client", "Qt6WaylandClient", "gtk4", "libadwaita-1")
+        packages = ("gio-2.0", "libpulse", "wayland-client", "Qt6WaylandClient", "gtk4")
         packages += ("gstreamer-1.0", "gstreamer-app-1.0", "gstreamer-video-1.0", "poppler-glib")
         packages += ("libarchive", "CLI11", "jemalloc", "libpipewire-0.3", "libdrm", "xcb", "polkit-agent-1")
         packages += ("wayland-protocols", "Qt6ShaderTools", "Qt6Svg")

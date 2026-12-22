@@ -26,7 +26,7 @@ ROOT := $(abspath .)
 .PHONY: check-static test-desktop test-desktop-fast test-desktop-fast all native shell shell-archive daemons bsm apps icons icons-check doctor doctor-build check check-session layout-check overflow-check copy-check pixel-check stability-check motion-check ui-motion state-check rules-check install install-user uninstall-user install-apps uninstall-apps install-bsm prefix packages package-check licenses source-archive
 all: native shell daemons
 
-native: $(BUILD_DIR)/bingux-image-clipboard $(BUILD_DIR)/bingux-frame
+native: $(BUILD_DIR)/bingux-image-clipboard
 	mkdir -p $(BUILD_DIR)/text $(BUILD_DIR)/effects $(BUILD_DIR)/wayland-sync
 	cd $(BUILD_DIR)/text && $(QMAKE) $(ROOT)/native/text-layout/text-layout.pro && $(MAKE)
 	cd $(BUILD_DIR)/effects && $(QMAKE) $(ROOT)/native/effects/effects.pro && $(MAKE)
@@ -47,9 +47,6 @@ $(BUILD_DIR)/bingux-image-clipboard: helpers/image-clipboard/main.c helpers/imag
 	wayland-scanner client-header helpers/image-clipboard/ext-data-control-v1.xml $(BUILD_DIR)/ext-data-control-v1-client-protocol.h
 	wayland-scanner private-code helpers/image-clipboard/ext-data-control-v1.xml $(BUILD_DIR)/ext-data-control-v1-protocol.c
 	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror helpers/image-clipboard/main.c $(BUILD_DIR)/ext-data-control-v1-protocol.c -I$(BUILD_DIR) $(CFLAGS) $(LDFLAGS) -o $@ $$($(PKG_CONFIG) --cflags --libs wayland-client)
-
-$(BUILD_DIR)/bingux-frame: helpers/frame/paint-gtk.c helpers/frame/build.sh helpers/frame/vendor/client.c helpers/frame/vendor/paint.h helpers/frame/vendor/gnoblin-window-frame-v1.xml
-	bash helpers/frame/build.sh $(BUILD_DIR)
 
 # The Rust programs. Each crate has its own Cargo.lock, so each is built on its own.
 # bingux-settings, bingux-files, bingux-weather, bingux-media, bingux-preview, bingux-calendar and

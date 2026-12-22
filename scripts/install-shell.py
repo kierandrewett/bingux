@@ -185,7 +185,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         build / "bingux-shell.sxa": qml.parent / "bingux-shell.sxa",
         build / "bingux-audio-meter": prefix / "bin/bingux-audio-meter",
         build / "bingux-image-clipboard": prefix / "libexec/bingux/bingux-image-clipboard",
-        build / "bingux-frame": prefix / "libexec/bingux/bingux-frame",
         cargo / "release/bingux-config": prefix / "bin/bingux-config",
         cargo / "release/bingux-helper": prefix / "bin/bingux-helper",
         cargo / "release/bingux-searchd": prefix / "bin/bingux-searchd",
@@ -300,7 +299,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             or destination
             in (
                 prefix / "libexec/bingux/bingux-image-clipboard",
-                prefix / "libexec/bingux/bingux-frame",
                 prefix / "libexec/bingux/xdg-desktop-portal-bingux",
                 prefix / "libexec/bingux/bingux-global-shortcuts",
             )
@@ -312,7 +310,7 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             installed.append(destination.relative_to(prefix))
         elif path == source / "gnoblin/bingux.lua":
             # GDM does not necessarily include the user's command-link folder
-            # in PATH. Use this install's wrappers and frame command directly.
+            # in PATH. Use this install's wrappers directly.
             generated = path.read_text()
             for command in (
                 "bingux",
@@ -331,10 +329,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
                     ),
                     generated,
                 )
-            generated = generated.replace(
-                '"/usr/local/libexec/bingux/bingux-frame"',
-                json.dumps(str(prefix / "libexec/bingux/bingux-frame")),
-            )
             write_generated(destination, generated)
         elif path == source / "gnoblin/greeter.lua":
             # The greeter account has no shell profile; the autostart path must
@@ -400,7 +394,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         + 'exec "$BINGUX_PYTHON" '
         + shlex.quote(str(prefix / "libexec/bingux/binguxctl.py"))
         + ' "$@"\n',
-        "bingux-frame": "exec " + shlex.quote(str(prefix / "libexec/bingux/bingux-frame")) + ' "$@"\n',
     }
     if managed:
         wrappers["bingux-uninstall"] = (
@@ -491,7 +484,6 @@ def integration_paths(prefix, managed=False):
         *SHELL_COMMANDS,
         "bingux-search-service",
         "binguxctl",
-        "bingux-frame",
     )
     if managed:
         names += ("bingux-uninstall",)

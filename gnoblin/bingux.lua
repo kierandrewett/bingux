@@ -83,11 +83,6 @@ local defaults = {
             },
         },
     },
-    ["frame-renderers"] = {
-        -- The installer rewrites this packaged path for its selected prefix.
-        -- GDM does not promise the user's command-link directory on PATH.
-        bingux = { "/usr/local/libexec/bingux/bingux-frame", "--compact" },
-    },
     -- Bingux serves Screenshot. It is tried first; Gnoblin's own backend
     -- and then any installed backend follow when Bingux is not installed.
     -- Other interfaces use Gnoblin's backend, then the first installed one.
@@ -108,8 +103,8 @@ local defaults = {
     },
     ["window-rules"] = {
         {
-            -- Keep client-drawn decorations intact. A compositor frame is
-            -- supplied only when the client explicitly requests one.
+            -- Keep client-drawn decorations intact. A window that asks the compositor
+            -- for a frame gets the one the `bingux-window-frames` plugin draws.
             match = { type = "window" },
             animation = {
                 open = "bingux-open",
@@ -120,11 +115,6 @@ local defaults = {
                 restore = "gnome-restore",
                 ["workspace-switch"] = "gnome-workspace-switch",
                 resize = "gnome-resize",
-            },
-            frame = {
-                mode = "auto",
-                renderer = "bingux",
-                extents = { 36, 0, 0, 0 },
             },
             corners = {
                 mode = "force",
@@ -254,8 +244,8 @@ end
 
 -- `gnoblin.snapshot().window_rules` is empty inside the event handler, so the list is
 -- rebuilt from this module's own rules. Another file's rules would be dropped by that; the
--- only one today is the minimal native frame rule of the default init.lua, which the
--- frame rule above overrides for every window anyway.
+-- only one today is the minimal native rule of the default init.lua, which the rules
+-- above override for every window anyway.
 local function apply_edges(scheme)
     local rules = {}
     for _, rule in ipairs(window_rules) do

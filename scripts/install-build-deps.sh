@@ -18,7 +18,7 @@ case "$distro" in
         # search configuration, so they must be present when the prefix is installed.
         dnf -y --setopt=install_weak_deps=False install \
             appstream cargo clang cmake cli11-devel curl desktop-file-utils gcc gcc-c++ git glib2-devel \
-            gstreamer1-devel gstreamer1-plugins-base-devel gtk4-devel jemalloc-devel libadwaita-devel \
+            gstreamer1-devel gstreamer1-plugins-base-devel gtk4-devel jemalloc-devel \
             libarchive-devel libdrm-devel libei-devel libinput-devel libseat-devel libxcb-devel \
             libxkbcommon-devel make mesa-libEGL-devel mesa-libGL-devel mesa-libgbm-devel ninja-build \
             pam-devel pipewire-devel pkgconf-pkg-config poppler-glib-devel polkit-devel \
@@ -38,7 +38,7 @@ case "$distro" in
         apt-get install -y -qq --no-install-recommends -t trixie-backports rustc cargo curl ca-certificates
         apt-get install -y -qq --no-install-recommends \
             appstream binutils build-essential clang cmake desktop-file-utils git \
-            libadwaita-1-dev libarchive-dev libcairo2-dev libcli11-dev libclang-dev libdrm-dev libegl-dev \
+            libarchive-dev libcairo2-dev libcli11-dev libclang-dev libdrm-dev libegl-dev \
             libei-dev libfontconfig-dev libfreetype-dev libgbm-dev libgl-dev libglib2.0-dev \
             libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libgtk-4-dev libinput-dev \
             libjemalloc-dev libpam0g-dev libpipewire-0.3-dev libpoppler-glib-dev libpolkit-agent-1-dev \
@@ -52,7 +52,7 @@ case "$distro" in
     arch)
         pacman -Syu --noconfirm --needed \
             appstream base-devel cargo clang cli11 cmake curl desktop-file-utils git glib2 gst-plugins-base \
-            gstreamer gtk4 jemalloc libadwaita libarchive libdrm libei libinput libpulse \
+            gstreamer gtk4 jemalloc libarchive libdrm libei libinput libpulse \
             libxcb libxkbcommon mesa ninja pam pipewire pkgconf poppler-glib polkit python qt6-base \
             qt6-declarative qt6-shadertools qt6-svg qt6-tools qt6-wayland seatd spirv-tools \
             systemd-libs util-linux wayland wayland-protocols wl-clipboard xdg-utils cairo fontconfig \

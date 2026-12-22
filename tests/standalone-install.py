@@ -18,7 +18,6 @@ BUILD_OUTPUTS = (
     "wayland-sync/libbinguxwaylandsync.so",
     "bingux-audio-meter",
     "bingux-image-clipboard",
-    "bingux-frame",
     "bingux-shell/quickshell/src/bingux-shell",
     "bingux-shell.sxa",
     "cargo/release/bingux-searchd",
@@ -158,7 +157,7 @@ class InstallTest(unittest.TestCase):
                 ],
                 check=True,
             )
-            for name in ("binguxctl", "bingux-frame"):
+            for name in ("binguxctl",):
                 launcher = stage / "usr/bin" / name
                 self.assertTrue(launcher.stat().st_mode & 0o111)
                 subprocess.run(["sh", "-n", str(launcher)], check=True)
@@ -208,11 +207,6 @@ class InstallTest(unittest.TestCase):
             self.assertIn('["ext-background-effect-v1"] = true', integration)
             self.assertIn('layer = "^bingux-capture$"', integration)
             self.assertIn('layer = "^bingux-capture-controls$"', integration)
-            self.assertIn(
-                'bingux = { "/usr/libexec/bingux/bingux-frame", "--compact" }',
-                integration,
-            )
-            self.assertIn('mode = "auto"', integration)
             self.assertIn('["remove-csd"] = true', integration)
             self.assertTrue((stage / "usr/lib/bingux/qml/Bingux/Text/qmldir").is_file())
             self.assertTrue((stage / "usr/lib/bingux/qml/Bingux/Effects/libbinguxeffects.so").is_file())
@@ -432,11 +426,6 @@ class InstallTest(unittest.TestCase):
             self.assertTrue((prefix / "lib/bingux/bingux-shell.sxa").is_file())
             self.assertTrue((prefix / "share/gnoblin/conf.d/bingux.lua").is_file())
             user_integration = (prefix / "share/gnoblin/conf.d/bingux.lua").read_text()
-            self.assertIn(
-                f'bingux = {{ "{prefix}/libexec/bingux/bingux-frame", "--compact" }}',
-                user_integration,
-            )
-            self.assertIn('mode = "auto"', user_integration)
             self.assertIn('["remove-csd"] = true', user_integration)
             init = config / "gnoblin/init.lua"
             dropin = config / "gnoblin/conf.d/bingux.lua"
@@ -447,9 +436,6 @@ class InstallTest(unittest.TestCase):
             launcher = home / ".local/bin/bingux"
             self.assertTrue(launcher.is_symlink())
             self.assertEqual(launcher.resolve(), (prefix / "bin/bingux").resolve())
-            frame_command = home / ".local/bin/bingux-frame"
-            self.assertTrue(frame_command.is_symlink())
-            self.assertEqual(frame_command.resolve(), (prefix / "bin/bingux-frame").resolve())
             self.assertTrue((home / ".local/bin/bingux-uninstall").is_symlink())
             unit = config / "systemd/user/bingux.service"
             self.assertTrue(unit.is_symlink())
@@ -470,7 +456,6 @@ class InstallTest(unittest.TestCase):
             )
             self.assertFalse(prefix.exists())
             self.assertFalse(launcher.exists())
-            self.assertFalse(frame_command.exists())
             self.assertFalse((home / ".local/bin/bingux-uninstall").exists())
             self.assertFalse(unit.exists())
             self.assertFalse((config / "bingux").exists())
