@@ -58,6 +58,10 @@ pub struct GnoblinStage {
     nodes: HashMap<Nid, (Node, Option<Subscription>)>,
     /// The ids of the nodes in `nodes` that have not been reported gone, which the compositor's destruction callback reads.
     ours: Rc<RefCell<HashSet<u64>>>,
+    /// For each id, how many destruction callbacks the host asked for itself and has not heard yet. The compositor gives the ids
+    /// of destroyed nodes to the nodes made next and tells of a destruction later, so a callback may come when the id is a new
+    /// node's: it names the node the host destroyed, and is not a report that the new one left.
+    silenced: Rc<RefCell<HashMap<u64, u32>>>,
     /// What names this plugin's nodes in the compositor, so that no other plugin's node has the same name.
     owner: String,
     grabs: HashMap<u64, Subscription>,
@@ -101,10 +105,28 @@ impl GnoblinStage {
         }
         // A node of ours that leaves the tree without our asking (its parent went, the compositor removed it) is reported once.
         let ours: Rc<RefCell<HashSet<u64>>> = Rc::new(RefCell::new(HashSet::new()));
+        let silenced: Rc<RefCell<HashMap<u64, u32>>> = Rc::new(RefCell::new(HashMap::new()));
         for class in ["buffer", "node", "view"] {
-            let (events, wake, ours) = (Rc::clone(&events), Rc::clone(&wake), Rc::clone(&ours));
+            let (events, wake, ours, silenced) = (
+                Rc::clone(&events),
+                Rc::clone(&wake),
+                Rc::clone(&ours),
+                Rc::clone(&silenced),
+            );
             host.on_node_destroyed(class, move |_, node| {
-                if ours.borrow().contains(&node.id().0) {
+                let id = node.id().0;
+                {
+                    let mut silenced = silenced.borrow_mut();
+                    if let Some(heard) = silenced.get_mut(&id) {
+                        // The host destroyed this one itself: this is its destruction, not the departure of a node made since.
+                        *heard -= 1;
+                        if *heard == 0 {
+                            silenced.remove(&id);
+                        }
+                        return;
+                    }
+                }
+                if ours.borrow().contains(&id) {
                     push(Event::NodeGone(nid(node.id())), &events, &wake);
                 }
             })?;
@@ -158,6 +180,7 @@ impl GnoblinStage {
             wake,
             nodes: HashMap::new(),
             ours,
+            silenced,
             owner,
             grabs: HashMap::new(),
             next_grab: 1,
@@ -388,8 +411,13 @@ impl Stage for GnoblinStage {
             if let Some(subscription) = subscription {
                 let _ = subscription.unsubscribe();
             }
+            let id = node.id().0;
             match node.destroy() {
                 Err(error) if error.kind() == ErrorKind::NoSuchNode => Ok(()),
+                Ok(()) => {
+                    *self.silenced.borrow_mut().entry(id).or_insert(0) += 1;
+                    Ok(())
+                }
                 other => other.map_err(|e| fail("destroy", e)),
             }
         })
