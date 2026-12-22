@@ -14,7 +14,25 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use bingux_switcher_wire::Hold;
+/// The modifier a chord holds: the switcher stays open while it is down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    Alt,
+    Super,
+}
+
+/// The chords, each with the modifier it holds and the direction it goes: `Alt+Tab` and `Super+Tab` forward, the same with
+/// Shift backward (`WindowSwitcher.qml:380-405`). A chord is matched by the keysym the keymap gives the key with the modifiers
+/// down, so a layout whose Shift+Tab is `ISO_Left_Tab` (the US layout) needs that spelling, and one whose Shift+Tab is still
+/// `Tab` needs the plain one; the two are never both true of one keyboard.
+pub const CHORDS: [(&str, Hold, i32); 6] = [
+    ("Alt+Tab", Hold::Alt, 1),
+    ("Alt+Shift+Tab", Hold::Alt, -1),
+    ("Alt+Shift+ISO_Left_Tab", Hold::Alt, -1),
+    ("Super+Tab", Hold::Super, 1),
+    ("Super+Shift+Tab", Hold::Super, -1),
+    ("Super+Shift+ISO_Left_Tab", Hold::Super, -1),
+];
 
 const ESCAPE: u32 = 0xff1b;
 const RETURN: u32 = 0xff0d;

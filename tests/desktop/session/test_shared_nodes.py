@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from bxdesktop import Session
 from bxdesktop.imaging import Screenshot
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -29,8 +29,8 @@ TOOLS, TOASTS = "window-tools", "bingux-notifications"
 
 @pytest.fixture
 def start(request, plugin_stack, artifact_root):
-    tools = plugin_stack.shell_binary("bingux-shell-window-tools")
-    toasts = plugin_stack.shell_binary("bingux-shell-notifications")
+    tools = plugin_stack.shell_plugin("bingux-shell-window-tools")
+    toasts = plugin_stack.shell_plugin("bingux-shell-notifications")
     if tools is None or toasts is None:
         pytest.skip(
             "the window tools and the notifications plugin are not built: `cargo build --manifest-path shell/Cargo.toml`"
@@ -43,8 +43,8 @@ def start(request, plugin_stack, artifact_root):
             plugins=(
                 Block("window-menu", switch=False),
                 Block("alerts", switch=False),
-                program_plugin(TOOLS, tools),
-                program_plugin(TOASTS, toasts),
+                native_plugin(TOOLS, tools),
+                native_plugin(TOASTS, toasts),
             ),
             blocks=(Block("notification-toasts", switch=False),),
         )

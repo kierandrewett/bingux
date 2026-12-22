@@ -91,7 +91,7 @@ Configuration (`config.kdl`):
 
 ```kdl
 osd {
-    path "/path/to/bingux-shell-osd"
+    path "/path/to/libbingux_shell_osd.so"
     dock-clearance 104   // logical pixels from the bottom edge to the top of the dock
 }
 ```

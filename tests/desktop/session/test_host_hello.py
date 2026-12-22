@@ -8,7 +8,11 @@ The contract tests (`shell/host/tests/contract.rs`) say what the host writes to 
 does with it. The colours are the theme's, so the checks compare screenshots with each other and not with fixed colours.
 """
 
+import time
+
 import pytest
+from bxdesktop import Session
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -132,12 +136,16 @@ def test_the_arrow_keys_home_end_and_enter_work_in_the_menu(plugin_desktop):
     assert first.changed_fraction(idle, MENU_BOX, tolerance=3) > 0.002, "Down highlights the first row"
     desktop.key("Down")
     second = desktop.settled(MENU_BOX)
-    assert second.changed_fraction(first, MENU_BOX, tolerance=3) > 0.002, "Down again moves the highlight to the next row"
+    assert second.changed_fraction(first, MENU_BOX, tolerance=3) > 0.002, (
+        "Down again moves the highlight to the next row"
+    )
     desktop.key("End")
     last = desktop.settled(MENU_BOX)
     assert last.changed_fraction(second, MENU_BOX, tolerance=3) > 0.002, "End goes to the last row"
     desktop.key("Home")
-    assert desktop.settled(MENU_BOX).changed_fraction(first, MENU_BOX, tolerance=3) < 0.002, "Home goes back to the first row"
+    assert desktop.settled(MENU_BOX).changed_fraction(first, MENU_BOX, tolerance=3) < 0.002, (
+        "Home goes back to the first row"
+    )
     desktop.key("Up")
     wrapped = desktop.settled(MENU_BOX)
     assert wrapped.changed_fraction(first, MENU_BOX, tolerance=3) > 0.002, "Up from the first row leaves it"
@@ -153,7 +161,9 @@ def test_enter_chooses_the_highlighted_row_and_closes_the_menu(plugin_desktop):
     assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) > 0.5
     desktop.key("Down")
     desktop.key("Return")
-    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) < 0.01, "Enter chooses the row and the menu closes"
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) < 0.01, (
+        "Enter chooses the row and the menu closes"
+    )
 
 
 def test_the_session_logged_no_error_about_the_plugin(plugin_desktop):
@@ -161,3 +171,63 @@ def test_the_session_logged_no_error_about_the_plugin(plugin_desktop):
     log = plugin_desktop.tail("gnoblin.log", 100000)
     assert "event handler panicked" not in log, "a handler of the bingux-ui tree panicked (the guard caught it)"
     assert "[ui-blocking]" not in log, "bingux-ui blocked the plugin's thread"
+
+
+@pytest.fixture
+def own_desktop(request, plugin_stack, artifact_root, host_before):
+    """A session of its own, for the tests that make the plugin panic, so the shared session's log stays clean."""
+    hello = plugin_stack.shell_plugin("bingux-shell-hello")
+    if hello is None:
+        pytest.skip("bingux-shell-hello is not built")
+    config = SessionConfig(
+        renderer=request.config.getoption("--renderer"),
+        plugins=(Block("safe-areas", switch=True), native_plugin("hello", hello)),
+    )
+    session = Session(
+        plugin_stack,
+        artifact_root / "plugins-panic",
+        name="plugins-panic",
+        gpu=request.config.getoption("--gpu"),
+        desktop="plugins",
+        config=config,
+        services=(),
+    )
+    session.start()
+    yield session
+    session.stop()
+    session.assert_ended()
+
+
+def hello_state(desktop):
+    rows = desktop._gnoblin_json("plugin", "list")
+    return next((row for row in rows if row["name"] == "hello"), {}).get("state")
+
+
+def test_a_panic_in_a_callback_and_in_the_middle_of_a_turn_is_contained(own_desktop):
+    """Gnoblin catches a Rust panic of a plugin callback and delivers the next event; the host's turn is such a callback, so a panic
+    in a render leaves the shell working: the plugin keeps running, the compositor stays up, and the bar and its menu still work."""
+    desktop = own_desktop
+    desktop.wait_until(lambda: hello_state(desktop) == "running", 30, "hello to run")
+    desktop.wait_until(lambda: spread(desktop.capture().region(BUTTON_BOX)) > 20, 20, "the button to be drawn")
+    desktop.gnoblinctl("plugin", "call", "hello::panic", check=False)
+    assert hello_state(desktop) == "running", "a panic in an export's callback does not stop the plugin"
+    desktop.gnoblinctl("plugin", "call", "hello::panic-in-render")
+    desktop.move(400, 300)
+    idle = desktop.settled(BUTTON_BOX)
+    desktop.move(*BUTTON_CENTRE)  # the hover asks for a frame, and its render panics
+    time.sleep(1.0)
+    log = desktop.tail("gnoblin.log", 100000)
+    assert "asked for by hello::panic-in-render" in log, "the panic was logged"
+    assert "asked for by hello::panic" in log
+    assert hello_state(desktop) == "running", "a panic in the middle of a turn does not stop the plugin"
+    assert desktop.alive
+    desktop.move(400, 300)
+    desktop.move(*BUTTON_CENTRE)
+    lit = desktop.settled(BUTTON_BOX)
+    assert lit.changed_fraction(idle, BUTTON_BOX, tolerance=3) > 0.002, (
+        "the next frames are drawn: the pointer lights the button"
+    )
+    before = desktop.settled(MENU_BOX)
+    desktop.click(*BUTTON_CENTRE)
+    assert desktop.settled(MENU_BOX).changed_fraction(before, MENU_BOX) > 0.5, "and the menu still opens"
+    desktop.key("Escape")

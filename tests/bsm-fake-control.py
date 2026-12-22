@@ -45,7 +45,6 @@ import math
 import os
 from pathlib import Path
 import struct
-import sys
 import zlib
 
 STAGES = [
@@ -110,13 +109,40 @@ def avatar(inner, outer):
 
 def make_assets(root):
     root = Path(root)
-    png(root / "1000/wallpaper.png", 1280, 800, wallpaper((31, 59, 115), (194, 90, 124), [(300, 250, 420, (255, 190, 120)), (1000, 600, 380, (90, 140, 255))]))
+    png(
+        root / "1000/wallpaper.png",
+        1280,
+        800,
+        wallpaper((31, 59, 115), (194, 90, 124), [(300, 250, 420, (255, 190, 120)), (1000, 600, 380, (90, 140, 255))]),
+    )
     png(root / "1000/avatar.png", 128, 128, avatar((255, 214, 150), (190, 90, 60)))
-    png(root / "1001/wallpaper.png", 1280, 800, wallpaper((20, 60, 50), (210, 130, 50), [(900, 200, 450, (255, 230, 150)), (200, 650, 400, (60, 200, 150))]))
-    png(root / "1002/wallpaper.png", 1280, 800, wallpaper((70, 40, 110), (230, 150, 190), [(640, 300, 500, (255, 255, 255))]))
+    png(
+        root / "1001/wallpaper.png",
+        1280,
+        800,
+        wallpaper((20, 60, 50), (210, 130, 50), [(900, 200, 450, (255, 230, 150)), (200, 650, 400, (60, 200, 150))]),
+    )
+    png(
+        root / "1002/wallpaper.png",
+        1280,
+        800,
+        wallpaper((70, 40, 110), (230, 150, 190), [(640, 300, 500, (255, 255, 255))]),
+    )
 
 
-def account(uid, name, display, availability, accent, scheme="dark", clock="24h", session=None, wallpaper_rev=1, picture=True, root=""):
+def account(
+    uid,
+    name,
+    display,
+    availability,
+    accent,
+    scheme="dark",
+    clock="24h",
+    session=None,
+    wallpaper_rev=1,
+    picture=True,
+    root="",
+):
     base = f"{root}/{uid}"
     return {
         "uid": uid,
@@ -139,13 +165,38 @@ class Server:
         self.args = args
         self.assets = os.path.abspath(args.assets)
         self.revision = 0
-        self.mode = {"mode": "unlock", "session": "s0000000a", "uid": args.unlock_uid} if args.mode == "unlock" else {"mode": "login"}
+        self.mode = (
+            {"mode": "unlock", "session": "s0000000a", "uid": args.unlock_uid}
+            if args.mode == "unlock"
+            else {"mode": "login"}
+        )
         self.selected = args.unlock_uid if args.mode == "unlock" else 1000
         pictures = not args.no_pictures
         self.users = {
-            1000: account(1000, "alex", "Alex Morgan", "running_locked", "#3584e4", session="s0000000a", picture=pictures, root=self.assets),
-            1001: account(1001, "sam", "Sam Rivera", "not_signed_in", "#e66100", clock="12h", picture=pictures, root=self.assets),
-            1002: account(1002, "robin", "Robin Chen", "not_signed_in", "#26a269", scheme="light", clock="12h", picture=pictures, root=self.assets),
+            1000: account(
+                1000,
+                "alex",
+                "Alex Morgan",
+                "running_locked",
+                "#3584e4",
+                session="s0000000a",
+                picture=pictures,
+                root=self.assets,
+            ),
+            1001: account(
+                1001, "sam", "Sam Rivera", "not_signed_in", "#e66100", clock="12h", picture=pictures, root=self.assets
+            ),
+            1002: account(
+                1002,
+                "robin",
+                "Robin Chen",
+                "not_signed_in",
+                "#26a269",
+                scheme="light",
+                clock="12h",
+                picture=pictures,
+                root=self.assets,
+            ),
             1003: account(1003, "dana", "Dana Frost", "unavailable", "#c64600", root=self.assets),
         }
         if args.mode == "login":
@@ -280,7 +331,9 @@ class Server:
         )
 
     def result(self, ok, code=None, message=""):
-        self.send({"type": "auth_result", "challenge_id": self.challenge["id"], "ok": ok, "code": code, "message": message})
+        self.send(
+            {"type": "auth_result", "challenge_id": self.challenge["id"], "ok": ok, "code": code, "message": message}
+        )
         self.challenge = None
 
     def end_conversation_op(self, phase):
@@ -303,12 +356,21 @@ class Server:
         elif kind in ("select_user", "begin_auth") and asyncio.get_running_loop().time() < self.busy_until:
             # A lock or switch fade is running: bsm refuses with busy.
             self.log("busy_" + kind)
-            self.send({"type": "error", "request_id": message.get("request_id"), "code": "busy", "message": "a transition is running"})
+            self.send(
+                {
+                    "type": "error",
+                    "request_id": message.get("request_id"),
+                    "code": "busy",
+                    "message": "a transition is running",
+                }
+            )
         elif kind == "select_user":
             uid = message.get("uid")
             self.log("select_user", uid=uid)
             if uid not in self.users:
-                self.send({"type": "error", "request_id": None, "code": "invalid_account", "message": "no such account"})
+                self.send(
+                    {"type": "error", "request_id": None, "code": "invalid_account", "message": "no such account"}
+                )
                 return
             self.selected = uid
             self.challenge = None
@@ -318,22 +380,44 @@ class Server:
             uid = message.get("uid")
             self.log("begin_auth", uid=uid, intent=message.get("intent"))
             if uid not in self.users:
-                self.send({"type": "error", "request_id": message.get("request_id"), "code": "invalid_account", "message": "no such account"})
+                self.send(
+                    {
+                        "type": "error",
+                        "request_id": message.get("request_id"),
+                        "code": "invalid_account",
+                        "message": "no such account",
+                    }
+                )
                 return
             if uid != self.selected:
                 # Like the real manager: begin_auth must name the selected account.
-                self.send({"type": "error", "request_id": message.get("request_id"), "code": "stale_generation", "message": "not the selected account"})
+                self.send(
+                    {
+                        "type": "error",
+                        "request_id": message.get("request_id"),
+                        "code": "stale_generation",
+                        "message": "not the selected account",
+                    }
+                )
                 return
             if self.progress is not None and self.progress["failure"] is not None:
                 # Signing in again after a failed launch starts from a clean slate.
                 self.progress = None
                 self.push_snapshot()
-            self.challenge = {"id": self.next_challenge, "uid": uid, "intent": message.get("intent"), "step": "password", "request": message.get("request_id")}
+            self.challenge = {
+                "id": self.next_challenge,
+                "uid": uid,
+                "intent": message.get("intent"),
+                "step": "password",
+                "request": message.get("request_id"),
+            }
             self.next_challenge += 1
             if self.conversation_op is None:
                 # BeginAuth opens an operation that stays `authorising` until the
                 # conversation ends: the greeter must not read it as a running fade.
-                kind_name = {"unlock": "unlock_slide_up", "switch": "switch_user"}.get(message.get("intent"), "new_login_fade")
+                kind_name = {"unlock": "unlock_slide_up", "switch": "switch_user"}.get(
+                    message.get("intent"), "new_login_fade"
+                )
                 self.operation = self.next_operation
                 self.next_operation += 1
                 self.conversation_op = (self.operation, kind_name)
@@ -459,7 +543,11 @@ class Server:
             self.selected = c["uid"]
             self.push_snapshot()
         elif name == "mode":
-            self.mode = {"mode": "unlock", "session": "s0000000a", "uid": c["uid"]} if c["mode"] == "unlock" else {"mode": "login"}
+            self.mode = (
+                {"mode": "unlock", "session": "s0000000a", "uid": c["uid"]}
+                if c["mode"] == "unlock"
+                else {"mode": "login"}
+            )
             if c["mode"] == "unlock":
                 self.selected = c["uid"]
             self.push_snapshot()

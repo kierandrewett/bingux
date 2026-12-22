@@ -9,7 +9,9 @@ import tempfile
 import time
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--audio", action="store_true", help="Record system audio, microphone, and both for three seconds each")
+parser.add_argument(
+    "--audio", action="store_true", help="Record system audio, microphone, and both for three seconds each"
+)
 args = parser.parse_args()
 folder = tempfile.mkdtemp(prefix="bingux-capture-proof-")
 backend = Path(__file__).resolve().parents[1] / "shell/bingux/capture_backend.py"
@@ -27,6 +29,7 @@ jobs = iter(
     ]
 )
 stop_at = None
+hovered_at = 0
 job = None
 
 

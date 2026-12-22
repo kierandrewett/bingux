@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image
 
 COLOURS = {"red": (230, 30, 30), "green": (30, 200, 60), "blue": (40, 70, 235)}
@@ -43,28 +43,25 @@ done
 
 
 def start(stack: Stack, out: Path, renderer: str, scale: float, name: str) -> Session:
-    program = stack.shell_binary("bingux-shell-switcher")
-    keys = stack.shell_library("bingux_switcher_keys")
-    assert program is not None and keys is not None, "build the switcher and set BINGUX_SHELL_TARGET"
+    plugin = stack.shell_plugin("bingux-shell-switcher")
+    assert plugin is not None, "build the switcher and set BINGUX_SHELL_TARGET"
     config = SessionConfig(
         renderer=renderer,
         plugins=(
             Block("window-switcher", switch=False),
             Block("window-menu", switch=False),
             Block("alerts", switch=False),
-            program_plugin("switcher-keys", keys),
-            program_plugin("switcher", program),
+            native_plugin("switcher", plugin),
         ),
     )
     session = Session(stack, out / f"session-{name}", name=name, desktop="plugins", config=config, services=())
     session.start()
     session.wait_until(
-        lambda: all(
-            any(row["name"] == plugin and row["state"] == "running" for row in session._gnoblin_json("plugin", "list"))
-            for plugin in ("switcher", "switcher-keys")
+        lambda: any(
+            row["name"] == "switcher" and row["state"] == "running" for row in session._gnoblin_json("plugin", "list")
         ),
         30,
-        "the switcher's plugins",
+        "the switcher plugin",
     )
     output = session._objects("output")[0]["id"]
     session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", f"scale={scale}")

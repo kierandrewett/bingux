@@ -31,7 +31,6 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
-import tempfile
 import threading
 import time
 
@@ -134,9 +133,20 @@ class Qmp:
                 self._changed.wait(remaining)
 
 
-
 class Vm:
-    def __init__(self, work, *, iso=None, disk=None, uefi=True, memory=None, serial=False, vars_path=None, record=None, pointer=False):
+    def __init__(
+        self,
+        work,
+        *,
+        iso=None,
+        disk=None,
+        uefi=True,
+        memory=None,
+        serial=False,
+        vars_path=None,
+        record=None,
+        pointer=False,
+    ):
         """`record`: directory for flow.mp4, timeline.json and frame-events.jsonl.
 
         Without it the recording goes to the work directory, which the caller removes.

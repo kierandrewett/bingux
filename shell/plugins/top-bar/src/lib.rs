@@ -1,4 +1,4 @@
-//! `top-bar`: the top bar of the Bingux shell and the popups it owns, as a Gnoblin program plugin.
+//! `top-bar`: the top bar of the Bingux shell and the popups it owns, as a native Gnoblin plugin.
 //!
 //! ```kdl
 //! top-bar {
@@ -37,3 +37,9 @@ pub mod wire;
 pub mod words;
 
 pub use plugin::run;
+
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+#[gnoblin::main]
+fn entry(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
+    run(g)
+}

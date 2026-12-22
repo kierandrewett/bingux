@@ -39,13 +39,13 @@ Facts of each, from the QML:
 
 ## The plugin
 
-`shell/plugins/window-tools` is one program plugin. Turn Gnoblin's `window-menu` and `alerts` off, or two of each answer:
+`shell/plugins/window-tools` is one native plugin. Turn Gnoblin's `window-menu` and `alerts` off, or two of each answer:
 
 ```kdl
 window-menu false
 alerts false
 window-tools {
-    path "/path/to/bingux-shell-window-tools"
+    path "/path/to/libbingux_shell_window_tools.so"
 }
 ```
 

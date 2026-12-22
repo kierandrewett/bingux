@@ -1,6 +1,6 @@
 [package]
 name = "bingux-shell-osd"
-description = "The on-screen display of the Bingux shell (volume, microphone, brightness and status cards), as a Gnoblin program plugin."
+description = "The on-screen display of the Bingux shell (volume, microphone, brightness and status cards), as a native Gnoblin plugin."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,10 +10,7 @@ publish = false
 [lib]
 name = "bingux_shell_osd"
 path = "src/lib.rs"
-
-[[bin]]
-name = "bingux-shell-osd"
-path = "src/main.rs"
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bingux-shell-host = { path = "../../host", features = ["embed"] }

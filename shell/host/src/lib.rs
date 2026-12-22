@@ -14,7 +14,7 @@
 //!   every surface shows its first frame.
 //! - [`Content`]: the seam to a renderer. The bingux-ui embed root implements it; [`Placeholder`] is a stand-in.
 //! - [`follow`] (`embed`): the surfaces take the desktop's colour scheme and accent as they change, with no restart.
-//! - [`start`]: the entry point of a program plugin; [`GnoblinStage`] is the [`Stage`] it runs on, and the tests run the same
+//! - [`start`]: the entry point of a native plugin, with [`on_shutdown`] and [`Worker`] for what must end with its generation; [`GnoblinStage`] is the [`Stage`] it runs on, and the tests run the same
 //!   [`Shell`] on Gnoblin's test compositor.
 //!
 //! The crate names no Freya type and no Skia type: a renderer arrives as a [`Content`].
@@ -36,6 +36,8 @@ pub mod ready;
 mod run;
 pub mod shell;
 pub mod stage;
+pub mod timing;
+pub mod worker;
 
 pub use blur::Blur;
 pub use content::{Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase};
@@ -45,9 +47,10 @@ pub use late_waker::LateWaker;
 pub use look::{Border, Caps, Look, Shadow};
 pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
-pub use run::start;
+pub use run::{on_shutdown, start};
 pub use shell::{
     Band, Factory, Handle, Hooks, Motion, Outputs, PopupId, PopupMotion, PopupSpec, Shell,
     SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
 };
 pub use stage::{Nid, OutputInfo, Rgba, Stage};
+pub use worker::{JOIN_WAIT, Stop, Worker, join_within};

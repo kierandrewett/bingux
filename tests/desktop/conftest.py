@@ -10,7 +10,7 @@ import pytest
 
 from bxdesktop import Session, Stack, StackUnavailable
 from bxdesktop.hostguard import HostSnapshot
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from bxdesktop.session import RENDERERS
 
 REPO = Path(__file__).resolve().parents[2]
@@ -136,14 +136,14 @@ def plugin_desktop(request, plugin_stack, artifact_root, host_before):
     Its menu has the plugin's default eight rows (about 220x310 logical pixels). `blur` is a bundled plugin that is on without
     a block; `safe-areas` is opt-in and makes windows keep clear of the room the bar reserves.
     """
-    hello = plugin_stack.shell_binary("bingux-shell-hello")
+    hello = plugin_stack.shell_plugin("bingux-shell-hello")
     if hello is None:
         pytest.skip(
             "bingux-shell-hello is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
         )
     config = SessionConfig(
         renderer=request.config.getoption("--renderer"),
-        plugins=(Block("safe-areas", switch=True), program_plugin("hello", hello)),
+        plugins=(Block("safe-areas", switch=True), native_plugin("hello", hello)),
     )
     session = Session(
         plugin_stack,

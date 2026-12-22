@@ -15,7 +15,7 @@ import time
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -32,7 +32,7 @@ INTERFACE = "org.gnome.desktop.interface"
 @pytest.fixture
 def start(request, plugin_stack, artifact_root):
     """A function that starts a session with the `hello` plugin; every session it made is stopped afterwards."""
-    hello = plugin_stack.shell_binary("bingux-shell-hello")
+    hello = plugin_stack.shell_plugin("bingux-shell-hello")
     if hello is None:
         pytest.skip(
             "bingux-shell-hello is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
@@ -42,7 +42,7 @@ def start(request, plugin_stack, artifact_root):
     def start(env: dict[str, str] | None = None) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(Block("safe-areas", switch=True), program_plugin("hello", hello)),
+            plugins=(Block("safe-areas", switch=True), native_plugin("hello", hello)),
         )
         label = f"appearance-{request.node.name}"
         session = Session(

@@ -41,6 +41,8 @@ struct Seen {
     damage: Option<Vec<[u32; 4]>>,
     /// A frame is due at this time without any input.
     due: Option<Instant>,
+    /// The next render burns this much CPU time first, as a slow paint would.
+    spin: Option<Duration>,
 }
 
 struct Probe {
@@ -96,6 +98,12 @@ impl Content for Probe {
     fn render(&mut self, frame: &mut Frame) -> Damage {
         let mut seen = self.seen.borrow_mut();
         seen.renders += 1;
+        if let Some(spin) = seen.spin.take() {
+            let until = Instant::now() + spin;
+            while Instant::now() < until {
+                std::hint::spin_loop();
+            }
+        }
         for pixel in frame.rows_mut().as_chunks_mut::<4>().0 {
             *pixel = [40, 40, 40, 255];
         }
@@ -1659,6 +1667,25 @@ fn an_output_with_no_size_gets_no_node_and_no_warning() {
             .borrow()
             .iter()
             .all(|(level, _)| *level != Level::Warn)
+    );
+}
+
+// ---- the cost of a turn ------------------------------------------------------------------------------------------------
+
+#[test]
+fn an_idle_turn_is_never_logged() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let before = rig.logs.borrow().len();
+    for _ in 0..5 {
+        rig.turn();
+    }
+    assert_eq!(
+        rig.logs.borrow().len(),
+        before,
+        "nothing is logged by turns that did nothing"
     );
 }
 

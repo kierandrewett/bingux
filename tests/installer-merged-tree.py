@@ -92,16 +92,22 @@ def main():
             output = result.stdout + result.stderr
         except subprocess.TimeoutExpired as expired:
             # The shell runs until killed; the probe has logged by then.
-            output = "".join(part.decode() if isinstance(part, bytes) else part or "" for part in (expired.stdout, expired.stderr))
+            output = "".join(
+                part.decode() if isinstance(part, bytes) else part or "" for part in (expired.stdout, expired.stderr)
+            )
         instances = output.count("PROBE-THEME-INSTANCE")
         base = output.count("PROBE-BASE")
         installer = output.count("PROBE-INSTALLER")
         if "ERROR" in output and "Failed to load configuration" in output:
-            raise SystemExit("probe failed to load:\n" + "\n".join(l for l in output.splitlines() if "ERROR" in l))
+            raise SystemExit(
+                "probe failed to load:\n" + "\n".join(line for line in output.splitlines() if "ERROR" in line)
+            )
         if instances != 1:
             raise SystemExit(f"expected one Theme instance, saw {instances}")
         if base != 1 or installer != 1:
-            raise SystemExit(f"base component ran {base} time(s), installer component {installer} time(s); expected 1 each")
+            raise SystemExit(
+                f"base component ran {base} time(s), installer component {installer} time(s); expected 1 each"
+            )
         print("installer-merged-tree: one Theme instance reached from base and installer code")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

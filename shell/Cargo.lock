@@ -456,6 +456,7 @@ dependencies = [
  "gnoblin-proto",
  "gnoblin-testkit",
  "gnoblin-tree-client",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -491,7 +492,6 @@ name = "bingux-shell-switcher"
 version = "0.1.0"
 dependencies = [
  "bingux-shell-host",
- "bingux-switcher-wire",
  "bingux-ui",
  "gnoblin",
  "gnoblin-proto",
@@ -555,10 +555,6 @@ dependencies = [
  "serde",
  "zbus",
 ]
-
-[[package]]
-name = "bingux-switcher-wire"
-version = "0.1.0"
 
 [[package]]
 name = "bingux-system"
@@ -1884,7 +1880,6 @@ version = "0.2.0-alpha.0"
 source = "git+https://github.com/kierandrewett/gnoblin?rev=05f620cdd581394d86de816caf209b892b8ba8ee#05f620cdd581394d86de816caf209b892b8ba8ee"
 dependencies = [
  "gnoblin-macros",
- "rustix 1.1.6",
 ]
 
 [[package]]

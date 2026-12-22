@@ -8,9 +8,10 @@ license.workspace = true
 publish = false
 workspace = "../../../../shell"
 
-[[bin]]
-name = "bingux-test-panel-emitter"
-path = "src/main.rs"
+[lib]
+name = "bingux_test_panel_emitter"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
 
 [dependencies]
 gnoblin.workspace = true

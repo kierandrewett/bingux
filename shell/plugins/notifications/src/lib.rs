@@ -2,7 +2,7 @@
 //!
 //! ```kdl
 //! notifications {
-//!     path "/path/to/bingux-shell-notifications"
+//!     path "/path/to/libbingux_shell_notifications.so"
 //! }
 //! ```
 //!
@@ -46,15 +46,17 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use bingux_shell_host::{Caps, Rect};
+use bingux_shell_host::{Caps, Rect, Worker};
 use bingux_ui::embed::Appearance;
 use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::hub::{Hub, Out};
 
 thread_local! {
-    /// The plugin's hub: a program plugin has one thread.
+    /// The plugin's hub: every native plugin shares one thread, but each library has its own thread-locals.
     static ACTIVE: RefCell<Option<Rc<Hub>>> = const { RefCell::new(None) };
+    /// The thread that follows the do-not-disturb key: dropped when the generation retires.
+    static DND: RefCell<Option<Worker>> = const { RefCell::new(None) };
 }
 
 /// The hub of this plugin, if it started.
@@ -86,6 +88,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let session = format!("{}-{}", std::process::id(), clock::now_ms());
     let hub = Hub::new(&session, live.clone(), appearance);
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&hub)));
+    bingux_shell_host::on_shutdown(|| {
+        DND.with(|dnd| dnd.borrow_mut().take());
+        ACTIVE.with(|active| active.borrow_mut().take());
+    });
     let installing = Rc::clone(&hub);
     bingux_shell_host::start(g, move |shell| {
         let caps = Caps::read(shell.stage());
@@ -107,7 +113,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         );
     }
     exports(g)?;
-    service::dnd::watch(g);
+    DND.with(|dnd| *dnd.borrow_mut() = service::dnd::watch(g));
     Ok(())
 }
 
@@ -288,4 +294,10 @@ pub fn emit(g: &gnoblin::Host, out: &Out) {
             &format!("notifications: an event could not be sent: {error}"),
         );
     }
+}
+
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+#[gnoblin::main]
+fn entry(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
+    run(g)
 }
