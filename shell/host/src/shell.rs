@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use crate::content::{Attach, Content, Cursor, Damage, Frame, Input};
 use crate::curve::Curve;
 use crate::input::InputState;
+use crate::inset::Insets;
 use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
@@ -115,6 +116,10 @@ pub struct SurfaceSpec {
     /// in the frame's own pixels. [`Attach::origin`] stays in global pixels. It is chosen when the surface is made: it may
     /// change but not appear or go (see [`Handle::set_surface_clip`]).
     pub clip: Option<Margin>,
+    /// Whether the surface keeps to the remaining desktop area: it is laid out in its output less what [`Handle::set_output_insets`]
+    /// says is covered (a bar narrower beside a sidebar, a dock or a card centred in what is left), with its anchor, size and margin
+    /// read in that area. Its room reserved with the compositor does not change.
+    pub inset: bool,
 }
 
 impl SurfaceSpec {
@@ -133,6 +138,7 @@ impl SurfaceSpec {
             cover: false,
             draws: true,
             clip: None,
+            inset: false,
         }
     }
 }
@@ -391,6 +397,9 @@ enum Request {
         surface: SurfaceId,
         edge: Option<Edge>,
     },
+    OutputInsets {
+        connector: String,
+    },
     GrabPointer(Nid),
     ReleasePointer,
     Repaint(Nid),
@@ -434,6 +443,8 @@ struct Queue {
     wake: Option<QueueWake>,
     /// The outputs as the shell last read them, for [`Handle::output`].
     outputs: Vec<OutputInfo>,
+    /// What each output has covered, by connector, for [`Handle::output_insets`].
+    insets: BTreeMap<String, Insets>,
 }
 
 /// The way from a content back to the host. Clone it freely; it is for the plugin thread.
@@ -457,6 +468,7 @@ impl Handle {
                 next_popup: 1,
                 wake: None,
                 outputs: Vec::new(),
+                insets: BTreeMap::new(),
             })),
             caps: Rc::new(std::cell::Cell::new(Caps::default())),
         }
@@ -602,6 +614,37 @@ impl Handle {
     /// [`set_reserved`](Self::set_reserved)'s, or what the surface's size says.
     pub fn set_surface_exclusive(&self, surface: SurfaceId, edge: Option<Edge>) {
         self.push(Request::SurfaceExclusive { surface, edge });
+    }
+
+    /// Tells the host how much of the output `connector` is covered at each side: the surfaces made with
+    /// [`SurfaceSpec::inset`] move into what is left. Nothing is made again; the nodes move and the contents are told their new
+    /// size.
+    pub fn set_output_insets(&self, connector: &str, insets: Insets) {
+        {
+            let mut queue = self.queue.borrow_mut();
+            if queue.insets.get(connector).copied().unwrap_or_default() == insets {
+                return;
+            }
+            if insets.none() {
+                queue.insets.remove(connector);
+            } else {
+                queue.insets.insert(connector.to_owned(), insets);
+            }
+        }
+        self.push(Request::OutputInsets {
+            connector: connector.to_owned(),
+        });
+    }
+
+    /// What is covered on the output `connector` now ([`set_output_insets`](Self::set_output_insets)); nothing before the first
+    /// report.
+    pub fn output_insets(&self, connector: &str) -> Insets {
+        self.queue
+            .borrow()
+            .insets
+            .get(connector)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Takes the pointer for `node`'s content until [`release_pointer`](Self::release_pointer): while a button is held on a
@@ -801,6 +844,9 @@ struct Focus {
     grab: Option<(GrabId, Nid)>,
     /// The pointer a content asked to keep ([`Handle::grab_pointer`]).
     pointer: Option<(GrabId, Nid)>,
+    /// The surfaces whose contents wanted the keyboard when the shell last looked: a change gives the seat's focus a new look,
+    /// as an input does, so a surface that comes to want it with no input (a sidebar that opened) has it.
+    wanting: Vec<Nid>,
 }
 
 enum Deadline {
@@ -865,6 +911,7 @@ impl<S: Stage> Shell<S> {
                 keyboard: Keyboard::Free,
                 grab: None,
                 pointer: None,
+                wanting: Vec::new(),
             },
             deadlines: Vec::new(),
             incarnations: BTreeMap::new(),
@@ -1080,6 +1127,17 @@ impl<S: Stage> Shell<S> {
             busy |= self.serve_requests(now);
             self.timing.part(Part::Requests, began);
             busy |= self.paint(now, round == 0);
+            let wanting: Vec<Nid> = self
+                .panes
+                .iter()
+                .filter(|(_, pane)| pane.content.wants_keyboard())
+                .map(|(node, _)| *node)
+                .collect();
+            if wanting != self.focus.wanting {
+                self.focus.wanting = wanting;
+                self.refocus();
+                busy = true;
+            }
             if !busy {
                 break;
             }
@@ -1494,12 +1552,18 @@ impl<S: Stage> Shell<S> {
             let spec = &self.surfaces[index].spec;
             (spec.anchor, spec.size, spec.margin)
         };
-        let rect = place::place(
-            spec_anchor,
-            spec_size,
-            spec_margin,
+        let (inset, output_rect) = (
+            self.surfaces[index].spec.inset,
             Rect::new(output.x, output.y, output.width, output.height),
         );
+        let area = if inset {
+            self.handle
+                .output_insets(&output.connector)
+                .area(output_rect)
+        } else {
+            output_rect
+        };
+        let rect = place::place(spec_anchor, spec_size, spec_margin, area);
         if self.surfaces[index].spec.cover {
             self.ensure_cover(index, output, rect);
             return;
@@ -1516,15 +1580,17 @@ impl<S: Stage> Shell<S> {
             let moved = slot.rect != rect;
             let rescaled = (slot.output_scale - output.scale).abs() > f64::EPSILON;
             let changed = slot.output != *output;
+            let mut frame_moved = false;
             if let Some((frame, placed)) = frame
                 && placed != whole
             {
                 self.place_node(frame, whole);
+                frame_moved = true;
                 if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
                     slot.frame = Some((frame, whole));
                 }
             }
-            if moved {
+            if moved || frame_moved {
                 self.place_node(node, local);
             }
             let scale = self.scale_of(node, output.scale);
@@ -1979,6 +2045,25 @@ impl<S: Stage> Shell<S> {
                     self.set_placement(surface, None, Some(clip));
                 }
                 Request::SurfaceVisible { surface, visible } => self.set_visible(surface, visible),
+                Request::OutputInsets { connector } => {
+                    let live: Vec<OutputInfo> = self
+                        .outputs
+                        .iter()
+                        .filter(|o| {
+                            o.connector == connector && o.enabled && o.width > 0.0 && o.height > 0.0
+                        })
+                        .cloned()
+                        .collect();
+                    for output in &live {
+                        for index in 0..self.surfaces.len() {
+                            if self.surfaces[index].spec.inset
+                                && self.surfaces[index].slots.contains_key(&output.id)
+                            {
+                                self.ensure_slot(index, output);
+                            }
+                        }
+                    }
+                }
                 Request::SurfaceExclusive { surface, edge } => {
                     if let Some(state) = self.surfaces.iter_mut().find(|s| s.id == surface) {
                         state.spec.exclusive = edge;

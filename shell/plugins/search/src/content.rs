@@ -15,7 +15,6 @@ use bingux_shell_host::{
 use bingux_ui::embed::Appearance;
 
 use crate::core::Core;
-use crate::look;
 use crate::model::Key;
 use crate::preview_card::PaneData;
 use crate::ui::{self, Bus, Msg};
@@ -79,7 +78,8 @@ impl Popups {
         let Some(attach) = &self.attach else {
             return;
         };
-        let (look, motion, appearance) = look::menu(&Appearance::default(), caps);
+        let (look, motion, appearance) =
+            bingux_shell_host::embed::menu_look(&Appearance::default(), caps);
         opaque_when_flat(caps);
         let _ = appearance;
         let popups = EmbedPopups::new(attach.handle.clone(), look, motion);

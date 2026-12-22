@@ -117,6 +117,42 @@ pub fn chrome_look(chrome: &bingux_ui::desktop::PopupChrome) -> Look {
     }
 }
 
+/// How a menu's card looks and moves on a renderer with `caps`: the chrome of every menu of the shell, which fades in over 160 ms and
+/// out over 120 ms (`Theme.popupOpenMotion`, `Theme.popupCloseMotion`), with no shadow (the QML's menus set no `windowShadow`). The
+/// renderer without `program` effects has no blur: the card takes the flat palette and every motion is off. The appearance comes
+/// back with the motion setting that follows, for the root that draws the card.
+pub fn menu_look(appearance: &Appearance, caps: &Caps) -> (Look, Option<PopupMotion>, Appearance) {
+    let flat = !caps.program;
+    let mut appearance = appearance.clone();
+    appearance.reduced_motion |= caps.reduced_motion || flat;
+    let accent = bingux_ui::theme::accent_named(&appearance.accent).unwrap_or("blue");
+    let access = bingux_ui::access::Access::current();
+    let tokens = bingux_ui::theme::Tokens::with_access(
+        accent,
+        appearance.scheme,
+        bingux_ui::access::Access {
+            reduced_motion: appearance.reduced_motion,
+            reduce_transparency: flat || access.reduce_transparency,
+            ..access
+        },
+    );
+    let chrome = bingux_ui::desktop::PopupChrome::of(&tokens);
+    let look = Look {
+        shadows: Vec::new(),
+        ..chrome_look(&chrome)
+    };
+    let motion = (chrome.open_ms > 0 || chrome.close_ms > 0).then(|| PopupMotion {
+        seconds: chrome.open_ms as f64 / 1000.0,
+        curve: crate::curve::Curve::OutCubic,
+        slide: 0.0,
+        close: Some((
+            chrome.close_ms as f64 / 1000.0,
+            crate::curve::Curve::OutCubic,
+        )),
+    });
+    (look, motion, appearance)
+}
+
 fn host_cursor(name: &'static str) -> Cursor {
     match name {
         "default" => Cursor::Default,
