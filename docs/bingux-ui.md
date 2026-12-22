@@ -4827,6 +4827,7 @@ controls still work.
 host needed. A list answers its Up and Down keys with it, so the arrows walk its
 rows (the inspector's Accessibility list does).
 `focus::shows_ring(focus)` is the one test for drawing a ring: true only for `Focus::Keyboard`, as CSS `:focus-visible`. A press with the pointer or a touch puts the window in pointer mode, so the control keeps its caret or fill and draws no ring; a key move (Tab, F6, arrows) draws one. Every ring (`FocusRing`, `wrap_ring`) asks it, and a control passes its `visual.focus` to `focusable_invalid` rather than forcing `Focus::Keyboard`. A text field draws its ring for keyboard focus only; `focus/modality_tests.rs` checks both paths.
+One desktop control is an exception, because the QML it ports is: `desk_button` (`ActionButton.qml:37`, `border.width: activeFocus ? 2 : 0`) draws its ring while it has focus however it got it, not only for keyboard focus. A dialog's default button, which `ShellDialogCard.focusDefault` focuses with `forceActiveFocus()`, therefore has its ring on the first frame with no key pressed, and a button that was clicked keeps it. Controls ported from `visualFocus` (`ControlCentreButtonSurface.qml:51`) keep the keyboard-only rule.
 `focus::text_entry_focused()` is true while the focused node is a text input, so app key handlers (calendar's single-letter shortcuts) can leave typed characters to the field.
 
 ## Desktop components
@@ -4867,10 +4868,12 @@ Four rules hold for all of them:
   outside stroke, the three shadow layers, whether the compositor blurs under it, the padding and
   the open and close times as plain numbers, for a host that draws corners, strokes and shadows as
   node effects and lets the tree paint a square fill (`ChromeDraw::Host`). A tree that draws it all
-  uses `ChromeDraw::Tree`. The shadow layers are the QML's numbers (`PopupShadow.qml`); the compositor's node shadow draws the same
-  numbers stronger and wider than Qt's `RectangularShadow`, so a host turns each layer into node parameters with
-  `bingux_shell_host::embed::token_shadow` (opacity x 0.55, blur x 0.6, measured against the reference session's shadow), which
-  `chrome_look` uses. A surface takes its shadow from the token through `chrome_look`, never by copying the layers.
+  uses `ChromeDraw::Tree`. The shadow layers are the QML's numbers (`PopupShadow.qml`); Qt's `RectangularShadow` and the compositor's
+  node shadow draw the same numbers differently (Qt casts from a rectangle shrunk by 0.8 x blur and falls off as a squared
+  smoothstep over 2.1 x blur; the node shadow from the rectangle grown by the spread, as a plain smoothstep), so a host turns each
+  layer into node parameters with `bingux_shell_host::embed::token_shadow` (opacity x 0.83, blur x 1.36, spread lowered by
+  0.59 x blur, fitted to Qt's profile and held by a test), which `chrome_look` uses. A surface takes its shadow from the token
+  through `chrome_look`, never by copying the layers.
 
 ### What the components match
 

@@ -547,3 +547,51 @@ impl Switcher {
         .to_string()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GPU: bingux_shell_host::Caps = bingux_shell_host::Caps {
+        shadow: true,
+        inset_shadow: true,
+        border: true,
+        background: true,
+        program: true,
+        reduced_motion: false,
+    };
+
+    /// `WindowSwitcher.qml:521-541`: a `BackgroundEffect` with the strip's radius (`Theme.cardRadius`, 20), the popup shadow and
+    /// both outlines.
+    #[test]
+    fn the_strip_blurs_behind_it_with_the_card_radius_and_a_popup_shadow_on_a_gpu_renderer() {
+        let look = strip_look(&Appearance::default(), &GPU);
+        assert!(look.blur.is_some());
+        assert_eq!(look.radius, 20.0);
+        assert_eq!(look.shadows.len(), 3);
+        assert_eq!(
+            look.borders.len(),
+            2,
+            "the inner outline and the black stroke outside it"
+        );
+    }
+
+    /// `PopupShadow.qml` is the same item with the same layers on the strip and on the search card, whatever the card's size, so
+    /// the two take the same node shadows: neither surface carries a conversion of its own.
+    #[test]
+    fn the_strip_has_the_shadow_every_popup_card_has() {
+        let tokens = Tokens::new("blue", Appearance::default().scheme, false);
+        let card = chrome_look(&PopupChrome::of(&tokens));
+        assert_eq!(
+            strip_look(&Appearance::default(), &GPU).shadows,
+            card.shadows
+        );
+    }
+
+    #[test]
+    fn the_strip_is_flat_on_the_software_renderer() {
+        let look = strip_look(&Appearance::default(), &bingux_shell_host::Caps::default());
+        assert!(look.blur.is_none());
+        assert!(look.shadows.is_empty());
+    }
+}
