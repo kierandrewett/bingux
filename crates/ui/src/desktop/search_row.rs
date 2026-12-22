@@ -210,10 +210,10 @@ const LABEL: TextStyle = TextStyle {
 /// A featured row's headline: the calculator's answer, 23 px semibold in the accent.
 const ANSWER: TextStyle = TextStyle {
     size: TextSize::Answer,
-    weight: FontWeight::SEMI_BOLD,
     ink: Ink::Desk(DeskPaint::Accent),
     ..DESK_TEXT
-};
+}
+.semibold();
 
 fn lerp(from: f32, to: f32, amount: f32) -> f32 {
     from + (to - from) * amount
@@ -266,11 +266,12 @@ impl Component for SearchRow {
                 .height(Size::px(height))
                 .tw(&tokens, &[rounded(Radius::Control)])
                 .maybe(self.selected, |row| {
-                    row.tw(&tokens, &[bg(paint(DeskPaint::Selection))]).border(
-                        Border::new()
-                            .fill(DeskPaint::SearchSelectionOutline.color(&tokens))
-                            .width(1.0)
-                            .alignment(BorderAlignment::Inner),
+                    row.tw(
+                        &tokens,
+                        &[
+                            bg(paint(DeskPaint::Selection)),
+                            border(Line::Edge(paint(DeskPaint::SearchSelectionOutline))),
+                        ],
                     )
                 });
             row
@@ -401,7 +402,10 @@ impl SearchRow {
             .tw(tokens, &[flex_row(), items(Align::Center)])
             .child(rect().width(Size::px(left)))
             .child(picture_of(&self.icon, tokens, edge))
-            .child(rect().width(Size::px(if web { 19.0 } else { 12.0 })))
+            .child(rect().tw(
+                tokens,
+                &[w(if web { Dim::SearchWebGap } else { Dim::Box3 })],
+            ))
             .child(column)
             .child(rect().width(Size::px(reserve)));
         // The chevron: 16 px, its right edge 14 px in from the row's. It slides in from 24 px to the left and, once the
@@ -471,11 +475,7 @@ impl SearchRow {
                 runs.iter().map(|run| {
                     (
                         if run.accent {
-                            TextStyle {
-                                weight: FontWeight::BOLD,
-                                ink: Ink::Desk(DeskPaint::Accent),
-                                ..style
-                            }
+                            style.in_ink(Ink::Desk(DeskPaint::Accent)).bold()
                         } else {
                             style
                         },
@@ -508,15 +508,9 @@ impl SearchRow {
             };
             column = column
                 .child(
-                    runs(
-                        TextStyle {
-                            weight: FontWeight::SEMI_BOLD,
-                            ..LABEL
-                        },
-                        &self.title,
-                    )
-                    .max_lines(1)
-                    .text_overflow(TextOverflow::Ellipsis),
+                    runs(LABEL.semibold(), &self.title)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis),
                 )
                 .child(runs(DESK_TEXT, &self.subtitle).max_lines(2))
                 .child(
@@ -531,11 +525,11 @@ impl SearchRow {
             .width(Size::fill())
             .height(Size::px(height))
             .tw(tokens, &[flex_row(), items(Align::Center)])
-            .child(rect().width(Size::px(14.0)))
+            .child(rect().tw(tokens, &[w(Dim::Box3_5)]))
             .child(picture_of(&self.icon, tokens, edge))
-            .child(rect().width(Size::px(14.0)))
+            .child(rect().tw(tokens, &[w(Dim::Box3_5)]))
             .child(column)
-            .child(rect().width(Size::px(16.0)))
+            .child(rect().tw(tokens, &[w(Dim::Box4)]))
             .into_element()
     }
 }

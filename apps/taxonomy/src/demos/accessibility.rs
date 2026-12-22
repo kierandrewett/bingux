@@ -26,10 +26,10 @@ pub const SEMANTICS: &[Spec] = &[
             .semantics(
                 Semantics::new()
                     .group("Battery")
-                    .value("82 %, charging")
+                    .value("82%, charging")
                     .hint("About 5 hours left"),
             )
-            .child(label().text("82 % · charging"))
+            .child(label().text("82% · charging"))
             .into_element()
     }),
     Spec::live("Announce without moving focus", || {

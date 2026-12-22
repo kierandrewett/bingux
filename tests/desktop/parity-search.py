@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Captures the search plugin in the states the QML reference set shows, for a side-by-side look (design/shell.md, "Testing").
 
-    BINGUX_SHELL_TARGET=... GNOBLIN_PREFIX=... python3 parity-search.py OUT_DIR [--renderer gles|software] [--wallpaper PICTURE]
+    BINGUX_SHELL_TARGET=... GNOBLIN_PREFIX=... python3 parity-search.py OUT_DIR [--renderer gles|software] [--wallpaper PICTURE] [--scheme dark]
 
 It starts a session with the two halves of search and a stand-in for `bingux-searchd` that answers with the records the reference
 session's daemon gave for the same words (`parity-search-replies.json`, written from a run against the daemon itself), then writes the states the
@@ -107,7 +107,12 @@ class Daemon:
 
 
 def start(
-    stack: Stack, out: Path, renderer: str, daemon: bool = True, wallpaper: Path | None = None
+    stack: Stack,
+    out: Path,
+    renderer: str,
+    daemon: bool = True,
+    wallpaper: Path | None = None,
+    scheme: str | None = None,
 ) -> tuple[Session, Daemon | None]:
     library = stack.shell_plugin("bingux-shell-search")
     config = SessionConfig(
@@ -125,7 +130,7 @@ def start(
         desktop="plugins",
         config=config,
         services=(),
-        env={"BINGUX_PREVIEW_HELPER": "/tmp/bin/preview-helper"},
+        env={"BINGUX_PREVIEW_HELPER": "/tmp/bin/preview-helper", **({"BINGUX_COLOR_SCHEME": scheme} if scheme else {})},
         home_files={
             "Documents/notes.txt": NOTES,
             "Documents/plan.md": PLAN,
@@ -183,10 +188,13 @@ def main() -> None:
     parser.add_argument("out", type=Path)
     parser.add_argument("--renderer", default="gles", choices=("gles", "software"))
     parser.add_argument("--wallpaper", type=Path, default=None)
+    parser.add_argument(
+        "--scheme", default=None, help="BINGUX_COLOR_SCHEME to pin (default: none, so the session's own settings)"
+    )
     args = parser.parse_args()
     stack = Stack.discover(desktop="plugins")
     directory = args.out
-    session, daemon = start(stack, directory, args.renderer, wallpaper=args.wallpaper)
+    session, daemon = start(stack, directory, args.renderer, wallpaper=args.wallpaper, scheme=args.scheme)
     try:
         open_with(session, "")
         save(session, directory, "10-search-empty")
@@ -227,7 +235,9 @@ def main() -> None:
             daemon.stop()
         session.stop()
     # The same card with no daemon behind it.
-    session, _ = start(stack, directory / "offline", args.renderer, daemon=False, wallpaper=args.wallpaper)
+    session, _ = start(
+        stack, directory / "offline", args.renderer, daemon=False, wallpaper=args.wallpaper, scheme=args.scheme
+    )
     try:
         open_with(session, "notes")
         save(session, directory, "16-search-offline")

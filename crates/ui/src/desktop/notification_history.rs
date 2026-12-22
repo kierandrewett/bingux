@@ -10,16 +10,19 @@ use freya::prelude::*;
 use super::control::desk_button;
 use super::notification::{
     CARD_WIDTH, CardData, CardFill, DISMISS_DISTANCE, GAP, GROUP_PAD, GroupToggle,
-    NotificationCard, STACK_CARDS, STACK_DOWN, STACK_IN, Swipe, notification_card, outlined_frame,
+    NotificationCard, STACK_CARDS, STACK_DOWN, STACK_IN, Swipe, notification_card,
 };
 use crate::component::ComponentName;
 use crate::motion::use_tween_curve;
+use crate::style::desktop::outlined_frame;
 use crate::style::*;
 use crate::surface::use_tokens;
 use crate::theme::Tokens;
 
 /// The room under the last card of the list (`NotificationStack.bottomInset`).
 const LIST_INSET: f32 = 16.0;
+/// The width of a card in an expanded group: the card's width less the group backdrop's padding on both sides.
+const GROUP_CARD_WIDTH: f32 = CARD_WIDTH - 2.0 * GROUP_PAD;
 
 /// One group of the history: the cards of an application, newest first.
 #[derive(Clone, Debug, PartialEq)]
@@ -273,7 +276,7 @@ impl Component for CardStack {
         let reach = stack_depth(self.behind) * STACK_DOWN;
         let mut stack = rect()
             .width(Size::px(CARD_WIDTH))
-            .padding(Gaps::new(0.0, 0.0, reach, 0.0));
+            .tw(&tokens, &[pb(Space::new(reach, reach))]);
         for depth in (1..=self.behind).rev() {
             let step = stack_depth(depth);
             let ahead = step - stack_depth(depth - 1);
@@ -287,7 +290,7 @@ impl Component for CardStack {
                 rect()
                     .width(Size::px(width))
                     .height(Size::px(height()))
-                    .background(DeskPaint::Popup.color(&tokens)),
+                    .tw(&tokens, &[fill(DeskPaint::Popup.color(&tokens))]),
                 Desk::NOTIFICATION_RADIUS,
                 DeskPaint::Outline.color(&tokens),
                 Some(DeskPaint::OuterOutline.color(&tokens)),
@@ -295,7 +298,7 @@ impl Component for CardStack {
             let mut layer = rect()
                 .width(Size::px(width))
                 .height(Size::px(height()))
-                .overflow(Overflow::Clip)
+                .tw(&tokens, &[clip()])
                 .child(back);
             if let Some(next) = revealed
                 && advance > 0.0
@@ -365,10 +368,14 @@ impl Component for NotificationHistory {
                 }
             })
         };
-        let mut list = rect()
-            .width(Size::px(CARD_WIDTH))
-            .padding(Gaps::new(0.0, 0.0, LIST_INSET, 0.0))
-            .tw(&tokens, &[flex_col(), gap(Space::new(GAP, GAP))]);
+        let mut list = rect().width(Size::px(CARD_WIDTH)).tw(
+            &tokens,
+            &[
+                pb(Space::new(LIST_INSET, LIST_INSET)),
+                flex_col(),
+                gap(Space::new(GAP, GAP)),
+            ],
+        );
         for group in &self.groups {
             let Some((head_key, head)) = group.cards.first() else {
                 continue;
@@ -398,12 +405,15 @@ impl Component for NotificationHistory {
                             p(Space::new(GROUP_PAD, GROUP_PAD)),
                         ],
                     )
-                    .corner_radius(Desk::NOTIFICATION_RADIUS + 4.0)
-                    .background(DeskPaint::Elevated.color(&tokens).with_af32(0.55));
+                    .tw(
+                        &tokens,
+                        &[
+                            rounded(Radius::Overlay),
+                            fill(DeskPaint::Elevated.color(&tokens).with_af32(0.55)),
+                        ],
+                    );
                 for (index, (key, data)) in group.cards.iter().enumerate() {
-                    let card = make(key, data)
-                        .width(CARD_WIDTH - 2.0 * GROUP_PAD)
-                        .expanded(true);
+                    let card = make(key, data).width(GROUP_CARD_WIDTH).expanded(true);
                     let card = if index == 0 {
                         card.group(Some(GroupToggle {
                             count,
@@ -463,9 +473,10 @@ impl Component for NotificationHistory {
             // text sits 48 px down, 20 px under the middle of the 56 px this body takes.
             rect()
                 .width(Size::px(CARD_WIDTH))
-                .height(Size::px(56.0))
-                .padding(Gaps::new(40.0, 0.0, 0.0, 0.0))
-                .center()
+                .tw(
+                    &tokens,
+                    &[h(Dim::Box14), pt(Space::new(40.0, 40.0)), center()],
+                )
                 .child(DESK_TEXT.label_filled(
                     &tokens,
                     crate::tr!("ui-notification-empty"),
@@ -495,7 +506,7 @@ impl Component for NotificationHistory {
                 rect()
                     .width(Size::px(CARD_WIDTH))
                     .horizontal()
-                    .main_align(Alignment::End)
+                    .tw(&tokens, &[justify(Align::End)])
                     .child(
                         desk_button(crate::tr!("ui-notification-clear-all"), move |()| {
                             if let Some(handler) = &on_clear {

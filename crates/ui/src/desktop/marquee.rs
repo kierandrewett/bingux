@@ -51,11 +51,7 @@ impl MarqueeRun {
     /// The style the run is drawn in when the line is in `style`.
     fn style(&self, style: TextStyle) -> TextStyle {
         if self.accent {
-            TextStyle {
-                weight: FontWeight::BOLD,
-                ink: Ink::Desk(DeskPaint::Accent),
-                ..style
-            }
+            style.in_ink(Ink::Desk(DeskPaint::Accent)).bold()
         } else {
             style
         }

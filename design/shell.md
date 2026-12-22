@@ -25,6 +25,10 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   went) is reported once as `Event::NodeGone`, and a write the compositor refuses as `no such node` is told the same way. The
   host then stops writing to it: a surface's slot is made again at the next settle, a popup is closed and its opener is told
   (`Hooks::on_close`), and nothing is retried on every frame.
+- A popup cannot outlive the root that opened it. A popup's root reads the opener's tokens and state, which go with the opener's
+  root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
+  popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
+  the host, and the events the host sends an opener about a popup stop once the opener is gone (`docs/bingux-ui.md`, "Popups").
 
 ## Crates
 
@@ -130,6 +134,14 @@ The table is the starting map; each surface's agent reads its QML in full and co
   root made later starts with them. Only the scheme and accent are followed: `Theme.qml` follows nothing else of GNOME
   (its reduced motion is `BINGUX_REDUCED_MOTION` or software rendering, fixed for the run, and it has no text scale). The
   desktop's surfaces are dark in every scheme and the scheme changes only the accent (`desktop_scope`).
+- A card's node effects (corners, outlines, shadow, blur) are a function of the appearance and of what the renderer draws, not a
+  value a plugin computes once: `EmbedPopups::new` takes `Fn(&Appearance, &Caps) -> Look`, and a content that sits in a node of its own
+  (an OSD card, a toast, a free card, a strip, the search card) calls `EmbedContent::follow_look`. The content works the look out for
+  the first node (`EmbedContent::look` for a popup's spec) and again, in the turn that gives its root the new scheme or accent, whenever
+  the look has changed. Reduced motion from a flat renderer goes through `EmbedContent::set_reduced_motion`, which keeps the followed
+  scheme and accent. No plugin keeps its own copy of a start-up appearance to draw a look from. Today a card's look is the same in every
+  scheme and accent (`Theme.qml` has one set of surfaces), so no pixel shows it; the look is a function so that one that does
+  depend on them (an accent edge, a contrast mode that is followed live) follows like the content does.
 - Every embed root, a surface's, a card's or a popup's, is drawn at the desktop's regular density with a mouse, whatever its
   width: a 220 px menu card is not a phone, so its 14 px text stays 14 px. `EmbedRoot` pins it once for the root and for the
   popups that grow from it; a plugin adds no scope for it (`desktop_scope` and `flat_desktop_scope` are for the palette).
@@ -182,19 +194,17 @@ the numbers do not show. The rules instead:
   plugin's own, whose answers come back through `g.host().poster()`.
 - Known items over the budget, with where the time goes (the host splits a turn into `events`, `reconcile`, `deadlines`, `requests`,
   render with layout, paint and comparison, and the picture write; the numbers are from `shell-turns.py` on a busy machine):
-    - A toast arriving costs 6 to 13 ms of CPU (layout 1 to 5 ms and first paint 1 to 5 ms of it, the rest building the tree) and,
-      on the wall clock, 200 ms: `requests_us` is 205 to 215 ms of a 210 ms turn while the thread's CPU time is 9 ms and the stage
-      calls take 0.2 ms. The thread is asleep in `EmbedContent::from_root`, which calls `EmbedRoot::settle(200 ms)` after building a
-      root: a loop that pumps the root and sleeps 4 ms until three pumps in a row have nothing to do, so that the first frame has the
-      icons and fonts a worker was still loading. Every root built (a toast, the first card of the OSD, a menu) stops the shared
-      plugin thread for as long as that takes, up to 200 ms. The CPU budget does not see it. The fix is not to block: build the root,
-      paint what it has, and let the root's waker ask for the next turn when an icon or a font arrives (the host already repaints on
-      a wake). It needs the first-frame screenshot tests rerun, because a frame is then painted before its icons are in; it is
-      not done here.
-    - The first card of the OSD (17 to 21 ms CPU) and the first menu or dialog of the window tools (9 to 41 ms) are cold costs of a
-      first root of a kind: the text engine and fonts of the plugin library (`prepare_thread`, run on the second turn) and the
-      first layout of a tree. A plugin library has its own text engine, so each plugin pays this once; sharing one would need a
-      common Skia library (not done).
+    - First roots (the first OSD card, window menu, toast and switcher strip) cost 10 to 20 ms of CPU each, and now 1 to 6 ms
+      (`docs/desktop-testing.md`, "First roots"). The cost was a text measurement that named families a label never draws
+      with, so the first measurement of each style asked fontconfig for four fonts the system does not have, and the interface
+      font's typefaces, which the plugin thread decoded itself in `prepare_thread` (60 ms). Measurement now uses the labels' own
+      families, the typefaces are made on the warm-up thread and only registered by the plugin thread, and a turn that has used
+      its 3 ms slice by the time a pane has ticked leaves that pane's first frame to the next turn.
+    - The plugin thread never waits for the warm-up thread. Everything the warm-up makes (the font files and family names, the
+      typefaces) is a `Computed` (`crates/ui/src/computed.rs`): a thread that finds it unmade makes it itself and the first to finish
+      publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took on a loaded
+      machine (the plugin host cut such a post off at its 2 s budget). `prepare_thread` does nothing until the warm-up has
+      ended (Skia's font manager and the FreeType lock are held in it), and a root built before that makes its fonts itself.
     - The wallpaper's whole-picture write (30 ms at 4K) is covered by the tiles and the pacing above, and has its own budget.
       **Reload and shutdown.** Gnoblin never unmaps a retired plugin library (`gnoblin-plugin-host`, `native.rs`, `retire.rs`:
       `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go
@@ -207,7 +217,8 @@ the numbers do not show. The rules instead:
 
 **Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
 `panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin
-running (`tests/desktop/session/test_host_hello.py`). Not contained: an abort or a fault in C and C++ code (Skia, FreeType,
+running (`tests/desktop/session/test_host_hello.py`). A turn that unwinds still clears the flag that records "a turn was asked
+for", so a request queued after the panic asks the plugin thread for a new turn (`shell/host/tests/contract.rs`). Not contained: an abort or a fault in C and C++ code (Skia, FreeType,
 fontconfig), a stack overflow, running out of memory, `process::exit`, and a callback that never returns (after 30 s Gnoblin lets go
 of every plugin; a locked session stays locked). Each of those ends or hangs the compositor, not only the plugin.
 

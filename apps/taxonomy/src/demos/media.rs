@@ -195,8 +195,8 @@ pub const NOW_PLAYING: &[Spec] = &[Spec::live("Playing a song", || {
     rect()
         .width(Size::px(PLAYER_WIDTH))
         .child(
-            now_playing_bar("First Light", "Aurora Lane, Northern Lights")
-                .artwork(None, "Northern Lights", ArtworkKind::Album)
+            now_playing_bar("First Light", "Aurora, Northern lights")
+                .artwork(None, "Northern lights", ArtworkKind::Album)
                 .playing(*playing.read())
                 .progress(*at.read(), Some(240.0))
                 .shuffle(false)

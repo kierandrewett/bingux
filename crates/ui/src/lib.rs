@@ -24,6 +24,7 @@ pub mod charts;
 #[cfg(feature = "chat-icons")]
 pub mod chat_icons;
 pub mod component;
+pub(crate) mod computed;
 pub mod contrast;
 pub mod contrast_matrix;
 pub mod controls;

@@ -390,6 +390,15 @@ enum Request {
     },
 }
 
+/// Clears the flag that says a turn was asked for, when the turn that serves the queue ends or unwinds.
+struct Served(Arc<AtomicBool>);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The flag a queued request sets and the call that asks the plugin thread for a turn.
 type QueueWake = (Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>);
 
@@ -608,6 +617,9 @@ struct Pane {
     draws: bool,
     /// The size in logical pixels it was last sized for.
     logical: (f64, f64),
+    /// Whether this pane's frame was left to the next turn because the turn had used its slice before drawing it: a pane waits
+    /// once, so a content whose every tick is dear still gets its frames.
+    rested: bool,
 }
 
 impl Pane {
@@ -918,6 +930,9 @@ impl<S: Stage> Shell<S> {
         }
         self.timing.begin();
         self.turn_pixels = 0;
+        // A panic in a content's turn unwinds out of here (the compositor catches it and delivers the next event). The flag is
+        // cleared then too: left set, no request queued afterwards would ask the plugin thread for a turn again.
+        let _served = Served(Arc::clone(&self.asked));
         self.pump_rounds(now);
         if let Some((over, line)) = self.timing.end() {
             match over {
@@ -977,11 +992,11 @@ impl<S: Stage> Shell<S> {
             busy |= self.serve_requests(now);
             self.timing.part(Part::Requests, began);
             busy |= self.paint(now, round == 0);
-            if !busy {
+            // A frame was left to the next turn: the thread goes back to the other plugins first.
+            if !busy || self.deferred {
                 break;
             }
         }
-        self.asked.store(false, Ordering::Release);
     }
 
     /// When the shell next needs a turn without anything arriving: the end of a settle wait, a key repeat, a content's next
@@ -1463,6 +1478,7 @@ impl<S: Stage> Shell<S> {
             label: String::new(),
             draws: self.surfaces[index].spec.draws,
             logical: (rect.width, rect.height),
+            rested: false,
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
@@ -1671,6 +1687,7 @@ impl<S: Stage> Shell<S> {
                 owed: Owed::Whole,
                 label: String::new(),
                 draws,
+                rested: false,
             };
             configure(&mut pane, (piece.width, piece.height), scale, &self.caps);
             self.panes.insert(node, pane);
@@ -2034,6 +2051,7 @@ impl<S: Stage> Shell<S> {
             label: String::new(),
             draws: true,
             logical: (rect.width, rect.height),
+            rested: false,
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
@@ -2651,6 +2669,15 @@ impl<S: Stage> Shell<S> {
             let tick_started = Instant::now();
             pane.content.tick(now);
             self.timing.part(Part::Tick, tick_started);
+            // A root made in this turn, or a tick that took long, has used the slice: its first frame (layout and paint) is the
+            // next turn's, so a first root costs two turns of a few milliseconds each and not one of the sum. Once per pane.
+            if !pane.rested && self.timing.elapsed() >= timing::SLICE {
+                pane.rested = true;
+                pane.owed = owed;
+                self.deferred = true;
+                break;
+            }
+            pane.rested = false;
             let render_started = Instant::now();
             let damage = if pane.draws {
                 pane.content.render(&mut pane.frame)
