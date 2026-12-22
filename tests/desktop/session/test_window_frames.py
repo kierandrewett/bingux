@@ -538,8 +538,13 @@ def test_a_close_the_client_refuses_fades_the_window_out_and_brings_it_back(star
     try:
         session.click(*button_point(window, frame, 2))
         session.wait_until(lambda: frame_of(session, client)["closing"] or None, 5, "the window to start closing")
+        # A faded window has opacity 0.0: it is a value, not a missing one.
         session.wait_until(
-            lambda: (frame_of(session, client)["content"]["opacity"] or 1.0) < 0.5 or None, 5, "the window to fade out"
+            lambda: (lambda opacity: opacity is not None and opacity < 0.5 or None)(
+                frame_of(session, client)["content"]["opacity"]
+            ),
+            5,
+            "the window to fade out",
         )
         session.wait_until(
             lambda: (
