@@ -37,6 +37,12 @@ pub const SETTLE: Duration = Duration::from_millis(30);
 /// How long past its motion a closing popup waits for the compositor's `track_ended` before it is removed anyway.
 const CLOSE_GRACE: Duration = Duration::from_millis(250);
 
+/// How much later than the turn's instant a content's frame may be due and still be painted in that turn. A content that is
+/// animating answers [`Content::next_frame_due`] with "now", read when the shell asks, which is after the turn began: against the
+/// turn's own instant that frame is never due, and the content waited for some other event to turn (a badge that fades in stayed at
+/// 0 until the pointer moved). A frame 2 ms early is not seen; a frame that never comes is.
+const DUE_SLACK: Duration = Duration::from_millis(2);
+
 /// The most damage rectangles one write carries (`BUFFER_MAX_DAMAGE`).
 const MOST_DAMAGE: usize = 64;
 
@@ -2888,7 +2894,11 @@ impl<S: Stage> Shell<S> {
             .iter()
             .filter(|(_, pane)| {
                 pane.owed != Owed::Nothing
-                    || (scheduled && pane.content.next_frame_due().is_some_and(|due| due <= now))
+                    || (scheduled
+                        && pane
+                            .content
+                            .next_frame_due()
+                            .is_some_and(|due| due <= now + DUE_SLACK))
             })
             .map(|(node, _)| *node)
             .collect();

@@ -41,6 +41,8 @@ struct Seen {
     damage: Option<Vec<[u32; 4]>>,
     /// A frame is due at this time without any input.
     due: Option<Instant>,
+    /// A frame is due "now", as a content that is animating says it: the instant of each look.
+    due_now: bool,
     /// The next render burns this much CPU time first, as a slow paint would.
     spin: Option<Duration>,
     /// Each time the content was told where its node is: the node, the output's connector, the node's origin, the number of
@@ -102,7 +104,11 @@ impl Content for Probe {
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
-        self.seen.borrow().due
+        let seen = self.seen.borrow();
+        if seen.due_now {
+            return Some(Instant::now());
+        }
+        seen.due
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
@@ -2476,5 +2482,23 @@ fn the_keyboard_is_written_again_when_the_compositor_answers_without_holding_it(
     assert!(
         warnings[0].contains("did not keep the keyboard"),
         "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_content_that_says_a_frame_is_due_now_is_ticked_in_the_turn_that_asks() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    rig.turn();
+    let ticks = seen.borrow().ticks;
+    // The turn's instant is taken before the content is asked, so the instant the content answers is later than it.
+    seen.borrow_mut().due_now = true;
+    rig.now = Instant::now();
+    rig.turn();
+    assert!(
+        seen.borrow().ticks > ticks,
+        "a content that animates was not ticked: its frame was due only at the instant of the look"
     );
 }

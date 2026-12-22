@@ -270,7 +270,9 @@ pub trait Content {
     }
 
     /// When the content next needs a frame without any input: `Some(now)` while an animation runs, a later instant for a
-    /// delayed one, `None` when it is still. The host paints only for this, for input, and for a resize.
+    /// delayed one, `None` when it is still. The host paints only for this, for input, and for a resize. `now` is the instant of
+    /// the call: the host counts a frame as due when it is due within a couple of milliseconds of the turn's own instant, which
+    /// began earlier than the call.
     fn next_frame_due(&self) -> Option<Instant>;
 
     /// Paints into `frame` and says what changed. Returns [`Damage::none`] when nothing did, and the host then writes no

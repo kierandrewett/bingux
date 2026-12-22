@@ -803,6 +803,7 @@ impl Inner {
                     }
                 }
             })),
+            ..Hooks::default()
         };
         let mut popup = EmbedContent::from_root(root);
         popup.follow_look_of(Rc::clone(&self.look));
