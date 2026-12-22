@@ -82,6 +82,6 @@ pub use status_page::{StatusPage, status_page};
 #[cfg(feature = "winit")]
 pub use window::with_window;
 pub use window::{
-    HeaderBar, InertControls, TITLEBAR_DOUBLE_CLICK, TITLEBAR_DOUBLE_CLICK_REACH, WindowControls,
-    drag_on_pointer_down,
+    HeaderBar, InactiveWindow, InertControls, TITLEBAR_DOUBLE_CLICK, TITLEBAR_DOUBLE_CLICK_REACH,
+    WindowControls, drag_on_pointer_down,
 };

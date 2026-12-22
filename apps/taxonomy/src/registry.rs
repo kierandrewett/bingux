@@ -1708,7 +1708,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Header bar",
         category: Category::Navigation,
         page: "Page and header",
-        api: "HeaderBar::new(title).leading(impl ChromeItem).trailing(impl ChromeItem).switcher(view_switcher(options, selected, f)).switcher_leading(item).switcher_trailing(item).busy(bool).title_slot(element).tab_slot(element).title_start(bool).draggable(bool).pane_toggle(pane_toggle(PanelSide::{Start, End}, f).tooltip(text).active(bool)); WindowControls; InertControls for demo windows. A window that is not the active one (no keyboard in an application window, what the host says in an embed root) dims the title and the window buttons; a press away from the controls moves the window, two presses close together (TITLEBAR_DOUBLE_CLICK, within TITLEBAR_DOUBLE_CLICK_REACH) maximise or restore it, and a middle or secondary click asks the window's host for its titlebar action. A sidebar toggle is not a ChromeItem: the panel's side picks its slot and its glyph. A view switcher has no Into<Element>: only the chrome takes it (design/boundaries.md)",
+        api: "HeaderBar::new(title).leading(impl ChromeItem).trailing(impl ChromeItem).switcher(view_switcher(options, selected, f)).switcher_leading(item).switcher_trailing(item).busy(bool).title_slot(element).tab_slot(element).title_start(bool).draggable(bool).pane_toggle(pane_toggle(PanelSide::{Start, End}, f).tooltip(text).active(bool)); WindowControls; InertControls and InactiveWindow for demo windows (the second draws the bar as a window without the keyboard does). A window that is not the active one (no keyboard in an application window, what the host says in an embed root) dims the title and the window buttons; a press away from the controls moves the window, two presses close together (TITLEBAR_DOUBLE_CLICK, within TITLEBAR_DOUBLE_CLICK_REACH) maximise or restore it, and a middle or secondary click asks the window's host for its titlebar action. A sidebar toggle is not a ChromeItem: the panel's side picks its slot and its glyph. A view switcher has no Into<Element>: only the chrome takes it (design/boundaries.md)",
         doc: "components",
         covers: &[
             "HeaderBar",
@@ -1717,6 +1717,7 @@ pub static ENTRIES: &[Entry] = &[
             "pane_toggle",
             "WindowControls",
             "InertControls",
+            "InactiveWindow",
             "with_window",
             "drag_on_pointer_down",
             "TITLEBAR_DOUBLE_CLICK",

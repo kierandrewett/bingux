@@ -72,6 +72,8 @@ fn settle(root: &mut EmbedRoot, pixels: &mut Vec<u8>) {
 }
 
 fn shown(root: &mut EmbedRoot) -> Vec<u8> {
+    // A root that has nothing new to draw leaves the buffer alone: ask for the whole picture each time.
+    root.invalidate();
     let mut pixels = Vec::new();
     settle(root, &mut pixels);
     pixels
@@ -266,7 +268,7 @@ fn the_slim_bar_is_the_title_bar_token_tall_in_both_schemes_and_the_content_star
             let case = format!("{scheme:?} at {scale}x");
             assert_eq!(
                 bar.height,
-                Dim::TitleBar.px(),
+                Dim::TitleBar.px_in(SizeClass::Regular),
                 "{case}: the slim bar is the token tall"
             );
             assert_eq!(
@@ -277,18 +279,23 @@ fn the_slim_bar_is_the_title_bar_token_tall_in_both_schemes_and_the_content_star
             let body = root.components("Body")[0].rect;
             assert_eq!(
                 body.y,
-                Dim::TitleBar.px() + Dim::Hairline.px(),
+                Dim::TitleBar.px_in(SizeClass::Regular) + Dim::Hairline.px_in(SizeClass::Regular),
                 "{case}: the screen's hairline lies between the bar and the content"
             );
             let controls = root.components("WindowControl");
             for control in &controls {
                 assert_eq!(
                     (control.rect.width, control.rect.height),
-                    (Dim::WindowControl.px(), Dim::WindowControl.px())
+                    (
+                        Dim::WindowControl.px_in(SizeClass::Regular),
+                        Dim::WindowControl.px_in(SizeClass::Regular)
+                    )
                 );
                 assert_eq!(
                     control.rect.y,
-                    (Dim::TitleBar.px() - Dim::WindowControl.px()) / 2.0,
+                    (Dim::TitleBar.px_in(SizeClass::Regular)
+                        - Dim::WindowControl.px_in(SizeClass::Regular))
+                        / 2.0,
                     "{case}: each button is centred on the bar, 4 px above and below"
                 );
             }
@@ -311,7 +318,10 @@ fn a_header_bar_that_is_not_slim_is_still_the_header_token_tall() {
         );
         root.set_waker(|| {});
         shown(&mut root);
-        assert_eq!(bar_area(&root).height, Dim::Header.px());
+        assert_eq!(
+            bar_area(&root).height,
+            Dim::Header.px_in(SizeClass::Regular)
+        );
         assert_eq!(bar_area(&root).height, 48.0);
     }
 }
@@ -405,4 +415,36 @@ fn a_press_on_a_window_button_acts_on_release_and_asks_for_no_move() {
         Vec::<WindowRequest>::new(),
         "a middle click on a button is the button's, not the bar's"
     );
+}
+
+#[derive(PartialEq, Clone)]
+struct Specimen;
+
+impl Component for Specimen {
+    fn render(&self) -> impl IntoElement {
+        use_provide_context(|| super::InactiveWindow);
+        Screen::new(
+            HeaderBar::new("Terminal")
+                .slim(true)
+                .trailing(WindowControls),
+        )
+        .content(rect().component("Body"))
+    }
+}
+
+#[test]
+fn a_picture_of_an_inactive_window_draws_what_a_window_without_the_keyboard_draws() {
+    for scheme in SCHEMES {
+        let mut real = bar_root(scheme, 1.0);
+        real.set_window_active(false);
+        let dim = shown(&mut real);
+        let mut picture = EmbedRoot::new(
+            || Specimen.into_element(),
+            (WIDTH, HEIGHT),
+            1.0,
+            appearance(scheme),
+        );
+        picture.set_waker(|| {});
+        assert_eq!(shown(&mut picture), dim, "{scheme:?}");
+    }
 }

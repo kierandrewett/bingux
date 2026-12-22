@@ -160,6 +160,10 @@ pub(crate) fn use_maximized() -> State<bool> {
 /// belongs to a window whose focus only the compositor knows. A header bar dims its title and its
 /// window buttons while this is false.
 pub(crate) fn use_window_active() -> State<bool> {
+    // A picture of an inactive window (a specimen) says so itself.
+    if try_consume_context::<crate::shell::InactiveWindow>().is_some() {
+        return use_state(|| false);
+    }
     #[cfg(feature = "embed")]
     if let Some(flags) = crate::embed::window_flags() {
         return flags.active;

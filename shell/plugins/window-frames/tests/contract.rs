@@ -23,7 +23,7 @@ use bingux_shell_window_frames::model::{Facts, FrameModel, Handle, Part, Prop, U
 use bingux_ui::embed::view::{IntoElement, rect};
 use bingux_ui::embed::{Appearance, EmbedRoot, Scheme, TitlebarClick, WindowRequest};
 use bingux_ui::shell::{HeaderBar, Screen, WindowControls};
-use bingux_ui::style::Dim;
+use bingux_ui::style::{Dim, SizeClass};
 
 const SCHEMES: [Scheme; 2] = [Scheme::PreferDark, Scheme::PreferLight];
 
@@ -383,7 +383,7 @@ fn the_bar_height_is_what_the_layout_gave_the_header_and_its_hairline() {
     let rig = Rig::new(Scheme::PreferDark, 1.0);
     assert_eq!(
         rig.bar.chrome(),
-        Dim::TitleBar.px() + Dim::Hairline.px(),
+        Dim::TitleBar.px_in(SizeClass::Regular) + Dim::Hairline.px_in(SizeClass::Regular),
         "the slim header's token and the hairline of a screen, laid out"
     );
 }
@@ -465,7 +465,7 @@ fn the_buttons_are_at_the_header_tokens_places_and_named_for_what_they_do() {
         let rig = Rig::new(Scheme::PreferDark, scale);
         let buttons = rig.bar.buttons();
         assert_eq!(buttons.len(), 3);
-        let side = Dim::WindowControl.px();
+        let side = Dim::WindowControl.px_in(SizeClass::Regular);
         for button in &buttons {
             assert_eq!(
                 (button.rect[2], button.rect[3]),
@@ -477,7 +477,8 @@ fn the_buttons_are_at_the_header_tokens_places_and_named_for_what_they_do() {
                 "{button:?} has an accessible label"
             );
             assert!(
-                (button.rect[1] + side / 2.0 - Dim::TitleBar.px() / 2.0).abs() <= 0.5,
+                (button.rect[1] + side / 2.0 - Dim::TitleBar.px_in(SizeClass::Regular) / 2.0).abs()
+                    <= 0.5,
                 "centred on the header"
             );
         }

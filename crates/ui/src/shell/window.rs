@@ -462,6 +462,11 @@ fn busy_indicator() -> Element {
 #[derive(Clone, Copy, PartialEq)]
 pub struct InertControls;
 
+/// Provide this below a window that is only a picture of a window that is not the active one (the taxonomy's specimens, a
+/// documentation page): its [`HeaderBar`] and [`WindowControls`] draw dimmed, as they do in a window without the keyboard.
+#[derive(Clone, Copy, PartialEq)]
+pub struct InactiveWindow;
+
 /// Minimise, maximise/restore and close, drawn as 24 px circles.
 #[derive(PartialEq)]
 pub struct WindowControls;
