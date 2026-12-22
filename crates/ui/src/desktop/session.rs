@@ -543,6 +543,11 @@ const LINK_LABEL: TextStyle = TextStyle {
 const FIELD_BLUR: f32 = 19.0;
 /// The saturation the effect adds (`SessionGlass.qml:61`).
 const FIELD_SATURATION: f32 = 0.15;
+/// How far behind its siblings a picture is painted. Freya paints a node by its depth in the tree before the order of the source,
+/// and an image sits in nested boxes, so without this it would be drawn over the scrim or the glass that follow it.
+const PICTURE_LAYER: i16 = -6;
+/// The tint behind a wallpaper, further back than the picture.
+const TINT_LAYER: i16 = -12;
 
 const FIELD_TEXT: TextStyle = TextStyle {
     size: TextSize::Sm,
@@ -698,7 +703,10 @@ impl Component for SessionField {
             .filter(|_| !tokens.reduce_transparency)
             .map(|backdrop| {
                 let (x, y) = at();
+                // A node is painted by its depth in the tree first, so the picture, which sits in nested boxes, would be drawn
+                // over the glass and the text that come after it; a layer behind its siblings keeps the order of the source.
                 rect()
+                    .layer(Layer::Relative(PICTURE_LAYER))
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(FIELD_WIDTH))
                     .height(Size::px(FIELD_HEIGHT))
@@ -1074,7 +1082,10 @@ impl Component for SessionScreen {
             .height(Size::px(height))
             .overflow(Overflow::Clip)
             .child(gradient_fill(
-                rect().width(Size::fill()).height(Size::fill()),
+                rect()
+                    .layer(Layer::Relative(TINT_LAYER))
+                    .width(Size::fill())
+                    .height(Size::fill()),
                 LinearGradient::new()
                     .angle(0.0)
                     .stop(GradientStop::new(tint_top, 0.0))
@@ -1082,6 +1093,7 @@ impl Component for SessionScreen {
             ))
             .maybe_child(self.view.wallpaper.as_ref().map(|path| {
                 rect()
+                    .layer(Layer::Relative(PICTURE_LAYER))
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(width))
                     .height(Size::px(height))
@@ -1097,8 +1109,8 @@ impl Component for SessionScreen {
             .maybe_child(self.view.wallpaper.as_ref().map(|_| {
                 rect()
                     .position(Position::new_absolute().top(0.0).left(0.0))
-                    .width(Size::fill())
-                    .height(Size::fill())
+                    .width(Size::px(width))
+                    .height(Size::px(height))
                     .opacity(scrim)
                     .child(session_scrim())
             }));

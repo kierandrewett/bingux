@@ -4226,3 +4226,32 @@ fn the_lock_field_shows_the_blurred_wallpaper_behind_its_glass() {
         colour_to_hex(glass_right)
     );
 }
+
+/// `BackgroundView.qml:226-249`: a scrim over the picture, black at 0.22 at the top, 0.04 in the middle and 0.42 at the bottom,
+/// keeps the clock and the field readable. The picture is a red of 220: the bottom shows it darkened by about 40 %, the middle
+/// hardly at all.
+#[test]
+fn the_lock_screen_darkens_a_picture_towards_the_bottom() {
+    let size = (1280.0_f32, 720.0_f32);
+    let mut shot = render_lock_bare(
+        "lock-scrim",
+        lock_screen_with_picture,
+        size,
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    shot.show("scrim");
+    let middle = shot.at(300.0, 360.0);
+    let bottom = shot.at(300.0, 710.0);
+    assert!(
+        middle.r() > 200,
+        "the middle of the picture is hardly darkened: {}",
+        colour_to_hex(middle)
+    );
+    assert!(
+        bottom.r() < 160,
+        "the bottom of the picture is darkened by the scrim: {}",
+        colour_to_hex(bottom)
+    );
+}

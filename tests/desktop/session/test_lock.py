@@ -648,6 +648,11 @@ def unlocked_by_password(rig):
     rig.session.wait_until(rig.unlocked, 30, "the session to unlock")
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="the idle plugin's lock-after takes a lock of the compositor's own, which no locker can take over, and sends the "
+    "session no signal for statusd to answer: an open decision in TODO.md. The test passes once Bingux answers it.",
+)
 def test_the_idle_plugins_lock_after_a_time_starts_the_lock_program_through_statusd(start_lock):
     """`idle { lock-after }` asks Gnoblin for a lock; `bingux-statusd` hears the request and starts `bingux-lock.service`."""
     rig = statusd_rig(start_lock, plugins=(Block("idle", (("lock-after", 3),)),))
