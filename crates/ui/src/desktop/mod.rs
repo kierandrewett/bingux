@@ -31,6 +31,7 @@ mod bar;
 mod control;
 mod count;
 mod dialog;
+mod emoji;
 mod graph;
 mod label;
 mod marquee;
@@ -62,6 +63,11 @@ pub use control::{
 };
 pub use count::{AnimatedCount, animated_count};
 pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
+pub use emoji::{
+    EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EMOJI_CATEGORIES, EMOJI_CELL_HEIGHT, EMOJI_COLUMNS,
+    EMOJI_CONTENT_HEIGHT, EMOJI_CONTENT_WIDTH, EmojiActions, EmojiCategory, EmojiCell, EmojiFocus,
+    EmojiPicker, EmojiView, SKIN_TONE_NAMES, SKIN_TONES, emoji_picker,
+};
 pub use graph::{
     GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
     metric_graph, rate_maximum,

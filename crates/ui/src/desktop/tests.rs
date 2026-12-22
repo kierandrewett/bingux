@@ -733,6 +733,7 @@ fn the_durations_are_themes() {
         (SwitchTravel, 100),
         (SwitchWidth, 80),
         (Roll, 140),
+        (GridScroll, 140),
         (MarqueeDwell, 500),
         (MarqueeRest, 800),
     ] {
@@ -3364,4 +3365,110 @@ fn a_card_buttons_take_the_click() {
         ["open"],
         "the action button was clicked"
     );
+}
+
+// ---- The emoji picker ------------------------------------------------------
+
+fn emoji_specimen() -> Element {
+    let cells: std::rc::Rc<Vec<EmojiCell>> = std::rc::Rc::new(
+        (0..64)
+            .map(|index| EmojiCell {
+                emoji: "😀".to_string(),
+                name: format!("face {index}"),
+            })
+            .collect(),
+    );
+    let view = EmojiView {
+        query: String::new(),
+        cells,
+        selected: 2,
+        category: String::new(),
+        tone: 0,
+        tone_open: false,
+        focus: EmojiFocus::Search,
+        error: String::new(),
+        empty: "No matching emoji".to_string(),
+        hint: "Enter to insert".to_string(),
+        reveal: 0,
+        reset: 0,
+    };
+    let actions = EmojiActions {
+        on_query: EventHandler::new(|_: String| {}),
+        on_hover: EventHandler::new(|_: usize| {}),
+        on_choose: EventHandler::new(|_: usize| {}),
+        on_category: EventHandler::new(|_: String| {}),
+        on_tone_button: EventHandler::new(|()| {}),
+        on_tone: EventHandler::new(|_: usize| {}),
+        on_outside: EventHandler::new(|()| {}),
+    };
+    popup_card(emoji_picker(view, actions).into_element())
+        .draw(ChromeDraw::Host)
+        .width_px(EMOJI_CARD_WIDTH)
+        .height_px(EMOJI_CARD_HEIGHT)
+        .into_element()
+}
+
+/// `EmojiPicker.qml:503-750`: a 408 by 376 content box in the 440 by 408 card, a 40 px field and tone button, eleven 32 px
+/// categories that share the width, and cells of an eighth of it, 48 high, with a button 2 px smaller each way.
+#[test]
+fn the_emoji_picker_is_408_by_376_with_a_40_px_row_eleven_categories_and_49_by_46_buttons() {
+    use crate::inspector::snapshot::{Node, Snapshot as Tree};
+    const EPS: f32 = 0.51;
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "emoji",
+            emoji_specimen,
+            (EMOJI_CARD_WIDTH + 2.0 * M, EMOJI_CARD_HEIGHT + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tree = Tree::capture_headless(shot.shot.runner(), shot.scale);
+        let named = |name: &str| -> Vec<&Node> {
+            tree.nodes
+                .iter()
+                .filter(|node| node.a11y.component.as_deref() == Some(name))
+                .collect()
+        };
+        let area = |node: &Node| node.area.expect("the node was laid out");
+        let content = area(named("EmojiPicker")[0]);
+        assert!(
+            (content.width() - EMOJI_CONTENT_WIDTH).abs() < EPS
+                && (content.height() - EMOJI_CONTENT_HEIGHT).abs() < EPS,
+            "the content box is {}x{}",
+            content.width(),
+            content.height()
+        );
+        let tone = area(named("EmojiToneButton")[0]);
+        assert!((tone.width() - 40.0).abs() < EPS && (tone.height() - 40.0).abs() < EPS);
+        assert!(
+            (tone.max_x() - content.max_x()).abs() < EPS,
+            "the tone button ends at {} and the content at {} (x {} to {})",
+            tone.max_x(),
+            content.max_x(),
+            content.min_x(),
+            content.width()
+        );
+        let categories = named("EmojiCategory");
+        assert_eq!(categories.len(), 11);
+        let share = (EMOJI_CONTENT_WIDTH - 10.0 * 2.0) / 11.0;
+        for category in &categories {
+            let at = area(category);
+            assert!((at.height() - 32.0).abs() < EPS, "{}", at.height());
+            assert!((at.width() - share).abs() < EPS, "{}", at.width());
+        }
+        let tiles = named("EmojiTile");
+        assert!(!tiles.is_empty());
+        let first = area(tiles[0]);
+        let cell = EMOJI_CONTENT_WIDTH / EMOJI_COLUMNS as f32;
+        assert!(
+            (first.width() - (cell - 2.0)).abs() < EPS,
+            "{}",
+            first.width()
+        );
+        assert!((first.height() - 46.0).abs() < EPS, "{}", first.height());
+        let second = area(tiles[1]);
+        assert!((second.min_x() - first.min_x() - cell).abs() < EPS);
+        shot.show("picker");
+    }
 }

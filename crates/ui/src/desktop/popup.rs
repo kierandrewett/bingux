@@ -185,6 +185,7 @@ pub fn popup_card(content: impl Into<Element>) -> PopupCard {
         draw: ChromeDraw::Tree,
         width: Dim::DeskPopup,
         width_px: None,
+        height_px: None,
         surface: DeskPaint::Popup,
         padding: space::POPUP_PAD,
     }
@@ -197,6 +198,7 @@ pub struct PopupCard {
     draw: ChromeDraw,
     width: Dim,
     width_px: Option<f32>,
+    height_px: Option<f32>,
     surface: DeskPaint,
     padding: Space,
 }
@@ -216,6 +218,13 @@ impl PopupCard {
     /// The card's width in px, for a card that is as wide as its content wants (a menu's).
     pub fn width_px(mut self, width: f32) -> Self {
         self.width_px = Some(width);
+        self
+    }
+
+    /// The card's height in px, for a card whose content is as tall as the card lets it be (a picker's grid): the content
+    /// fills what the padding leaves. Without it the card is as tall as its content.
+    pub fn height_px(mut self, height: f32) -> Self {
+        self.height_px = Some(height);
         self
     }
 
@@ -251,8 +260,15 @@ impl Component for PopupCard {
                 &tokens,
                 &[w_full(), p(inner), clip(), bg(paint(self.surface))],
             )
+            .maybe(self.height_px.is_some(), |fill| {
+                fill.tw(&tokens, &[h_full()])
+            })
             .child(self.content.clone());
         let frame = rect().component("PopupCard").tw(&tokens, &[p(space::EDGE)]);
+        let frame = match self.height_px {
+            Some(height) => frame.height(Size::px(height)),
+            None => frame,
+        };
         let frame = match self.width_px {
             Some(width) => frame.width(Size::px(width)),
             None => frame.tw(&tokens, &[w(self.width)]),

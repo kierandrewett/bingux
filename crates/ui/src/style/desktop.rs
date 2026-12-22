@@ -281,6 +281,8 @@ pub enum DeskMotion {
     SwitchWidth,
     /// A digit of a rolling number slides (`RollingNumber.qml`, 140).
     Roll,
+    /// The emoji grid brings the chosen row into view (`EmojiPicker.qml:309-333`, `gridScroll`, 140).
+    GridScroll,
     /// A marquee waits before it scrolls (`MarqueeText.qml:39`, 500).
     MarqueeDwell,
     /// A marquee rests at the end of a pass (`MarqueeText.qml:62`, 800).
@@ -310,7 +312,7 @@ impl DeskMotion {
             DeskMotion::SessionExit => 360,
             DeskMotion::Press | DeskMotion::SwitchWidth => 80,
             DeskMotion::SwitchTravel => 100,
-            DeskMotion::Roll => 140,
+            DeskMotion::Roll | DeskMotion::GridScroll => 140,
             DeskMotion::MarqueeDwell => 500,
             DeskMotion::MarqueeRest => 800,
         }
@@ -375,7 +377,8 @@ pub enum DeskPaint {
     Danger,
     /// `ThemeQml.dangerInk` (#ffad90): text on a danger-tinted fill.
     DangerInk,
-    /// A slider's boost zone and its marker (`SeekSlider.qml:7`, #ff737d).
+    /// A slider's boost zone and its marker (`SeekSlider.qml:7`, #ff737d), and the error line of the emoji picker's footer
+    /// (`EmojiPicker.qml:741`).
     SliderWarning,
     /// `ThemeQml.tooltipSurface` (rgba 31 31 33 at 82 %).
     TooltipSurface,
