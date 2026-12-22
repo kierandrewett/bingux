@@ -267,6 +267,8 @@ pub enum TextSize {
     Lead,
     /// A processor or battery figure (`ProcessorDetails.qml`): 24 px.
     Stat,
+    /// The answer of a launcher's calculation row (`SearchResult.qml:501`): 23 px.
+    Answer,
     /// The scale and axis text of a metric graph and a processor core (`SystemPerformance.qml`, `ProcessorDetails.qml`): 10 px.
     Micro,
     /// A large readout of a metric graph (`SystemPerformance.qml`): 26 px, `RollingNumber`'s
@@ -306,6 +308,7 @@ impl TextSize {
             TextSize::Micro => (10.0, 10.0),
             TextSize::Stat => (24.0, 24.0),
             TextSize::Metric => (26.0, 26.0),
+            TextSize::Answer => (23.0, 23.0),
             TextSize::Banner => (96.0, 96.0),
         }
     }

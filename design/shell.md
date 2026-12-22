@@ -108,7 +108,9 @@ The table is the starting map; each surface's agent reads its QML in full and co
   repainted.
 - Buffers stay tight to the card they draw. Corners, shadows, borders and backdrop blur are node effects, so hit
   tests stay on the card and blur works on the GPU. When the renderer lacks `program` effects, surfaces use the
-  flat palette, as the QML does in software mode.
+  flat palette, as the QML does in software mode. A shadow that comes from a token (`POPUP_SHADOW`) goes to the compositor
+  through one conversion, `bingux_shell_host::embed::token_shadow` (opacity x 0.55, blur x 0.6: the node shadow draws the QML's
+  numbers stronger and wider than Qt's `RectangularShadow`), which `chrome_look` applies to every card built from a popup chrome.
 - A surface that must cover a whole output (the wallpaper, full-screen overlays) splits its picture into tiles,
   each its own `buffer` node, when one picture would pass Gnoblin's limits (32 MiB of pixels or 8192 pixels on a
   side): a 5K output at scale 1, or 4K at scale 2, needs several tiles. Tiles are drawn at full resolution; nothing

@@ -2011,6 +2011,19 @@ impl<S: Stage> Shell<S> {
         }
         let scale = self.scale_of(node, output.scale);
         let mut content = content;
+        content.attached(&Attach {
+            node,
+            stack: node,
+            output: output.clone(),
+            origin: (rect.x, rect.y),
+            tile: Rect::new(
+                rect.x - output.x,
+                rect.y - output.y,
+                rect.width,
+                rect.height,
+            ),
+            handle: self.handle.clone(),
+        });
         content.set_waker(self.waker());
         let mut pane = Pane {
             content,

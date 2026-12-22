@@ -282,6 +282,7 @@ pub const PAINTS: &[(&str, Paint)] = &[
     ("Desk(ContentShadow)", Paint::Desk(DeskPaint::ContentShadow)),
     ("Desk(Text)", Paint::Desk(DeskPaint::Text)),
     ("Desk(Muted)", Paint::Desk(DeskPaint::Muted)),
+    ("Desk(Accent)", Paint::Desk(DeskPaint::Accent)),
     ("Desk(Success)", Paint::Desk(DeskPaint::Success)),
     ("Desk(Warning)", Paint::Desk(DeskPaint::Warning)),
     ("Desk(Danger)", Paint::Desk(DeskPaint::Danger)),
