@@ -14,7 +14,7 @@ use freya::prelude::*;
 use super::*;
 use crate::desktop::desktop_scope;
 use crate::snapshot::Snapshot;
-use crate::style::{DeskPaint, colour_from_argb};
+use crate::style::{DeskPaint, Tw, colour_from_argb, fill};
 use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
 
 const LOOKS: [(Scheme, f32); 4] = [
@@ -54,7 +54,10 @@ impl Component for Probe {
                 rect()
                     .width(Size::px(SIZE.0))
                     .height(Size::px(SIZE.1))
-                    .background(Color::from_rgb(GROUND.0, GROUND.1, GROUND.2))
+                    .tw(
+                        &Tokens::new("blue", self.scheme, false).desktop(),
+                        &[fill(colour_from_argb(255, GROUND.0, GROUND.1, GROUND.2))],
+                    )
                     .child(
                         rich_editor(handle)
                             .label("Notes")
@@ -86,7 +89,7 @@ impl Bitmap {
 
     /// The rows (logical y) between `top` and `bottom` that hold a pixel unlike the ground, as `(first, last)`.
     fn ink_rows(&self, left: f32, right: f32, top: f32, bottom: f32) -> Option<(f32, f32)> {
-        let ground = Color::from_rgb(GROUND.0, GROUND.1, GROUND.2);
+        let ground = colour_from_argb(255, GROUND.0, GROUND.1, GROUND.2);
         let mut first = None;
         let mut last = None;
         let mut y = top;

@@ -9,34 +9,8 @@ use freya::prelude::Color;
 use rio_vt::config::colors::{AnsiColor, NamedColor};
 
 use crate::style::DeskPaint;
+use crate::style::terminal::{terminal_indexed, terminal_rgb};
 use crate::theme::Tokens;
-
-/// The eight base colours of the scheme (`Color0` to `Color7`), as RGB.
-const BASE: [(u8, u8, u8); 8] = [
-    (48, 48, 48),
-    (237, 75, 90),
-    (87, 193, 116),
-    (224, 188, 79),
-    (120, 174, 237),
-    (193, 133, 219),
-    (98, 193, 204),
-    (222, 221, 218),
-];
-
-/// The eight intense colours (`Color0Intense` to `Color7Intense`): what 8 to 15 and a bold base colour draw.
-const INTENSE: [(u8, u8, u8); 8] = [
-    (112, 112, 112),
-    (255, 123, 133),
-    (143, 224, 164),
-    (248, 228, 92),
-    (153, 193, 241),
-    (220, 164, 239),
-    (153, 225, 234),
-    (250, 250, 250),
-];
-
-/// The levels of the 6x6x6 colour cube, which is xterm's.
-const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
 /// Whether a colour is for the glyph or for the cell behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,20 +29,15 @@ pub struct TerminalPalette {
     pub background: Color,
     /// The tint over selected cells; the text keeps its colours.
     pub selection: Color,
-    ansi: [Color; 8],
-    intense: [Color; 8],
 }
 
 impl TerminalPalette {
     /// The Bingux colour scheme with `foreground`, `background` and `selection` for the three the surface owns.
     pub fn new(foreground: Color, background: Color, selection: Color) -> Self {
-        let table = |values: [(u8, u8, u8); 8]| values.map(|(r, g, b)| Color::from_rgb(r, g, b));
         Self {
             foreground,
             background,
             selection,
-            ansi: table(BASE),
-            intense: table(INTENSE),
         }
     }
 
@@ -85,7 +54,7 @@ impl TerminalPalette {
     /// colour, as the scheme has it.
     pub(crate) fn resolve(&self, color: AnsiColor, ground: Ground, bold: bool) -> Color {
         match color {
-            AnsiColor::Spec(rgb) => Color::from_rgb(rgb.r, rgb.g, rgb.b),
+            AnsiColor::Spec(rgb) => terminal_rgb(rgb.r, rgb.g, rgb.b),
             AnsiColor::Named(name) => self.named(name, ground, bold),
             AnsiColor::Indexed(index) => self.indexed(index, bold),
         }
@@ -113,21 +82,9 @@ impl TerminalPalette {
         }
     }
 
-    fn indexed(&self, index: u8, bold: bool) -> Color {
-        let index = usize::from(index);
-        match index {
-            0..=7 if bold => self.intense[index],
-            0..=7 => self.ansi[index],
-            8..=15 => self.intense[index - 8],
-            16..=231 => {
-                let cube = index - 16;
-                Color::from_rgb(LEVELS[cube / 36], LEVELS[(cube / 6) % 6], LEVELS[cube % 6])
-            }
-            _ => {
-                let level = (8 + (index - 232) * 10) as u8;
-                Color::from_rgb(level, level, level)
-            }
-        }
+    /// Entry `index` of the 256-colour palette.
+    pub(crate) fn indexed(&self, index: u8, bold: bool) -> Color {
+        terminal_indexed(index, bold)
     }
 
     /// Whether `color` is the one a cell has when nothing set it: no cell background is painted for it.
@@ -158,14 +115,11 @@ fn dim_base(name: NamedColor) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::{Scheme, Tokens};
     use rio_vt::config::colors::ColorRgb;
 
     fn palette() -> TerminalPalette {
-        TerminalPalette::new(
-            Color::from_rgb(250, 250, 250),
-            Color::from_rgb(27, 27, 27),
-            Color::from_argb(71, 53, 132, 228),
-        )
+        TerminalPalette::desktop(&Tokens::new("blue", Scheme::PreferDark, false).desktop())
     }
 
     fn rgb(color: Color) -> (u8, u8, u8) {

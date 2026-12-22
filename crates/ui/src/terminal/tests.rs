@@ -18,7 +18,7 @@ use freya::prelude::*;
 use super::*;
 use crate::desktop::desktop_scope;
 use crate::snapshot::Snapshot;
-use crate::style::colour_from_argb;
+use crate::style::{Tw, colour_from_argb, fill};
 use crate::surface::over;
 use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
 
@@ -31,6 +31,8 @@ const LOOKS: [(Scheme, f32); 4] = [
 ];
 
 /// The colour under the terminal: the terminal paints no background, so a cell that sets none shows this.
+/// The room the embed root gives the terminal.
+const EMBED_SIZE: (f32, f32) = (320.0, 160.0);
 const GROUND: (u8, u8, u8) = (40, 60, 80);
 
 // ---- A backend with no program ---------------------------------------------
@@ -131,7 +133,10 @@ impl Component for Probe {
                 rect()
                     .width(Size::px(self.size.0))
                     .height(Size::px(self.size.1))
-                    .background(Color::from_rgb(GROUND.0, GROUND.1, GROUND.2))
+                    .tw(
+                        &Tokens::new("blue", self.scheme, false).desktop(),
+                        &[fill(colour_from_argb(255, GROUND.0, GROUND.1, GROUND.2))],
+                    )
                     .child(
                         terminal(self.session.clone())
                             .label("Terminal")
@@ -219,10 +224,7 @@ fn rig_for(
 impl Rig {
     /// Runs frames until the session's output has been drawn.
     fn settle(&mut self) {
-        for _ in 0..8 {
-            std::thread::sleep(Duration::from_millis(40));
-            self.shot.settle(Duration::from_millis(48));
-        }
+        self.shot.settle(Duration::from_millis(700));
     }
 
     fn cell(&self) -> CellSize {
@@ -307,7 +309,7 @@ impl Rig {
     }
 
     fn ground(&self) -> Color {
-        Color::from_rgb(GROUND.0, GROUND.1, GROUND.2)
+        colour_from_argb(255, GROUND.0, GROUND.1, GROUND.2)
     }
 
     /// Pointer input is in the runner's physical pixels.
@@ -384,20 +386,20 @@ fn text_is_drawn_in_the_schemes_colours_and_no_background_is_painted() {
             "{scheme:?} {scale}x: `p` in the text colour"
         );
         assert!(
-            rig.has_ink(6, 0, Color::from_rgb(237, 75, 90), 24),
+            rig.has_ink(6, 0, palette.indexed(1, false), 24),
             "{scheme:?} {scale}x: red is the scheme's red"
         );
         assert!(
-            rig.has_ink(10, 0, Color::from_rgb(143, 224, 164), 24),
+            rig.has_ink(10, 0, palette.indexed(2, true), 24),
             "{scheme:?} {scale}x: bold green is the intense green"
         );
         assert!(
-            rig.has_ink(22, 0, Color::from_rgb(10, 200, 30), 24),
+            rig.has_ink(22, 0, colour_from_argb(255, 10, 200, 30), 24),
             "{scheme:?} {scale}x: true colour is drawn as sent"
         );
         // A cell with a background of its own paints it: the scheme's blue.
         let (x, y) = rig.centre_of(16, 0);
-        let blue = Color::from_rgb(120, 174, 237);
+        let blue = palette.indexed(4, false);
         assert!(
             close(rig.bitmap().at(x, y), blue, 2),
             "{scheme:?} {scale}x: a blue cell is the scheme's blue"
@@ -770,12 +772,12 @@ fn the_view_works_in_an_embed_root_on_a_plugin_thread() {
             let mut root = EmbedRoot::new(
                 move || {
                     rect()
-                        .width(Size::px(320.0))
-                        .height(Size::px(160.0))
+                        .width(Size::px(EMBED_SIZE.0))
+                        .height(Size::px(EMBED_SIZE.1))
                         .child(terminal(app_session.clone()).label("Terminal"))
                         .into_element()
                 },
-                (320.0, 160.0),
+                EMBED_SIZE,
                 1.0,
                 Appearance::default(),
             );

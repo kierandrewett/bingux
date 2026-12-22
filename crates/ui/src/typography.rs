@@ -143,6 +143,24 @@ impl TextStyle {
         self.label(tokens, text).font_size(size)
     }
 
+    /// A span in this style with the font size scaled by `scale`, rounded to the nearest quarter pixel as
+    /// [`Self::label_scaled`] does: the runs of a view that zooms its text.
+    pub fn span_scaled(
+        self,
+        tokens: &Tokens,
+        text: impl Into<String>,
+        scale: f32,
+    ) -> Span<'static> {
+        let size = (self.size.px() * scale * 4.0).round() / 4.0;
+        self.span(tokens, text).font_size(size)
+    }
+
+    /// A paragraph in this style at `scale` with no text, for a view that adds the runs itself
+    /// ([`Self::span_scaled`]) and hangs its own handlers and highlights on the paragraph.
+    pub fn bare_paragraph(self, tokens: &Tokens, scale: f32) -> Paragraph {
+        self.scale_paragraph(self.paragraph_base(tokens), scale)
+    }
+
     /// A paragraph of this style with the font size scaled by `scale`,
     /// rounded to the nearest quarter pixel, as [`Self::label_scaled`] does.
     pub fn scale_paragraph(self, paragraph: Paragraph, scale: f32) -> Paragraph {

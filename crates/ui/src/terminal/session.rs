@@ -225,7 +225,7 @@ impl PtyBackend {
         };
         let pair = native_pty_system()
             .openpty(size)
-            .map_err(|error| format!("no pseudo-terminal: {error}"))?;
+            .map_err(|error| crate::tr!("ui-terminal-no-pty", error = error.to_string()))?;
         let mut command = CommandBuilder::new(&self.config.program);
         command.args(&self.config.arguments);
         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -241,10 +241,13 @@ impl PtyBackend {
         for (name, value) in &self.config.environment {
             command.env(name, value);
         }
-        let child = pair
-            .slave
-            .spawn_command(command)
-            .map_err(|error| format!("{}: {error}", self.config.program))?;
+        let child = pair.slave.spawn_command(command).map_err(|error| {
+            crate::tr!(
+                "ui-terminal-no-start",
+                program = self.config.program.clone(),
+                error = error.to_string()
+            )
+        })?;
         // The master hears the program end only when no copy of the slave is left open.
         drop(pair.slave);
         Ok((pair.master, child))
@@ -265,8 +268,9 @@ impl TerminalBackend for PtyBackend {
             (Ok(reader), Ok(writer)) => (reader, writer),
             (Err(error), _) | (_, Err(error)) => {
                 let _ = child.kill();
-                output.failed(format!(
-                    "the terminal has no channel to the program: {error}"
+                output.failed(crate::tr!(
+                    "ui-terminal-no-channel",
+                    error = error.to_string()
                 ));
                 return;
             }
@@ -509,16 +513,20 @@ impl TerminalSession {
             .name("terminal-backend".to_owned())
             .spawn(move || Box::new(backend).run(io))
         {
-            *lock(&shared.state) =
-                SessionState::Failed(format!("no thread for the program: {error}"));
+            *lock(&shared.state) = SessionState::Failed(crate::tr!(
+                "ui-terminal-no-thread-program",
+                error = error.to_string()
+            ));
         }
         let parser = shared.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("terminal-session".to_owned())
             .spawn(move || parse_loop(&parser, &event_receiver))
         {
-            *lock(&shared.state) =
-                SessionState::Failed(format!("no thread for the terminal: {error}"));
+            *lock(&shared.state) = SessionState::Failed(crate::tr!(
+                "ui-terminal-no-thread-session",
+                error = error.to_string()
+            ));
         }
         Self {
             shared,

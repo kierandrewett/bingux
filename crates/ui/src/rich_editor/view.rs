@@ -18,12 +18,12 @@ use super::commands::{self, HEADING_ROWS, MENU_ROWS, MenuAction, MenuRow, SlashC
 use super::handle::{Placed, RichEditorHandle, chars_at_utf16, utf16_at_chars};
 use super::model::{Block, Kind, Mark, Pos, Selection, Style};
 use crate::component::ComponentName;
-use crate::desktop::{popup_card, symbolic_icon};
+use crate::desktop::{paint, popup_card, symbolic_icon};
 use crate::input::held_modifiers;
 use crate::style::desktop::{DESK_CAPTION, DESK_SMALL, DESK_TEXT};
 use crate::style::*;
 use crate::surface::use_tokens;
-use crate::typography::{Ink, mono_family};
+use crate::typography::{Ink, TextStyle};
 
 /// The text size of the note.
 const TEXT: f32 = 16.0;
@@ -34,11 +34,20 @@ const PAD_X: f32 = 12.0;
 const PAD_Y: f32 = 16.0;
 /// Room under the view where the syntax hint lives.
 const BOTTOM: f32 = 24.0;
+/// A rule's box: its hairline and 8 px of room above and below.
+const RULE_ROOM: f32 = 17.0;
+/// The note's text against the desktop's 14 px, and the slash menu's small sizes against theirs.
+const NOTE_SCALE: f32 = TEXT / 14.0;
+const SLASH_EMPTY_SCALE: f32 = 13.0 / 14.0;
+const SLASH_FOOT_SCALE: f32 = 11.0 / 12.0;
+const SLASH_LABEL_SCALE: f32 = 16.0 / 14.0;
 /// The space between two blocks, and a heading's extra above it.
 const GAP: f32 = 8.0;
 /// How far each level of a list indents its text, and the width a marker has to the left of it.
 const INDENT: f32 = 24.0;
 const MARKER: f32 = 20.0;
+/// The room between a marker and its text.
+const MARKER_GAP: f32 = 6.0;
 /// The caret blinks on this cycle.
 const BLINK_WAIT: Duration = Duration::from_millis(600);
 const BLINK_HALF: Duration = Duration::from_millis(530);
@@ -204,23 +213,33 @@ fn block_size(kind: Kind) -> f32 {
     }
 }
 
+/// The text style of a run in a block of `kind`; `header` is a table's first row.
+fn run_style(kind: Kind, style: &Style, header: bool) -> TextStyle {
+    let mut text = DESK_TEXT;
+    text.mono = style.code || kind == Kind::Code;
+    if style.bold || header || matches!(kind, Kind::Heading(_)) {
+        text = text.bold();
+    }
+    if style.link.is_some() {
+        text = text.in_ink(Ink::Desk(DeskPaint::Accent));
+    }
+    text
+}
+
+/// How much larger than the desktop's text a block of `kind` is set.
+fn scale_of(kind: Kind) -> f32 {
+    block_size(kind) / DESK_TEXT.size.px()
+}
+
 /// A run as a span: the note's size and colour, then what its style changes.
 fn span_of(
     tokens: &crate::theme::Tokens,
     kind: Kind,
     text: String,
     style: &Style,
+    header: bool,
 ) -> Span<'static> {
-    let size = block_size(kind);
-    let mut span = Span::new(text)
-        .font_size(size)
-        .color(DeskPaint::Text.color(tokens));
-    if style.code || kind == Kind::Code {
-        span = span.font_family(mono_family());
-    }
-    if style.bold || matches!(kind, Kind::Heading(_)) {
-        span = span.font_weight(FontWeight::BOLD);
-    }
+    let mut span = run_style(kind, style, header).span_scaled(tokens, text, scale_of(kind));
     if style.italic {
         span = span.font_slant(FontSlant::Italic);
     }
@@ -228,22 +247,29 @@ fn span_of(
         span = span.text_decoration(TextDecoration::LineThrough);
     }
     if style.link.is_some() {
-        span = span
-            .color(DeskPaint::Accent.color(tokens))
-            .text_decoration(TextDecoration::Underline);
+        span = span.text_decoration(TextDecoration::Underline);
     }
     span
 }
 
 /// A list item: the marker in its column, then the paragraph.
-fn marker_row(content: Element, depth: u8, paragraph: Paragraph) -> Element {
+fn marker_row(
+    tokens: &crate::theme::Tokens,
+    content: Element,
+    depth: u8,
+    paragraph: Paragraph,
+) -> Element {
+    let column = f32::from(depth) * INDENT + MARKER;
     rect()
-        .horizontal()
         .width(Size::fill())
+        .tw(tokens, &[flex_row()])
         .child(
             rect()
-                .width(Size::px(f32::from(depth) * INDENT + MARKER))
-                .cross_align(Alignment::End)
+                .width(Size::px(column))
+                .tw(
+                    tokens,
+                    &[items(Align::End), pr(Space::new(MARKER_GAP, MARKER_GAP))],
+                )
                 .child(content),
         )
         .child(paragraph)
@@ -348,7 +374,7 @@ impl Component for RichEditorView {
                 index = end;
                 continue;
             }
-            content.push(self.block(&tokens, &frame, index, show_caret, a11y, layout_changed));
+            content.push(self.block(&tokens, &frame, index, show_caret, layout_changed));
             index += 1;
         }
 
@@ -577,7 +603,7 @@ impl Component for RichEditorView {
                 .child(DESK_TEXT.in_ink(Ink::Desk(DeskPaint::Muted)).label_scaled(
                     &tokens,
                     self.placeholder.clone(),
-                    TEXT / 14.0,
+                    NOTE_SCALE,
                 ))
         });
         let syntax = (!hint.is_empty()).then(|| {
@@ -607,9 +633,15 @@ impl Component for RichEditorView {
                     }
                 }
             })
-            .padding((PAD_Y, PAD_X, PAD_Y, PAD_X))
             .vertical()
-            .spacing(GAP)
+            .tw(
+                &tokens,
+                &[
+                    py(Space::new(PAD_Y, PAD_Y)),
+                    px(Space::new(PAD_X, PAD_X)),
+                    gap(Space::new(GAP, GAP)),
+                ],
+            )
             .children(content);
 
         let sized_handle = handle.clone();
@@ -617,7 +649,7 @@ impl Component for RichEditorView {
             .component("RichEditor")
             .width(Size::fill())
             .height(Size::fill())
-            .overflow(Overflow::Clip)
+            .tw(&tokens, &[clip()])
             .a11y_id(a11y)
             .a11y_focusable(true)
             .a11y_role(AccessibilityRole::MultilineTextInput)
@@ -666,35 +698,18 @@ fn active_syntax(frame: &Frame) -> String {
 }
 
 impl RichEditorView {
-    /// One block of text: its marker or bar, and the paragraph.
-    fn block(
+    /// The paragraph of one block (or table cell): its runs, the caret and the selection, and a note of where it was laid out.
+    fn note_paragraph(
         &self,
         tokens: &crate::theme::Tokens,
         frame: &Frame,
         index: usize,
         show_caret: bool,
-        a11y: AccessibilityId,
+        header: bool,
         layout_changed: State<u64>,
-    ) -> Element {
+    ) -> Paragraph {
         let block = &frame.blocks[index];
         let kind = block.kind;
-        if kind == Kind::Rule {
-            let handle = self.handle.clone();
-            return rect()
-                .width(Size::fill())
-                .height(Size::px(Dim::Hairline.px() + 16.0))
-                .on_sized(move |event: Event<SizedEventData>| {
-                    record(&handle, index, &event, layout_changed)
-                })
-                .main_align(Alignment::Center)
-                .child(
-                    rect()
-                        .width(Size::fill())
-                        .height(Size::px(1.0))
-                        .background(DeskPaint::BarDivider.color(tokens)),
-                )
-                .into_element();
-        }
         let holder = self.handle.state().holders[index].clone();
         let text = paragraph_text(block);
         let selection = frame.selection;
@@ -719,101 +734,125 @@ impl RichEditorView {
         };
         let caret = (selection.is_empty() && selection.head.block == index && show_caret)
             .then(|| utf16_at_chars(&text, selection.head.offset));
-        let mut paragraph = paragraph()
+        let scale = scale_of(kind);
+        let mut paragraph = run_style(kind, &Style::default(), header)
+            .bare_paragraph(tokens, scale)
             .width(Size::fill())
-            .font_family(crate::theme::font_family())
-            .font_size(block_size(kind))
-            .color(DeskPaint::Text.color(tokens))
             .holder(holder)
             .cursor_color(DeskPaint::Text.color(tokens))
             .highlight_color(DeskPaint::Selection.color(tokens))
             .cursor_index(caret)
             .highlights(highlights);
         if block.runs.is_empty() {
-            paragraph = paragraph.span(Span::new("").font_size(block_size(kind)));
+            paragraph = paragraph
+                .span(run_style(kind, &Style::default(), header).span_scaled(tokens, "", scale));
         }
         for run in &block.runs {
-            paragraph = paragraph.span(span_of(tokens, kind, run.text.clone(), &run.style));
+            paragraph = paragraph.span(span_of(tokens, kind, run.text.clone(), &run.style, header));
         }
         let handle = self.handle.clone();
-        let paragraph = paragraph.on_sized(move |event: Event<SizedEventData>| {
+        paragraph.on_sized(move |event: Event<SizedEventData>| {
             record(&handle, index, &event, layout_changed);
-        });
-        let _ = a11y;
+        })
+    }
+
+    /// One block of text: its marker or bar, and the paragraph.
+    fn block(
+        &self,
+        tokens: &crate::theme::Tokens,
+        frame: &Frame,
+        index: usize,
+        show_caret: bool,
+        layout_changed: State<u64>,
+    ) -> Element {
+        let block = &frame.blocks[index];
+        let kind = block.kind;
+        if kind == Kind::Rule {
+            let handle = self.handle.clone();
+            return rect()
+                .width(Size::fill())
+                .height(Size::px(RULE_ROOM))
+                .tw(tokens, &[justify(Align::Center)])
+                .on_sized(move |event: Event<SizedEventData>| {
+                    record(&handle, index, &event, layout_changed)
+                })
+                .child(rect().width(Size::fill()).tw(
+                    tokens,
+                    &[h(Dim::Hairline), fill(DeskPaint::BarDivider.color(tokens))],
+                ))
+                .into_element();
+        }
+        let paragraph =
+            self.note_paragraph(tokens, frame, index, show_caret, false, layout_changed);
         match kind {
             Kind::Bullet(depth) => {
                 let glyph = if depth % 2 == 0 { "•" } else { "◦" };
                 marker_row(
+                    tokens,
                     DESK_TEXT
-                        .label_scaled(tokens, glyph, TEXT / 14.0)
+                        .label_scaled(tokens, glyph, NOTE_SCALE)
                         .into_element(),
                     depth,
                     paragraph,
                 )
             }
             Kind::Numbered(depth) => marker_row(
+                tokens,
                 DESK_TEXT
-                    .label_scaled(tokens, format!("{}.", frame.numbers[index]), TEXT / 14.0)
+                    .label_scaled(tokens, format!("{}.", frame.numbers[index]), NOTE_SCALE)
                     .into_element(),
                 depth,
                 paragraph,
             ),
             Kind::Task { depth, done } => {
-                let size = 14.0;
-                let mut boxed = rect()
-                    .width(Size::px(size))
-                    .height(Size::px(size))
-                    .margin((3.0, 0.0, 0.0, 0.0))
-                    .corner_radius(3.0)
-                    .border(
-                        Border::new()
-                            .width(1.5)
-                            .alignment(BorderAlignment::Inner)
-                            .fill(DeskPaint::Muted.color(tokens)),
-                    )
-                    .main_align(Alignment::Center)
-                    .cross_align(Alignment::Center);
+                let mut boxed = rect().tw(
+                    tokens,
+                    &[
+                        w(Dim::Box3_5),
+                        h(Dim::Box3_5),
+                        mt(Space::new(3.0, 3.0)),
+                        rounded_by(Radius::Mark, -1.0),
+                        border(Line::Edge(paint(DeskPaint::Muted))),
+                        center(),
+                    ],
+                );
                 if done {
                     boxed = boxed
-                        .background(DeskPaint::Accent.color(tokens))
+                        .tw(tokens, &[fill(DeskPaint::Accent.color(tokens))])
                         .child(symbolic_icon("object-select-symbolic").edge(10.0));
                 }
-                marker_row(boxed.into_element(), depth, paragraph)
+                marker_row(tokens, boxed.into_element(), depth, paragraph)
             }
             // A bar at the leading edge, as tall as the text: the container's own left border.
             Kind::Quote => rect()
                 .width(Size::fill())
-                .padding((0.0, 0.0, 0.0, 12.0))
-                .border(
-                    Border::new()
-                        .width(BorderWidth {
-                            top: 0.0,
-                            right: 0.0,
-                            bottom: 0.0,
-                            left: 3.0,
-                        })
-                        .alignment(BorderAlignment::Inner)
-                        .fill(DeskPaint::Muted.color(tokens).with_a(140)),
-                )
+                .tw(tokens, &[pl(S3), border(Line::Quote(Paint::MutedFaint))])
                 .child(paragraph)
                 .into_element(),
             Kind::Code => rect()
                 .width(Size::fill())
-                .padding(8.0)
-                .corner_radius(6.0)
-                .background(DeskPaint::Muted.color(tokens).with_a(30))
+                .tw(
+                    tokens,
+                    &[
+                        p(S2),
+                        rounded(Radius::Table),
+                        fill(DeskPaint::Muted.color(tokens).with_a(30)),
+                    ],
+                )
                 .child(paragraph)
                 .into_element(),
             Kind::Heading(_) => rect()
                 .width(Size::fill())
-                .margin((if index == 0 { 0.0 } else { GAP * 1.5 }, 0.0, 0.0, 0.0))
+                .maybe(index > 0, |heading| {
+                    heading.tw(tokens, &[mt(Space::new(GAP * 1.5, GAP * 1.5))])
+                })
                 .child(paragraph)
                 .into_element(),
             _ => paragraph.into_element(),
         }
     }
 
-    /// A table: its cells as a grid with a 1 px line between them, the first row in bold.
+    /// A table: its cells as a grid with a hairline between them, the first row in bold.
     fn table(
         &self,
         tokens: &crate::theme::Tokens,
@@ -822,7 +861,6 @@ impl RichEditorView {
         show_caret: bool,
         layout_changed: State<u64>,
     ) -> Element {
-        let line = DeskPaint::Outline.color(tokens);
         let mut rows: Vec<Vec<usize>> = Vec::new();
         for index in cells {
             if let Kind::Cell { column, .. } = frame.blocks[index].kind {
@@ -834,73 +872,33 @@ impl RichEditorView {
                 }
             }
         }
-        let selection = frame.selection;
-        let mut grid = rect().width(Size::fill()).vertical().border(
-            Border::new()
-                .width(1.0)
-                .alignment(BorderAlignment::Inner)
-                .fill(line),
-        );
+        let mut grid = rect()
+            .width(Size::fill())
+            .vertical()
+            .tw(tokens, &[border(Line::Hairline)]);
+        let last_row = rows.len().saturating_sub(1);
         for (row_index, row) in rows.iter().enumerate() {
-            let mut row_element = rect().horizontal().width(Size::fill());
-            for index in row {
-                let block = &frame.blocks[*index];
-                let holder = self.handle.state().holders[*index].clone();
-                let text = paragraph_text(block);
-                let (start, end) = (selection.start(), selection.end());
-                let highlights = (!selection.is_empty()
-                    && (start.block..=end.block).contains(index))
-                .then(|| {
-                    let from = if *index == start.block {
-                        start.offset
-                    } else {
-                        0
-                    };
-                    let to = if *index == end.block {
-                        end.offset
-                    } else {
-                        block.len()
-                    };
-                    vec![(utf16_at_chars(&text, from), utf16_at_chars(&text, to))]
-                });
-                let caret = (selection.is_empty() && selection.head.block == *index && show_caret)
-                    .then(|| utf16_at_chars(&text, selection.head.offset));
-                let mut paragraph = paragraph()
-                    .width(Size::fill())
-                    .font_family(crate::theme::font_family())
-                    .font_size(TEXT)
-                    .color(DeskPaint::Text.color(tokens))
-                    .holder(holder)
-                    .cursor_color(DeskPaint::Text.color(tokens))
-                    .highlight_color(DeskPaint::Selection.color(tokens))
-                    .cursor_index(caret)
-                    .highlights(highlights);
-                if block.runs.is_empty() {
-                    paragraph = paragraph.span(Span::new("").font_size(TEXT));
-                }
-                for run in &block.runs {
-                    let mut style = run.style.clone();
-                    style.bold |= row_index == 0;
-                    paragraph =
-                        paragraph.span(span_of(tokens, Kind::Paragraph, run.text.clone(), &style));
-                }
-                let handle = self.handle.clone();
-                let at = *index;
-                let paragraph = paragraph.on_sized(move |event: Event<SizedEventData>| {
-                    record(&handle, at, &event, layout_changed);
-                });
-                row_element = row_element.child(
-                    rect()
-                        .width(Size::percent(100.0 / row.len() as f32))
-                        .padding(6.0)
-                        .border(
-                            Border::new()
-                                .width(0.5)
-                                .alignment(BorderAlignment::Inner)
-                                .fill(line),
-                        )
-                        .child(paragraph),
+            let mut row_element = rect().width(Size::fill()).tw(tokens, &[flex_row()]);
+            if row_index < last_row {
+                row_element = row_element.tw(tokens, &[border(Line::HairlineBottom)]);
+            }
+            let last_cell = row.len().saturating_sub(1);
+            for (cell_index, index) in row.iter().enumerate() {
+                let paragraph = self.note_paragraph(
+                    tokens,
+                    frame,
+                    *index,
+                    show_caret,
+                    row_index == 0,
+                    layout_changed,
                 );
+                let mut cell = rect()
+                    .width(Size::percent(100.0 / row.len() as f32))
+                    .tw(tokens, &[p(Space::new(6.0, 6.0))]);
+                if cell_index < last_cell {
+                    cell = cell.tw(tokens, &[border(Line::HairlineRight)]);
+                }
+                row_element = row_element.child(cell.child(paragraph));
             }
             grid = grid.child(row_element);
         }
@@ -938,32 +936,28 @@ impl RichEditorView {
                 rect()
                     .width(Size::fill())
                     .height(Size::px(SLASH_ROW))
-                    .main_align(Alignment::Center)
-                    .cross_align(Alignment::Center)
+                    .tw(tokens, &[center()])
                     .child(DESK_TEXT.in_ink(Ink::Desk(DeskPaint::Muted)).label_scaled(
                         tokens,
-                        "No matching commands",
-                        13.0 / 14.0,
+                        crate::tr!("ui-notes-slash-empty"),
+                        SLASH_EMPTY_SCALE,
                     ))
                     .into_element(),
             );
         }
         let title = if state.query.is_empty() {
-            "Insert a block or style".to_owned()
+            crate::tr!("ui-notes-slash-title")
         } else {
-            format!("Insert /{}", state.query)
+            crate::tr!("ui-notes-slash-title-query", query = state.query.clone())
         };
+        let scrolled = slash_scroll(state.selected, height);
         let list = rect()
             .width(Size::fill())
             .height(Size::flex(1.0))
-            .overflow(Overflow::Clip)
+            .tw(tokens, &[clip()])
             .child(
                 rect()
-                    .position(
-                        Position::new_absolute()
-                            .left(0.0)
-                            .top(-slash_scroll(state.selected, height)),
-                    )
+                    .position(Position::new_absolute().left(0.0).top(-scrolled))
                     .width(Size::fill())
                     .vertical()
                     .children(rows),
@@ -972,19 +966,19 @@ impl RichEditorView {
             .position(Position::new_absolute().left(x).top(y))
             .width(Size::px(width))
             .height(Size::px(height))
-            .padding(6.0)
             .vertical()
-            .spacing(4.0)
-            .corner_radius(12.0)
-            .background(DeskPaint::Popup.color(tokens))
-            .border(
-                Border::new()
-                    .width(1.0)
-                    .alignment(BorderAlignment::Inner)
-                    .fill(DeskPaint::Outline.color(tokens)),
+            .tw(
+                tokens,
+                &[
+                    p(Space::new(6.0, 6.0)),
+                    gap(S1),
+                    rounded(Radius::Control),
+                    bg(paint(DeskPaint::Popup)),
+                    border(Line::Edge(paint(DeskPaint::Outline))),
+                ],
             )
             .child(
-                rect().margin((4.0, 0.0, 0.0, 8.0)).child(
+                rect().tw(tokens, &[mt(S1), ml(S2)]).child(
                     DESK_CAPTION
                         .label(tokens, title)
                         .max_lines(1)
@@ -993,9 +987,13 @@ impl RichEditorView {
             )
             .child(list)
             .child(
-                rect().margin((0.0, 0.0, 4.0, 8.0)).child(
+                rect().tw(tokens, &[mb(S1), ml(S2)]).child(
                     DESK_CAPTION
-                        .label_scaled(tokens, "↑↓ Choose   Enter Insert   Esc Close", 11.0 / 12.0)
+                        .label_scaled(
+                            tokens,
+                            crate::tr!("ui-notes-slash-footer"),
+                            SLASH_FOOT_SCALE,
+                        )
                         .max_lines(1),
                 ),
             );
@@ -1017,24 +1015,29 @@ impl RichEditorView {
         let today = jiff::Zoned::now().date().to_string();
         let glyph: Element = match command.glyph {
             commands::Glyph::Icon(name) => symbolic_icon(name)
-                .paint(crate::desktop::paint(DeskPaint::Text))
+                .paint(paint(DeskPaint::Text))
                 .edge(20.0)
                 .into_element(),
-            commands::Glyph::Label(text) => DESK_TEXT
-                .label_scaled(tokens, text, 16.0 / 14.0)
-                .font_weight(FontWeight::MEDIUM)
+            commands::Glyph::Label(id) => DESK_TEXT
+                .medium()
+                .label_scaled(tokens, crate::i18n::text(id), SLASH_LABEL_SCALE)
                 .into_element(),
         };
         rect()
             .width(Size::fill())
             .height(Size::px(SLASH_ROW))
-            .horizontal()
-            .cross_align(Alignment::Center)
-            .spacing(10.0)
-            .padding((0.0, 6.0, 0.0, 6.0))
-            .corner_radius(crate::style::desktop::inset_radius(12.0, 6.0))
+            .tw(
+                tokens,
+                &[
+                    flex_row(),
+                    items(Align::Center),
+                    gap(Space::new(10.0, 10.0)),
+                    px(Space::new(6.0, 6.0)),
+                    rounded(Radius::Table),
+                ],
+            )
             .maybe(lit, |row| {
-                row.background(DeskPaint::Selection.color(tokens))
+                row.tw(tokens, &[fill(DeskPaint::Selection.color(tokens))])
             })
             .on_pointer_enter(move |_| {
                 let mut state = slash.peek().clone();
@@ -1056,26 +1059,22 @@ impl RichEditorView {
             })
             .child(
                 rect()
-                    .width(Size::px(32.0))
-                    .height(Size::px(24.0))
-                    .main_align(Alignment::Center)
-                    .cross_align(Alignment::Center)
+                    .tw(tokens, &[w(Dim::Box8), h(Dim::Box6), center()])
                     .child(glyph),
             )
             .child(
                 rect()
                     .width(Size::flex(1.0))
-                    .vertical()
-                    .spacing(2.0)
+                    .tw(tokens, &[flex_col(), gap(S0_5)])
                     .child(
                         DESK_TEXT
-                            .label(tokens, command.title)
+                            .label(tokens, command.title())
                             .max_lines(1)
                             .text_overflow(TextOverflow::Ellipsis),
                     )
                     .child(
                         DESK_CAPTION
-                            .label_scaled(tokens, command.hint, 11.0 / 12.0)
+                            .label_scaled(tokens, command.hint(), SLASH_FOOT_SCALE)
                             .max_lines(1)
                             .text_overflow(TextOverflow::Ellipsis),
                     ),
@@ -1101,6 +1100,7 @@ impl RichEditorView {
             .map(|row| MENU_ROW + if row.divider { MENU_DIVIDER } else { 0.0 })
             .sum();
         let height = (content + 2.0 * MENU_PAD).min((viewport.height - 16.0).max(MENU_ROW));
+        let inner = height - 2.0 * MENU_PAD;
         let x = state
             .at
             .0
@@ -1116,8 +1116,8 @@ impl RichEditorView {
         let card = popup_card(
             rect()
                 .width(Size::fill())
-                .height(Size::px(height - 2.0 * MENU_PAD))
-                .overflow(Overflow::Clip)
+                .height(Size::px(inner))
+                .tw(tokens, &[clip()])
                 .child(column),
         )
         .width_px(MENU_WIDTH)
@@ -1145,9 +1145,13 @@ impl RichEditorView {
         let lit = state.current == Some(position) && enabled;
         let action = row.action;
         let read_only = self.read_only;
-        let mut title = DESK_SMALL.label(tokens, row.title).max_lines(1);
+        let divided = row.divider && position > 0;
+        let face = match row.action {
+            MenuAction::Toggle(Mark::Bold) => DESK_SMALL.bold(),
+            _ => DESK_SMALL,
+        };
+        let mut title = face.label(tokens, row.title()).max_lines(1);
         match row.action {
-            MenuAction::Toggle(Mark::Bold) => title = title.font_weight(FontWeight::BOLD),
             MenuAction::Toggle(Mark::Italic) => title = title.font_slant(FontSlant::Italic),
             MenuAction::Toggle(Mark::Strike) => {
                 title = title.text_decoration(TextDecoration::LineThrough)
@@ -1157,22 +1161,22 @@ impl RichEditorView {
         rect()
             .width(Size::fill())
             .height(Size::px(MENU_ROW))
-            .margin((
-                if row.divider && position > 0 {
-                    MENU_DIVIDER
-                } else {
-                    0.0
-                },
-                0.0,
-                0.0,
-                0.0,
-            ))
-            .horizontal()
-            .cross_align(Alignment::Center)
-            .padding((0.0, 8.0, 0.0, 8.0))
-            .corner_radius(14.0)
+            .tw(
+                tokens,
+                &[
+                    flex_row(),
+                    items(Align::Center),
+                    px(S2),
+                    rounded(Radius::Chip),
+                ],
+            )
+            .maybe(divided, |row| {
+                row.tw(tokens, &[mt(Space::new(MENU_DIVIDER, MENU_DIVIDER))])
+            })
             .opacity(if enabled { 1.0 } else { 0.6 })
-            .maybe(lit, |row| row.background(DeskPaint::Hover.color(tokens)))
+            .maybe(lit, |row| {
+                row.tw(tokens, &[fill(DeskPaint::Hover.color(tokens))])
+            })
             .on_pointer_enter(move |_| {
                 let mut next = *context.peek();
                 if let Some(menu) = &mut next
@@ -1190,7 +1194,7 @@ impl RichEditorView {
                 event.stop_propagation();
             })
             .child(rect().width(Size::flex(1.0)).child(title))
-            .child(DESK_CAPTION.label(tokens, row.key).max_lines(1))
+            .child(DESK_CAPTION.label(tokens, row.key()).max_lines(1))
             .into_element()
     }
 }

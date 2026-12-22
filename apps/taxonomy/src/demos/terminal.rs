@@ -3,7 +3,9 @@
 //! the same screen every time. Click in a specimen to give it the keyboard (the cursor turns from an outline to a block)
 //! and type; drag to select; turn the wheel to scroll the history.
 
+use bingux_ui::desktop::desktop_scope;
 use bingux_ui::prelude::*;
+use bingux_ui::style::{DeskPaint, fill};
 use bingux_ui::terminal::{
     BackendInput, BackendIo, ExitInfo, SessionState, TerminalBackend, TerminalSession, terminal,
     use_session_state,
@@ -41,15 +43,29 @@ impl TerminalBackend for Scripted {
     }
 }
 
+/// A box in the shell's panel colour, at the desktop's density: what the terminal sits on in the sidebar.
+#[derive(PartialEq)]
+struct Surface(Element);
+
+impl Component for Surface {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        rect()
+            .width(Size::fill())
+            .height(Size::fill())
+            .tw(&tokens, &[fill(DeskPaint::Panel.color(&tokens))])
+            .child(self.0.clone())
+    }
+}
+
+pub(super) fn on_panel(child: impl IntoElement) -> Element {
+    desktop_scope(Surface(child.into_element()).into_element()).into_element()
+}
+
 fn specimen(script: String) -> Element {
     let session =
         use_hook(move || TerminalSession::with_backend(Scripted { script }, 80, 24, 1000));
-    rect()
-        .width(Size::fill())
-        .height(Size::fill())
-        .background((27, 27, 27))
-        .child(terminal(session).label("Terminal"))
-        .into_element()
+    on_panel(terminal(session).label("Terminal"))
 }
 
 /// A prompt, a listing with colours, and the cursor after the prompt.
@@ -118,6 +134,9 @@ impl TerminalBackend for Ends {
     }
 }
 
+/// The height of the lifecycle specimen's terminal.
+const LIFECYCLE_HEIGHT: f32 = 110.0;
+
 /// The session's state, as an owner shows it: running, then what became of the program.
 fn lifecycle() -> Element {
     let session = use_hook(|| TerminalSession::with_backend(Ends, 80, 24, 100));
@@ -133,9 +152,8 @@ fn lifecycle() -> Element {
         .child(
             rect()
                 .width(Size::fill())
-                .height(Size::px(110.0))
-                .background((27, 27, 27))
-                .child(terminal(session).label("Terminal")),
+                .height(Size::px(LIFECYCLE_HEIGHT))
+                .child(on_panel(terminal(session).label("Terminal"))),
         )
         .into_element()
 }

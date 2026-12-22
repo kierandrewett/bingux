@@ -32,7 +32,8 @@ mod tests;
 mod view;
 
 pub use commands::{
-    COMMANDS, Glyph, HEADING_ROWS, MENU_ROWS, MenuAction, MenuRow, SlashCommand, search, token,
+    COMMANDS, Glyph, HEADING_ROWS, MENU_ROWS, MenuAction, MenuKey, MenuRow, SlashCommand, search,
+    token,
 };
 pub use edit::{Editor, Format};
 pub use handle::{RichEditorHandle, use_rich_editor};

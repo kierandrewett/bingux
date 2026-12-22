@@ -394,6 +394,7 @@ pub const LINES: &[(&str, Line)] = &[
     ("Outline", Line::Outline),
     ("Edge(Accent)", Line::Edge(Paint::Accent)),
     ("Ring(Accent)", Line::Ring(Paint::Accent)),
+    ("Quote(MutedFaint)", Line::Quote(Paint::MutedFaint)),
 ];
 
 pub fn space(name: &str) -> Option<Space> {

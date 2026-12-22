@@ -1387,6 +1387,8 @@ pub enum Line {
     Edge(Paint),
     /// A 2 px ring in a paint: the selected swatch or preview card.
     Ring(Paint),
+    /// A 3 px bar down the leading edge in a paint: the rule beside a quotation.
+    Quote(Paint),
 }
 
 /// A drop shadow, by how high the box floats.

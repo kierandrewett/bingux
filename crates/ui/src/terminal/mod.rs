@@ -18,7 +18,7 @@
 //! pointer event, and the session's threads wake it when something changed. A root that is drawn into a buffer on a plugin
 //! thread (`bingux_ui::embed`) therefore takes a wake from the host's waker, not a poll.
 //!
-//! **Look.** The cell grid is a monospace face (DejaVu Sans Mono at 14 px by default), the Bingux colour scheme, a block
+//! **Look.** The cell grid is the shell's monospace face at 14 px by default, the Bingux colour scheme, a block
 //! cursor that does not blink (an outline while the terminal does not have the keyboard), a selection tint laid over the
 //! cells with their text colours kept, and no scroll bar. The background is not painted: the surface behind shows through,
 //! and only a cell that sets its own background paints one.
@@ -45,4 +45,4 @@ pub use session::{
     BackendInput, BackendIo, BackendOutput, ExitInfo, PtyBackend, SLICE, SessionState,
     TerminalBackend, TerminalConfig, TerminalSession, Updates,
 };
-pub use view::{CellSize, DEFAULT_FAMILY, DEFAULT_SIZE, TerminalView, terminal, use_session_state};
+pub use view::{CellSize, DEFAULT_SIZE, TerminalView, terminal, use_session_state};

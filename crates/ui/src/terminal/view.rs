@@ -25,8 +25,6 @@ use crate::style::painted;
 use crate::surface::use_tokens;
 use crate::typography::mono_family;
 
-/// The font the sidebar's terminal is set in (`SidebarTerminal.qml:10-13`).
-pub const DEFAULT_FAMILY: &str = "DejaVu Sans Mono";
 /// Its size in px: 10.5 pt at 96 dpi.
 pub const DEFAULT_SIZE: f32 = 14.0;
 /// A wheel notch scrolls this many lines.
@@ -83,7 +81,7 @@ pub fn terminal(session: TerminalSession) -> TerminalView {
     TerminalView {
         session,
         palette: None,
-        family: DEFAULT_FAMILY.to_owned(),
+        family: None,
         size: DEFAULT_SIZE,
         label: String::new(),
         a11y_id: None,
@@ -96,7 +94,7 @@ pub fn terminal(session: TerminalSession) -> TerminalView {
 pub struct TerminalView {
     session: TerminalSession,
     palette: Option<TerminalPalette>,
-    family: String,
+    family: Option<String>,
     size: f32,
     label: String,
     a11y_id: Option<AccessibilityId>,
@@ -117,9 +115,9 @@ impl TerminalView {
         self
     }
 
-    /// The first font tried; the system's monospace fonts follow it.
+    /// The first font tried, before the shell's monospace face and the system's monospace fonts.
     pub fn font_family(mut self, family: impl Into<String>) -> Self {
-        self.family = family.into();
+        self.family = Some(family.into());
         self
     }
 
@@ -149,7 +147,9 @@ impl TerminalView {
     }
 
     fn families(&self) -> Vec<String> {
-        std::iter::once(self.family.clone())
+        self.family
+            .clone()
+            .into_iter()
             .chain(std::iter::once(mono_family().to_owned()))
             .chain(
                 freya_core::style::default_fonts::default_monospace_fonts()
