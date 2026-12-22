@@ -463,12 +463,15 @@ impl Backend for Live {
     }
 
     fn dismiss_notification(&self, id: i64) {
-        self.notification_call(crate::feeds::DISMISS_EXPORT, &[Val::Int(id)]);
+        self.notification_call(
+            bingux_shell_host::notifications::DISMISS_EXPORT,
+            &[Val::Int(id)],
+        );
     }
 
     fn invoke_notification(&self, id: i64, action: &str) {
         self.notification_call(
-            crate::feeds::INVOKE_EXPORT,
+            bingux_shell_host::notifications::INVOKE_EXPORT,
             &[Val::Int(id), Val::Text(action.to_owned())],
         );
     }

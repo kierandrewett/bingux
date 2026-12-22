@@ -129,8 +129,9 @@ def start(request, plugin_stack, artifact_root, dock_binary):
             services=(),
             env={
                 "BINGUX_APP_LAUNCHER_HELPER": "/tmp/bin/launch-app",
-                # The session inherits nothing: a backtrace for a panic in the dock is asked for by the run, not the session.
-                **({"RUST_BACKTRACE": os.environ["RUST_BACKTRACE"]} if "RUST_BACKTRACE" in os.environ else {}),
+                # The session inherits nothing: a backtrace for a panic in the dock, and the host's turn log (`shell-turn`,
+                # `shell-entry`, `docs/desktop-testing.md`, "The turn budget"), are asked for by the run, not the session.
+                **{key: os.environ[key] for key in ("RUST_BACKTRACE", "BINGUX_SHELL_TIMING") if key in os.environ},
                 **(env or {}),
             },
             home_files=files,
@@ -696,10 +697,12 @@ def test_a_folder_tile_has_a_menu_whose_ungroup_row_puts_its_apps_back_in_the_do
 # ---- the folder's card ---------------------------------------------------------------------------------------------------
 
 CELL_W, CELL_H, CARD_SIDE, CARD_HEAD, FOLDER_GAP = 86, 90, 18, 72, 8  # design/surfaces/dock.md, "The folder's card"
+POPUP_DOCK_SAFE = 104  # `Theme.dockExclusiveHeight`: the 88 px dock and its padding
 
 
 class FolderCard:
-    """Where the open folder's card and what is in it are, from the page's formulas: centred over its tile, 8 px over the dock."""
+    """Where the open folder's card and what is in it are, from the page's formulas: centred over its tile, 8 px over the dock's
+    surface or 8 px over the room the popup clamp keeps for it, whichever is higher."""
 
     def __init__(self, geometry: Geometry, tile: int, apps: int, pages: int = 1, options: bool = False):
         self.width = 3 * CELL_W + 2 * CARD_SIDE
@@ -707,7 +710,9 @@ class FolderCard:
         # The options (nine swatches and the Ungroup button) add 92 px under the grid; the card stays over the dock, so it grows up.
         self.height = CARD_HEAD + rows * CELL_H + FOLDER_GAP + (36 if pages > 1 else 16) + (92 if options else 0)
         self.left = round(geometry.tile_x(tile) - self.width / 2)
-        self.bottom = round(geometry.top - FOLDER_GAP)
+        # The popup's default clamp (`ShellPopup.qml:53`) keeps `Theme.dockExclusiveHeight` (104) and the gap under the card, which is
+        # 8 px further up than the dock's own top for a dock of the default size.
+        self.bottom = round(min(geometry.top - FOLDER_GAP, geometry.height - POPUP_DOCK_SAFE - FOLDER_GAP))
         self.top = self.bottom - self.height
 
     @property

@@ -50,6 +50,57 @@ const POLL_APPS: Duration = Duration::from_secs(2);
 /// it moves every frame, as the QML's frame animation does (`MediaControls.qml:139-142`).
 const PLAYHEAD_REDUCED: Duration = Duration::from_millis(1000);
 
+/// A tick that took more of the thread's CPU time than this is logged with where it went (`dock-laps`).
+const LAPS_FLOOR: Duration = Duration::from_millis(2);
+
+thread_local! {
+    /// The thread's CPU time at the last lap, and the laps of the tick that is running: `(what, microseconds)`.
+    static LAPS: RefCell<(Duration, Vec<(&'static str, u128)>)> = const { RefCell::new((Duration::ZERO, Vec::new())) };
+}
+
+/// Starts a tick's laps.
+fn laps_begin() {
+    LAPS.with(|laps| {
+        let mut laps = laps.borrow_mut();
+        laps.0 = bingux_shell_host::timing::thread_cpu();
+        laps.1.clear();
+    });
+}
+
+/// Names the CPU time spent since the last lap `what`. A lap outside a tick is kept until the next one starts, a few at most.
+fn lap(what: &'static str) {
+    LAPS.with(|laps| {
+        let mut laps = laps.borrow_mut();
+        let now = bingux_shell_host::timing::thread_cpu();
+        let spent = now.saturating_sub(laps.0).as_micros();
+        laps.0 = now;
+        if laps.1.len() < 48 {
+            laps.1.push((what, spent));
+        }
+    });
+}
+
+/// Logs the laps of the tick that ran, with their sum, when it took [`LAPS_FLOOR`] of CPU time or more: where the time of a slow
+/// turn went, in the dock's own steps (`design/shell.md`, "Native plugins").
+fn laps_log(host: &Host, what: &str) {
+    LAPS.with(|laps| {
+        let laps = laps.borrow();
+        let total: u128 = laps.1.iter().map(|(_, spent)| spent).sum();
+        if total >= LAPS_FLOOR.as_micros() {
+            let parts: Vec<String> = laps
+                .1
+                .iter()
+                .filter(|(_, spent)| *spent >= 100)
+                .map(|(name, spent)| format!("{name}={spent}"))
+                .collect();
+            host.log_at(
+                LogLevel::Info,
+                &format!("dock-laps {what} total_us={total} {}", parts.join(" ")),
+            );
+        }
+    });
+}
+
 /// Where the surfaces are, as last told to the host.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Applied {
@@ -395,6 +446,7 @@ impl Plugin {
         {
             self.media_read.set(now);
             let positions = self.backend.positions();
+            lap("positions");
             if let Some(menus) = self.menus.borrow_mut().as_mut() {
                 menus.set_positions(&positions);
             }
@@ -405,6 +457,7 @@ impl Plugin {
             .borrow_mut()
             .as_mut()
             .and_then(|menus| menus.tick(now));
+        lap("menus-tick");
         if gone == Some(true) {
             self.dock.borrow_mut().menu_closed();
             self.settle(now);
@@ -648,18 +701,24 @@ impl Plugin {
         let (effects, strip) = {
             let mut dock = self.dock.borrow_mut();
             dock.tick(now);
+            lap("model");
             (dock.take_effects(), dock.view(now))
         };
+        lap("view");
         for effect in effects {
             self.carry_out(effect, now);
         }
+        lap("effects");
         let mut state = self.strip;
         if *state.peek() != strip {
             state.set(strip);
         }
         self.sync_surfaces(now);
+        lap("surfaces");
         self.sync_folder(now);
+        lap("folder");
         self.sync_drag_icon(now);
+        lap("drag");
     }
 
     fn carry_out(self: &Rc<Self>, effect: Effect, now: Instant) {
@@ -883,9 +942,7 @@ impl Plugin {
             pill,
             Box::new(move |attach: &Attach| -> Box<dyn Content> {
                 plugin.attached(attach);
-                let mut content = DockContent::new(Rc::clone(&plugin));
-                content.inner.attached(attach);
-                Box::new(content)
+                Box::new(LazyDock::new(Rc::clone(&plugin), attach.clone()))
             }),
         );
         let mut gap = SurfaceSpec::new(
@@ -941,6 +998,18 @@ impl Plugin {
         }
     }
 
+    /// What the renderer draws: the palette the strip is in and whether motion plays.
+    fn renderer_known(&self, caps: &Caps) {
+        self.caps.set(*caps);
+        let mut flat = self.flat;
+        if *flat.peek() == caps.program {
+            flat.set(!caps.program);
+        }
+        self.dock
+            .borrow_mut()
+            .set_reduced_motion(!caps.program || caps.reduced_motion);
+    }
+
     /// The pill's node exists on its output.
     fn attached(&self, attach: &Attach) {
         {
@@ -955,6 +1024,10 @@ impl Plugin {
             }
         }
         self.follow_output(&attach.output, Instant::now());
+    }
+
+    /// The pill's picture is the dock's own: the session manager may reveal the desktop for it.
+    fn mapped(&self, attach: &Attach) {
         if let Some(ready) = &self.ready {
             ready.surface(&attach.output.connector, ROLE, true);
         }
@@ -1068,15 +1141,7 @@ impl DockContent {
 
 impl Content for DockContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
-        self.plugin.caps.set(*caps);
-        let mut flat = self.plugin.flat;
-        if *flat.peek() == caps.program {
-            flat.set(!caps.program);
-        }
-        self.plugin
-            .dock
-            .borrow_mut()
-            .set_reduced_motion(!caps.program || caps.reduced_motion);
+        self.plugin.renderer_known(caps);
         self.inner.resize(width, height, scale, caps);
     }
 
@@ -1093,9 +1158,14 @@ impl Content for DockContent {
     }
 
     fn tick(&mut self, now: Instant) {
+        laps_begin();
         self.plugin.menus_tick(now);
+        lap("menus");
         self.plugin.settle(now);
+        lap("settle");
         self.inner.tick(now);
+        lap("inner");
+        laps_log(&self.plugin.host, "tick");
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -1139,6 +1209,125 @@ impl Content for DockContent {
         }
         *self.plugin.waker.borrow_mut() = Some(waker.clone());
         self.inner.set_waker(waker);
+    }
+}
+
+/// The pill's content, made once the process's fonts are ready.
+///
+/// The first root a process makes builds its fonts and asks fontconfig, which took 0.85 s of the plugin thread inside the plugin's
+/// entry, over the turn's 5 ms (`design/shell.md`, "Native plugins"); a root made after the warm-up thread has finished
+/// ([`bingux_ui::embed::prepare_thread`]) takes a few milliseconds. The pill is shown blank until then and asks for a turn every
+/// [`FONTS_POLL`]; the model hears of the renderer and the output at once, so nothing the dock decides waits for the picture.
+struct LazyDock {
+    plugin: Rc<Plugin>,
+    attach: Attach,
+    inner: Option<DockContent>,
+    size: Option<(f64, f64, f64, Caps)>,
+    waker: Option<Waker>,
+    /// When the fonts are next looked for.
+    retry: Instant,
+}
+
+/// How often a pill without its content looks for the fonts.
+const FONTS_POLL: Duration = Duration::from_millis(10);
+
+impl LazyDock {
+    fn new(plugin: Rc<Plugin>, attach: Attach) -> Self {
+        Self {
+            plugin,
+            attach,
+            inner: None,
+            size: None,
+            waker: None,
+            retry: Instant::now(),
+        }
+    }
+
+    /// Makes the content when the fonts are ready and gives it everything it was told while it was not there.
+    fn build(&mut self, now: Instant) {
+        if self.inner.is_some() || now < self.retry {
+            return;
+        }
+        if !bingux_ui::embed::prepare_thread() {
+            self.retry = now + FONTS_POLL;
+            return;
+        }
+        let mut content = DockContent::new(Rc::clone(&self.plugin));
+        content.inner.attached(&self.attach);
+        if let Some(waker) = self.waker.clone() {
+            content.inner.set_waker(waker);
+        }
+        if let Some((width, height, scale, caps)) = &self.size {
+            content.inner.resize(*width, *height, *scale, caps);
+        }
+        self.plugin.mapped(&self.attach);
+        self.inner = Some(content);
+    }
+}
+
+impl Content for LazyDock {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.plugin.renderer_known(caps);
+        self.size = Some((width, height, scale, *caps));
+        if let Some(inner) = self.inner.as_mut() {
+            inner.inner.resize(width, height, scale, caps);
+        }
+    }
+
+    fn input(&mut self, input: &Input) {
+        if let Some(inner) = self.inner.as_mut() {
+            inner.input(input);
+        }
+    }
+
+    fn tick(&mut self, now: Instant) {
+        self.build(now);
+        if let Some(inner) = self.inner.as_mut() {
+            inner.tick(now);
+        }
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        match &self.inner {
+            Some(inner) => inner.next_frame_due(),
+            None => Some(self.retry),
+        }
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        match self.inner.as_mut() {
+            Some(inner) => inner.render(frame),
+            None => Damage::none(),
+        }
+    }
+
+    fn cursor(&self) -> Cursor {
+        Cursor::Default
+    }
+
+    fn label(&self) -> String {
+        "Dock".to_owned()
+    }
+
+    fn output_changed(&mut self, output: &OutputInfo) {
+        self.plugin.follow_output(output, Instant::now());
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        if let Some(inner) = self.inner.as_mut() {
+            inner.motion_ended(property, completed);
+        }
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        if let Some(menus) = self.plugin.menus.borrow_mut().as_mut() {
+            menus.set_waker(waker.clone());
+        }
+        *self.plugin.waker.borrow_mut() = Some(waker.clone());
+        match self.inner.as_mut() {
+            Some(inner) => inner.inner.set_waker(waker),
+            None => self.waker = Some(waker),
+        }
     }
 }
 
@@ -1292,39 +1481,17 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
     }
     // The notifications plugin's per-app export: asked for now and again on each change it tells. A session without that
     // plugin has no export and no badges.
-    let ask = {
-        let host = host.clone();
+    {
         let poster = poster.clone();
-        move || match host.call_export(crate::feeds::APPS_EXPORT, &[]) {
-            Ok(text) => {
-                let notifications = crate::feeds::parse_apps(&text);
-                let _ = poster.post(move |_| {
-                    if let Some(plugin) = active() {
-                        plugin.set_notifications(notifications);
-                    }
-                });
-            }
-            Err(error) => host.log_at(
-                LogLevel::Info,
-                &format!("dock: no per-app notifications: {error}"),
-            ),
-        }
-    };
-    // Listen first, ask second: events are not replayed, so a reader that asks before it listens misses the one the plugin
-    // emits right after it registers the export (a dock that starts first asks too early, and the plugin emits in the gap).
-    // Listening first, the early ask is answered by that event, and a late one finds the export.
-    let heard = ask.clone();
-    match host.on_event(crate::feeds::CHANGED_EVENT, move |_| {
-        heard();
-        Ok(())
-    }) {
-        Ok(_) => {}
-        Err(error) => host.log_at(
-            LogLevel::Warn,
-            &format!("dock: the notification events cannot be heard: {error}"),
-        ),
+        bingux_shell_host::notifications::follow(host, "dock", move |text| {
+            let notifications = crate::feeds::parse_apps(text);
+            let _ = poster.post(move |_| {
+                if let Some(plugin) = active() {
+                    plugin.set_notifications(notifications);
+                }
+            });
+        });
     }
-    ask();
     // The sound: the audio meter's lists, from the plugin that owns the meter (this one, when no other does).
     let sound = Sound::start(host, |streams| {
         if let Some(plugin) = active() {
@@ -1383,6 +1550,47 @@ fn watch_windows(host: &Host, live: &Rc<Live>) {
     }
 }
 
+/// Where the CPU time of the plugin's entry went, in its own steps: the entry is a turn of the plugin thread with the turn's budget
+/// (`design/shell.md`, "Native plugins"), and the first turns' laps reset the dock's tick laps, so it keeps its own.
+struct EntrySteps {
+    last: Duration,
+    steps: Vec<(&'static str, u128)>,
+}
+
+impl EntrySteps {
+    fn begin() -> Self {
+        Self {
+            last: bingux_shell_host::timing::thread_cpu(),
+            steps: Vec::new(),
+        }
+    }
+
+    fn lap(&mut self, what: &'static str) {
+        let now = bingux_shell_host::timing::thread_cpu();
+        self.steps
+            .push((what, now.saturating_sub(self.last).as_micros()));
+        self.last = now;
+    }
+
+    /// Logs the steps when the entry took [`LAPS_FLOOR`] of CPU time or more.
+    fn log(&self, host: &Host) {
+        let total: u128 = self.steps.iter().map(|(_, spent)| spent).sum();
+        if total < LAPS_FLOOR.as_micros() {
+            return;
+        }
+        let parts: Vec<String> = self
+            .steps
+            .iter()
+            .filter(|(_, spent)| *spent >= 100)
+            .map(|(name, spent)| format!("{name}={spent}"))
+            .collect();
+        host.log_at(
+            LogLevel::Info,
+            &format!("dock-laps entry {}", parts.join(" ")),
+        );
+    }
+}
+
 /// The plugin: reads what it needs, installs the surfaces and runs the shell until the generation retires.
 ///
 /// # Errors
@@ -1390,6 +1598,7 @@ fn watch_windows(host: &Host, live: &Rc<Live>) {
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let host = g.host().clone();
+    let mut steps = EntrySteps::begin();
     let prefs = match read_prefs() {
         Ok(prefs) => prefs,
         Err(error) => {
@@ -1407,11 +1616,16 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         );
         return Ok(());
     }
+    steps.lap("prefs");
     let live = Rc::new(Live::new(g));
+    steps.lap("live");
     let plugin = Plugin::new(&host, live.clone(), prefs, Ready::from_env(ROLE));
+    steps.lap("plugin");
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));
     plugin.dock().set_windows(live.windows(), Instant::now());
+    steps.lap("windows");
     watch_windows(&host, &live);
+    steps.lap("watch-windows");
     if let Err(error) = live.watch_media(|| {
         if let Some(plugin) = active() {
             plugin.media_changed();
@@ -1422,7 +1636,9 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             &format!("dock: the media players could not be watched: {error}"),
         );
     }
+    steps.lap("watch-media");
     let (workers, sound) = start_workers(&host);
+    steps.lap("workers");
     bingux_shell_host::on_shutdown(move || {
         ACTIVE.with(|active| *active.borrow_mut() = None);
         // The meter ends first, if this plugin owns it, and the plugin that reads from it is told.
@@ -1430,11 +1646,15 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         drop(workers);
     });
     let installed = Rc::clone(&plugin);
-    bingux_shell_host::start(g, move |shell| installed.install(shell))
+    let started = bingux_shell_host::start(g, move |shell| installed.install(shell));
+    steps.lap("start");
+    steps.log(&host);
+    started
 }
 
-/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process. It is a turn of the
+/// plugin thread like any other, so it is held to the turn's budget (`design/shell.md`, "Native plugins").
 #[gnoblin::main]
 fn entry(g: &Gnoblin) -> gnoblin::Result<()> {
-    run(g)
+    bingux_shell_host::timed_entry(g, "dock", || run(g))
 }

@@ -22,6 +22,7 @@ use bingux_ui::embed::view::{EventHandler, WritableUtils, *};
 use crate::cards::DragIcon;
 use crate::effects::{Intent, Place};
 use crate::foldercard::{CardData, Event, FolderCard};
+use crate::layout::POPUP_DOCK_SAFE;
 use crate::plugin::tokens_of;
 
 /// The gap between the card and the dock under it, and the room kept from the output's sides and from the bar over it
@@ -99,15 +100,18 @@ struct Shared {
 }
 
 impl Shared {
-    /// Where the card goes at `size`: centred over its tile, 8 px over the dock, 8 px inside the output.
+    /// Where the card goes at `size`: centred over its tile, 8 px over the dock, 8 px inside the output. The card is then kept
+    /// clear of the room the default popup clamp keeps for the dock (`ShellPopup.qml:53,244`: `Theme.dockExclusiveHeight` of the 88 px
+    /// dock and the gap), which is 16 px over the surface of a dock of the default size, and under the bar, in that order.
     fn rect_for(&self, size: (f64, f64)) -> Rect {
         let (anchor_x, surface_top) = self.anchor.get();
-        let bottom = surface_top - GAP;
         let output = self.output.get();
+        let preferred = surface_top - GAP - size.1;
+        let safe_bottom = output.y + output.height - POPUP_DOCK_SAFE - GAP;
         let left = (anchor_x - size.0 / 2.0)
             .min(output.x + output.width - size.0 - SIDE)
             .max(output.x + SIDE);
-        let top = (bottom - size.1).max(output.y + TOP).min(bottom - size.1);
+        let top = preferred.min(safe_bottom - size.1).max(output.y + TOP);
         Rect::new(left.round(), top.round(), size.0, size.1)
     }
 

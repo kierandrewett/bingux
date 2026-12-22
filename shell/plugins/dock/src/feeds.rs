@@ -1,23 +1,16 @@
 //! The feed of the tiles' notification badges and cards: the notifications plugin's per-app export.
 //!
-//! The notifications plugin exports [`APPS_EXPORT`], which answers one JSON text with how many notifications each sender has and
-//! the newest few of them, and emits [`CHANGED_EVENT`] whenever the answer changes (`design/shell.md`, "Notifications"); the dock
-//! asks once when it starts and again on each event. The sound of the tiles' badges comes from [`bingux_shell_host::sound`].
+//! The notifications plugin exports `bingux.notifications.apps`, which answers one JSON text with how many notifications each sender
+//! has and the newest few of them, and emits an event whenever the answer changes (`design/shell.md`, "Notifications"); the dock asks
+//! once when it starts and again on each event ([`bingux_shell_host::notifications::follow`]). The sound of the tiles' badges comes
+//! from [`bingux_shell_host::sound`].
 
 use crate::matching::{Card, Notification};
 
-/// The export of the notifications plugin that answers the per-sender counts and newest cards.
-pub const APPS_EXPORT: &str = "bingux.notifications.apps";
-/// The export that dismisses a card (its id), as the card's close button does.
-pub const DISMISS_EXPORT: &str = "bingux.notifications.dismiss";
-/// The export that clicks a card or presses one of its buttons (its id, and the button's key or `default`).
-pub const INVOKE_EXPORT: &str = "bingux.notifications.invoke";
-/// The event the notifications plugin emits when the answer of [`APPS_EXPORT`] has changed.
-pub const CHANGED_EVENT: &str = "bingux.notifications.changed";
 /// How many cards of a sender the dock reads at most.
 pub const CARDS_PER_SENDER: usize = 5;
 
-/// The senders an answer of [`APPS_EXPORT`] lists: `{"version": 1, "groups": [{"desktop_entry", "app_name", "unread", "latest":
+/// The senders an answer of [`bingux_shell_host::notifications::APPS_EXPORT`] lists: `{"version": 1, "groups": [{"desktop_entry", "app_name", "unread", "latest":
 /// [{"id", "summary", "body", "icon", "time_ms"}]}]}`. Keys it does not know are ignored; text that is not an answer is no
 /// notifications.
 pub fn parse_apps(text: &str) -> Vec<Notification> {

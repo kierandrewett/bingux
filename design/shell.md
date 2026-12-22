@@ -215,6 +215,10 @@ the numbers do not show. The rules instead:
       font's typefaces, which the plugin thread decoded itself in `prepare_thread` (60 ms). Measurement now uses the labels' own
       families, the typefaces are made on the warm-up thread and only registered by the plugin thread, and a turn that has used
       its 3 ms slice by the time a pane has ticked leaves that pane's first frame to the next turn.
+    - A plugin's entry is held to the same 5 ms (`timed_entry`). The dock's took 0.85 s of CPU time (measured by `dock-laps entry`:
+      0.85 s of it in the first root, built inside the entry before the warm-up thread had finished the process's fonts). Its pill
+      is now a `LazyDock` that makes the root on the first turn after `prepare_thread` says the fonts are ready, and shows nothing
+      until then; the model, the renderer's caps and the output are known at once.
     - The plugin thread never waits for the warm-up thread. Everything the warm-up makes (the font files and family names, the
       typefaces) is a `Computed` (`crates/ui/src/computed.rs`): a thread that finds it unmade makes it itself and the first to finish
       publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took on a loaded
@@ -257,8 +261,10 @@ a common library the plugins link dynamically; that is not done, and the memory 
 
 ## Notifications
 
-The notifications plugin owns the history. A plugin that shows what is in it (the dock's badges and its menu cards) reads it
-through one export and one event, never from `history.json`, and acts on a card of it through two more exports.
+The notifications plugin owns the history. A plugin that shows what is in it (the dock's badges and its menu cards, the
+switcher's counts) reads it through one export and one event, never from `history.json`, and acts on a card of it through two
+more exports. `bingux_shell_host::notifications::follow` is the reader's half: it listens first, asks second, and calls the reader
+with the answer now and after each event.
 
 - **Export `bingux.notifications.apps`** takes no arguments and answers one JSON text. Ask it with `Host::call_export`: a
   plugin that starts after the notifications plugin asks once when it starts, and events are not replayed to late
