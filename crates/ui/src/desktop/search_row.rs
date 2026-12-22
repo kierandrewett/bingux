@@ -28,7 +28,7 @@ use crate::app_icon::app_icon;
 use crate::controls::text_width;
 use crate::files::{FileIcon, FileKind, cached_picture, file_icon_view};
 use crate::motion::{use_tween_curve, use_tween_with};
-use crate::style::desktop::{DESK_CAPTION, DESK_TEXT, DESK_TEXT_MEDIUM};
+use crate::style::desktop::{DESK_CAPTION, DESK_TEXT, DESK_TEXT_MEDIUM, space};
 use crate::style::*;
 use crate::surface::use_tokens;
 use crate::typography::{Ink, TextStyle};
@@ -210,10 +210,10 @@ const LABEL: TextStyle = TextStyle {
 /// A featured row's headline: the calculator's answer, 23 px semibold in the accent.
 const ANSWER: TextStyle = TextStyle {
     size: TextSize::Answer,
-    weight: FontWeight::SEMI_BOLD,
     ink: Ink::Desk(DeskPaint::Accent),
     ..DESK_TEXT
-};
+}
+.semibold();
 
 fn lerp(from: f32, to: f32, amount: f32) -> f32 {
     from + (to - from) * amount
@@ -260,18 +260,30 @@ impl Component for SearchRow {
             DeskMotion::PreviewFade.curve(),
         );
 
+        // The selected row is a 1 px ring of `searchSelectionOutline` with the selection fill inside it
+        // (`SearchResult.qml:266-274`). A Qt `Rectangle` with a border fills only inside the border, so the ring is
+        // composited over what is behind the row and not over the fill: the ring is a frame that paints no fill and the
+        // fill sits in a box 1 px in, as `card_frame` does for a popup card.
         let surface = {
             let row = rect()
                 .width(Size::fill())
                 .height(Size::px(height))
                 .tw(&tokens, &[rounded(Radius::Control)])
                 .maybe(self.selected, |row| {
-                    row.tw(&tokens, &[bg(paint(DeskPaint::Selection))]).border(
-                        Border::new()
-                            .fill(DeskPaint::SearchSelectionOutline.color(&tokens))
-                            .width(1.0)
-                            .alignment(BorderAlignment::Inner),
+                    row.tw(
+                        &tokens,
+                        &[
+                            p(space::EDGE),
+                            border(Line::Edge(paint(DeskPaint::SearchSelectionOutline))),
+                        ],
                     )
+                    .child(rect().width(Size::fill()).height(Size::fill()).tw(
+                        &tokens,
+                        &[
+                            bg(paint(DeskPaint::Selection)),
+                            rounded_by(Radius::Control, -space::EDGE.fixed_px()),
+                        ],
+                    ))
                 });
             row
         };
@@ -401,7 +413,10 @@ impl SearchRow {
             .tw(tokens, &[flex_row(), items(Align::Center)])
             .child(rect().width(Size::px(left)))
             .child(picture_of(&self.icon, tokens, edge))
-            .child(rect().width(Size::px(if web { 19.0 } else { 12.0 })))
+            .child(rect().tw(
+                tokens,
+                &[w(if web { Dim::SearchWebGap } else { Dim::Box3 })],
+            ))
             .child(column)
             .child(rect().width(Size::px(reserve)));
         // The chevron: 16 px, its right edge 14 px in from the row's. It slides in from 24 px to the left and, once the
@@ -471,11 +486,7 @@ impl SearchRow {
                 runs.iter().map(|run| {
                     (
                         if run.accent {
-                            TextStyle {
-                                weight: FontWeight::BOLD,
-                                ink: Ink::Desk(DeskPaint::Accent),
-                                ..style
-                            }
+                            style.in_ink(Ink::Desk(DeskPaint::Accent)).bold()
                         } else {
                             style
                         },
@@ -508,15 +519,9 @@ impl SearchRow {
             };
             column = column
                 .child(
-                    runs(
-                        TextStyle {
-                            weight: FontWeight::SEMI_BOLD,
-                            ..LABEL
-                        },
-                        &self.title,
-                    )
-                    .max_lines(1)
-                    .text_overflow(TextOverflow::Ellipsis),
+                    runs(LABEL.semibold(), &self.title)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis),
                 )
                 .child(runs(DESK_TEXT, &self.subtitle).max_lines(2))
                 .child(
@@ -531,11 +536,11 @@ impl SearchRow {
             .width(Size::fill())
             .height(Size::px(height))
             .tw(tokens, &[flex_row(), items(Align::Center)])
-            .child(rect().width(Size::px(14.0)))
+            .child(rect().tw(tokens, &[w(Dim::Box3_5)]))
             .child(picture_of(&self.icon, tokens, edge))
-            .child(rect().width(Size::px(14.0)))
+            .child(rect().tw(tokens, &[w(Dim::Box3_5)]))
             .child(column)
-            .child(rect().width(Size::px(16.0)))
+            .child(rect().tw(tokens, &[w(Dim::Box4)]))
             .into_element()
     }
 }

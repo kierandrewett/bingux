@@ -73,11 +73,14 @@ pub fn open(core: &Rc<RefCell<Core>>, handle: &Handle, hint: Option<&str>) {
         return;
     };
     let made = Rc::clone(core);
-    crate::content::opaque_when_flat(&handle.caps());
+    let caps = handle.caps();
+    crate::content::opaque_when_flat(&caps);
     let id = handle.open_popup_with(move || {
         let mut spec = made.try_borrow().ok()?.spec(rect);
         spec.hooks = Core::hooks(&made);
-        let content = CardContent::new(Rc::clone(&made), (rect.width, rect.height), output.scale);
+        let mut content =
+            CardContent::new(Rc::clone(&made), (rect.width, rect.height), output.scale);
+        spec.look = content.look(&caps);
         Some((spec, Box::new(content) as Box<dyn Content>))
     });
     if let Ok(mut core) = core.try_borrow_mut() {
@@ -151,6 +154,8 @@ fn text(args: &[Val], at: usize) -> Option<&str> {
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    // The preview worker is made below, before `start`: the install it is found from must be known first.
+    bingux_shell_host::install::init(g);
     let block = g.config()?;
     let mut config = Config {
         bar_height: f64::from(whole(&block, "bar-height", 32)),

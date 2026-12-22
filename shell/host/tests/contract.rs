@@ -45,6 +45,8 @@ struct Seen {
     /// Each time the content was told where its node is: the node, the output's connector, the node's origin, the number of
     /// paints so far.
     attached: Vec<(Nid, String, (f64, f64), usize)>,
+    /// The next tick panics.
+    panic_in_tick: bool,
 }
 
 struct Probe {
@@ -86,7 +88,12 @@ impl Content for Probe {
     }
 
     fn tick(&mut self, _now: Instant) {
-        self.seen.borrow_mut().ticks += 1;
+        let panic = {
+            let mut seen = self.seen.borrow_mut();
+            seen.ticks += 1;
+            std::mem::take(&mut seen.panic_in_tick)
+        };
+        assert!(!panic, "the probe was told to panic in its tick");
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -929,6 +936,7 @@ fn a_card_that_takes_no_input_lets_the_pointer_through_and_one_that_does_not_ask
         let mut popups = with_popup(move || {
             let mut spec = plain_popup();
             spec.free = true;
+            spec.keyboard = false;
             spec.input = input;
             spec
         });
@@ -958,6 +966,7 @@ fn the_layer_of_free_cards_takes_no_pointer_so_the_pointer_reaches_what_is_under
         let mut popups = with_popup(move || {
             let mut spec = plain_popup();
             spec.free = true;
+            spec.keyboard = false;
             spec.input = card_input;
             spec
         });
@@ -1530,6 +1539,46 @@ fn a_content_woken_from_another_thread_is_ticked_without_any_input() {
         ticks + 1,
         "the next turn gave the content its frame"
     );
+}
+
+#[test]
+fn a_panic_in_a_contents_turn_leaves_the_shell_able_to_ask_for_the_next_turn() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&asked);
+    rig.shell.set_notify(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    let handle = rig.shell.handle();
+
+    // A callback of a plugin asks for a repaint; the turn that serves it panics in the content, as a plugin's callback may.
+    seen.borrow_mut().panic_in_tick = true;
+    handle.repaint(bar);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "the first ask reached the plugin thread"
+    );
+    let now = rig.now;
+    let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rig.shell.pump(now)));
+    assert!(
+        turn.is_err(),
+        "the panic left the turn (the compositor's callback guard catches it)"
+    );
+
+    handle.repaint(bar);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "a request queued after the panic asks for a turn again: the turn that panicked cleared the flag of the ask"
+    );
+    rig.turn();
+    assert!(seen.borrow().renders > 0, "and the next turn runs");
 }
 
 #[test]
@@ -2151,4 +2200,119 @@ fn the_node_the_popups_sit_in_leaves_the_tree_and_the_next_popup_gets_a_new_one(
             "(free {free}) and is drawn"
         );
     }
+}
+
+// ---- the keyboard is the popup's only once the compositor has answered ------------------------------------------------------
+
+/// A popup whose hooks write what they hear into `heard`, and a compositor that answers nothing until the test releases it:
+/// taking the keyboard is a write of the seat's `focus`, and a write is a request that waits behind the transaction in flight.
+fn with_keyboard_hooks(keyboard: bool) -> (Popups, Rc<RefCell<Vec<&'static str>>>) {
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&heard);
+    let popups = with_popup(move || {
+        let (opened, given) = (Rc::clone(&log), Rc::clone(&log));
+        PopupSpec {
+            keyboard,
+            hooks: bingux_shell_host::Hooks {
+                on_open: Some(Rc::new(move || opened.borrow_mut().push("open"))),
+                on_keyboard: Some(Rc::new(move || given.borrow_mut().push("keyboard"))),
+                ..bingux_shell_host::Hooks::default()
+            },
+            ..plain_popup()
+        }
+    });
+    popups.rig.comp.hold();
+    (popups, heard)
+}
+
+/// Lets the compositor answer what it holds, as many rounds as the shell's writes take to all be answered.
+fn answer_all(rig: &mut Rig) {
+    for _ in 0..4 {
+        rig.comp.release();
+        rig.turn();
+    }
+}
+
+#[test]
+fn a_popup_is_told_it_has_the_keyboard_only_once_the_compositor_has_answered_the_write() {
+    let (mut popups, heard) = with_keyboard_hooks(true);
+    pointer(&popups.rig, popups.bar, "press", 5.0, 5.0, 0x110);
+    popups.rig.turn();
+    let id = popups.opened.borrow().expect("a popup id");
+    assert_eq!(
+        *heard.borrow(),
+        ["open"],
+        "the popup is up, and the compositor has heard nothing of the keyboard"
+    );
+    assert!(
+        popups.rig.shell.popup_node(id).is_some() && popups.rig.shell.open_popups() == [id],
+        "the host made the popup"
+    );
+
+    answer_all(&mut popups.rig);
+    assert_eq!(
+        *heard.borrow(),
+        ["open", "keyboard"],
+        "told once, after the answer"
+    );
+    let node = popups.rig.shell.popup_node(id).expect("the popup's node");
+    assert_eq!(popups.rig.stage().focus(), Some(node));
+    assert_eq!(popups.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_popup_that_takes_no_keyboard_is_never_told_it_has_it() {
+    let (mut popups, heard) = with_keyboard_hooks(false);
+    pointer(&popups.rig, popups.bar, "press", 5.0, 5.0, 0x110);
+    popups.rig.turn();
+    answer_all(&mut popups.rig);
+    assert_eq!(*heard.borrow(), ["open"]);
+}
+
+#[test]
+fn a_popup_that_closes_before_the_compositor_answers_is_never_told_it_has_the_keyboard() {
+    let (mut popups, heard) = with_keyboard_hooks(true);
+    pointer(&popups.rig, popups.bar, "press", 5.0, 5.0, 0x110);
+    popups.rig.turn();
+    let id = popups.opened.borrow().expect("a popup id");
+    let node = popups.rig.shell.popup_node(id).expect("the popup's node");
+    popups.rig.comp.key(node.0, "Escape", "", true);
+    popups.rig.turn();
+    assert!(
+        popups.rig.shell.open_popups().is_empty(),
+        "Escape closed it"
+    );
+    answer_all(&mut popups.rig);
+    assert_eq!(*heard.borrow(), ["open"]);
+    assert_eq!(popups.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn the_keyboard_is_written_again_when_the_compositor_answers_without_holding_it() {
+    let (mut popups, heard) = with_keyboard_hooks(true);
+    pointer(&popups.rig, popups.bar, "press", 5.0, 5.0, 0x110);
+    popups.rig.turn();
+    let id = popups.opened.borrow().expect("a popup id");
+    popups.rig.comp.release();
+    // The compositor took the write and then published the focus on no node (its own publish crossing the write).
+    popups
+        .rig
+        .comp
+        .external_set(SEAT, "focus", MirrorValue::Node(0));
+    popups.rig.turn();
+    assert_eq!(
+        *heard.borrow(),
+        ["open"],
+        "the compositor's answer does not say the popup has the keyboard"
+    );
+    answer_all(&mut popups.rig);
+    assert_eq!(*heard.borrow(), ["open", "keyboard"]);
+    let node = popups.rig.shell.popup_node(id).expect("the popup's node");
+    assert_eq!(popups.rig.stage().focus(), Some(node));
+    let warnings = popups.rig.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("did not keep the keyboard"),
+        "{warnings:?}"
+    );
 }

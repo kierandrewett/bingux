@@ -167,7 +167,7 @@ for program in bingux-config bingux-effects bingux-helper bingux-session bingux-
 done
 test -f /usr/lib/systemd/user/bingux.target
 test -f /usr/lib/systemd/user-preset/90-bingux.preset
-test -f /usr/share/gnoblin/conf.d/bingux.lua
+test -f /usr/share/gnoblin/conf.d/bingux.kdl
 # Nothing of Bingux OS is in the packages: no session manager, login screen, greetd or boot splash files.
 for path in /usr/bin/bsm /usr/bin/bingux-greeter /usr/bin/bingux-greeter-session /usr/lib/systemd/system/bsm.service \
     /usr/share/bingux/greeter /etc/bsm /etc/pam.d/bsm-login /usr/lib/sysusers.d/bsm.conf; do

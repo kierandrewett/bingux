@@ -116,8 +116,9 @@ struct History {
     view: Shared<HistoryView>,
     height: f64,
     closing: bool,
-    /// The host has made the popup and given it the keyboard. Until then it is only asked for: the host makes it in its next
-    /// turn, and a key pressed before that goes to whatever else has the keyboard.
+    /// The compositor has given the popup the keyboard. Until then it is only asked for: the host makes the popup in its next
+    /// turn, and the compositor answers the write that gives it the keyboard a few frames after that, so a key pressed before
+    /// goes to whatever else has the keyboard and is lost.
     ready: bool,
 }
 
@@ -157,8 +158,10 @@ fn colour(bytes: [u8; 4]) -> Rgba {
     Rgba::new(bytes[0], bytes[1], bytes[2], bytes[3])
 }
 
-/// A toast's node effects: the 16 px corner, the two outlines and the soft shadow under it.
-pub fn toast_look(appearance: &Appearance, flat: bool) -> Look {
+/// A toast's node effects: the 16 px corner, the two outlines and the soft shadow under it, in the scheme and accent of
+/// `appearance` and the palette the renderer allows. A toast keeps its node in it as the appearance changes.
+pub fn toast_look(appearance: &Appearance, caps: &Caps) -> Look {
+    let flat = !caps.program;
     let accent = bingux_ui::theme::accent_named(&appearance.accent).unwrap_or("blue");
     let tokens = Tokens::new(accent, appearance.scheme, appearance.reduced_motion);
     let tokens = if flat { tokens.flat_desktop() } else { tokens };
@@ -488,7 +491,7 @@ impl Hub {
         let height = Rc::new(Cell::new(0.0_f32));
         let sink = Self::sink_of(core.me.clone(), true);
         let appearance = core.appearance.clone();
-        let look = toast_look(&appearance, core.look.flat);
+        let caps = handle.caps();
         let me = core.me.clone();
         let key_owned = key.to_owned();
         let build_view = view.clone();
@@ -506,13 +509,14 @@ impl Hub {
                     spec.clip = hub.clip_now();
                     spec.keyboard = false;
                     spec.close_on_escape = false;
-                    spec.look = look;
-                    let inner = EmbedContent::new(
+                    let mut inner = EmbedContent::new(
                         toast_root(build_view, sink, cell.clone()),
                         (rect.width as f32, rect.height as f32),
                         1.0,
                         appearance,
                     );
+                    inner.follow_look(toast_look);
+                    spec.look = inner.look(&caps);
                     let report_me = me.clone();
                     let report_key = build_key.clone();
                     let wheel_me = me.clone();
@@ -1125,7 +1129,7 @@ impl Hub {
                 let dismiss_me = me.clone();
                 let ready_me = me.clone();
                 spec.hooks = Hooks {
-                    on_open: Some(Rc::new(move || {
+                    on_keyboard: Some(Rc::new(move || {
                         if let (Some(hub), Some(popup)) = (ready_me.upgrade(), ready_as.get()) {
                             hub.history_ready(popup);
                         }
@@ -1208,7 +1212,7 @@ impl Hub {
         }
     }
 
-    /// The host made the history's popup and gave it the keyboard.
+    /// The compositor gave the history's popup the keyboard (`Hooks::on_keyboard`).
     fn history_ready(&self, popup: PopupId) {
         if let Some(history) = self
             .core

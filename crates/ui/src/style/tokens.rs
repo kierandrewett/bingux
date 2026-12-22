@@ -186,6 +186,8 @@ pub enum Radius {
     Well,
     /// The desktop's filter field (`FilterField.qml`): 7 px.
     Field,
+    /// The desktop's group toggle of a notification stack, the pill under a group's cards (`NotificationStack.qml`): 14 px.
+    Chip,
 }
 
 /// Bits of the window corner radius in force (12 px until a host sets one).
@@ -223,6 +225,7 @@ impl Radius {
             Radius::Table => 6.0,
             Radius::Well => 6.0,
             Radius::Field => 7.0,
+            Radius::Chip => 14.0,
         }
     }
 
@@ -497,6 +500,13 @@ pub enum Dim {
     Box14,
     Box18,
     Box22,
+    /// More square boxes by Tailwind step: 8 (a spacer, a gap the width of `S2`), 12 (a gap between a row's picture and its
+    /// text), 14 (a row's side inset), 16 (a ring or glyph, a row's trailing inset) and 30 px (a picker's field height).
+    Box2,
+    Box3,
+    Box3_5,
+    Box4,
+    Box7_5,
     /// One option of the desktop's segmented rail at its narrowest: 42 px
     /// (`SegmentedControl.implicitWidth`).
     SegmentMin,
@@ -637,6 +647,8 @@ pub enum Dim {
     Track,
     /// The ring of a medium spinner: 3 px.
     SpinnerMedium,
+    /// The outline of a small mark that holds a state, a task's box in a note: 1.5 px.
+    MarkStroke,
     /// A radio dot and a checkbox's mixed-state dash length: 8 px.
     Dot,
     /// The thickness of a checkbox's mixed-state dash: 2 px.
@@ -676,6 +688,17 @@ pub enum Dim {
     /// The widest a tooltip bubble gets: 280 px. Longer text wraps onto more
     /// lines inside it, up to four, then is cut.
     TooltipMax,
+    /// The label column of a row of the launcher preview's table of facts (`SearchPreview.qml`): 98 px.
+    FactLabel,
+    /// The widest a message under a launcher preview's page gets (`SearchPreview.qml`): 280 px.
+    PreviewMessage,
+    /// The gap between the icon of a launcher row for a web result and its text (`SearchResult.qml`): 19 px, where
+    /// a file row's is [`Dim::Box3`].
+    SearchWebGap,
+    /// The width of the stage the taxonomy draws a launcher preview card on: 500 px.
+    DeskPreviewWidth,
+    /// The height of that stage: 260 px.
+    DeskPreviewHeight,
 }
 
 impl Dim {
@@ -792,6 +815,11 @@ impl Dim {
             | Dim::Box14
             | Dim::Box18
             | Dim::Box22
+            | Dim::Box2
+            | Dim::Box3
+            | Dim::Box3_5
+            | Dim::Box4
+            | Dim::Box7_5
             | Dim::SegmentMin
             | Dim::DeskTooltipMax
             | Dim::DeskPopup
@@ -841,6 +869,7 @@ impl Dim {
             | Dim::Check
             | Dim::Track
             | Dim::SpinnerMedium
+            | Dim::MarkStroke
             | Dim::Dot
             | Dim::DashHeight
             | Dim::IconRow
@@ -859,6 +888,11 @@ impl Dim {
             | Dim::FileSizeColumn
             | Dim::FileModifiedColumn
             | Dim::GridTile
+            | Dim::FactLabel
+            | Dim::PreviewMessage
+            | Dim::SearchWebGap
+            | Dim::DeskPreviewWidth
+            | Dim::DeskPreviewHeight
             | Dim::TooltipMax => false,
         }
     }
@@ -922,6 +956,16 @@ impl Dim {
             Dim::Box14 => same(56.0),
             Dim::Box18 => same(72.0),
             Dim::Box22 => same(88.0),
+            Dim::Box2 => same(8.0),
+            Dim::Box3 => same(12.0),
+            Dim::Box3_5 => same(14.0),
+            Dim::Box4 => same(16.0),
+            Dim::Box7_5 => same(30.0),
+            Dim::FactLabel => same(98.0),
+            Dim::PreviewMessage => same(280.0),
+            Dim::SearchWebGap => same(19.0),
+            Dim::DeskPreviewWidth => same(500.0),
+            Dim::DeskPreviewHeight => same(260.0),
             Dim::SegmentMin => same(42.0),
             Dim::DeskTooltipMax => same(320.0),
             Dim::DeskPopup => same(320.0),
@@ -985,6 +1029,7 @@ impl Dim {
             Dim::Check => same(18.0),
             Dim::Track => same(6.0),
             Dim::SpinnerMedium => same(3.0),
+            Dim::MarkStroke => same(1.5),
             Dim::Dot => same(8.0),
             Dim::DashHeight => same(2.0),
             Dim::IconRow => IconSize::Row.sizes(),
@@ -1346,6 +1391,8 @@ pub enum Line {
     Edge(Paint),
     /// A 2 px ring in a paint: the selected swatch or preview card.
     Ring(Paint),
+    /// A 3 px bar down the leading edge in a paint: the rule beside a quotation.
+    Quote(Paint),
 }
 
 /// A drop shadow, by how high the box floats.

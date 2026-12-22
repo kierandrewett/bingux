@@ -24,6 +24,7 @@ pub mod charts;
 #[cfg(feature = "chat-icons")]
 pub mod chat_icons;
 pub mod component;
+pub(crate) mod computed;
 pub mod contrast;
 pub mod contrast_matrix;
 pub mod controls;
@@ -74,6 +75,7 @@ pub(crate) mod popup_windows;
 pub mod preview;
 pub mod reorder;
 pub mod resilience;
+pub mod rich_editor;
 pub mod rows;
 pub mod runtime;
 pub mod saved;
@@ -92,6 +94,8 @@ pub mod surface;
 pub mod table;
 pub mod tabs;
 pub mod task;
+#[cfg(feature = "terminal")]
+pub mod terminal;
 pub mod text_editor;
 pub mod theme;
 pub mod toolbar;

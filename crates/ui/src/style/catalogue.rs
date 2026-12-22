@@ -54,6 +54,7 @@ pub const RADII: &[(&str, Radius)] = &[
     ("Table", Radius::Table),
     ("Well", Radius::Well),
     ("Field", Radius::Field),
+    ("Chip", Radius::Chip),
 ];
 
 /// The box sizes, by name. Sorted by value at lookup time with [`dims`].
@@ -64,6 +65,7 @@ const DIMS: &[(&str, Dim)] = &[
     ("Ring", Dim::Ring),
     ("DashHeight", Dim::DashHeight),
     ("SpinnerMedium", Dim::SpinnerMedium),
+    ("MarkStroke", Dim::MarkStroke),
     ("SignalBar", Dim::SignalBar),
     ("CalendarHour", Dim::CalendarHour),
     ("CalendarGutter", Dim::CalendarGutter),
@@ -176,6 +178,11 @@ const DIMS: &[(&str, Dim)] = &[
     ("Box14", Dim::Box14),
     ("Box18", Dim::Box18),
     ("Box22", Dim::Box22),
+    ("Box2", Dim::Box2),
+    ("Box3", Dim::Box3),
+    ("Box3_5", Dim::Box3_5),
+    ("Box4", Dim::Box4),
+    ("Box7_5", Dim::Box7_5),
     ("SegmentMin", Dim::SegmentMin),
     ("DeskTooltipMax", Dim::DeskTooltipMax),
     ("DeskPopup", Dim::DeskPopup),
@@ -318,10 +325,14 @@ pub const PAINTS: &[(&str, Paint)] = &[
         "Desk(SearchRowSeparator)",
         Paint::Desk(DeskPaint::SearchRowSeparator),
     ),
+    ("Desk(NoteQuote)", Paint::Desk(DeskPaint::NoteQuote)),
     (
         "Desk(SearchSelectionOutline)",
         Paint::Desk(DeskPaint::SearchSelectionOutline),
     ),
+    ("Desk(PreviewLight)", Paint::Desk(DeskPaint::PreviewLight)),
+    ("Desk(PreviewDark)", Paint::Desk(DeskPaint::PreviewDark)),
+    ("Desk(PreviewSheet)", Paint::Desk(DeskPaint::PreviewSheet)),
     (
         "Desk(CaptureWindowShade)",
         Paint::Desk(DeskPaint::CaptureWindowShade),
@@ -385,6 +396,7 @@ pub const LINES: &[(&str, Line)] = &[
     ("Outline", Line::Outline),
     ("Edge(Accent)", Line::Edge(Paint::Accent)),
     ("Ring(Accent)", Line::Ring(Paint::Accent)),
+    ("Quote(MutedFaint)", Line::Quote(Paint::MutedFaint)),
 ];
 
 pub fn space(name: &str) -> Option<Space> {

@@ -3097,6 +3097,12 @@ steps of at least 1.25x, and a weight or colour change at each step. Use
 normal in Adwaita Sans; medium is only checked by eye, so re-check it if
 `LINK` ever looks like normal text.
 
+A style at another weight is the same style with `.regular()`, `.medium()`, `.semibold()` or `.bold()` (a `const fn`, so
+`DESK_CAPTION.medium()` can be a `const`); code outside `typography.rs` and `style/` never names a `FontWeight`, which
+`scripts/ui-lint.py` fails. Text of a document the reader scales, such as a file preview zoomed with Ctrl+Plus, has a
+size that is a run-time number and no step of the ramp: `document_paragraph(size, ink)`, `document_span(text, size, ink)`
+and `bold_span(span)` set it in one place, and the colour is still one a token gave.
+
 Row values are drawn with `select_text` (the shared selectable-text control,
 see Selectable text below), so a user can select them with the mouse and copy
 them with Ctrl+C or a right-click Copy. This covers the `value`, `mono_value`
@@ -3259,6 +3265,193 @@ are the common questions): Ctrl with the wheel zooms, Shift with the wheel
 scrolls sideways, Shift with a click extends a selection and Alt with a click
 adds a caret. No component keeps its own copy of the keys from key-down and
 key-up, which misses a key pressed while another window had the focus.
+
+## Terminal
+
+`bingux_ui::terminal` (feature `terminal`) is a terminal: a program on a pseudo-terminal, and a view that draws its screen and
+sends it the keys. Another app may embed one too: it takes a command, or any `TerminalBackend` (see Backends), and a box
+to draw in.
+
+```rust
+use bingux_ui::terminal::{TerminalConfig, TerminalSession, terminal};
+
+let session = use_hook(|| TerminalSession::spawn(TerminalConfig::shell()));
+terminal(session).label("Terminal")
+```
+
+### The view
+
+| Call                          | What it does                                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `terminal(session)`           | The view. It fills the box it is given and sizes the program's terminal to it in whole cells.                                        |
+| `.palette(TerminalPalette)`   | The colours. Default: `TerminalPalette::desktop(&tokens)`.                                                                           |
+| `.font_family(name)`          | The first font tried. Default: `typography::terminal_family()` (DejaVu Sans Mono), then the shell's monospace face and the system's. |
+| `.font_size(px)`              | Default 14.                                                                                                                          |
+| `.label(text)`                | The name for a screen reader. The accessible value is the screen's text.                                                             |
+| `.a11y_id(id)`                | The id, so an owner can give the terminal the keyboard.                                                                              |
+| `.on_measured(f(CellSize))`   | Told the size of a cell: what sizes a window to 80 by 24.                                                                            |
+| `use_session_state(&session)` | The session's `SessionState`, drawn again when it changes.                                                                           |
+
+### What it looks like
+
+- **Grid.** Monospace, one pixel of margin. A cell is the font's advance wide and the whole pixels above and below the
+  baseline tall, rounded at the device's resolution.
+- **Colours.** The sixteen of the Bingux scheme (`shell/qmltermwidget/Bingux.colorscheme`); a bold glyph in a base colour
+  takes the intense one; 256-colour and true colour as sent. The text colour, the selection tint and the colour behind the
+  text are the desktop's tokens.
+- **Background.** Not painted. The surface behind shows through, and only a cell that sets its own background paints one.
+- **Cursor.** A block that does not blink, with its glyph in the surface colour; an outline of the same cell while the
+  terminal does not have the keyboard. A program may ask for an underline or a bar.
+- **Selection.** A tint laid over the cells. Their text keeps its colours.
+- **Scrolling.** No scroll bar. The wheel and Shift with the paging keys move through the history.
+- **Attributes.** Bold, italic, dim, hidden, reverse, underline (single and double) and strikeout. Characters the font
+  lacks and double-width ones are laid out by the text engine in their cell.
+
+### Keys and pointer
+
+| Input                                                 | Result                                                                                                                                              |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Any key, Tab and Escape included                      | The bytes xterm sends: `SS3` arrows while the program asks for application cursor keys, `CSI 1;m` with a modifier, `ESC` before a key held with Alt |
+| Ctrl+Shift+C                                          | Copies the selection                                                                                                                                |
+| Ctrl+Shift+V                                          | Pastes, in bracketed-paste markers when the program asked for them                                                                                  |
+| Shift with Page Up, Page Down, Up, Down, Home and End | Scrolls the history. A full-screen program has none: it gets the key.                                                                               |
+| Press and drag                                        | Selects cells                                                                                                                                       |
+| Double click, triple click                            | Selects a word (letters, digits and `:@-./_~`), a line                                                                                              |
+| Wheel                                                 | Three lines a notch. On the alternate screen it sends the arrow keys.                                                                               |
+| Any press                                             | Goes to a program that asked for the mouse, unless Shift is held                                                                                    |
+
+Typing drops the selection and returns the view to the bottom.
+
+### Sessions
+
+A `TerminalSession` is a handle: clones share the program, which stops when the last one is dropped.
+
+| Call                                                                | What it does                                                                            |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `TerminalSession::spawn(config)`                                    | Starts a command on a pseudo-terminal. Returns at once.                                 |
+| `TerminalSession::with_backend(backend, columns, rows, scrollback)` | A session on any backend                                                                |
+| `state()`                                                           | `Starting`, `Running { pid }`, `Exited(ExitInfo { code })` or `Failed(reason)`          |
+| `write(bytes)`, `paste(text)`                                       | Input for the program                                                                   |
+| `selected_text()`, `select_all()`, `clear_selection()`              | The selection                                                                           |
+| `screen_text()`                                                     | The screen as text: what a screen reader and a test read                                |
+| `title()`, `size()`, `scrolled()`                                   | The program's title (`OSC 0` and `2`), the grid's size, the view's place in the history |
+| `updates()`                                                         | A feed that says when to draw again                                                     |
+
+`TerminalConfig::shell()` is `$SHELL` (or `/bin/sh`) in the home directory. `.directory(path)`, `.arguments([..])`,
+`.environment(name, value)` and `.scrollback(lines)` (default 1000) change it. `TERM=xterm-256color` is set when the
+environment has none, and so are `COLORTERM=truecolor` and `COLORFGBG=15;0`.
+
+When the program ends its last output stays on the screen and `state()` says how it ended. Starting a new shell is a new
+session: key the view by it.
+
+### Threads
+
+Nothing runs on the thread that draws. A session has four threads:
+
+| Thread  | What it does                                                                                |
+| ------- | ------------------------------------------------------------------------------------------- |
+| backend | Starts the program, writes what was typed to it and resizes it                              |
+| reader  | Reads the program's output, blocking                                                        |
+| waiter  | Waits for the program to end                                                                |
+| session | Parses the output into the grid under a lock, at most 16 KiB at a time, and wakes the views |
+
+The view takes the grid's lock to paint and to answer a pointer event. A program that prints faster than the parser reads
+is slowed down by a bounded queue, not by the view. In a root drawn into a buffer on a plugin thread
+([`bingux_ui::embed`](#embedding-without-a-window)) the session's wake reaches the host through the root's waker; an idle
+terminal wakes nobody.
+
+### Backends
+
+A program that is not a command (a serial line, a remote shell) implements `TerminalBackend::run(self: Box<Self>, io)`.
+It runs on a thread of its own: it sends output with `io.output.bytes(data)`, reports `started`, `exited` and `failed`, and
+reads `BackendInput::Bytes` (typing, and the terminal's answers to the program's queries), `Resize` and `Close` from
+`io.input`.
+
+### Licences
+
+The terminal adds two crates, behind the `terminal` feature: `rio-vt` (the VT parser and grid) and `portable-pty` (the
+pseudo-terminal), both MIT. Their dependencies are listed by `scripts/cargo-licenses.py`.
+
+## Rich text editor
+
+`bingux_ui::rich_editor` is the editor for notes: proportional text with a caret, a selection and undo, over a document of
+blocks that is read from and written to Markdown. `text_editor` is the other editor, a grid of monospace cells for code;
+this one wraps text at the box's width in the proportions of its face.
+
+```rust
+use bingux_ui::rich_editor::{rich_editor, use_rich_editor};
+
+let note = use_rich_editor(|| saved_markdown.clone());
+rich_editor(note.clone())
+    .placeholder("Write a note… Type / for commands")
+    .label("Notes")
+    .on_change(move |markdown| save_after_a_moment(markdown))
+```
+
+### The view
+
+| Call                                       | What it does                                                                            |
+| ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `use_rich_editor(f)`                       | One note, shared by the views that show it. `f` gives its Markdown.                     |
+| `rich_editor(handle)`                      | The editing surface. It fills its box and scrolls by itself, keeping the caret in view. |
+| `.placeholder(text)`                       | What the empty note says, in the muted colour                                           |
+| `.label(text)`                             | The name for a screen reader. The accessible value is the note's text.                  |
+| `.read_only(bool)`                         | Selecting and copying only                                                              |
+| `.on_change(f(markdown))`                  | Called with the note after every edit                                                   |
+| `.on_link(f(address))`                     | Called with a link's address when it is pressed with Ctrl held                          |
+| `.on_focus_change(f(bool))`                | Told when the editor gains or loses the keyboard                                        |
+| `handle.markdown()`, `.set_markdown(text)` | The note, and a new one (the history starts again)                                      |
+
+### Blocks and styles
+
+| Block                             | Typed as                                                   | Drawn as                                                     |
+| --------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------ |
+| Heading                           | `# ` to `###### `                                          | 2, 1.5, 1.17, 1, 0.83 and 0.67 times the text, bold          |
+| Bulleted, numbered and task items | `- `, `+ `, `* `, `1. `, then `[ ] ` or `[x] ` in a bullet | Marker, then the text, nested by Tab at the start of an item |
+| Quote                             | `> `                                                       | A bar at the leading edge                                    |
+| Code                              | ` ``` ` and a space                                        | A box in the monospace face; Return adds a line to it        |
+| Rule                              | `/divider`                                                 | A hairline                                                   |
+| Table                             | `/table`                                                   | A grid; Tab moves by cell and adds a row after the last      |
+
+Inline: `**bold**` and `__bold__`, `*italic*` and `_italic_`, `~~strike~~`, `` `code` `` and `[text](address)` become the style
+when the closing character is typed, and what is typed next is not part of the span. Ctrl+B and Ctrl+I style the selection, or
+what is typed next. The note is the text of 16 px in the interface face.
+
+### Keys and pointer
+
+| Input                               | Result                                                                                                          |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Return                              | A new block of the same kind; in a heading, a paragraph after it; Shift+Return is a line break inside the block |
+| Backspace at the start of an item   | Takes it out of the list; at the start of any other block it joins the one before                               |
+| Arrows, Home, End, Page Up and Down | Move by character and line; with Ctrl by word and document; with Shift extend the selection                     |
+| Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z      | Undo and redo; typing is grouped until the caret moves                                                          |
+| Ctrl+A, C, X, V                     | Select all, copy, cut and paste (as plain text)                                                                 |
+| Press and drag                      | Selects; a double click selects a word and a triple click a block                                               |
+| Return in `[text](address)`         | Makes it a link                                                                                                 |
+| Menu key, Shift+F10, right click    | The context menu                                                                                                |
+
+### Menus
+
+**Slash menu.** Typing `/` at the start of a block or after a blank opens a menu under the caret (above it when there is no
+room). The text after the slash filters it: every word must be in a command's title or aliases. Up and Down choose, wrapping;
+Return or Tab inserts; Escape closes it and leaves the text. Choosing a command removes the slash text and applies it as one
+step of the history: a block command starts a block (after a break when text came before), an inline command inserts a
+selected span, Link and Image insert Markdown to finish, Date inserts today's date, Duplicate and Delete act on the block.
+
+**Context menu.** Fifteen rows in four groups (Undo and Redo; Cut, Copy, Paste and Select all; Bold, Italic and Strikethrough;
+Heading, the lists, Quote, Code block and Plain text). Heading opens the list of levels in place of the menu, with a Back row.
+A row that cannot act is dimmed. The menu is drawn in the editor's root, at the pointer, kept inside the root.
+
+### Model and Markdown
+
+`Editor` is the engine: a `Document` of `Block`s (a `Kind` and runs of `Style`d text), a `Selection` of `Pos`itions (a block
+and a character offset), a history, and an operation for every key and menu row. It has no layout in it, so it is tested
+without a window. `from_markdown` reads with the same CommonMark parser as the Markdown preview (tables, strike-through and
+task lists included); `to_markdown` writes `-` for bullets, `1.` for numbers, fences for code, and escapes only text that would
+be markup. A zero-width space that an earlier note kept in an empty block is dropped on reading.
+
+Known limits: an image is shown as its description in the link colour; a list item holds one paragraph; the history is a
+list of copies of the document, which is the right size for a note.
 
 ## Direction
 
@@ -4652,6 +4845,7 @@ controls still work.
 host needed. A list answers its Up and Down keys with it, so the arrows walk its
 rows (the inspector's Accessibility list does).
 `focus::shows_ring(focus)` is the one test for drawing a ring: true only for `Focus::Keyboard`, as CSS `:focus-visible`. A press with the pointer or a touch puts the window in pointer mode, so the control keeps its caret or fill and draws no ring; a key move (Tab, F6, arrows) draws one. Every ring (`FocusRing`, `wrap_ring`) asks it, and a control passes its `visual.focus` to `focusable_invalid` rather than forcing `Focus::Keyboard`. A text field draws its ring for keyboard focus only; `focus/modality_tests.rs` checks both paths.
+One desktop control is an exception, because the QML it ports is: `desk_button` (`ActionButton.qml:37`, `border.width: activeFocus ? 2 : 0`) draws its ring while it has focus however it got it, not only for keyboard focus. A dialog's default button, which `ShellDialogCard.focusDefault` focuses with `forceActiveFocus()`, therefore has its ring on the first frame with no key pressed, and a button that was clicked keeps it. Controls ported from `visualFocus` (`ControlCentreButtonSurface.qml:51`) keep the keyboard-only rule.
 `focus::text_entry_focused()` is true while the focused node is a text input, so app key handlers (calendar's single-letter shortcuts) can leave typed characters to the field.
 
 ## Desktop components
@@ -4692,10 +4886,12 @@ Four rules hold for all of them:
   outside stroke, the three shadow layers, whether the compositor blurs under it, the padding and
   the open and close times as plain numbers, for a host that draws corners, strokes and shadows as
   node effects and lets the tree paint a square fill (`ChromeDraw::Host`). A tree that draws it all
-  uses `ChromeDraw::Tree`. The shadow layers are the QML's numbers (`PopupShadow.qml`); the compositor's node shadow draws the same
-  numbers stronger and wider than Qt's `RectangularShadow`, so a host turns each layer into node parameters with
-  `bingux_shell_host::embed::token_shadow` (opacity x 0.55, blur x 0.6, measured against the reference session's shadow), which
-  `chrome_look` uses. A surface takes its shadow from the token through `chrome_look`, never by copying the layers.
+  uses `ChromeDraw::Tree`. The shadow layers are the QML's numbers (`PopupShadow.qml`); Qt's `RectangularShadow` and the compositor's
+  node shadow draw the same numbers differently (Qt casts from a rectangle shrunk by 0.8 x blur and falls off as a squared
+  smoothstep over 2.1 x blur; the node shadow from the rectangle grown by the spread, as a plain smoothstep), so a host turns each
+  layer into node parameters with `bingux_shell_host::embed::token_shadow` (opacity x 0.83, blur x 1.36, spread lowered by
+  0.59 x blur, fitted to Qt's profile and held by a test), which `chrome_look` uses. A surface takes its shadow from the token
+  through `chrome_look`, never by copying the layers.
 
 ### What the components match
 
@@ -4927,7 +5123,7 @@ These hold the rules of `design/rules.md` (the IDs are in `design/rules.json`) t
 - **Icons** (`scripts/icons/golden.py`, CK-01, IC-01, IC-03, IC-05, IC-06, AL-15; `make icons-check`). Every icon of the set, symbolic and colour, is drawn with the exact-area rasteriser of `raster.py` at 16, 18, 20, 24 and 32 px at 1x and 2x and measured: the ink box, coverage (falls when strokes thin, rises when corners lose their roundness), soft edge pixels, the weight of the line (twice area over outline length), every dot (width, height, share of its box) and a 16 px picture. `scripts/icons/golden.json` is the approved record, one line an icon; a difference is a finding when an edge moves 0.15 px, coverage 2%, the stroke 0.06 grid units, a dot changes shape or the picture differs by 2.5% of its ink. A new or removed icon is one too, so a change to an icon commits `golden.json` with it: look at `golden.py --sheet /tmp/icons.png`, then `golden.py --update` (which refuses while an absolute rule fails). The absolute rules: a dot of a drawn icon is round (fills 0.70 to 0.88 of its box), a Wi-Fi icon has at most two arcs above its dot, a `#symmetric` icon is its own mirror image, nothing is empty or leaves its box. The look the golden holds is the set as it was on 2026-10-29.
 - **Stability** (`scripts/structure-stability.py` and `scripts/scroll-continuity.py`, CK-02 and CK-22, LS-01, LS-02, LS-03, LS-05, LS-06, TX-16). The first frame the harness can give and the settled one of every Settings page and subpage (both sizes, with every background result held back 1.5 s), every click-opened popup and sheet, every taxonomy page, the Files folder list, a new tab, switching back, Properties and the preview pane, and Displays with a display held mid-drag. Nodes are paired by their path from the root; one whose position in its parent or size changed by more than a pixel is a `layout-shift` (the outermost only; a text is judged on its height and vertical place, not on the width a changed value gives it), one only in the settled tree is `appears` (or `title-late` for a `PageHead`), one only in the first is `disappears`. There is no list of exempt pages; the three entries in `ALLOWED` are a tab opening by width (design/tabs.md), the preview pane taking its width and a phone folder's rows arriving with the listing. `scripts/layout-stability.py` is still the frame by frame version for Settings. `scroll-continuity.py` scrolls a page, does the thing and requires the same offset to 1 px (a virtual Files list has no offset in the tree, so it requires the same first row): Network scrolled then a subpage pushed and popped, a page scrolled while its data lands, Files through a new tab and Alt+1, and into the parent folder by its crumb and Back. A walk that never scrolled fails rather than passes.
 - **Pixels** (`scripts/pixel-check.py`, CK-20 and CK-07). `text-contrast` (CL-04): the colour that covers most of a text's box in the PNG is its ground, the text colour the layout resolved (or, for a text that inherits one the headless capture does not resolve, the pixel furthest from the ground) is its ink; under 4.5:1, or 3:1 for text of 24 px or 18.66 px bold, is a finding. Dimmed text (opacity under 1), text on a busy ground, text under an overlay and a box with nothing drawn in it (a frame with its own origin, a fade) are counted, not judged. `notice-edge` (BR-07): a banner's or toast's edge against its fill at most 1.3:1; `floating-dark` (CL-03): a toast darker than the window. `popup-perimeter` (BR-03): each side of every popup, dialog, menu and sheet card is cut into eight runs and each corner sampled on its arc, and the ring (the card's own edge pixels), the inside and the outside (where the shadow falls) are compared; a run is visible from 1.10:1 (a corner from 1.05:1), in both schemes at 1x and 2x, and `popup-perimeter-structure` requires every header bar on the card's top edge to be inside the node that carries the border. A side on the window edge is not measured. Two pitfalls it works around: numpy 2.2.6 here returns wrong values from `**` on arrays over about 30000 elements (`probe_lib.to_linear` works in pieces), and the harness panics at 2x on the taxonomy's address bar page (`TAXONOMY_SKIP_AT_SCALE`).
-- **Copy** (`scripts/copy-lint.py`, CK-06, TX-01, TX-05 to TX-11). A lexer reads the string literals of the apps and bingux-ui outside comments, attributes, `#[cfg(test)]` blocks, log and panic messages; the same rules run on the text of every label in every capture, where a subtitle is also held against its title (token overlap, and a row's, not a banner's, subtitle may not instruct, end in a full stop or run past 90 characters). Rules: `percent-space`, `show-more`, `click-here`, `exclamation`, `three-dots` (the ellipsis is `…`), `filler`, `title-case` (source only: names in a capture are data), `quote-mix`, `password-mask`, `computer-label`, `value-ellipsis`, `subtitle-restates`, `instruction-subtitle`, `subtitle-period`, `subtitle-long`. No rule in `design/rules.md` fixes straight against curly quotes (Settings uses straight, Files curly), so only a string that mixes the two is a finding; the run prints the counts.
+- **Copy** (`scripts/copy-lint.py`, CK-06, TX-01, TX-05 to TX-11). A lexer reads the string literals of the apps and bingux-ui outside comments, attributes, `#[cfg(test)]` blocks, log and panic messages, and the English catalogues of the same code (`locale/en-US/*.ftl`, one message, attribute or select variant at a time, where `tr!` copy is written); the same rules run on the text of every label in every capture, where a subtitle is also held against its title (token overlap, and a row's, not a banner's, subtitle may not instruct, end in a full stop or run past 90 characters). Rules: `percent-space`, `show-more`, `click-here`, `exclamation`, `three-dots` (the ellipsis is `…`), `filler`, `title-case` (source only: names in a capture are data), `quote-mix`, `password-mask`, `computer-label`, `value-ellipsis`, `subtitle-restates`, `instruction-subtitle`, `subtitle-period`, `subtitle-long`. No rule in `design/rules.md` fixes straight against curly quotes (Settings uses straight, Files curly), so only a string that mixes the two is a finding; the run prints the counts.
 - **Motion** (`scripts/loop-check.py --all`, `number-roll-check.py`, `nav-slide.py`, `nav/slide_users_tests.rs`, `frame-gate.py`; CK-19, CK-09, CK-08). `loop-check --all` renders every taxonomy page and state twice at two settle times in both motion modes: a bar or a spinner that changed is a loop that runs; anything else that changed is motion on a page that should be still (`ALLOWED_MOTION`). `number-roll-check` walks the Animated number specimens at a tenth of the animation clock and reads the frames: the share of the way to the last picture never goes back by more than 15%, at least 3 looks are between the first and the last, nothing outside the digits' columns changes and what changes stays inside one line. `nav-slide.py` reads p(t) of each push and pop from the pixels and requires the pop to be the push backwards and mirrored within 0.12 and as long within 40%; the Rust test holds what a loaded machine cannot: the shared curve is its own mirror to 1e-5, every file that draws a slide is in its table (a new one fails until added) and no motion has an `_IN_MS` that differs from its `_OUT_MS` (the focus ring's, 160 and 120, is listed). `frame-gate.py` mounts each page N times from the Power page through `BINGUX_SETTINGS_SNAPSHOT_TIMING` and gates the best of the rounds against `scripts/frame-budget.json`: over `warn_ms` (20, about a frame) it warns, over `fail_ms` (50, the blocked-thread limit of `frame-time.py`) or when a page cannot be timed it fails; budgets scale by how slow this machine runs a fixed piece of Python (at most 4x), a median over three times the best is flagged `noisy`, and `BINGUX_FRAME_GATE=report` never fails. It needs no sway session; `frame-time.py` still measures real input and presenting.
 
 First runs (2026-10-29, before fixes), what they found and what became of it. Pixels: 22 texts in the light scheme at under 4.5:1, namely the taxonomy's TOOLTIP recipe specimen (dark ink on the floating surface) and the Files audio and video player's card (dark ink on its black backdrop); fixed in `demos/foundations.rs` and `preview/viewers/card.rs`. A banner's edge was 1.35 to 1.43:1 in the dark scheme at 12% ink; `NOTICE_EDGE_ALPHA` is 0.07. A phone sheet had no hairline (its top edge was the fill against the dimmed page, 1.07:1); `window/popup.rs` draws the outline on the sheet too. Rendering at 2x panicked in two unwraps of the vendored freya-core (an accessibility child and an effect-cascade node that were removed in the same frame); both are guarded. Copy: 17 three-dot ellipses in Settings and 10 trailing full stops in subtitles were written out, the Files undo labels are sentence case, and two taxonomy subtitles that instructed or ran long were cut. Open: the Files preview video specimen draws its loading spinner at the top, over the header's "2 of 5" (seen in the light scheme: the text is under it, so the pixel check cannot judge it), the history menu and tab title still call the file system root "Computer" (TX-09), and `frame-gate.py` has no 1000-item Applications or Fonts fixture (BH-04).
@@ -6201,11 +6397,12 @@ again. An equal value renders nothing. The OSD plugin feeds its card this way.
 
 ### Features
 
-| Feature   | What it adds                                                                                                                                                                                                       |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `winit`   | **On by default.** Freya's window driver: `Application::run`, native popup windows (`xdg_popup`), drag and drop and the typed clipboard over the window's Wayland connection, window chrome, the inspector window. |
-| `embed`   | `bingux_ui::embed`: `EmbedRoot`, the popup backend trait, the window requests of a tree. Needs no window.                                                                                                          |
-| `testing` | `Snapshot` and the headless harness. Implies `embed`.                                                                                                                                                              |
+| Feature    | What it adds                                                                                                                                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `winit`    | **On by default.** Freya's window driver: `Application::run`, native popup windows (`xdg_popup`), drag and drop and the typed clipboard over the window's Wayland connection, window chrome, the inspector window. |
+| `embed`    | `bingux_ui::embed`: `EmbedRoot`, the popup backend trait, the window requests of a tree. Needs no window.                                                                                                          |
+| `testing`  | `Snapshot` and the headless harness. Implies `embed`.                                                                                                                                                              |
+| `terminal` | `bingux_ui::terminal`: a program on a pseudo-terminal and the view that draws it. Adds `rio-vt` and `portable-pty`; see "Terminal".                                                                                |
 
 A host depends on `bingux-ui = { path = "...", default-features = false, features = ["embed"] }`.
 That build links no winit, glutin or ash (`cargo tree -e normal -i winit` finds nothing). Without
@@ -6335,6 +6532,15 @@ popup grew from, and tell it what became of the popup with `request.notify(...)`
 opener), `Dismissed` on an outside click or Escape on the grab (the menu closes). Submenus ask the
 same backend with `Parent::Popup`. A host's refusal affects one popup; only the application's own
 `xdg_popup` backend remembers a refusal for the rest of the session.
+
+A popup cannot outlive its opener. The popup's root reads the opener's tokens, overlays and every state the opener
+provided, and those states go when the opener's root is dropped, in whatever order a host or a plugin drops its
+roots and cards. The embed layer keeps the rule, so a host needs no ordering of its own: every popup of a root is a
+panel's, and the panel closes it when its root is dropped (`use_drop`; a nested popup closes with its parent); a popup root whose opener is gone (`EmbedRoot::orphaned`) takes no input, ticks nothing, draws nothing and asks for
+no frame, so a card that is still fading out in the host is frozen until the host drops it; the events of
+`request.notify(...)` are dropped once the opener is gone, because they write its state; and a host that builds the
+popup in its next turn checks `EmbedRoot::exists(request.window())` first. `bingux_shell_host::embed::EmbedPopups`
+does all of that, and `shell/host/tests/embed_popups.rs` is its contract.
 
 ### Testing
 

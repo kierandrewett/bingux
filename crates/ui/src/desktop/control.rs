@@ -189,8 +189,8 @@ impl DeskButton {
 
     /// A height other than the default, with the corner of the default button: a call site's `implicitHeight` (the database
     /// pane's "Previous" and "Next" set 28).
-    pub fn height(mut self, height: f32) -> Self {
-        self.height = Some(height);
+    pub fn height(mut self, height: Dim) -> Self {
+        self.height = Some(height.px());
         self
     }
 
@@ -299,8 +299,7 @@ impl Component for DeskButton {
             .maybe_child(self.icon.as_ref().map(glyph))
             .child(match label_room {
                 Some(room) => DESK_TEXT
-                    .paragraph(&tokens, self.text.clone())
-                    .color(ink)
+                    .paragraph_filled(&tokens, self.text.clone(), ink)
                     .text_align(TextAlign::Center)
                     .width(Size::px(room))
                     .into_element(),
@@ -311,6 +310,14 @@ impl Component for DeskButton {
             })
             .maybe_child(self.trailing_icon.as_ref().map(glyph));
 
+        // `ActionButton.qml:37` draws the ring while the button has active focus, whatever gave it focus: a Tab, a click, or
+        // `forceActiveFocus()` (the dialogs' default button, which has it on the first frame). It is not `visualFocus`, so a
+        // pointer focus draws it too; the window's keyboard modality, which `focus()` folds in, does not hide it.
+        let ring = if focus().is_focused() {
+            Focus::Keyboard
+        } else {
+            Focus::Not
+        };
         rect()
             .component("DeskButton")
             .a11y_id(a11y_id)
@@ -390,7 +397,7 @@ impl Component for DeskButton {
                     })
             })
             .child(content)
-            .focusable_inside(focus())
+            .focusable_inside(ring)
     }
 }
 

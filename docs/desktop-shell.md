@@ -35,7 +35,7 @@ Quickshell is pre-1.0. Bingux source must target the pinned 0.2.1 release line. 
 ## Process model
 
 ```text
-Gnoblin init.lua shortcut
+Gnoblin config.kdl shortcut
           |
           v
 binguxctl -> Quickshell IPC -> Bingux popup
@@ -45,7 +45,7 @@ binguxctl -> Quickshell IPC -> Bingux popup
                           bingux-searchd
 ```
 
-Search, emoji, capture and the window switcher receive shortcuts over persistent compositor connections. Bare Super toggles search on release without another key or pointer action. Keep duplicate command bindings out of `init.lua`. `bingux-statusd` subscribes to Gnoblin's versioned compositor socket for input-source, privacy and OSD events. It publishes desktop state and OSD requests through its local sockets. The QML process does not parse compositor messages or start long-lived daemon monitors. It connects to local Unix sockets and renders typed records from the daemons. `SystemIndicators` also runs a bounded `nmcli` probe to identify the current NetworkManager connection type; the probe is killed after two seconds and is retried every five seconds.
+Search, emoji, capture and the window switcher receive shortcuts over persistent compositor connections. Bare Super toggles search on release without another key or pointer action. Keep duplicate command bindings out of `config.kdl`. `bingux-statusd` subscribes to Gnoblin's versioned compositor socket for input-source, privacy and OSD events. It publishes desktop state and OSD requests through its local sockets. The QML process does not parse compositor messages or start long-lived daemon monitors. It connects to local Unix sockets and renders typed records from the daemons. `SystemIndicators` also runs a bounded `nmcli` probe to identify the current NetworkManager connection type; the probe is killed after two seconds and is retried every five seconds.
 
 The shell and daemon run as the profile user. The socket directory has mode `0700`. The socket has mode `0600`. The service does not listen on TCP or another network transport.
 
@@ -342,7 +342,7 @@ Every request contains these fields:
 }
 ```
 
-`show-search` and `gnoblin-super-release` integration records are legacy wire formats. The daemon no longer emits them; the shell accepts and ignores old show-search records during upgrades. Popup opening is owned by `binguxctl` commands in `init.lua`.
+`show-search` and `gnoblin-super-release` integration records are legacy wire formats. The daemon no longer emits them; the shell accepts and ignores old show-search records during upgrades. Popup opening is owned by `binguxctl` commands, not by `config.kdl`.
 
 ```json
 {
@@ -637,6 +637,67 @@ rows, selection checkmarks and one settings footer. Sound uses Output/Input tabs
 Network keeps saved profiles and VPNs behind Other connections; Bluetooth reveals
 nearby devices only after Add a device. The overview omits the title and close button, and
 Display opens system settings directly.
+
+## The session configuration
+
+Gnoblin is configured by `~/.config/gnoblin/config.kdl` alone. Bingux's part of it is one file, `gnoblin/bingux.kdl` in the
+source, installed as `share/gnoblin/conf.d/bingux.kdl`. `make install-user` links it into `~/.config/gnoblin/conf.d/` and puts
+`include "conf.d/*.kdl"` at the top of `config.kdl` (a package install leaves that to you: `include "/usr/share/gnoblin/conf.d/*.kdl"`,
+see [package management](package-management.md#after-installing)). A line of your own below the include wins over the file.
+
+The file holds:
+
+| Part                                   | What it does                                                                                                                                                                     |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One block for each shell plugin        | `wallpaper`, `bingux-notifications`, `top-bar`, `osd`, `switcher`, `window-tools` and `search`, each with its installed `path` and its own settings written with their defaults. |
+| The bundled plugins the shell replaces | `window-switcher`, `window-menu`, `alerts`, `notification-toasts`, `overview`, `launcher` and `lock-screen` are `false`, each with the surface that replaces it beside it.       |
+| `safe-areas true` and `window-state`   | Windows stay clear of the bar; new windows may take the focus (wl-copy needs it) and a drop at a screen edge tiles.                                                              |
+| `autostart`                            | `bingux-statusd` and `bingux-searchd`, the programs that stay programs. A session with `bingux.target` enabled leaves them to their systemd units; any other starts them itself. |
+| `idle` and the `bingux-lock` shortcut  | Super+L, logind's lock request and the lock before sleep start `bingux-lock` (or ask bsm), as `docs/locking.md` says.                                                            |
+
+Gnoblin loads plugins in the order their blocks are written, and a plugin that reads another's export when it starts comes after
+it: the notifications plugin is before the top bar. To change a setting, write the block again after the include in your own
+`config.kdl` (a plugin's settings merge by where each line is written, see Gnoblin's configuration files), or save a change in
+place; Gnoblin applies it when the file is saved. Take a surface out by writing its plugin's name and `false`.
+
+A plugin that merges later gets its block in the same change: the `path` the installer writes (`SHELL_PLUGINS` in
+`scripts/install-shell.py` and `SHELL_PLUGIN_CRATES` in the `Makefile` list the plugins; `tests/standalone-install.py` fails when
+they and the file disagree), its settings with their defaults, and a `false` line for the bundled plugin it replaces.
+
+`gnoblinctl config validate` checks the file, and `gnoblinctl plugin list` shows each plugin's state, its library and the reason
+one did not start. Surfaces that are still Quickshell programs (the dock, the Control Centre, the sidebar, capture and the emoji
+picker) have no block yet, and the session file does not start them.
+
+### Programs the plugins start
+
+A login started by a display manager or by bsm gives the compositor no `BINGUX_*` variable and no command-link folder on `PATH`.
+The installer puts the programs in `<prefix>/bin` and `<prefix>/libexec/bingux`. Nothing tells a plugin where its own library is
+installed (Gnoblin loads an unlinked copy of it, and the `path` of a block is the host's key, which `Gnoblin::config` leaves out of
+the plugin's view), so the block of each plugin that starts a program says the prefix, and the installer writes the install's own:
+
+```kdl
+top-bar {
+    path "/opt/bingux/lib/bingux/plugins/libbingux_shell_top_bar.so"
+    prefix "/opt/bingux"
+}
+```
+
+`wallpaper`, `top-bar`, `switcher`, `window-tools` and `search` have it. One function reads it for every plugin
+(`bingux_shell_host::install`, called by `start` and by a plugin's `run` before it makes anything that starts a program), for a
+system prefix, `/opt/bingux` and a user prefix alike:
+
+| Need                                              | Variable (an override), else                                 |
+| ------------------------------------------------- | ------------------------------------------------------------ |
+| Settings (the desktop menu, the first-login card) | `BINGUX_SETTINGS_BIN`, else `<prefix>/bin/bingux-settings`   |
+| The sound meter of the switcher's badges          | `BINGUX_AUDIO_METER`, else `<prefix>/bin/bingux-audio-meter` |
+| The process helper of the top bar                 | `BINGUX_HELPER_BIN`, else `<prefix>/bin/bingux-helper`       |
+| The Python helpers (the search preview's worker)  | `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell`    |
+
+A variable that is set and not empty wins; the variables are for tests and development. A block with no `prefix` (a plugin's own test
+config, a build folder) leaves the bare program name to `PATH`. `tests/desktop/session/test_installed_session.py` starts the installed
+session with all four blank and `PATH` without the prefix, and checks each program runs from the prefix.
+
+`tests/desktop/session/test_installed_session.py` starts Gnoblin on the file an install wrote and drives each plugin with real input.
 
 ## Wallpaper
 

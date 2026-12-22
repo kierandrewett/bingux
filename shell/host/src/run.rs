@@ -92,14 +92,20 @@ fn turn() {
     });
 }
 
-/// Makes the thread's shared fonts and text engine once, on the second turn: the first turn is the one that shows the plugin's
-/// first frame, and a root made later (a menu, a toast) then finds them ready instead of building them inside its own turn.
+/// Makes the thread's shared fonts and text engine once, from the second turn on: the first turn is the one that shows the plugin's
+/// first frame, and a root made later (a menu, a toast) then finds them ready instead of building them inside its own turn. The
+/// interface font's typefaces come from the warm-up thread ([`warm_fonts`]); a turn that finds them unfinished leaves this to the
+/// next, rather than holding the thread for the time the decoding takes.
 fn prepare(running: &mut Running) {
     match running.prepared {
         Prepared::After(0) => {
             #[cfg(feature = "embed")]
-            bingux_ui::embed::prepare_thread();
-            running.prepared = Prepared::Done;
+            let ready = bingux_ui::embed::prepare_thread();
+            #[cfg(not(feature = "embed"))]
+            let ready = true;
+            if ready {
+                running.prepared = Prepared::Done;
+            }
         }
         Prepared::After(turns) => running.prepared = Prepared::After(turns - 1),
         Prepared::Done => {}
@@ -170,6 +176,7 @@ pub fn start<F>(g: &Gnoblin, build: F) -> gnoblin::Result<()>
 where
     F: FnOnce(&mut Shell<GnoblinStage>),
 {
+    crate::install::init(g);
     let host = g.host().clone();
     let _ = host.on_shutdown(|_| shutdown())?;
     let stage = GnoblinStage::new(g, Rc::new(turn))?;

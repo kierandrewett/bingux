@@ -21,11 +21,14 @@ CK-06 of design/rules.md. The rules this holds are Kieran's, by ID:
          are the odd one out), sentence case rather than Title Case, and one string
          does not mix straight and curly quotes
 
-Two sources:
+Three sources:
 
   * the source: every string literal in the apps' and bingux-ui's non-test Rust
     that reads as copy (a lexer skips comments, attributes, `#[cfg(test)]` blocks,
     log and panic messages, command arguments and test files),
+  * the English catalogues of the same code (`locale/en-US/*.ftl`): copy that
+    `tr!` reads is written there, not in a Rust literal, so each message,
+    attribute and select variant is judged like a literal,
   * the captures (`--captures`, on by default when the three binaries are built):
     the text of every label in every Settings page, popup, taxonomy page and Files
     state (BINGUX_UI_PROBE, scripts/probe_lib.py), which is also where a subtitle
@@ -63,6 +66,14 @@ SOURCES = [
     "crates/ui/src",
     "apps/taxonomy/src",
 ]
+# The English catalogues of the code above. A placeable reads `{name}` when judged, as a format argument does.
+CATALOGUES = [
+    "apps/settings/locale/en-US",
+    "apps/files/locale/en-US",
+    "apps/weather/locale/en-US",
+    "crates/ui/locale/en-US",
+    "apps/taxonomy/locale/en-US",
+]
 
 # ---- the rules ------------------------------------------------------------------
 
@@ -90,18 +101,115 @@ ASTERISKS = re.compile(r"^\*{2,}$")
 COMPUTER = re.compile(r"^Computer$")
 # Words of a title that keep their capital in a sentence: names of products, standards and the like.
 PROPER = {
-    "Wi-Fi", "Bluetooth", "Linux", "GNOME", "Bingux", "Gnoblin", "Files", "Settings", "Trash", "Wayland", "PIN",
-    "PDF", "USB", "VPN", "DNS", "HTTP", "HTTPS", "SSID", "MAC", "IPv4", "IPv6", "SIM", "APN", "NFS", "SMB", "FTP",
-    "SSH", "GPU", "CPU", "RAM", "HDMI", "Fedora", "Arch", "Flatpak", "Snap", "Mac", "Windows", "Google", "Adwaita",
-    "Mutter", "PipeWire", "PulseAudio", "NetworkManager", "ModemManager", "BlueZ", "GTK", "Qt", "Freya", "Rust",
-    "Quickshell", "Hz", "MB", "GB", "KB", "TB", "I", "OK", "AM", "PM", "Enter", "Escape", "Tab", "Shift", "Ctrl", "Alt",
-    "Super", "Backspace", "Delete", "Home", "End", "Page", "Up", "Down", "Left", "Right", "Space", "Return",
-    "Num", "Lock", "Caps", "Scroll",
+    "Wi-Fi",
+    "Bluetooth",
+    "Linux",
+    "GNOME",
+    "Bingux",
+    "Gnoblin",
+    "Files",
+    "Settings",
+    "Trash",
+    "Wayland",
+    "PIN",
+    "PDF",
+    "USB",
+    "VPN",
+    "DNS",
+    "HTTP",
+    "HTTPS",
+    "SSID",
+    "MAC",
+    "IPv4",
+    "IPv6",
+    "SIM",
+    "APN",
+    "NFS",
+    "SMB",
+    "FTP",
+    "SSH",
+    "GPU",
+    "CPU",
+    "RAM",
+    "HDMI",
+    "Fedora",
+    "Arch",
+    "Flatpak",
+    "Snap",
+    "Mac",
+    "Windows",
+    "Google",
+    "Adwaita",
+    "Mutter",
+    "PipeWire",
+    "PulseAudio",
+    "NetworkManager",
+    "ModemManager",
+    "BlueZ",
+    "GTK",
+    "Qt",
+    "Freya",
+    "Rust",
+    "Quickshell",
+    "Hz",
+    "MB",
+    "GB",
+    "KB",
+    "TB",
+    "I",
+    "OK",
+    "AM",
+    "PM",
+    "Enter",
+    "Escape",
+    "Tab",
+    "Shift",
+    "Ctrl",
+    "Alt",
+    "Super",
+    "Backspace",
+    "Delete",
+    "Home",
+    "End",
+    "Page",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Space",
+    "Return",
+    "Num",
+    "Lock",
+    "Caps",
+    "Scroll",
 }
 SENTENCE_WORD = re.compile(r"^[A-Z][a-z]+(?:[-'][A-Za-z]+)?$")
 STOP = {
-    "a", "an", "the", "of", "to", "for", "and", "or", "is", "are", "on", "in", "with", "your", "you", "this", "that",
-    "it", "its", "at", "by", "as", "be", "from", "off",
+    "a",
+    "an",
+    "the",
+    "of",
+    "to",
+    "for",
+    "and",
+    "or",
+    "is",
+    "are",
+    "on",
+    "in",
+    "with",
+    "your",
+    "you",
+    "this",
+    "that",
+    "it",
+    "its",
+    "at",
+    "by",
+    "as",
+    "be",
+    "from",
+    "off",
 }
 
 # Calls whose strings are not copy: logs, panics, commands, environment, asserts.
@@ -112,19 +220,96 @@ NOT_COPY = re.compile(
     r"\bvar\(\s*)$"
 )
 
-# Findings that are right by design: rule, capture regex (file:line or capture name), target regex, reason.
+# Findings that are right by design: rule, capture regex (file:line, catalogue file:line message, or capture name),
+# target regex, reason.
 ALLOWED: list[dict] = [
-    {"rule": "computer-label", "capture": r"bluetooth\.rs", "where": r"Computer", "why": "A Bluetooth device's class (phone, headset, computer): the kind of a peer, not a name for this machine."},
-    {"rule": "computer-label", "capture": r"files/named\.rs", "where": r"Computer", "why": "Root::name is the canonical name of the file system root in history rows and tab titles; the crumb and the address bar already say host_name() (docs/files.md, 'Computer | file:/// | the computer's name'). TX-09 stays open for the history menu and tab title."},
-    {"rule": "computer-label", "capture": r"inputs\.rs|controls_selection", "where": r"Computer", "why": "A sample option in the taxonomy's selection specimens."},
-    {"rule": "filler", "capture": r"resilience/(boundary|mod)\.rs", "where": r"Something went wrong", "why": "The last-resort crash toast, documented in docs/bingux-ui.md ('Panics are never fatal') and held by resilience/tests.rs; the text after the colon says what failed."},
-    {"rule": "show-more", "capture": r"preview/viewers/text\.rs", "where": r"Show more", "why": "The text preview reads a big file in chunks and the button asks for the next one: a file's bytes, not a list (TX-10 is about lists, which lazy-load). A scroll-triggered read would be the better design: open."},
-    {"rule": "show-more", "capture": r"foundations\.rs|foundations_motion", "where": r"Show more", "why": "The label of a switch in the Reveal specimen, which shows a block that opens and closes; it loads nothing."},
-    {"rule": "title-case", "capture": r"vpn/plugins\.rs", "where": r"Juniper Network Connect|Pulse Connect Secure", "why": "Product names of two VPN clients."},
-    {"rule": "three-dots", "capture": r"apps/taxonomy/src/main\.rs", "where": r"Usage: bingux-taxonomy", "why": "Command-line usage text: `[PAGE,PAGE...]` is syntax, not an ellipsis in copy."},
-    {"on": "captures", "rule": "value-ellipsis", "capture": r"settings-background-desktop", "where": r"Add picture", "why": "A button label: the ellipsis says it opens a file chooser."},
-    {"on": "captures", "rule": "(instruction|subtitle)-.*|subtitle-period", "capture": r"controls_text-input", "where": r".*", "why": "The validators' messages, shown under the field that failed: an error says what to enter and ends as a sentence (they are error text, not row subtitles)."},
-    {"on": "captures", "rule": "subtitle-restates", "capture": r"containers_rows|containers_groups-and-cards", "where": r"ネットワーク|A name far too long", "why": "Stress specimens: one long or CJK string is the title and the subtitle on purpose, to show wrapping."},
+    {
+        "rule": "title-case",
+        "capture": r"typography\.rs",
+        "where": r"DejaVu Sans Mono",
+        "why": "A font family name in the typography tokens (the terminal's face): a name quoted as it is, not copy.",
+    },
+    {
+        "rule": "computer-label",
+        "capture": r"settings\.ftl:\d+ bluetooth-kind-computer$",
+        "where": r"Computer",
+        "why": "A Bluetooth device's class (phone, headset, computer): the kind of a peer, not a name for this machine.",
+    },
+    {
+        "rule": "computer-label",
+        "capture": r"bingux-ui\.ftl:\d+ ui-files-root-computer$",
+        "where": r"Computer",
+        "why": "Root::name is the canonical name of the file system root in history rows and tab titles; the crumb and the address bar already say host_name() (docs/files.md, 'Computer | file:/// | the computer's name'). TX-09 stays open for the history menu and tab title.",
+    },
+    {
+        "rule": "computer-label",
+        "capture": r"inputs\.rs|controls_selection",
+        "where": r"Computer",
+        "why": "A sample option in the taxonomy's selection specimens.",
+    },
+    {
+        "rule": "show-more",
+        "capture": r"bingux-ui\.ftl:\d+ ui-preview-text-show-more$",
+        "where": r"Show more",
+        "why": "The text preview reads a big file in chunks and the button asks for the next one: a file's bytes, not a list (TX-10 is about lists, which lazy-load). A scroll-triggered read would be the better design: open.",
+    },
+    {
+        "rule": "show-more",
+        "capture": r"bingux-ui\.ftl:\d+ ui-notification-group-more$",
+        "where": r"Show more",
+        "why": "The toggle under a collapsed group of notifications opens the rest of a group whose size it states: it loads nothing, and the desktop's notification design names it this way.",
+    },
+    {
+        "rule": "show-more",
+        "capture": r"foundations\.rs|foundations_motion",
+        "where": r"Show more",
+        "why": "The label of a switch in the Reveal specimen, which shows a block that opens and closes; it loads nothing.",
+    },
+    {
+        "rule": "title-case",
+        "capture": r"vpn/plugins\.rs",
+        "where": r"Juniper Network Connect|Pulse Connect Secure",
+        "why": "Product names of two VPN clients.",
+    },
+    {
+        "rule": "title-case",
+        "capture": r"files/view\.rs",
+        "where": r"Ctrl\+Plus, Ctrl\+Minus, Ctrl\+0",
+        "why": "Key names in a key hint: Plus and Minus are the names of the two keys, spelled as the shortcut parser spells them.",
+    },
+    {
+        "rule": "percent-space",
+        "capture": r"document/recents\.rs",
+        "where": r"%u&apos;",
+        "why": "`%u` is a field code of an Exec line of a desktop entry, written into recently-used.xbel as the specification has it; no person reads it.",
+    },
+    {
+        "rule": "three-dots",
+        "capture": r"apps/taxonomy/src/main\.rs",
+        "where": r"Usage: bingux-taxonomy",
+        "why": "Command-line usage text: `[PAGE,PAGE...]` is syntax, not an ellipsis in copy.",
+    },
+    {
+        "on": "captures",
+        "rule": "value-ellipsis",
+        "capture": r"settings-background-desktop",
+        "where": r"Add picture",
+        "why": "A button label: the ellipsis says it opens a file chooser.",
+    },
+    {
+        "on": "captures",
+        "rule": "(instruction|subtitle)-.*|subtitle-period",
+        "capture": r"controls_text-input",
+        "where": r".*",
+        "why": "The validators' messages, shown under the field that failed: an error says what to enter and ends as a sentence (they are error text, not row subtitles).",
+    },
+    {
+        "on": "captures",
+        "rule": "subtitle-restates",
+        "capture": r"containers_rows|containers_groups-and-cards",
+        "where": r"ネットワーク|A name far too long",
+        "why": "Stress specimens: one long or CJK string is the title and the subtitle on purpose, to show wrapping.",
+    },
 ]
 
 FIXTURE_BAD = {
@@ -273,14 +458,24 @@ def literals(text: str) -> list[Literal]:
 
 def is_test_file(path: Path) -> bool:
     name = path.name
-    return name == "tests.rs" or name.endswith("_tests.rs") or "tests" in path.parts or "examples" in path.parts or "benches" in path.parts
+    return (
+        name == "tests.rs"
+        or name.endswith("_tests.rs")
+        or "tests" in path.parts
+        or "examples" in path.parts
+        or "benches" in path.parts
+    )
 
 
 def reads_as_copy(value: str) -> bool:
     text = value.strip()
     if not text or not re.search(r"[A-Za-z]", text):
         return False
-    if "://" in text or text.startswith(("/", "~", ".", "#", "--", "$")) or text.endswith((".rs", ".svg", ".png", ".desktop")):
+    if (
+        "://" in text
+        or text.startswith(("/", "~", ".", "#", "--", "$"))
+        or text.endswith((".rs", ".svg", ".png", ".desktop"))
+    ):
         return False
     if re.fullmatch(r"[a-z0-9_.:\-+/]+", text):
         return False
@@ -320,10 +515,18 @@ def judge(value: str, subtitle: bool = False, titles: bool = True) -> list[tuple
     if titles and 3 <= len(words) <= 5 and text[0].isupper() and not re.search(r"[.:;?!/\n(\[{]", text):
         capitals = [w for w in words[1:] if SENTENCE_WORD.match(w) and w not in PROPER]
         if len(capitals) >= 2 and len(capitals) * 2 >= len(words) - 1:
-            out.append(("title-case", ["TX-06"], f"Title Case ({', '.join(capitals[:3])}): write sentences in sentence case"))
+            out.append(
+                ("title-case", ["TX-06"], f"Title Case ({', '.join(capitals[:3])}): write sentences in sentence case")
+            )
     if subtitle:
         if INSTRUCTION.match(text) and "+" not in text:
-            out.append(("instruction-subtitle", ["TX-06"], "a subtitle states a value or a state; it does not instruct or explain a setting"))
+            out.append(
+                (
+                    "instruction-subtitle",
+                    ["TX-06"],
+                    "a subtitle states a value or a state; it does not instruct or explain a setting",
+                )
+            )
         if text.endswith(".") and text.count(". ") == 0 and len(text) < 90:
             out.append(("subtitle-period", ["TX-06"], "a one-line subtitle has no full stop"))
         if len(text) > 90:
@@ -372,6 +575,73 @@ def source_files() -> list[Path]:
     return files
 
 
+# ---- catalogues -----------------------------------------------------------------------
+
+FLUENT_ENTRY = re.compile(r"^(-?[A-Za-z][\w-]*)\s*=\s?(.*)$")
+FLUENT_ATTRIBUTE = re.compile(r"^\s+\.([\w-]+)\s*=\s?(.*)$")
+FLUENT_VARIANT = re.compile(r"^\s+\*?\[([^\]]+)\]\s?(.*)$")
+FLUENT_SELECT = re.compile(r"\{\s*(?:[A-Z]+\(\s*)?\$[\w-]+[^{}]*->\s*$")
+FLUENT_PLACEABLE = re.compile(r"\{\s*(?:[A-Z]+\(\s*)?\$([\w-]+)[^{}]*\}")
+
+
+def messages(text: str) -> list[tuple[int, str, str]]:
+    """(line, name, text) of each message, attribute and select variant of one Fluent file.
+
+    A pattern that continues on indented lines is joined with spaces. A select's variants are judged one by one (the
+    text before `{ $x ->` on the message line is not part of them). A placeable reads `{name}`."""
+    found: list[tuple[int, str, str]] = []
+    current: list = []  # [line, name, parts] of the pattern being read
+
+    def flush() -> None:
+        if current:
+            line, name, parts = current
+            value = " ".join(part.strip() for part in parts if part.strip())
+            value = FLUENT_PLACEABLE.sub(lambda match: "{" + match.group(1) + "}", value)
+            if value:
+                found.append((line, name, value))
+            current.clear()
+
+    message = ""
+    for number, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip() or raw.startswith("#"):
+            flush()
+        elif entry := FLUENT_ENTRY.match(raw):
+            flush()
+            message = entry.group(1)
+            current.extend([number, message, [FLUENT_SELECT.sub("", entry.group(2))]])
+        elif attribute := FLUENT_ATTRIBUTE.match(raw):
+            flush()
+            current.extend([number, f"{message}.{attribute.group(1)}", [FLUENT_SELECT.sub("", attribute.group(2))]])
+        elif variant := FLUENT_VARIANT.match(raw):
+            flush()
+            current.extend([number, f"{message}[{variant.group(1)}]", [variant.group(2)]])
+        elif raw.strip() == "}":
+            flush()
+        elif current:
+            current[2].append(raw)
+    flush()
+    return found
+
+
+def catalogue_files() -> list[Path]:
+    return sorted(path for root in CATALOGUES for path in (ROOT / root).glob("*.ftl"))
+
+
+def catalogue_findings(files: list[Path]) -> tuple[list[Finding], int]:
+    found: list[Finding] = []
+    count = 0
+    for path in files:
+        rel = path.relative_to(ROOT)
+        for line, name, value in messages(path.read_text(errors="replace")):
+            if not reads_as_copy(value):
+                continue
+            count += 1
+            for rule, ids, what in judge(value):
+                shown = value if len(value) <= 70 else value[:67] + "..."
+                found.append(Finding(rule, ids, f"{rel}:{line} {name}", f'"{shown}"', what))
+    return found, count
+
+
 # ---- captures -------------------------------------------------------------------------
 
 SUBTITLED = {"Row", "PageHead", "StatusPage", "PropertyRow", "Banner", "ProfileCard"}
@@ -409,7 +679,13 @@ def capture_findings(probes: list) -> tuple[list[Finding], int]:
                 parent = probe.title(probe.parent(at)) if probe.parent(at) >= 0 else ""
                 holders = {probe.title(a) for a in probe.ancestors(at)}
                 if not holders & ACTION_PARENTS and parent not in ACTION_PARENTS:
-                    add("value-ellipsis", ["TX-01"], probe, f'"{shown}"', "a value ends in an ellipsis: show it in full, wrapped or stacked")
+                    add(
+                        "value-ellipsis",
+                        ["TX-01"],
+                        probe,
+                        f'"{shown}"',
+                        "a value ends in an ellipsis: show it in full, wrapped or stacked",
+                    )
         # A subtitle is the text under the first line of a titled component, at the same left edge.
         for at, node in enumerate(probe.nodes):
             if probe.title(at) not in SUBTITLED or not node[6] & lib.VISIBLE or node[6] & lib.INERT:
@@ -427,15 +703,29 @@ def capture_findings(probes: list) -> tuple[list[Finding], int]:
             inside.sort(key=lambda cur: (probe.box(cur)[1], probe.box(cur)[0]))
             title = inside[0]
             tx, ty, _, th = probe.box(title)
-            subs = [cur for cur in inside[1:] if abs(probe.box(cur)[0] - tx) <= 1.0 and probe.box(cur)[1] >= ty + th - 2]
+            subs = [
+                cur for cur in inside[1:] if abs(probe.box(cur)[0] - tx) <= 1.0 and probe.box(cur)[1] >= ty + th - 2
+            ]
             if not subs:
                 continue
             sub = subs[0]
             title_text, sub_text = probe.text(title).strip(), probe.text(sub).strip()
             shown = f'"{title_text}" / "{sub_text[:60]}"'
             overlap = restates(title_text, sub_text)
-            if overlap >= 0.6 and len(tokens(sub_text)) >= 1 and sub_text.lower() != title_text.lower() or sub_text.lower() == title_text.lower():
-                add("subtitle-restates", ["TX-07", "TX-06"], probe, shown, f"the subtitle repeats {overlap:.0%} of its words from the title", {"overlap": round(overlap, 2)})
+            if (
+                overlap >= 0.6
+                and len(tokens(sub_text)) >= 1
+                and sub_text.lower() != title_text.lower()
+                or sub_text.lower() == title_text.lower()
+            ):
+                add(
+                    "subtitle-restates",
+                    ["TX-07", "TX-06"],
+                    probe,
+                    shown,
+                    f"the subtitle repeats {overlap:.0%} of its words from the title",
+                    {"overlap": round(overlap, 2)},
+                )
             # A banner or status page holds a message, which may instruct; only a row's or a page's subtitle states.
             if probe.title(at) in ("Row", "PropertyRow", "PageHead"):
                 for rule, ids, what in judge(sub_text, subtitle=True, titles=False):
@@ -453,7 +743,9 @@ def run_fixtures() -> list[str]:
         rules = {rule for rule, _, _ in judge(value)}
         want = key.removesuffix("-fmt")
         if want not in rules:
-            problems.append(f"fixture {key!r} ({value!r}) is known bad but {want!r} was not found (found {sorted(rules)})")
+            problems.append(
+                f"fixture {key!r} ({value!r}) is known bad but {want!r} was not found (found {sorted(rules)})"
+            )
     for value in FIXTURE_CLEAN:
         rules = {rule for rule, _, _ in judge(value)}
         if rules:
@@ -465,7 +757,9 @@ def run_fixtures() -> list[str]:
     for want, value in sub_bad.items():
         rules = {rule for rule, _, _ in judge(value, subtitle=True)}
         if want not in rules:
-            problems.append(f"fixture subtitle {value!r} is known bad but {want!r} was not found (found {sorted(rules)})")
+            problems.append(
+                f"fixture subtitle {value!r} is known bad but {want!r} was not found (found {sorted(rules)})"
+            )
     if judge("Connected to Home", subtitle=True):
         problems.append("fixture subtitle 'Connected to Home' is clean but found something")
     if restates("Night light", "Night light is on") < 0.6:
@@ -502,6 +796,10 @@ def main() -> int:
 
     findings, strings = source_findings(source_files())
     print(f"source: {strings} strings that read as copy in {len(source_files())} files")
+    more, catalogued = catalogue_findings(catalogue_files())
+    findings += more
+    strings += catalogued
+    print(f"catalogues: {catalogued} messages that read as copy in {len(catalogue_files())} files")
     results: list[dict] = []
     texts = 0
     workdir = Path("/nonexistent")
@@ -523,7 +821,10 @@ def main() -> int:
             if reads_as_copy(literal.value) and not NOT_COPY.search(literal.before):
                 style[(app, "curly")] += bool(CURLY_QUOTE.search(literal.value))
                 style[(app, "straight")] += bool(ASCII_QUOTE.search(literal.value))
-    print("quote style in copy (info, no rule fixes one style): " + ", ".join(f"{app} {kind} {n}" for (app, kind), n in sorted(style.items()) if n))
+    print(
+        "quote style in copy (info, no rule fixes one style): "
+        + ", ".join(f"{app} {kind} {n}" for (app, kind), n in sorted(style.items()) if n)
+    )
     if args.no_captures:
         # finish() wants a workdir and results; there are none to look at.
         for finding in findings:
@@ -538,7 +839,11 @@ def main() -> int:
         for entry in unused:
             print(f"unused allowed entry: {entry['rule']} {entry['capture']} {entry['where']}: {entry['why']}")
         by_rule = Counter(f.rule for f in failures)
-        print(f"\ncopy-lint: {strings} strings, {len(failures)} findings" + (": " + ", ".join(f"{r} {n}" for r, n in sorted(by_rule.items())) if by_rule else "") + f", {len(findings) - len(failures)} allowed")
+        print(
+            f"\ncopy-lint: {strings} strings, {len(failures)} findings"
+            + (": " + ", ".join(f"{r} {n}" for r, n in sorted(by_rule.items())) if by_rule else "")
+            + f", {len(findings) - len(failures)} allowed"
+        )
         if args.json:
             import json
 

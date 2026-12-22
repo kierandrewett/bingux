@@ -238,6 +238,33 @@ fn the_history_is_open_only_once_its_popup_has_the_keyboard_so_escape_pressed_th
 }
 
 #[test]
+fn the_history_is_not_open_until_the_compositor_has_given_its_popup_the_keyboard() {
+    let mut s = setup();
+    // The compositor answers nothing until the test says: taking the keyboard is a write that waits behind the transaction in
+    // flight, so a key sent while it is unanswered is heard by whatever had the keyboard before, and is lost.
+    s.rig.comp.hold();
+    s.hub.open_history(s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    assert_eq!(s.rig.shell.open_popups().len(), 1, "the popup is made");
+    assert!(
+        !s.hub.history_open(),
+        "the write that gives it the keyboard is not answered: an Escape now would be lost"
+    );
+    for _ in 0..4 {
+        s.rig.comp.release();
+        s.rig.turn();
+    }
+    assert!(s.hub.history_open(), "answered: the popup has the keyboard");
+    let node = history_node(&s);
+    assert_eq!(s.rig.stage().focus(), Some(node));
+    s.rig.comp.key(node.0, "Escape", "", true);
+    s.rig.comp.key(node.0, "Escape", "", false);
+    s.rig.turn();
+    assert!(!s.hub.history_open(), "Escape closed it");
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+}
+
+#[test]
 fn a_second_request_before_the_popup_is_made_adds_none_and_a_toggle_then_closes_it() {
     let mut s = setup();
     s.hub.open_history(s.rig.now);

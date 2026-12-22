@@ -107,32 +107,38 @@ make install-user
 ```
 
 The installer builds native pieces when needed and puts the Bingux payload in
-`$XDG_DATA_HOME/bingux`, normally `~/.local/share/bingux`.
+`$XDG_DATA_HOME/bingux`, normally `~/.local/share/bingux`. The shell's surfaces are
+Gnoblin plugins, libraries the compositor loads, so the build links them against the
+Gnoblin install you will run them on: `make install-user GNOBLIN_PREFIX=/path/to/gnoblin`
+(`GNOBLIN_LIB_DIR` names its libraries when they are not in `GNOBLIN_PREFIX/lib`).
+`make shell-plugins` builds only them. The plugins go to `lib/bingux/plugins`, one
+`libbingux_shell_<surface>.so` each.
 
-Gnoblin starts the shell and its layer-shell clients from Lua. The helper-service
-target starts the search and status helpers.
+Gnoblin runs the shell's plugins and the helper programs from `config.kdl`; see
+[The session configuration](desktop-shell.md#the-session-configuration). The helper-service
+target starts the search and status helpers when systemd runs the session.
 
 The installer records the following managed links in `.bingux-install.json`:
 
 - `$XDG_BIN_HOME`, normally `~/.local/bin`, for convenience commands.
 - `$XDG_CONFIG_HOME/systemd/user` for optional helper units.
-- `$XDG_CONFIG_HOME/gnoblin/conf.d` for the Bingux Gnoblin module.
+- `$XDG_CONFIG_HOME/gnoblin/conf.d/bingux.kdl` for the session file, the Bingux settings of
+  Gnoblin's `config.kdl`.
 
-The matching uninstall command removes those links safely. Existing personal
-settings stay in place. The installer puts the `gnoblin.load(...)` loader at
-the end of `init.lua`, after generic frame and window rules, without replacing
-the rest of the file.
-Installed autostart commands use absolute paths; convenience commands still
-need the PATH entry below.
+It also puts two lines at the top of `$XDG_CONFIG_HOME/gnoblin/config.kdl`, a comment and
+`include "conf.d/*.kdl"`, so Gnoblin reads that file. It creates `config.kdl` when it is
+missing, writes the lines once however many times you install, and keeps every line of
+yours after them, so a line of your own wins over the session file. A `config.kdl` that
+already has the include is left as it is. Your own drop-ins in `conf.d` load with it, in
+file name order.
 
-The module enables edge snapping and applies Bingux's corner and
-shortcut defaults through `gnoblin.configure`. It keeps earlier autostarts
-and window rules: autostarts merge by name, and Bingux's ordered window rules
-append after existing rules. Put personal overrides after the Bingux loader.
+The matching uninstall command removes the links and those two lines (and the file, when
+nothing else is in it). Existing personal settings stay in place. Installed paths in the
+session file are absolute, so the session works when GDM does not include `$XDG_BIN_HOME`
+in `PATH`; convenience commands still need the PATH entry below.
 
-Load the module once per configuration. Including it twice appends its window
-rules twice; named autostarts remain single entries. A configuration reload
-rebuilds the declarations, so repeated reloads do not accumulate rules.
+An install from an older release left `conf.d/bingux.lua` and a loader line in `init.lua`.
+Gnoblin reads neither; the upgrade removes the link, and the `init.lua` line does nothing.
 
 Add `~/.local/bin` to `PATH` to use Bingux convenience commands.
 
@@ -181,7 +187,7 @@ different central location is required.
 
 To use Settings, Files and Taxonomy on a desktop that already has its own shell,
 install only the apps. This changes nothing about the session: it installs no
-Quickshell files, no Gnoblin module, no user units to enable and no defaults.
+Quickshell files, no Gnoblin session file, no user units to enable and no defaults.
 
 ```sh
 make install-apps
@@ -244,7 +250,9 @@ The package-oriented installer writes only below `DESTDIR`. It installs:
 - The Settings, Files and Taxonomy applications and the sound effects engine in
   `bin`, with their desktop entries, `hicolor` icons, AppStream metainfo
   (`share/metainfo`) and man pages (`share/man/man1`).
-- The Gnoblin module in `share/gnoblin/conf.d/bingux.lua`.
+- The Gnoblin plugins in `lib/bingux/plugins` (`lib64/bingux/plugins` on Fedora) and the
+  session file `share/gnoblin/conf.d/bingux.kdl`, with the plugin paths of this prefix
+  written into it.
 - User systemd units in `lib/systemd/user` and the preset in
   `lib/systemd/user-preset`.
 
@@ -253,12 +261,18 @@ The package-oriented installer writes only below `DESTDIR`. It installs:
 [package list](package-management.md#the-packages).
 
 It does not enable services or change user configuration. Use the managed
-`make install-user` flow for a source installation.
+`make install-user` flow for a source installation. After a package or a staged system
+install, each user adds one line to `~/.config/gnoblin/config.kdl`, because Gnoblin
+reads no system directory by itself:
+
+```kdl
+include "/usr/share/gnoblin/conf.d/*.kdl"
+```
 
 The optional systemd target starts only the search and status helper services.
-Gnoblin's Lua autostart starts the Bingux desktop, search, switcher, capture,
-and emoji layer-shell clients. Removing the Bingux module from the Gnoblin
-configuration stops those session-owned clients on the next reload.
+The session file starts them itself when `bingux.target` is not enabled. Gnoblin starts
+the shell's plugins, which are named in that file. Taking the line out of `config.kdl`
+stops them on the next reload.
 
 `bingux-shell` clears its core-dump limit at start. Services restart after a
 failure and use the same QML import path as the shell.

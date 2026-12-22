@@ -14,7 +14,8 @@
 //!
 //! The reader leaves each new appearance in a mailbox and wakes the shell ([`Waker`]). The shell's turn then asks every
 //! content to paint, and each [`EmbedContent`](crate::embed::EmbedContent), the root of a surface or of a popup, finds the
-//! new appearance in its tick and gives it to its root. A content a plugin holds itself is ticked by the plugin, so it follows
+//! new appearance in its tick and gives it to its root, and works the look of its node out again if it keeps one
+//! ([`EmbedContent::follow_look`](crate::embed::EmbedContent::follow_look)). A content a plugin holds itself is ticked by the plugin, so it follows
 //! too, and a root made after the change starts with the new appearance.
 
 use std::cell::RefCell;
@@ -183,6 +184,12 @@ pub fn overlay(mut appearance: Appearance) -> Appearance {
         take_followed(&mut appearance, &live);
     }
     appearance
+}
+
+/// The appearance a root made now has: the shell's defaults with what the follower has read. A look that is worked out outside a
+/// root (a popup's, whose root reads its opener's) takes it.
+pub(crate) fn current() -> Appearance {
+    overlay(Appearance::default())
 }
 
 /// Copies the values a surface follows from `live` into `appearance`: the scheme and the accent.

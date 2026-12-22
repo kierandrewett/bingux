@@ -1,0 +1,187 @@
+// Bingux settings for Gnoblin's config.kdl: the session reads this file with
+//
+//     include "/usr/share/gnoblin/conf.d/*.kdl"
+//
+// at the top of its config.kdl, so a line of the session's own that follows it wins.
+//
+// `bingux-lock` draws the lock screen and checks the password. Gnoblin's bundled
+// `lock-screen` plugin would also put its clock and password entry over the cover,
+// and it keeps the keyboard on its entry, so what is typed would go to the wrong
+// program. Switched off, the cover is all Gnoblin shows until `bingux-lock` has
+// taken the lock; a session without `bingux-lock` installed has no lock screen.
+lock-screen false
+
+// Super+L locks the session. A locker takes the lock itself (`ext-session-lock-v1`), so the key starts `bingux-lock`. A session
+// hosted by bsm (BSM_SESSION_ID set by bsm-helper) asks bsm instead, which protects the session and runs the transition.
+//
+// The idle plugin would answer logind's lock request and the sleep that logind announces with a lock of the compositor's own, and
+// a lock the compositor holds for itself is one `bingux-lock` can never take over: the session would stay covered with no
+// password prompt. The plugin is told to leave both to `bingux-statusd`, which hears the same two signals of the session object
+// and starts `bingux-lock.service`. Its `lock-after` cannot be redirected: leave it unset (docs/locking.md).
+idle {
+    lock-on-request false
+    lock-before-sleep false
+}
+
+shortcuts {
+    bingux-lock {
+        binding "Super+l"
+        command "sh" "-c" "if [ -n \"$BSM_SESSION_ID\" ]; then exec bsmctl lock; fi; exec bingux-lock"
+    }
+}
+
+// The shell's surfaces are Gnoblin plugins (libraries the compositor loads, design/shell.md "Native plugins"). A plugin runs
+// only when this file gives it a block with its `path`; the settings in a block are the plugin's own, each written here with
+// its default, so this file shows what can be changed. Gnoblin applies an edit when the file is saved.
+//
+// A plugin that reads another's export when it starts (the top bar asks the notifications plugin for the history) is written
+// after it: Gnoblin loads plugins in the order of their blocks.
+//
+// A plugin that merges later gets its block in the same change: the block holds the `path` the installer writes for it
+// (scripts/install-shell.py, SHELL_PLUGINS) and its settings with their defaults, and the bundled Gnoblin plugin it replaces
+// is switched off in the section below.
+//
+// `prefix` is the folder the shell is installed under (`/usr` for a package; the installer writes this install's own). A plugin runs
+// inside the compositor, which a login starts with no BINGUX_* variable and no command-link folder on PATH, and the compositor
+// does not tell a plugin where its library is installed (the `path` of a block is the host's key, not in the plugin's view), so the
+// plugins that start a Bingux program find it as `<prefix>/bin/NAME` or `<prefix>/libexec/bingux/shell`: Settings, the sound meter,
+// the process helper and the preview worker. A BINGUX_* variable that names the program still wins, for tests and development.
+
+// The wallpaper and the desktop menu (right-click on the empty desktop). The picture is the `desktop.wallpaper` preference.
+wallpaper {
+    path "/usr/lib/bingux/plugins/libbingux_shell_wallpaper.so"
+    prefix "/usr"
+}
+
+// The notification toasts, the history the bell opens, and the `org.freedesktop.Notifications` server role. The block is not
+// `notifications`: that is the name of Gnoblin's own section for its notification service.
+bingux-notifications {
+    path "/usr/lib/bingux/plugins/libbingux_shell_notifications.so"
+}
+
+// The top bar. `clock-seconds` shows seconds in the clock, `metrics` shows the CPU and memory pill, and `controls` lists the
+// optional status icons: any of "vpn", "dnd", "night-light" and "power".
+top-bar {
+    path "/usr/lib/bingux/plugins/libbingux_shell_top_bar.so"
+    prefix "/usr"
+    clock-seconds false
+    metrics true
+    controls "vpn" "dnd"
+}
+
+// The volume and brightness card. `dock-clearance` is the room in logical pixels from the bottom edge to the top of the dock
+// that the card stays above.
+osd {
+    path "/usr/lib/bingux/plugins/libbingux_shell_osd.so"
+    dock-clearance 104
+}
+
+// Alt+Tab and Super+Tab. Its two preferences (`enabled`, `showDelay`) are in `bingux/switcher.json` of the config directory.
+switcher {
+    path "/usr/lib/bingux/plugins/libbingux_shell_switcher.so"
+    prefix "/usr"
+}
+
+// The window menu, the move and resize hint, the not-responding dialog, the display labels and the first-login card.
+window-tools {
+    path "/usr/lib/bingux/plugins/libbingux_shell_window_tools.so"
+    prefix "/usr"
+}
+
+// The titlebar and resize handles of every window the compositor frames, drawn with bingux-ui like a bingux-ui window's own
+// header. `resize-reach` is how far, in logical pixels outside each edge and corner, the handles reach (1 to 64).
+bingux-window-frames {
+    path "/usr/lib/bingux/plugins/libbingux_shell_window_frames.so"
+    resize-reach 20
+}
+
+// Search, opened by a tap on Super. `bar-height` and `dock-clearance` are the room in logical pixels the top bar and the dock take.
+search {
+    path "/usr/lib/bingux/plugins/libbingux_shell_search.so"
+    prefix "/usr"
+    bar-height 32
+    dock-clearance 104
+}
+
+// Gnoblin's bundled plugins that a Bingux surface replaces. Two of them would answer the same key or serve the same bus name.
+window-switcher false // the switcher plugin
+window-frames false // the bingux-window-frames plugin draws the titlebar: two would draw two bars
+window-menu false // the window menu of window-tools
+alerts false // the not-responding dialog of window-tools
+notification-toasts false // the notifications plugin serves `org.freedesktop.Notifications` and draws the toasts
+overview false // a tap on Super opens search
+launcher false // search is the launcher, and Super+space is the keyboard layout key
+// `lock-screen` is switched off at the top of this file: `bingux-lock` draws the lock screen.
+
+// Windows stay clear of the room the top bar reserves.
+safe-areas true
+
+window-state {
+    // wl-copy from wl-clipboard 2.2.1 opens a small window and waits for keyboard focus before it sets the clipboard. With
+    // "prevent" that window never gets the focus, so wl-copy does not exit. Gnoblin has no per-window focus grant, so this is the
+    // supported setting.
+    focus-new-windows "allow"
+    // Drag a window to a screen edge to tile it, as in GNOME.
+    edge-tiling true
+}
+
+// The window look of the reference session (the shell's Quickshell session on Gnoblin): rounded corners, soft shadows and a thin
+// dark ring on every window. The rule below is the reference's dark scheme where `config.kdl` can say it. What it cannot say is
+// listed here with the reference's numbers, so a Gnoblin change has them to hand; the session does without meanwhile.
+//
+// Corners: radius 12, smoothing 0.5 (a superellipse blend of the corner). Gap: a rule has `corner-radius` only, so the corners are
+// plain circular arcs of 12 px.
+//
+// Shadows, as `x y blur spread opacity` of black, for an unfocused window and for the focused one:
+//
+//                 unfocused                       focused
+//   dark scheme   0 10 40 0 0.16 + 0 3 12 0 0.10  0 18 56 0 0.28 + 0 6 18 0 0.16
+//   light scheme  0 10 40 0 0.10 + 0 3 12 0 0.06  0 18 56 0 0.20 + 0 6 18 0 0.12
+//
+//   Gaps: a rule takes one `shadow` (so the second layer of each pair is missing), its `match` has no `focused` test (so the
+//   focused values are missing and every window has the unfocused first layer), and no test on the colour scheme (so the dark
+//   first layer stays in the light scheme). Only a plugin's style query selects on `scheme`.
+//
+// Edge ring: 1 px of black drawn outside the window's edge, 0.50 opaque (#00000080) in the dark scheme and 0.22 (#00000038) in the
+// light one. Gaps: a rule's `border` is a stroke of the frame, drawn over the window's own edge pixels, not outside them, and it
+// cannot follow the scheme.
+//
+// Layer rules for the shell are not needed: its surfaces are buffer nodes of the plugins, which set their own blur, shadow and
+// opacity as node effects, so there is no layer-shell surface of the shell to give a rule to.
+window-rules {
+    rule "bingux-windows" {
+        corner-radius 12
+        shadow x=0 y=10 blur=40 spread=0 colour="#00000029"
+        border width=1 colour="#00000080"
+    }
+}
+
+// Window open, close, minimise, restore, workspace switch and resize motion. The reference's own curves (open: scale 0.9 to 1 and
+// a fade over 280 ms, ease-out-expo; close: scale 1 to 0.94 and a fade over 180 ms) cannot be written in `config.kdl`: animations
+// are defined by a plugin, and the bundled `window-fades` and `workspace-slide` have fixed times. They stay on, so a window fades
+// in and out over 200 ms and a workspace switch slides over 250 ms.
+//
+// The portal preference (Screenshot served by `bingux` first, then `gnoblin`) is not a `config.kdl` setting either:
+// xdg-desktop-portal reads it from `portals.conf`. Until the installer writes one, a user who wants the Bingux screenshot backend
+// adds `org.freedesktop.impl.portal.Screenshot=bingux;gnoblin;*` under `[preferred]` in
+// `~/.config/xdg-desktop-portal/portals.conf`; with none, Gnoblin's own backend answers.
+//
+// The volume, microphone and media keys are the bundled `media-keys` plugin's (`wpctl` and `playerctl`), which is on by default:
+// the volume keys change the PipeWire volume and the `osd` plugin shows the card when the default sink's level moves. The
+// reference's media keys asked its Control Centre for the player that is playing; `playerctl` takes the first player on the bus.
+
+// The programs of the session that are not plugins (design/shell.md, "What stays a program"). Gnoblin starts each once with the
+// session, as a process of its own. The installed systemd user units of the same names start them when `bingux.target` is
+// enabled (the installer enables it unless it is told not to use systemd), and then the entry leaves them to the unit, which
+// restarts them if they stop; with no systemd for the session, Gnoblin starts them itself.
+//
+// `bingux-statusd` feeds the top bar's metrics and keyboard layouts and tells `bingux-lock` when the session is asked to lock.
+// `bingux-searchd` is the search index and its socket; the search plugin only asks it.
+autostart {
+    bingux-statusd {
+        command "sh" "-c" "systemctl --user is-enabled --quiet bingux.target 2>/dev/null || exec /usr/bin/bingux-statusd"
+    }
+    bingux-searchd {
+        command "sh" "-c" "systemctl --user is-enabled --quiet bingux.target 2>/dev/null || exec /usr/libexec/bingux/search-service"
+    }
+}

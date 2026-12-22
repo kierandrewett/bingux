@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 use zbus::blocking::Connection;
+use zbus::blocking::connection::Builder;
 use zbus::message::Type as MessageType;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use zbus::{MatchRule, MessageStream};
@@ -56,34 +57,83 @@ impl Props {
 #[derive(Clone, Debug)]
 pub struct Bus {
     connection: Connection,
+    target: Target,
+}
+
+/// Which bus a [`Bus`] connects to, so [`Bus::serve`] can open another
+/// connection to the same one.
+#[derive(Clone, Debug)]
+enum Target {
+    System,
+    Session,
+    Address(String),
+}
+
+impl Target {
+    fn builder<'a>(&self) -> Result<Builder<'a>> {
+        let builder = match self {
+            Self::System => Builder::system()?,
+            Self::Session => Builder::session()?,
+            Self::Address(address) => Builder::address(address.as_str())?,
+        };
+        Ok(builder.method_timeout(METHOD_TIMEOUT))
+    }
 }
 
 impl Bus {
     pub fn system() -> Result<Self> {
-        let connection = zbus::blocking::connection::Builder::system()?
-            .method_timeout(METHOD_TIMEOUT)
-            .build()?;
-        Ok(Self { connection })
+        Self::open(Target::System)
     }
 
     pub fn session() -> Result<Self> {
-        let connection = zbus::blocking::connection::Builder::session()?
-            .method_timeout(METHOD_TIMEOUT)
-            .build()?;
-        Ok(Self { connection })
+        Self::open(Target::Session)
     }
 
     /// A bus at `address`, such as `unix:path=/tmp/bus`. The tests of every
     /// backend run on a private bus this way.
     pub fn at(address: &str) -> Result<Self> {
-        let connection = zbus::blocking::connection::Builder::address(address)?
-            .method_timeout(METHOD_TIMEOUT)
-            .build()?;
-        Ok(Self { connection })
+        Self::open(Target::Address(address.to_string()))
     }
 
-    pub fn from_connection(connection: Connection) -> Self {
-        Self { connection }
+    fn open(target: Target) -> Result<Self> {
+        let connection = target.builder()?.build()?;
+        Ok(Self { connection, target })
+    }
+
+    /// A new connection to the same bus that serves `interface` at `path` and
+    /// owns `name`, or `None` when another connection owns `name`.
+    ///
+    /// The connection answers method calls before it requests the name, so a
+    /// caller that calls as soon as the name appears is answered. An object
+    /// added later with `connection().object_server().at(..)` has no such
+    /// promise: zbus starts that dispatcher without waiting for it, and a call
+    /// that arrives first is dropped unanswered.
+    ///
+    /// The name is asked for as [`Bus::own_name`] asks: it does not take the
+    /// name from its owner and lets no later connection take it (zbus asks
+    /// with both of those by default).
+    pub fn serve<I: zbus::object_server::Interface>(
+        &self,
+        path: &str,
+        interface: I,
+        name: &str,
+    ) -> Result<Option<Self>> {
+        let built = self
+            .target
+            .builder()?
+            .serve_at(path, interface)?
+            .name(name)?
+            .replace_existing_names(false)
+            .allow_name_replacements(false)
+            .build();
+        match built {
+            Ok(connection) => Ok(Some(Self {
+                connection,
+                target: self.target.clone(),
+            })),
+            Err(zbus::Error::NameTaken) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn connection(&self) -> &Connection {

@@ -96,9 +96,14 @@ There is no `init.lua`, no Mutter and no devkit window.
 Two desktops can run on it:
 
 - `desktop="quickshell"`: the QML shell from `shell/bingux`, started by an `autostart` block that names the three
-  launchers the harness writes to the sandbox's `/tmp/bin` (the wallpaper, the shell, the popouts). This replaces
-  `gnoblin/bingux.lua`, which no longer loads.
+  launchers the harness writes to the sandbox's `/tmp/bin` (the wallpaper, the shell, the popouts). This is what
+  the Quickshell session needed before the shell's surfaces became plugins.
 - `desktop="plugins"`: the Gnoblin plugins of `shell/` are the desktop (`shell/plugins/hello` today).
+
+`session/test_installed_session.py` starts Gnoblin on the `config.kdl` and `conf.d/bingux.kdl` that `scripts/install-shell.py --user`
+wrote into a scratch config directory, with the plugin libraries from the scratch prefix, and drives every surface with real input
+(the header of the file says how to run it: `BINGUX_INSTALLED_PREFIX`, `BINGUX_INSTALLED_CONFIG`, `BINGUX_TEST_PREFIX`). It is the
+test of the file a machine runs, as the other session tests are of one plugin each.
 
 Input is `wtype` for keys (`zwp_virtual_keyboard_v1`) and a virtual pointer (`zwlr_virtual_pointer_v1`,
 `tests/lib/virtual-pointer.c`, which has only the left button and the wheel). Both are clients of the session's socket,
@@ -168,12 +173,63 @@ to 3.4, against release libraries built on the build machine, software renderer,
 | Wallpaper picture, 1080p, one tile      | 4.3 to 5.4 ms; write 3.1 to 4.3 ms of it (about 1.9 ms per Mpx)                          |
 | Wallpaper picture, 4K, nine paced tiles | six turns of 4.7 to 5.4 ms; each write 2.1 to 3.9 ms                                     |
 
-What is over the budget on the idle machine, and the cause as far as it is known: the first card of the OSD and the first menu of
-the window tools each spend 9 to 17 ms in the turn outside render, the picture write, the stage calls and the shell's events and
-requests, which is the first `tick` of a root made a moment before (its first pump: building the tree, loading the icons on the
-plugin thread). Nothing splits that work across turns today; the host now times `tick` apart (`tick_us` in the turn lines), and
-what would cut it is loading a root's icons off the plugin thread in bingux-ui and giving a first pump a limit. They are listed as
-failing by `shell-budget.py` rather than hidden by a larger budget.
+The first card of the OSD and the first menu of the window tools were over the budget in that table (16.6 to 17.4 ms and 8.7 to
+8.9 ms). The causes were found and fixed afterwards; "First roots" below has the numbers.
+
+### First roots
+
+`tests/desktop/first-turns.py` starts the OSD, notifications, switcher and window tools in one headless session, leaves it idle for
+four seconds, and triggers each surface's first root once (`--repeat N` repeats the whole session). It prints, for each, the turns
+the host logged after the trigger: the thread's CPU time without picture writes (what the 5 ms budget counts), and where it went
+(`tick`, `build`, `measure`, and the components that spent the most in render, `components=Name:ms:count`). With
+`BINGUX_SHELL_TIMING=1` the host logs every turn that painted or took 0.3 ms of CPU time, so the turn that builds a root and leaves
+its first frame to the next is in the list.
+
+Measured on the shared build box (8 cores) at a load average of 21 to 37, release build, software renderer, 1920x1080 at scale 1.
+Nothing about that box is idle, so each number is inflated by an unknown factor; the gate is judged on an idle machine
+(`BINGUX_BUDGET_GATE=1`). First turn, in ms of CPU time without writes:
+
+| Surface                 | Before: one run, round 1 build | After: median / worst of 5 runs |
+| ----------------------- | ------------------------------ | ------------------------------- |
+| OSD first card          | 14.4 and 17.2                  | 2.8 / 3.1                       |
+| Toast arriving (first)  | 7.2 and 5.3                    | 4.9 / 5.6                       |
+| Toast arriving (second) | 3.0 and 3.2                    | 2.6 / 2.8                       |
+| Switcher first strip    | 3.6 and 4.0                    | 3.6 / 3.9                       |
+| Window menu, first      | 13.5 and 13.3                  | 1.0 / 1.5 (longest turn 2.4)    |
+| Display labels          | 1.1 and 1.2                    | 0.9 / 1.0                       |
+| First-login card        | 1.6 and 1.8                    | 1.7 / 1.9                       |
+
+Where the time was, found with thread-CPU timers around each step (not guessed):
+
+- The first text measurement of a style took 12 to 15 ms (`AnimatedCount` 15.8 ms of the OSD card; `DeskMenuLayer` 12.7 ms of the
+  menu). `text_width` measured with the interface font and then Freya's four system defaults (Ubuntu, Adwaita Sans, Noto Sans,
+  Arial), while a label is laid out with the interface font alone when its files are loaded. The text engine looks up each family
+  a collection has not seen in fontconfig; taking those four out of the list removed the 12 ms (the layout of the same text in a
+  second style, with the families the label uses, took 0.2 to 0.8 ms). A measurement now uses the label's
+  own families (`theme::fallback_families`). A new test pins the list.
+- `prepare_thread`, run in the plugin's second turn, decoded the interface font's four files: 43 to 61 ms of CPU on the plugin
+  thread, for every plugin. The warm-up thread now makes the typefaces and the plugin thread registers them.
+- The toast's first turn is the root being built (about 4 ms of CPU: tree build, text layout) plus its frame. A turn that has
+  used its 3 ms slice by the time a pane has ticked now leaves that pane's frame to the next turn, once per pane. The toast
+  still reaches 5 to 6 ms in some runs on this box.
+
+Still over 5 ms: the first toast, in 1 run of 5 at 5.6 ms, and a median of 4.9 ms that leaves no room on a busy machine. The
+tree build and first layout of a toast card are about 4 ms of CPU, and they run in the turn that creates the root, because
+`Core::new` pumps the new tree once before it returns. Splitting that pump needs a change in how a root mounts. It is not done.
+
+Images and icons are already decoded off the plugin thread: `ImageViewer` and `SvgViewer` (with `async_rasterization`, which
+every glyph, symbolic icon and application icon uses) decode on a worker and hand the finished image to the root, application
+icon lookups run on a background thread, and the wallpaper decodes on a host worker. The remaining synchronous SVG is the toast's
+timeout ring (16 px, rasterised again every percent). The encoder of tray pixmaps (`pixmap_icon`) used a bitwise CRC; it is table
+driven now.
+
+`session/test_first_roots.py` runs the cross-plugin checks in a real compositor:
+
+- while a toast repaints about every 50 ms, the window menu opens for the first time; no gap between two toast turns may exceed
+  the usual gap plus the window tools' own turns by more than 15 ms. It measured a longest gap of 57 ms against a usual 49 ms,
+  with the window tools' first turns at 1.0, 3.8 and 0.8 ms of wall time;
+- the warm-up thread is held for 6 s (`BINGUX_WARM_UP_DELAY_MS`, which pauses only that thread); five plugin calls, each a turn of
+  the plugin thread, return in 10 to 20 ms each and the host logs no callback over its budget.
 
 ### Memory of the native build
 
