@@ -13,10 +13,10 @@ use freya::prelude::*;
 
 use super::nav::{MenuKey, Outcome};
 use super::view::{DeskMenuCard, Handlers};
-use super::{DeskMenu, DeskMenuAt, Kind};
+use super::{DeskMenu, DeskMenuAt, Kind, MenuLayout};
 use crate::desktop::ChromeDraw;
 use crate::focus::use_focus_core;
-use crate::motion::use_tween_with;
+use crate::motion::{use_tween_curve, use_tween_with};
 use crate::nav::ModalKind;
 use crate::nav::router::use_modal;
 use crate::popup_windows::backend::Parent;
@@ -191,6 +191,17 @@ impl Component for DeskMenuLayer {
             output,
         );
         let motion = menu.motion(&tokens, at, size);
+        // A stack (the dock's app menu) follows its rows over 240 ms as they come and go, along both sides, the card keeping
+        // the edge it hangs from (`DockAppMenu.qml:55-67`); a list's page change is not animated.
+        let resize_ms = if menu.layout == MenuLayout::Stack {
+            DeskMotion::MenuResize.duration(&tokens)
+        } else {
+            0
+        };
+        let size = (
+            use_tween_curve(size.0, resize_ms, DeskMotion::MenuResize.curve()),
+            use_tween_curve(size.1, resize_ms, DeskMotion::MenuResize.curve()),
+        );
         let slide_ms = DeskMotion::PageSlide.duration(&tokens);
 
         // The pointer's half of the card: a press on a row or a button.

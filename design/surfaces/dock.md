@@ -1,0 +1,229 @@
+# Surface: the dock
+
+The dock is a bar of app tiles along the bottom of the primary output: the pinned apps, the running apps that are not pinned,
+folders, and a menu for each. It is the Gnoblin plugin `shell/plugins/dock`; it replaces `Dock.qml`, `DockAppMenu.qml`,
+`DockFolderMenu.qml`, `DockFolderPopup.qml`, `DockFolderIcon.qml`, `DockPointMenu.qml`, `DockWindowMenu.qml`,
+`DockWindowActions.qml`, `DockWindowIndicators.qml`, `DockBadge.qml`, `DockTooltip.qml`, `DockActivity.qml`,
+`DockNotifications.qml`, `AppIcon.qml`, `IconAccent.qml`, `LaunchFeedback.qml`, `ReorderSlide.qml` and `DockFolders.js` of
+the Quickshell shell (file and line numbers below are from the last revision that had them, `shell/bingux/`). The tiles are
+`bingux_ui::desktop::dock_strip`; the menus are `bingux_ui::desktop::desk_menu` (`design/surfaces/menu.md`).
+
+## What it is, what opens it
+
+- The dock is mapped once, when its first data is in (`startupReady`, `Dock.qml:271-322`: preferences, then 60 ms, or 1.5 s at
+  most). It never hides and has no autohide. `desktop.dock = false` unmaps it (`shell.qml:1372`); the plugin then stays idle.
+- It is on one output, the one the top bar is on (`shell.qml:1360-1362`): the primary output. Windows of every output are in it.
+- Entry points:
+
+| Source                                      | What it does                                             | Plugin                                       |
+| ------------------------------------------- | -------------------------------------------------------- | -------------------------------------------- |
+| Pointer on a tile                           | section "Pointer"                                        | the dock's input                             |
+| `pin` desktop command (`shell.qml:222-229`) | pins or unpins an app                                    | event `bingux.dock.pin` (id, pinned)         |
+| `launch-start` / `launch-end`               | the pill under the app while another surface launches it | events `bingux.dock.launch-start` / `-end`   |
+| `closeMenus()` (`shell.qml:262,288,313`)    | closes the dock's menus and card                         | event `bingux.panel.opened`                  |
+| `applicationInteracted`                     | closes the search panel                                  | event `bingux.dock.interacted`               |
+| `binguxctl actions dock ...`                | list, pin, launch, activate, move                        | not ported: the command channel is the QML's |
+
+## Geometry (`Dock.qml:44-58, 1776-1780, 1966-1996`)
+
+All numbers are logical pixels.
+
+| Quantity               | Formula                | Icon 56 | Icon 32 | Icon 80 |
+| ---------------------- | ---------------------- | ------- | ------- | ------- |
+| tile (`itemSize`)      | icon + 16              | 72      | 48      | 96      |
+| surface height         | tile + 16              | 88      | 64      | 112     |
+| window / reserved room | tile + 16 + 16         | 104     | 80      | 128     |
+| gap under the surface  | (window - surface) / 2 | 8       | 8       | 8       |
+| plate radius           | `insetRadius(24, 8)`   | 16      | 16      | 16      |
+
+- **Icon size** is `desktop.dock_size` (32..80, default 56), a ceiling: it shrinks, never below 32, so the whole row fits
+  (`iconSizeForWidth`: `floor((width - 24 - fixed) / n - 16)`, `fixed = (n - 1) * 4 + (12 between sections) + 16`). Below 32 the
+  row scrolls with the wheel.
+- **Surface width** is `min(width - 24, row + 16)`, the row `n * tile + (n - 1) * 4 + 12 * sectionPresence`. With six tiles
+  it is 468, with eight in two sections 632. `desktop.dock_alignment` puts it 12 from the left, the middle, or 12 from the right.
+- **Radius 24**, fill `Theme.shellSurface`, a 1 px `outline` inside and a 1 px `panelOuterOutline` outside, blurred behind
+  (flat, opaque and unblurred under software rendering). No shadow.
+- **The nodes** (plugin): the surface is a node exactly as wide as its row, so the host's corner mask, strokes and blur
+  fit it; it is moved and resized as the row grows (`Handle::set_surface`). Under it an invisible strip takes the input of the
+  gap down to the output's edge (the QML's input region reached there: a click on the last pixel row hits a tile). A third
+  surface draws nothing and reserves the window's height along the bottom edge.
+- **Enter**: the surface slides up from `(window + tile + 16) / 2` below its place over 360 ms, out cubic, once.
+
+## Tiles
+
+- A slot is `tile * progress` wide; tiles are 4 apart; the last pinned tile has `12 * sectionPresence` more on its right, and a
+  1 px, `tile / 2` high divider sits half a gap after it.
+- **Plate**: pressed, else hover (pointer, or the tile's menu open), else the elevated card when the app has the focused
+  window, else clear. Radius 16, no motion.
+- **Icon** 56 square in the 72 tile, `presentation.icon` (`desktop.widget_options["app:<id>"]` can change label and icon;
+  `containers.dock.display` can show text). A failed launch draws it at half strength (and, with a GPU, grey).
+- **Badges** (24 px circles): notifications (top right, `#e52f3c`, bold count, "99+"), audio (bottom right, icon colour),
+  launch failure (bottom left, `danger`), the pin preview while an unpinned tile is over the pinned section (top left). Fade
+  in 120 ms; the audio badge fades out over 2 s. Each is a sibling after the icon, so it is above it (`AppIcon.qml`: the
+  notification badge's top is 4 px over the icon's top and its right edge 4 px past the icon's right edge, `anchors.margins: -4`):
+  Freya paints by depth first, and the icon's tile is nested deeper than a badge's circle, so the badge takes a layer of its own
+  (`BADGE_LAYER` in `crates/ui/src/desktop/dock.rs`, pinned by `the_notification_badge_is_a_24_px_circle_...`).
+- **Window dots** (`DockWindowIndicators.qml`): at most four 6 px dots, the focused one a 16 px accent pill; with more windows
+  the strip scrolls (240 ms out quart) and marks the hidden side. While a launch waits it is a 16 x 6 pill with a bar that
+  sweeps (750 ms); when the window comes the pill fills and the dots grow in (240 ms out back).
+- **Folder tile**: a rounded tile in the folder's colour (28 % over the popup surface, 38 % while its card is open) with a
+  1 px edge, a 2 x 2 grid of its apps' icons (3 x 3 from five apps on an icon of 44 or more; the last cell "+N"), the focused
+  app's plate, and a badge at the corner for a focused app the grid does not show. It pulses 1, 0.68, 1 (170 ms legs) under a
+  drag.
+- **Coming and going**: a new tile grows from 0 to its slot over 360 ms (out cubic) and slides from its neighbour; a leaving
+  tile shrinks in 360 ms (in-out cubic), fading in its first third, and its slot stays until it is gone (at most 760 ms).
+
+## Pointer (`Dock.qml:2341-2462`)
+
+- Hover: the plate, and the tooltip after 500 ms (at once while one is up or one went within a second; 120 ms to hide after
+  leaving, cancelled by entering another tile; a press hides it; none while a menu is open or a tile is dragged).
+- Left click, by `desktop.dock_click`: `toggle` (default), `focus`, `launch`. `toggle` of an app with no window launches it;
+  of the app that has the focus minimises its other windows first and then it, and remembers it; otherwise it brings back the
+  window minimised last, else the remembered or focus-history window.
+- Middle click, by `dock_middle_click`: `launch` (a new window), `close` (every window), `none`.
+- Right click: the app menu (32 ms after the press, once the card is ready); a folder: its menu.
+- Wheel: scrolls a row that overflows; else cycles the windows of the app under it (a minimised one first; one turn per
+  140 ms; `dock_scroll = none` ignores; `dock_scroll_direction = reverse` flips).
+- **Drag**: 8 px starts it. The tile follows the pointer along the row (scale 1.06); the others make room at the slot nearest,
+  after a 160 ms pause, over 180 ms. Out of the row by 18..52 px the tile fades (115 ms) and an icon (scale 1.08) follows the
+  pointer on a card of its own. Released over the row it settles into its slot (180 ms) and the order is saved; over another
+  app's middle (half an icon wide, 0.65 high) for 420 ms it opens that folder, and released on it makes a folder of the two
+  (named "Folder", in the accent's colour, opened to rename); dropped on an open folder's card it joins it where the pointer is.
+  An app with no desktop entry stays in its section; only an app with one is pinned by crossing the divider.
+- The pointer is held by the host while a drag lasts (`Handle::grab_pointer` for the dock's surface, `Handle::grab_popup_pointer` for
+  an app carried out of a folder's card), so a drag goes on outside the node that took the press. One grab at a time on the seat.
+- Keyboard: none reaches the dock in the QML (`keyboardFocus: None`), so the tiles' Tab, Enter and Ctrl-arrow handlers
+  never ran; the port has none. Menus and the folder's card take the keyboard while open.
+
+## The folder's card (`DockFolderPopup.qml`)
+
+A left click on a folder tile (or hovering it with a dragged app for 420 ms, or making a folder, which opens it to rename) opens its
+card: a popup of its own, centred over the tile and 8 px over the dock, 8 px inside the output's sides and 40 px under its top.
+The QML's `ShellPopup` also clamps a card to `popupDockSafeBottom - height`, which the folder's card keeps at its default (the app
+menu sets its own): `height - Theme.dockExclusiveHeight - 8`, where the exclusive height is the 88 px dock with its padding (104)
+whatever the dock's size is. For a dock of the default size that puts the card's foot 16 px over the dock's surface, not 8 (the
+reference capture measures the card's outline 17 px over the surface's), and a smaller dock leaves the card as high as that.
+`FolderCardView` draws it from numbers the plugin's `FolderCard` works out; `FolderChrome` is its material (radius 28, the popup's
+fill, a white outline at 11 % inside the edge, a black stroke outside it, the blur).
+
+- **Size**: 3 columns of cells `icon + 30` by `icon + 34` (the dock's icon size held between 44 and 64), 18 px in from the sides and
+  72 px under the top; one page has as many rows as it needs (`ceil(n / 3)`), several pages always three; the card is
+  `72 + rows * cell + 8` plus 16 (one page) or 36 (the dots) plus the options' 92 when they are open.
+- **Opening**: the apps fly from the mini icons of the tile (a fifth of the icon, at its middle, for an app the tile does not show)
+  to their cells over 260 ms, out cubic, the labels and dots coming in over the last 30 %; the card fades in over 120 ms and out
+  over 170 ms. Under reduced motion (software rendering) everything is at once.
+- **Pointer**: a click on an app opens or focuses it as a click on its tile would, and closes the card. 8 px of drag with the button
+  down carries it (it is drawn at 30 % in its cell and an icon of 1.08 follows the pointer, at 0.8 once it is outside the card; the icon is a free card of its own over the whole output, `DockFolderPopup.qml:281-293`, so it is not cut at the card's edge): over the card it settles into the cell
+  under the pointer, a side of the card (34 px) turns the page every 550 ms, and outside it ("Release to take out of the folder"
+  replaces the count) the apps' drop lands where `finishMemberDrag` says (on another folder's tile it joins that folder, on the
+  dock's row it takes that place, anywhere else it goes just after its folder). A press on the grid that is not on an app and a
+  move of 35 px across it turns the page, as does the wheel. The name is a label that becomes a text field when clicked (Enter or a
+  press elsewhere keeps the text, Escape does not); the 36 px button at the top right opens the colours (nine swatches) and the
+  Ungroup button, over 190 ms.
+- **Keys** (the card takes the keyboard): the arrows, Home and End move over the apps (the first arrow only shows the ring), Enter
+  or Space opens one, Ctrl and an arrow move it, Delete or Backspace takes it out of the folder, F2 renames, Page Up and Page Down
+  turn the page, Escape closes.
+- **A drag of the dock over the card**: the cell under the pointer lights as the drop (`dockDrop`), a side turns the page, and a
+  release adds the app there. The dragged icon is the dock's own drag card (`dragLift`), which the card does not hide.
+- **Closing**: an outside click, Escape, an app chosen, or the folder going (emptied by taking its apps out, ungrouped).
+
+## Launching
+
+`launch()` (`Dock.qml:1609-1656`): an attempt waits 20 s for a window the group did not have; a new window ends it, a deadline
+fails it ("No new application window appeared. The app may still be starting or running in the background.") with a
+notification "Could not open <app>" and a failure badge for five minutes (the tooltip adds " - Could not open; click to
+retry"). The compositor is told through `g.launches().begin_with` (the QML called `org.gnoblin.LaunchFeedback.Begin` over
+D-Bus) and the program is `launch-application.py --dock-feedback [--new-window] -- <id>` (`BINGUX_APP_LAUNCHER_HELPER`,
+`BINGUX_PYTHON`, `BINGUX_HELPER_DIR`). The tile's icon grows to four times and fades over 260 ms from its bottom centre on a
+card of its own. A window with no app id that appears while a launch waits joins that launch's group.
+
+## Data
+
+| What                | Source                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows             | the compositor's tree (`host.windows()`, `on_client_created`, `on_window_property_changed`); `toplevel_id` is read with them                                                                                                                                                                                                                                                                                               |
+| Window actions      | `Client::focus`, `raise`, `set_minimised`, `close`, after showing the window's workspace                                                                                                                                                                                                                                                                                                                                   |
+| Applications        | `bingux_ui::platform::apps::scan`, again when an `applications` directory changes                                                                                                                                                                                                                                                                                                                                          |
+| Preferences, layout | `bingux.toml` `[desktop]` (`dock_size`, `dock_alignment`, `dock_click`, ..., `dock_apps`, `dock_folders`), read twice a second; while `dock_apps` is not saved, the pins and the order are in `gnoblin/dock.ini` of the configuration directory, in the QML's own format (`pinnedApps` and `unpinnedApps` are the additions and removals, `order`, `observedOrder`), and only `dock_folders` goes to `bingux.toml`         |
+| Notifications       | the notifications plugin's export `bingux.notifications.apps`, asked again on each `bingux.notifications.changed` (`feeds.rs`, `design/shell.md`, "Notifications")                                                                                                                                                                                                                                                         |
+| Media players       | Gnoblin's `Media` service (MPRIS), read when an app menu opens and then from the service's change events (a player coming or going, its track, playback, position and abilities: `Live::watch_media`); only the playhead of a playing card is moved by the plugin's own clock, every frame (every second under reduced motion) while its seek bar is not held, as `MediaControls.qml:139-146` does (`live.rs`, `media.rs`) |
+| Audio               | the lists of `bingux-audio-meter`: from the plugin that owns the meter, else from a meter this plugin starts and owns (`bingux_shell_host::sound`; "The audio meter" below)                                                                                                                                                                                                                                                |
+
+Ordering (`refreshAppGroupsNow`): pinned groups first by the saved order, then running ones by when their newest window
+opened; folder members are hidden in their folder; a group that went keeps its slot until its exit is over.
+
+## Native plugin and what stays a program
+
+The dock is a native plugin: `libbingux_shell_dock.so`, loaded into the compositor (`design/shell.md`, "Native plugins"). Its
+threads are `bingux_shell_host::Worker`s, stopped and joined when its generation retires: the preferences watch and the
+applications watch, and the audio meter's reader when this plugin owns the meter.
+
+The dock follows the desktop's colour scheme and accent while it runs (`bingux_shell_host::follow`) and keeps no appearance of its
+own to draw with. Every root takes the appearance the host gives it, and every look of a node is a function of the appearance:
+the dock's own look is `dock_look` and the folder card's is `folderhost::look`, both kept on the node by the content
+(`EmbedContent::follow_look`), and the app menu's card is the shell's menu look (`bingux_shell_host::embed::menu_look`, the one
+`ShellPopup.qml` gives every menu). The tooltip, the dragged icon and the launch icon draw their own fill in the tree and have no
+node look to follow. `test_the_dock_and_its_menu_follow_the_desktops_accent_and_scheme_with_no_restart` changes the settings under
+a running dock with its menu open.
+
+Two things are programs, each started as a child:
+
+- **The application launcher** (`launch-application.py`, `BINGUX_APP_LAUNCHER_HELPER`): it starts the application detached with
+  `setsid`, so an application that crashes, or that outlives a reload of the dock, never reaches the compositor.
+- **`bingux-audio-meter`**: it listens to the sound server and prints the playing streams (`design/shell.md`, "What stays a
+  program"). Its output is read on a `Worker` thread, not in a poll on the plugin thread, and one meter serves the session.
+
+### The audio meter
+
+Decision: the meter stays a child program, its blocking read is a host `Worker`, and the session runs one meter for the dock and
+the switcher. Whichever of the two plugins starts first owns it and tells the other the lists through the export
+`bingux.audio.streams` and the events `bingux.audio.changed` and `bingux.audio.released`; either plugin works with the other turned
+off, because a plugin that finds no owner becomes it (`design/shell.md`, "The audio meter", has the contract and the alternatives
+that were turned down; the code is `bingux_shell_host::sound`, shared with the switcher). The reasons for the rest:
+
+- The read blocks until the meter prints, which can be minutes. The plugin thread is shared by every native plugin and a turn
+  over 5 ms is a test failure, so the read cannot be there; a `Worker` is the form the host gives a blocking read.
+- The sound server's client library would load into the compositor if the plugin listened itself: a fault in it ends the
+  session. The meter as a child makes that a dead child, which the worker starts again three seconds later.
+- Dropping the owner's `Sound` kills the child (the worker's wake-up), joins the thread, gives up the export and tells the
+  readers, so a reload leaves no meter behind and a reader takes it over (`sound.rs`).
+
+## Differences from the QML shell
+
+Each is a decision or a gap; none is hidden.
+
+- Window rectangle for the minimise animation (`setRectangle`): a Gnoblin gap. A window's schema (`window.toml`) has `minimised`
+  and no rectangle, `Client::set_minimised` and the policy's `minimise` take none, and the foreign-toplevel protocol's
+  `set_rectangle` is validated and dropped (`zwlr-foreign-toplevel-management-v1`, "Nothing arranges minimised windows from it
+  in this slice"). A window minimises to its own place until Gnoblin keeps a minimise target per window.
+- Sticky windows and the window capability flags (`minimizable`, `maximizable`, `closable`) for the window menu: not in
+  Gnoblin yet (gap G7); the menu offers every action.
+- Dock widgets (`layout.dock`) and the desktop editor's raise and drop area: the editor is not a plugin yet.
+- The tooltip's warm state (a tooltip up or just gone) is the dock's own; the QML shared it with the bar's tooltips.
+- Steam games (`steam-games.py`, `SteamApplications.js`): not ported.
+- Audio badges need `bingux-audio-meter` (or `BINGUX_AUDIO_METER`) and notification badges the notifications plugin; a session
+  without them shows no such badge.
+- The activation token a click passes to the launcher (`LaunchActivation`) is not requested.
+- The icon's drop shadow, the cut-out round a badge and the greyscale of a failed launch's icon are GPU effects of the QML
+  that bingux-ui has no equivalent of yet.
+- A player card's play button and seek bar, and the audio badge and pin preview of a tile, are in the colour of the application's
+  icon (`IconAccent.qml`, `bingux_ui::desktop::icon_accent`: the icon drawn at 32 px, its eight fullest colour buckets, the most
+  saturated mid-light one, lifted to 3:1 on the card). The menu follows its rows when a player or a
+  notification comes or goes while it is open, over 240 ms along out cubic in width and height as `popupHeight` and `popupWidth` do
+  (`DeskMotion::MenuResize`), the host placing the card again at each step so it keeps the edge it hangs from; the card does not
+  rebuild.
+- The app menu's notification cards are the notification card in its menu form (`NotificationCard::in_menu`): the header with the
+  time and, under the pointer, the close button, the summary, body, picture and action buttons, for the app's newest five (the
+  export's `latest`). The close button and the buttons call `bingux.notifications.dismiss` and `bingux.notifications.invoke`; a
+  click on a card with something to do invokes `default` and closes the menu. The cards are one list (`notification_list`) 8 px apart in
+  a viewport of at most 320 px that scrolls, as `DockNotifications.qml:35` does; the menu does not grow with them. A small picture
+  stretches a short card to the header, the gap and the picture (`NotificationStack.qml:539`). While there is more under the fold, and the palette is not the flat one of software
+  rendering, the list's bottom 64 px fade (`NotificationStack.qml:346-380`: a mask whose alpha runs from 1 to `1 - bottomFade`
+  through `smoothstep`; `layer.enabled` is off under the QML's software rendering). The engine has no mask layer, so the fade is
+  the menu's surface (`DeskPaint::Popup`) painted over the foot with the alpha the mask takes away; where the QML lets the glass
+  show through the cards, the surface lies over them instead.
+- The window-actions menu offers Restore or Minimise, Maximise, Fullscreen, "Move to <workspace>" for every other workspace (when
+  there is more than one) and Close. The "..." button of a window row opens it at the button's place as the layout
+  arithmetic gives it, within a few pixels of the QML's (the menu component does not report where a row's button is).
+- A window row's "..." and "x" buttons and the menu's keyboard ring are the component's; the arrows walk the rows, and Escape
+  closes.

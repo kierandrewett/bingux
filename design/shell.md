@@ -25,6 +25,11 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   went) is reported once as `Event::NodeGone`, and a write the compositor refuses as `no such node` is told the same way. The
   host then stops writing to it: a surface's slot is made again at the next settle, a popup is closed and its opener is told
   (`Hooks::on_close`), and nothing is retried on every frame.
+- Nothing polls. A content that must follow its output (the dock's margins and the place of its menus) is told: after a mode,
+  scale, place or role change has settled, the host calls `Content::output_changed` once with the output as it is, then paints
+  the content. A content that counts the popups it opened (`EmbedPopups::open_count_of`) is woken when one goes (`Hooks::on_close`
+  and `EmbedPopups::set_waker`), and one that must act at a time (a menu's opener root leaving after its fade) names that time
+  in `next_frame_due`; a wake that is always "a moment from now" never comes.
 - A popup cannot outlive the root that opened it. A popup's root reads the opener's tokens and state, which go with the opener's
   root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
   popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
@@ -135,6 +140,10 @@ The table is the starting map; each surface's agent reads its QML in full and co
   of the port.
 - A card that floats over the desktop (a toast) is a free card of the host: its own node, with no click catcher under it,
   moved and animated by id. A menu is a popup with a catcher.
+- A pointer press that starts a drag keeps the pointer for the node that took it, so the drag goes on outside the node
+  (`Handle::grab_pointer` for a surface's node, `Handle::grab_popup_pointer` for a popup's, `Handle::release_pointer` to give
+  it back): the content hears the motion and the release in its own coordinates, which then lie outside it. One grab at a
+  time on the seat. The dock's tiles use the first, an app carried out of a folder's card the second.
 - Every surface follows the desktop's colour scheme and accent live, as `Theme.qml` does, and a plugin does nothing for it.
   `bingux-shell-host`'s `follow` (started by `start`) reads the two keys at start-up and again each time
   `gsettings monitor org.gnome.desktop.interface`, the portal or `bingux.toml` says one may have changed (listeners
@@ -218,6 +227,10 @@ the numbers do not show. The rules instead:
       font's typefaces, which the plugin thread decoded itself in `prepare_thread` (60 ms). Measurement now uses the labels' own
       families, the typefaces are made on the warm-up thread and only registered by the plugin thread, and a turn that has used
       its 3 ms slice by the time a pane has ticked leaves that pane's first frame to the next turn.
+    - A plugin's entry is held to the same 5 ms (`timed_entry`). The dock's took 0.85 s of CPU time (measured by `dock-laps entry`:
+      0.85 s of it in the first root, built inside the entry before the warm-up thread had finished the process's fonts). Its pill
+      is now a `LazyDock` that makes the root on the first turn after `prepare_thread` says the fonts are ready, and shows nothing
+      until then; the model, the renderer's caps and the output are known at once.
     - The plugin thread never waits for the warm-up thread. Everything the warm-up makes (the font files and family names, the
       typefaces) is a `Computed` (`crates/ui/src/computed.rs`): a thread that finds it unmade makes it itself and the first to finish
       publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took on a loaded
@@ -255,13 +268,15 @@ a common library the plugins link dynamically; that is not done, and the memory 
 - `bingux-searchd`: a daemon with its own index and socket that outlives the shell; a plugin only asks it.
 - the preview worker: renders documents for the search preview with untrusted file parsers, so a fault ends the worker, not the compositor.
 - `bingux-statusd`: the metrics and state feed other programs read over its sockets; it runs whether or not the shell does.
-- `bingux-audio-meter`: a child program that listens to the sound server and prints streams; the switcher starts it and kills it on retire.
+- `bingux-audio-meter`: a child program that listens to the sound server and prints streams. One plugin of the session starts it and tells the others the lists ("The audio meter" below); it kills it on retire.
 - the `gsettings monitor` children: `gsettings` has no library API without GLib in the compositor; the notifications plugin starts one and kills it on retire.
 
 ## Notifications
 
-The notifications plugin owns the history. A plugin that shows what is in it (the dock's badges and its menu cards) reads it
-through one export and one event, never from `history.json`.
+The notifications plugin owns the history. A plugin that shows what is in it (the dock's badges and its menu cards, the
+switcher's counts) reads it through one export and one event, never from `history.json`, and acts on a card of it through two
+more exports. `bingux_shell_host::notifications::follow` is the reader's half: it listens first, asks second, and calls the reader
+with the answer now and after each event.
 
 - **Export `bingux.notifications.apps`** takes no arguments and answers one JSON text. Ask it with `Host::call_export`: a
   plugin that starts after the notifications plugin asks once when it starts, and events are not replayed to late
@@ -271,6 +286,16 @@ through one export and one event, never from `history.json`.
   restored. A change that leaves the answer as it was (a toast going to the history, an expiry that keeps the card) emits
   nothing. The plugin emits it once more right after it registered the export, for a reader that asked before the export
   existed. A reader calls the export again on each one.
+- **Export `bingux.notifications.dismiss`** takes a card's `id` (a number, or the text of one) and dismisses that card as
+  the card's close button does: the sender is told, the card leaves the history, and `bingux.notifications.changed` is
+  emitted. The export answers the text `ok`, or `no card <id>` when the history holds no card with that id (a card that has
+  just been dismissed included).
+- **Export `bingux.notifications.invoke`** takes a card's `id` and an action: the `key` of one of the card's `actions`, or
+  `default` for a click on the card. A button's key is passed to the sender, which must still hold the notification. The
+  `default` action raises a window of the card's application, or starts the application, and calls the sender's own default
+  action, as a click on a toast does. The export answers `ok`, or `card <id> cannot do <action>` for an unknown card, for a
+  `default` that does nothing (no window, no application and no default action), and for a button of a card the sender no
+  longer holds (a card restored from an earlier session).
 
 ```json
 {
@@ -286,7 +311,14 @@ through one export and one event, never from `history.json`.
                     "summary": "Re: lunch",
                     "body": "Sure, 1pm.",
                     "icon": "mail-unread",
-                    "time_ms": 1766300000000
+                    "time_ms": 1766300000000,
+                    "app_name": "Mail",
+                    "time": "13:06",
+                    "time_spoken": "Sat 20 Dec, 13:06",
+                    "image": null,
+                    "large_image": false,
+                    "actions": [{ "key": "reply", "label": "Reply" }],
+                    "clickable": true
                 }
             ]
         }
@@ -302,7 +334,10 @@ through one export and one event, never from `history.json`.
 - `latest` holds at most 5 cards of the group, newest first: `id` (the notification service's id while it holds the
   notification; a card restored from an earlier session has a number of at least 2^32 made from its key, the same for the
   card's life), `summary` and `body` as plain text as stored (no markup), `icon` (an icon name, an absolute path or `""`)
-  and `time_ms` (Unix milliseconds).
+  and `time_ms` (Unix milliseconds). The rest is what the card of the dock's menu draws: `app_name` (the header: the sender's
+  name, else its desktop entry), `time` (`HH:mm` in local time) and `time_spoken` (what a screen reader says), `image` (a file
+  or `null`) and `large_image` (drawn wide under the text), `actions` (the sender's buttons as `key` and `label`, without its
+  default action) and `clickable` (a click on the card does something, so the `default` action of `invoke` is offered).
 - Groups are ordered by their newest card, newest first. An empty history answers `{"version":1,"groups":[]}`.
 - A reader ignores keys it does not know. The plugin adds keys under the same `version` and raises it before it removes or
   retypes one.
@@ -310,3 +345,33 @@ through one export and one event, never from `history.json`.
 The history centre is open (`notifications::history status` says `"open":true`) only once its popup is made and the compositor
 has given it the keyboard (`Hooks::on_keyboard`), so a key sent after the status says open is heard; a request to open it is
 served in the host's next turn.
+
+## The audio meter
+
+The dock's tiles and the switcher's cards both show which application plays sound, and both need the lists `bingux-audio-meter`
+prints. The session runs one meter, whichever of the two plugins are loaded: one plugin owns it and the others read it through one
+export and two events, as the notifications are shared (`bingux_shell_host::sound` holds it, so no plugin writes it again).
+
+- **Export `bingux.audio.streams`** takes no arguments and answers the meter's last list, as the meter printed it: a JSON array of
+  `{"id", "properties": {"application.id", "application.desktop", "application.process.binary", "application.name",
+"node.name"}}`, `[]` before the first. The plugin that holds the export owns the meter.
+- **Event `bingux.audio.changed`** takes no arguments. The owner emits it after each change of the list, the end of the meter
+  included (the list is `[]` until it is started again, three seconds later). A reader calls the export again on each one.
+- **Event `bingux.audio.released`** takes no arguments. The owner emits it when it lets go (its plugin was turned off or reloaded),
+  after it killed the meter and gave up the export.
+
+A plugin that starts (`Sound::start`) listens to both events, then asks for the export. An answer makes it a reader. No answer
+makes it the owner: it starts the meter on a `Worker`, exports the list and emits `bingux.audio.changed` for every change. Plugins
+start one after another on the one plugin thread, so the second always finds the first's export: there is no moment with two
+meters, in either load order and with either plugin turned off. A reader that hears `bingux.audio.released` asks again and, with
+nobody answering, becomes the owner.
+
+Why this and not the alternatives:
+
+- **One plugin always owns it** (say the switcher, with the dock reading it): the dock then does not work with the switcher turned
+  off, which the dock must. Ownership that falls to whichever plugin is there needs the export and the release event above anyway.
+- **A meter that several readers connect to** (a socket the meter serves): a program that outlives the shell and has to be
+  started, found and cleaned up by something. The compositor's export table already finds the owner and ends it with its plugin.
+- **Reading the owner's files**: a plugin never reads another's files; the export is the one channel.
+
+Nothing polls. A reader sleeps until an event, and the meter's thread sleeps in the kernel on its pipe.

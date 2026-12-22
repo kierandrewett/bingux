@@ -105,8 +105,11 @@ impl PopupBackend for FakeBackend {
         token
     }
 
-    fn resize(&self, token: Token, size: (f32, f32)) {
-        self.calls.borrow_mut().push(Call::Resize { token, size });
+    fn resize(&self, token: Token, placement: &PopupRequest) {
+        self.calls.borrow_mut().push(Call::Resize {
+            token,
+            size: placement.size,
+        });
     }
 
     fn close(&self, token: Token) {

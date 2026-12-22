@@ -62,14 +62,19 @@ One popup of the host at the overlay band, centred on the focused window's outpu
 The sound badge and the notification count on a card's icon are the QML's (`AppIcon.qml:29-34`, `MediaMatch.js`), from
 `shell/plugins/switcher/src/badges.rs`:
 
-- Sound: the plugin runs `bingux-audio-meter` (`BINGUX_AUDIO_METER` names another program), which prints one JSON array of the
-  playing streams per line, and starts it again three seconds after it ends. A stream belongs to the application it names by
-  `application.id`, else by the program that plays it, else by its name.
-- Notifications: the count of the entries in the notification history (`$XDG_STATE_HOME/bingux/notifications/history.json`, read
-  again when the file changes) that name the application by desktop entry, or, with none, by exactly its name.
+- Sound: the lists of `bingux-audio-meter` (`BINGUX_AUDIO_METER` names another program), which prints one JSON array of the
+  playing streams per line. One meter serves the session: the dock reads the same lists, and whichever of the two plugins starts
+  first runs the meter and tells the other (`design/shell.md`, "The audio meter"; `bingux_shell_host::sound`). With the dock
+  turned off the switcher runs it. A stream belongs to the application it names by `application.id`, else by the program that
+  plays it, else by its name.
+- Notifications: the sum of `unread` of every sender in the notifications plugin's answer (`bingux.notifications.apps`, asked for
+  when the switcher starts and again on each `bingux.notifications.changed`; `design/shell.md`, "Notifications") that names the
+  application by desktop entry, or, with none, by exactly its name. The plugin owns the history: this one never reads
+  `history.json`, and with no notifications plugin the cards show no count.
 - An application is known by its window's application id, its entry's id and its entry's `StartupWMClass`.
 
-The dock needs the same two answers; it should take them from here rather than run a second meter.
+The dock shows the same two answers on its tiles, from the same two sources: the shared meter for the sound and the notifications
+plugin's export for the counts (`bingux_shell_host::notifications::follow` is the reader's half of that exchange).
 
 ## Chords
 

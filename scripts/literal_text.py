@@ -207,6 +207,13 @@ ALLOWED: list[tuple[str, str, str, str]] = [
     ),
     (
         "*",
+        r"^crates/ui/src/desktop/cards\.rs$",
+        r".*",
+        "the words of a player's card, as the shell's QML (MediaControls.qml) writes them: the dock plugin has no message catalogue "
+        "yet, and the constants are the one place a catalogue replaces them",
+    ),
+    (
+        "*",
         r"^crates/ui/src/session_lock\.rs$",
         r"^(?:the [A-Za-z -]+|P6.*255.*)$",
         "diagnostics of the lock program, which draws no window to read them in: the step that failed, written in English "
