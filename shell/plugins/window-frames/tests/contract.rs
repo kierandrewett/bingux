@@ -35,6 +35,36 @@ fn appearance(scheme: Scheme) -> Appearance {
     }
 }
 
+/// Asserts two pictures (RGBA rows, `width` pixels wide) are the same, and says where they differ when they are not: how many
+/// pixels, the box they lie in and the first one, instead of printing both pictures.
+#[track_caller]
+fn assert_same_pixels(left: &[u8], right: &[u8], width: usize, what: &str) {
+    assert_eq!(
+        left.len(),
+        right.len(),
+        "{what}: the pictures are not the same size"
+    );
+    let differing: Vec<usize> = (0..left.len() / 4)
+        .filter(|at| left[at * 4..at * 4 + 4] != right[at * 4..at * 4 + 4])
+        .collect();
+    if let Some(&first) = differing.first() {
+        let (columns, rows): (Vec<_>, Vec<_>) =
+            differing.iter().map(|at| (at % width, at / width)).unzip();
+        panic!(
+            "{what}: {} pixels differ, in columns {}..={} and rows {}..={}; the first at ({}, {}): {:?} against {:?}",
+            differing.len(),
+            columns.iter().min().unwrap_or(&0),
+            columns.iter().max().unwrap_or(&0),
+            rows.iter().min().unwrap_or(&0),
+            rows.iter().max().unwrap_or(&0),
+            first % width,
+            first / width,
+            &left[first * 4..first * 4 + 4],
+            &right[first * 4..first * 4 + 4],
+        );
+    }
+}
+
 fn facts(width: f64, height: f64, chrome: f64) -> Facts {
     Facts {
         width,
@@ -248,6 +278,26 @@ impl Sink for Recorder {
 const WIDTH: f64 = 500.0;
 const FRAME: Duration = Duration::from_millis(16);
 
+/// How long a root shows nothing before it is at rest. An icon is rasterised on a worker and lands some milliseconds after the
+/// frame that asked for it, with empty frames between, and an animation can wait a frame on a busy machine: three quiet frames
+/// in a row are not rest.
+const QUIET: Duration = Duration::from_millis(250);
+
+/// Runs `frame` (a tick and a paint, true when there was nothing to show) every frame until it has said so for [`QUIET`].
+fn until_quiet(mut frame: impl FnMut() -> bool) {
+    let mut quiet_since: Option<Instant> = None;
+    for _ in 0..400 {
+        if frame() {
+            if quiet_since.get_or_insert_with(Instant::now).elapsed() >= QUIET {
+                return;
+            }
+        } else {
+            quiet_since = None;
+        }
+        std::thread::sleep(FRAME);
+    }
+}
+
 /// A bar as the host paints it: the plugin's handle, the content, the picture it paints into and the sink that hears it.
 struct Rig {
     bar: Bar,
@@ -282,21 +332,12 @@ impl Rig {
         rig
     }
 
-    /// Ticks and paints until three frames in a row have nothing to show.
+    /// Ticks and paints until the bar has shown nothing for [`QUIET`].
     fn settle(&mut self) {
-        let mut quiet = 0;
-        for _ in 0..60 {
+        until_quiet(|| {
             self.content.tick(Instant::now());
-            if self.content.render(&mut self.frame).is_empty() {
-                quiet += 1;
-                if quiet == 3 {
-                    return;
-                }
-            } else {
-                quiet = 0;
-            }
-            std::thread::sleep(FRAME);
-        }
+            self.content.render(&mut self.frame).is_empty()
+        });
     }
 
     fn shown(&self) -> Vec<u8> {
@@ -347,19 +388,10 @@ fn app_header(scheme: Scheme, scale: f64, chrome: f32, active: bool) -> Vec<u8> 
     root.set_waker(|| {});
     root.set_window_active(active);
     let mut pixels = vec![0; root.pixel_buffer_len()];
-    let mut quiet = 0;
-    for _ in 0..60 {
+    until_quiet(|| {
         root.tick(Instant::now());
-        if root.render(&mut pixels).is_empty() {
-            quiet += 1;
-            if quiet == 3 {
-                break;
-            }
-        } else {
-            quiet = 0;
-        }
-        std::thread::sleep(FRAME);
-    }
+        root.render(&mut pixels).is_empty()
+    });
     pixels
 }
 
@@ -369,10 +401,11 @@ fn the_bar_is_the_title_only_header_of_an_application_window_to_the_pixel() {
         for scale in [1.0, 2.0] {
             let rig = Rig::new(scheme, scale);
             let reference = app_header(scheme, scale, rig.bar.chrome(), true);
-            assert_eq!(
-                rig.shown(),
-                reference,
-                "{scheme:?} at {scale}x: the frame is the app's header"
+            assert_same_pixels(
+                &rig.shown(),
+                &reference,
+                (WIDTH * scale) as usize,
+                &format!("{scheme:?} at {scale}x: the frame is the app's header"),
             );
         }
     }
@@ -398,14 +431,24 @@ fn a_window_that_loses_the_keyboard_dims_and_one_that_has_it_again_is_as_it_was(
             rig.settle();
             let dim = rig.shown();
             assert_ne!(dim, lit, "{scheme:?} at {scale}x: the title and glyphs dim");
-            assert_eq!(
-                dim,
-                app_header(scheme, scale, rig.bar.chrome(), false),
-                "{scheme:?} at {scale}x: and it is what a header bar draws for an inactive window"
+            assert_same_pixels(
+                &dim,
+                &app_header(scheme, scale, rig.bar.chrome(), false),
+                (WIDTH * scale) as usize,
+                &format!(
+                    "{scheme:?} at {scale}x: and it is what a header bar draws for an inactive window"
+                ),
             );
             assert!(rig.bar.set_active(true));
             rig.settle();
-            assert_eq!(rig.shown(), lit, "{scheme:?} at {scale}x");
+            assert_same_pixels(
+                &rig.shown(),
+                &lit,
+                (WIDTH * scale) as usize,
+                &format!(
+                    "{scheme:?} at {scale}x: a window that has the keyboard again is as it was"
+                ),
+            );
         }
     }
 }
@@ -577,10 +620,11 @@ fn hovering_and_holding_a_button_draw_and_leaving_draws_it_back() {
         rig.pointer(x, y, Button::Left, false);
         rig.content.input(&Input::PointerLeave);
         rig.settle();
-        assert_eq!(
-            rig.shown(),
-            rest,
-            "the pointer gone, it is as it was at {scale}x"
+        assert_same_pixels(
+            &rig.shown(),
+            &rest,
+            (WIDTH * scale) as usize,
+            &format!("the pointer gone, it is as it was at {scale}x"),
         );
     }
 }
@@ -592,8 +636,10 @@ fn a_scale_change_draws_the_bar_again_at_the_new_scale() {
     rig.content.resize(WIDTH, chrome, 2.0, &Caps::default());
     rig.frame = Frame::new((WIDTH * 2.0) as u32, (chrome * 2.0).round() as u32);
     rig.settle();
-    assert_eq!(
-        rig.shown(),
-        app_header(Scheme::PreferLight, 2.0, rig.bar.chrome(), true)
+    assert_same_pixels(
+        &rig.shown(),
+        &app_header(Scheme::PreferLight, 2.0, rig.bar.chrome(), true),
+        (WIDTH * 2.0) as usize,
+        "a scale change draws the bar as an app's header at the new scale",
     );
 }

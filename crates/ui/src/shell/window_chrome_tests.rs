@@ -53,19 +53,22 @@ fn bar_root(scheme: Scheme, scale: f64) -> EmbedRoot {
     root
 }
 
-/// Ticks and draws until the root is at rest.
+/// How long a root shows nothing before it is at rest: an icon is rasterised on a worker and lands some milliseconds after the
+/// frame that asked for it, with empty frames between, so three quiet frames in a row are not rest.
+const QUIET: Duration = Duration::from_millis(250);
+
+/// Ticks and draws until the root has shown nothing for [`QUIET`].
 fn settle(root: &mut EmbedRoot, pixels: &mut Vec<u8>) {
     pixels.resize(root.pixel_buffer_len(), 0);
-    let mut quiet = 0;
-    for _ in 0..60 {
+    let mut quiet_since: Option<Instant> = None;
+    for _ in 0..400 {
         root.tick(Instant::now());
         if root.render(pixels).is_empty() {
-            quiet += 1;
-            if quiet == 3 {
+            if quiet_since.get_or_insert_with(Instant::now).elapsed() >= QUIET {
                 return;
             }
         } else {
-            quiet = 0;
+            quiet_since = None;
         }
         std::thread::sleep(FRAME);
     }
