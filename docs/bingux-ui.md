@@ -3263,16 +3263,16 @@ terminal(session).label("Terminal")
 
 ### The view
 
-| Call                          | What it does                                                                                  |
-| ----------------------------- | --------------------------------------------------------------------------------------------- |
-| `terminal(session)`           | The view. It fills the box it is given and sizes the program's terminal to it in whole cells. |
-| `.palette(TerminalPalette)`   | The colours. Default: `TerminalPalette::desktop(&tokens)`.                                    |
-| `.font_family(name)`          | The first font tried. Default: the shell's monospace face, then the system's monospace fonts. |
-| `.font_size(px)`              | Default 14.                                                                                   |
-| `.label(text)`                | The name for a screen reader. The accessible value is the screen's text.                      |
-| `.a11y_id(id)`                | The id, so an owner can give the terminal the keyboard.                                       |
-| `.on_measured(f(CellSize))`   | Told the size of a cell: what sizes a window to 80 by 24.                                     |
-| `use_session_state(&session)` | The session's `SessionState`, drawn again when it changes.                                    |
+| Call                          | What it does                                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `terminal(session)`           | The view. It fills the box it is given and sizes the program's terminal to it in whole cells.                                        |
+| `.palette(TerminalPalette)`   | The colours. Default: `TerminalPalette::desktop(&tokens)`.                                                                           |
+| `.font_family(name)`          | The first font tried. Default: `typography::terminal_family()` (DejaVu Sans Mono), then the shell's monospace face and the system's. |
+| `.font_size(px)`              | Default 14.                                                                                                                          |
+| `.label(text)`                | The name for a screen reader. The accessible value is the screen's text.                                                             |
+| `.a11y_id(id)`                | The id, so an owner can give the terminal the keyboard.                                                                              |
+| `.on_measured(f(CellSize))`   | Told the size of a cell: what sizes a window to 80 by 24.                                                                            |
+| `use_session_state(&session)` | The session's `SessionState`, drawn again when it changes.                                                                           |
 
 ### What it looks like
 

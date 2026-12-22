@@ -772,6 +772,7 @@ pub static ENTRIES: &[Entry] = &[
             "LINK",
             "CODE",
             "mono_family",
+            "terminal_family",
             "styled_label",
             "styled_paragraph",
             "TEXT_STYLES",
@@ -1263,7 +1264,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Terminal",
         category: Category::Controls,
         page: "Terminal",
-        api: "terminal(session) with palette(TerminalPalette), font_family(text), font_size(px), label(text), a11y_id(id) and on_measured(f(CellSize)): the grid of a TerminalSession drawn in the Bingux colour scheme (the shell's monospace face at 14 px, a block cursor that is an outline without the keyboard, a selection tint, no scroll bar), every key to the program, Ctrl+Shift+C and V, Shift+PageUp for the history, drag and double and triple click to select, the wheel three lines a notch; TerminalPalette::desktop(&tokens) or ::new(foreground, background, selection)",
+        api: "terminal(session) with palette(TerminalPalette), font_family(text), font_size(px), label(text), a11y_id(id) and on_measured(f(CellSize)): the grid of a TerminalSession drawn in the Bingux colour scheme (DejaVu Sans Mono at 14 px, the face of `typography::terminal_family()`, a block cursor that is an outline without the keyboard, a selection tint, no scroll bar), every key to the program, Ctrl+Shift+C and V, Shift+PageUp for the history, drag and double and triple click to select, the wheel three lines a notch; TerminalPalette::desktop(&tokens) or ::new(foreground, background, selection)",
         doc: "terminal",
         covers: &[
             "TerminalView",

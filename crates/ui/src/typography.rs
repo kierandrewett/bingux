@@ -483,6 +483,13 @@ pub const CODE: TextStyle = TextStyle {
     mono: true,
 };
 
+/// The terminal's face: DejaVu Sans Mono, which the sidebar terminal has always been set in. Its cells are measured in this
+/// face, so a terminal keeps its columns whatever the shell's own monospace face is; [`mono_family`] stays the face of
+/// everything else.
+pub fn terminal_family() -> &'static str {
+    "DejaVu Sans Mono"
+}
+
 /// The monospace family name, for [`TextStyle::mono`] text: Adwaita Mono, the shell's own, or the fontconfig monospace default when
 /// Adwaita Mono is not installed.
 pub fn mono_family() -> &'static str {

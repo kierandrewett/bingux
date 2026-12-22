@@ -65,6 +65,7 @@ const DIMS: &[(&str, Dim)] = &[
     ("Ring", Dim::Ring),
     ("DashHeight", Dim::DashHeight),
     ("SpinnerMedium", Dim::SpinnerMedium),
+    ("MarkStroke", Dim::MarkStroke),
     ("SignalBar", Dim::SignalBar),
     ("CalendarHour", Dim::CalendarHour),
     ("CalendarGutter", Dim::CalendarGutter),
@@ -324,6 +325,7 @@ pub const PAINTS: &[(&str, Paint)] = &[
         "Desk(SearchRowSeparator)",
         Paint::Desk(DeskPaint::SearchRowSeparator),
     ),
+    ("Desk(NoteQuote)", Paint::Desk(DeskPaint::NoteQuote)),
     (
         "Desk(SearchSelectionOutline)",
         Paint::Desk(DeskPaint::SearchSelectionOutline),

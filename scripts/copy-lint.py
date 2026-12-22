@@ -224,6 +224,12 @@ NOT_COPY = re.compile(
 # target regex, reason.
 ALLOWED: list[dict] = [
     {
+        "rule": "title-case",
+        "capture": r"typography\.rs",
+        "where": r"DejaVu Sans Mono",
+        "why": "A font family name in the typography tokens (the terminal's face): a name quoted as it is, not copy.",
+    },
+    {
         "rule": "computer-label",
         "capture": r"settings\.ftl:\d+ bluetooth-kind-computer$",
         "where": r"Computer",

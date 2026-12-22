@@ -23,7 +23,7 @@ use crate::drag::is_touch;
 use crate::input::held_modifiers;
 use crate::style::painted;
 use crate::surface::use_tokens;
-use crate::typography::mono_family;
+use crate::typography::{mono_family, terminal_family};
 
 /// Its size in px: 10.5 pt at 96 dpi.
 pub const DEFAULT_SIZE: f32 = 14.0;
@@ -115,7 +115,7 @@ impl TerminalView {
         self
     }
 
-    /// The first font tried, before the shell's monospace face and the system's monospace fonts.
+    /// The first font tried, before the terminal's face ([`terminal_family`]), the shell's monospace face and the system's monospace fonts.
     pub fn font_family(mut self, family: impl Into<String>) -> Self {
         self.family = Some(family.into());
         self
@@ -150,7 +150,7 @@ impl TerminalView {
         self.family
             .clone()
             .into_iter()
-            .chain(std::iter::once(mono_family().to_owned()))
+            .chain([terminal_family().to_owned(), mono_family().to_owned()])
             .chain(
                 freya_core::style::default_fonts::default_monospace_fonts()
                     .into_iter()

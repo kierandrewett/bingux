@@ -812,7 +812,7 @@ impl RichEditorView {
                         h(Dim::Box3_5),
                         mt(Space::new(3.0, 3.0)),
                         rounded_by(Radius::Mark, -1.0),
-                        border(Line::Edge(paint(DeskPaint::Muted))),
+                        border(Line::Stroke(Dim::MarkStroke, paint(DeskPaint::Muted))),
                         center(),
                     ],
                 );
@@ -826,7 +826,10 @@ impl RichEditorView {
             // A bar at the leading edge, as tall as the text: the container's own left border.
             Kind::Quote => rect()
                 .width(Size::fill())
-                .tw(tokens, &[pl(S3), border(Line::Quote(Paint::MutedFaint))])
+                .tw(
+                    tokens,
+                    &[pl(S3), border(Line::Quote(paint(DeskPaint::NoteQuote)))],
+                )
                 .child(paragraph)
                 .into_element(),
             Kind::Code => rect()
