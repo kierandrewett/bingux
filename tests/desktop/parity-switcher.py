@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Captures the switcher plugin in the states the QML reference set shows, for a side-by-side look (design/shell.md, "Testing").
 
-    BINGUX_SHELL_TARGET=... GNOBLIN_PREFIX=... python3 parity-switcher.py OUT_DIR [--renderer gles]
+    BINGUX_SHELL_TARGET=... GNOBLIN_PREFIX=... python3 parity-switcher.py OUT_DIR [--renderer gles] [--scheme dark]
 
 It starts a session with only the switcher's two plugins on a 1920x1080 output (at each of the scales given), puts three terminals on
 it that fill their windows with one colour each (a window's picture in the strip is then told by its colour), and writes the strip at
@@ -42,7 +42,7 @@ done
 """
 
 
-def start(stack: Stack, out: Path, renderer: str, scale: float, name: str) -> Session:
+def start(stack: Stack, out: Path, renderer: str, scale: float, name: str, scheme: str | None = None) -> Session:
     plugin = stack.shell_plugin("bingux-shell-switcher")
     assert plugin is not None, "build the switcher and set BINGUX_SHELL_TARGET"
     config = SessionConfig(
@@ -54,7 +54,15 @@ def start(stack: Stack, out: Path, renderer: str, scale: float, name: str) -> Se
             native_plugin("switcher", plugin),
         ),
     )
-    session = Session(stack, out / f"session-{name}", name=name, desktop="plugins", config=config, services=())
+    session = Session(
+        stack,
+        out / f"session-{name}",
+        name=name,
+        desktop="plugins",
+        config=config,
+        services=(),
+        env={"BINGUX_COLOR_SCHEME": scheme} if scheme else {},
+    )
     session.start()
     session.wait_until(
         lambda: any(
@@ -120,13 +128,16 @@ def main() -> int:
     parser.add_argument("out", type=Path)
     parser.add_argument("--renderer", default="gles")
     parser.add_argument("--scales", default="1,2", help="comma separated output scales")
+    parser.add_argument(
+        "--scheme", default=None, help="BINGUX_COLOR_SCHEME to pin (default: none, so the session's own settings)"
+    )
     args = parser.parse_args()
     stack = Stack.discover(desktop="plugins")
     shutil.rmtree(args.out, ignore_errors=True)
     for scale in (float(part) for part in args.scales.split(",")):
         label = f"scale-{scale:g}"
         directory = args.out / label
-        session = start(stack, args.out, args.renderer, scale, label)
+        session = start(stack, args.out, args.renderer, scale, label, args.scheme)
         try:
             save(session, directory, "30-desktop-3-windows")
             session.key_down("Alt_L")

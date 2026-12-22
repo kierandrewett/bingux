@@ -6,10 +6,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use bingux_shell_host::embed::EmbedContent;
+use bingux_shell_host::embed::{EmbedContent, menu_look};
 use bingux_shell_host::{
-    Blur, Border, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input, Look, PopupId,
-    PopupMotion, PopupSpec, Rect, Rgba, Waker,
+    Attach, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input, PopupId,
+    PopupMotion, PopupSpec, Rect, Waker,
 };
 use bingux_ui::desktop::desktop_scope;
 use bingux_ui::embed::Appearance;
@@ -20,31 +20,6 @@ use bingux_ui::style::{DeskPaint, Paint, Tw, bg, clip, p};
 
 use crate::layout::{self, Align};
 use crate::model::Panel;
-
-/// The look of a card (`ShellPopup.qml`, `PanelOutline.qml`): radius 20, a 1 px outline inside the edge, a 1 px black stroke
-/// outside it, and the blur behind.
-pub fn card_look() -> Look {
-    Look {
-        radius: 20.0,
-        background: None,
-        shadows: Vec::new(),
-        borders: vec![
-            Border {
-                width: 1.0,
-                offset: 0.0,
-                colour: Rgba::new(80, 80, 80, 191),
-                inset: true,
-            },
-            Border {
-                width: 1.0,
-                offset: 0.0,
-                colour: Rgba::new(0, 0, 0, 128),
-                inset: false,
-            },
-        ],
-        blur: Some(Blur::default()),
-    }
-}
 
 /// How a card appears and goes: it fades in over 160 ms and out over 120 ms, both along out cubic.
 pub fn card_motion() -> PopupMotion {
@@ -178,7 +153,6 @@ impl Popups {
         let rect = layout::popup_rect(place.output_rect(), card.anchor, card.align, card.size);
         let mut spec = PopupSpec::new("bingux-bar-popup", card.anchor, (rect.width, rect.height));
         spec.rect = Some(rect);
-        spec.look = card_look();
         spec.motion = Some(card_motion());
         spec.keyboard = card.keyboard;
         spec.close_on_escape = false;
@@ -195,12 +169,15 @@ impl Popups {
         let root = card.root;
         let escape = Rc::clone(self);
         let handled = card.on_escape;
-        let inner = EmbedContent::new(
+        let mut inner = EmbedContent::new(
             move || desktop_scope(root()),
             (rect.width as f32, rect.height as f32),
             1.0,
             Appearance::default(),
         );
+        // The card's chrome follows the desktop's scheme and accent while it is up.
+        inner.follow_look(menu_look);
+        spec.look = inner.look(&place.handle.caps());
         let content = Keyed {
             inner,
             on_escape: Box::new(move || {
@@ -301,6 +278,10 @@ impl Content for Keyed {
 
     fn motion_ended(&mut self, property: &str, completed: bool) {
         self.inner.motion_ended(property, completed);
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
     }
 
     fn set_waker(&mut self, waker: Waker) {

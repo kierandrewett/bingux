@@ -68,7 +68,7 @@ fn a_popup_asked_for_after_the_output_changed_its_mode_stays_inside_the_new_size
     rig.shell.add_surface(
         bar_spec(),
         Box::new(|attach: &Attach| {
-            let popups = EmbedPopups::new(attach.handle.clone(), Look::default(), None);
+            let popups = EmbedPopups::new(attach.handle.clone(), |_, _| Look::default(), None);
             let mut content = EmbedContent::new(
                 || Page.into_element(),
                 (attach.output.width as f32, 32.0),
@@ -154,7 +154,7 @@ impl Content for Stirred {
 
 /// The popups of a surface of a plugin: with the lever on every card.
 fn popups_of(attach: &Attach, motion: Option<PopupMotion>, stir: &Stir) -> EmbedPopups {
-    let popups = EmbedPopups::new(attach.handle.clone(), Look::default(), motion);
+    let popups = EmbedPopups::new(attach.handle.clone(), |_, _| Look::default(), motion);
     let stir = Rc::clone(stir);
     popups.set_wrap(move |inner| {
         Box::new(Stirred {
