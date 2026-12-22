@@ -104,6 +104,10 @@ Reduced motion is `BINGUX_REDUCED_MOTION=1` or software rendering.
   height 0.85, ink. 24 hour clock `HH:mm`; 12 hour clock is the hour without a leading zero, with the period (`AM` or `PM`,
   32 px DemiBold, opacity 0.8) hanging off the right edge of the time at 8 px, on the time's baseline, while the time stays
   centred.
+- Qt's `lineHeight: 0.85` shortens the time's box and leaves its glyphs where the full line puts them, so the digits'
+  baseline is one font ascent (0.96875 of the size for Adwaita Sans) under the top of the box, 18 px lower than a label
+  of the shortened line would put it. The port draws the label on the natural line and gives it a box of 0.85 of that
+  line; the period's top is the difference of the two ascents under the box's top.
 - 12 or 24 hour comes from the locale's short time format (AT:28). The clock updates on the minute.
 
 ### Avatar and name (AC:77-112, UA)

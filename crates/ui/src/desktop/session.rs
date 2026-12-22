@@ -29,8 +29,10 @@ use crate::controls::path_label::text_width;
 use crate::controls::press::use_press;
 use crate::motion::{use_cycle, use_tween_eased, use_tween_with};
 use crate::shell::overlays::use_overlays;
+use crate::style::desktop::{
+    CLOCK_LINE_SCALE, LINE_ASCENT, SessionPalette, avatar_lifted, mix_colour, outlined_frame,
+};
 pub use crate::style::desktop::{CLOCK_TIME, monogram_colours, monogram_hue};
-use crate::style::desktop::{SessionPalette, avatar_lifted, mix_colour, outlined_frame};
 use crate::style::*;
 use crate::surface::{is_activation_key, tokens_now, use_enabled, use_tokens};
 use crate::typography::TextStyle;
@@ -177,9 +179,8 @@ const CLOCK_PERIOD: TextStyle = TextStyle {
     ..DESK_TEXT_STRONG
 };
 
-/// The room between the time and its period, and how far the period's line sits above the time's (`AuthClock.qml:337-368`).
+/// The room between the time and its period (`AuthClock.qml:337-368`).
 const PERIOD_GAP: f32 = 8.0;
-const PERIOD_RISE: f32 = 12.0;
 
 /// The date and the time (`AuthClock.qml`).
 pub fn session_clock(face: ClockFace) -> SessionClock {
@@ -202,11 +203,14 @@ impl Component for SessionClock {
             .label_filled(&tokens, face.date.clone(), palette.ink.with_af32(0.9))
             .max_lines(1);
         let time_width = text_width(&face.time, CLOCK_TIME);
-        let time_line = CLOCK_TIME.line();
+        // Qt shortens the time's box and leaves its glyphs where the full line puts them, so the label keeps the natural line
+        // and hangs below the short box (`AuthClock.qml:354`).
+        let time_line = CLOCK_TIME.line() * CLOCK_LINE_SCALE;
         let time = CLOCK_TIME
             .label_filled(&tokens, face.time.clone(), palette.ink)
             .max_lines(1);
         // The time stays centred; the period hangs off its right edge on the same baseline (`AuthClock.qml:337-368`).
+        let period_drop = (CLOCK_TIME.size.px() - CLOCK_PERIOD.size.px()) * LINE_ASCENT;
         let time_box = rect()
             .width(Size::px(time_width))
             .height(Size::px(time_line))
@@ -216,7 +220,7 @@ impl Component for SessionClock {
                     .position(
                         Position::new_absolute()
                             .left(time_width + PERIOD_GAP)
-                            .top(time_line - CLOCK_PERIOD.line() - PERIOD_RISE),
+                            .top(period_drop),
                     )
                     .child(
                         CLOCK_PERIOD

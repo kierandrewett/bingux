@@ -4383,6 +4383,49 @@ fn the_lock_clock_centres_the_time_and_hangs_the_period_beside_it() {
     }
 }
 
+/// `AuthClock.qml:354`: `lineHeight: 0.85` shortens the time's box and leaves the glyphs where the full line puts them, so the
+/// time's baseline is one natural ascent below the top of its box, and the box starts 2 px under the date's line.
+#[test]
+fn the_lock_clocks_time_sits_where_the_full_line_puts_it() {
+    let mut shot = render(
+        "lock-clock-baseline",
+        lock_clock_24,
+        (420.0, 220.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let bitmap = shot.bitmap();
+    let bright = |colour: Color| colour.r() > 140 && colour.g() > 140 && colour.b() > 140;
+    let mut runs: Vec<(f32, f32)> = Vec::new();
+    let mut open: Option<f32> = None;
+    // The rows in the stage's 16 px margin above the clock hold the stage, not the clock.
+    for row in 16..220 {
+        let y = row as f32;
+        let ink = bitmap.extent(y, 0.0, 420.0, bright).is_some();
+        match (ink, open) {
+            (true, None) => open = Some(y),
+            (false, Some(from)) => {
+                runs.push((from, y));
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        runs.len(),
+        2,
+        "the date and the time are two bands of ink: {runs:?}"
+    );
+    // The date's line is 20 * 1.21 high and the gap 2; the baselines are an ascent (0.96875 of the size) below each line's top.
+    let wanted = 20.0 * 1.21 + 2.0 + 120.0 * 0.96875 - 20.0 * 0.96875;
+    let found = runs[1].1 - runs[0].1;
+    assert!(
+        (found - wanted).abs() <= 2.0,
+        "the time's baseline is {found} px under the date's, the QML's is {wanted}: {runs:?}"
+    );
+}
+
 fn lock_card_idle() -> Element {
     session_card(
         CardView {
