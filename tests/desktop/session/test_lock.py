@@ -45,7 +45,7 @@ FAKE_SESSION = r"""#!/bin/sh
 case "$1" in
     wallpaper) [ -f /tmp/lock/wallpaper.png ] && echo '{"wallpaper":"/tmp/lock/wallpaper.png"}' ;;
     users) echo '{"users":[]}' ;;
-    biometrics) echo '{"fingerprint":false,"face":false}' ;;
+    biometrics) if [ -f /tmp/lock/fingerprint ]; then echo '{"fingerprint":true,"face":false}'; else echo '{"fingerprint":false,"face":false}'; fi ;;
 esac
 """
 
@@ -171,6 +171,11 @@ class Rig:
         )
         (self.dir / "refusals").unlink(missing_ok=True)
         self.finger.unlink(missing_ok=True)
+        # The program starts the fingerprint conversation only when the account has a finger enrolled (`bingux-session biometrics`).
+        enrolled = self.dir / "fingerprint"
+        enrolled.unlink(missing_ok=True)
+        if fingerprint:
+            enrolled.write_text("")
 
     def env(self):
         # The program draws the flat look on software rendering and the glass look otherwise, as the shell does.
@@ -215,6 +220,13 @@ class Rig:
         """The lock's state as `gnoblinctl --json status` says it: `locked` or `unlocked`; empty when there is no lock node."""
         return self.session._gnoblin_json("status").get("lock_state") or ""
 
+    def start_program(self):
+        self.program = self.session.spawn(
+            ["sh", "-c", 'PATH="/tmp/lock/bin:$PATH" exec /tmp/lock/bingux-lock >>/logs/lock.log 2>&1'],
+            name="lock-program",
+            env=self.env(),
+        )
+
     def lock(self, *, drawn=True):
         """Starts the program, which takes the lock, and waits for its first frame. `drawn` also waits for the field.
 
@@ -222,11 +234,7 @@ class Rig:
         blank cover and refuses a client that asks for the lock after that, so the tests start the program as the desktop's
         status daemon does when it answers a lock request.
         """
-        self.program = self.session.spawn(
-            ["sh", "-c", 'PATH="/tmp/lock/bin:$PATH" exec /tmp/lock/bingux-lock >>/logs/lock.log 2>&1'],
-            name="lock-program",
-            env=self.env(),
-        )
+        self.start_program()
         self.session.wait_until(lambda: self.state() == "locked", 30, "the session to be locked")
         self.session.wait_until(lambda: bool(self.session.frames()), 30, "the lock program to attach a frame")
         if drawn:
@@ -266,11 +274,13 @@ class Rig:
         return self.state() in ("unlocked", "not-locked")
 
     def finish(self):
-        """Leaves the session unlocked whatever the test did."""
+        """Leaves the session unlocked whatever the test did: a program that died leaves the lock to a new one."""
         if self.unlocked():
             return
         self.stack()
-        self.lock_program_running() or self.session.run(["/tmp/lock/bingux-lock"], check=False, timeout=1)
+        if not self.lock_program_running():
+            self.clear_frames()
+            self.start_program()
         self.session.wait_until(lambda: self.field_drawn(), 30, "the lock screen to come back")
         self.type(PASSWORD)
         self.submit()
