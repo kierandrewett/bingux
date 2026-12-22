@@ -571,8 +571,10 @@ impl Component for SessionField {
                     ],
                 )
                 .child(
+                    // The chevron is the button's content item, which Qt stretches over the whole 24 px button
+                    // whatever its implicit 12 (`AuthCard.qml:286-290`).
                     symbolic_icon("go-next-symbolic")
-                        .size(IconSize::Mark)
+                        .edge(ARROW)
                         .colour(dim(palette.ink)),
                 )
                 .maybe(enabled, |arrow| {

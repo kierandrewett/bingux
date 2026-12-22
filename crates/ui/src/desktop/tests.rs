@@ -4206,6 +4206,12 @@ fn a_typed_lock_field_shows_dots_the_arrow_and_the_focus_outline() {
             osd_has(&mut shot, (12.0, 8.0), (60.0, 24.0), palette.ink, 40),
             "nine dots are drawn from 12 px in"
         );
+        // The chevron fills the 24 px button (Qt stretches the content item): its upper arm reaches 8 px down from the
+        // field's top, where a 12 px glyph's would start 4 px lower.
+        assert!(
+            osd_has(&mut shot, (178.0, 8.0), (182.0, 10.0), palette.ink, 60),
+            "the arrow's chevron is drawn over the whole disc"
+        );
         shot.show("typed");
     }
 }
