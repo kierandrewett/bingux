@@ -4,12 +4,11 @@
 //! Standing for a whole panel it is centred and stacked; `compact`, for a message among other things, puts the glyph to the left
 //! of left-aligned text.
 
-use bingux_ui::controls::{SpinnerSize, spinner};
-use bingux_ui::desktop::{desk_button, symbolic_icon};
+use bingux_ui::desktop::{desk_button, desk_spinner, symbolic_icon};
 use bingux_ui::embed::view::*;
 use bingux_ui::style::{
-    Align, DESK_CAPTION, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, IconSize, Paint, S1, S2, S3,
-    TextSize, Tw, center, flex_col, flex_row, gap, items, w_full,
+    Align, DESK_CAPTION, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, IconSize, S1, S2, S3, TextSize,
+    Tw, center, flex_col, flex_row, gap, items, w_full,
 };
 use bingux_ui::typography::{Ink, TextStyle};
 
@@ -113,14 +112,12 @@ impl StateMessage {
         let tokens = tokens_now();
         let ink = self.tone.paint();
         let glyph: Option<Element> = if self.loading {
+            // `PreviewSpinner`: as big as the glyph's box, 16 px in a compact message and 28 px in one that stands for a panel.
             Some(
-                spinner(if self.compact {
-                    SpinnerSize::Small
-                } else {
-                    SpinnerSize::Medium
-                })
-                .ink(Paint::Desk(ink))
-                .into_element(),
+                desk_spinner()
+                    .size(if self.compact { 16.0 } else { 28.0 })
+                    .ink(ink)
+                    .into_element(),
             )
         } else {
             self.icon.or(self.tone.glyph()).map(|name| {
