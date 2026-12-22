@@ -495,9 +495,13 @@ impl EmbedPopups {
         );
     }
 
-    /// Forgets a root that is gone.
+    /// Forgets a root that is gone, and the popup roots kept for its menus.
     pub fn unbind(&self, root_id: u64) {
         self.inner.roots.borrow_mut().remove(&root_id);
+        self.inner
+            .pool
+            .borrow_mut()
+            .retain(|kept| kept.root.opener() != Some(root_id));
     }
 
     /// The popups asked for and not closed, for the tests.
@@ -544,7 +548,7 @@ impl Inner {
             pool.clear();
             return;
         }
-        pool.retain(|kept| now.duration_since(kept.since) < KEEP);
+        pool.retain(|kept| now.duration_since(kept.since) < KEEP && !kept.root.orphaned());
     }
 
     /// When the oldest kept root is due to go.
@@ -564,6 +568,13 @@ impl Inner {
     ) -> Option<(PopupSpec, Box<dyn Content>)> {
         let notify = request.notifier();
         let parent = request.parent();
+        // The root that asked has gone since: its state is what the card reads, and nobody is left to hear of the popup.
+        if request
+            .window()
+            .is_some_and(|window| !EmbedRoot::exists(window))
+        {
+            return None;
+        }
         let (root_id, origin, parent_popup) = match parent {
             Parent::Window(id) => {
                 let roots = self.roots.borrow();
