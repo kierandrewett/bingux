@@ -360,6 +360,13 @@ enum Request {
         surface: SurfaceId,
         zone: Option<u32>,
     },
+    SetSurface {
+        surface: SurfaceId,
+        size: Option<Size>,
+        margin: Option<Margin>,
+    },
+    GrabPointer(Nid),
+    ReleasePointer,
     Repaint(Nid),
     Set {
         node: Nid,
@@ -527,6 +534,31 @@ impl Handle {
     /// Overrides the room a surface reserves (a dock that hides reserves 0); `None` goes back to what its size says.
     pub fn set_reserved(&self, surface: SurfaceId, zone: Option<u32>) {
         self.push(Request::SetZone { surface, zone });
+    }
+
+    /// Gives a surface a new size and margin, on every output it is on: a dock whose width follows its tiles, or one aligned
+    /// to the other side. `None` leaves that part as it is. The node moves and resizes, its picture is made again for the new
+    /// size, and the room it reserves follows.
+    pub fn set_surface(&self, surface: SurfaceId, size: Option<Size>, margin: Option<Margin>) {
+        self.push(Request::SetSurface {
+            surface,
+            size,
+            margin,
+        });
+    }
+
+    /// Takes the pointer for `node`'s content until [`release_pointer`](Self::release_pointer): while a button is held on a
+    /// surface and the pointer leaves it (a tile dragged out of its dock), the content goes on hearing the pointer's motion and
+    /// the release, in the node's own coordinates, which then lie outside it. Without it the content stops hearing the pointer
+    /// at the edge of its node. One grab at a time on the seat; a request made while the seat's pointer is taken is logged and
+    /// dropped.
+    pub fn grab_pointer(&self, node: Nid) {
+        self.push(Request::GrabPointer(node));
+    }
+
+    /// Gives the pointer back (see [`grab_pointer`](Self::grab_pointer)). Nothing happens when it is not held.
+    pub fn release_pointer(&self) {
+        self.push(Request::ReleasePointer);
     }
 
     /// Asks for a paint of the content on `node` in the host's next turn, as if input had arrived.
@@ -701,6 +733,8 @@ enum Keyboard {
 struct Focus {
     keyboard: Keyboard,
     grab: Option<(GrabId, Nid)>,
+    /// The pointer a content asked to keep ([`Handle::grab_pointer`]).
+    pointer: Option<(GrabId, Nid)>,
 }
 
 enum Deadline {
@@ -764,6 +798,7 @@ impl<S: Stage> Shell<S> {
             focus: Focus {
                 keyboard: Keyboard::Free,
                 grab: None,
+                pointer: None,
             },
             deadlines: Vec::new(),
             incarnations: BTreeMap::new(),
@@ -1501,6 +1536,9 @@ impl<S: Stage> Shell<S> {
     }
 
     fn drop_pane(&mut self, node: Nid) {
+        if self.focus.pointer.is_some_and(|(_, held)| held == node) {
+            self.release_pointer();
+        }
         self.panes.remove(&node);
         self.input.forget_node(node);
         if self.hover == Some(node) {
@@ -1768,6 +1806,13 @@ impl<S: Stage> Shell<S> {
                         self.outputs.iter().filter(|o| o.enabled).cloned().collect();
                     self.reserve(&live);
                 }
+                Request::SetSurface {
+                    surface,
+                    size,
+                    margin,
+                } => self.set_surface(surface, size, margin),
+                Request::GrabPointer(node) => self.grab_pointer(node),
+                Request::ReleasePointer => self.release_pointer(),
                 Request::Repaint(node) => {
                     if let Some(pane) = self.panes.get_mut(&node) {
                         pane.ask();
@@ -1844,6 +1889,57 @@ impl<S: Stage> Shell<S> {
             }
         }
         any
+    }
+
+    /// Changes a surface's size or margin and puts its nodes where that says.
+    fn set_surface(&mut self, surface: SurfaceId, size: Option<Size>, margin: Option<Margin>) {
+        let Some(index) = self.surfaces.iter().position(|s| s.id == surface) else {
+            return;
+        };
+        {
+            let spec = &mut self.surfaces[index].spec;
+            if let Some(size) = size {
+                spec.size = size;
+            }
+            if let Some(margin) = margin {
+                spec.margin = margin;
+            }
+        }
+        let live: Vec<OutputInfo> = self
+            .outputs
+            .iter()
+            .filter(|o| o.enabled && o.width > 0.0 && o.height > 0.0)
+            .cloned()
+            .collect();
+        let on: Vec<Nid> = self.surfaces[index].slots.keys().copied().collect();
+        for output in live.iter().filter(|output| on.contains(&output.id)) {
+            self.ensure_slot(index, output);
+        }
+        self.reserve(&live);
+    }
+
+    /// Takes the seat's pointer for `node`.
+    fn grab_pointer(&mut self, node: Nid) {
+        if self.focus.pointer.is_some_and(|(_, held)| held == node) {
+            return;
+        }
+        self.release_pointer();
+        if !self.panes.contains_key(&node) {
+            return;
+        }
+        match self.stage.grab(node, GrabScope::Pointer) {
+            Ok(grab) => self.focus.pointer = Some((grab, node)),
+            Err(error) => self.log(
+                Level::Warn,
+                &format!("shell: the pointer could not be taken: {error}"),
+            ),
+        }
+    }
+
+    fn release_pointer(&mut self) {
+        if let Some((grab, _)) = self.focus.pointer.take() {
+            self.stage.release(grab);
+        }
     }
 
     /// Whether `node` is one the shell has made and not taken away: a request that names another (a surface that was made again

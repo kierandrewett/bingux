@@ -310,6 +310,79 @@ fn bars_and_docks_reserve_room_summed_per_output() {
 }
 
 #[test]
+fn a_surface_that_changes_size_and_margin_moves_and_resizes_its_node_and_its_reserved_room_follows()
+{
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut dock = SurfaceSpec::new(
+        "dock",
+        Band::Top,
+        Anchor::BOTTOM,
+        Size {
+            width: 100,
+            height: 64,
+        },
+    );
+    dock.exclusive = Some(Edge::Bottom);
+    dock.outputs = Outputs::Primary;
+    let dock = rig.shell.add_surface(dock, probe_factory(&seen));
+    rig.start();
+    let node = rig.node("dock DP-1");
+    assert_eq!(rect_of(&rig, node), (910.0, 1016.0, 100.0, 64.0));
+    assert_eq!(reserve_of(&rig, DP1), [0.0, 0.0, 64.0, 0.0]);
+
+    // Its row grew, and it moved up: the node is as wide as the new size and sits at the new margin.
+    rig.shell.handle().set_surface(
+        dock,
+        Some(Size {
+            width: 400,
+            height: 64,
+        }),
+        Some(Margin {
+            bottom: 8,
+            ..Margin::default()
+        }),
+    );
+    rig.turn();
+    let resizes = seen.borrow().resizes.last().copied().expect("a resize");
+    assert_eq!((resizes.0, resizes.1), (400.0, 64.0), "the content is told");
+    assert_eq!(rect_of(&rig, node), (760.0, 1008.0, 400.0, 64.0));
+    assert_eq!(
+        reserve_of(&rig, DP1),
+        [0.0, 0.0, 72.0, 0.0],
+        "the room is the new height and margin"
+    );
+}
+
+#[test]
+fn a_content_can_keep_the_pointer_and_give_it_back() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    assert!(rig.comp.claimed().is_empty());
+
+    rig.shell.handle().grab_pointer(node);
+    rig.turn();
+    assert_eq!(rig.comp.claimed(), ["pointer"], "one pointer grab");
+    assert_eq!(
+        rig.comp.borrow().claims[0].second,
+        i64::try_from(node.0).expect("an id"),
+        "for the surface's node"
+    );
+
+    // Asking again for the same node holds the one grab.
+    rig.shell.handle().grab_pointer(node);
+    rig.turn();
+    assert_eq!(rig.comp.claimed(), ["pointer"]);
+
+    rig.shell.handle().release_pointer();
+    rig.turn();
+    assert!(rig.comp.claimed().is_empty(), "given back");
+}
+
+#[test]
 fn an_output_that_appears_gets_its_node_after_the_settle_and_one_that_goes_loses_it() {
     let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
     let seen = Rc::new(RefCell::new(Seen::default()));
