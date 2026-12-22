@@ -114,7 +114,7 @@ pub const COLOURS: &[Spec] = &[
         let mut column = vstack(S2).child(
             typography::BODY.in_ink(Ink::Muted).label(
                 &tokens,
-                "prefer-dark lifts the accent 22 % towards white; default and prefer-light use it as it is (accentColorFor)",
+                "prefer-dark lifts the accent 22% towards white; default and prefer-light use it as it is (accentColorFor)",
             ),
         );
         for accent in bingux_ui::theme::accent_names() {
@@ -1236,7 +1236,7 @@ pub const OSD: &[Spec] = &[
 fn tray_menu() -> DeskMenu {
     desk_menu(vec![
         desk_menu_item("Open Mail", |_| {}),
-        desk_menu_item("Preferences...", |_| {}),
+        desk_menu_item("Preferences…", |_| {}),
         desk_menu_separator(),
         desk_menu_item("Do not disturb", |_| {}).checked(true),
         desk_submenu(
@@ -1273,7 +1273,7 @@ fn window_menu() -> DeskMenu {
         desk_menu_item("Resize", |_| {}).disabled(),
         desk_menu_separator(),
         desk_menu_item("Always on Top", |_| {}).checked(true),
-        desk_menu_item("Always on Visible Workspace", |_| {}),
+        desk_menu_item("Always on visible workspace", |_| {}),
         desk_menu_separator(),
         desk_menu_item("Close", |_| {}),
     ])
@@ -1285,7 +1285,7 @@ fn window_menu() -> DeskMenu {
 fn dock_menu() -> DeskMenu {
     desk_menu(vec![
         desk_menu_item("Pin to dock", |_| {}),
-        desk_menu_item("Launch new...", |_| {}),
+        desk_menu_item("Launch new…", |_| {}),
         desk_menu_separator(),
         desk_menu_section("Terminal"),
         desk_menu_item("New window", |_| {}),
@@ -1296,7 +1296,7 @@ fn dock_menu() -> DeskMenu {
             .selected(true)
             .button(desk_row_button(RowGlyph::More, "Window actions", |_| {}))
             .button(desk_row_button(RowGlyph::Close, "Close", |_| {})),
-        desk_menu_item("Loading...", |_| {})
+        desk_menu_item("Loading…", |_| {})
             .icon("org.gnome.Console")
             .loading(true),
     ])
@@ -1368,7 +1368,7 @@ pub const MENU: &[Spec] = &[
                         );
                     }
                 })
-                .child(DESK_CAPTION.label(&tokens, "Right click here")),
+                .child(DESK_CAPTION.label(&tokens, "Right-click for actions")),
         )
     }),
     Spec::forced("Where each kind of menu goes, and how it opens", || {
@@ -1566,54 +1566,60 @@ pub const SEARCH_PREVIEW: &[Spec] = &[Spec::forced("Loading, a message and text"
         hstack(S4)
             .child(
                 rect()
-                    .width(Size::px(500.0))
-                    .height(Size::px(260.0))
+                    .tw_layout(&[w(Dim::DeskPreviewWidth), h(Dim::DeskPreviewHeight)])
                     .child(search_preview("report.pdf").summary("PDF document · 1.2 MiB")),
             )
             .child(
-                rect().width(Size::px(500.0)).height(Size::px(260.0)).child(
-                    search_preview("archive.zip")
-                        .body(PaneBody::Message(
-                            "This file is too large to preview (20 MB limit).".to_owned(),
-                        ))
-                        .summary("ZIP archive · 40.0 MiB"),
-                ),
+                rect()
+                    .tw_layout(&[w(Dim::DeskPreviewWidth), h(Dim::DeskPreviewHeight)])
+                    .child(
+                        search_preview("archive.zip")
+                            .body(PaneBody::Message(
+                                "This file is too large to preview (20 MB limit).".to_owned(),
+                            ))
+                            .summary("ZIP archive · 40.0 MiB"),
+                    ),
             )
             .child(
-                rect().width(Size::px(500.0)).height(Size::px(260.0)).child(
-                    search_preview("notes.txt")
-                        .summary("Plain text · 812 B")
-                        .body(PaneBody::Text {
-                            text: "A line of the file.\nAnother line.".to_owned(),
-                            plain: true,
-                        })
-                        .label("Preview")
-                        .controls_enabled(true)
-                        .facts(vec![
-                            PaneFact {
-                                label: "Modified".to_owned(),
-                                value: "21 Dec 2026, 10:00".to_owned(),
-                                middle: false,
-                            },
-                            PaneFact {
-                                label: "Where".to_owned(),
-                                value: "/home/user/Documents".to_owned(),
-                                middle: true,
-                            },
-                        ]),
-                ),
+                rect()
+                    .tw_layout(&[w(Dim::DeskPreviewWidth), h(Dim::DeskPreviewHeight)])
+                    .child(
+                        search_preview("notes.txt")
+                            .summary("Plain text · 812 B")
+                            .body(PaneBody::Text {
+                                text: "A line of the file.\nAnother line.".to_owned(),
+                                plain: true,
+                            })
+                            .label("Preview")
+                            .controls_enabled(true)
+                            .facts(vec![
+                                PaneFact {
+                                    label: "Modified".to_owned(),
+                                    value: "21 Dec 2026, 10:00".to_owned(),
+                                    middle: false,
+                                },
+                                PaneFact {
+                                    label: "Where".to_owned(),
+                                    value: "/home/user/Documents".to_owned(),
+                                    middle: true,
+                                },
+                            ]),
+                    ),
             ),
     )
 })];
 
+/// The side of the icon the burst specimen draws, before the burst grows it.
+const BURST_ICON: f32 = 34.0;
+
 pub const ICON_BURST: &[Spec] = &[Spec::forced("An icon at the start of its burst", || {
     on_stage(
         rect()
-            .width(Size::px(burst_edge(34.0)))
-            .height(Size::px(burst_edge(34.0)))
+            .width(Size::px(burst_edge(BURST_ICON)))
+            .height(Size::px(burst_edge(BURST_ICON)))
             .child(icon_burst(
                 RowIcon::Symbolic("folder-symbolic".to_owned()),
-                34.0,
+                BURST_ICON,
             )),
     )
 })];

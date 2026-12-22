@@ -150,7 +150,7 @@ def test_host_autostart_entries_are_not_visible_and_not_running(desktop):
     running = {name.strip() for name in inside(desktop, "ps", "-eo", "comm=").splitlines()}
     started = autostart_commands() & running
     assert not started, f"host autostart programs are running in the session: {sorted(started)}"
-    # What did start from autostart is Gnoblin's own list, from gnoblin/bingux.lua.
+    # What did start from autostart is Gnoblin's own list, which the harness wrote.
     assert {"bingux-background", "bingux", "bingux-popouts"} <= set(
         re.findall(r"gnoblin-autostart: started (\S+)", desktop.log_path("gnoblin.log").read_text())
     )
