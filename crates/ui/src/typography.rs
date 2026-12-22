@@ -97,6 +97,38 @@ impl TextStyle {
         Self { ink, ..self }
     }
 
+    /// The same style at the regular weight.
+    pub const fn regular(self) -> Self {
+        Self {
+            weight: FontWeight::NORMAL,
+            ..self
+        }
+    }
+
+    /// The same style at the medium weight (500).
+    pub const fn medium(self) -> Self {
+        Self {
+            weight: FontWeight::MEDIUM,
+            ..self
+        }
+    }
+
+    /// The same style at the semibold weight (600).
+    pub const fn semibold(self) -> Self {
+        Self {
+            weight: FontWeight::SEMI_BOLD,
+            ..self
+        }
+    }
+
+    /// The same style at the bold weight (700).
+    pub const fn bold(self) -> Self {
+        Self {
+            weight: FontWeight::BOLD,
+            ..self
+        }
+    }
+
     /// A single line in this style. Long text is cut by the caller with
     /// `max_lines` and `text_overflow`.
     pub fn label(self, tokens: &Tokens, text: impl Into<String>) -> Label {
@@ -162,6 +194,17 @@ impl TextStyle {
             .span(crate::stress::localised(text.into()))
     }
 
+    /// [`Self::paragraph`] painted in `colour`, one the caller worked out from the tokens (the ink of a button's tone)
+    /// and no [`Ink`] names.
+    pub fn paragraph_filled(
+        self,
+        tokens: &Tokens,
+        text: impl Into<String>,
+        colour: Color,
+    ) -> Paragraph {
+        self.paragraph(tokens, text).color(colour)
+    }
+
     /// A paragraph of runs in different inks: a line of code with its
     /// keywords and strings coloured, a sentence with one word in the accent.
     /// Each run is `(ink, text)`; the paragraph's own style is this one.
@@ -169,6 +212,20 @@ impl TextStyle {
         runs.into_iter()
             .fold(self.paragraph_base(tokens), |paragraph, (ink, text)| {
                 paragraph.span(self.in_ink(ink).span(tokens, text))
+            })
+    }
+
+    /// A paragraph of runs that each have a style of their own, such as a search result's title with its
+    /// matches in bold: the paragraph's own style is this one and every run is drawn in the style it
+    /// comes with.
+    pub fn styled_runs(
+        self,
+        tokens: &Tokens,
+        runs: impl IntoIterator<Item = (TextStyle, String)>,
+    ) -> Paragraph {
+        runs.into_iter()
+            .fold(self.paragraph_base(tokens), |paragraph, (style, text)| {
+                paragraph.span(style.span(tokens, text))
             })
     }
 
@@ -408,27 +465,42 @@ pub const CODE: TextStyle = TextStyle {
     mono: true,
 };
 
-/// The monospace family: Adwaita Mono, the shell's own, or the fontconfig
-/// monospace default when Adwaita Mono is not installed.
-static MONO_FAMILY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    if !crate::theme::font_files("Adwaita Mono", 1).is_empty() {
-        return "Adwaita Mono".to_string();
-    }
-    std::process::Command::new("fc-match")
-        .args(["-f", "%{family}", "monospace"])
-        .output()
-        .ok()
-        .and_then(|output| {
-            let text = String::from_utf8_lossy(&output.stdout).into_owned();
-            text.split(',').next().map(|name| name.trim().to_string())
-        })
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "monospace".to_string())
-});
-
-/// The monospace family name, for [`TextStyle::mono`] text.
+/// The monospace family name, for [`TextStyle::mono`] text: Adwaita Mono, the shell's own, or the fontconfig monospace default when
+/// Adwaita Mono is not installed.
 pub fn mono_family() -> &'static str {
-    MONO_FAMILY.as_str()
+    static FAMILY: crate::computed::Computed<String> = crate::computed::Computed::new();
+    FAMILY.get_or_compute(|| {
+        if !crate::theme::font_files("Adwaita Mono", 1).is_empty() {
+            return "Adwaita Mono".to_string();
+        }
+        std::process::Command::new("fc-match")
+            .args(["-f", "%{family}", "monospace"])
+            .output()
+            .ok()
+            .and_then(|output| {
+                let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                text.split(',').next().map(|name| name.trim().to_string())
+            })
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "monospace".to_string())
+    })
+}
+
+/// A paragraph of a document the reader scales, such as a file preview of text, Markdown or mail. `size` is a
+/// run-time number of pixels (the base size times the reader's zoom, a heading's multiple of it), not a design size,
+/// so it is passed here and no [`TextStyle`] names it. `ink` comes from a token, read by the caller.
+pub fn document_paragraph(size: f32, ink: Color) -> Paragraph {
+    paragraph().color(ink).font_size(size)
+}
+
+/// A run of text of a document, at a run-time `size` in `ink`, as [`document_paragraph`] sets its paragraph.
+pub fn document_span(text: impl Into<String>, size: f32, ink: Color) -> Span<'static> {
+    Span::new(text.into()).color(ink).font_size(size)
+}
+
+/// `span` in the bold weight.
+pub fn bold_span(span: Span<'static>) -> Span<'static> {
+    span.font_weight(FontWeight::BOLD)
 }
 
 /// A single line of text in a style, for a component that has no tokens.

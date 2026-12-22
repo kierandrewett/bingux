@@ -42,6 +42,11 @@ struct Seen {
     due: Option<Instant>,
     /// The next render burns this much CPU time first, as a slow paint would.
     spin: Option<Duration>,
+    /// Each time the content was told where its node is: the node, the output's connector, the node's origin, the number of
+    /// paints so far.
+    attached: Vec<(Nid, String, (f64, f64), usize)>,
+    /// The next tick panics.
+    panic_in_tick: bool,
 }
 
 struct Probe {
@@ -83,7 +88,12 @@ impl Content for Probe {
     }
 
     fn tick(&mut self, _now: Instant) {
-        self.seen.borrow_mut().ticks += 1;
+        let panic = {
+            let mut seen = self.seen.borrow_mut();
+            seen.ticks += 1;
+            std::mem::take(&mut seen.panic_in_tick)
+        };
+        assert!(!panic, "the probe was told to panic in its tick");
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -126,6 +136,17 @@ impl Content for Probe {
             .borrow_mut()
             .ended
             .push((property.to_owned(), completed));
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        let mut seen = self.seen.borrow_mut();
+        let renders = seen.renders;
+        seen.attached.push((
+            attach.node,
+            attach.output.connector.clone(),
+            attach.origin,
+            renders,
+        ));
     }
 }
 
@@ -1165,6 +1186,47 @@ fn a_popup_that_opens_whole_and_has_no_fade_out_closes_at_once() {
 }
 
 #[test]
+fn the_layer_of_the_last_popup_is_destroyed_whole_so_that_no_late_report_can_name_the_next_layers_node()
+ {
+    // The compositor gives the ids of destroyed nodes to the nodes made next, and it reports a child that left with its parent
+    // only later. A catcher destroyed only with its group would be reported gone after the next popup's layer had taken its
+    // id, and the host would close that layer's popups: a history opened again just after it closed never heard Escape. So the
+    // host destroys the catcher itself, which makes the stage forget it, and then the group.
+    let motion = PopupMotion {
+        seconds: 0.0,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: Some((0.0, Curve::OutCubic)),
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (id, _) = popups.open();
+    let rig = &mut popups.rig;
+    let catcher = rig.node("bingux-popups-catcher DP-1");
+    let group = rig.node("bingux-popups DP-1");
+    rig.comp.clear_sent();
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    let destroyed: Vec<u64> = rig
+        .comp
+        .ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            TxOp::Destroy { node } => Some(node),
+            _ => None,
+        })
+        .collect();
+    let at = |node: Nid| destroyed.iter().position(|destroyed| *destroyed == node.0);
+    assert!(
+        at(catcher).is_some() && at(group).is_some(),
+        "both the catcher and the group were destroyed by the host: {destroyed:?}"
+    );
+    assert!(at(catcher) < at(group), "the catcher first");
+}
+
+#[test]
 fn a_closing_popup_is_removed_at_its_deadline_if_the_compositor_never_says_it_ended() {
     let motion = PopupMotion {
         seconds: 0.1,
@@ -1283,6 +1345,33 @@ fn a_request_queued_outside_a_turn_asks_for_one_turn() {
         2,
         "and a later request asks again"
     );
+}
+
+#[test]
+fn a_popup_content_is_told_where_its_node_is_once_before_its_first_paint() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let id = rig.shell.handle().open_popup(
+        PopupSpec::new("menu", Rect::new(40.0, 30.0, 50.0, 20.0), (100.0, 100.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    rig.start();
+    rig.turn();
+    let node = rig.shell.popup_node(id).expect("the popup's node");
+    {
+        let seen = seen.borrow();
+        assert_eq!(seen.attached.len(), 1, "told once: {:?}", seen.attached);
+        let (told, connector, origin, paints) = &seen.attached[0];
+        assert_eq!(*told, node, "the popup's own buffer node");
+        assert_eq!(connector, "DP-1");
+        let (x, y, _, _) = rect_of(&rig, node);
+        assert_eq!(*origin, (x, y), "where its node's top left is");
+        assert_eq!(*paints, 0, "before the first paint");
+        assert!(seen.renders > 0, "and then it painted");
+    }
+    rig.advance(Duration::from_millis(100));
+    assert_eq!(seen.borrow().attached.len(), 1, "never told again");
+    assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
 #[test]
@@ -1448,6 +1537,46 @@ fn a_content_woken_from_another_thread_is_ticked_without_any_input() {
         ticks + 1,
         "the next turn gave the content its frame"
     );
+}
+
+#[test]
+fn a_panic_in_a_contents_turn_leaves_the_shell_able_to_ask_for_the_next_turn() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&asked);
+    rig.shell.set_notify(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    let handle = rig.shell.handle();
+
+    // A callback of a plugin asks for a repaint; the turn that serves it panics in the content, as a plugin's callback may.
+    seen.borrow_mut().panic_in_tick = true;
+    handle.repaint(bar);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "the first ask reached the plugin thread"
+    );
+    let now = rig.now;
+    let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rig.shell.pump(now)));
+    assert!(
+        turn.is_err(),
+        "the panic left the turn (the compositor's callback guard catches it)"
+    );
+
+    handle.repaint(bar);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "a request queued after the panic asks for a turn again: the turn that panicked cleared the flag of the ask"
+    );
+    rig.turn();
+    assert!(seen.borrow().renders > 0, "and the next turn runs");
 }
 
 #[test]

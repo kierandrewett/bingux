@@ -89,6 +89,7 @@ pub fn symbolic_icon(name: impl Into<String>) -> SymbolicIcon {
         size: IconSize::Control,
         paint: paint(DeskPaint::Text),
         colour: None,
+        edge: None,
     }
 }
 
@@ -99,6 +100,7 @@ pub struct SymbolicIcon {
     size: IconSize,
     paint: Paint,
     colour: Option<Color>,
+    edge: Option<f32>,
 }
 
 impl SymbolicIcon {
@@ -111,6 +113,12 @@ impl SymbolicIcon {
     /// The tint, as a token. The default is `Theme.text`.
     pub fn paint(mut self, paint: Paint) -> Self {
         self.paint = paint;
+        self
+    }
+
+    /// The side of the square in logical pixels, when it is none of the steps: a launcher row's 20, 46 or 50 px glyph.
+    pub fn edge(mut self, edge: f32) -> Self {
+        self.edge = Some(edge);
         self
     }
 
@@ -128,7 +136,7 @@ impl Component for SymbolicIcon {
         let bytes = symbolic_bytes(&self.name)
             .or_else(|| symbolic_bytes(FALLBACK))
             .unwrap_or(&[]);
-        let edge = self.size.px();
+        let edge = self.edge.unwrap_or_else(|| self.size.px());
         crate::icons::off_thread(
             SvgViewer::new(ImageSource::from((bytes.as_ptr() as usize, bytes)))
                 .width(Size::px(edge))

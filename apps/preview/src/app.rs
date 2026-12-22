@@ -762,13 +762,9 @@ struct MenuActions {
     show_in_files: EventHandler<()>,
 }
 
-fn item(label: impl Into<String>, shortcut: Option<&str>, on_press: &EventHandler<()>) -> MenuItem {
+fn item(label: impl Into<String>, on_press: &EventHandler<()>) -> MenuItem {
     let on_press = on_press.clone();
-    let item = menu_item(label, move |_| on_press.call(()));
-    match shortcut {
-        Some(shortcut) => item.shortcut(shortcut),
-        None => item,
-    }
+    menu_item(label, move |_| on_press.call(()))
 }
 
 fn main_menu(
@@ -777,7 +773,7 @@ fn main_menu(
     zoom: ZoomHandle,
     overlays: Overlays,
 ) -> Vec<MenuItem> {
-    let mut items = vec![item(copy::menu_open(), Some("Ctrl+O"), &actions.open)];
+    let mut items = vec![item(copy::menu_open(), &actions.open).shortcut("Ctrl+O")];
     if let Some(path) = &state.current {
         let mime = bingux_files::mime::for_name(
             &path
@@ -794,31 +790,21 @@ fn main_menu(
             with = with.disabled();
         }
         items.push(with);
-        items.push(item(
-            copy::menu_show_in_files(),
-            None,
-            &actions.show_in_files,
-        ));
+        items.push(item(copy::menu_show_in_files(), &actions.show_in_files));
         items.push(menu_separator());
     }
     if state.picture {
-        let mut copy_item = item(
-            copy::menu_copy_picture(),
-            Some("Ctrl+C"),
-            &actions.copy_picture,
-        );
-        let mut save_item = item(
-            copy::menu_save_copy(),
-            Some("Ctrl+Shift+S"),
-            &actions.save_copy,
-        );
+        let mut copy_item =
+            item(copy::menu_copy_picture(), &actions.copy_picture).shortcut("Ctrl+C");
+        let mut save_item =
+            item(copy::menu_save_copy(), &actions.save_copy).shortcut("Ctrl+Shift+S");
         if !state.copyable {
             copy_item = copy_item.disabled();
             save_item = save_item.disabled();
         }
         items.push(copy_item);
         items.push(save_item);
-        let mut crop_item = item(copy::menu_crop(), Some("C"), &actions.crop);
+        let mut crop_item = item(copy::menu_crop(), &actions.crop).shortcut("C");
         if !state.can_crop {
             crop_item = crop_item.disabled();
         }
@@ -841,34 +827,36 @@ fn main_menu(
         items.push(menu_item(copy::menu_fit(), move |_| zoom.fit()).shortcut("0"));
         items.push(menu_item(copy::menu_actual_size(), move |_| zoom.actual_size()).shortcut("1"));
         if state.can_slideshow {
-            items.push(item(
-                if state.slideshow {
-                    copy::menu_stop_slideshow()
-                } else {
-                    copy::menu_slideshow()
-                },
-                Some("S"),
-                &actions.slideshow,
-            ));
+            items.push(
+                item(
+                    if state.slideshow {
+                        copy::menu_stop_slideshow()
+                    } else {
+                        copy::menu_slideshow()
+                    },
+                    &actions.slideshow,
+                )
+                .shortcut("S"),
+            );
         }
         items.push(menu_separator());
     }
     if state.current.is_some() {
-        items.push(item(
-            if state.full {
-                copy::menu_leave_full_screen()
-            } else {
-                copy::menu_full_screen()
-            },
-            Some("F11"),
-            &actions.full_screen,
-        ));
-        let mut trash = item(
-            copy::menu_trash(),
-            if state.picture { Some("Delete") } else { None },
-            &actions.trash,
-        )
-        .destructive();
+        items.push(
+            item(
+                if state.full {
+                    copy::menu_leave_full_screen()
+                } else {
+                    copy::menu_full_screen()
+                },
+                &actions.full_screen,
+            )
+            .shortcut("F11"),
+        );
+        let mut trash = item(copy::menu_trash(), &actions.trash).destructive();
+        if state.picture {
+            trash = trash.shortcut("Delete");
+        }
         // A folder is not moved to the Trash from a viewer.
         if !state.can_trash {
             trash = trash.disabled();
@@ -876,7 +864,7 @@ fn main_menu(
         items.push(trash);
     }
     if state.can_undo {
-        items.push(item(copy::menu_undo(), Some("Ctrl+Z"), &actions.undo));
+        items.push(item(copy::menu_undo(), &actions.undo).shortcut("Ctrl+Z"));
     }
     items.push(menu_separator());
     items.push(menu_item(copy::menu_shortcuts(), move |_| {

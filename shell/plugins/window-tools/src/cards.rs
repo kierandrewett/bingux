@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, chrome_look};
 use bingux_shell_host::{
-    Caps, Content, Curve, Damage, Frame, Handle, Input, OutputInfo, PopupId, PopupMotion,
+    Attach, Caps, Content, Curve, Damage, Frame, Handle, Input, OutputInfo, PopupId, PopupMotion,
     PopupSpec, Rect, Waker,
 };
 use bingux_ui::desktop::{PopupChrome, desktop_scope, flat_desktop_scope};
@@ -106,6 +106,10 @@ impl Content for Measured {
         damage
     }
 
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
+    }
+
     fn set_waker(&mut self, waker: Waker) {
         self.inner.set_waker(waker);
     }
@@ -130,12 +134,7 @@ pub fn open(
     build: impl Fn(Rc<dyn Fn((f32, f32))>) -> Element + 'static,
 ) -> PopupId {
     let Card { kind, place, name } = card;
-    let tokens = card_tokens(caps);
     let flat = !caps.program;
-    let chrome = match kind {
-        Kind::Dialog | Kind::Hint => PopupChrome::dialog(&tokens),
-        Kind::Label => PopupChrome::display_label(&tokens),
-    };
     let reduced = flat || caps.reduced_motion;
     let mut appearance = Appearance::default();
     appearance.reduced_motion |= reduced;
@@ -145,7 +144,6 @@ pub fn open(
     spec.free = true;
     spec.keyboard = kind == Kind::Dialog;
     spec.close_on_escape = false;
-    spec.look = chrome_look(&chrome);
     if kind == Kind::Label && !reduced {
         spec.motion = Some(PopupMotion {
             seconds: 0.16,
@@ -168,7 +166,7 @@ pub fn open(
         let size = Rc::clone(&size);
         Rc::new(move |measured| size.set(measured))
     };
-    let root = EmbedContent::new(
+    let mut root = EmbedContent::new(
         move || {
             let card = build(Rc::clone(&report));
             if flat {
@@ -181,6 +179,15 @@ pub fn open(
         1.0,
         appearance,
     );
+    // The chrome follows the desktop's scheme and accent while the card is up.
+    root.follow_look(move |appearance, caps| {
+        let tokens = card_tokens(appearance, caps);
+        chrome_look(&match kind {
+            Kind::Dialog | Kind::Hint => PopupChrome::dialog(&tokens),
+            Kind::Label => PopupChrome::display_label(&tokens),
+        })
+    });
+    spec.look = root.look(caps);
     let content = Measured {
         inner: root,
         size: Rc::clone(&size),

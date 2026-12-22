@@ -1,0 +1,193 @@
+{
+  "fi": [
+    {
+      "resultId": "r27",
+      "desktopId": "bingux-files.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Files",
+      "subtitle": "Browse and organise files and folders",
+      "icon": "bingux-files",
+      "score": 0.94
+    },
+    {
+      "resultId": "r28",
+      "desktopId": "bingux-preview.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Preview",
+      "subtitle": "Look at almost any file",
+      "icon": "bingux-preview",
+      "score": 0.7153714285714285
+    },
+    {
+      "resultId": "r29",
+      "desktopId": "bingux-text-editor.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Text Editor",
+      "subtitle": "Edit text files and code",
+      "icon": "bingux-text-editor",
+      "score": 0.7115148936170212
+    },
+    {
+      "resultId": "r30",
+      "desktopId": "display-im7.q16.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "ImageMagick (color depth=q16)",
+      "subtitle": "Display and edit image files",
+      "icon": "display-im7.q16",
+      "score": 0.7062067415730338
+    },
+    {
+      "resultId": "r31",
+      "desktopId": "bingux-media.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Media",
+      "subtitle": "Play music and videos",
+      "icon": "bingux-media",
+      "score": 0.6910526315789474
+    },
+    {
+      "resultId": "r32",
+      "desktopId": "bingux-settings.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Settings",
+      "subtitle": "Change Bingux and system settings",
+      "icon": "bingux-settings",
+      "score": 0.6113862857142858
+    },
+    {
+      "resultId": "r33",
+      "desktopId": "bingux-calculator.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Calculator",
+      "subtitle": "Calculate, convert units and currencies, and work in binary",
+      "icon": "bingux-calculator",
+      "score": 0.6027081081081082
+    },
+    {
+      "resultId": "r34",
+      "providerId": "web",
+      "kind": "action",
+      "title": "fi",
+      "subtitle": "DuckDuckGo",
+      "icon": "duckduckgo",
+      "score": 0.1
+    }
+  ],
+  "2+2": [
+    {
+      "resultId": "r35",
+      "providerId": "calculation",
+      "kind": "calculation",
+      "title": "4",
+      "subtitle": "2+2",
+      "icon": "accessories-calculator",
+      "score": 1.0
+    },
+    {
+      "resultId": "r36",
+      "providerId": "web",
+      "kind": "action",
+      "title": "2+2",
+      "subtitle": "DuckDuckGo",
+      "icon": "duckduckgo",
+      "score": 0.1
+    }
+  ],
+  "notes": [
+    {
+      "resultId": "r37",
+      "providerId": "files",
+      "kind": "file",
+      "title": "notes.txt",
+      "subtitle": "{home}/Documents/notes.txt",
+      "icon": "text-x-generic",
+      "score": 0.92825
+    },
+    {
+      "resultId": "r38",
+      "desktopId": "bingux-text-editor.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Text Editor",
+      "subtitle": "Edit text files and code",
+      "icon": "bingux-text-editor",
+      "score": 0.6809787234042554
+    },
+    {
+      "resultId": "r39",
+      "desktopId": "org.gtk.WidgetFactory4.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Widget Factory",
+      "subtitle": "A showcase for GTK widgets, designed for testing themes.",
+      "icon": "org.gtk.WidgetFactory4",
+      "score": 0.2800909090909091
+    },
+    {
+      "resultId": "r40",
+      "providerId": "web",
+      "kind": "action",
+      "title": "notes",
+      "subtitle": "DuckDuckGo",
+      "icon": "duckduckgo",
+      "score": 0.1
+    }
+  ],
+  "plan": [
+    {
+      "resultId": "r41",
+      "providerId": "files",
+      "kind": "file",
+      "title": "plan.md",
+      "subtitle": "{home}/Documents/plan.md",
+      "icon": "text-x-generic",
+      "score": 0.9282687999999999
+    },
+    {
+      "resultId": "r42",
+      "desktopId": "foot-server.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Foot Server",
+      "subtitle": "A wayland native terminal emulator (server)",
+      "icon": "foot",
+      "score": 0.2652
+    },
+    {
+      "resultId": "r43",
+      "desktopId": "foot.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Foot",
+      "subtitle": "A wayland native terminal emulator",
+      "icon": "foot",
+      "score": 0.2652
+    },
+    {
+      "resultId": "r44",
+      "desktopId": "footclient.desktop",
+      "providerId": "applications",
+      "kind": "application",
+      "title": "Foot Client",
+      "subtitle": "A wayland native terminal emulator (client)",
+      "icon": "foot",
+      "score": 0.2652
+    },
+    {
+      "resultId": "r45",
+      "providerId": "web",
+      "kind": "action",
+      "title": "plan",
+      "subtitle": "DuckDuckGo",
+      "icon": "duckduckgo",
+      "score": 0.1
+    }
+  ]
+}

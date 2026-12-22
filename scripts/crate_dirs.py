@@ -53,7 +53,6 @@ CRATE_DIRS = {
     "bingux-quickshell": "shell/quickshell-patches",
     "bingux-qmltermwidget": "shell/qmltermwidget",
     "binguxctl": "tools/binguxctl",
-    "bingux-inventory": "tools/inventory",
     "vendor": "vendor",
 }
 

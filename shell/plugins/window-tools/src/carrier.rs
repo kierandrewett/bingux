@@ -12,15 +12,15 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
 use bingux_shell_host::{
     Attach, Caps, Content, Curve, Damage, Frame, Input, Nid, OutputInfo, PopupMotion, Waker,
 };
 use bingux_ui::desktop::{DeskMenuAt, desk_menu, desk_menu_item, desk_menu_separator};
+use bingux_ui::embed::PointerButton;
 use bingux_ui::embed::view::{
     Component, ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, rect,
 };
-use bingux_ui::embed::{Appearance, PointerButton};
 use bingux_ui::prelude::use_overlays;
 
 use crate::rows::{Action, Row};
@@ -129,19 +129,14 @@ struct Carrier {
 
 impl Carrier {
     fn start(&mut self, caps: &Caps) {
-        let Style {
-            look,
-            appearance,
-            flat,
-            ..
-        } = card_style(&Appearance::default(), caps);
+        let Style { appearance, flat } = card_style(caps);
         let motion = (!flat && !appearance.reduced_motion).then_some(PopupMotion {
             seconds: OPEN_SECONDS,
             curve: Curve::OutCubic,
             slide: 0.0,
             close: Some((0.12, Curve::OutCubic)),
         });
-        let popups = EmbedPopups::new(self.shared.attach.handle.clone(), look, motion);
+        let popups = EmbedPopups::new(self.shared.attach.handle.clone(), menu_look, motion);
         let menu = OpenMenu {
             request: Rc::clone(&self.request),
             output: Rc::clone(&self.output),

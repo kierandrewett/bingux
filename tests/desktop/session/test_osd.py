@@ -20,9 +20,9 @@ Differences from the QML shell that remain, each with its reason:
 * The dock and sidebar are not plugins yet, so the card sits at the default 120 px from the bottom edge whatever the dock does.
 * The outlines are node effects drawn by the compositor, so their anti-aliasing differs from Qt's by a few levels at the corners.
 * The card has no backdrop blur, as in the QML.
-* The accent and the colour scheme are read once, from the shell's defaults and the `BINGUX_COLOR_SCHEME` and `BINGUX_ACCENT` pins;
-  the QML followed GNOME's settings live. Under `prefer-dark` the accent is the QML's (#619FEA). Under `default` and `prefer-light`
-  bingux-ui draws a light card with a darker blue, where the QML stays dark with #3584E4: a decision of the desktop tokens, not of this surface.
+* The card's chrome (the fill, the outlines) is the shell's one palette in every colour scheme, as the QML's is, and the accent
+  follows GNOME's `accent-color` and `color-scheme` live as the QML's does (`test_an_unpinned_card_follows_the_desktops_accent_and_scheme`).
+  A `BINGUX_COLOR_SCHEME` or `BINGUX_ACCENT` pin in the plugin's environment wins over the settings.
 * Text is drawn in greyscale by Skia where Qt used LCD sub-pixel anti-aliasing, so a pair of shots differs in the colour fringes of
   every glyph and the strokes read a little lighter.
 """
@@ -206,6 +206,80 @@ def test_the_bar_is_the_dark_schemes_accent(start):
     x0, y0, _, _ = box
     fill = shot.pixels[y0 + 1 + 80, x0 + 1 + 100, :3].astype(int)
     assert np.abs(fill - (97, 159, 234)).max() <= 3, f"the fill is {tuple(fill)}"
+
+
+INTERFACE = "org.gnome.desktop.interface"
+
+
+def gsettings(session: Session, key: str, value: str) -> None:
+    session.run(["gsettings", "set", INTERFACE, key, value])
+
+
+def card_colours(session: Session, blank: np.ndarray):
+    """The bar's fill and the two outline pixels (the black stroke outside the card and the line inside it), middle of the left edge.
+
+    A card is asked for each time: it leaves after 1.5 s. None until a card is drawn."""
+    shot, box = card_box(session, blank, "audio-volume-medium-symbolic", "Speakers", 0.5, 1.0)
+    if box is None:
+        return None
+    x0, y0, _, y1 = box
+    middle = (y0 + y1) // 2
+    pixel = lambda x, y: tuple(int(channel) for channel in shot.pixels[y, x, :3])  # noqa: E731
+    return pixel(x0 + 1 + 100, y0 + 1 + 80), (pixel(x0, middle), pixel(x0 + 1, middle))
+
+
+def near(colour, expected, tolerance=3):
+    return all(abs(a - b) <= tolerance for a, b in zip(colour, expected, strict=True))
+
+
+def test_an_unpinned_card_follows_the_desktops_accent_and_scheme_with_no_restart(start):
+    """`Theme.qml` follows `accent-color` and `color-scheme` live. The software renderer's card follows too: it used to be given the
+    start-up appearance again when the renderer turned out to be flat, which dropped what the host had followed.
+
+    The chrome is the shell's one palette in every scheme (`Theme.qml` has one set of surfaces), so the outlines stay as they are."""
+    session = start()
+    blank = session.settled().pixels.copy()
+    gsettings(session, "color-scheme", "'default'")
+    gsettings(session, "accent-color", "'blue'")
+    session.wait_until(
+        lambda: (got := card_colours(session, blank)) and near(got[0], (53, 132, 228)),
+        30,
+        "the card to be the default scheme's blue",
+        interval=0.2,
+    )
+    default_blue = card_colours(session, blank)
+    session.screenshot("default-blue")
+    gsettings(session, "color-scheme", "'prefer-dark'")
+    session.wait_until(
+        lambda: (got := card_colours(session, blank)) and near(got[0], (97, 159, 234)),
+        30,
+        "the card to turn the dark scheme's blue",
+        interval=0.2,
+    )
+    session.screenshot("dark-blue")
+    gsettings(session, "accent-color", "'red'")
+    session.wait_until(
+        lambda: (got := card_colours(session, blank)) and got[0][0] > got[0][2] + 60,
+        30,
+        "the card to turn red",
+        interval=0.2,
+    )
+    red = card_colours(session, blank)
+    session.screenshot("dark-red")
+    assert all(near(a, b, 2) for a, b in zip(default_blue[1], red[1], strict=True)), (
+        f"the outlines are the same palette in every scheme and accent: {default_blue[1]} then {red[1]}"
+    )
+    session.log_report().assert_clean()
+
+
+def test_a_pin_in_the_environment_wins_over_the_desktops_settings(start):
+    session = start(env={"BINGUX_COLOR_SCHEME": "prefer-dark", "BINGUX_ACCENT": "blue"})
+    blank = session.settled().pixels.copy()
+    gsettings(session, "accent-color", "'red'")
+    gsettings(session, "color-scheme", "'default'")
+    time.sleep(3)
+    colours = card_colours(session, blank)
+    assert colours is not None and near(colours[0], (97, 159, 234)), f"the pinned accent holds: {colours}"
 
 
 def test_a_status_card_has_no_bar_and_a_muted_card_has_a_dim_icon(start):

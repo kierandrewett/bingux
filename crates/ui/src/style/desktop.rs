@@ -263,6 +263,10 @@ pub enum DeskMotion {
     SearchOpen,
     /// The search card closes (`Theme.searchExitMotion`, 65).
     SearchClose,
+    /// The icon of an activated launcher row grows to four times its size and fades (`SearchLaunchEffect.qml:63-82`, 260).
+    LaunchEffect,
+    /// The selection chevron of a launcher row slides in (`SearchResult.qml:438`, 230).
+    SearchEntrance,
     /// The preview pane fades (`Theme.previewMotion`, 180).
     PreviewFade,
     /// The preview opens (`Theme.previewOpenMotion`, 200).
@@ -303,6 +307,8 @@ impl DeskMotion {
             DeskMotion::NotificationStack => 320,
             DeskMotion::MediaArt => 220,
             DeskMotion::CalendarPage => 240,
+            DeskMotion::SearchEntrance => 230,
+            DeskMotion::LaunchEffect => 260,
             DeskMotion::SearchOpen => 90,
             DeskMotion::SearchClose => 65,
             DeskMotion::PreviewOpen => 200,
@@ -367,6 +373,9 @@ pub enum DeskPaint {
     Text,
     /// `ThemeQml.muted` (#b0b0b0).
     Muted,
+    /// `ThemeQml.accent`, the GNOME accent as the shell shows it (lifted towards white under
+    /// `prefer-dark`): a search match, the calculator's result, the selected row's label.
+    Accent,
     /// `ThemeQml.success` (#8ff0a4).
     Success,
     /// `ThemeQml.warning` (#f9f06b).
@@ -397,6 +406,12 @@ pub enum DeskPaint {
     SearchRowSeparator,
     /// `ThemeQml.searchSelectionOutline` (rgba 126 159 200 at 22 %).
     SearchSelectionOutline,
+    /// The viewport of the launcher's file preview on its light background (`SearchPreview.qml:256`, #f4f4f4).
+    PreviewLight,
+    /// The viewport on its dark background (#222222), and the ink drawn on the light one.
+    PreviewDark,
+    /// The sheet a page of a document is shown on in that viewport: white, as the paper is.
+    PreviewSheet,
     /// `ThemeQml.captureWindowShade` (black at 60 %).
     CaptureWindowShade,
     /// `ThemeQml.captureRegionShade` (black at 53 %).
@@ -458,6 +473,7 @@ impl DeskPaint {
             DeskPaint::Text => tokens.text,
             DeskPaint::Muted if !tokens.high_contrast => Color::from_rgb(0xb0, 0xb0, 0xb0),
             DeskPaint::Muted => tokens.muted,
+            DeskPaint::Accent => accent,
             DeskPaint::Success => Color::from_rgb(0x8f, 0xf0, 0xa4),
             DeskPaint::Warning => Color::from_rgb(0xf9, 0xf0, 0x6b),
             DeskPaint::Danger => Color::from_rgb(0xff, 0x7b, 0x63),
@@ -479,6 +495,9 @@ impl DeskPaint {
             DeskPaint::CaptureRegionShade => glass(Color::from_argb(136, 0, 0, 0), grey(0.20)),
             DeskPaint::RecordingShade => glass(Color::from_argb(51, 0, 0, 0), grey(0.20)),
             DeskPaint::CaptureHighlight => glass(accent.with_af32(0.30), popup),
+            DeskPaint::PreviewLight => Color::from_rgb(0xf4, 0xf4, 0xf4),
+            DeskPaint::PreviewDark => Color::from_rgb(0x22, 0x22, 0x22),
+            DeskPaint::PreviewSheet => Color::WHITE,
             DeskPaint::Stage => Color::from_rgb(0x2a, 0x36, 0x46),
         }
     }
@@ -631,6 +650,12 @@ pub const DESK_TEXT_MEDIUM: TextStyle = TextStyle {
 /// (`DockAppMenu.qml:459`).
 pub const DESK_CAPTION_STRONG: TextStyle = TextStyle {
     weight: FontWeight::SEMI_BOLD,
+    ..DESK_CAPTION
+};
+
+/// [`DESK_CAPTION`] at the medium weight (`Font.Medium`, 500): a notification group's counter and its toggle's label.
+pub const DESK_CAPTION_MEDIUM: TextStyle = TextStyle {
+    weight: FontWeight::MEDIUM,
     ..DESK_CAPTION
 };
 
