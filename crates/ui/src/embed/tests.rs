@@ -1102,9 +1102,10 @@ fn a_shared_value_the_host_writes_renders_the_root_again() {
     let mut root = EmbedRoot::new(
         move || {
             let on = reader.use_value();
+            let tokens = crate::surface::use_tokens();
             rect()
                 .expanded()
-                .background(if on { Color::WHITE } else { Color::BLACK })
+                .tw(&tokens, &[bg(if on { Paint::Accent } else { Paint::Bg })])
         },
         (40.0, 40.0),
         1.0,
@@ -1353,9 +1354,9 @@ mod desk_menu {
         for scale in [1.0, 2.0] {
             let root = EmbedRoot::new(
                 || {
-                    label()
-                        .text("Change Background…")
-                        .font_size(crate::style::TextSize::Md.px())
+                    let tokens = crate::surface::use_tokens();
+                    crate::style::desktop::DESK_TEXT
+                        .label(&tokens, "Change Background…")
                         .into_element()
                 },
                 (220.0, 60.0),

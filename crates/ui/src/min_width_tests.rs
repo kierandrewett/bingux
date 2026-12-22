@@ -38,7 +38,7 @@ impl Component for Probe {
         let leaf = |width: f32| {
             rect()
                 .width(Size::px(width))
-                .height(Size::px(10.0))
+                .tw(&tokens, &[h(Dim::Dot)])
                 .into_element()
         };
         rect()

@@ -312,7 +312,7 @@ fn warm_text_layout() {
         let mut builder = ParagraphBuilder::new(&style, shared.collection.clone());
         builder.push_style(&text);
         builder.add_text(
-            "Aa Bb 0123456789 % \u{2026} \u{2192} \u{65e5}\u{672c}\u{8a9e} \u{627}\u{644}",
+            "Aa Bb 0123456789% \u{2026} \u{2192} \u{65e5}\u{672c}\u{8a9e} \u{627}\u{644}",
         );
         let mut paragraph = builder.build();
         paragraph.layout(240.0);
