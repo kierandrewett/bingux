@@ -5,7 +5,7 @@
 # `libgnoblin-std.so.1`, and the box builds link them from the Gnoblin prefix (`GNOBLIN_CORE_LIB_DIR`, `GNOBLIN_STD_LIB_DIR`).
 [workspace]
 resolver = "3"
-members = ["host", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/sidebar", "plugins/switcher", "plugins/top-bar", "plugins/wallpaper", "plugins/window-tools", "tools/output", "tools/panel-peer", "tools/tray-item", "../tests/desktop/plugins/panel-emitter"]
+members = ["host", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/search", "plugins/sidebar", "plugins/switcher", "plugins/top-bar", "plugins/wallpaper", "plugins/window-tools", "tools/output", "tools/panel-peer", "tools/tray-item", "../tests/desktop/plugins/panel-emitter"]
 
 [workspace.package]
 version = "0.1.0"

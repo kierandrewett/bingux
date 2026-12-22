@@ -43,6 +43,9 @@ struct Seen {
     due: Option<Instant>,
     /// The next render burns this much CPU time first, as a slow paint would.
     spin: Option<Duration>,
+    /// Each time the content was told where its node is: the node, the output's connector, the node's origin, the number of
+    /// paints so far.
+    attached: Vec<(Nid, String, (f64, f64), usize)>,
 }
 
 struct Probe {
@@ -131,6 +134,17 @@ impl Content for Probe {
             .borrow_mut()
             .ended
             .push((property.to_owned(), completed));
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        let mut seen = self.seen.borrow_mut();
+        let renders = seen.renders;
+        seen.attached.push((
+            attach.node,
+            attach.output.connector.clone(),
+            attach.origin,
+            renders,
+        ));
     }
 }
 
@@ -1456,6 +1470,33 @@ fn a_request_queued_outside_a_turn_asks_for_one_turn() {
         2,
         "and a later request asks again"
     );
+}
+
+#[test]
+fn a_popup_content_is_told_where_its_node_is_once_before_its_first_paint() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let id = rig.shell.handle().open_popup(
+        PopupSpec::new("menu", Rect::new(40.0, 30.0, 50.0, 20.0), (100.0, 100.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    rig.start();
+    rig.turn();
+    let node = rig.shell.popup_node(id).expect("the popup's node");
+    {
+        let seen = seen.borrow();
+        assert_eq!(seen.attached.len(), 1, "told once: {:?}", seen.attached);
+        let (told, connector, origin, paints) = &seen.attached[0];
+        assert_eq!(*told, node, "the popup's own buffer node");
+        assert_eq!(connector, "DP-1");
+        let (x, y, _, _) = rect_of(&rig, node);
+        assert_eq!(*origin, (x, y), "where its node's top left is");
+        assert_eq!(*paints, 0, "before the first paint");
+        assert!(seen.renders > 0, "and then it painted");
+    }
+    rig.advance(Duration::from_millis(100));
+    assert_eq!(seen.borrow().attached.len(), 1, "never told again");
+    assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
 #[test]

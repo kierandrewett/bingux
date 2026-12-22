@@ -401,6 +401,7 @@ pub fn app_icon(name: impl Into<String>, size: IconSize) -> AppIcon {
     AppIcon {
         name: name.into(),
         size,
+        edge: None,
     }
 }
 
@@ -408,12 +409,22 @@ pub fn app_icon(name: impl Into<String>, size: IconSize) -> AppIcon {
 pub struct AppIcon {
     name: String,
     size: IconSize,
+    edge: Option<f32>,
+}
+
+impl AppIcon {
+    /// Draw the icon in a square of `edge` logical pixels instead of the size token's, for a row whose
+    /// icon slot is not one of the steps (a launcher result's 34 px).
+    pub fn edge(mut self, edge: f32) -> Self {
+        self.edge = Some(edge);
+        self
+    }
 }
 
 impl Component for AppIcon {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let size = self.size.px();
+        let size = self.edge.unwrap_or_else(|| self.size.px());
         // Ask for twice the size so the icon stays sharp on a HiDPI output.
         let found = use_resolved(&self.name, (size * 2.0).ceil() as u32);
         let found = if slot_of(&self.name, &found) == IconSlot::Generic {

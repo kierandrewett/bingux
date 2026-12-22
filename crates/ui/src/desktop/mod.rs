@@ -32,6 +32,7 @@ mod control;
 mod count;
 mod dialog;
 mod graph;
+mod icon_burst;
 mod label;
 mod marquee;
 pub(crate) mod menu;
@@ -39,9 +40,14 @@ mod notification;
 mod notification_history;
 mod osd;
 mod popup;
+mod rich_text;
 mod scope;
+mod search_input;
+mod search_preview;
+mod search_row;
 mod slider;
 mod spinner;
+mod state_message;
 mod status;
 mod switcher;
 mod symbolic;
@@ -66,8 +72,9 @@ pub use graph::{
     GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
     metric_graph, rate_maximum,
 };
+pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
-pub use marquee::{MarqueeText, marquee_text};
+pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
@@ -81,8 +88,18 @@ pub use notification_history::{HistoryGroup, NotificationHistory, notification_h
 pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
+pub use search_input::{
+    FieldAction, FieldReading, INPUT_TEXT, SearchInput, TEXT_LEFT, input_height, search_input,
+};
+pub use search_preview::{
+    DbView, PaneAction, PaneBody, PaneFact, PanePage, PaneView, PreviewPane, search_preview,
+};
+pub use search_row::{
+    CARD_INSET, EDGE_INSET, PREVIEW_RESERVE, RowIcon, RowKind, RowPreview, SearchRow, search_row,
+};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use spinner::{DeskSpinner, desk_spinner};
+pub use state_message::{STATE_MESSAGE_INSET, StateMessage, StateTone, state_message};
 pub use status::{
     ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,
     activity_indicator_width, notification_badge, status_indicator,

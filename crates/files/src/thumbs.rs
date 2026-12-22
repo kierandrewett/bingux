@@ -3,7 +3,8 @@
 //!
 //! This module only **looks things up**. It decodes nothing and makes
 //! nothing: a file manager thumbnailer (or the GNOME one that fills
-//! `~/.cache/thumbnails`) does that. A lookup costs one `open` per cache
+//! `~/.cache/thumbnails`) does that; [`crate::thumbnailer`] runs the
+//! thumbnailer programs for a caller that wants one made. A lookup costs one `open` per cache
 //! folder it tries and never touches the file it is looking for, so it is
 //! cheap for every visible row, even on a network mount: the caller brings
 //! the modified time it already has.
@@ -53,7 +54,7 @@ impl Bucket {
     }
 
     /// The cache folder's name.
-    fn folder(self) -> &'static str {
+    pub(crate) fn folder(self) -> &'static str {
         match self {
             Bucket::Normal => "normal",
             Bucket::Large => "large",
@@ -213,7 +214,7 @@ fn matches(path: &Path, modified: Option<SystemTime>) -> bool {
 // ---- the cache ----------------------------------------------------------------
 
 /// `$XDG_CACHE_HOME/thumbnails`, else `~/.cache/thumbnails`.
-fn cache_root() -> Option<PathBuf> {
+pub(crate) fn cache_root() -> Option<PathBuf> {
     let base = match std::env::var_os("XDG_CACHE_HOME") {
         Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
         _ => {
@@ -233,7 +234,7 @@ pub fn lookup(path: &Path, modified: Option<SystemTime>, bucket: Bucket) -> Opti
     lookup_in(&cache_root()?, path, modified, bucket)
 }
 
-fn lookup_in(
+pub(crate) fn lookup_in(
     root: &Path,
     path: &Path,
     modified: Option<SystemTime>,
@@ -252,7 +253,7 @@ pub fn is_failed(path: &Path, modified: Option<SystemTime>) -> bool {
     cache_root().is_some_and(|root| is_failed_in(&root, path, modified))
 }
 
-fn is_failed_in(root: &Path, path: &Path, modified: Option<SystemTime>) -> bool {
+pub(crate) fn is_failed_in(root: &Path, path: &Path, modified: Option<SystemTime>) -> bool {
     let name = thumbnail_name(&file_uri(path));
     let Ok(programs) = std::fs::read_dir(root.join("fail")) else {
         return false;

@@ -98,6 +98,35 @@ pub fn face(
         .into()
 }
 
+/// The picture in the PNG at `png` (a thumbnail the cache holds), in a square slot `px` wide with the small corner radius of the
+/// nested box, with `fallback` shown until it is ready and when it cannot be read. For a caller that found the file in the
+/// cache itself and so does not need the lazy lookup of [`face`].
+pub(crate) fn cached_picture(
+    tokens: &crate::theme::Tokens,
+    png: PathBuf,
+    px: u16,
+    fallback: Element,
+) -> Element {
+    let edge = f32::from(px);
+    let shown = fallback.clone();
+    rect()
+        .width(Size::px(edge))
+        .height(Size::px(edge))
+        .tw(tokens, &[rounded(Radius::Mark), clip()])
+        .child(
+            ImageViewer::new(png)
+                .decode_mode(DecodeMode::Source)
+                .asset_age(KEEP)
+                .width(Size::fill())
+                .height(Size::fill())
+                .aspect_ratio(AspectRatio::Min)
+                .image_cover(ImageCover::Center)
+                .loading_placeholder(fallback)
+                .error_renderer(move |_: String| shown.clone()),
+        )
+        .into()
+}
+
 /// A picture that fills its parent, loaded lazily, with `fallback` shown
 /// until it is ready and when it cannot be loaded.
 #[derive(Clone, PartialEq)]
@@ -184,7 +213,13 @@ mod tests {
     fn a_preview_mode_decides_where_a_picture_may_come_from() {
         use bingux_files::Kind;
         let file = |name: &str| {
-            Entry::named(PathBuf::from("/x").join(name), name.to_owned(), Kind::File, false, false)
+            Entry::named(
+                PathBuf::from("/x").join(name),
+                name.to_owned(),
+                Kind::File,
+                false,
+                false,
+            )
         };
         let source = |entry: &Entry, preview: Preview| match preview {
             Preview::Off => None,
