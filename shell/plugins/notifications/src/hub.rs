@@ -116,8 +116,9 @@ struct History {
     view: Shared<HistoryView>,
     height: f64,
     closing: bool,
-    /// The host has made the popup and given it the keyboard. Until then it is only asked for: the host makes it in its next
-    /// turn, and a key pressed before that goes to whatever else has the keyboard.
+    /// The compositor has given the popup the keyboard. Until then it is only asked for: the host makes the popup in its next
+    /// turn, and the compositor answers the write that gives it the keyboard a few frames after that, so a key pressed before
+    /// goes to whatever else has the keyboard and is lost.
     ready: bool,
 }
 
@@ -1128,7 +1129,7 @@ impl Hub {
                 let dismiss_me = me.clone();
                 let ready_me = me.clone();
                 spec.hooks = Hooks {
-                    on_open: Some(Rc::new(move || {
+                    on_keyboard: Some(Rc::new(move || {
                         if let (Some(hub), Some(popup)) = (ready_me.upgrade(), ready_as.get()) {
                             hub.history_ready(popup);
                         }
@@ -1211,7 +1212,7 @@ impl Hub {
         }
     }
 
-    /// The host made the history's popup and gave it the keyboard.
+    /// The compositor gave the history's popup the keyboard (`Hooks::on_keyboard`).
     fn history_ready(&self, popup: PopupId) {
         if let Some(history) = self
             .core

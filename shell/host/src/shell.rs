@@ -178,6 +178,12 @@ pub struct WindowView {
 pub struct Hooks {
     /// Called when the popup is up.
     pub on_open: Option<Rc<dyn Fn()>>,
+    /// Called once the compositor has given the popup the keyboard: a key pressed from then on is heard by the popup. A popup
+    /// that does not take the keyboard never gets it, and nor does one that closes first or whose keyboard the compositor did
+    /// not give (the host writes the focus again, and logs it when that fails too). Taking the keyboard is a write, which waits
+    /// behind the transaction in flight and may be refused, so a key sent right after `on_open` may still reach whatever had the
+    /// keyboard before.
+    pub on_keyboard: Option<Rc<dyn Fn()>>,
     /// Called when the user dismissed it (an outside click), so the opener can close its menu. The popup is closed too.
     pub on_dismiss: Option<Rc<dyn Fn()>>,
     /// Called once the popup is gone, however it ended: its opener closed it, the user dismissed it, its output went, or the
@@ -190,6 +196,7 @@ impl std::fmt::Debug for Hooks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Hooks")
             .field("on_open", &self.on_open.is_some())
+            .field("on_keyboard", &self.on_keyboard.is_some())
             .field("on_dismiss", &self.on_dismiss.is_some())
             .field("on_close", &self.on_close.is_some())
             .finish()
@@ -705,15 +712,36 @@ struct Cards {
 enum Keyboard {
     /// The keyboard is where the user or a window left it.
     Free,
-    /// A popup's node has it; `before` is where it was, to give it back.
-    Held { before: Option<Nid>, holder: Nid },
+    /// A popup's node has it; `before` is where it was, to give it back. `answer` is what the compositor has said of the write.
+    Held {
+        before: Option<Nid>,
+        holder: Nid,
+        answer: Answer,
+    },
+}
+
+/// What the compositor has said of the write that gave a popup the keyboard. A write is a request: it waits behind the transaction
+/// in flight, and the compositor may refuse it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    /// Not answered yet. `token` names the request to the stage, and `again` counts the times the focus was written again.
+    Awaited { token: u64, again: u8 },
+    /// The seat's focus is the holder's node, as the compositor holds it.
+    Held,
+    /// The compositor did not hold the focus after the host wrote it again, or the stage could not ask.
+    Missing,
 }
 
 /// What the popups hold of the seat.
 struct Focus {
     keyboard: Keyboard,
     grab: Option<(GrabId, Nid)>,
+    /// The token of the next [`Stage::when_answered`].
+    next_token: u64,
 }
+
+/// How many times the host writes a popup's keyboard focus again when the compositor answered the write without holding it.
+const KEYBOARD_ATTEMPTS: u8 = 3;
 
 enum Deadline {
     Remove(PopupId),
@@ -776,6 +804,7 @@ impl<S: Stage> Shell<S> {
             focus: Focus {
                 keyboard: Keyboard::Free,
                 grab: None,
+                next_token: 0,
             },
             deadlines: Vec::new(),
             incarnations: BTreeMap::new(),
@@ -1036,6 +1065,7 @@ impl<S: Stage> Shell<S> {
                 }
             }
             Event::NodeGone(node) => self.node_gone(node, now),
+            Event::Answered(token) => self.keyboard_answered(token),
             Event::TrackEnded {
                 node,
                 property,
@@ -2578,10 +2608,10 @@ impl<S: Stage> Shell<S> {
                 let before = self.stage.focus();
                 self.take_keyboard(node, before);
             }
-            (Some(node), Keyboard::Held { before, holder }) if holder != node => {
+            (Some(node), Keyboard::Held { before, holder, .. }) if holder != node => {
                 self.take_keyboard(node, before)
             }
-            (None, Keyboard::Held { before, holder }) => {
+            (None, Keyboard::Held { before, holder, .. }) => {
                 let current = self.stage.focus();
                 if (current.is_none() || current == Some(holder))
                     && let Err(error) = self.stage.set_focus(before)
@@ -2622,9 +2652,11 @@ impl<S: Stage> Shell<S> {
     fn take_keyboard(&mut self, node: Nid, before: Option<Nid>) {
         match self.stage.set_focus(Some(node)) {
             Ok(()) => {
+                let answer = self.ask_answer(0);
                 self.focus.keyboard = Keyboard::Held {
                     before,
                     holder: node,
+                    answer,
                 };
                 self.input.release_keyboard();
             }
@@ -2632,6 +2664,86 @@ impl<S: Stage> Shell<S> {
                 Level::Warn,
                 &format!("shell: the keyboard could not be taken: {error}"),
             ),
+        }
+    }
+
+    /// Asks the stage to tell when the compositor has answered what was written so far, `again` times after the first write.
+    fn ask_answer(&mut self, again: u8) -> Answer {
+        let token = self.focus.next_token;
+        self.focus.next_token += 1;
+        match self.stage.when_answered(token) {
+            Ok(()) => Answer::Awaited { token, again },
+            Err(error) => {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: the answer to the keyboard cannot be waited for: {error}"),
+                );
+                Answer::Missing
+            }
+        }
+    }
+
+    /// The compositor answered everything written up to the request `token`. If that was the write that gave a popup the
+    /// keyboard and the seat's focus is the popup's node, the popup is told; if the compositor did not keep the focus, the host
+    /// writes it again.
+    fn keyboard_answered(&mut self, token: u64) {
+        let Keyboard::Held {
+            before,
+            holder,
+            answer:
+                Answer::Awaited {
+                    token: asked,
+                    again,
+                },
+        } = self.focus.keyboard
+        else {
+            return;
+        };
+        if asked != token {
+            return;
+        }
+        let focus = self.stage.focus();
+        let answer = if focus == Some(holder) {
+            Answer::Held
+        } else if again < KEYBOARD_ATTEMPTS {
+            self.log(
+                Level::Warn,
+                &format!("shell: the compositor did not keep the keyboard on node {}; it is written again", holder.0),
+            );
+            match self.stage.set_focus(Some(holder)) {
+                Ok(()) => self.ask_answer(again + 1),
+                Err(error) => {
+                    self.log(
+                        Level::Warn,
+                        &format!("shell: the keyboard could not be taken again: {error}"),
+                    );
+                    Answer::Missing
+                }
+            }
+        } else {
+            self.log(
+                Level::Warn,
+                &format!(
+                    "shell: the compositor did not give the keyboard to node {}",
+                    holder.0
+                ),
+            );
+            Answer::Missing
+        };
+        self.focus.keyboard = Keyboard::Held {
+            before,
+            holder,
+            answer,
+        };
+        if answer == Answer::Held {
+            let hook = self
+                .popups
+                .iter()
+                .find(|p| p.node == holder && p.is_open())
+                .and_then(|p| p.spec.hooks.on_keyboard.clone());
+            if let Some(hook) = hook {
+                hook();
+            }
         }
     }
 
