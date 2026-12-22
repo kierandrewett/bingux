@@ -64,6 +64,8 @@
 mod core;
 mod damage;
 mod keys;
+#[cfg(all(test, feature = "testing"))]
+mod layer_tests;
 mod popup;
 mod shared;
 #[cfg(all(test, feature = "testing"))]
