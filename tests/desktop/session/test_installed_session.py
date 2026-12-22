@@ -11,7 +11,11 @@ with real input and looks at the screen:
 * Alt+Tab with two windows opens the switcher's strip, and letting go of Alt closes it;
 * a notification on the bus shows a toast at the top right, and closing it takes the toast away;
 * `osd::show` draws the card at the bottom;
-* Alt+Space opens the window menu on the focused window, and Escape closes it.
+* Alt+Space opens the window menu on the focused window, and Escape closes it;
+* the programs the plugins start are found from where the plugins are installed: the session sets none of
+  `BINGUX_HELPER_DIR`, `BINGUX_AUDIO_METER` or `BINGUX_SETTINGS_BIN`, and the search preview's worker, the switcher's sound
+  meter and Settings (from the desktop menu) all run from the installed prefix;
+* the volume keys make the bundled `media-keys` plugin run `wpctl`.
 
 It needs an install made for the purpose. Install into a scratch prefix with a scratch config directory, then name both:
 
@@ -64,44 +68,60 @@ def installed():
 
 
 @pytest.fixture
-def session(request, plugin_stack, artifact_root, installed):
+def start(request, plugin_stack, artifact_root, installed):
+    """A function that starts the installed session, with extra environment if a test needs it; every session is stopped after."""
     prefix, gnoblin = installed
     if plugin_stack.bingux_prefix is None or plugin_stack.bingux_prefix.resolve() != prefix.resolve():
         pytest.skip("BINGUX_TEST_PREFIX must be the installed prefix, so the sandbox can read the installed libraries")
-    # The session's home gets the files the installer wrote, by value: `config.kdl` as it is, and what `conf.d/bingux.kdl` links to.
-    files = {
-        ".config/gnoblin/config.kdl": (gnoblin / "config.kdl").read_text(),
-        ".config/gnoblin/conf.d/bingux.kdl": (gnoblin / "conf.d/bingux.kdl").read_text(),
-    }
-    # A test session has no GPU: the one line the harness adds to the installed file is the renderer, after its include.
-    renderer = request.config.getoption("--renderer")
-    files[".config/gnoblin/config.kdl"] += f'\ncompositor {{\n    renderer "{renderer}"\n}}\n'
-    started = Session(
-        plugin_stack,
-        artifact_root / f"installed-{request.node.name}",
-        name="installed",
-        gpu=request.config.getoption("--gpu"),
-        desktop="plugins",
-        config=SessionConfig(renderer=renderer),
-        services=(),
-        # The plugins live in the compositor's process and find the programs they start (the preview worker's scripts, the sound
-        # meter, Settings) by these variables, or on PATH. The install does not set them for a login: here the session's
-        # environment names the installed copies, as a launcher script would.
-        env={
-            "BINGUX_REDUCED_MOTION": "1",
-            "BINGUX_HELPER_DIR": str(prefix / "libexec/bingux/shell"),
-            "BINGUX_AUDIO_METER": str(prefix / "bin/bingux-audio-meter"),
-            "BINGUX_SETTINGS_BIN": str(prefix / "bin/bingux-settings"),
-        },
-        # An existing user: the first-login card never shows over what the test looks at.
-        home_files={**files, ".config/bingux/bingux.toml": "[desktop]\n"},
-    )
-    try:
+    sessions: list[Session] = []
+
+    def start(env: dict[str, str] | None = None, audio: bool = False) -> Session:
+        # The session's home gets the files the installer wrote, by value: `config.kdl` as it is, and what `conf.d/bingux.kdl`
+        # links to.
+        files = {
+            ".config/gnoblin/config.kdl": (gnoblin / "config.kdl").read_text(),
+            ".config/gnoblin/conf.d/bingux.kdl": (gnoblin / "conf.d/bingux.kdl").read_text(),
+        }
+        # A test session has no GPU: the one line the harness adds to the installed file is the renderer, after its include.
+        renderer = request.config.getoption("--renderer")
+        files[".config/gnoblin/config.kdl"] += f'\ncompositor {{\n    renderer "{renderer}"\n}}\n'
+        started = Session(
+            plugin_stack,
+            artifact_root / f"installed-{request.node.name}",
+            name="installed",
+            gpu=request.config.getoption("--gpu"),
+            desktop="plugins",
+            config=SessionConfig(renderer=renderer),
+            services=(),
+            audio=audio,
+            # Only what a login gives the compositor: no BINGUX_* variable names a helper, and PATH has no folder of the install
+            # (the harness would put `<prefix>/bin` on it and name Settings itself; an empty variable is not set), so the plugins find
+            # the programs they start from the `prefix` of their blocks.
+            env={
+                "BINGUX_REDUCED_MOTION": "1",
+                "BINGUX_SETTINGS_BIN": "",
+                "BINGUX_HELPER_DIR": "",
+                "BINGUX_HELPER_BIN": "",
+                "BINGUX_AUDIO_METER": "",
+                "PATH": f"{plugin_stack.gnoblin_prefix}/bin:/tmp/bin:/usr/local/bin:/usr/bin",
+                **(env or {}),
+            },
+            # An existing user: the first-login card never shows over what the test looks at.
+            home_files={**files, ".config/bingux/bingux.toml": "[desktop]\n"},
+        )
+        sessions.append(started)
         started.start()
-        yield started
-    finally:
+        return started
+
+    yield start
+    for started in sessions:
         started.stop()
         assert not started.leftover, f"processes left in the session's PID namespace: {started.leftover}"
+
+
+@pytest.fixture
+def session(start):
+    return start()
 
 
 def rows(session: Session) -> dict[str, dict]:
@@ -216,6 +236,7 @@ def test_each_surface_shows_and_answers_real_input(session, installed):
         )
         time.sleep(0.5)
     with_windows = session.settled()
+    session.screenshot("installed-windows")
     centre = region(session, 0.2, 0.3, 0.8, 0.7)
     session.key_down("Alt_L")
     session.key_tap("Tab")
@@ -241,3 +262,112 @@ def test_each_surface_shows_and_answers_real_input(session, installed):
     )
     assert focused["title"] in ("one", "two")
     session.log_report().assert_clean()
+
+
+def running(session: Session, needle: str) -> str:
+    """The command lines in the session's PID namespace that contain `needle`."""
+    return session.run(["pgrep", "-af", needle], check=False).stdout
+
+
+def write_program(path: Path, body: str) -> None:
+    """Replaces an installed program of the scratch install with a script, so the test sees that and how it was started."""
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+
+
+def test_the_programs_the_plugins_start_are_found_from_the_install_with_no_environment(start, installed):
+    prefix, _ = installed
+    # A test install holds placeholders (or, for the preview worker, a script that needs Python modules the box lacks); these
+    # record that they were started and with what. The sandbox's /tmp is the session root's `tmp`.
+    write_program(prefix / "bin/bingux-settings", 'echo "settings $*" > /tmp/settings-called')
+    write_program(prefix / "bin/bingux-audio-meter", 'echo "meter $*" > /tmp/meter-called; exec sleep 600')
+    helper = prefix / "libexec/bingux/shell/preview-document.py"
+    helper.write_text(
+        "import sys, time\nopen('/tmp/preview-called', 'w').write(' '.join(sys.argv[1:]))\ntime.sleep(600)\n"
+    )
+    helper.chmod(0o755)
+    session = start()
+    session.wait_until(
+        lambda: all(rows(session).get(name, {}).get("state") == "running" for name in PLUGINS),
+        60,
+        "every plugin to run",
+    )
+    time.sleep(2.0)
+    tmp = session.root / "tmp"
+
+    # The search preview's worker starts with the plugin, from the installed helper folder, as `python3 -u SCRIPT serve`.
+    session.wait_until((tmp / "preview-called").exists, 20, "the preview worker to start from the installed helpers")
+
+    # Settings, from the desktop menu: right click on the bare desktop, the second row, Return.
+    _, _, width, height = session.size
+    session.click(int(width * 0.6), int(height * 0.6), button="right")
+    time.sleep(0.8)
+    session.key("Down")
+    session.key("Down")
+    session.key("Return")
+    session.wait_until((tmp / "settings-called").exists, 10, "Settings to start from the desktop menu")
+    assert (tmp / "settings-called").read_text().strip() == "settings"
+
+    # The sound meter: the switcher starts it, from the installed copy, when it has windows to badge.
+    for title in ("one", "two"):
+        session.launch(["foot", "-T", title, "-a", title, "-W", "50x14"], title=title)
+        session.wait_until(
+            lambda title=title: any(w["title"] == title and w.get("focused") for w in session.windows()),
+            10,
+            f"{title} to take focus",
+        )
+    session.key_down("Alt_L")
+    session.key_tap("Tab")
+    session.wait_until((tmp / "meter-called").exists, 20, "the sound meter to start from the installed copy")
+    session.key_up("Alt_L", settle=0.3)
+    session.log_report().assert_clean()
+
+
+def test_the_volume_keys_reach_the_media_keys_plugin_of_the_installed_session(start, installed):
+    """A real press of the volume keys makes the bundled `media-keys` plugin run `wpctl`, which the `osd` plugin follows.
+
+    The session has no PipeWire here, so the test stops at `wpctl`; the card follows a live graph in the next test."""
+    session = start()
+    session.wait_until(
+        lambda: all(rows(session).get(name, {}).get("state") == "running" for name in PLUGINS),
+        60,
+        "every plugin to run",
+    )
+    assert rows(session)["media-keys"]["state"] == "running", "the bundled media-keys plugin is on"
+    calls = session.root / "tmp" / "wpctl-calls"
+    program = session.root / "tmp" / "bin" / "wpctl"
+    program.parent.mkdir(parents=True, exist_ok=True)
+    write_program(program, 'echo "$@" >> /tmp/wpctl-calls')
+    for key, word in (("XF86AudioRaiseVolume", "5%+"), ("XF86AudioLowerVolume", "5%-"), ("XF86AudioMute", "toggle")):
+        session.key(key)
+        session.wait_until(
+            lambda word=word: calls.exists() and word in calls.read_text(), 10, f"{key} to run wpctl with {word}"
+        )
+
+
+def test_a_volume_key_shows_the_osd_card_in_the_installed_session(start, installed):
+    """A real press of the volume-down key makes `media-keys` run the real `wpctl` on the default sink of a PipeWire graph that was up
+    before the compositor, the sink's level moves, and the `osd` plugin draws its card at the bottom of the output.
+
+    The sink takes a new level only while it runs, so the test plays silence into it, as any playing program does."""
+    session = start(audio=True)
+    session.wait_until(
+        lambda: all(rows(session).get(name, {}).get("state") == "running" for name in PLUGINS),
+        60,
+        "every plugin to run",
+    )
+    session.spawn(
+        ["sh", "-c", "exec pw-cat -p --rate 48000 --channels 2 --format s16 - --raw < /dev/zero"], name="silence"
+    )
+    time.sleep(3)
+    quiet = session.settled()
+    bottom = region(session, 0.3, 0.6, 0.7, 0.95)
+    session.key("XF86AudioLowerVolume")
+    # The card stays 1.5 s: look at once, not after a settled frame.
+    shown = []
+    for _ in range(10):
+        time.sleep(0.15)
+        shown.append(session.screenshot("installed-volume-key-osd").changed_fraction(quiet, bottom))
+    level = session.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], check=False).stdout.strip()
+    assert max(shown) > 0.005, f"no volume card after the key (the sink reads {level!r}): {shown}"
+    session.wait_until(lambda: session.settled().changed_fraction(quiet, bottom) < 0.002, 10, "the volume card to go")
