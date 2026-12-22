@@ -55,6 +55,12 @@ pub trait Actions {
     fn set_edge(&self, edge: Edge);
     /// The content menu closes.
     fn close_menu(&self);
+    /// A task was entered in the Tasks panel (trimmed by the list; blank adds nothing).
+    fn add_task(&self, text: String);
+    /// A task of the Tasks panel was checked or unchecked.
+    fn toggle_task(&self, index: usize);
+    /// A task of the Tasks panel was deleted.
+    fn remove_task(&self, index: usize);
 }
 
 /// The actions the tree holds.

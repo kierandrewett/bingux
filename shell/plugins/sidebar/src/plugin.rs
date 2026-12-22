@@ -101,6 +101,22 @@ impl Actions for UiActions {
     fn close_menu(&self) {
         self.with(|core, _| core.close_menu());
     }
+
+    fn add_task(&self, text: String) {
+        self.with(|core, _| {
+            core.change_tasks(|tasks| {
+                tasks.add(&text);
+            });
+        });
+    }
+
+    fn toggle_task(&self, index: usize) {
+        self.with(|core, _| core.change_tasks(|tasks| tasks.toggle(index)));
+    }
+
+    fn remove_task(&self, index: usize) {
+        self.with(|core, _| core.change_tasks(|tasks| tasks.remove(index)));
+    }
 }
 
 /// The insets and corner join go out as `bingux.sidebar.inset`.
@@ -159,11 +175,10 @@ impl MenuCards {
 }
 
 impl Cards for MenuCards {
-    fn toggle_menu(&self, anchor: Rect, output: Rect) {
+    fn toggle_menu(&self, anchor: Rect, output: Rect) -> bool {
         if let Some(id) = self.open.take() {
             self.handle.close_popup(id);
-            Self::forgotten(&self.core, &self.open);
-            return;
+            return false;
         }
         let rows = self.face.get().panels.len();
         let (width, height) = (f64::from(menu::WIDTH), f64::from(menu::height(rows)));
@@ -205,17 +220,12 @@ impl Cards for MenuCards {
         };
         let id = self.handle.open_popup(spec, Box::new(content));
         self.open.set(Some(id));
-        if let Some(core) = self.core.upgrade()
-            && let Ok(mut core) = core.try_borrow_mut()
-        {
-            core.menu_changed(true);
-        }
+        true
     }
 
     fn close_menu(&self) {
         if let Some(id) = self.open.take() {
             self.handle.close_popup(id);
-            Self::forgotten(&self.core, &self.open);
         }
     }
 }
@@ -539,7 +549,10 @@ fn reduced_motion() -> bool {
 /// # Errors
 ///
 /// A subscription to the compositor was refused.
-pub fn run(g: &Gnoblin, bodies: Rc<dyn Bodies>) -> gnoblin::Result<()> {
+pub fn run(
+    g: &Gnoblin,
+    bodies: impl FnOnce(bingux_ui::embed::Shared<crate::tasks::Tasks>) -> Rc<dyn Bodies>,
+) -> gnoblin::Result<()> {
     let prefs = Prefs::load().unwrap_or_default();
     let mut saved = Saved::load(&saved::file());
     // The window the QML popped the sidebar out into does not exist here: it is docked.
@@ -559,6 +572,10 @@ pub fn run(g: &Gnoblin, bodies: Rc<dyn Bodies>) -> gnoblin::Result<()> {
         saved,
         reduced: reduced_motion(),
         store,
+        tasks: {
+            let base = crate::ini::Ini::load(&crate::tasks::file());
+            (crate::tasks::Tasks::from_ini(&base), base)
+        },
         notify: Rc::new(Events { g: g.clone() }),
         now: Instant::now(),
     })));
@@ -568,6 +585,7 @@ pub fn run(g: &Gnoblin, bodies: Rc<dyn Bodies>) -> gnoblin::Result<()> {
     bingux_shell_host::on_shutdown(|| {
         ACTIVE.with(|active| active.borrow_mut().take());
     });
+    let bodies = bodies(core.borrow().tasks.clone());
     let installing = Rc::clone(&core);
     bingux_shell_host::start(g, move |shell| install(shell, &installing, bodies))?;
     ACTIVE.with(|active| *active.borrow_mut() = Some(sidebar));

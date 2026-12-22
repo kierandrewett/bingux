@@ -99,8 +99,7 @@ fn content(face: &Face, actions: &SharedActions) -> Element {
             .align_left()
             .fill_width()
             .selected(face.content == Some(panel))
-            .inset_corner(INSET)
-            .height(ROW);
+            .inset_corner(INSET);
         column = column.child(row);
     }
     let label = DESK_CAPTION_STRONG

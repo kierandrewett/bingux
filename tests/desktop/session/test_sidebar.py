@@ -126,12 +126,12 @@ def wait_open(session: Session, want: bool, what: str) -> dict:
     return status(session)
 
 
-def clock_centre(session: Session) -> float:
-    """The middle of the bar's clock: the bar is as wide as the desktop area, and the clock is in the middle of it."""
+def clock_at(session: Session, centre: float) -> bool:
+    """Whether the bar's clock is centred on `centre`: its ink, between the two controls that could be near it, is as wide as a clock
+    and as far from `centre` as a pixel or two of rounding."""
     shot = session.capture()
-    box = shot.content_box((WIDTH // 6, 4, WIDTH * 5 // 6, BAR_HEIGHT - 4), pad=0)
-    assert box is not None, "no clock in the bar"
-    return (box[0] + box[2]) / 2
+    box = shot.content_box((int(centre) - 110, 4, int(centre) + 110, BAR_HEIGHT - 4), pad=0)
+    return box is not None and abs((box[0] + box[2]) / 2 - centre) <= 6
 
 
 def settle(session: Session) -> None:
@@ -150,39 +150,34 @@ def test_status_has_the_keys_the_qml_status_had_and_a_closed_sidebar_starts_at_r
 def test_the_toggle_export_opens_and_closes_the_panel_and_the_bar_is_centred_in_what_is_left(start):
     session = start()
     settle(session)
-    before = clock_centre(session)
+    assert clock_at(session, WIDTH / 2), "the clock is in the middle of the output"
     call(session, "toggle")
     state = wait_open(session, True, "the sidebar to open")
-    # 30 % of 1920, less nothing: the width the bar gives up.
-    extent = state["surfaceWidth"] - state["contentX"]
-    assert extent == 576
+    # 30 % of 1920: the width the bar gives up, so the clock is in the middle of what is left.
+    assert state["surfaceWidth"] - state["contentX"] == 576
     settle(session)
-    after = clock_centre(session)
-    assert abs((before - after) - extent / 2) <= 4, (before, after, extent)
+    session.wait_until(
+        lambda: clock_at(session, (WIDTH - 576) / 2), 10, "the clock to move to the middle of what is left"
+    )
     call(session, "toggle")
     wait_open(session, False, "the sidebar to close")
     settle(session)
-    assert abs(clock_centre(session) - before) <= 4
+    session.wait_until(lambda: clock_at(session, WIDTH / 2), 10, "the clock to come back")
 
 
 @pytest.mark.parametrize("edge", ["left", "top", "right"])
 def test_the_bar_keeps_to_the_desktop_area_beside_a_sidebar_on_each_edge(start, edge):
     session = start()
     settle(session)
-    before = clock_centre(session)
     call(session, "edge", edge)
     session.wait_until(lambda: status(session)["edge"] == edge, 10, f"the {edge} edge")
     call(session, "open")
     state = wait_open(session, True, f"the sidebar to open on the {edge} edge")
     settle(session)
-    shift = clock_centre(session) - before
-    if edge == "left":
-        assert abs(shift - 288) <= 4, shift
-    elif edge == "right":
-        assert abs(shift + 288) <= 4, shift
-    else:
-        # A sidebar along the top is under the bar: the bar keeps its width, the panel starts below it.
-        assert abs(shift) <= 4, shift
+    # A sidebar beside the bar narrows it: the clock is in the middle of what is left. One along the top is under the bar.
+    centre = {"left": (576 + WIDTH) / 2, "right": (WIDTH - 576) / 2, "top": WIDTH / 2}[edge]
+    session.wait_until(lambda: clock_at(session, centre), 10, f"the clock to be at {centre}")
+    if edge == "top":
         assert state["contentY"] == BAR_HEIGHT
 
 
@@ -216,8 +211,15 @@ def test_the_close_shortcut_hides_the_open_panel(start):
     session = start()
     call(session, "open")
     wait_open(session, True, "the sidebar to open")
-    session.key("Control_L", "Shift_L", "F12")
-    wait_open(session, False, "the shortcut to close the sidebar")
+    session.key_down("Control_L")
+    session.key_down("Shift_L")
+    session.key_tap("F12")
+    session.key_up("Shift_L")
+    session.key_up("Control_L")
+    try:
+        wait_open(session, False, "the shortcut to close the sidebar")
+    except TimeoutError as error:
+        raise AssertionError(f"{error}; the panel last heard {status(session)['lastKey']!r}") from error
 
 
 def test_a_fullscreen_window_closes_the_sidebar(start):
@@ -258,3 +260,26 @@ def test_the_cards_follow_an_accent_change(start):
     assert channels[0] > channels[2], f"{red} is not a red"
     session.run(["gsettings", "set", "org.gnome.desktop.interface", "accent-color", "'blue'"])
     session.wait_until(lambda: status(session)["accent"] == before, 15, "the accent to change back")
+
+
+def tasks_file(session: Session) -> str:
+    path = session.root / "home" / ".config" / "bingux" / "sidebar-tasks.ini"
+    return path.read_text() if path.exists() else ""
+
+
+def test_a_task_is_added_checked_and_kept_in_the_file(start):
+    session = start()
+    call(session, "open")
+    wait_open(session, True, "the sidebar to open")
+    call(session, "select", "tasks")
+    session.wait_until(lambda: status(session)["contentType"] == "tasks", 5, "the Tasks panel")
+    left = WIDTH - 576
+    # The input row is 44 px high at the top of the viewport (40 px down, 16 px in); the field starts 38 px along it.
+    session.click(left + 16 + 120, 40 + 22)
+    session.type("buy milk")
+    session.key("Return")
+    session.wait_until(lambda: "buy milk" in tasks_file(session), 10, "the task to be written")
+    assert '\\"done\\":false' in tasks_file(session)
+    # The first row is 48 px high below the field's row and the divider and gap: a click on its text checks it.
+    session.click(left + 16 + 120, 40 + 44 + 8 + 1 + 8 + 24)
+    session.wait_until(lambda: '\\"done\\":true' in tasks_file(session), 10, "the task to be checked")

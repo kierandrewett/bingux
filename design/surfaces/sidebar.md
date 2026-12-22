@@ -87,7 +87,11 @@ docked. Options for the owner:
 ## Panels
 
 The terminal and notes panes need components that bingux-ui does not have yet (another change builds them): their slots exist and show
-nothing until the components land. The monitor, calendar, media and tasks panes are not wired yet.
+nothing until the components land. The Tasks panel is wired (`tasks.rs`): the list is `sidebar-tasks.ini`'s `items` (a JSON array of `{text, done}`; an entry that is not one
+is dropped on load), written off the plugin's thread; a row is 48 px or more with the 18 px check, the text and a delete button while
+the pointer is over it; the footer says "All done" or "N remaining"; an empty list shows "No tasks". The monitor, calendar and media
+panes are not wired yet: the monitor and calendar bodies live only in the top-bar plugin and must first move to a shared place, and the
+media pane needs a player feed.
 
 Each panel's content is made the first time it is shown while the sidebar is open and then kept: closing, switching and
 popping out keep the note being typed, the task draft and the running shell (`docs/sidebar-loading.md`, `:140-161`).

@@ -162,8 +162,9 @@ pub trait Notify {
 
 /// What the sidebar asks of the cards that hang from it.
 pub trait Cards {
-    /// Opens the content menu under `anchor` (the picker, in global logical pixels), or closes it when it is open.
-    fn toggle_menu(&self, anchor: Rect, output: Rect);
+    /// Opens the content menu under `anchor` (the picker, in global logical pixels), or closes it when it is open. Says whether it is
+    /// open now.
+    fn toggle_menu(&self, anchor: Rect, output: Rect) -> bool;
     /// Closes the content menu.
     fn close_menu(&self);
 }
@@ -196,6 +197,9 @@ pub struct Core {
     accent: [u8; 3],
     pub face: Shared<Face>,
     store: Rc<Store>,
+    /// The Tasks panel's list, which its tree reads, and the file's text it is written over.
+    pub tasks: Shared<crate::tasks::Tasks>,
+    tasks_ini: crate::ini::Ini,
     notify: Rc<dyn Notify>,
     cards: Option<Rc<dyn Cards>>,
     /// Counts the opens that want the panel's keyboard: a panel focuses its first control when it changes.
@@ -204,6 +208,8 @@ pub struct Core {
     picker: Option<Rect>,
     /// Whether the saved open state was looked at, which happens once, when the output is first known.
     restored: bool,
+    /// The last key the panel heard, with the modifiers held, for `sidebar::status`.
+    last_key: String,
 }
 
 /// The slots the sidebar's drawn surfaces read their pictures from.
@@ -219,6 +225,8 @@ pub struct Setup {
     pub saved: Saved,
     pub reduced: bool,
     pub store: Rc<Store>,
+    /// The tasks and the file they were read from.
+    pub tasks: (crate::tasks::Tasks, crate::ini::Ini),
     pub notify: Rc<dyn Notify>,
     pub now: Instant,
 }
@@ -231,6 +239,7 @@ impl Core {
             saved,
             reduced,
             store,
+            tasks: (tasks, tasks_ini),
             notify,
             now,
         } = setup;
@@ -268,11 +277,14 @@ impl Core {
             accent,
             face,
             store,
+            tasks: Shared::new(tasks),
+            tasks_ini,
             notify,
             cards: None,
             focus_stamp: 0,
             picker: None,
             restored: false,
+            last_key: String::new(),
         };
         core.publish();
         core
@@ -654,6 +666,7 @@ impl Core {
             "menuOpen": self.face.get().menu_open,
             "headerHeight": BAR_HEIGHT,
             "contentPadding": geometry::GAP,
+            "lastKey": self.last_key,
             "cornerSize": self.applied.map_or(0, |plan| plan.corner),
             // What the pill and the joins are painted in: the desktop's accent as the panel's root follows it.
             "accent": format!("#{:02x}{:02x}{:02x}", self.accent[0], self.accent[1], self.accent[2]),
@@ -682,7 +695,8 @@ impl Core {
             self.screen.height,
         );
         if let Some(cards) = self.cards.clone() {
-            cards.toggle_menu(global, output);
+            let open = cards.toggle_menu(global, output);
+            self.menu_changed(open);
         }
     }
 
@@ -693,10 +707,29 @@ impl Core {
         self.write_face(face);
     }
 
+    /// Changes the Tasks panel's list and keeps it (`SidebarTasks.qml`): the file is written off the plugin's thread.
+    pub fn change_tasks(&mut self, change: impl FnOnce(&mut crate::tasks::Tasks)) {
+        let mut tasks = self.tasks.get();
+        change(&mut tasks);
+        if self.tasks.set(tasks.clone()) {
+            self.store
+                .write(crate::tasks::file(), tasks.to_ini(self.tasks_ini.clone()));
+            if let (Some(handle), Some(node)) = (&self.handle, self.parts.node(Part::Panel)) {
+                handle.repaint(node);
+            }
+        }
+    }
+
+    /// Records the last key the panel heard.
+    pub fn note_key(&mut self, key: String) {
+        self.last_key = key;
+    }
+
     /// Closes the content menu.
     pub fn close_menu(&mut self) {
         if let Some(cards) = self.cards.clone() {
             cards.close_menu();
+            self.menu_changed(false);
         }
     }
 
@@ -854,7 +887,9 @@ impl Core {
 
     /// Whether the panel asks for the keyboard (`WlrKeyboardFocus.Exclusive` while `focusRequested`).
     pub fn wants_keyboard(&self) -> bool {
-        self.focus_until.is_some() && !self.suspended
+        // `WlrKeyboardFocus.Exclusive` for 150 ms after it opens, then `OnDemand`: the panel keeps asking while it is open, which
+        // gives it the keyboard when it opens and again when it is pressed, and leaves a window the user went to alone.
+        self.opened && !self.suspended
     }
 
     // ---- the plan -----------------------------------------------------------------------------------------------------

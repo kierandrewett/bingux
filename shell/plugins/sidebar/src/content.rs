@@ -68,6 +68,27 @@ impl Content for PanelContent {
 
     fn input(&mut self, input: &Input) {
         let now = Instant::now();
+        if let Input::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } = input
+            && let Ok(mut core) = self.core.try_borrow_mut()
+        {
+            let held = |on: bool, name: &str| {
+                if on {
+                    format!("+{name}")
+                } else {
+                    String::new()
+                }
+            };
+            core.note_key(format!(
+                "{key}{}{}",
+                held(modifiers.ctrl, "ctrl"),
+                held(modifiers.shift, "shift")
+            ));
+        }
         if closes(input) {
             if let Ok(mut core) = self.core.try_borrow_mut() {
                 core.hide(now);
