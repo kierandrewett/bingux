@@ -194,6 +194,12 @@ NOT_TEXT_CALLS = re.compile(
 ALLOWED: list[tuple[str, str, str, str]] = [
     (
         "*",
+        r"^crates/ui/src/typography\.rs$",
+        r"^DejaVu Sans Mono$",
+        "a font family name in the typography tokens (the terminal's face), a name that is the same in every language",
+    ),
+    (
+        "*",
         r"^apps/taxonomy/src/demos/",
         r".*",
         "specimen content of the taxonomy: sample labels, rows and sentences that show how a component lays out "
