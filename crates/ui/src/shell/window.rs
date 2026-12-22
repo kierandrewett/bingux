@@ -12,7 +12,7 @@ use crate::shell::boundary::{BottomBarHost, ChromeItem, SwitcherRail, ViewSwitch
 use crate::shell::pane_toggle::{PaneToggle, PanelSide};
 use crate::style::*;
 use crate::surface::{is_activation_key, use_tokens};
-use crate::typography::EMPHASIS;
+use crate::typography::{EMPHASIS, Ink};
 
 /// Run `callback` with the winit window of the current Freya window.
 #[cfg(feature = "winit")]
@@ -26,6 +26,55 @@ pub fn with_window(callback: impl FnOnce(&mut freya::winit::window::Window) + 's
 pub fn drag_on_pointer_down(event: Event<PointerEventData>) {
     if matches!(event.data(), PointerEventData::Mouse(_)) && event.data().is_primary() {
         crate::host::request(crate::host::WindowRequest::DragMove);
+    }
+}
+
+/// Two presses of the primary button on a header bar this close together in time are a double click, if they are also within
+/// [`TITLEBAR_DOUBLE_CLICK_REACH`] of each other.
+pub const TITLEBAR_DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// How far apart, in logical pixels, two presses can be and still make a double click on a header bar: the distance at which a
+/// press held and moved becomes a drag.
+pub const TITLEBAR_DOUBLE_CLICK_REACH: f32 = 4.0;
+
+/// The last press of the primary button on a header bar: when and where, in the window's logical pixels.
+type Press = Option<(std::time::Instant, (f32, f32))>;
+
+/// A press on a header bar, away from its controls. The primary button starts a compositor move
+/// ([`drag_on_pointer_down`]), or, when it is the second press of a double click, asks for the titlebar's double-click action;
+/// the middle and secondary buttons ask for theirs. What each action is belongs to the host of the window
+/// ([`WindowRequest::Titlebar`](crate::host::WindowRequest::Titlebar)).
+fn titlebar_pointer_down(event: Event<PointerEventData>, mut last: State<Press>) {
+    use crate::host::{TitlebarClick, WindowRequest, request};
+    let point = event.global_location();
+    let at = (point.x as f32, point.y as f32);
+    match event.data().button() {
+        Some(MouseButton::Middle) => request(WindowRequest::Titlebar {
+            click: TitlebarClick::Middle,
+            at,
+        }),
+        Some(MouseButton::Right) => request(WindowRequest::Titlebar {
+            click: TitlebarClick::Right,
+            at,
+        }),
+        _ if event.data().is_primary() => {
+            let now = std::time::Instant::now();
+            let double = matches!(*last.peek(), Some((before, from))
+                if now.duration_since(before) < TITLEBAR_DOUBLE_CLICK
+                    && (at.0 - from.0).hypot(at.1 - from.1) <= TITLEBAR_DOUBLE_CLICK_REACH);
+            if double {
+                // Both presses are spent: a third starts a new pair.
+                last.set(None);
+                request(WindowRequest::Titlebar {
+                    click: TitlebarClick::Double,
+                    at,
+                });
+            } else {
+                last.set(Some((now, at)));
+                drag_on_pointer_down(event);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -50,6 +99,7 @@ pub struct HeaderBar {
     busy: bool,
     draggable: bool,
     title_start: bool,
+    slim: bool,
 }
 
 impl HeaderBar {
@@ -67,6 +117,7 @@ impl HeaderBar {
             busy: false,
             draggable: true,
             title_start: false,
+            slim: false,
         }
     }
 
@@ -186,6 +237,16 @@ impl HeaderBar {
         self
     }
 
+    /// A slim bar: [`Dim::TitleBar`] tall (32 px) instead of [`Dim::Header`] (48 px). It is for a bar that holds only its title and
+    /// [`WindowControls`], such as the titlebar a compositor draws for a program that has none of its own: the 24 px window buttons
+    /// and their 32 px targets fit it. Anything else a header holds (an icon button, a switcher, a tab strip, a leading item)
+    /// is taller than the slim bar, so a bar that has one keeps the full height; a slim bar given such an item is a mistake the
+    /// debug build reports.
+    pub fn slim(mut self, slim: bool) -> Self {
+        self.slim = slim;
+        self
+    }
+
     /// Lay the title out from the start, in the room between the leading and
     /// the trailing controls, instead of centring it on the bar. A viewer
     /// header with many buttons uses this: a centred title would give up the
@@ -199,6 +260,9 @@ impl HeaderBar {
 impl Component for HeaderBar {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        // The title is dimmed while the window is not the one the user is working in.
+        let active = crate::host::use_window_active();
+        let last_press = use_state(|| None::<(std::time::Instant, (f32, f32))>);
         // Icon buttons below take the header button size (`HEADER_BUTTON`),
         // or in a bar that holds tabs the inline button size.
         use_provide_context(|| crate::controls::button::InHeader);
@@ -266,7 +330,20 @@ impl Component for HeaderBar {
                 .child(rail(switcher, false))
                 .into(),
             (Some(slot), _, _) => slot.clone(),
-            (None, _, _) => header_title(&tokens, EMPHASIS, self.title.clone()).into(),
+            (None, _, _) => {
+                let style = if active() {
+                    EMPHASIS
+                } else {
+                    EMPHASIS.in_ink(Ink::Muted)
+                };
+                style
+                    .label(&tokens, self.title.clone())
+                    .width(Size::fill())
+                    .max_lines(1)
+                    .text_overflow(TextOverflow::Ellipsis)
+                    .text_align(TextAlign::Center)
+                    .into()
+            }
         };
         // Drawn first, so the controls above it take the pointer where they overlap.
         // The title is inset on both sides by the wider cluster so it never runs under a control.
@@ -310,15 +387,26 @@ impl Component for HeaderBar {
             .children(self.trailing.clone());
         let inert = try_consume_context::<InertControls>().is_some();
         let draggable = self.draggable;
+        debug_assert!(
+            !self.slim
+                || (self.leading.is_empty()
+                    && self.switcher.is_none()
+                    && self.switcher_leading.is_empty()
+                    && self.switcher_trailing.is_empty()
+                    && self.tab_slot.is_none()
+                    && !self.busy),
+            "a slim header bar holds only its title and the window controls"
+        );
         let bar = rect()
             .component("HeaderBar")
             .tw(&tokens, HEADER)
+            .maybe(self.slim, |bar| bar.tw(&tokens, &[h(Dim::TitleBar)]))
             // A bar that holds tabs is the strip: a tab bar tall, not a header.
             .maybe(tabs, |bar| bar.tw(&tokens, &[h(Dim::TabBar)]))
             .tw(&tokens, &[pl(pad_left), bg(self.background)])
             .on_pointer_down(move |event: Event<PointerEventData>| {
                 if !inert && draggable {
-                    drag_on_pointer_down(event);
+                    titlebar_pointer_down(event, last_press);
                 }
             })
             .on_sized(move |event: Event<SizedEventData>| {
@@ -435,118 +523,93 @@ impl Component for WindowControl {
         let focus = use_focus(a11y_id);
         let hovering = use_state(|| false);
         let mut pressing = use_state(|| false);
+        let active = crate::host::use_window_active();
         let action = self.action;
         let inert = try_consume_context::<InertControls>().is_some();
-        window_control_face(
-            &tokens,
-            self.icon,
-            self.danger,
-            hovering(),
-            pressing(),
-            true,
-        )
-        .a11y_id(a11y_id)
-        .a11y_focusable(true)
-        .a11y_role(AccessibilityRole::Button)
-        .a11y_alt(self.tooltip.clone())
-        .on_pointer_down(move |event: Event<PointerEventData>| {
-            event.stop_propagation();
-            pressing.set(true);
-        })
-        .on_global_pointer_up(move |_| pressing.set_if_modified(false))
-        .on_key_down(move |event: Event<KeyboardEventData>| {
-            if is_activation_key(&event.key) {
+        // Close lights red under the pointer and darker while pressed; the others take the hover layer and then the press layer.
+        // A window that is not the active one draws the glyph in the muted ink.
+        let lit = self.danger && (hovering() || pressing());
+        let base = if lit {
+            Paint::Danger
+        } else {
+            Paint::Transparent
+        };
+        let ink = if self.danger && hovering() {
+            Paint::OnDanger
+        } else if active() {
+            Paint::Text
+        } else {
+            Paint::Muted
+        };
+        rect()
+            .component("WindowControl")
+            .tw(
+                &tokens,
+                &[
+                    w(Dim::WindowControl),
+                    h(Dim::WindowControl),
+                    rounded(Radius::Pill),
+                    surface(base, hovering() && !self.danger, pressing(), false),
+                    center(),
+                ],
+            )
+            .child(icons::icon(
+                self.icon,
+                IconSize::Control,
+                ink.color(&tokens),
+            ))
+            .a11y_id(a11y_id)
+            .a11y_focusable(true)
+            .a11y_role(AccessibilityRole::Button)
+            .a11y_alt(self.tooltip.clone())
+            .on_pointer_down(move |event: Event<PointerEventData>| {
+                event.stop_propagation();
+                pressing.set(true);
+            })
+            .on_global_pointer_up(move |_| pressing.set_if_modified(false))
+            .on_key_down(move |event: Event<KeyboardEventData>| {
+                if is_activation_key(&event.key) {
+                    event.stop_propagation();
+                    if !inert {
+                        run_window_action(action);
+                    }
+                }
+            })
+            .on_press(move |event: Event<PressEventData>| {
                 event.stop_propagation();
                 if !inert {
                     run_window_action(action);
                 }
-            }
-        })
-        .on_press(move |event: Event<PressEventData>| {
-            event.stop_propagation();
-            if !inert {
-                run_window_action(action);
-            }
-        })
-        // The circle is 24 px; what a finger or a hand presses is
-        // Dim::WindowControlTarget (32 px, 44 px at compact density).
-        .child({
-            let side = Dim::WindowControlTarget.px();
-            hit_area(
-                (Dim::WindowControl.px(), Dim::WindowControl.px()),
-                (side, side),
-                hovering,
-                pressing,
-            )
-        })
-        .focusable(focus())
+            })
+            // The circle is 24 px; what a finger or a hand presses is
+            // Dim::WindowControlTarget (32 px, 44 px at compact density).
+            .child({
+                let side = Dim::WindowControlTarget.px();
+                hit_area(
+                    (Dim::WindowControl.px(), Dim::WindowControl.px()),
+                    (side, side),
+                    hovering,
+                    pressing,
+                )
+            })
+            .focusable(focus())
     }
 }
 
-/// The title of a header bar: one line in `style`, filling the room it is given, ellipsised and centred in it. The frame bar draws
-/// its title with this too.
-pub(crate) fn header_title(
-    tokens: &crate::theme::Tokens,
-    style: crate::typography::TextStyle,
-    title: String,
-) -> Label {
-    style
-        .label(tokens, title)
-        .width(Size::fill())
-        .max_lines(1)
-        .text_overflow(TextOverflow::Ellipsis)
-        .text_align(TextAlign::Center)
-}
-
-/// The face of a window button: a 24 px circle with its glyph, as [`WindowControls`] draw it in a header bar and as the frame bar
-/// ([`FrameBar`](crate::shell::FrameBar)) draws it on a window the compositor frames. Close lights red under the pointer and
-/// darker while pressed; the others take the hover layer and then the press layer. A window that is not the active one
-/// (`active` false) draws the glyph in the muted ink.
-pub(crate) fn window_control_face(
-    tokens: &crate::theme::Tokens,
-    icon: Icon,
-    danger: bool,
-    hovering: bool,
-    pressing: bool,
-    active: bool,
-) -> Rect {
-    let lit = danger && (hovering || pressing);
-    let base = if lit {
-        Paint::Danger
-    } else {
-        Paint::Transparent
-    };
-    let ink = if danger && hovering {
-        Paint::OnDanger
-    } else if active {
-        Paint::Text
-    } else {
-        Paint::Muted
-    };
-    rect()
-        .component("WindowControl")
-        .tw(
-            tokens,
-            &[
-                w(Dim::WindowControl),
-                h(Dim::WindowControl),
-                rounded(Radius::Pill),
-                surface(base, hovering && !danger, pressing, false),
-                center(),
-            ],
-        )
-        .child(icons::icon(icon, IconSize::Control, ink.color(tokens)))
-}
-
 fn run_window_action(action: Action) {
-    // Test builds record the action; there is no window to act on.
+    // Test builds record the action; a window of the tests has nothing to act on unless it is an embed root, whose host
+    // is told as it is in a session.
     #[cfg(all(test, feature = "testing"))]
-    crate::controls::hit_area_tests::record_action(match action {
-        Action::Minimize => "minimise",
-        Action::ToggleMaximize => "maximise",
-        Action::Close => "close",
-    });
-    #[cfg(not(all(test, feature = "testing")))]
+    {
+        crate::controls::hit_area_tests::record_action(match action {
+            Action::Minimize => "minimise",
+            Action::ToggleMaximize => "maximise",
+            Action::Close => "close",
+        });
+        if !crate::embed::is_root(u64::from(crate::host::window_id())) {
+            return;
+        }
+    }
     match action {
         Action::Minimize => crate::host::request(crate::host::WindowRequest::Minimize),
         Action::ToggleMaximize => crate::host::request(crate::host::WindowRequest::ToggleMaximize),

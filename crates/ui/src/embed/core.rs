@@ -27,7 +27,7 @@ use freya_components::integration::integration;
 use freya_core::integration::*;
 use freya_core::user_event::{GlobalUserEvent, UserEvent};
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use torin::prelude::{Area, Size2D};
+use torin::prelude::{Area, Point2D, Size2D};
 
 use crate::host::WindowRequest;
 
@@ -1198,6 +1198,39 @@ impl Core {
             tree.cursor_icon(&self.nodes_state),
             tree.cursor_visible(&self.nodes_state),
         )
+    }
+
+    /// The components of the tree named `name` ([`ComponentName::component`](crate::component::ComponentName::component)): each
+    /// one's layout area in logical pixels of the root and its accessible label, top to bottom and left to right.
+    pub(crate) fn components(&self, name: &str) -> Vec<(Area, String)> {
+        let tree = self.tree.borrow();
+        let scale = self.scale as f32;
+        let mut found: Vec<(Area, String)> = tree
+            .elements
+            .iter()
+            .filter_map(|(id, element)| {
+                let data = element.accessibility();
+                if data.builder.class_name() != Some(name) {
+                    return None;
+                }
+                let area = tree.layout.get(id)?.area;
+                let label = data.builder.label().unwrap_or_default().to_owned();
+                let min = area.origin;
+                Some((
+                    Area::new(
+                        Point2D::new(min.x / scale, min.y / scale),
+                        Size2D::new(area.size.width / scale, area.size.height / scale),
+                    ),
+                    label,
+                ))
+            })
+            .collect();
+        found.sort_by(|(a, _), (b, _)| {
+            a.min_y()
+                .total_cmp(&b.min_y())
+                .then(a.min_x().total_cmp(&b.min_x()))
+        });
+        found
     }
 
     pub(crate) fn focused_role(&self) -> Role {

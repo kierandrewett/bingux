@@ -222,46 +222,6 @@ pub const HEADER_BAR: &[Spec] = &[
     }),
 ];
 
-/// The frame bar of a window the compositor frames, at the width of a small window: the bar with its hairline, then each state a
-/// window and its buttons are in.
-pub const FRAME_BAR: &[Spec] = &[
-    Spec::forced("An active window", || {
-        bingux_ui::shell::FrameBar::new("Terminal", 480.0).into_element()
-    }),
-    Spec::forced("A window that is not active", || {
-        bingux_ui::shell::FrameBar::new("Terminal", 480.0)
-            .active(false)
-            .into_element()
-    }),
-    Spec::forced("A maximised window: the restore button", || {
-        bingux_ui::shell::FrameBar::new("Terminal", 480.0)
-            .maximised(true)
-            .into_element()
-    }),
-    Spec::forced("The pointer over minimise", || {
-        bingux_ui::shell::FrameBar::new("Terminal", 480.0)
-            .hovered(Some(bingux_ui::shell::FrameButton::Minimise))
-            .into_element()
-    }),
-    Spec::forced("The pointer over close", || {
-        bingux_ui::shell::FrameBar::new("Terminal", 480.0)
-            .hovered(Some(bingux_ui::shell::FrameButton::Close))
-            .into_element()
-    }),
-    Spec::forced("Close held down", || {
-        bingux_ui::shell::FrameBar::new("Terminal", 480.0)
-            .pressed(Some(bingux_ui::shell::FrameButton::Close))
-            .into_element()
-    }),
-    Spec::forced("A title too long for the bar", || {
-        bingux_ui::shell::FrameBar::new(
-            "A title far too long to fit between the three window buttons of this bar",
-            480.0,
-        )
-        .into_element()
-    }),
-];
-
 /// A small window built by the shell, so the three tiers and the slots show.
 fn screen_specimen(footer: bool, immersive: bool) -> Element {
     let tokens = use_tokens();

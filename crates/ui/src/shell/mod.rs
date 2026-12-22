@@ -13,9 +13,6 @@ mod boundary_scan_tests;
 mod boundary_tests;
 pub mod dialog;
 pub mod form_dialog;
-pub mod frame_bar;
-#[cfg(all(test, feature = "testing"))]
-mod frame_bar_tests;
 #[cfg(all(test, feature = "testing"))]
 mod header_bar_tests;
 pub(crate) mod hide_clock;
@@ -58,6 +55,8 @@ pub mod status_page;
 pub(crate) mod tooltip_place;
 pub(crate) mod type_ahead;
 pub mod window;
+#[cfg(all(test, feature = "testing"))]
+mod window_chrome_tests;
 
 pub use back_button::{BackButton, ForwardButton, history_menu, history_menu_with};
 pub use banner::{Banner, BannerKind, banner};
@@ -66,9 +65,6 @@ pub use dialog::{
     CANCEL_ID, Dialog, DialogFrame, DialogIcon, DialogResponse, ResponseKind, dialog, framed_dialog,
 };
 pub use form_dialog::{FORM_HEIGHT, FORM_WIDTH, FormDialog, form_dialog, open_form};
-pub use frame_bar::{
-    FrameBar, FrameButton, FrameButtonState, FrameLayout, FrameMetrics, FramePart,
-};
 pub use menu::{
     MenuButton, MenuItem, app_menu_item, app_menu_items, menu_button, menu_item, menu_separator,
     submenu,
@@ -85,4 +81,7 @@ pub use screen::{Pane, Screen, use_chrome_inset};
 pub use status_page::{StatusPage, status_page};
 #[cfg(feature = "winit")]
 pub use window::with_window;
-pub use window::{HeaderBar, InertControls, WindowControls, drag_on_pointer_down};
+pub use window::{
+    HeaderBar, InertControls, TITLEBAR_DOUBLE_CLICK, TITLEBAR_DOUBLE_CLICK_REACH, WindowControls,
+    drag_on_pointer_down,
+};

@@ -57,6 +57,25 @@ pub enum WindowRequest {
     /// Close the window: its Close button or Ctrl+W, after the guards that ask about unsaved work
     /// have been answered. An embed host takes its surface away.
     Close,
+    /// The header bar was double-, middle- or right-clicked away from its controls, at `at` (logical
+    /// pixels of the window). A window of the application's own maximises or restores on a double
+    /// click, shows the window menu on a right click and does nothing on a middle click; an embed
+    /// host decides (a compositor's settings say what each click does).
+    Titlebar {
+        click: TitlebarClick,
+        at: (f32, f32),
+    },
+}
+
+/// Which click on a header bar a [`WindowRequest::Titlebar`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitlebarClick {
+    /// Two presses of the primary button close together, away from a control.
+    Double,
+    /// The wheel button.
+    Middle,
+    /// The secondary button.
+    Right,
 }
 
 /// Hands `request` to the host of the current window.
@@ -86,6 +105,13 @@ pub(crate) fn request(request: WindowRequest) {
             WindowRequest::DragMove => {
                 let _ = window.drag_window();
             }
+            WindowRequest::Titlebar { click, at } => match click {
+                TitlebarClick::Double => window.set_maximized(!window.is_maximized()),
+                TitlebarClick::Middle => {}
+                TitlebarClick::Right => window.show_window_menu(
+                    freya::winit::dpi::LogicalPosition::new(f64::from(at.0), f64::from(at.1)),
+                ),
+            },
             // Handled above: a close goes through `close_window`.
             WindowRequest::Close => {}
         });
@@ -109,9 +135,14 @@ pub(crate) fn close_window(window: WindowId) {
     let _ = window;
 }
 
-/// Whether the window is maximised or fullscreen. A hook. An embed root's surface is neither: the
-/// host sizes it.
+/// Whether the window is maximised or fullscreen. A hook. In an embed root it is what the host last
+/// said ([`EmbedRoot::set_maximized`](crate::embed::EmbedRoot::set_maximized)): the host sizes the
+/// surface, and a compositor that frames a window knows whether it fills the output.
 pub(crate) fn use_maximized() -> State<bool> {
+    #[cfg(feature = "embed")]
+    if let Some(flags) = crate::embed::window_flags() {
+        return flags.maximized;
+    }
     #[cfg(feature = "winit")]
     {
         freya::borderless::use_maximized()
@@ -120,6 +151,20 @@ pub(crate) fn use_maximized() -> State<bool> {
     {
         use_state(|| false)
     }
+}
+
+/// Whether the window is the one the user is working in: it has the keyboard. A hook. A window of the
+/// application's own follows winit's focus; an embed root follows what the host last said
+/// ([`EmbedRoot::set_window_active`](crate::embed::EmbedRoot::set_window_active)), because a surface
+/// of the shell is drawn whether or not a window has the keyboard, and a titlebar the compositor frames
+/// belongs to a window whose focus only the compositor knows. A header bar dims its title and its
+/// window buttons while this is false.
+pub(crate) fn use_window_active() -> State<bool> {
+    #[cfg(feature = "embed")]
+    if let Some(flags) = crate::embed::window_flags() {
+        return flags.active;
+    }
+    crate::runtime::window_focus()
 }
 
 /// Raises `window` and gives it the keyboard. A window of the host's own (an embed root) has
