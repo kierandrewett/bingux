@@ -138,8 +138,9 @@ def one_scheme(stack: Stack, args, app_binary: Path, scheme: str, scale: float, 
         add_rules(session, (("everything", None, 100, 60), ("terminal", "frame", 100, 60 + HEIGHT + 40)))
         app = session.launch([str(app_binary)], timeout=60)
         title = app.window.get("title") or "Terminal"
-        time.sleep(0.8)
-        above = window_of(session, app)
+        # The program opens a window and then the one it keeps, with another id: find its window by its app id once it has settled.
+        time.sleep(1.5)
+        above = next(window for window in session.windows() if window["app_id"] == app.window["app_id"])
         terminal = session.launch(
             ["foot", "-T", title, "-a", "frame", "-W", "60x20", "-o", "resize-by-cells=no", "sleep", "600"], title=title
         )
