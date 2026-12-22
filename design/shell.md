@@ -29,6 +29,12 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
   popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
   the host, and the events the host sends an opener about a popup stop once the opener is gone (`docs/bingux-ui.md`, "Popups").
+- A write is a request. A popup takes the keyboard by writing the seat's `focus`, which waits behind the transaction in flight and
+  may be refused, so the compositor holds it some frames after the host wrote it, and a key sent in between goes to whatever had
+  the keyboard before and is lost. The host tells the opener the popup has the keyboard (`Hooks::on_keyboard`) only once the
+  compositor has answered the write and the seat's focus is the popup's node (`Stage::when_answered`), and it writes the focus
+  again, up to three times, when the answer says the compositor did not keep it. An opener whose popup must hear the next key
+  (the notification history reports itself open by it) uses `on_keyboard`, not `on_open`.
 
 ## Crates
 
@@ -298,5 +304,6 @@ through one export and one event, never from `history.json`.
 - A reader ignores keys it does not know. The plugin adds keys under the same `version` and raises it before it removes or
   retypes one.
 
-The history centre is open (`notifications::history status` says `"open":true`) only once its popup is made and has the
-keyboard, so a key sent after the status says open is heard; a request to open it is served in the host's next turn.
+The history centre is open (`notifications::history status` says `"open":true`) only once its popup is made and the compositor
+has given it the keyboard (`Hooks::on_keyboard`), so a key sent after the status says open is heard; a request to open it is
+served in the host's next turn.
