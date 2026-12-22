@@ -80,7 +80,7 @@ pub use crate::popup_windows::place::{
 };
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
-pub use core::prepare_thread;
+pub use core::{prepare_thread, warm_system_fonts};
 pub use shared::Shared;
 
 /// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per

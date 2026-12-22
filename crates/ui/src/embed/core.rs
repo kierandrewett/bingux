@@ -262,6 +262,22 @@ pub fn prepare_thread() {
     });
 }
 
+/// Initialises the system font manager: fontconfig reads its configuration and the cache of every installed font the first time
+/// the process asks it for a family, a style or a fallback for a character, which takes tens of milliseconds and is done once for
+/// the whole process. The first root's first layout otherwise does it, on whichever thread builds that root. Safe on any thread:
+/// the shell calls it from a thread of its own as soon as a plugin starts.
+pub fn warm_system_fonts() {
+    let system = FontMgr::default();
+    let _ = system.count_families();
+    let _ = system.match_family("sans-serif").count();
+    let _ = system.match_family_style_character(
+        "",
+        freya::engine::prelude::FontStyle::default(),
+        &[] as &[&str],
+        i32::from(b'a'),
+    );
+}
+
 impl Fonts {
     fn new() -> Self {
         let (manager, collection, default) = SHARED_FONTS.with_borrow_mut(|slot| {
