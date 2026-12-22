@@ -43,17 +43,21 @@ pub enum Part {
     Pill,
     CornerLeft,
     CornerRight,
+    /// The 1 px outline outside the panel's edge (`TerminalSidebar.qml:705-715`): a surface of its own, because the panel's
+    /// picture ends at its edge and the outline lies beyond it.
+    Line,
 }
 
 impl Part {
     /// Every part.
-    pub const ALL: [Part; 6] = [
+    pub const ALL: [Part; 7] = [
         Part::Panel,
         Part::Sensor,
         Part::Grab,
         Part::Pill,
         Part::CornerLeft,
         Part::CornerRight,
+        Part::Line,
     ];
 
     fn index(self) -> usize {
@@ -64,8 +68,8 @@ impl Part {
 /// The surfaces of the parts and their nodes, filled in as the host makes them.
 #[derive(Default)]
 pub struct Parts {
-    ids: [Cell<Option<SurfaceId>>; 6],
-    nodes: [Cell<Option<Nid>>; 6],
+    ids: [Cell<Option<SurfaceId>>; 7],
+    nodes: [Cell<Option<Nid>>; 7],
 }
 
 impl Parts {
@@ -143,6 +147,8 @@ pub struct Plan {
     pub pill: Spot,
     pub pill_opacity: f64,
     pub corners: [Spot; 2],
+    /// The outline outside the panel's edge.
+    pub line: Spot,
     pub corner_opacity: f64,
     pub insets: Insets,
     pub corner: u32,
@@ -152,8 +158,6 @@ pub struct Plan {
 pub trait Notify {
     /// The insets the sidebar leaves the other surfaces changed (`bingux.sidebar.inset`).
     fn insets(&self, connector: &str, insets: Insets, corner: u32);
-    /// The sidebar opened or closed (`bingux.panel.opened` and `closed`).
-    fn opened(&self, open: bool);
 }
 
 /// What the sidebar asks of the cards that hang from it.
@@ -187,6 +191,7 @@ pub struct Core {
     applied: Option<Plan>,
     pill_art: art::Slot,
     corner_art: [art::Slot; 2],
+    line_art: art::Slot,
     palette: Palette,
     accent: [u8; 3],
     pub face: Shared<Face>,
@@ -197,6 +202,15 @@ pub struct Core {
     focus_stamp: u64,
     /// The picker's box, in global logical pixels, when the panel last told it.
     picker: Option<Rect>,
+    /// Whether the saved open state was looked at, which happens once, when the output is first known.
+    restored: bool,
+}
+
+/// The slots the sidebar's drawn surfaces read their pictures from.
+pub struct Slots {
+    pub pill: art::Slot,
+    pub corners: [art::Slot; 2],
+    pub line: art::Slot,
 }
 
 /// Everything the controller needs from outside.
@@ -229,7 +243,7 @@ impl Core {
             content: None,
             ..Face::default()
         });
-        let mut core = Self {
+        let core = Self {
             handle: None,
             parts: Rc::new(Parts::default()),
             prefs,
@@ -249,6 +263,7 @@ impl Core {
             applied: None,
             pill_art: art::slot(),
             corner_art: [art::slot(), art::slot()],
+            line_art: art::slot(),
             palette: Palette::new(false, accent),
             accent,
             face,
@@ -257,6 +272,7 @@ impl Core {
             cards: None,
             focus_stamp: 0,
             picker: None,
+            restored: false,
         };
         core.publish();
         core
@@ -270,15 +286,16 @@ impl Core {
         self.cards = Some(cards);
     }
 
-    /// The pill's picture slot and the corners', for their surfaces' contents.
-    pub fn slots(&self) -> (art::Slot, [art::Slot; 2]) {
-        (
-            Rc::clone(&self.pill_art),
-            [
+    /// The pictures of the pill, the corners and the outline, for their surfaces' contents.
+    pub fn slots(&self) -> Slots {
+        Slots {
+            pill: Rc::clone(&self.pill_art),
+            corners: [
                 Rc::clone(&self.corner_art[0]),
                 Rc::clone(&self.corner_art[1]),
             ],
-        )
+            line: Rc::clone(&self.line_art),
+        }
     }
 
     /// The output the sidebar is on changed (or was found): its size and place.
@@ -295,6 +312,54 @@ impl Core {
         }
         self.publish();
         self.apply(now);
+        if !self.restored {
+            self.restored = true;
+            self.restore(now);
+        }
+    }
+
+    /// It opens again as it was left: `wasOpen`, with `desktop.sidebar` on and no full-screen window (`:426-432`). It is out at
+    /// once: there is nothing to slide in from.
+    fn restore(&mut self, now: Instant) {
+        if self.saved.was_open && self.prefs.enabled && !self.fullscreen {
+            self.open(now);
+            self.reveal.set(1.0, now);
+            self.apply(now);
+        }
+    }
+
+    /// The insets the other surfaces keep clear of now, with the corner join's size, and the output's connector.
+    pub fn current_insets(&self) -> Option<(&str, Insets, u32)> {
+        self.applied
+            .map(|plan| (self.connector.as_str(), plan.insets, plan.corner))
+    }
+
+    /// Tells the other surfaces the insets again (a plugin that started late asked).
+    pub fn send_insets(&self) {
+        if let Some((connector, insets, corner)) = self.current_insets() {
+            self.notify.insets(connector, insets, corner);
+        }
+    }
+
+    /// The output the sidebar is on, in global logical pixels.
+    pub fn output_box(&self) -> Rect {
+        Rect::new(
+            self.origin.0,
+            self.origin.1,
+            self.screen.width,
+            self.screen.height,
+        )
+    }
+
+    /// Whether the renderer draws no blur, found out when the panel is first sized.
+    pub fn set_flat(&mut self, flat: bool, now: Instant) {
+        if self.flat != flat {
+            self.flat = flat;
+            self.palette = Palette::new(flat, self.accent);
+            self.applied = None;
+            self.publish();
+            self.apply(now);
+        }
     }
 
     /// The accent changed (the follower of the desktop's appearance).
@@ -380,6 +445,16 @@ impl Core {
         self.save();
     }
 
+    /// Writes the face the tree reads and asks for the turn that draws it, which nothing else may ask for.
+    fn write_face(&self, face: Face) -> bool {
+        let changed = self.face.set(face);
+        if changed && let (Some(handle), Some(node)) = (&self.handle, self.parts.node(Part::Panel))
+        {
+            handle.repaint(node);
+        }
+        changed
+    }
+
     fn save(&self) {
         // The saved state keeps the keys it does not know; its text is the file's.
         self.store
@@ -387,15 +462,16 @@ impl Core {
     }
 
     fn publish(&self) {
-        self.face.set(Face {
+        self.write_face(Face {
             content: self.content(),
             panels: self.prefs.panels.clone(),
             loaded: self.face.get().loaded,
             edge: self.edge(),
             menu_open: self.face.get().menu_open,
-            detached: self.saved.detached,
             flat: self.flat,
             focus_stamp: self.focus_stamp,
+            corner: self.applied.map_or(0, |plan| plan.corner),
+            extent: self.extent(),
         });
     }
 
@@ -408,7 +484,7 @@ impl Core {
         if wanted && !self.face.get().loaded.contains(&panel) {
             let mut face = self.face.get();
             face.loaded.push(panel);
-            self.face.set(face);
+            self.write_face(face);
         }
     }
 
@@ -426,7 +502,6 @@ impl Core {
         self.animate_to(1.0, now);
         self.focus_stamp += 1;
         self.publish();
-        self.notify.opened(true);
         self.load_shown(now);
         self.apply(now);
     }
@@ -441,7 +516,6 @@ impl Core {
         self.animate_to(0.0, now);
         self.opened = false;
         self.remember_open(false);
-        self.notify.opened(false);
         self.apply(now);
     }
 
@@ -614,10 +688,11 @@ impl Core {
     pub fn menu_changed(&mut self, open: bool) {
         let mut face = self.face.get();
         face.menu_open = open;
-        self.face.set(face);
+        self.write_face(face);
     }
 
-    fn close_menu(&mut self) {
+    /// Closes the content menu.
+    pub fn close_menu(&mut self) {
         if let Some(cards) = self.cards.clone() {
             cards.close_menu();
         }
@@ -727,7 +802,6 @@ impl Core {
                 self.opened = false;
                 self.remember_open(false);
                 self.focus_until = None;
-                self.notify.opened(false);
             }
         }
     }
@@ -1082,6 +1156,77 @@ impl Core {
             }
         };
 
+        // The 1 px outline beyond the panel's edge: it starts below the bar and the corner join (`:705-715`), and slides with the panel.
+        let line_top = if self.fullscreen {
+            0
+        } else {
+            BAR_HEIGHT as u32 + corner
+        };
+        let line = if visible && !self.saved.detached {
+            match edge {
+                Edge::Right => Spot {
+                    visible: true,
+                    anchor: Anchor {
+                        top: true,
+                        bottom: true,
+                        right: true,
+                        left: false,
+                    },
+                    size: Size {
+                        width: 1,
+                        height: 0,
+                    },
+                    margin: Margin {
+                        top: line_top,
+                        right: extent as u32,
+                        ..Margin::default()
+                    },
+                    offset: (dx, dy),
+                },
+                Edge::Left => Spot {
+                    visible: true,
+                    anchor: Anchor {
+                        top: true,
+                        bottom: true,
+                        left: true,
+                        right: false,
+                    },
+                    size: Size {
+                        width: 1,
+                        height: 0,
+                    },
+                    margin: Margin {
+                        top: line_top,
+                        left: extent as u32,
+                        ..Margin::default()
+                    },
+                    offset: (dx, dy),
+                },
+                Edge::Top => Spot {
+                    visible: true,
+                    anchor: Anchor {
+                        top: true,
+                        left: true,
+                        right: true,
+                        bottom: false,
+                    },
+                    size: Size {
+                        width: 0,
+                        height: 1,
+                    },
+                    margin: Margin {
+                        top: BAR_HEIGHT as u32 + extent as u32,
+                        left: corner,
+                        right: corner,
+                        bottom: 0,
+                    },
+                    offset: (dx, dy),
+                },
+            }
+        } else {
+            Spot::HIDDEN
+        };
+
         Plan {
             edge,
             panel,
@@ -1092,6 +1237,7 @@ impl Core {
             pill: pill_spot,
             pill_opacity: pill.opacity,
             corners: [corner_spot(false), corner_spot(true)],
+            line,
             corner_opacity: reveal,
             insets,
             corner,
@@ -1109,7 +1255,7 @@ impl Core {
             return;
         }
         self.applied = Some(plan);
-        let spots: [(Part, Spot, Spot); 6] = [
+        let spots: [(Part, Spot, Spot); 7] = [
             (
                 Part::Panel,
                 plan.panel,
@@ -1140,6 +1286,11 @@ impl Core {
                 plan.corners[1],
                 before.map_or(Spot::HIDDEN, |p| p.corners[1]),
             ),
+            (
+                Part::Line,
+                plan.line,
+                before.map_or(Spot::HIDDEN, |p| p.line),
+            ),
         ];
         let first = before.is_none();
         let edge_changed = before.is_some_and(|p| p.edge != plan.edge);
@@ -1160,10 +1311,14 @@ impl Core {
                 handle.set_surface_visible(surface, now_spot.visible);
             }
         }
-        if let Some(panel) = self.parts.surface(Part::Panel) {
-            if first || edge_changed || before.is_some_and(|p| p.clip != plan.clip) {
-                handle.set_surface_clip(panel, plan.clip);
+        for part in [Part::Panel, Part::Line] {
+            if let Some(surface) = self.parts.surface(part)
+                && (first || edge_changed || before.is_some_and(|p| p.clip != plan.clip))
+            {
+                handle.set_surface_clip(surface, plan.clip);
             }
+        }
+        if let Some(panel) = self.parts.surface(Part::Panel) {
             if first || edge_changed {
                 let edge = match plan.edge {
                     Edge::Left => RoomEdge::Left,
@@ -1189,6 +1344,9 @@ impl Core {
             }
         }
         self.paint_art(now, &plan);
+        if before.map(|p| p.corner) != Some(plan.corner) {
+            self.publish();
+        }
         if before.map(|p| (p.insets, p.corner)) != Some((plan.insets, plan.corner)) {
             self.notify
                 .insets(&self.connector, plan.insets, plan.corner);
@@ -1223,10 +1381,12 @@ impl Core {
                 palette: self.palette,
             }),
         ];
-        let writes: [(&art::Slot, Art, Part); 3] = [
+        let line = Art::Line(self.palette.outer);
+        let writes: [(&art::Slot, Art, Part); 4] = [
             (&self.pill_art, pill, Part::Pill),
             (&self.corner_art[0], corners[0], Part::CornerLeft),
             (&self.corner_art[1], corners[1], Part::CornerRight),
+            (&self.line_art, line, Part::Line),
         ];
         for (slot, art, part) in writes {
             if slot.get() != art {

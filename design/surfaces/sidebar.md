@@ -7,14 +7,14 @@ Notes, System, Calendar, Media, Tasks). It is the Gnoblin plugin `shell/plugins/
 
 ## Open and close
 
-| Trigger              | What it does                                                                                                                                                                | QML                                |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Edge drag            | the pointer rests 300 ms on the middle 40% of the edge, a pill shows; press the strip or the pill and drag inward 6 px; a release of 150 px opens                           | `TerminalSidebar.qml:319-364,1116` |
-| A click, no drag     | pulses the pill twice (scale and accent); never opens                                                                                                                       | `:265-288`                         |
-| `sidebar::open` etc. | exports of the plugin, for shortcuts and scripts (`gnoblinctl plugin call sidebar::toggle`): `open`, `hide`, `toggle`, `select ID`, `edge NAME`, `popout`, `dock`, `status` | `:586-647`                         |
-| Ctrl+Shift+F12       | closes it while the panel has the keyboard                                                                                                                                  | `:900-904`                         |
-| Start-up             | opens again when `wasOpen` was saved and `desktop.sidebar` is on                                                                                                            | `:426-432`                         |
-| Closes               | a release under 150 px, `hide`, a fullscreen window on the output, `desktop.sidebar` off, an edge change (closes, then opens on the next turn)                              | `:195-203,451-458,539-564`         |
+| Trigger              | What it does                                                                                                                                                                                                                   | QML                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
+| Edge drag            | the pointer rests 300 ms on the middle 40% of the edge, a pill shows; press the strip or the pill and drag inward 6 px; a release of 150 px opens                                                                              | `TerminalSidebar.qml:319-364,1116` |
+| A click, no drag     | pulses the pill twice (scale and accent); never opens                                                                                                                                                                          | `:265-288`                         |
+| `sidebar::open` etc. | exports of the plugin, for shortcuts and scripts (`gnoblinctl plugin call sidebar::toggle`): `open`, `hide`, `toggle`, `select ID`, `edge NAME`, `status` (`popout` and `dock` answer that there is no pop-out, see "Pop-out") | `:586-647`                         |
+| Ctrl+Shift+F12       | closes it while the panel has the keyboard                                                                                                                                                                                     | `:900-904`                         |
+| Start-up             | opens again when `wasOpen` was saved and `desktop.sidebar` is on                                                                                                                                                               | `:426-432`                         |
+| Closes               | a release under 150 px, `hide`, a fullscreen window on the output, `desktop.sidebar` off, an edge change (closes, then opens on the next turn)                                                                                 | `:195-203,451-458,539-564`         |
 
 `sidebar::status` answers the JSON the QML's `status()` answered (`:612-646`), so a test reads the same keys.
 
@@ -22,13 +22,14 @@ Notes, System, Calendar, Media, Tasks). It is the Gnoblin plugin `shell/plugins/
 
 The sidebar exists on the primary output only, the one the top bar is on (`shell.qml:169`, `design/shell.md`).
 
-| Surface                 | Band    | Size                                         | Placement                                                                                                                 | Input                                          | QML          |
-| ----------------------- | ------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------ |
-| `bingux-sidebar`        | overlay | extent x height (side), width x extent (top) | at its edge, below the bar for the top edge; slides by its offset; clipped to the output (below the bar for the top edge) | the whole panel, none while input is suspended | `:649-704`   |
-| `bingux-sidebar-edge`   | overlay | 8 (24 open, 2 fullscreen) x 40% of the edge  | on the edge, `handleOffset` in from it                                                                                    | the strip                                      | `:1132-1164` |
-| `bingux-sidebar-pill`   | overlay | 24x72 (72x24)                                | follows the pointer along the edge                                                                                        | none: it draws                                 | `:1188-1239` |
-| `bingux-sidebar-grab`   | overlay | 16x72 (72x16)                                | the part of the pill's window the strip does not cover                                                                    | the pill's press                               | `:1206-1211` |
-| `bingux-sidebar-corner` | overlay | (corner + 1) square, two of them             | where the panel's edge meets the bar                                                                                      | none                                           | `:936-969`   |
+| Surface                 | Band    | Size                                                             | Placement                                                                                                                 | Input                                          | QML          |
+| ----------------------- | ------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------ |
+| `bingux-sidebar`        | overlay | extent x height (side), width x extent (top)                     | at its edge, below the bar for the top edge; slides by its offset; clipped to the output (below the bar for the top edge) | the whole panel, none while input is suspended | `:649-704`   |
+| `bingux-sidebar-edge`   | overlay | 8 (24 open, 2 fullscreen) x 40% of the edge                      | on the edge, `handleOffset` in from it                                                                                    | the strip                                      | `:1132-1164` |
+| `bingux-sidebar-pill`   | overlay | 24x72 (72x24)                                                    | follows the pointer along the edge                                                                                        | none: it draws                                 | `:1188-1239` |
+| `bingux-sidebar-grab`   | overlay | 16x72 (72x16)                                                    | the part of the pill's window the strip does not cover                                                                    | the pill's press                               | `:1206-1211` |
+| `bingux-sidebar-corner` | overlay | (corner + 1) square, two of them                                 | where the panel's edge meets the bar                                                                                      | none                                           | `:936-969`   |
+| `bingux-sidebar-line`   | overlay | 1 px by the panel's length (top: width less two corners by 1 px) | 1 px outside the panel's edge, from below the corner join; slides with the panel; clipped like it                         | none                                           | `:705-715`   |
 
 - The QML panel is an output-sized transparent window with the content sliding inside it. A buffer that large would have to be
   written whole for every frame of the slide, so the plugin's panel is a buffer node of the panel's own size that the host
@@ -53,12 +54,40 @@ moves no plugin surface for a reserved strip. So there is no double count to avo
 is arranged inside an area the Overlay zone has already shrunk (the reference captures show the bar centred at 384 and not
 672 for that reason). Each surface that wants to sit in the remaining area is told the insets and places itself.
 
-The sidebar emits `bingux.sidebar.inset` (output connector, left, right, top, corner size, in logical pixels) on every frame the
-insets change, and once when a plugin asks with `bingux.sidebar.request`. The top bar narrows by the left and right insets and insets its
-divider by the corner size on that side; the dock and the OSD centre in the remaining width; the notification toasts keep inside
-it. `tests/desktop/session/test_sidebar.py` asserts the bar's and the dock's rectangles while the sidebar is open.
+The sidebar emits `bingux.sidebar.inset` (output connector, left, right, top, bottom, corner size, in logical pixels) on every frame
+the insets change, and once when a plugin asks with `bingux.sidebar.request`. The host does the general part
+(`shell/host/src/inset.rs`): `inset::follow` keeps the numbers per output, and a surface made with `SurfaceSpec::inset` is laid out in
+its output less them (its content is told its new size). The room reserved with the compositor is not touched. The top bar, the OSD and
+the toasts use it; the bar's divider stops short of the corner join and a sidebar along the top hides it. The dock takes the same two
+lines (`spec.inset = true` and `inset::follow`) when it lands. `tests/desktop/session/test_sidebar.py` asserts the bars' rectangles
+while the sidebar is open on each edge.
+
+## The panel's tree
+
+`ui.rs` draws the panel: the bar's glass, the 1 px inner divider along the edge that faces the desktop (from `32 + corner` down;
+the top panel's runs between two corners), the 32 px header with the content picker (icon, label, chevron, a bar pill: 6 px of
+padding, selected while the menu is open) and the viewport 8 px below it and 16 px from the sides. The content menu (`menu.rs`) is a
+popup card of the shell's menu look, 272 px wide (the lower bound of the QML's width formula, which throws a ReferenceError there; no
+shot of the open menu exists to settle it): one 36 px row per panel offered (16 px corner, 2 px apart, the current one on the elevated
+surface), a rule, the label "Sidebar position" (12 px DemiBold, muted) and a 40 px segmented rail with one panel icon turned to each
+edge, then a last rule. It opens 4 px under the picker, kept 8 px from the output's sides and above the dock's room, and closes on a
+second press, an outside press, a choice or an edge change. Arrow-key navigation of the rows is not ported yet.
+
+## Pop-out
+
+The QML popped the sidebar out into a floating window (`detached`, `popout`, `dock`). A plugin cannot make a normal window, so the
+plugin does not build it: the pop-out row is not in the menu, the exports answer that there is none, and a saved `detached` is read as
+docked. Options for the owner:
+
+| Option                                                                             | What it takes                                                                                         | Trade-offs                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A bingux-ui app process the plugin starts, which the terminal or note is handed to | A process with a window of its own; the note's text and the terminal's PTY cross the process boundary | A real window the user can tile and move; the running shell must be handed over (a PTY fd) or restarted, an unfinished note must be copied; two processes to keep consistent |
+| No pop-out                                                                         | Nothing                                                                                               | The sidebar is only docked; users who popped a terminal out lose that                                                                                                        |
 
 ## Panels
+
+The terminal and notes panes need components that bingux-ui does not have yet (another change builds them): their slots exist and show
+nothing until the components land. The monitor, calendar, media and tasks panes are not wired yet.
 
 Each panel's content is made the first time it is shown while the sidebar is open and then kept: closing, switching and
 popping out keep the note being typed, the task draft and the running shell (`docs/sidebar-loading.md`, `:140-161`).

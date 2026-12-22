@@ -93,6 +93,8 @@ pub enum Art {
     Nothing,
     Pill(PillArt),
     Corner(CornerArt),
+    /// A straight 1 px outline: the whole surface in one colour (`panelOuterOutline`).
+    Line(Rgba),
 }
 
 /// A shared cell the plugin sets the picture in.
@@ -112,6 +114,15 @@ fn paint(frame: &mut Frame, art: Art, size: (f64, f64), scale: f64) {
     let rows = frame.rows_mut();
     match art {
         Art::Nothing => {}
+        Art::Line(colour) => {
+            let alpha = f64::from(colour[3]) / 255.0;
+            for pixel in rows.as_chunks_mut::<4>().0 {
+                for (channel, value) in colour.iter().take(3).enumerate() {
+                    pixel[channel] = (f64::from(*value) * alpha).round() as u8;
+                }
+                pixel[3] = colour[3];
+            }
+        }
         Art::Pill(pill) => {
             let thickness = pill.thickness * pill.scale;
             let length = pill.length * pill.scale;

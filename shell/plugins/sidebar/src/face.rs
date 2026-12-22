@@ -19,12 +19,14 @@ pub struct Face {
     pub loaded: Vec<Panel>,
     pub edge: Edge,
     pub menu_open: bool,
-    /// The sidebar is a floating window (`detached`).
-    pub detached: bool,
     /// The renderer draws no blur: the flat palette.
     pub flat: bool,
     /// The sidebar is open and its panel has the keyboard, so a panel focuses its first control.
     pub focus_stamp: u64,
+    /// The size of the corner join where the panel meets the bar, in logical pixels: the divider starts below it.
+    pub corner: u32,
+    /// How far the panel is drawn along its axis, in logical pixels: the width of a side panel, the height of the top one.
+    pub extent: f64,
 }
 
 impl Default for Face {
@@ -35,9 +37,10 @@ impl Default for Face {
             loaded: Vec::new(),
             edge: Edge::Right,
             menu_open: false,
-            detached: false,
             flat: false,
             focus_stamp: 0,
+            corner: 0,
+            extent: 0.0,
         }
     }
 }
@@ -48,8 +51,6 @@ pub trait Actions {
     fn toggle_menu(&self, anchor: bingux_ui::desktop::AnchorRect);
     /// A row of the content menu chose a panel (`selectContent`).
     fn select(&self, panel: Panel);
-    /// "Pop out window" or "Dock in sidebar".
-    fn toggle_detached(&self);
     /// The position control chose an edge (`setEdge`).
     fn set_edge(&self, edge: Edge);
     /// The content menu closes.

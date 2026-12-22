@@ -1,0 +1,556 @@
+//! The plugin: the surfaces, what the compositor and the other plugins tell the controller, and what the controller tells them.
+//!
+//! The controller ([`Core`]) knows the sidebar's rules and not the host; this is where its parts meet it. [`install`] makes the
+//! surfaces on any stage (the contract tests make them on Gnoblin's test compositor), and [`run`] adds what a running compositor
+//! gives: the exports, the events, the full-screen windows and the preferences file.
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::time::Instant;
+
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
+use bingux_shell_host::{
+    Anchor, Attach, Band, Blur, Content, Handle, Hooks, Insets as HostInsets, Look, Margin,
+    Outputs, PopupId, PopupSpec, Rect, Shell, Size, Stage, SurfaceSpec,
+};
+use bingux_ui::desktop::AnchorRect;
+use bingux_ui::embed::view::IntoElement;
+use bingux_ui::embed::{Appearance, Shared};
+use gnoblin::{Gnoblin, LogLevel, Val};
+
+use crate::art::ArtContent;
+use crate::content::{PanelContent, PointerContent, output_rect};
+use crate::core::{Cards, Core, Notify, Part, Setup};
+use crate::face::{Actions, Face, SharedActions};
+use crate::geometry::{Edge, Insets};
+use crate::menu::{self, MenuRoot};
+use crate::panel::Panel;
+use crate::prefs::{self, Prefs};
+use crate::saved::{self, Saved};
+use crate::store::Store;
+use crate::ui::{self, Bodies, Ctx};
+
+thread_local! {
+    /// The sidebar of this plugin. Every native plugin shares one thread, but each library has its own thread-locals: what the
+    /// events and exports reach is here, and it is cleared when the generation retires.
+    static ACTIVE: RefCell<Option<Rc<Sidebar>>> = const { RefCell::new(None) };
+}
+
+fn active() -> Option<Rc<Sidebar>> {
+    ACTIVE.with(|active| active.borrow().clone())
+}
+
+/// The sidebar: its controller.
+pub struct Sidebar {
+    core: Rc<RefCell<Core>>,
+}
+
+impl Sidebar {
+    /// Runs `f` on the controller, if it is not already in a turn of its own.
+    fn with<R>(&self, f: impl FnOnce(&mut Core, Instant) -> R) -> Option<R> {
+        let mut core = self.core.try_borrow_mut().ok()?;
+        Some(f(&mut core, Instant::now()))
+    }
+
+    pub fn core(&self) -> &Rc<RefCell<Core>> {
+        &self.core
+    }
+}
+
+/// What the tree asks of the sidebar.
+struct UiActions {
+    core: Weak<RefCell<Core>>,
+}
+
+impl UiActions {
+    fn with(&self, f: impl FnOnce(&mut Core, Instant)) {
+        if let Some(core) = self.core.upgrade()
+            && let Ok(mut core) = core.try_borrow_mut()
+        {
+            f(&mut core, Instant::now());
+        }
+    }
+}
+
+impl Actions for UiActions {
+    fn toggle_menu(&self, anchor: AnchorRect) {
+        self.with(|core, now| {
+            core.toggle_menu(
+                Rect::new(
+                    f64::from(anchor.x),
+                    f64::from(anchor.y),
+                    f64::from(anchor.width),
+                    f64::from(anchor.height),
+                ),
+                now,
+            );
+        });
+    }
+
+    fn select(&self, panel: Panel) {
+        self.with(|core, now| {
+            core.select(panel, now);
+        });
+        self.close_menu();
+    }
+
+    fn set_edge(&self, edge: Edge) {
+        self.with(|core, now| core.set_edge(edge, now));
+    }
+
+    fn close_menu(&self) {
+        self.with(|core, _| core.close_menu());
+    }
+}
+
+/// The insets and corner join go out as `bingux.sidebar.inset`.
+struct Events {
+    g: Gnoblin,
+}
+
+impl Notify for Events {
+    fn insets(&self, connector: &str, insets: Insets, corner: u32) {
+        let args = bingux_shell_host::inset::args(connector, host_insets(insets, corner));
+        if let Err(error) = self.g.emit_event(bingux_shell_host::inset::EVENT, &args) {
+            self.g.host().log_at(
+                LogLevel::Warn,
+                &format!("sidebar: the insets were not sent: {error}"),
+            );
+        }
+    }
+}
+
+fn host_insets(insets: Insets, corner: u32) -> HostInsets {
+    HostInsets {
+        left: insets.left,
+        right: insets.right,
+        top: insets.top,
+        bottom: 0,
+        corner,
+    }
+}
+
+/// A notify for a stage with no compositor behind it: the contract tests read what it was told.
+pub struct Silent;
+
+impl Notify for Silent {
+    fn insets(&self, _connector: &str, _insets: Insets, _corner: u32) {}
+}
+
+/// The content menu's popup: opens under the picker, closes on a second press, an outside press, Escape or a choice.
+struct MenuCards {
+    handle: Handle,
+    core: Weak<RefCell<Core>>,
+    face: Shared<Face>,
+    actions: SharedActions,
+    open: Rc<Cell<Option<PopupId>>>,
+}
+
+impl MenuCards {
+    /// The menu went, however it ended: the controller hears it and the picker is unselected.
+    fn forgotten(core: &Weak<RefCell<Core>>, open: &Cell<Option<PopupId>>) {
+        open.set(None);
+        if let Some(core) = core.upgrade()
+            && let Ok(mut core) = core.try_borrow_mut()
+        {
+            core.menu_changed(false);
+        }
+    }
+}
+
+impl Cards for MenuCards {
+    fn toggle_menu(&self, anchor: Rect, output: Rect) {
+        if let Some(id) = self.open.take() {
+            self.handle.close_popup(id);
+            Self::forgotten(&self.core, &self.open);
+            return;
+        }
+        let rows = self.face.get().panels.len();
+        let (width, height) = (f64::from(menu::WIDTH), f64::from(menu::height(rows)));
+        // `ShellPopup` keeps the card 8 px from the output's sides, under the bar's room, and over the dock's (`:243-244`).
+        let x = anchor.x.clamp(
+            output.x + 8.0,
+            (output.x + output.width - width - 8.0).max(output.x + 8.0),
+        );
+        let bottom = output.y + output.height - 112.0 - height;
+        let y = (anchor.y + anchor.height + 4.0)
+            .min(bottom)
+            .max(output.y + 40.0);
+        let caps = self.handle.caps();
+        let (look, motion, appearance) = menu_look(&Appearance::default(), &caps);
+        let mut spec = PopupSpec::new("bingux-sidebar-menu", anchor, (width, height));
+        spec.rect = Some(Rect::new(x.round(), y.round(), width, height));
+        spec.look = look;
+        spec.motion = motion;
+        let (face, actions) = (self.face.clone(), Rc::clone(&self.actions));
+        let content = EmbedContent::new(
+            move || {
+                MenuRoot {
+                    face: face.clone(),
+                    actions: Rc::clone(&actions),
+                }
+                .into_element()
+            },
+            (width as f32, height as f32),
+            1.0,
+            appearance,
+        );
+        let (core, open) = (self.core.clone(), Rc::clone(&self.open));
+        let (core_close, open_close) = (self.core.clone(), Rc::clone(&self.open));
+        spec.hooks = Hooks {
+            on_open: None,
+            on_dismiss: Some(Rc::new(move || Self::forgotten(&core, &open))),
+            on_close: Some(Rc::new(move || Self::forgotten(&core_close, &open_close))),
+        };
+        let id = self.handle.open_popup(spec, Box::new(content));
+        self.open.set(Some(id));
+        if let Some(core) = self.core.upgrade()
+            && let Ok(mut core) = core.try_borrow_mut()
+        {
+            core.menu_changed(true);
+        }
+    }
+
+    fn close_menu(&self) {
+        if let Some(id) = self.open.take() {
+            self.handle.close_popup(id);
+            Self::forgotten(&self.core, &self.open);
+        }
+    }
+}
+
+/// The room a surface of the sidebar starts in, before the controller places it.
+fn spec(name: &str, anchor: Anchor, width: u32, height: u32) -> SurfaceSpec {
+    let mut spec = SurfaceSpec::new(name, Band::Overlay, anchor, Size { width, height });
+    spec.outputs = Outputs::Primary;
+    spec
+}
+
+const TOP_RIGHT: Anchor = Anchor {
+    top: true,
+    right: true,
+    bottom: false,
+    left: false,
+};
+
+/// Makes the sidebar's surfaces on `shell` and wires the controller to them.
+pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, bodies: Rc<dyn Bodies>) {
+    let handle = shell.handle();
+    let (face, parts, slots) = {
+        let core = core.borrow();
+        (core.face.clone(), Rc::clone(&core.parts), core.slots())
+    };
+    let actions: SharedActions = Rc::new(UiActions {
+        core: Rc::downgrade(core),
+    });
+    let cards = Rc::new(MenuCards {
+        handle: handle.clone(),
+        core: Rc::downgrade(core),
+        face: face.clone(),
+        actions: Rc::clone(&actions),
+        open: Rc::new(Cell::new(None)),
+    });
+    core.borrow_mut().attach(handle.clone(), cards);
+
+    let mut add =
+        |part: Part, spec: SurfaceSpec, make: Box<dyn Fn(&Attach) -> Box<dyn Content>>| {
+            let node_parts = Rc::clone(&parts);
+            let id = shell.add_surface(
+                spec,
+                Box::new(move |attach: &Attach| {
+                    node_parts.set_node(part, attach.node);
+                    make(attach)
+                }),
+            );
+            parts.set_surface(part, id);
+            // Nothing shows until the controller says so.
+            handle.set_surface_visible(id, false);
+        };
+
+    // The panel: the bar's glass over a blur, clipped to its output (below the bar for the top edge).
+    let panel_core = Rc::clone(core);
+    let mut panel = spec(
+        "bingux-sidebar",
+        Anchor {
+            top: true,
+            bottom: true,
+            right: true,
+            left: false,
+        },
+        384,
+        0,
+    );
+    panel.clip = Some(Margin::default());
+    panel.look = Look {
+        blur: Some(Blur::default()),
+        ..Look::default()
+    };
+    let ctx = Ctx::new(face.clone(), Rc::clone(&actions), bodies);
+    add(
+        Part::Panel,
+        panel,
+        Box::new(move |attach: &Attach| {
+            let caps = attach.handle.caps();
+            if let Ok(mut core) = panel_core.try_borrow_mut() {
+                core.output(
+                    &attach.output.connector,
+                    output_rect(&attach.output),
+                    !caps.program,
+                    Instant::now(),
+                );
+            }
+            let reader = ctx.clone();
+            let shared = face.clone();
+            let (look, motion, appearance) = menu_look(&Appearance::default(), &caps);
+            let mut inner = EmbedContent::new(
+                move || ui::scoped(&shared, &reader),
+                (attach.tile.width as f32, attach.tile.height as f32),
+                attach.output.scale,
+                appearance,
+            );
+            let popups = EmbedPopups::new(attach.handle.clone(), look, motion);
+            popups.bind(inner.id(), attach);
+            inner.root_mut().set_popup_backend(Rc::new(popups.clone()));
+            inner.tidy(&popups);
+            Box::new(PanelContent::new(inner, Rc::clone(&panel_core)))
+        }),
+    );
+
+    let sensor_core = Rc::clone(core);
+    let sensor = spec("bingux-sidebar-edge", TOP_RIGHT, GRAB, GRAB);
+    add(
+        Part::Sensor,
+        SurfaceSpec {
+            draws: false,
+            ..sensor
+        },
+        Box::new(move |_| Box::new(PointerContent::new(Rc::clone(&sensor_core), Part::Sensor))),
+    );
+    let grab_core = Rc::clone(core);
+    let grab = spec("bingux-sidebar-grab", TOP_RIGHT, 16, 72);
+    add(
+        Part::Grab,
+        SurfaceSpec {
+            draws: false,
+            ..grab
+        },
+        Box::new(move |_| Box::new(PointerContent::new(Rc::clone(&grab_core), Part::Grab))),
+    );
+
+    let drawn = |name: &str, anchor: Anchor, width: u32, height: u32| SurfaceSpec {
+        input: false,
+        ..spec(name, anchor, width, height)
+    };
+    let pill = slots.pill;
+    add(
+        Part::Pill,
+        drawn("bingux-sidebar-pill", TOP_RIGHT, 24, 72),
+        Box::new(move |_| Box::new(ArtContent::new(std::rc::Rc::clone(&pill)))),
+    );
+    for (part, name, slot) in [
+        (
+            Part::CornerLeft,
+            "bingux-sidebar-corner-left",
+            Rc::clone(&slots.corners[0]),
+        ),
+        (
+            Part::CornerRight,
+            "bingux-sidebar-corner-right",
+            Rc::clone(&slots.corners[1]),
+        ),
+    ] {
+        add(
+            part,
+            drawn(name, TOP_RIGHT, 1, 1),
+            Box::new(move |_| Box::new(ArtContent::new(Rc::clone(&slot)))),
+        );
+    }
+    let line = slots.line;
+    let mut outline = drawn("bingux-sidebar-line", TOP_RIGHT, 1, 1);
+    outline.clip = Some(Margin::default());
+    add(
+        Part::Line,
+        outline,
+        Box::new(move |_| Box::new(ArtContent::new(Rc::clone(&line)))),
+    );
+}
+
+/// How wide the edge sensor is at rest (`Theme.gap`).
+const GRAB: u32 = 8;
+
+fn text(args: &[Val], at: usize) -> Option<&str> {
+    match args.get(at) {
+        Some(Val::Text(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// The exports a shortcut or a script calls (`gnoblinctl plugin call sidebar::toggle`).
+fn export(g: &Gnoblin) -> gnoblin::Result<()> {
+    let host = g.host();
+    for (name, run) in [
+        ("sidebar::open", Core::open as fn(&mut Core, Instant)),
+        ("sidebar::hide", Core::hide),
+        ("sidebar::toggle", Core::toggle),
+    ] {
+        host.export(name, move |_| {
+            if let Some(sidebar) = active() {
+                sidebar.with(run);
+            }
+            Ok(Val::Text("ok".to_owned()))
+        })?;
+    }
+    host.export("sidebar::select", move |args| {
+        let Some(panel) = text(args, 0).and_then(Panel::named) else {
+            return Ok(Val::Text("sidebar::select takes a panel id".to_owned()));
+        };
+        if let Some(sidebar) = active() {
+            sidebar.with(|core, now| core.select(panel, now));
+        }
+        Ok(Val::Text("ok".to_owned()))
+    })?;
+    host.export("sidebar::edge", move |args| {
+        let Some(edge) = text(args, 0).and_then(Edge::named) else {
+            return Ok(Val::Text(
+                "sidebar::edge takes left, top or right".to_owned(),
+            ));
+        };
+        if let Some(sidebar) = active() {
+            sidebar.with(|core, now| core.set_edge(edge, now));
+        }
+        Ok(Val::Text("ok".to_owned()))
+    })?;
+    host.export("sidebar::status", move |_| {
+        let status = active()
+            .and_then(|sidebar| sidebar.with(|core, now| core.status(now)))
+            .map_or_else(|| "{}".to_owned(), |status| status.to_string());
+        Ok(Val::Text(status))
+    })?;
+    // The window the QML popped out into is not a thing a plugin can make (`design/surfaces/sidebar.md`, "Pop-out").
+    for name in ["sidebar::popout", "sidebar::dock"] {
+        host.export(name, move |_| {
+            Ok(Val::Text(
+                "the sidebar does not pop out into a window".to_owned(),
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// Whether a window is full screen on `output` (`fullscreenWindow`): not minimised, and its middle is on the output.
+fn fullscreen_on(g: &Gnoblin, output: Rect) -> bool {
+    let Ok(list) = g.clients().and_then(|clients| clients.to_list()) else {
+        return false;
+    };
+    list.iter().any(|client| {
+        client.fullscreen().unwrap_or(false)
+            && !client.minimised().unwrap_or(false)
+            && match (client.x(), client.y(), client.width(), client.height()) {
+                (Ok(x), Ok(y), Ok(width), Ok(height)) => {
+                    let (cx, cy) = (x + width / 2.0, y + height / 2.0);
+                    cx >= output.x
+                        && cx < output.x + output.width
+                        && cy >= output.y
+                        && cy < output.y + output.height
+                }
+                _ => false,
+            }
+    })
+}
+
+/// What the compositor and the other plugins tell the controller.
+fn subscribe(g: &Gnoblin) -> gnoblin::Result<()> {
+    let host = g.host();
+    let look = {
+        let g = g.clone();
+        move || {
+            if let Some(sidebar) = active() {
+                let output = sidebar.core.try_borrow().map(|core| core.output_box());
+                if let Ok(output) = output {
+                    let fullscreen = fullscreen_on(&g, output);
+                    sidebar.with(|core, now| core.set_fullscreen(fullscreen, now));
+                }
+            }
+        }
+    };
+    let on_property = look.clone();
+    host.on_window_property_changed("fullscreen", move |_, _, _| on_property())?;
+    host.on_window_property_changed("minimised", {
+        let look = look.clone();
+        move |_, _, _| look()
+    })?;
+    host.on_node_created("window", {
+        let look = look.clone();
+        move |_, _| look()
+    })?;
+    host.on_node_destroyed("window", {
+        let look = look.clone();
+        move |_, _| look()
+    })?;
+    // A plugin that starts after the sidebar asks for the insets it missed.
+    host.on_event(bingux_shell_host::inset::REQUEST, move |_| {
+        if let Some(sidebar) = active() {
+            sidebar.with(|core, _| core.send_insets());
+        }
+        Ok(())
+    })?;
+    // The preferences file: looked at once a second, which is a stat of one file.
+    let seen = Rc::new(RefCell::new(prefs::stamp(&prefs::file())));
+    host.every(1000, move |_| {
+        let now = prefs::stamp(&prefs::file());
+        if *seen.borrow() == now {
+            return;
+        }
+        *seen.borrow_mut() = now;
+        if let (Ok(loaded), Some(sidebar)) = (Prefs::load(), active()) {
+            sidebar.with(|core, at| core.preferences(loaded, at));
+        }
+    })?;
+    Ok(())
+}
+
+/// Whether motion is skipped (`BINGUX_REDUCED_MOTION`).
+fn reduced_motion() -> bool {
+    std::env::var("BINGUX_REDUCED_MOTION").is_ok_and(|value| value == "1")
+}
+
+/// Runs the plugin until the compositor stops it.
+///
+/// # Errors
+///
+/// A subscription to the compositor was refused.
+pub fn run(g: &Gnoblin, bodies: Rc<dyn Bodies>) -> gnoblin::Result<()> {
+    let prefs = Prefs::load().unwrap_or_default();
+    let mut saved = Saved::load(&saved::file());
+    // The window the QML popped the sidebar out into does not exist here: it is docked.
+    saved.detached = false;
+    let store = match Store::start() {
+        Ok(store) => Rc::new(store),
+        Err(error) => {
+            g.host().log_at(
+                LogLevel::Warn,
+                &format!("sidebar: the writer could not start, so nothing is remembered: {error}"),
+            );
+            return Ok(());
+        }
+    };
+    let core = Rc::new(RefCell::new(Core::new(Setup {
+        prefs,
+        saved,
+        reduced: reduced_motion(),
+        store,
+        notify: Rc::new(Events { g: g.clone() }),
+        now: Instant::now(),
+    })));
+    let sidebar = Rc::new(Sidebar {
+        core: Rc::clone(&core),
+    });
+    bingux_shell_host::on_shutdown(|| {
+        ACTIVE.with(|active| active.borrow_mut().take());
+    });
+    let installing = Rc::clone(&core);
+    bingux_shell_host::start(g, move |shell| install(shell, &installing, bodies))?;
+    ACTIVE.with(|active| *active.borrow_mut() = Some(sidebar));
+    export(g)?;
+    subscribe(g)
+}

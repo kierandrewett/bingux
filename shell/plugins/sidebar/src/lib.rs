@@ -15,17 +15,36 @@
 
 pub mod anim;
 pub mod art;
+pub mod content;
 pub mod core;
 pub mod face;
 pub mod geometry;
 pub mod gesture;
 pub mod ini;
+pub mod menu;
 pub mod panel;
+pub mod plugin;
 pub mod prefs;
 pub mod saved;
 pub mod store;
+pub mod ui;
 
-use gnoblin::{Gnoblin, LogLevel};
+use std::rc::Rc;
+
+use gnoblin::Gnoblin;
+
+use crate::panel::Panel;
+use crate::ui::Bodies;
+
+/// What each panel shows. The terminal and the notes have no body until their components are in bingux-ui: their slots stay
+/// empty (`design/surfaces/sidebar.md`, "Panels").
+struct NoBodies;
+
+impl Bodies for NoBodies {
+    fn body(&self, _panel: Panel) -> Option<bingux_ui::embed::view::Element> {
+        None
+    }
+}
 
 /// The plugin.
 ///
@@ -33,18 +52,7 @@ use gnoblin::{Gnoblin, LogLevel};
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
-    let prefs = prefs::Prefs::load().unwrap_or_default();
-    let saved = saved::Saved::load(&saved::file());
-    g.host().log_at(
-        LogLevel::Info,
-        &format!(
-            "sidebar: {} on the {} edge, showing {}",
-            if prefs.enabled { "on" } else { "off" },
-            prefs.edge.unwrap_or(saved.edge).name(),
-            saved.content.id()
-        ),
-    );
-    Ok(())
+    plugin::run(g, Rc::new(NoBodies))
 }
 
 /// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.

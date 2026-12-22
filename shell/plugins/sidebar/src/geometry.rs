@@ -69,6 +69,27 @@ impl Edge {
     pub fn is_side(self) -> bool {
         self != Self::Top
     }
+
+    /// Every edge, in the order of the position control.
+    pub const ALL: [Edge; 3] = [Edge::Left, Edge::Top, Edge::Right];
+
+    /// The accessible name of the edge's segment in the position control (`Sidebar on the Left`).
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            Self::Left => "Sidebar on the Left",
+            Self::Top => "Sidebar on the Top",
+            Self::Right => "Sidebar on the Right",
+        }
+    }
+
+    /// How far the position control turns the sidebar icon, which points left, to show this edge.
+    pub fn glyph_degrees(self) -> f32 {
+        match self {
+            Self::Left => 0.0,
+            Self::Top => 90.0,
+            Self::Right => 180.0,
+        }
+    }
 }
 
 /// The sizes the sidebar has saved: shares of the output's width (side edges) and height (the top edge).
