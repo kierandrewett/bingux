@@ -50,6 +50,7 @@
 use freya::prelude::*;
 
 use crate::controls::button::{ActionButton, action_button, primary_button};
+use crate::controls::path_label::text_width;
 use crate::focus::{ScopeClosing, trap_inline};
 use crate::icons::{self, Icon};
 use crate::shell::overlays::Overlays;
@@ -57,7 +58,6 @@ use crate::shell::panel::Panel;
 use crate::style::*;
 use crate::surface::use_tokens;
 use crate::typography::{BODY, CAPTION, Ink, SECTION};
-use crate::controls::path_label::text_width;
 
 /// How a dialog response is styled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +175,11 @@ pub fn framed_dialog(
 ) -> Dialog {
     Dialog {
         content: Some(content.into()),
-        frame: Some(DialogFrame { width, height, fill: false }),
+        frame: Some(DialogFrame {
+            width,
+            height,
+            fill: false,
+        }),
         ..dialog(title, "")
     }
 }
@@ -429,7 +433,9 @@ const ALERT_COLUMN: Recipe = &[w_full(), flex_col(), gap(S2)];
 /// (a field) is the maximum, so the field has room.
 fn card_width(dialog: &Dialog, compact: bool) -> f32 {
     let window = crate::surface::window_size().width;
-    let most = Dim::Dialog.px().min(window * DIALOG_MAX_WIDTH_PERCENT / 100.0);
+    let most = Dim::Dialog
+        .px()
+        .min(window * DIALOG_MAX_WIDTH_PERCENT / 100.0);
     let least = Dim::DialogMin.px().min(most);
     if dialog.content.is_some() {
         return most;
@@ -489,7 +495,11 @@ impl Component for DialogLayer {
         // was asked to take the first focus (`keep`).
         let scope = move |card: Rect, keep: bool| -> Element {
             let trap = trap_inline(card);
-            let trap = if keep { trap.keep_initial_focus() } else { trap };
+            let trap = if keep {
+                trap.keep_initial_focus()
+            } else {
+                trap
+            };
             trap.into_element()
         };
 
@@ -523,28 +533,47 @@ impl Component for DialogLayer {
         let compact = is_compact();
         let inset = DIALOG_INSET.px();
         let button_radius = Radius::Overlay.nested(inset);
-        let buttons = Plan::order(responses.len(), compact).into_iter().map(|index| {
-            let response = &responses[index];
-            let press = {
-                let run = run.clone();
-                move |_: ()| run(index)
-            };
-            let button: ActionButton = match response.kind {
-                ResponseKind::Suggested => primary_button(response.label.clone(), press),
-                ResponseKind::Destructive => {
-                    action_button(response.label.clone(), press).destructive()
+        let buttons = Plan::order(responses.len(), compact)
+            .into_iter()
+            .map(|index| {
+                let response = &responses[index];
+                let press = {
+                    let run = run.clone();
+                    move |_: ()| run(index)
+                };
+                let button: ActionButton = match response.kind {
+                    ResponseKind::Suggested => primary_button(response.label.clone(), press),
+                    ResponseKind::Destructive => {
+                        action_button(response.label.clone(), press).destructive()
+                    }
+                    ResponseKind::Default => action_button(response.label.clone(), press),
                 }
-                ResponseKind::Default => action_button(response.label.clone(), press),
-            }
-            .radius(button_radius);
-            let button = if plan.marks(index) { button.default_action() } else { button };
-            let button = if plan.initial == Some(index) { button.autofocus() } else { button };
-            Element::from(if compact { button.fill_width() } else { button.grow() })
-        });
+                .radius(button_radius);
+                let button = if plan.marks(index) {
+                    button.default_action()
+                } else {
+                    button
+                };
+                let button = if plan.initial == Some(index) {
+                    button.autofocus()
+                } else {
+                    button
+                };
+                Element::from(if compact {
+                    button.fill_width()
+                } else {
+                    button.grow()
+                })
+            });
 
         if let Some(frame) = self.dialog.frame {
             let (width, height, max_width, max_height) = if frame.fill {
-                (Size::window_percent(100.0), Size::window_percent(100.0), Size::window_percent(100.0), Size::window_percent(100.0))
+                (
+                    Size::window_percent(100.0),
+                    Size::window_percent(100.0),
+                    Size::window_percent(100.0),
+                    Size::window_percent(100.0),
+                )
             } else {
                 (
                     Size::px(frame.width),
@@ -558,7 +587,14 @@ impl Component for DialogLayer {
                 .a11y_focusable(false)
                 .a11y_role(AccessibilityRole::Dialog)
                 .a11y_alt(self.dialog.title.clone())
-                .tw(&tokens, if frame.fill { DIALOG_FILL } else { DIALOG_FRAME })
+                .tw(
+                    &tokens,
+                    if frame.fill {
+                        DIALOG_FILL
+                    } else {
+                        DIALOG_FRAME
+                    },
+                )
                 .width(width)
                 .height(height)
                 .max_width(max_width)
@@ -569,9 +605,13 @@ impl Component for DialogLayer {
                     crate::resilience::error_boundary(self.dialog.title.clone(), content)
                 }));
             return Element::from(
-                Panel::dialog(!self.closing, self.layer, vec![scope(card, plan.initial.is_some())])
-                    .on_dismiss(EventHandler::new(cancel))
-                    .on_closed(EventHandler::new(move |_: ()| overlays.finish_dialog())),
+                Panel::dialog(
+                    !self.closing,
+                    self.layer,
+                    vec![scope(card, plan.initial.is_some())],
+                )
+                .on_dismiss(EventHandler::new(cancel))
+                .on_closed(EventHandler::new(move |_: ()| overlays.finish_dialog())),
             );
         }
 
@@ -630,7 +670,9 @@ impl Component for DialogLayer {
         // default.
         let keys = rect().on_key_down(move |event: Event<KeyboardEventData>| {
             if event.key == Key::Named(NamedKey::Enter)
-                && !event.modifiers.intersects(Modifiers::ALT | Modifiers::CONTROL | Modifiers::META)
+                && !event
+                    .modifiers
+                    .intersects(Modifiers::ALT | Modifiers::CONTROL | Modifiers::META)
                 && let Some(index) = plan.enter(None)
             {
                 event.stop_propagation();
@@ -659,35 +701,54 @@ mod logic_tests {
     const CONFIRM: &[(&str, ResponseKind)] = &[("cancel", Default), ("forget", Destructive)];
     const RESTART: &[(&str, ResponseKind)] = &[("cancel", Default), ("restart", Suggested)];
     const CLOSE: &[(&str, ResponseKind)] = &[("cancel", Default)];
-    const CONFLICT: &[(&str, ResponseKind)] =
-        &[("skip", Default), ("keep_both", Default), ("replace", Destructive)];
+    const CONFLICT: &[(&str, ResponseKind)] = &[
+        ("skip", Default),
+        ("keep_both", Default),
+        ("replace", Destructive),
+    ];
 
     #[test]
     fn a_destructive_dialog_defaults_to_its_safe_answer() {
         let plan = plan(CONFIRM, None, None);
         assert_eq!(plan.default, Some(0), "Enter keeps the data");
         assert_eq!(plan.cancel, Some(0));
-        assert_eq!(plan.initial, Some(0), "the safe button has the focus when it opens");
-        assert!(plan.marks(0) && !plan.marks(1), "the mark is on Cancel, not on Forget");
+        assert_eq!(
+            plan.initial,
+            Some(0),
+            "the safe button has the focus when it opens"
+        );
+        assert!(
+            plan.marks(0) && !plan.marks(1),
+            "the mark is on Cancel, not on Forget"
+        );
     }
 
     #[test]
     fn a_suggested_response_is_the_default_and_has_the_focus() {
         let plan = plan(RESTART, None, None);
-        assert_eq!((plan.default, plan.initial, plan.cancel), (Some(1), Some(1), Some(0)));
+        assert_eq!(
+            (plan.default, plan.initial, plan.cancel),
+            (Some(1), Some(1), Some(0))
+        );
     }
 
     #[test]
     fn a_lone_close_response_is_the_default_and_the_cancel() {
         let plan = plan(CLOSE, None, None);
-        assert_eq!((plan.default, plan.initial, plan.cancel), (Some(0), Some(0), Some(0)));
+        assert_eq!(
+            (plan.default, plan.initial, plan.cancel),
+            (Some(0), Some(0), Some(0))
+        );
     }
 
     #[test]
     fn a_destructive_default_is_marked_but_never_focused() {
         let plan = plan(CONFIRM, Some("forget"), None);
         assert_eq!(plan.default, Some(1), "the dialog said Enter confirms");
-        assert_eq!(plan.initial, None, "the destructive button never takes the first focus");
+        assert_eq!(
+            plan.initial, None,
+            "the destructive button never takes the first focus"
+        );
         assert!(plan.marks(1));
         assert_eq!(plan.enter(None), Some(1));
     }
@@ -695,7 +756,10 @@ mod logic_tests {
     #[test]
     fn the_cancel_action_can_be_any_response() {
         let plan = plan(CONFLICT, Some("keep_both"), Some("skip"));
-        assert_eq!((plan.default, plan.cancel, plan.initial), (Some(1), Some(0), Some(1)));
+        assert_eq!(
+            (plan.default, plan.cancel, plan.initial),
+            (Some(1), Some(0), Some(1))
+        );
         assert_eq!(plan.escape(), Some(0));
     }
 
@@ -715,7 +779,10 @@ mod logic_tests {
     #[test]
     fn a_dialog_of_only_destructive_answers_has_no_default() {
         let plan = plan(&[("delete", Destructive)], None, None);
-        assert_eq!((plan.default, plan.initial, plan.enter(None)), (None, None, None));
+        assert_eq!(
+            (plan.default, plan.initial, plan.enter(None)),
+            (None, None, None)
+        );
     }
 
     /// Enter presses the focused button, else the default; Tab moves the
@@ -725,9 +792,16 @@ mod logic_tests {
         let plan = plan(CONFIRM, None, None);
         assert_eq!(plan.enter(None), Some(0), "nothing focused: the default");
         assert_eq!(plan.enter(Some(0)), Some(0), "the default itself focused");
-        assert_eq!(plan.enter(Some(1)), Some(1), "Tab to Forget, then Enter: Forget");
+        assert_eq!(
+            plan.enter(Some(1)),
+            Some(1),
+            "Tab to Forget, then Enter: Forget"
+        );
         for focused in [None, Some(0), Some(1)] {
-            assert!(plan.marks(0), "the mark stays on Cancel with focus on {focused:?}");
+            assert!(
+                plan.marks(0),
+                "the mark stays on Cancel with focus on {focused:?}"
+            );
             assert!(!plan.marks(1));
         }
     }
@@ -815,15 +889,38 @@ mod window_tests {
     }
 
     fn forget(log: &Log) -> Dialog {
-        dialog("Forget this network?", "Reconnecting will need the password again.")
-            .action("cancel", "Cancel", ResponseKind::Default, log.recorder("cancel"))
-            .action("forget", "Forget", ResponseKind::Destructive, log.recorder("forget"))
+        dialog(
+            "Forget this network?",
+            "Reconnecting will need the password again.",
+        )
+        .action(
+            "cancel",
+            "Cancel",
+            ResponseKind::Default,
+            log.recorder("cancel"),
+        )
+        .action(
+            "forget",
+            "Forget",
+            ResponseKind::Destructive,
+            log.recorder("forget"),
+        )
     }
 
     fn restart(log: &Log) -> Dialog {
         dialog("Restart now?", "The update needs a restart to finish.")
-            .action("cancel", "Later", ResponseKind::Default, log.recorder("later"))
-            .action("restart", "Restart", ResponseKind::Suggested, log.recorder("restart"))
+            .action(
+                "cancel",
+                "Later",
+                ResponseKind::Default,
+                log.recorder("later"),
+            )
+            .action(
+                "restart",
+                "Restart",
+                ResponseKind::Suggested,
+                log.recorder("restart"),
+            )
     }
 
     fn delete_default(log: &Log) -> Dialog {
@@ -848,12 +945,25 @@ mod window_tests {
     }
 
     fn conflict(log: &Log) -> Dialog {
-        dialog("“Report.pdf” already exists", "Something with this name is already in “Documents”.")
-            .action("skip", "Skip", ResponseKind::Default, log.recorder("skip"))
-            .action("keep_both", "Keep both", ResponseKind::Default, log.recorder("keep_both"))
-            .action("replace", "Replace", ResponseKind::Destructive, log.recorder("replace"))
-            .default_action("keep_both")
-            .cancel_action("skip")
+        dialog(
+            "“Report.pdf” already exists",
+            "Something with this name is already in “Documents”.",
+        )
+        .action("skip", "Skip", ResponseKind::Default, log.recorder("skip"))
+        .action(
+            "keep_both",
+            "Keep both",
+            ResponseKind::Default,
+            log.recorder("keep_both"),
+        )
+        .action(
+            "replace",
+            "Replace",
+            ResponseKind::Destructive,
+            log.recorder("replace"),
+        )
+        .default_action("keep_both")
+        .cancel_action("skip")
     }
 
     #[derive(PartialEq)]
@@ -881,8 +991,18 @@ mod window_tests {
                 overlays.show_dialog(
                     dialog("Rename preset", "")
                         .content(Element::from(Field { text }))
-                        .action("cancel", "Cancel", ResponseKind::Default, log.recorder("cancel"))
-                        .action("rename", "Rename", ResponseKind::Suggested, log.recorder("rename")),
+                        .action(
+                            "cancel",
+                            "Cancel",
+                            ResponseKind::Default,
+                            log.recorder("cancel"),
+                        )
+                        .action(
+                            "rename",
+                            "Rename",
+                            ResponseKind::Suggested,
+                            log.recorder("rename"),
+                        ),
                 )
             });
             rect()
@@ -899,7 +1019,9 @@ mod window_tests {
         fn render(&self) -> impl IntoElement {
             let overlays = use_overlays();
             let log = self.log.clone();
-            action_button("Open dialog", move |_: ()| overlays.show_dialog(restart(&log)))
+            action_button("Open dialog", move |_: ()| {
+                overlays.show_dialog(restart(&log))
+            })
         }
     }
 
@@ -914,7 +1036,14 @@ mod window_tests {
         let seen = log.clone();
         let shot = open_with(
             move || {
-                Root { child: Open { make, log: seen.clone() }.into() }.into_element()
+                Root {
+                    child: Open {
+                        make,
+                        log: seen.clone(),
+                    }
+                    .into(),
+                }
+                .into_element()
             },
             size,
         );
@@ -998,21 +1127,46 @@ mod window_tests {
     fn the_card_has_one_padding_on_every_side() {
         let inset = DIALOG_INSET.fixed_px();
         for (name, size) in [("desktop", DESKTOP), ("phone", PHONE)] {
-            for (label, make) in [("forget", forget as fn(&Log) -> Dialog), ("long", long), ("warning", warning)] {
+            for (label, make) in [
+                ("forget", forget as fn(&Log) -> Dialog),
+                ("long", long),
+                ("warning", warning),
+            ] {
                 let (mut shot, _) = open(make, size);
                 let f = found(&mut shot).unwrap_or_else(|| panic!("{name} {label}: no card"));
                 let at = format!("{name} {label}: {f:#?}");
                 assert!(near(f.row.min_x() - f.card.min_x(), inset), "row left {at}");
-                assert!(near(f.card.max_x() - f.row.max_x(), inset), "row right {at}");
-                assert!(near(f.card.max_y() - f.row.max_y(), inset), "row bottom {at}");
-                assert!(near(f.text.min_x() - f.card.min_x(), inset), "text left {at}");
-                assert!(near(f.card.max_x() - f.text.max_x(), inset), "text right {at}");
-                assert!(near(f.text.min_y() - f.card.min_y(), inset), "text top {at}");
+                assert!(
+                    near(f.card.max_x() - f.row.max_x(), inset),
+                    "row right {at}"
+                );
+                assert!(
+                    near(f.card.max_y() - f.row.max_y(), inset),
+                    "row bottom {at}"
+                );
+                assert!(
+                    near(f.text.min_x() - f.card.min_x(), inset),
+                    "text left {at}"
+                );
+                assert!(
+                    near(f.card.max_x() - f.text.max_x(), inset),
+                    "text right {at}"
+                );
+                assert!(
+                    near(f.text.min_y() - f.card.min_y(), inset),
+                    "text top {at}"
+                );
                 // The title and message are one more inset in, on both sides.
                 for part in &f.text_parts {
                     if part.width() > 100.0 {
-                        assert!(near(part.min_x() - f.card.min_x(), 2.0 * inset), "part left {at}");
-                        assert!(near(f.card.max_x() - part.max_x(), 2.0 * inset), "part right {at}");
+                        assert!(
+                            near(part.min_x() - f.card.min_x(), 2.0 * inset),
+                            "part left {at}"
+                        );
+                        assert!(
+                            near(f.card.max_x() - part.max_x(), 2.0 * inset),
+                            "part right {at}"
+                        );
                     }
                 }
             }
@@ -1031,7 +1185,10 @@ mod window_tests {
             };
             let title_to_message = body.min_y() - title.max_y();
             let message_to_buttons = f.row.min_y() - body.max_y();
-            assert!(near(title_to_message, S2.px()), "{name}: title to message is {title_to_message}");
+            assert!(
+                near(title_to_message, S2.px()),
+                "{name}: title to message is {title_to_message}"
+            );
             assert!(
                 near(message_to_buttons, 2.0 * DIALOG_INSET.px()),
                 "{name}: message to buttons is {message_to_buttons}"
@@ -1049,7 +1206,11 @@ mod window_tests {
         for (label, make) in [("two", forget as fn(&Log) -> Dialog), ("three", conflict)] {
             let (mut shot, _) = open(make, DESKTOP);
             let f = found(&mut shot).expect("card");
-            assert!(near(f.card_radius, Radius::Overlay.px()), "{label}: card radius {}", f.card_radius);
+            assert!(
+                near(f.card_radius, Radius::Overlay.px()),
+                "{label}: card radius {}",
+                f.card_radius
+            );
             assert!(
                 near(f.button_radius, f.card_radius - DIALOG_INSET.px()),
                 "{label}: button radius {} is not the card's {} less the inset",
@@ -1058,22 +1219,48 @@ mod window_tests {
             );
             let first = f.buttons[0];
             for pair in f.buttons.windows(2) {
-                assert!(near(pair[0].width(), pair[1].width()), "{label}: widths {:?}", f.buttons);
-                assert!(near(pair[1].min_x() - pair[0].max_x(), gap), "{label}: gap {:?}", f.buttons);
+                assert!(
+                    near(pair[0].width(), pair[1].width()),
+                    "{label}: widths {:?}",
+                    f.buttons
+                );
+                assert!(
+                    near(pair[1].min_x() - pair[0].max_x(), gap),
+                    "{label}: gap {:?}",
+                    f.buttons
+                );
                 assert!(near(pair[0].min_y(), pair[1].min_y()), "{label}: one row");
             }
             assert!(first.height() >= Dim::Button.px_in(SizeClass::Regular) - 0.5);
-            assert!(near(f.buttons.last().unwrap().max_x(), f.row.max_x()), "{label}: row fills the card");
+            assert!(
+                near(f.buttons.last().unwrap().max_x(), f.row.max_x()),
+                "{label}: row fills the card"
+            );
 
             let (mut shot, _) = open(make, PHONE);
             let f = found(&mut shot).expect("card");
-            assert!(near(f.button_radius, f.card_radius - DIALOG_INSET.px()), "{label}: phone radius");
+            assert!(
+                near(f.button_radius, f.card_radius - DIALOG_INSET.px()),
+                "{label}: phone radius"
+            );
             for button in &f.buttons {
-                assert!(near(button.width(), f.row.width()), "{label}: full width {:?}", f.buttons);
-                assert!(button.height() >= TOUCH_MIN - 0.5, "{label}: {} px tall", button.height());
+                assert!(
+                    near(button.width(), f.row.width()),
+                    "{label}: full width {:?}",
+                    f.buttons
+                );
+                assert!(
+                    button.height() >= TOUCH_MIN - 0.5,
+                    "{label}: {} px tall",
+                    button.height()
+                );
             }
             for pair in f.buttons.windows(2) {
-                assert!(near(pair[1].min_y() - pair[0].max_y(), gap), "{label}: stacked gap {:?}", f.buttons);
+                assert!(
+                    near(pair[1].min_y() - pair[0].max_y(), gap),
+                    "{label}: stacked gap {:?}",
+                    f.buttons
+                );
             }
         }
     }
@@ -1085,7 +1272,10 @@ mod window_tests {
         let (mut shot, log) = open(forget, PHONE);
         let f = found(&mut shot).expect("card");
         let top = f.buttons[0];
-        shot.click(top.min_x() + top.width() / 2.0, top.min_y() + top.height() / 2.0);
+        shot.click(
+            top.min_x() + top.width() / 2.0,
+            top.min_y() + top.height() / 2.0,
+        );
         shot.settle(Duration::from_millis(400));
         assert_eq!(log.take(), ["forget"], "the top button is Forget");
     }
@@ -1097,19 +1287,41 @@ mod window_tests {
         let (mut shot, _) = open(info, DESKTOP);
         let narrow = found(&mut shot).expect("card");
         assert!(
-            near(narrow.card.width(), Dim::DialogMin.px_in(SizeClass::Regular)),
+            near(
+                narrow.card.width(),
+                Dim::DialogMin.px_in(SizeClass::Regular)
+            ),
             "a short dialog is the minimum width, not {}",
             narrow.card.width()
         );
         for (name, size) in [("desktop", DESKTOP), ("phone", PHONE)] {
             let (mut shot, _) = open(long, size);
             let f = found(&mut shot).expect("card");
-            let [title, body] = f.text_parts[..] else { panic!("{name}: title and message") };
-            assert!(f.card.width() <= Dim::Dialog.px_in(SizeClass::Regular) + 0.5, "{name}: too wide: {}", f.card.width());
-            assert!(f.card.width() <= size.0 * 0.94 + 0.5, "{name}: keeps a margin");
-            assert!(title.height() > TextSize::Lg.px_in(SizeClass::Regular) * 1.5, "{name}: the title wraps ({} px)", title.height());
-            assert!(title.max_y() <= body.min_y() + 0.5, "{name}: the title does not run into the message");
-            assert!(f.card.min_x() >= 0.0 && f.card.max_x() <= size.0, "{name}: inside the window");
+            let [title, body] = f.text_parts[..] else {
+                panic!("{name}: title and message")
+            };
+            assert!(
+                f.card.width() <= Dim::Dialog.px_in(SizeClass::Regular) + 0.5,
+                "{name}: too wide: {}",
+                f.card.width()
+            );
+            assert!(
+                f.card.width() <= size.0 * 0.94 + 0.5,
+                "{name}: keeps a margin"
+            );
+            assert!(
+                title.height() > TextSize::Lg.px_in(SizeClass::Regular) * 1.5,
+                "{name}: the title wraps ({} px)",
+                title.height()
+            );
+            assert!(
+                title.max_y() <= body.min_y() + 0.5,
+                "{name}: the title does not run into the message"
+            );
+            assert!(
+                f.card.min_x() >= 0.0 && f.card.max_x() <= size.0,
+                "{name}: inside the window"
+            );
         }
     }
 
@@ -1133,20 +1345,29 @@ mod window_tests {
         let (mut shot, log) = open(forget, DESKTOP);
         key(&mut shot, tab());
         key(&mut shot, enter());
-        assert_eq!(log.take(), ["forget"], "Tab moved to Forget, and Enter pressed it");
+        assert_eq!(
+            log.take(),
+            ["forget"],
+            "Tab moved to Forget, and Enter pressed it"
+        );
         assert!(!is_open(&mut shot));
     }
 
     /// The role of the control that has the keyboard focus.
     fn focused_role(shot: &mut Snapshot) -> AccessibilityRole {
-        let focused = shot
-            .runner()
-            .run_in(|| *Platform::get().current_window().focused_accessibility_id.peek());
+        let focused = shot.runner().run_in(|| {
+            *Platform::get()
+                .current_window()
+                .focused_accessibility_id
+                .peek()
+        });
         let who = shot.runner().find_many(|_, element| {
             let data = element.accessibility();
             (data.a11y_id == Some(focused)).then(|| data.builder.role())
         });
-        who.first().copied().expect("the focused node is in the tree")
+        who.first()
+            .copied()
+            .expect("the focused node is in the tree")
     }
 
     #[test]
@@ -1165,7 +1386,11 @@ mod window_tests {
         }
         shot.key_with(tab(), Modifiers::SHIFT);
         shot.settle(Duration::from_millis(300));
-        assert_eq!(focused_role(&mut shot), AccessibilityRole::Button, "Shift+Tab landed off the buttons");
+        assert_eq!(
+            focused_role(&mut shot),
+            AccessibilityRole::Button,
+            "Shift+Tab landed off the buttons"
+        );
     }
 
     /// How many focus rings are showing (settled opacity above 0.9).
@@ -1173,7 +1398,11 @@ mod window_tests {
         shot.runner()
             .find_many(|_, element| {
                 let ring = element.accessibility().builder.class_name() == Some("FocusRing");
-                let shown = element.effect().and_then(|effect| effect.opacity).unwrap_or(1.0) > 0.9;
+                let shown = element
+                    .effect()
+                    .and_then(|effect| effect.opacity)
+                    .unwrap_or(1.0)
+                    > 0.9;
                 (ring && shown).then_some(())
             })
             .len()
@@ -1184,13 +1413,21 @@ mod window_tests {
         let log = Log::default();
         let seen = log.clone();
         let mut shot = open_with(
-            move || Root { child: FromButton { log: seen.clone() }.into() }.into_element(),
+            move || {
+                Root {
+                    child: FromButton { log: seen.clone() }.into(),
+                }
+                .into_element()
+            },
             DESKTOP,
         );
         assert!(shot.click_text("Open dialog"), "the opener is on screen");
-        let opener = shot
-            .runner()
-            .run_in(|| *Platform::get().current_window().focused_accessibility_id.peek());
+        let opener = shot.runner().run_in(|| {
+            *Platform::get()
+                .current_window()
+                .focused_accessibility_id
+                .peek()
+        });
         shot.settle(Duration::from_millis(700));
         assert!(is_open(&mut shot), "the click opened the dialog");
         for press in 1..=5 {
@@ -1200,17 +1437,30 @@ mod window_tests {
                 AccessibilityRole::Button,
                 "Tab press {press} left the dialog's buttons"
             );
-            let now = shot
-                .runner()
-                .run_in(|| *Platform::get().current_window().focused_accessibility_id.peek());
-            assert_ne!(now, opener, "Tab press {press} reached the page behind the dialog");
-            assert_eq!(visible_rings(&mut shot), 1, "Tab press {press}: the focused button shows its ring, and nothing else does");
+            let now = shot.runner().run_in(|| {
+                *Platform::get()
+                    .current_window()
+                    .focused_accessibility_id
+                    .peek()
+            });
+            assert_ne!(
+                now, opener,
+                "Tab press {press} reached the page behind the dialog"
+            );
+            assert_eq!(
+                visible_rings(&mut shot),
+                1,
+                "Tab press {press}: the focused button shows its ring, and nothing else does"
+            );
         }
         key(&mut shot, Key::Named(NamedKey::Escape));
         shot.settle(Duration::from_millis(400));
-        let back = shot
-            .runner()
-            .run_in(|| *Platform::get().current_window().focused_accessibility_id.peek());
+        let back = shot.runner().run_in(|| {
+            *Platform::get()
+                .current_window()
+                .focused_accessibility_id
+                .peek()
+        });
         assert_eq!(back, opener, "Escape returns the focus to the opener");
     }
 
@@ -1235,26 +1485,40 @@ mod window_tests {
     fn escape_runs_the_cancel_action() {
         let (mut shot, log) = open(forget, DESKTOP);
         key(&mut shot, Key::Named(NamedKey::Escape));
-        assert_eq!(log.take(), ["cancel"], "Escape is the Cancel response, not a silent close");
+        assert_eq!(
+            log.take(),
+            ["cancel"],
+            "Escape is the Cancel response, not a silent close"
+        );
         assert!(!is_open(&mut shot));
 
         let (mut shot, log) = open(conflict, DESKTOP);
         key(&mut shot, Key::Named(NamedKey::Escape));
-        assert_eq!(log.take(), ["skip"], "cancel_action names the response Escape runs");
+        assert_eq!(
+            log.take(),
+            ["skip"],
+            "cancel_action names the response Escape runs"
+        );
     }
 
     #[test]
     fn a_destructive_default_runs_on_enter_without_having_had_the_focus() {
         let (mut shot, log) = open(delete_default, DESKTOP);
         // The scope has the focus, not the destructive button.
-        let focused = shot
-            .runner()
-            .run_in(|| *Platform::get().current_window().focused_accessibility_id.peek());
+        let focused = shot.runner().run_in(|| {
+            *Platform::get()
+                .current_window()
+                .focused_accessibility_id
+                .peek()
+        });
         let who = shot.runner().find_many(|_, element| {
             let data = element.accessibility();
             (data.a11y_id == Some(focused)).then(|| data.builder.role())
         });
-        assert!(!who.is_empty() && !who.contains(&AccessibilityRole::Button), "the scope has the focus, not a button: {who:?}");
+        assert!(
+            !who.is_empty() && !who.contains(&AccessibilityRole::Button),
+            "the scope has the focus, not a button: {who:?}"
+        );
         key(&mut shot, enter());
         assert_eq!(log.take(), ["forget"]);
     }
@@ -1265,7 +1529,11 @@ mod window_tests {
         shot.key(enter());
         shot.key(enter());
         shot.settle(Duration::from_millis(400));
-        assert_eq!(log.take(), ["restart"], "a second Enter while it fades out does nothing");
+        assert_eq!(
+            log.take(),
+            ["restart"],
+            "a second Enter while it fades out does nothing"
+        );
     }
 
     #[test]
@@ -1273,7 +1541,12 @@ mod window_tests {
         let log = Log::default();
         let seen = log.clone();
         let mut shot = open_with(
-            move || Root { child: WithField { log: seen.clone() }.into() }.into_element(),
+            move || {
+                Root {
+                    child: WithField { log: seen.clone() }.into(),
+                }
+                .into_element()
+            },
             DESKTOP,
         );
         key(&mut shot, enter());

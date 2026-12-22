@@ -10,7 +10,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
-    process::Command,
+    process::{Command, Stdio},
     sync::mpsc::SyncSender,
     thread,
     time::Duration,
@@ -28,13 +28,14 @@ const PRIVACY_API_MINOR: u64 = 17;
 const EVENTS_API_MINOR: u64 = 9;
 const OSD_API_MINOR: u64 = 27;
 const MONITORS_API_MINOR: u64 = 1;
-const LOCK_API_MINOR: u64 = 21;
 const PAD_HELP_API_MINOR: u64 = 73;
 
 const PRIVACY_EVENT: &str = "gnoblin.privacy.changed";
 const OSD_EVENT: &str = "gnoblin.osd.requested";
 const PAD_HELP_EVENT: &str = "gnoblin.input.pad-help-requested";
-const LOCK_EVENT: &str = "gnoblin.session.lock-requested";
+/// The signals of Gnoblin's `session` object that ask for a locker: logind's `Lock` (`loginctl lock-session`) and the sleep that
+/// logind announces (`PrepareForSleep`). The compositor's compositor socket has no lock event.
+const LOCK_SIGNALS: [&str; 2] = ["lock_requested", "before_sleep"];
 const LOCK_UNIT: &str = "bingux-lock.service";
 
 /// Start the compositor-socket subscriber for Gnoblin state, OSD and pad-help requests.
@@ -84,8 +85,8 @@ fn subscribe_to_gnoblin(
     let events = string_set(hello.get("events"));
 
     // Gnoblin keeps one API version per connection, the one of the latest
-    // request, and delivers lock requests, OSD and pad-help events only while it is
-    // high enough (lock 1.21, OSD 1.27, pad help 1.73). Every request therefore carries the
+    // request, and delivers OSD and pad-help events only while it is
+    // high enough (OSD 1.27, pad help 1.73). Every request therefore carries the
     // same version, the highest this client needs, instead of the lowest each
     // call would accept: the input and privacy reads used to drop it to 1.6
     // and 1.17 right after the subscription and silently ended it.
@@ -237,7 +238,6 @@ fn subscribe_to_gnoblin(
                 )?;
                 publish_state(&state, sender)?;
             }
-            LOCK_EVENT => start_lock_client(),
             OSD_EVENT => {
                 if let Some(request) = osd_request_from_event(&record, &monitors) {
                     sender
@@ -317,10 +317,65 @@ fn supported_events(api_minor: u64, available: &BTreeSet<String>) -> Vec<&'stati
     if api_minor >= PAD_HELP_API_MINOR && available.contains(PAD_HELP_EVENT) {
         events.push(PAD_HELP_EVENT);
     }
-    if api_minor >= LOCK_API_MINOR && available.contains(LOCK_EVENT) {
-        events.push(LOCK_EVENT);
-    }
     events
+}
+
+/// Start the thread that answers the session's lock requests: it follows `gnoblinctl --json session watch` and starts the lock
+/// client on each signal of [`LOCK_SIGNALS`], and follows it again when the compositor restarts.
+pub fn start_lock_subscriber() {
+    thread::spawn(run_lock_subscriber);
+}
+
+fn run_lock_subscriber() {
+    let mut reconnect_delay = INITIAL_RECONNECT_DELAY;
+    loop {
+        match watch_session_signals(&mut reconnect_delay) {
+            Ok(()) => {}
+            Err(error) => eprintln!("[bingux-statusd] lock requests unavailable: {error}"),
+        }
+        thread::sleep(reconnect_delay);
+        reconnect_delay = std::cmp::min(reconnect_delay * 2, MAX_RECONNECT_DELAY);
+    }
+}
+
+fn watch_session_signals(reconnect_delay: &mut Duration) -> Result<(), String> {
+    let mut child = Command::new("gnoblinctl")
+        .args(["--json", "session", "watch"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("could not run gnoblinctl: {error}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "gnoblinctl has no output".to_owned())?;
+    let mut lines = 0_u64;
+    for line in BufReader::new(stdout).lines() {
+        let line = line.map_err(|error| format!("could not read gnoblinctl: {error}"))?;
+        lines += 1;
+        if lines == 1 {
+            *reconnect_delay = INITIAL_RECONNECT_DELAY;
+        }
+        if is_lock_request(&line) {
+            start_lock_client();
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|error| format!("could not wait for gnoblinctl: {error}"))?;
+    Err(format!("`gnoblinctl session watch` ended: {status}"))
+}
+
+/// Whether one line of `gnoblinctl --json session watch` is a signal that asks for a locker.
+fn is_lock_request(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|record| {
+        record.get("kind").and_then(Value::as_str) == Some("signalled")
+            && record
+                .get("signal")
+                .and_then(Value::as_str)
+                .is_some_and(|signal| LOCK_SIGNALS.contains(&signal))
+    })
 }
 
 /// Answer a Gnoblin lock request by starting the Bingux lock client. Gnoblin
@@ -716,8 +771,16 @@ fn pad_help_mode_group(value: &Value) -> Option<PadHelpModeGroup> {
 fn pad_help_feature(value: &Value) -> Option<PadHelpFeature> {
     // Gnoblin names a strip's labels by direction and a ring's or dial's by rotation.
     let (kind, positive_key, negative_key) = match value.get("type")?.as_str()? {
-        "ring" => (PadHelpFeatureKind::Ring, "clockwise_label", "counterclockwise_label"),
-        "dial" => (PadHelpFeatureKind::Dial, "clockwise_label", "counterclockwise_label"),
+        "ring" => (
+            PadHelpFeatureKind::Ring,
+            "clockwise_label",
+            "counterclockwise_label",
+        ),
+        "dial" => (
+            PadHelpFeatureKind::Dial,
+            "clockwise_label",
+            "counterclockwise_label",
+        ),
         "strip" => (PadHelpFeatureKind::Strip, "up_label", "down_label"),
         _ => return None,
     };
@@ -774,7 +837,7 @@ fn publish_state(state: &StateSnapshot, sender: &SyncSender<Event>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_BRIDGE_LINE_BYTES, StateSnapshot, osd_request_from_event,
+        MAX_BRIDGE_LINE_BYTES, StateSnapshot, is_lock_request, osd_request_from_event,
         pad_help_request_from_event, parse_input_source, parse_monitor_snapshot, read_json_line,
         supported_events, validate_hello,
     };
@@ -790,7 +853,6 @@ mod tests {
         let available = BTreeSet::from([
             "gnoblin.privacy.changed".to_owned(),
             "gnoblin.osd.requested".to_owned(),
-            "gnoblin.session.lock-requested".to_owned(),
             "gnoblin.input.pad-help-requested".to_owned(),
         ]);
         assert_eq!(
@@ -799,25 +861,36 @@ mod tests {
         );
         assert_eq!(
             supported_events(26, &available),
-            vec!["gnoblin.privacy.changed", "gnoblin.session.lock-requested"]
+            vec!["gnoblin.privacy.changed"]
         );
         assert_eq!(
             supported_events(27, &available),
-            vec![
-                "gnoblin.privacy.changed",
-                "gnoblin.osd.requested",
-                "gnoblin.session.lock-requested"
-            ]
+            vec!["gnoblin.privacy.changed", "gnoblin.osd.requested"]
         );
         assert_eq!(
             supported_events(73, &available),
             vec![
                 "gnoblin.privacy.changed",
                 "gnoblin.osd.requested",
-                "gnoblin.input.pad-help-requested",
-                "gnoblin.session.lock-requested"
+                "gnoblin.input.pad-help-requested"
             ]
         );
+    }
+
+    #[test]
+    fn only_the_sessions_lock_signals_ask_for_a_locker() {
+        let signal = |name: &str| {
+            json!({"revision": 4, "kind": "signalled", "object": 1, "signal": name, "fields": {}})
+                .to_string()
+        };
+        assert!(is_lock_request(&signal("lock_requested")));
+        assert!(is_lock_request(&signal("before_sleep")));
+        assert!(!is_lock_request(&signal("after_sleep")));
+        assert!(!is_lock_request(&signal("unlock_requested")));
+        assert!(!is_lock_request(
+            &json!({"kind": "changed", "property": "lock_state", "value": "locked"}).to_string()
+        ));
+        assert!(!is_lock_request("not json"));
     }
 
     #[test]
@@ -920,7 +993,10 @@ mod tests {
         unknown_feature["features"] = json!([{"type": "wheel", "index": 0}]);
         assert!(pad_help_request_from_event(&unknown_feature, &monitors).is_none());
         let mut missing_edition = event.clone();
-        missing_edition.as_object_mut().unwrap().remove("edition_mode");
+        missing_edition
+            .as_object_mut()
+            .unwrap()
+            .remove("edition_mode");
         assert!(pad_help_request_from_event(&missing_edition, &monitors).is_none());
 
         // monitor_id is optional: an absent or null id targets the first monitor.

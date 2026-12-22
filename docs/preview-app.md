@@ -15,11 +15,11 @@ With no argument an empty window opens. Drop files on it, or choose Open file. A
 
 ## What the arrows reach
 
-| You open                | Left and Right go through                                                                                             |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| one file                | the files of its folder in the same family, in the order Files lists them (natural order, hidden files left out)      |
-| one folder              | the files in it that Preview can show, of every family; a folder with none is shown as a folder, with Open in Files   |
-| several files or folders | exactly those, in the order given; a folder among them is shown as a folder                                          |
+| You open                 | Left and Right go through                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| one file                 | the files of its folder in the same family, in the order Files lists them (natural order, hidden files left out)    |
+| one folder               | the files in it that Preview can show, of every family; a folder with none is shown as a folder, with Open in Files |
+| several files or folders | exactly those, in the order given; a folder among them is shown as a folder                                         |
 
 The families are pictures (and camera RAW files), PDF documents, text and code, archives, songs and films, and fonts. A file that no viewer is named for (a word processor document, a disk image) is shown alone, as a card with its facts.
 
@@ -29,17 +29,17 @@ The Open file chooser starts on All files. It also has Pictures and documents an
 
 ## What it opens
 
-| Kind                                   | Formats                                                                                                                                                   |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pictures drawn by the application      | PNG, JPEG, WebP, GIF (animated), BMP, ICO, SVG                                                                                                            |
-| Pictures decoded by the preview helper | HEIF and HEIC, AVIF, TIFF, Radiance HDR, OpenEXR, and the full-size JPEG inside camera RAW files (CR2, CR3, NEF, ARW, DNG, ORF, RW2, RAF, PEF and others) |
-| Documents                              | PDF, shown with poppler in the preview helper                                                                                                             |
+| Kind                                   | Formats                                                                                                                                                                                                                              |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pictures drawn by the application      | PNG, JPEG, WebP, GIF (animated), BMP, ICO, SVG                                                                                                                                                                                       |
+| Pictures decoded by the preview helper | HEIF and HEIC, AVIF, TIFF, Radiance HDR, OpenEXR, and the full-size JPEG inside camera RAW files (CR2, CR3, NEF, ARW, DNG, ORF, RW2, RAF, PEF and others)                                                                            |
+| Documents                              | PDF, shown with poppler in the preview helper                                                                                                                                                                                        |
 | Text, code, markup and data            | Plain text and logs, Markdown, HTML, CSS, CSV, JSON, XML, YAML, TOML, configuration files, and source code (Rust, Python, JavaScript, TypeScript, C, C++, Java, Go, Lua, Nix, QML, shell and more), in UTF-8, UTF-16 or Windows-1252 |
-| Archives                               | ZIP, tar (gzip, xz, bzip2, zstd) and 7-Zip, listed without being unpacked                                                                                 |
-| Fonts                                  | TrueType, OpenType and TrueType collections (the first font of a collection)                                                                              |
-| Songs and films                        | Whatever GStreamer plays, through the preview helper                                                                                                      |
-| Folders                                | How many items and how much space, counted while you look                                                                                                 |
-| Anything else                          | A card with the type's icon and the file's facts, and the reason a better viewer could not show it                                                        |
+| Archives                               | ZIP, tar (gzip, xz, bzip2, zstd) and 7-Zip, listed without being unpacked                                                                                                                                                            |
+| Fonts                                  | TrueType, OpenType and TrueType collections (the first font of a collection)                                                                                                                                                         |
+| Songs and films                        | Whatever GStreamer plays, through the preview helper                                                                                                                                                                                 |
+| Folders                                | How many items and how much space, counted while you look                                                                                                                                                                            |
+| Anything else                          | A card with the type's icon and the file's facts, and the reason a better viewer could not show it                                                                                                                                   |
 
 High dynamic range pictures (floating point TIFF, EXR, HDR, and 10-bit PQ or HLG photos) are tone mapped to an ordinary display. A photograph stored on its side by its EXIF orientation is shown upright. Transparent pictures sit on a light chequerboard. Camera RAW files are not developed: the camera's own preview is shown, and a file without one says so.
 
@@ -51,24 +51,24 @@ The desktop entry lists the MIME type of every kind above, so Open with in Files
 
 Every viewer takes the same component in two depths. A quick look shows the content and the keys that read it. Preview's window adds the viewer's tools.
 
-| Viewer   | Quick look in Files                                  | Preview                                                                                                                      |
-| -------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Picture  | zoom, turn and flip keys                             | the same, plus Crop, Copy picture, Save a copy, Move to Trash, the slideshow and the turn buttons                            |
-| Document | compact toolbar in a pane                            | the full toolbar: page field, zoom, find, thumbnails and outline                                                              |
-| Text     | plain monospace, `W` wraps                           | colour for code, markup and data; a View menu (wrap, colour, larger, smaller, default size); Copy; the line count            |
-| Archive  | the listing and totals                               | Extract all, which unpacks into a new folder beside the archive and offers Show in Files                                       |
-| Font     | the name, three sizes, the characters you can pick   | six sizes from 12 to 72 px, a sample field to type your own text, Copy character, and Install                                  |
-| Song, film | compact controls in a pane                         | the full control bar                                                                                                         |
-| Folder   | the count                                            | Open in Files                                                                                                                |
+| Viewer     | Quick look in Files                                | Preview                                                                                                           |
+| ---------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Picture    | zoom, turn and flip keys                           | the same, plus Crop, Copy picture, Save a copy, Move to Trash, the slideshow and the turn buttons                 |
+| Document   | compact toolbar in a pane                          | the full toolbar: page field, zoom, find, thumbnails and outline                                                  |
+| Text       | plain monospace, `W` wraps                         | colour for code, markup and data; a View menu (wrap, colour, larger, smaller, default size); Copy; the line count |
+| Archive    | the listing and totals                             | Extract all, which unpacks into a new folder beside the archive and offers Show in Files                          |
+| Font       | the name, three sizes, the characters you can pick | six sizes from 12 to 72 px, a sample field to type your own text, Copy character, and Install                     |
+| Song, film | compact controls in a pane                         | the full control bar                                                                                              |
+| Folder     | the count                                          | Open in Files                                                                                                     |
 
 ## Text
 
-| Input         | Effect                                                                     |
-| ------------- | -------------------------------------------------------------------------- |
-| `W`           | wrap long lines, or not                                                    |
-| `+`, `-`, `0` | larger, smaller, the default text size                                     |
-| View menu     | wrap, colour code, text size                                               |
-| Copy          | copy the text that is loaded                                               |
+| Input         | Effect                                 |
+| ------------- | -------------------------------------- |
+| `W`           | wrap long lines, or not                |
+| `+`, `-`, `0` | larger, smaller, the default text size |
+| View menu     | wrap, colour code, text size           |
+| Copy          | copy the text that is loaded           |
 
 The first 64 KiB are read with the viewer; Show more reads the next piece, up to 4 MiB. What you chose (wrap, colour, text size) is kept for the next file.
 

@@ -370,11 +370,27 @@ fn complete_shared_fonts() -> bool {
         .take()
         .map_or_else(SharedFonts::new, |made| made.0);
     SHARED_FONTS.with_borrow_mut(|slot| {
-        let shared = slot.get_or_insert(made);
-        // What a plugin measures in its own turns, outside any root, is measured in the engine the roots draw with.
-        crate::controls::path_label::measure_with(shared.collection.clone());
+        slot.get_or_insert(made);
     });
     true
+}
+
+/// The font collection the embedded roots of this thread lay text out with, for measuring text the way a root draws it when there is
+/// no tree to ask. `None` when no root has made it yet and `make` is false; with `make` it is built here, once.
+pub(crate) fn shared_collection(make: bool) -> Option<FontCollection> {
+    SHARED_FONTS.with_borrow_mut(|slot| {
+        if slot.is_none() && make {
+            // The engine the warm-up thread made, when it is there and nobody took it; else one made here.
+            let made = MADE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            *slot = Some(made.map_or_else(SharedFonts::new, |made| made.0));
+        }
+        let shared = slot.as_mut()?;
+        shared.catch_up();
+        Some(shared.collection.clone())
+    })
 }
 
 /// Builds, once for the process, what the first root would otherwise build inside its turn and what any thread may build:

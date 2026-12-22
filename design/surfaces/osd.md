@@ -2,8 +2,8 @@
 
 The on-screen display: a card that shows volume, microphone and brightness feedback for 1.5 seconds. It is the Gnoblin
 plugin `shell/plugins/osd`; it replaces `OsdSurface.qml` of the Quickshell shell, and `OsdCard.qml`, `OsdState.qml` and
-`SessionOsd.qml` stay until the lock screen is ported, because the lock screen's own copy of the OSD uses them (file and line
-numbers below are from `shell/bingux` before the removal).
+`SessionOsd.qml` were kept for the lock screen's own copy of the OSD and are removed with the QML lock (file and line numbers
+below are from `shell/bingux` before the removal; `git log --diff-filter=D -- shell/bingux/OsdCard.qml` names the commit).
 
 ## Surface per output
 

@@ -16,7 +16,7 @@ license=('GPL-3.0-or-later' 'LGPL-3.0-or-later')
 # the shell helpers under /usr/libexec/bingux/shell.
 makedepends=('cargo' 'gcc' 'make' 'cmake' 'ninja' 'pkgconf' 'qt6-base' 'qt6-declarative' 'qt6-wayland'
     'qt6-tools' 'qt6-shadertools' 'spirv-tools' 'cli11' 'wayland' 'wayland-protocols' 'libpulse'
-    'gtk4' 'libadwaita' 'python' 'clang' 'fontconfig' 'freetype2' 'libxkbcommon' 'vulkan-headers'
+    'gtk4' 'python' 'clang' 'fontconfig' 'freetype2' 'libxkbcommon' 'vulkan-headers'
     'vulkan-icd-loader')
 depends=('gnoblin' 'greetd' 'qt6-declarative' 'qt6-wayland' 'qt6-svg' 'jemalloc' 'libarchive'
     'libpipewire' 'libxcb' 'libdrm' 'mesa' 'polkit' 'pam'

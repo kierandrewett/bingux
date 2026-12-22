@@ -135,7 +135,9 @@ hyphens) at x 14, y 3, 12 px semibold `muted`.
 | Weather                                           | 84     | icon 46; title "Weather" 11 px semibold `muted`, subtitle 14 px `text` in two wrapped lines, provider label 11 px (accent when selected)                                                                                                                     |
 | Failed                                            | +28    | a line at x 14 under the row: `dialog-error-symbolic` 14 px in `danger` and the message, 12 px `text`, elided                                                                                                                                                |
 
-Surface: radius 12; selected rows are filled `selection` (accent at 0.28 over the popup surface) with a 1 px `searchSelectionOutline`;
+Surface: radius 12; selected rows are filled `selection` (accent at 0.28 over the popup surface) inside a 1 px `searchSelectionOutline`
+ring (a Qt `Rectangle` fills only inside its border, so the ring blends over what is behind the row, not over the fill; the row is a
+frame that draws the ring and a fill box 1 px inside it);
 there is no hover look. Rows are at 0.58 opacity (1 when flat) while `activationEnabled` is false: waiting for results, activating or
 closing. A file or folder row shows the file's own icon (a thumbnail where the system has one, see "File thumbnails"), a symbolic name is
 tinted `muted`, the rest is the theme's icon for the name with the defaults of `defaultIcon()` (`SearchResult.qml:248-264`).

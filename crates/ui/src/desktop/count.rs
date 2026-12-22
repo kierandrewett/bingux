@@ -42,6 +42,7 @@ pub fn animated_count(value: i64) -> AnimatedCount {
             ..DESK_TEXT_STRONG
         },
         format: label,
+        labels: None,
         step_values: true,
         colour: None,
     }
@@ -62,6 +63,7 @@ pub struct AnimatedCount {
     value: i64,
     style: TextStyle,
     format: fn(i64) -> String,
+    labels: Option<Rc<[String]>>,
     step_values: bool,
     colour: Option<Color>,
 }
@@ -71,7 +73,9 @@ impl PartialEq for AnimatedCount {
         self.value == other.value
             && self.style == other.style
             && std::ptr::fn_addr_eq(self.format, other.format)
+            && self.labels == other.labels
             && self.step_values == other.step_values
+            && self.colour == other.colour
     }
 }
 
@@ -87,6 +91,25 @@ impl AnimatedCount {
     pub fn format(mut self, format: fn(i64) -> String) -> Self {
         self.format = format;
         self
+    }
+
+    /// The count is an index into `labels` and the text is the label at it, `--` past the end: a formatter that names things
+    /// (`InputSourceSelector.qml`: the layout's short name at its index). It replaces [`AnimatedCount::format`].
+    pub fn labels(mut self, labels: impl Into<Rc<[String]>>) -> Self {
+        self.labels = Some(labels.into());
+        self
+    }
+
+    /// The text of `value`.
+    fn text(&self, value: i64) -> String {
+        match &self.labels {
+            Some(labels) => usize::try_from(value)
+                .ok()
+                .and_then(|index| labels.get(index))
+                .cloned()
+                .unwrap_or_else(|| "--".to_owned()),
+            None => (self.format)(value),
+        }
     }
 
     /// Whether a count that moves by up to five passes through every value (the default);
@@ -164,7 +187,8 @@ impl Component for AnimatedCount {
         );
         clock_now.set(clock);
 
-        let (value, step_values, format) = (self.value, self.step_values, self.format);
+        let (value, step_values) = (self.value, self.step_values);
+        let this = self.clone();
         let reduced = tokens.reduced_motion;
         use_side_effect_with_deps(&value, move |&value: &i64| {
             let mut run = run;
@@ -174,7 +198,7 @@ impl Component for AnimatedCount {
                 return;
             }
             // A change that draws the same text, or any change under reduced motion, is at once.
-            if reduced || format(on_show) == format(value) {
+            if reduced || this.text(on_show) == this.text(value) {
                 run.set(Run {
                     anchor: now,
                     ..Run::at_rest(value)
@@ -201,7 +225,7 @@ impl Component for AnimatedCount {
 
         let (shown, coming, progress) = current.at(clock);
         let direction = if coming >= shown { 1.0 } else { -1.0 };
-        let (shown_text, coming_text) = ((self.format)(shown), (self.format)(coming));
+        let (shown_text, coming_text) = (self.text(shown), self.text(coming));
         let width = text_width(&shown_text, self.style).max(text_width(&coming_text, self.style));
         let height = IconSize::Control
             .px()

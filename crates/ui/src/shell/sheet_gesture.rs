@@ -94,12 +94,19 @@ pub(crate) enum Outcome {
 enum Phase {
     Idle,
     /// A press in the list that has not moved far enough to decide.
-    Undecided { origin: f32 },
+    Undecided {
+        origin: f32,
+    },
     /// The list scrolls under the pointer.
-    Scrolling { last: f32 },
+    Scrolling {
+        last: f32,
+    },
     /// The sheet follows the pointer. `anchor` is the pointer position at
     /// which the pull is zero.
-    Dragging { anchor: f32, from_content: bool },
+    Dragging {
+        anchor: f32,
+        from_content: bool,
+    },
 }
 
 /// The state of one sheet's gesture.
@@ -220,7 +227,13 @@ impl SheetGesture {
 
     /// The pointer moved to `y`. `at_top` is whether the list is scrolled to
     /// its top, as of now. Returns who moves for this event.
-    pub(crate) fn move_to(&mut self, y: f32, now: Seconds, at_top: bool, metrics: &Metrics) -> Claim {
+    pub(crate) fn move_to(
+        &mut self,
+        y: f32,
+        now: Seconds,
+        at_top: bool,
+        metrics: &Metrics,
+    ) -> Claim {
         match self.phase {
             Phase::Idle => Claim::Content,
             Phase::Undecided { origin } => {
@@ -294,7 +307,11 @@ impl SheetGesture {
         let dragged = self.is_dragging();
         self.phase = Phase::Idle;
         self.len = 0;
-        if dragged { Outcome::Rest } else { Outcome::None }
+        if dragged {
+            Outcome::Rest
+        } else {
+            Outcome::None
+        }
     }
 
     /// The pull a settling sheet has been eased to, so a caller that animates
@@ -470,7 +487,10 @@ mod tests {
         let claim = gesture.move_to(403.0, clock.advance(16), true, &metrics());
         assert_eq!(claim, Claim::Content);
         assert!(!gesture.is_dragging());
-        assert_eq!(gesture.release(clock.advance(16), &metrics()), Outcome::None);
+        assert_eq!(
+            gesture.release(clock.advance(16), &metrics()),
+            Outcome::None
+        );
     }
 
     #[test]
@@ -493,11 +513,19 @@ mod tests {
         let mut clock = Clock(0.0);
         gesture.press_content(400.0, clock.0);
         for step in 1..=10 {
-            let claim = gesture.move_to(400.0 + 12.0 * step as f32, clock.advance(16), false, &metrics());
+            let claim = gesture.move_to(
+                400.0 + 12.0 * step as f32,
+                clock.advance(16),
+                false,
+                &metrics(),
+            );
             assert_eq!(claim, Claim::Content);
         }
         assert_eq!(gesture.pull(), 0.0);
-        assert_eq!(gesture.release(clock.advance(16), &metrics()), Outcome::None);
+        assert_eq!(
+            gesture.release(clock.advance(16), &metrics()),
+            Outcome::None
+        );
     }
 
     #[test]
@@ -562,7 +590,12 @@ mod tests {
         gesture.press_content(400.0, clock.0);
         gesture.move_to(412.0, clock.advance(16), true, &metrics());
         for step in 1..=12 {
-            gesture.move_to(412.0 + 10.0 * step as f32, clock.advance(16), true, &metrics());
+            gesture.move_to(
+                412.0 + 10.0 * step as f32,
+                clock.advance(16),
+                true,
+                &metrics(),
+            );
         }
         let at = clock.advance(250);
         assert_eq!(gesture.release(at, &metrics()), Outcome::Dismiss);
@@ -586,7 +619,10 @@ mod tests {
         drag(&mut gesture, &mut clock, 500.0, 640.0, 14, 16);
         let at = clock.advance(250);
         assert_eq!(gesture.release(at, &metrics()), Outcome::Dismiss);
-        assert!(gesture.pull() > 0.0, "a dismissed sheet keeps its pull while it leaves");
+        assert!(
+            gesture.pull() > 0.0,
+            "a dismissed sheet keeps its pull while it leaves"
+        );
         gesture.reset();
         assert_eq!(gesture.pull(), 0.0);
     }

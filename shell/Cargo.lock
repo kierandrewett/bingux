@@ -539,6 +539,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-window-frames"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "serde_json",
+]
+
+[[package]]
 name = "bingux-shell-window-tools"
 version = "0.1.0"
 dependencies = [

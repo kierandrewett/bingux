@@ -24,6 +24,7 @@ notification-toasts false
 window-menu false
 alerts false
 window-switcher false
+window-frames false
 
 // The ported surfaces. A plugin has no process: all of them run on the compositor's one plugin thread.
 wallpaper {
@@ -42,6 +43,10 @@ switcher {
 // The window menu, the not-responding dialog, the display labels and the first-login card.
 window-tools {
     path "@DIR@/lib/libbingux_shell_window_tools.so"
+}
+// The titlebar and resize handles of every window the compositor frames, drawn with bingux-ui like a bingux-ui window's own.
+bingux-window-frames {
+    path "@DIR@/lib/libbingux_shell_window_frames.so"
 }
 
 shortcuts {

@@ -4,11 +4,12 @@
 //   bingux-shell -p FILE.qml ...      (plain Quickshell, for tests and tools)
 //   bingux-shell --shell-dir [--archive FILE]   (print the unpacked shell path)
 //
-// MODE selects which Bingux shell to start: desktop, lock, greeter, popouts,
-// wallpaper, search, switcher, emoji, capture. The QML for every mode comes
+// MODE selects which Bingux shell to start: desktop, greeter, popouts,
+// wallpaper, search, switcher, emoji, capture. (The lock screen is not one: it is
+// `bingux-lock`, a program of its own, shell/lock.) The QML for every mode comes
 // from the packed shell archive next to the binary's install prefix, unpacked
 // into the user's cache on first use; --source runs it from a checkout
-// instead. The binary also answers to its old names (bingux, bingux-lock,
+// instead. The binary also answers to its old names (bingux,
 // bingux-greeter, ...) through argv[0], so greetd, systemd units and user
 // configurations written for the wrappers keep working.
 //
@@ -44,7 +45,6 @@ struct Mode {
 // authoritative when the shell runs from the archive.
 const Mode MODES[] = {
     {"desktop", "bingux", "shell.qml"},
-    {"lock", "bingux-lock", "LockShell.qml"},
     {"greeter", "bingux-greeter", "GreeterShell.qml"},
     {"popouts", "bingux-popouts", "PopoutsShell.qml"},
     {"search", "bingux-search-ui", "SearchShell.qml"},

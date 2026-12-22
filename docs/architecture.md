@@ -75,19 +75,21 @@ Read [Extensions](extensions.md) for the manifest and lifecycle contract.
 
 ## Session contexts
 
-Three `bingux-shell` processes share the widget code: the desktop shell, the
-lock client (`bingux-lock`) and the login greeter (`bingux-greeter`). The
-`SessionContext` singleton names which one is running (`desktop`, `locked`,
-`greeter`); `LockShell` and `GreeterShell` set it before anything else loads.
+Two `bingux-shell` processes share the widget code: the desktop shell and the
+login greeter (`bingux-greeter`). The `SessionContext` singleton names which one
+is running (`desktop`, `greeter`, or `kiosk` for a kiosk host); `GreeterShell`
+sets it before anything else loads. The lock screen is a separate Rust program
+(`shell/lock`) that draws its bar with `bingux-ui`. The `locked` context of
+`DesktopLayout.js` and `SessionServices` still lists what that bar shows and may
+do, but no QML shell enters it any more.
 
 Two tables follow from it. `DesktopLayout.js` gives every widget a `contexts`
 list and `allowed(id, mode)` decides what a bar may show. `SessionServices`
 holds the capability table (`locked`: volume, power; `greeter`: power) and
 every action path that launches, searches, opens tray menus, shows
 notification content, changes settings or power asks `allows(capability)`
-before acting. Extensions never load outside the desktop. The lock screen and
-the greeter therefore reuse the bar's widgets without inheriting the desktop's
-reach. [Secure session locking](locking.md) lists what the restricted bar
+before acting. Extensions never load outside the desktop. The greeter therefore reuses the
+bar's widgets without inheriting the desktop's reach. [Secure session locking](locking.md) lists what the restricted bar
 shows; [Login screen](login-screen.md) covers the greeter.
 
 ## Native helpers

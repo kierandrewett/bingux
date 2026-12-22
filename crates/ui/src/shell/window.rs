@@ -266,13 +266,7 @@ impl Component for HeaderBar {
                 .child(rail(switcher, false))
                 .into(),
             (Some(slot), _, _) => slot.clone(),
-            (None, _, _) => EMPHASIS
-                .label(&tokens, self.title.clone())
-                .width(Size::fill())
-                .max_lines(1)
-                .text_overflow(TextOverflow::Ellipsis)
-                .text_align(TextAlign::Center)
-                .into(),
+            (None, _, _) => header_title(&tokens, EMPHASIS, self.title.clone()).into(),
         };
         // Drawn first, so the controls above it take the pointer where they overlap.
         // The title is inset on both sides by the wider cluster so it never runs under a control.
@@ -443,71 +437,105 @@ impl Component for WindowControl {
         let mut pressing = use_state(|| false);
         let action = self.action;
         let inert = try_consume_context::<InertControls>().is_some();
-        // Close lights red under the pointer and darker while pressed; the others
-        // take the hover layer and then the press layer.
-        let danger = self.danger && (hovering() || pressing());
-        let base = if danger {
-            Paint::Danger
-        } else {
-            Paint::Transparent
-        };
-        rect()
-            .component("WindowControl")
-            .tw(
-                &tokens,
-                &[
-                    w(Dim::WindowControl),
-                    h(Dim::WindowControl),
-                    rounded(Radius::Pill),
-                    surface(base, hovering() && !self.danger, pressing(), false),
-                    center(),
-                ],
-            )
-            .a11y_id(a11y_id)
-            .a11y_focusable(true)
-            .a11y_role(AccessibilityRole::Button)
-            .a11y_alt(self.tooltip.clone())
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                pressing.set(true);
-            })
-            .on_global_pointer_up(move |_| pressing.set_if_modified(false))
-            .on_key_down(move |event: Event<KeyboardEventData>| {
-                if is_activation_key(&event.key) {
-                    event.stop_propagation();
-                    if !inert {
-                        run_window_action(action);
-                    }
-                }
-            })
-            .on_press(move |event: Event<PressEventData>| {
+        window_control_face(
+            &tokens,
+            self.icon,
+            self.danger,
+            hovering(),
+            pressing(),
+            true,
+        )
+        .a11y_id(a11y_id)
+        .a11y_focusable(true)
+        .a11y_role(AccessibilityRole::Button)
+        .a11y_alt(self.tooltip.clone())
+        .on_pointer_down(move |event: Event<PointerEventData>| {
+            event.stop_propagation();
+            pressing.set(true);
+        })
+        .on_global_pointer_up(move |_| pressing.set_if_modified(false))
+        .on_key_down(move |event: Event<KeyboardEventData>| {
+            if is_activation_key(&event.key) {
                 event.stop_propagation();
                 if !inert {
                     run_window_action(action);
                 }
-            })
-            .child(icons::icon(
-                self.icon,
-                IconSize::Control,
-                if self.danger && hovering() {
-                    Paint::OnDanger.color(&tokens)
-                } else {
-                    Paint::Text.color(&tokens)
-                },
-            ))
-            // The circle is 24 px; what a finger or a hand presses is
-            // Dim::WindowControlTarget (32 px, 44 px at compact density).
-            .child({
-                let side = Dim::WindowControlTarget.px();
-                hit_area(
-                    (Dim::WindowControl.px(), Dim::WindowControl.px()),
-                    (side, side),
-                    hovering,
-                    pressing,
-                )
-            })
-            .focusable(focus())
+            }
+        })
+        .on_press(move |event: Event<PressEventData>| {
+            event.stop_propagation();
+            if !inert {
+                run_window_action(action);
+            }
+        })
+        // The circle is 24 px; what a finger or a hand presses is
+        // Dim::WindowControlTarget (32 px, 44 px at compact density).
+        .child({
+            let side = Dim::WindowControlTarget.px();
+            hit_area(
+                (Dim::WindowControl.px(), Dim::WindowControl.px()),
+                (side, side),
+                hovering,
+                pressing,
+            )
+        })
+        .focusable(focus())
     }
+}
+
+/// The title of a header bar: one line in `style`, filling the room it is given, ellipsised and centred in it. The frame bar draws
+/// its title with this too.
+pub(crate) fn header_title(
+    tokens: &crate::theme::Tokens,
+    style: crate::typography::TextStyle,
+    title: String,
+) -> Label {
+    style
+        .label(tokens, title)
+        .width(Size::fill())
+        .max_lines(1)
+        .text_overflow(TextOverflow::Ellipsis)
+        .text_align(TextAlign::Center)
+}
+
+/// The face of a window button: a 24 px circle with its glyph, as [`WindowControls`] draw it in a header bar and as the frame bar
+/// ([`FrameBar`](crate::shell::FrameBar)) draws it on a window the compositor frames. Close lights red under the pointer and
+/// darker while pressed; the others take the hover layer and then the press layer. A window that is not the active one
+/// (`active` false) draws the glyph in the muted ink.
+pub(crate) fn window_control_face(
+    tokens: &crate::theme::Tokens,
+    icon: Icon,
+    danger: bool,
+    hovering: bool,
+    pressing: bool,
+    active: bool,
+) -> Rect {
+    let lit = danger && (hovering || pressing);
+    let base = if lit {
+        Paint::Danger
+    } else {
+        Paint::Transparent
+    };
+    let ink = if danger && hovering {
+        Paint::OnDanger
+    } else if active {
+        Paint::Text
+    } else {
+        Paint::Muted
+    };
+    rect()
+        .component("WindowControl")
+        .tw(
+            tokens,
+            &[
+                w(Dim::WindowControl),
+                h(Dim::WindowControl),
+                rounded(Radius::Pill),
+                surface(base, hovering && !danger, pressing, false),
+                center(),
+            ],
+        )
+        .child(icons::icon(icon, IconSize::Control, ink.color(tokens)))
 }
 
 fn run_window_action(action: Action) {

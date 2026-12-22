@@ -34,6 +34,9 @@ winit = [
     "dep:sctk",
     "dep:wayland-backend",
 ]
+# A lock screen client: `bingux_ui::session_lock` takes an `ext-session-lock-v1` lock, draws a root on every output with the
+# embed renderer, and hands its app the keyboard, the pointer and the unlock. No winit.
+session-lock = ["embed", "dep:sctk", "dep:wayland-backend", "sctk/xkbcommon"]
 # Windowless hosting: `bingux_ui::embed` renders a bingux-ui root into a buffer its host owns,
 # takes the host's input, and asks the host for the surfaces of popups. Build with
 # `default-features = false, features = ["embed"]` to link no winit.
@@ -54,6 +57,9 @@ syntax = ["bingux-text/syntax"]
 # surface and the control itself; no engine. With `testing` it also has the
 # in-memory engine double for tests and snapshots.
 web-view = []
+# A terminal (bingux_ui::terminal): a program on a pseudo-terminal and a view that draws its screen. It carries the VT
+# parser and grid (`rio-vt`) and the pseudo-terminal (`portable-pty`), so an app that has no terminal leaves it off.
+terminal = ["dep:rio-vt", "dep:portable-pty"]
 # The real engine behind the web view: the `vivarium` crate (an embeddable
 # Gecko), linked at build time. Apps that do not embed the web never turn this
 # on, so they never link Vivarium.
@@ -126,6 +132,13 @@ vivarium = { version = "0.1", optional = true, default-features = false }
 # The ABI's constants (`VV_EVENT_*`) for the capability bitmaps; the link mode
 # is the `vivarium` crate's choice.
 vivarium-sys = { version = "0.1", optional = true, default-features = false }
+
+# `terminal` only. The VT state machine, the parser and the grid with its scrollback and selection: no renderer and
+# no pseudo-terminal of its own (`default-features = false` leaves Rio's out), MIT. Pinned to the version the grid code
+# was written against: the crate's API moves between 0.5 releases.
+rio-vt = { version = "=0.5.26", default-features = false, optional = true }
+# `terminal` only. The pseudo-terminal: opens one, starts the program on its slave side and resizes it, MIT.
+portable-pty = { version = "0.9", optional = true }
 
 # `location` only: the keyless lookups over HTTPS. The location portal uses the
 # `zbus` above (blocking, on a thread of its own).

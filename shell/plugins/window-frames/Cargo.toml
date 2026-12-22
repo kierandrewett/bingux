@@ -1,0 +1,25 @@
+[package]
+name = "bingux-shell-window-frames"
+description = "The window frames of the Bingux shell, as a native Gnoblin plugin: a titlebar and resize handles on every server-decorated window, drawn with bingux-ui."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_window_frames"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-ui.workspace = true
+gnoblin.workspace = true
+serde_json = "1"
+
+[dev-dependencies]
+bingux-ui = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

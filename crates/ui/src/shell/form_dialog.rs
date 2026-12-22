@@ -119,7 +119,11 @@ pub fn open_form(
     closed: Option<EventHandler<()>>,
 ) {
     let dialog = framed_dialog(title, content, FORM_WIDTH, FORM_HEIGHT);
-    let dialog = if is_compact() { dialog.fill_window() } else { dialog };
+    let dialog = if is_compact() {
+        dialog.fill_window()
+    } else {
+        dialog
+    };
     let dialog = match closed {
         Some(closed) => dialog.on_closed(closed),
         None => dialog,
@@ -152,10 +156,12 @@ impl Component for FormDialog {
         };
         let cancel = move |_: ()| overlays.dismiss_dialog();
 
-        let header = HeaderBar::new(form.title.clone()).draggable(false).trailing(
-            icon_button(Icon::WindowClose, move |_| overlays.dismiss_dialog())
-                .tooltip(&crate::tr!("ui-dialog-close")),
-        );
+        let header = HeaderBar::new(form.title.clone())
+            .draggable(false)
+            .trailing(
+                icon_button(Icon::WindowClose, move |_| overlays.dismiss_dialog())
+                    .tooltip(&crate::tr!("ui-dialog-close")),
+            );
         let action = primary_button(form.action.clone(), press)
             .default_action()
             .enabled(runnable)
@@ -169,9 +175,21 @@ impl Component for FormDialog {
         // Why the action cannot run, or what is being waited for: one line,
         // always the same height, so the footer never jumps.
         let note = form.busy.clone().or_else(|| form.blocked.clone());
-        let note_ink = if form.busy.is_some() { Ink::Muted } else { Ink::Warning };
+        let note_ink = if form.busy.is_some() {
+            Ink::Muted
+        } else {
+            Ink::Warning
+        };
         let note_line = rect()
-            .tw(&tokens, &[w_full(), min_h(Dim::Control), flex_row(), items(Align::Center)])
+            .tw(
+                &tokens,
+                &[
+                    w_full(),
+                    min_h(Dim::Control),
+                    flex_row(),
+                    items(Align::Center),
+                ],
+            )
             .child(
                 CAPTION
                     .in_ink(if note.is_some() { note_ink } else { Ink::Muted })
@@ -202,7 +220,9 @@ impl Component for FormDialog {
             let act = act.clone();
             move |event: Event<KeyboardEventData>| {
                 if event.key == Key::Named(NamedKey::Enter)
-                    && !event.modifiers.intersects(Modifiers::ALT | Modifiers::CONTROL | Modifiers::META)
+                    && !event
+                        .modifiers
+                        .intersects(Modifiers::ALT | Modifiers::CONTROL | Modifiers::META)
                     && runnable
                 {
                     event.stop_propagation();

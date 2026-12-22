@@ -13,6 +13,9 @@ mod boundary_scan_tests;
 mod boundary_tests;
 pub mod dialog;
 pub mod form_dialog;
+pub mod frame_bar;
+#[cfg(all(test, feature = "testing"))]
+mod frame_bar_tests;
 #[cfg(all(test, feature = "testing"))]
 mod header_bar_tests;
 pub(crate) mod hide_clock;
@@ -63,6 +66,9 @@ pub use dialog::{
     CANCEL_ID, Dialog, DialogFrame, DialogIcon, DialogResponse, ResponseKind, dialog, framed_dialog,
 };
 pub use form_dialog::{FORM_HEIGHT, FORM_WIDTH, FormDialog, form_dialog, open_form};
+pub use frame_bar::{
+    FrameBar, FrameButton, FrameButtonState, FrameLayout, FrameMetrics, FramePart,
+};
 pub use menu::{
     MenuButton, MenuItem, app_menu_item, app_menu_items, menu_button, menu_item, menu_separator,
     submenu,

@@ -117,49 +117,49 @@ The greeter cannot join a network.
 
 ## Keyboard, pointer, touch and accessibility
 
-* Tab moves between the field, Switch user, the network status and the power
+- Tab moves between the field, Switch user, the network status and the power
   button. Return activates a focused button.
-* In the account list: Up, Down, Home and End move, Return or Space chooses,
+- In the account list: Up, Down, Home and End move, Return or Space chooses,
   Escape closes. The list opens with the current account selected.
-* Mouse and touch: tap a row to choose, tap outside the list or drag its
+- Mouse and touch: tap a row to choose, tap outside the list or drag its
   handle down to close it, flick a long list. On the locked screen, swipe up
   from the bottom edge to open the list.
-* Rows carry their state in their accessible name (for example `Alex Morgan,
-  Running, locked`). The status line, progress bar (with its percentage and
+- Rows carry their state in their accessible name (for example `Alex Morgan,
+Running, locked`). The status line, progress bar (with its percentage and
   failure message), clock and network icon are exposed to assistive
   technology.
-* Reduced motion (the account's published setting, bsm's global one, or
+- Reduced motion (the account's published setting, bsm's global one, or
   `BINGUX_REDUCED_MOTION`) collapses every greeter animation to one frame. On
   software rendering the blur is replaced by flat tints, as on the lock screen.
 
 ## What the greeter trusts
 
-* Appearance fields come from bsm and are validated: the colour scheme must be
+- Appearance fields come from bsm and are validated: the colour scheme must be
   `dark` or `light`, the accent must be `#rrggbb`, the clock `12h` or `24h`.
   Anything else falls back to the default. Nothing is evaluated.
-* Wallpapers and pictures are loaded only from the greeter cache directory
+- Wallpapers and pictures are loaded only from the greeter cache directory
   (`/var/lib/bingux/greeter`; `BSM_GREETER_CACHE` overrides it for testing).
   A path outside it, with `..`, or for an account that opted out of personal
   images shows the neutral tint instead.
-* A message that does not belong to the current account, request, challenge or
+- A message that does not belong to the current account, request, challenge or
   launch is dropped: snapshots older than the one shown, prompts and results
   of another conversation, progress of another launch. Broken or oversized
   lines are dropped.
-* An answer leaves the field once, inside `auth_response`. The greeter keeps no
+- An answer leaves the field once, inside `auth_response`. The greeter keeps no
   copy and never logs one.
-* If bsm goes away, the greeter clears the form, shows `Waiting for the session
-  manager` and reconnects. bsm keeps every desktop covered meanwhile.
+- If bsm goes away, the greeter clears the form, shows `Waiting for the session
+manager` and reconnects. bsm keeps every desktop covered meanwhile.
 
 ## What it sends
 
-| When                                           | Message                                                  |
-| ---------------------------------------------- | -------------------------------------------------------- |
-| connected                                      | `hello` with the protocol version                        |
-| an account is chosen                           | `select_user` (appearance only)                          |
-| bsm confirms the selection, or the screen opens | `begin_auth` with the intent below                      |
-| an account changes during a conversation       | `cancel_auth` for the old challenge                      |
-| a password or code is entered                  | `auth_response`                                          |
-| the power menu                                 | `power`; `cancel_operation` while it is cancellable      |
+| When                                            | Message                                             |
+| ----------------------------------------------- | --------------------------------------------------- |
+| connected                                       | `hello` with the protocol version                   |
+| an account is chosen                            | `select_user` (appearance only)                     |
+| bsm confirms the selection, or the screen opens | `begin_auth` with the intent below                  |
+| an account changes during a conversation        | `cancel_auth` for the old challenge                 |
+| a password or code is entered                   | `auth_response`                                     |
+| the power menu                                  | `power`; `cancel_operation` while it is cancellable |
 
 The intent of `begin_auth` is `unlock` for the session owner on the locked
 screen, `switch` for any other account on the locked screen or for an account
@@ -168,24 +168,21 @@ that already has a session, and `login` otherwise. An account that is
 
 ## Shared components
 
-The standalone lock screen and the greeter draw with the same components in
-`shell/bingux/auth/`:
+The greeter draws with these components in `shell/bingux/auth/`. The standalone lock screen draws
+the same design with the `bingux-ui` session components (`bingux_ui::desktop::session_screen` and its parts):
 
-| Component         | What it is                                                                       |
-| ----------------- | -------------------------------------------------------------------------------- |
-| `AuthScreen`      | The layout: wallpaper, clock, account card, corners and the slots a host fills.  |
-| `AuthCard`        | Picture, name, status line, response field and retry link.                       |
-| `AuthClock`       | Date and time in the account's clock format; the 12-hour clock shows AM or PM.   |
-| `BackgroundView`  | Wallpaper with a cross-fade between accounts and a tint when there is none.      |
-| `UserAvatar`      | The round picture, or a monogram.                                                |
-| `AccountPicker`   | The account list with session states and slide-up reveal.                        |
-| `AuthProgress`    | Startup progress and the failure actions.                                        |
-| `AuthTheme`       | The whitelisted appearance: scheme, accent, clock format and reduced motion.     |
+| Component        | What it is                                                                      |
+| ---------------- | ------------------------------------------------------------------------------- |
+| `AuthScreen`     | The layout: wallpaper, clock, account card, corners and the slots a host fills. |
+| `AuthCard`       | Picture, name, status line, response field and retry link.                      |
+| `AuthClock`      | Date and time in the account's clock format; the 12-hour clock shows AM or PM.  |
+| `BackgroundView` | Wallpaper with a cross-fade between accounts and a tint when there is none.     |
+| `UserAvatar`     | The round picture, or a monogram.                                               |
+| `AccountPicker`  | The account list with session states and slide-up reveal.                       |
+| `AuthProgress`   | Startup progress and the failure actions.                                       |
+| `AuthTheme`      | The whitelisted appearance: scheme, accent, clock format and reduced motion.    |
 
-`shell/bingux/SessionScreen.qml` is now a thin adapter from the standalone
-lock's authentication object to these components; the session bar, the volume
-OSD and the exit motion stay there. `shell/bingux/greeter/` holds what only the
-greeter has: `BsmGreeterModel`, `BsmAuthClient`, `BsmGreeterScreen`,
+`shell/bingux/greeter/` holds what only the greeter has: `BsmGreeterModel`, `BsmAuthClient`, `BsmGreeterScreen`,
 `BsmPowerMenu` and `BsmNetworkIndicator`. The entry file is
 `shell/bingux/BsmGreeterShell.qml`, at the shell root rather than in
 `greeter/`, because Quickshell resolves imports only inside the folder of its
@@ -232,7 +229,7 @@ screen of Alex's session, `--no-pictures` shows the opt-out look and
 
 ### Tests
 
-* `tests/bsm-greeter-ui.py` runs the greeter against the fake server in
+- `tests/bsm-greeter-ui.py` runs the greeter against the fake server in
   headless Sway and saves a screenshot of every state (login, rejected
   password, account list, appearance change, one-time code, progress at several
   confirmed milestones, failure and retry, power menu, locked unlock, switch
@@ -240,14 +237,12 @@ screen of Alex's session, `--no-pictures` shows the opt-out look and
   that the bar's width follows the model, and that no secret reaches the
   greeter's output or the server's log. `BSM_GREETER_RENDER=gpu` renders blur
   and motion, as in the screenshots above.
-* `tests/bsm-greeter-client.test.py` feeds the client stale, hostile and
+- `tests/bsm-greeter-client.test.py` feeds the client stale, hostile and
   malformed messages without a socket.
-* `tests/bsm-greeter-progress.test.py` keeps the greeter's progress arithmetic
+- `tests/bsm-greeter-progress.test.py` keeps the greeter's progress arithmetic
   equal to `bsm-proto`'s.
-* `tests/shell-archive.py` also runs the installed wrapper from a staged
+- `tests/shell-archive.py` also runs the installed wrapper from a staged
   install.
-* `tests/lock-ui.py` is the standalone lock's harness; it passes unchanged
-  after the refactor.
 
 ### What has run in the real VM
 
@@ -258,15 +253,15 @@ key events and the absolute USB tablet. It does not use `bsmctl select-user`
 to move the greeter. These checks pass (last run: all 22), with the screenshots
 in `distro/out/bsm-test/greeter-real/`:
 
-* the Switch user button opens the account list on the login screen, which
+- the Switch user button opens the account list on the login screen, which
   shows both accounts as `Not signed in`;
-* choosing the other account changes the avatar, name and tint, starts a
+- choosing the other account changes the avatar, name and tint, starts a
   conversation for it, and reveals nothing (no foreground session);
-* signing in as the first account with the keyboard (real PAM, real hosted
+- signing in as the first account with the keyboard (real PAM, real hosted
   session) and the reveal;
-* after `bsmctl lock`: the unlock form of the owner with the `Switch user`
+- after `bsmctl lock`: the unlock form of the owner with the `Switch user`
   handle; clicking the handle opens the list with the owner as `Running,
-  locked` and the other account as `Not signed in`; a swipe up from the bottom
+locked` and the other account as `Not signed in`; a swipe up from the bottom
   edge opens it too; dragging its handle down closes it; choosing the other
   account changes the screen and reveals nothing.
 
