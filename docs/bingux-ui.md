@@ -3242,6 +3242,112 @@ scrolls sideways, Shift with a click extends a selection and Alt with a click
 adds a caret. No component keeps its own copy of the keys from key-down and
 key-up, which misses a key pressed while another window had the focus.
 
+## Terminal
+
+`bingux_ui::terminal` (feature `terminal`) is a terminal: a program on a pseudo-terminal, and a view that draws its screen and
+sends it the keys. Another app may embed one too: it takes a command, or any `TerminalBackend` (see Backends), and a box
+to draw in.
+
+```rust
+use bingux_ui::terminal::{TerminalConfig, TerminalSession, terminal};
+
+let session = use_hook(|| TerminalSession::spawn(TerminalConfig::shell()));
+terminal(session).label("Terminal")
+```
+
+### The view
+
+| Call                          | What it does                                                                                  |
+| ----------------------------- | --------------------------------------------------------------------------------------------- |
+| `terminal(session)`           | The view. It fills the box it is given and sizes the program's terminal to it in whole cells. |
+| `.palette(TerminalPalette)`   | The colours. Default: `TerminalPalette::desktop(&tokens)`.                                    |
+| `.font_family(name)`          | The first font tried. Default `DejaVu Sans Mono`, then the system's monospace fonts.          |
+| `.font_size(px)`              | Default 14.                                                                                   |
+| `.label(text)`                | The name for a screen reader. The accessible value is the screen's text.                      |
+| `.a11y_id(id)`                | The id, so an owner can give the terminal the keyboard.                                       |
+| `.on_measured(f(CellSize))`   | Told the size of a cell: what sizes a window to 80 by 24.                                     |
+| `use_session_state(&session)` | The session's `SessionState`, drawn again when it changes.                                    |
+
+### What it looks like
+
+- **Grid.** Monospace, one pixel of margin. A cell is the font's advance wide and the whole pixels above and below the
+  baseline tall, rounded at the device's resolution.
+- **Colours.** The sixteen of the Bingux scheme (`shell/qmltermwidget/Bingux.colorscheme`); a bold glyph in a base colour
+  takes the intense one; 256-colour and true colour as sent. The text colour, the selection tint and the colour behind the
+  text are the desktop's tokens.
+- **Background.** Not painted. The surface behind shows through, and only a cell that sets its own background paints one.
+- **Cursor.** A block that does not blink, with its glyph in the surface colour; an outline of the same cell while the
+  terminal does not have the keyboard. A program may ask for an underline or a bar.
+- **Selection.** A tint laid over the cells. Their text keeps its colours.
+- **Scrolling.** No scroll bar. The wheel and Shift with the paging keys move through the history.
+- **Attributes.** Bold, italic, dim, hidden, reverse, underline (single and double) and strikeout. Characters the font
+  lacks and double-width ones are laid out by the text engine in their cell.
+
+### Keys and pointer
+
+| Input                                                 | Result                                                                                                                                              |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Any key, Tab and Escape included                      | The bytes xterm sends: `SS3` arrows while the program asks for application cursor keys, `CSI 1;m` with a modifier, `ESC` before a key held with Alt |
+| Ctrl+Shift+C                                          | Copies the selection                                                                                                                                |
+| Ctrl+Shift+V                                          | Pastes, in bracketed-paste markers when the program asked for them                                                                                  |
+| Shift with Page Up, Page Down, Up, Down, Home and End | Scrolls the history. A full-screen program has none: it gets the key.                                                                               |
+| Press and drag                                        | Selects cells                                                                                                                                       |
+| Double click, triple click                            | Selects a word (letters, digits and `:@-./_~`), a line                                                                                              |
+| Wheel                                                 | Three lines a notch. On the alternate screen it sends the arrow keys.                                                                               |
+| Any press                                             | Goes to a program that asked for the mouse, unless Shift is held                                                                                    |
+
+Typing drops the selection and returns the view to the bottom.
+
+### Sessions
+
+A `TerminalSession` is a handle: clones share the program, which stops when the last one is dropped.
+
+| Call                                                                | What it does                                                                            |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `TerminalSession::spawn(config)`                                    | Starts a command on a pseudo-terminal. Returns at once.                                 |
+| `TerminalSession::with_backend(backend, columns, rows, scrollback)` | A session on any backend                                                                |
+| `state()`                                                           | `Starting`, `Running { pid }`, `Exited(ExitInfo { code })` or `Failed(reason)`          |
+| `write(bytes)`, `paste(text)`                                       | Input for the program                                                                   |
+| `selected_text()`, `select_all()`, `clear_selection()`              | The selection                                                                           |
+| `screen_text()`                                                     | The screen as text: what a screen reader and a test read                                |
+| `title()`, `size()`, `scrolled()`                                   | The program's title (`OSC 0` and `2`), the grid's size, the view's place in the history |
+| `updates()`                                                         | A feed that says when to draw again                                                     |
+
+`TerminalConfig::shell()` is `$SHELL` (or `/bin/sh`) in the home directory. `.directory(path)`, `.arguments([..])`,
+`.environment(name, value)` and `.scrollback(lines)` (default 1000) change it. `TERM=xterm-256color` is set when the
+environment has none, and so are `COLORTERM=truecolor` and `COLORFGBG=15;0`.
+
+When the program ends its last output stays on the screen and `state()` says how it ended. Starting a new shell is a new
+session: key the view by it.
+
+### Threads
+
+Nothing runs on the thread that draws. A session has four threads:
+
+| Thread  | What it does                                                                                |
+| ------- | ------------------------------------------------------------------------------------------- |
+| backend | Starts the program, writes what was typed to it and resizes it                              |
+| reader  | Reads the program's output, blocking                                                        |
+| waiter  | Waits for the program to end                                                                |
+| session | Parses the output into the grid under a lock, at most 16 KiB at a time, and wakes the views |
+
+The view takes the grid's lock to paint and to answer a pointer event. A program that prints faster than the parser reads
+is slowed down by a bounded queue, not by the view. In a root drawn into a buffer on a plugin thread
+([`bingux_ui::embed`](#embedding-without-a-window)) the session's wake reaches the host through the root's waker; an idle
+terminal wakes nobody.
+
+### Backends
+
+A program that is not a command (a serial line, a remote shell) implements `TerminalBackend::run(self: Box<Self>, io)`.
+It runs on a thread of its own: it sends output with `io.output.bytes(data)`, reports `started`, `exited` and `failed`, and
+reads `BackendInput::Bytes` (typing, and the terminal's answers to the program's queries), `Resize` and `Close` from
+`io.input`.
+
+### Licences
+
+The terminal adds two crates, behind the `terminal` feature: `rio-vt` (the VT parser and grid) and `portable-pty` (the
+pseudo-terminal), both MIT. Their dependencies are listed by `scripts/cargo-licenses.py`.
+
 ## Direction
 
 A window reads left to right or right to left, and the engine does the mirroring, as a
@@ -6183,11 +6289,12 @@ again. An equal value renders nothing. The OSD plugin feeds its card this way.
 
 ### Features
 
-| Feature   | What it adds                                                                                                                                                                                                       |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `winit`   | **On by default.** Freya's window driver: `Application::run`, native popup windows (`xdg_popup`), drag and drop and the typed clipboard over the window's Wayland connection, window chrome, the inspector window. |
-| `embed`   | `bingux_ui::embed`: `EmbedRoot`, the popup backend trait, the window requests of a tree. Needs no window.                                                                                                          |
-| `testing` | `Snapshot` and the headless harness. Implies `embed`.                                                                                                                                                              |
+| Feature    | What it adds                                                                                                                                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `winit`    | **On by default.** Freya's window driver: `Application::run`, native popup windows (`xdg_popup`), drag and drop and the typed clipboard over the window's Wayland connection, window chrome, the inspector window. |
+| `embed`    | `bingux_ui::embed`: `EmbedRoot`, the popup backend trait, the window requests of a tree. Needs no window.                                                                                                          |
+| `testing`  | `Snapshot` and the headless harness. Implies `embed`.                                                                                                                                                              |
+| `terminal` | `bingux_ui::terminal`: a program on a pseudo-terminal and the view that draws it. Adds `rio-vt` and `portable-pty`; see "Terminal".                                                                                |
 
 A host depends on `bingux-ui = { path = "...", default-features = false, features = ["embed"] }`.
 That build links no winit, glutin or ash (`cargo tree -e normal -i winit` finds nothing). Without

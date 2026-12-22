@@ -10,7 +10,7 @@ use crate::demos::transfer;
 use crate::demos::{
     accessibility, buttons, calendar, commands, containers, data, desktop, documents, feedback,
     files, formats, foundations, frames, icon_set, inputs, inspector, localisation, media,
-    navigation, platform, table, text,
+    navigation, platform, table, terminal, text,
 };
 use crate::model::{Body, Category, Entry};
 
@@ -1222,6 +1222,44 @@ pub static ENTRIES: &[Entry] = &[
         doc: "held-modifier-keys",
         covers: &["held_modifiers", "ctrl_held", "shift_held", "alt_held"],
         body: Body::States(text::HELD_MODIFIERS),
+    },
+    Entry {
+        name: "Terminal",
+        category: Category::Controls,
+        page: "Terminal",
+        api: "terminal(session).palette(TerminalPalette).font_family(text).font_size(px).label(text).a11y_id(id).on_measured(f(CellSize)): the grid of a TerminalSession drawn in the Bingux colour scheme (DejaVu Sans Mono 14 px, a block cursor that is an outline without the keyboard, a selection tint, no scroll bar), every key to the program, Ctrl+Shift+C and V, Shift+PageUp for the history, drag and double and triple click to select, the wheel three lines a notch; TerminalPalette::desktop(&tokens) or ::new(foreground, background, selection)",
+        doc: "terminal",
+        covers: &[
+            "TerminalView",
+            "terminal",
+            "TerminalPalette",
+            "CellSize",
+            "DEFAULT_FAMILY",
+            "DEFAULT_SIZE",
+        ],
+        body: Body::States(terminal::TERMINAL),
+    },
+    Entry {
+        name: "Terminal session",
+        category: Category::Controls,
+        page: "Terminal",
+        api: "TerminalSession::spawn(TerminalConfig::shell().directory(path).environment(name, value).scrollback(lines)) or ::with_backend(backend, columns, rows, scrollback); .state() -> SessionState { Starting, Running { pid }, Exited(ExitInfo { code }), Failed(reason) } / use_session_state(&session) / .title() / .size() / .write(bytes) / .paste(text) / .selected_text() / .select_all() / .screen_text() / .updates() -> Updates; TerminalBackend::run(self: Box<Self>, BackendIo { output, input }) for a program that is not a command: output.bytes(..), .started(pid), .exited(info), .failed(reason); input yields BackendInput::Bytes, ::Resize, ::Close",
+        doc: "terminal",
+        covers: &[
+            "TerminalSession",
+            "TerminalConfig",
+            "SessionState",
+            "ExitInfo",
+            "Updates",
+            "SLICE",
+            "use_session_state",
+            "TerminalBackend",
+            "PtyBackend",
+            "BackendInput",
+            "BackendIo",
+            "BackendOutput",
+        ],
+        body: Body::States(terminal::SESSION),
     },
     Entry {
         name: "Localisation",

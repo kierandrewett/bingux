@@ -92,6 +92,8 @@ pub mod surface;
 pub mod table;
 pub mod tabs;
 pub mod task;
+#[cfg(feature = "terminal")]
+pub mod terminal;
 pub mod text_editor;
 pub mod theme;
 pub mod toolbar;
