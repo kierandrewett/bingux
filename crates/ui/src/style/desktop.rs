@@ -533,6 +533,169 @@ pub fn usage_paint(percent: f64, normal: DeskPaint) -> DeskPaint {
     }
 }
 
+/// The colours of the lock screen's own surfaces (`AuthTheme.qml:34-41` in the dark scheme the lock always uses, and the
+/// fixed whites of `SessionLink.qml` and `AuthCard.qml`): white ink over the user's wallpaper, because its colours are
+/// arbitrary. The lock never switches to the light variant, so there is only one palette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SessionPalette {
+    /// The clock, the name, the field's text and its icon: `AuthTheme.ink`.
+    pub ink: Color,
+    /// The hint, the placeholder: `AuthTheme.inkMuted`.
+    pub ink_muted: Color,
+    /// An error status: `Theme.danger`.
+    pub danger: Color,
+    /// The field's tint: `AuthTheme.glass`.
+    pub glass: Color,
+    /// The field's outline: `AuthTheme.glassOutline`.
+    pub glass_outline: Color,
+    /// The field's outline while it has the keyboard: `AuthTheme.glassOutlineFocus`.
+    pub glass_outline_focus: Color,
+    /// The submit arrow's disc at rest and pressed (`AuthCard.qml:283`).
+    pub arrow: Color,
+    /// ... pressed.
+    pub arrow_pressed: Color,
+    /// A link's fill at rest (`SessionLink.qml:357`): nothing, as transparent as white can be.
+    pub link_rest: Color,
+    /// A link's fill under the pointer or the keyboard focus (`SessionLink.qml:357`).
+    pub link_hover: Color,
+    /// ... pressed.
+    pub link_pressed: Color,
+    /// A link's focus ring.
+    pub link_ring: Color,
+    /// The 1 px ring over an avatar (`UserAvatar.qml:334`).
+    pub avatar_ring: Color,
+    /// The shadow under the avatar (`UserAvatar.qml:322-330`): black at 0.35.
+    pub avatar_shadow: Color,
+    /// The shadow under the clock's text (`AuthClock.qml:326-334`): black at 0.4.
+    pub clock_shadow: Color,
+    /// The shadow under the account's name (`AuthCard.qml:104-111`): black at 0.45.
+    pub name_shadow: Color,
+    /// The error words under the rows of the layout menu (`InputSourceSelector.qml`, `#f4a340`).
+    pub layout_warning: Color,
+}
+
+impl SessionPalette {
+    /// The lock screen's palette.
+    pub fn lock(tokens: &Tokens) -> Self {
+        Self {
+            ink: rgba(1.0, 1.0, 1.0, 1.0),
+            ink_muted: rgba(1.0, 1.0, 1.0, 0.72),
+            danger: DeskPaint::Danger.color(tokens),
+            glass: rgba(1.0, 1.0, 1.0, 0.16),
+            glass_outline: rgba(1.0, 1.0, 1.0, 0.22),
+            glass_outline_focus: rgba(1.0, 1.0, 1.0, 0.6),
+            arrow: rgba(1.0, 1.0, 1.0, 0.3),
+            arrow_pressed: rgba(1.0, 1.0, 1.0, 0.45),
+            link_rest: rgba(1.0, 1.0, 1.0, 0.0),
+            link_hover: rgba(1.0, 1.0, 1.0, 0.18),
+            link_pressed: rgba(1.0, 1.0, 1.0, 0.3),
+            link_ring: rgba(1.0, 1.0, 1.0, 0.5),
+            avatar_ring: rgba(1.0, 1.0, 1.0, 0.18),
+            avatar_shadow: Color::BLACK.with_af32(0.35),
+            clock_shadow: Color::BLACK.with_af32(0.4),
+            name_shadow: Color::BLACK.with_af32(0.45),
+            layout_warning: Color::from_rgb(0xf4, 0xa3, 0x40),
+        }
+    }
+
+    /// The stops of the scrim over a wallpaper (`BackgroundView.qml:226-249`): black at 0.22 at the top, 0.04 in the middle and
+    /// 0.42 at the bottom, so the clock and the field stay readable over any picture.
+    pub fn scrim() -> [Color; 3] {
+        [
+            Color::BLACK.with_af32(0.22),
+            Color::BLACK.with_af32(0.04),
+            Color::BLACK.with_af32(0.42),
+        ]
+    }
+
+    /// The top and bottom of the gradient behind the screen when there is no wallpaper: the accent darkened by 1.7 and by
+    /// 3.6 (`AuthTheme.qml:40-41`).
+    pub fn tint(tokens: &Tokens) -> (Color, Color) {
+        (qt_darker(tokens.accent, 1.7), qt_darker(tokens.accent, 3.6))
+    }
+}
+
+/// The lock clock's time (`AuthClock.qml:350-353`): 120 px Light, letters 3 px closer. Its line is the font's natural one
+/// (1.21); Qt's `lineHeight: 0.85` shortens the box ([`CLOCK_LINE_SCALE`]) and leaves the glyphs where the full line puts them,
+/// so the label keeps the natural line and the box around it is the short one.
+pub const CLOCK_TIME: TextStyle = TextStyle {
+    size: TextSize::Clock,
+    weight: FontWeight::LIGHT,
+    ink: Ink::Desk(DeskPaint::Text),
+    leading: 1.21,
+    tracking: -3.0,
+    tabular: false,
+    mono: false,
+};
+
+/// How much of its natural line the lock clock's time box keeps (`AuthClock.qml:354`, `lineHeight: 0.85`).
+pub(crate) const CLOCK_LINE_SCALE: f32 = 0.85;
+
+/// How far a baseline sits below the top of a natural line, as a fraction of the size: the shell face's ascent over its em
+/// (Adwaita Sans: 1984 over 2048). The lock clock hangs its period on the time's baseline.
+pub(crate) const LINE_ASCENT: f32 = 0.96875;
+
+/// `rect` lifted off the lock screen by the avatar's shadow (`UserAvatar.qml:322-330`): 6 px down, an 18 px blur.
+pub(crate) fn avatar_lifted(rect: Rect, palette: &SessionPalette) -> Rect {
+    rect.shadow(
+        Shadow::new()
+            .position(ShadowPosition::Normal)
+            .y(6.0)
+            .blur(18.0)
+            .color(palette.avatar_shadow),
+    )
+}
+
+/// The colour `at` (0 to 1) of the way from `from` to `to`, channel by channel with the alpha.
+pub(crate) fn mix_colour(from: Color, to: Color, at: f32) -> Color {
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * at).round() as u8;
+    Color::from_argb(
+        mix(from.a(), to.a()),
+        mix(from.r(), to.r()),
+        mix(from.g(), to.g()),
+        mix(from.b(), to.b()),
+    )
+}
+
+/// `Qt.hsla(h, s, l, 1)`.
+fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let sector = hue * 6.0;
+    let x = chroma * (1.0 - (sector.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match sector as u32 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let m = lightness - chroma / 2.0;
+    let byte = |value: f32| ((value + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color::from_rgb(byte(r), byte(g), byte(b))
+}
+
+/// The monogram's hue, 0 to 1: `(hash * 31 + code) mod 360` over the name's UTF-16 units, divided by 360
+/// (`UserAvatar.qml:282-287`).
+pub fn monogram_hue(name: &str) -> f32 {
+    let hash = name
+        .encode_utf16()
+        .fold(0_u32, |hash, unit| (hash * 31 + u32::from(unit)) % 360);
+    hash as f32 / 360.0
+}
+
+/// The monogram's gradient, top and bottom (`UserAvatar.qml:288-289`).
+pub fn monogram_colours(name: &str) -> (Color, Color) {
+    if name.trim().is_empty() {
+        return (
+            Color::from_rgb(0xb8, 0xbe, 0xc6),
+            Color::from_rgb(0x8d, 0x94, 0x9c),
+        );
+    }
+    let hue = monogram_hue(name);
+    (hsl(hue, 0.42, 0.72), hsl(hue, 0.48, 0.52))
+}
+
 /// `Theme.insetRadius(outer, padding)`: the radius of a box `padding` px inside a box of
 /// radius `outer`, never negative. [`super::Radius::nested`] picks a token; this is the number.
 pub fn inset_radius(outer: f32, padding: f32) -> f32 {
@@ -785,5 +948,51 @@ impl OsdPalette {
             tile: rgba(1.0, 1.0, 1.0, 0.12),
             track: rgba(1.0, 1.0, 1.0, 0.22),
         }
+    }
+}
+
+#[cfg(test)]
+mod session_colour_tests {
+    use super::*;
+
+    fn channels(colour: Color) -> (u8, u8, u8) {
+        (colour.r(), colour.g(), colour.b())
+    }
+
+    #[test]
+    fn an_unnamed_account_is_grey() {
+        let (top, bottom) = monogram_colours("  ");
+        assert_eq!(channels(top), (0xb8, 0xbe, 0xc6));
+        assert_eq!(channels(bottom), (0x8d, 0x94, 0x9c));
+    }
+
+    #[test]
+    fn the_hue_follows_the_name_as_the_qml_hashes_it() {
+        // `(hash * 31 + code) mod 360` over "node": n=110, o=111, d=100, e=101.
+        let expected = ((((110 * 31 + 111) % 360) * 31 + 100) % 360 * 31 + 101) % 360;
+        assert_eq!(monogram_hue("node"), expected as f32 / 360.0);
+        assert!(
+            (monogram_hue("node") - 2.0 / 360.0).abs() < 1e-6,
+            "the reference account is the hue of 2 degrees"
+        );
+    }
+
+    #[test]
+    fn hsl_matches_the_primary_cases() {
+        assert_eq!(channels(hsl(0.0, 1.0, 0.5)), (255, 0, 0));
+        assert_eq!(channels(hsl(1.0 / 3.0, 1.0, 0.5)), (0, 255, 0));
+        assert_eq!(channels(hsl(0.0, 0.0, 0.5)), (128, 128, 128));
+    }
+
+    #[test]
+    fn a_mix_is_the_colour_part_of_the_way() {
+        let from = Color::from_argb(0, 0, 0, 0);
+        let to = Color::from_argb(200, 100, 50, 10);
+        assert_eq!(mix_colour(from, to, 0.0), from);
+        assert_eq!(mix_colour(from, to, 1.0), to);
+        assert_eq!(
+            (mix_colour(from, to, 0.5).a(), mix_colour(from, to, 0.5).r()),
+            (100, 50)
+        );
     }
 }

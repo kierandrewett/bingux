@@ -69,7 +69,8 @@ $(BUILD_DIR)/bingux-frame: helpers/frame/paint-gtk.c helpers/frame/build.sh help
 # bingux-effects is the sound-effects engine; it hosts published LV2 and LADSPA plugins and ships none of its own.
 # `apps` builds the applications and what Settings runs (bingux-config, the effects
 # engine); `daemons` adds the search and status daemons, the privileged helper, the
-# session manager and the portal backend.
+# session manager, the portal backend and the lock screen (`bingux-lock`, shell/lock: a Rust
+# program that draws with bingux-ui and checks the password with PAM, which it opens at run time).
 apps:
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path crates/config/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path services/audio-effects/Cargo.toml --target-dir $(CARGO_TARGET)
@@ -90,6 +91,7 @@ daemons: apps
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path services/statusd/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path services/session/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) build --locked --release -j $(JOBS) --manifest-path services/portal/Cargo.toml --target-dir $(CARGO_TARGET)
+	$(CARGO) build --locked --release -j $(JOBS) --manifest-path shell/lock/Cargo.toml --target-dir $(CARGO_TARGET)
 
 # bsm, the Bingux Session Manager: the system compositor, its root helper, the bridge to a hosted
 # Gnoblin and the image converter. Not part of `all`: it needs the seat, input, GBM, PipeWire and
@@ -268,21 +270,22 @@ check-static:
 	python3 tests/frame-walk.test.py
 	python3 tests/rules-check.test.py
 	python3 tests/lock-contract.test.py
+	python3 tests/lock-binary.test.py
 	python3 tests/qmldir-complete.py --self-test
 	python3 tests/qmldir-complete.py
 	node --test tests/bsm-session.test.mjs tests/bsm-readiness.test.mjs tests/desktop-layout.test.mjs tests/control-layout.test.mjs
 
-# The lock screen, the login greeter and the bsm greeter (against the fake bsm
-# control server), driven in headless Sway with the
-# built bingux-shell. Needs sway and grim; the lock client imports the
-# Bingux.Wayland plugin from the build. shell-archive.py installs the build
-# into a scratch prefix and runs the production shells from the packed archive.
+# The login greeter and the bsm greeter (against the fake bsm control server),
+# driven in headless Sway with the built bingux-shell. Needs sway and grim; the
+# bsm greeter imports the Bingux.Wayland plugin from the build. shell-archive.py
+# installs the build into a scratch prefix and runs the production greeters from
+# the packed archive. The lock screen is a Rust program with its own session
+# suite, tests/desktop/lock-session.sh.
 SHELL_BIN = $(abspath $(BUILD_DIR))/bingux-shell/quickshell/src/bingux-shell
 check-session: native daemons shell
 	mkdir -p $(BUILD_DIR)/qml/Bingux/Wayland
 	cp $(BUILD_DIR)/wayland-sync/libbinguxwaylandsync.so native/wayland-sync/qmldir $(BUILD_DIR)/qml/Bingux/Wayland/
 	QS_TEST_BIN=$(SHELL_BIN) BINGUX_SESSION_BIN=$(CARGO_TARGET)/release/bingux-session python3 tests/greeter-ui.py
-	QS_TEST_BIN=$(SHELL_BIN) QML_IMPORT_PATH=$(abspath $(BUILD_DIR))/qml python3 tests/lock-ui.py
 	QS_TEST_BIN=$(SHELL_BIN) python3 tests/bsm-greeter-client.test.py
 	QS_TEST_BIN=$(SHELL_BIN) QML_IMPORT_PATH=$(abspath $(BUILD_DIR))/qml python3 tests/bsm-greeter-ui.py
 	QS_TEST_BIN=$(SHELL_BIN) python3 tests/identify.py

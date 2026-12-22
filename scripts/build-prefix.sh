@@ -80,6 +80,9 @@ if [ -d "$PREFIX_DIR/usr/libexec/bingux" ]; then
         xargs -r sed -i '1s|^#!/usr/bin/env python3|#!/usr/bin/python3|'
 fi
 
+# `bingux-lock` must be the lock screen program, not a link to the Quickshell runtime and not a test build.
+python3 scripts/check-lock-binary.py "$PREFIX_DIR/usr/bin/bingux-lock"
+
 # The PAM services of the lock screen. They are configuration files of the system, so they are not
 # part of `make install`, which also installs below /usr/local.
 install -Dm644 data/pam/bingux-lock "$PREFIX_DIR/etc/pam.d/bingux-lock"

@@ -144,7 +144,7 @@ search {
 overview false         // the bundled overview opens on the same bare Super tap
 ```
 
-The lock screen still places its own copy of `OsdCard.qml` in the middle of each lock surface, fed by the status daemon's socket
+The lock screen places its own copy of the card (`session_osd`) in the middle of each lock surface, fed by the status daemon's socket
 above, and handles the volume keys itself, because the desktop plugin is hidden behind the lock and Gnoblin's key bindings do not
 run while locked. See [Volume keys and feedback](locking.md#volume-keys-and-feedback).
 
@@ -186,7 +186,7 @@ The lock screen keeps one request per monitor and replaces it when the next requ
 request after 1.5 seconds, including a request whose output is not currently connected. Its OSD has no keyboard focus and an
 empty pointer region, so it cannot block an application input event.
 
-The lock screen's card (`OsdCard.qml`) uses the shell's surface, radius and accent. Percentages use the same sliding counter as
+The card (`osd_card` of `bingux-ui`, on the lock screen in the lock's own palette) uses the shell's surface, radius and accent. Percentages use the same sliding counter as
 the dock's badges, rolling in the direction of the value change. It separates the control name, optional device or mute detail,
 percentage and level bar. Opening uses the shared scale and fade motion; closing retains the content while fading without scaling.
 Repeated requests replace the content and restart the timeout. Reduced motion skips these animations.

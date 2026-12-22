@@ -323,6 +323,15 @@ fn close(a: Color, b: Color, tolerance: u8) -> bool {
         && a.b().abs_diff(b.b()) <= tolerance
 }
 
+fn assert_near(what: &str, got: Color, want: Color, tolerance: u8) {
+    assert!(
+        close(got, want, tolerance),
+        "{what}: drew {} where the QML's numbers give {} (within {tolerance})",
+        colour_to_hex(got),
+        colour_to_hex(want)
+    );
+}
+
 fn assert_close(what: &str, got: Color, want: Color) {
     assert!(
         close(got, want, 3),
@@ -2051,11 +2060,14 @@ fn osd_has(
     colour: Color,
     tolerance: u8,
 ) -> bool {
+    // One render for the whole scan: `Shot::at` renders and decodes the frame on every call, so a scan over thousands of pixels
+    // that read the shot pixel by pixel took minutes (the lock card's status line, 30 000 pixels, 13 minutes in all).
+    let bitmap = shot.bitmap();
     let mut x = from.0;
     while x <= to.0 {
         let mut y = from.1;
         while y <= to.1 {
-            if close(shot.at(M + x, M + y), colour, tolerance) {
+            if close(bitmap.at(M + x, M + y), colour, tolerance) {
                 return true;
             }
             y += 1.0;
@@ -4120,5 +4132,935 @@ fn a_card_buttons_take_the_click() {
         ACTED.with(|keys| keys.borrow().clone()),
         ["open"],
         "the action button was clicked"
+    );
+}
+
+// ---- The lock screen's pieces ---------------------------------------------
+
+use crate::style::desktop::SessionPalette;
+
+fn field_view(text: FieldText, enabled: bool, focused: bool) -> FieldView {
+    FieldView {
+        prompt: "Password".to_owned(),
+        text,
+        enabled,
+        focused,
+        submit_label: "Unlock".to_owned(),
+        backdrop: None,
+    }
+}
+
+fn lock_field_empty() -> Element {
+    session_field(field_view(FieldText::Masked(0), true, false), |()| {}).into_element()
+}
+fn lock_field_typed() -> Element {
+    session_field(field_view(FieldText::Masked(9), true, true), |()| {}).into_element()
+}
+fn lock_field_disabled() -> Element {
+    session_field(field_view(FieldText::Masked(0), false, false), |()| {}).into_element()
+}
+fn lock_field_visible() -> Element {
+    session_field(
+        field_view(FieldText::Visible("123456".to_owned()), true, true),
+        |()| {},
+    )
+    .into_element()
+}
+
+const FIELD_SIZE: (f32, f32) = (232.0, 64.0);
+
+/// The colour of `paint` over the lock's glass field over the stage, as it reads on it.
+fn on_field(tokens: &Tokens, tint: Color) -> Color {
+    over(tint, DeskPaint::Stage.color(tokens))
+}
+
+/// `AuthCard.qml:190-223`: 200 by 32, a pill with the glass tint and a 1 px outline, the prompt muted at 12 px in.
+#[test]
+fn the_lock_field_is_a_200_by_32_glass_pill() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "lock-field",
+            lock_field_empty,
+            FIELD_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let palette = SessionPalette::lock(&tokens);
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert_close(
+            "fill",
+            shot.at(M + 100.0, M + 8.0),
+            on_field(&tokens, palette.glass),
+        );
+        assert_close(
+            "outline",
+            shot.at(M + 100.0, M + 0.0),
+            over(palette.glass_outline, on_field(&tokens, palette.glass)),
+        );
+        assert_close("beside the field", shot.at(M + 203.0, M + 16.0), stage);
+        assert_close("under the field", shot.at(M + 100.0, M + 34.0), stage);
+        assert_close("above the field", shot.at(M + 100.0, M - 2.0), stage);
+        // The pill is round: the corner of its box shows the stage.
+        assert_close("the corner", shot.at(M + 1.0, M + 1.0), stage);
+        // The prompt starts 12 px in, in the muted ink; the arrow is not there with nothing typed.
+        assert!(
+            osd_has(&mut shot, (12.0, 8.0), (80.0, 24.0), palette.ink_muted, 60),
+            "the prompt is drawn at 12 px in"
+        );
+        assert!(
+            !osd_has(
+                &mut shot,
+                (170.0, 6.0),
+                (196.0, 26.0),
+                over(palette.arrow, on_field(&tokens, palette.glass)),
+                3
+            ),
+            "no arrow with nothing typed"
+        );
+        shot.show("empty");
+    }
+}
+
+/// `AuthCard.qml:270-290`: with text the arrow's 24 px disc sits 4 px from the right edge, and the field takes the
+/// focus outline.
+#[test]
+fn a_typed_lock_field_shows_dots_the_arrow_and_the_focus_outline() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "lock-field-typed",
+            lock_field_typed,
+            FIELD_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let palette = SessionPalette::lock(&tokens);
+        let field = on_field(&tokens, palette.glass);
+        assert_close(
+            "focused outline",
+            shot.at(M + 100.0, M + 0.0),
+            over(palette.glass_outline_focus, field),
+        );
+        // The disc is centred 16 px from the right edge (4 + 12), 9 px from its middle is still disc and not glyph.
+        assert_close(
+            "the arrow's disc",
+            shot.at(M + 184.0 - 9.0, M + 16.0),
+            over(palette.arrow, field),
+        );
+        assert!(
+            osd_has(&mut shot, (12.0, 8.0), (60.0, 24.0), palette.ink, 40),
+            "nine dots are drawn from 12 px in"
+        );
+        // The chevron fills the 24 px button (Qt stretches the content item): its upper arm reaches 8 px down from the
+        // field's top, where a 12 px glyph's would start 4 px lower.
+        assert!(
+            osd_has(&mut shot, (178.0, 8.0), (182.0, 10.0), palette.ink, 60),
+            "the arrow's chevron is drawn over the whole disc"
+        );
+        shot.show("typed");
+    }
+}
+
+/// `AuthCard.qml:198-199`: a field that cannot take an answer is drawn at 0.55.
+#[test]
+fn a_lock_field_that_cannot_submit_is_dimmed() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "lock-field-off",
+            lock_field_disabled,
+            FIELD_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let palette = SessionPalette::lock(&tokens);
+        let dimmed = on_field(
+            &tokens,
+            palette
+                .glass
+                .with_af32(palette.glass.a() as f32 / 255.0 * 0.55),
+        );
+        assert_close("the dimmed fill", shot.at(M + 100.0, M + 8.0), dimmed);
+        shot.show("disabled");
+    }
+}
+
+/// A prompt whose answer is shown (a one-time code) shows the text.
+#[test]
+fn a_visible_answer_shows_its_text() {
+    let mut shot = render(
+        "lock-field-visible",
+        lock_field_visible,
+        FIELD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let palette = SessionPalette::lock(&shot.tokens());
+    assert!(
+        osd_has(&mut shot, (12.0, 8.0), (60.0, 24.0), palette.ink, 40),
+        "the digits are drawn"
+    );
+}
+
+fn lock_avatar() -> Element {
+    session_avatar("node", None).into_element()
+}
+
+/// `UserAvatar.qml`: 72 px round, a monogram of the name on a vertical gradient from `hsl(h, .42, .72)` to
+/// `hsl(h, .48, .52)`, a white letter, and a 1 px white ring at 0.18.
+#[test]
+fn the_lock_avatar_is_a_72_px_monogram_disc() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "lock-avatar",
+            lock_avatar,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let (top, bottom) = monogram_colours("node");
+        // The gradient runs from the top of the 72 px disc to its bottom: the colour at a row is the mix at that fraction.
+        let mix = |t: f32| {
+            let channel =
+                |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+            Color::from_rgb(
+                channel(top.r(), bottom.r()),
+                channel(top.g(), bottom.g()),
+                channel(top.b(), bottom.b()),
+            )
+        };
+        assert_near(
+            "the top of the gradient",
+            shot.at(M + 36.0, M + 10.0),
+            mix(10.0 / 72.0),
+            14,
+        );
+        assert_near(
+            "the bottom of the gradient",
+            shot.at(M + 36.0, M + 62.0),
+            mix(62.0 / 72.0),
+            14,
+        );
+        assert_close("the corner of the box", shot.at(M + 2.0, M + 2.0), stage);
+        assert!(
+            osd_has(&mut shot, (24.0, 24.0), (48.0, 48.0), Color::WHITE, 20),
+            "the letter is white"
+        );
+        shot.show("monogram");
+    }
+}
+
+fn lock_clock_24() -> Element {
+    session_clock(ClockFace {
+        date: "Sun 20 Dec".to_owned(),
+        time: "17:44".to_owned(),
+        period: None,
+    })
+    .into_element()
+}
+fn lock_clock_12() -> Element {
+    session_clock(ClockFace {
+        date: "Sun 20 Dec".to_owned(),
+        time: "5:44".to_owned(),
+        period: Some("PM".to_owned()),
+    })
+    .into_element()
+}
+
+/// `AuthClock.qml`: the date over a 120 px time; the time stays centred and AM or PM hangs off its right edge.
+#[test]
+fn the_lock_clock_centres_the_time_and_hangs_the_period_beside_it() {
+    for (scheme, flat, scale) in [
+        (Scheme::PreferDark, true, 1.0),
+        (Scheme::PreferDark, true, 2.0),
+    ] {
+        let mut plain = render(
+            "lock-clock",
+            lock_clock_24,
+            (420.0, 220.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let ink = |colour: Color| colour.r() > 235 && colour.g() > 235 && colour.b() > 235;
+        let bitmap = plain.bitmap();
+        let mut left = f32::MAX;
+        let mut right = 0.0_f32;
+        let mut y = 40.0;
+        while y < 190.0 {
+            if let Some((from, to)) = bitmap.extent(y, 0.0, 420.0, ink) {
+                left = left.min(from);
+                right = right.max(to);
+            }
+            y += 1.0;
+        }
+        assert!(right > left, "the time is drawn");
+        assert!(
+            ((left + right) / 2.0 - 210.0).abs() <= 3.0,
+            "the time is centred: it spans {left} to {right} in a stage 420 wide"
+        );
+        plain.show("24h");
+
+        let mut zoned = render(
+            "lock-clock-12",
+            lock_clock_12,
+            (420.0, 220.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let bitmap = zoned.bitmap();
+        let mut period_right = 0.0_f32;
+        let mut y = 40.0;
+        while y < 190.0 {
+            if let Some((_, to)) = bitmap.extent(y, 0.0, 420.0, ink) {
+                period_right = period_right.max(to);
+            }
+            y += 1.0;
+        }
+        let time = crate::controls::text_width("5:44", CLOCK_TIME);
+        let middle = 210.0;
+        assert!(
+            period_right > middle + time / 2.0 + 8.0,
+            "the period hangs past the right edge of the time: ink ends at {period_right}, the time at {}",
+            middle + time / 2.0
+        );
+        zoned.show("12h");
+    }
+}
+
+/// `AuthClock.qml:354`: `lineHeight: 0.85` shortens the time's box and leaves the glyphs where the full line puts them, so the
+/// time's baseline is one natural ascent below the top of its box, and the box starts 2 px under the date's line.
+#[test]
+fn the_lock_clocks_time_sits_where_the_full_line_puts_it() {
+    let mut shot = render(
+        "lock-clock-baseline",
+        lock_clock_24,
+        (420.0, 220.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let bitmap = shot.bitmap();
+    let bright = |colour: Color| colour.r() > 140 && colour.g() > 140 && colour.b() > 140;
+    let mut runs: Vec<(f32, f32)> = Vec::new();
+    let mut open: Option<f32> = None;
+    // The rows in the stage's 16 px margin above the clock hold the stage, not the clock.
+    for row in 16..220 {
+        let y = row as f32;
+        let ink = bitmap.extent(y, 0.0, 420.0, bright).is_some();
+        match (ink, open) {
+            (true, None) => open = Some(y),
+            (false, Some(from)) => {
+                runs.push((from, y));
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        runs.len(),
+        2,
+        "the date and the time are two bands of ink: {runs:?}"
+    );
+    // The date's line is 20 * 1.21 high and the gap 2; the baselines are an ascent (0.96875 of the size) below each line's top.
+    let wanted = 20.0 * 1.21 + 2.0 + 120.0 * 0.96875 - 20.0 * 0.96875;
+    let found = runs[1].1 - runs[0].1;
+    assert!(
+        (found - wanted).abs() <= 2.0,
+        "the time's baseline is {found} px under the date's, the QML's is {wanted}: {runs:?}"
+    );
+}
+
+fn lock_card_idle() -> Element {
+    session_card(
+        CardView {
+            name: "Ada Lovelace".to_owned(),
+            picture: None,
+            status: "Password:".to_owned(),
+            error: false,
+            field: field_view(FieldText::Masked(0), true, true),
+            retry: false,
+            shakes: 0,
+        },
+        |()| {},
+        |()| {},
+    )
+    .width(480.0)
+    .into_element()
+}
+fn lock_card_failed() -> Element {
+    session_card(
+        CardView {
+            name: "Ada Lovelace".to_owned(),
+            picture: None,
+            status: "Authentication failed".to_owned(),
+            error: true,
+            field: field_view(FieldText::Masked(0), false, false),
+            retry: true,
+            shakes: 0,
+        },
+        |()| {},
+        |()| {},
+    )
+    .width(480.0)
+    .into_element()
+}
+
+const CARD_SIZE: (f32, f32) = (512.0, 280.0);
+
+/// `AuthCard.qml:68-298`: at rest the column is a 72 px avatar, the name, the status, and the field 8 px apart. After a
+/// refusal the status is the danger colour and "Try again" is under the field.
+#[test]
+fn the_lock_card_stacks_the_avatar_the_name_the_status_the_field_and_the_link() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut idle = render("lock-card", lock_card_idle, CARD_SIZE, scale, scheme, flat);
+        let tree = idle.tree();
+        let avatar = area_of(&tree, Some("SessionAvatar"), None);
+        let field = area_of(&tree, Some("SessionField"), None);
+        assert!(
+            (avatar.width() - 72.0).abs() < 0.5 && (avatar.height() - 72.0).abs() < 0.5,
+            "the avatar is 72 px"
+        );
+        assert!(
+            (field.width() - 200.0).abs() < 0.5 && (field.height() - 32.0).abs() < 0.5,
+            "the field is 200 by 32"
+        );
+        assert!(
+            ((field.min_x() + field.max_x()) / 2.0 - (avatar.min_x() + avatar.max_x()) / 2.0).abs()
+                < 0.5,
+            "the field and the avatar share a middle"
+        );
+        assert!(
+            field.min_y() > avatar.max_y() + 8.0 + 20.0,
+            "the name and the status are between them"
+        );
+        idle.show("idle");
+
+        let mut failed = render(
+            "lock-card-failed",
+            lock_card_failed,
+            CARD_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let palette = SessionPalette::lock(&failed.tokens());
+        let tree = failed.tree();
+        let link = area_of(&tree, Some("SessionLink"), None);
+        let field = area_of(&tree, Some("SessionField"), None);
+        assert!((link.height() - 28.0).abs() < 0.5, "the link is 28 px high");
+        assert!(
+            link.min_y() >= field.max_y() + 8.0 - 0.5,
+            "the link is 8 px under the field"
+        );
+        assert!(
+            osd_has(
+                &mut failed,
+                (100.0, 100.0),
+                (400.0, 200.0),
+                palette.danger,
+                60
+            ),
+            "the status line is drawn in the danger colour"
+        );
+        failed.show("failed");
+    }
+}
+
+/// `SessionLink.qml`: nothing at rest, a white pill at 0.18 under the pointer.
+#[test]
+fn the_try_again_link_lights_under_the_pointer() {
+    let mut shot = render(
+        "lock-card-link",
+        lock_card_failed,
+        CARD_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tokens = shot.tokens();
+    let palette = SessionPalette::lock(&tokens);
+    let tree = shot.tree();
+    let link = area_of(&tree, Some("SessionLink"), None);
+    let (x, y) = (link.min_x() + 4.0, link.min_y() + link.height() / 2.0);
+    let stage = DeskPaint::Stage.color(&tokens);
+    assert_close("at rest", shot.at(x, y), stage);
+    shot.hover(link.min_x() + link.width() / 2.0, y);
+    assert_close(
+        "under the pointer",
+        shot.at(x, y),
+        over(palette.link_hover, stage),
+    );
+}
+
+/// A root exactly as large as its window under the desktop's palette (flat or glass), with no stage: what a lock surface holds.
+struct LockBareRoot {
+    build: fn() -> Element,
+    scheme: Scheme,
+    flat: bool,
+}
+
+impl PartialEq for LockBareRoot {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.build, other.build)
+            && self.scheme == other.scheme
+            && self.flat == other.flat
+    }
+}
+
+impl Component for LockBareRoot {
+    fn render(&self) -> impl IntoElement {
+        let _ = provide_tokens();
+        let inner = (self.build)();
+        scheme_scope(
+            self.scheme,
+            if self.flat {
+                flat_desktop_scope(inner).into_element()
+            } else {
+                desktop_scope(inner).into_element()
+            },
+        )
+    }
+}
+
+fn render_lock_bare(
+    name: &str,
+    build: fn() -> Element,
+    size: (f32, f32),
+    scale: f32,
+    scheme: Scheme,
+    flat: bool,
+) -> Shot {
+    let mut shot = Snapshot::with_scale(
+        move || {
+            LockBareRoot {
+                build,
+                scheme,
+                flat,
+            }
+            .into_element()
+        },
+        size,
+        f64::from(scale),
+    );
+    // The glass look plays its entrance (420 ms, and 840 for the picture); the flat look has no motion.
+    shot.settle(Duration::from_millis(if flat { 400 } else { 1200 }));
+    Shot {
+        shot,
+        scale,
+        name: name.to_string(),
+        scheme,
+        flat,
+    }
+}
+
+fn render_flat_bare(
+    name: &str,
+    build: fn() -> Element,
+    size: (f32, f32),
+    scale: f32,
+    scheme: Scheme,
+) -> Shot {
+    render_lock_bare(name, build, size, scale, scheme, true)
+}
+
+fn lock_screen() -> Element {
+    session_screen(
+        ScreenView {
+            card: CardView {
+                name: "Ada Lovelace".to_owned(),
+                picture: None,
+                status: "Password:".to_owned(),
+                error: false,
+                field: field_view(FieldText::Masked(0), true, true),
+                retry: false,
+                shakes: 0,
+            },
+            clock: ClockFace {
+                date: "Sun 20 Dec".to_owned(),
+                time: "17:44".to_owned(),
+                period: None,
+            },
+            wallpaper: None,
+            leaving: false,
+        },
+        |()| {},
+        |()| {},
+    )
+    .into_element()
+}
+
+/// `AuthScreen.qml:284-357`: the clock starts at 8 % of the height, the card ends at 90 % of it, the card is as wide as
+/// 480 allows, and the tint under both runs from the accent darkened 1.7 to the accent darkened 3.6.
+#[test]
+fn the_lock_screen_puts_the_clock_at_eight_percent_and_the_field_at_ninety() {
+    // The screen fills the window, so there is no stage margin round it: the flat look has no motion, so the entrance is done.
+    for (scheme, scale) in [(Scheme::PreferDark, 1.0), (Scheme::PreferDark, 2.0)] {
+        let size = (1280.0_f32, 720.0_f32);
+        let mut shot = render_flat_bare("lock-screen", lock_screen, size, scale, scheme);
+        let tokens = shot.tokens();
+        let palette = SessionPalette::lock(&tokens);
+        let (top, bottom) = SessionPalette::tint(&tokens);
+        let tint_at = |y: f32| {
+            let t = y / size.1;
+            let mix =
+                |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+            Color::from_rgb(
+                mix(top.r(), bottom.r()),
+                mix(top.g(), bottom.g()),
+                mix(top.b(), bottom.b()),
+            )
+        };
+        assert_near("the tint at the top", shot.at(5.0, 5.0), tint_at(5.0), 4);
+        assert_near(
+            "the tint at the bottom",
+            shot.at(5.0, 715.0),
+            tint_at(715.0),
+            4,
+        );
+        // The card ends at 720 - 72 = 648: the field is 32 high, so it covers 616 to 648.
+        assert_near(
+            "inside the field",
+            shot.at(640.0, 632.0),
+            over(palette.glass, tint_at(632.0)),
+            6,
+        );
+        assert_near("under the field", shot.at(420.0, 652.0), tint_at(652.0), 4);
+        assert_near(
+            "above the field, beside the status line",
+            shot.at(420.0, 612.0),
+            tint_at(612.0),
+            4,
+        );
+        shot.show("idle");
+    }
+}
+
+/// `a - b` as a signed number, so that a margin is read without overflowing a channel.
+fn lead(a: u8, b: u8) -> i32 {
+    i32::from(a) - i32::from(b)
+}
+
+fn lock_layouts() -> LayoutView {
+    LayoutView {
+        choices: vec![
+            LayoutChoice {
+                short: "en".to_owned(),
+                name: "English (UK)".to_owned(),
+            },
+            LayoutChoice {
+                short: "de".to_owned(),
+                name: "German".to_owned(),
+            },
+        ],
+        current: Some(0),
+        busy: false,
+        error: None,
+        cycling: None,
+    }
+}
+
+fn lock_bar() -> Element {
+    // The embed root the lock runs in wraps its tree in an `OverlayHost`; a menu needs it.
+    crate::shell::overlays::OverlayHost::new(
+        session_bar(BarView {
+            date: "Mon 21 Dec".to_owned(),
+            time: "13:36".to_owned(),
+            keyboard: Some(lock_layouts()),
+            indicators: Vec::new(),
+        })
+        .into_element(),
+    )
+    .into_element()
+}
+
+/// `InputSourceSelector.qml`: the selector is as wide as the widest label of any layout plus 16 px each side and 32 px high,
+/// so that it keeps its width when the layout changes; a press opens a card 260 px wide, 8 px under it with the right edges
+/// together, with the heading and a row for each layout.
+#[test]
+fn the_keyboard_layout_selector_is_as_wide_as_its_widest_label_plus_32_and_opens_its_menu_under_it()
+{
+    let mut shot = render_bare("lock-bar", lock_bar, (640.0, 320.0), Scheme::PreferDark);
+    let tree = shot.tree();
+    let pill = area_of(&tree, Some("SessionLayoutPill"), None);
+    // The label on show is "en"; "de" is about as wide, so the selector is its width plus 32 within a few px (the widest of the
+    // labels decides, and text cannot be measured outside the tree).
+    let widest = area_of(&tree, Some("AnimatedCount"), None).width().ceil();
+    assert!(
+        (pill.width() - (widest + 32.0)).abs() < 4.0 && pill.width() >= widest + 32.0 - 0.5,
+        "the selector is {} wide, the label plus 32 is {}",
+        pill.width(),
+        widest + 32.0
+    );
+    assert!(
+        (pill.height() - 32.0).abs() < 0.5,
+        "the selector is 32 px high"
+    );
+    let open = |tree: &crate::inspector::snapshot::Snapshot| {
+        tree.nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("DeskMenuRow"))
+            .count()
+    };
+    assert_eq!(open(&tree), 0, "no menu before the press");
+
+    let (x, y) = (pill.min_x() + pill.width() / 2.0, pill.min_y() + 16.0);
+    shot.hover(x, y);
+    shot.press(x, y);
+    shot.release(x, y);
+    let tree = shot.tree();
+    assert_eq!(open(&tree), 2, "a row for each layout");
+    let card = area_of(&tree, Some("DeskMenu"), None);
+    assert!(
+        (card.width() - 260.0).abs() < 0.5,
+        "the card is 260 px wide, not {}",
+        card.width()
+    );
+    assert!(
+        (card.min_y() - (pill.max_y() + 8.0)).abs() < 1.0,
+        "the card hangs 8 px under the selector: it starts at {}, the selector ends at {}",
+        card.min_y(),
+        pill.max_y()
+    );
+    assert!(
+        (card.max_x() - pill.max_x()).abs() < 1.0,
+        "the right edges are together"
+    );
+    shot.show("menu");
+}
+
+/// `InputSourceSelector.qml`: the menu opens with the row of the layout in use lit in the selection fill, and no other row lit.
+#[test]
+fn the_layout_menu_opens_with_the_layout_in_use_lit() {
+    let mut shot = render_bare("lock-bar", lock_bar, (640.0, 320.0), Scheme::PreferDark);
+    let tree = shot.tree();
+    let pill = area_of(&tree, Some("SessionLayoutPill"), None);
+    let (x, y) = (pill.min_x() + pill.width() / 2.0, pill.min_y() + 16.0);
+    shot.press(x, y);
+    shot.release(x, y);
+    let tree = shot.tree();
+    let rows: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some("DeskMenuRow"))
+        .filter_map(|node| node.area)
+        .collect();
+    assert_eq!(rows.len(), 2, "a row for each layout");
+    // The left edge of a row, clear of its label.
+    let at =
+        |row: &freya::torin::prelude::Area| (row.min_x() + 3.0, row.min_y() + row.height() / 2.0);
+    let (lit, other) = (at(&rows[0]), at(&rows[1]));
+    let (lit, other) = (shot.at(lit.0, lit.1), shot.at(other.0, other.1));
+    let difference = i32::from(lit.b()).abs_diff(i32::from(other.b()))
+        + i32::from(lit.r()).abs_diff(i32::from(other.r()))
+        + i32::from(lit.g()).abs_diff(i32::from(other.g()));
+    assert!(
+        difference > 12,
+        "the layout in use is lit: {} against {}",
+        colour_to_hex(lit),
+        colour_to_hex(other)
+    );
+    shot.show("menu-lit");
+}
+
+/// `BarTooltip.qml`: a pointer that rests on the selector brings a bubble with the layout's name and "Super + Space to
+/// switch" under it, 8 px below.
+#[test]
+fn a_pointer_resting_on_the_layout_selector_brings_its_tooltip() {
+    let mut shot = render_bare("lock-bar", lock_bar, (640.0, 320.0), Scheme::PreferDark);
+    let tree = shot.tree();
+    let pill = area_of(&tree, Some("SessionLayoutPill"), None);
+    let tips = |tree: &crate::inspector::snapshot::Snapshot| {
+        tree.nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("TooltipBubble"))
+            .count()
+    };
+    assert_eq!(tips(&tree), 0, "no bubble before the pointer comes");
+    shot.hover(pill.min_x() + pill.width() / 2.0, pill.min_y() + 16.0);
+    shot.shot.settle(Duration::from_millis(800));
+    let tree = shot.tree();
+    assert_eq!(tips(&tree), 1, "the bubble is up after a rest");
+    let bubble = area_of(&tree, Some("TooltipBubble"), None);
+    assert!(
+        (bubble.min_y() - (pill.max_y() + 8.0)).abs() < 1.5,
+        "the bubble hangs 8 px under the selector: it starts at {}, the selector ends at {}",
+        bubble.min_y(),
+        pill.max_y()
+    );
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|node| node.text.as_deref() == Some("English (UK)"))
+    );
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|node| node.text.as_deref() == Some("Super + Space to switch"))
+    );
+    shot.show("tooltip");
+}
+
+/// A picture of two halves, red and blue, written as a BMP the renderer decodes: the field's backdrop must show the part of
+/// it that lies behind the field.
+fn split_picture() -> std::path::PathBuf {
+    let path = std::env::temp_dir().join("bingux-ui-lock-backdrop-test.bmp");
+    let (width, height) = (64_u32, 36_u32);
+    let row = width * 3;
+    let size = 54 + row * height;
+    let mut bytes = Vec::with_capacity(size as usize);
+    bytes.extend_from_slice(b"BM");
+    bytes.extend_from_slice(&size.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&54_u32.to_le_bytes());
+    bytes.extend_from_slice(&40_u32.to_le_bytes());
+    bytes.extend_from_slice(&width.to_le_bytes());
+    bytes.extend_from_slice(&height.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&24_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0; 24]);
+    for _ in 0..height {
+        for x in 0..width {
+            // BGR: red on the left half, blue on the right.
+            bytes.extend_from_slice(if x < width / 2 {
+                &[0, 0, 220]
+            } else {
+                &[220, 0, 0]
+            });
+        }
+    }
+    std::fs::write(&path, bytes).expect("the test picture is written");
+    path
+}
+
+fn lock_screen_with_picture() -> Element {
+    session_screen(
+        ScreenView {
+            card: CardView {
+                name: "Ada Lovelace".to_owned(),
+                picture: None,
+                status: "Password:".to_owned(),
+                error: false,
+                field: field_view(FieldText::Masked(0), true, true),
+                retry: false,
+                shakes: 0,
+            },
+            clock: ClockFace {
+                date: "Sun 20 Dec".to_owned(),
+                time: "17:44".to_owned(),
+                period: None,
+            },
+            wallpaper: Some(split_picture()),
+            leaving: false,
+        },
+        |()| {},
+        |()| {},
+    )
+    .into_element()
+}
+
+/// `SessionGlass.qml`: with a picture and the glass look the field shows the picture behind it blurred, under the tint; the
+/// flat look shows the tint alone. The picture's seam (red to blue) is at the middle of the screen, which is the middle of
+/// the field: its left end is red, its right end is blue, and the seam is smeared into a mixture.
+#[test]
+fn the_lock_field_shows_the_blurred_wallpaper_behind_its_glass() {
+    let size = (1280.0_f32, 720.0_f32);
+    let mut glass = render_lock_bare(
+        "lock-backdrop",
+        lock_screen_with_picture,
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    // The field is 200 by 32, centred, ending at 90 % of the height: x 540 to 740, y 616 to 648.
+    let left = glass.at(556.0, 632.0);
+    let middle = glass.at(640.0, 624.0);
+    let right = glass.at(724.0, 632.0);
+    assert!(
+        lead(left.r(), left.b()) > 40,
+        "the left end of the field is red: {}",
+        colour_to_hex(left)
+    );
+    assert!(
+        lead(right.b(), right.r()) > 40,
+        "the right end of the field is blue: {}",
+        colour_to_hex(right)
+    );
+    assert!(
+        middle.r().abs_diff(middle.b()) < 60 && middle.r() > 40 && middle.b() > 40,
+        "the seam is blurred into a mixture: {}",
+        colour_to_hex(middle)
+    );
+    // Outside the field the picture shows through the scrim, red on the left and blue on the right, well clear of the seam.
+    let sharp_left = glass.at(300.0, 500.0);
+    let sharp_right = glass.at(980.0, 500.0);
+    assert!(
+        lead(sharp_left.r(), sharp_left.b()) > 20 && lead(sharp_right.b(), sharp_right.r()) > 20,
+        "the picture shows round the field: {} and {}",
+        colour_to_hex(sharp_left),
+        colour_to_hex(sharp_right)
+    );
+    glass.show("blurred");
+
+    let mut flat = render_lock_bare(
+        "lock-backdrop",
+        lock_screen_with_picture,
+        size,
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let (flat_left, flat_right) = (flat.at(636.0, 632.0), flat.at(644.0, 632.0));
+    assert!(
+        lead(flat_left.r(), flat_left.b()) > 40 && lead(flat_right.b(), flat_right.r()) > 40,
+        "the flat look blurs nothing: its field is the tint over a sharp picture: {} and {}",
+        colour_to_hex(flat_left),
+        colour_to_hex(flat_right)
+    );
+    let (glass_left, glass_right) = (glass.at(636.0, 632.0), glass.at(644.0, 632.0));
+    assert!(
+        glass_left.r().abs_diff(glass_right.r()) < 40,
+        "the glass look smears the seam inside the field: {} and {}",
+        colour_to_hex(glass_left),
+        colour_to_hex(glass_right)
+    );
+}
+
+/// `BackgroundView.qml:226-249`: a scrim over the picture, black at 0.22 at the top, 0.04 in the middle and 0.42 at the bottom,
+/// keeps the clock and the field readable. The picture is a red of 220: the bottom shows it darkened by about 40 %, the middle
+/// hardly at all.
+#[test]
+fn the_lock_screen_darkens_a_picture_towards_the_bottom() {
+    let size = (1280.0_f32, 720.0_f32);
+    let mut shot = render_lock_bare(
+        "lock-scrim",
+        lock_screen_with_picture,
+        size,
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    shot.show("scrim");
+    let middle = shot.at(300.0, 360.0);
+    let bottom = shot.at(300.0, 710.0);
+    assert!(
+        middle.r() > 200,
+        "the middle of the picture is hardly darkened: {}",
+        colour_to_hex(middle)
+    );
+    assert!(
+        bottom.r() < 160,
+        "the bottom of the picture is darkened by the scrim: {}",
+        colour_to_hex(bottom)
     );
 }

@@ -55,10 +55,10 @@ the QML for a surface is removed once its plugin passes the parity checks below.
 | `control-centre` | ControlCentre and ControlCentre\*, ControlRow, ControlSwitch, ControlGroupPreview, SessionPower (the power options page), HardwareDetails, ProcessorDetails, ServicesPanel, TailscalePage, SystemMetricsPopup, SystemPerformance, MetricGraph, ApplicationCatalog, FilterField                                                  | `desktop`                |
 | `dock`           | Dock and Dock\*, AppIcon, IconAccent, LaunchFeedback                                                                                                                                                                                                                                                                            | `desktop`                |
 | `notifications`  | NotificationState, NotificationStack, NotificationSurface, NotificationHistoryPopup, ShellNotifications, ShellNotice, SessionActivity (idle state that keeps notifications while away)                                                                                                                                          | `desktop`                |
-| `osd`            | OsdSurface, removed (OsdCard, OsdState and SessionOsd stay for the lock screen's copy until `lock` is ported)                                                                                                                                                                                                                   | `desktop`, `lock`        |
+| `osd`            | OsdSurface, OsdCard, OsdState and SessionOsd, all removed (the lock screen's copy is `session_osd` of `bingux_ui::desktop`)                                                                                                                                                                                                     | `desktop`, `lock`        |
 | `search`         | SearchOverlay, SearchHost, SearchShell, SearchResult, SearchPreview, SearchSocket, SearchLaunchEffect, SearchGroups.js, Preview\*, DocumentPreviewRequest                                                                                                                                                                       | `popouts`                |
 | `switcher`       | WindowSwitcher, SwitcherHost, SwitcherShell                                                                                                                                                                                                                                                                                     | `popouts`                |
-| `lock`           | LockShell, LockAuthentication, SessionScreen, StatusBar (the lock screen's bar), `auth/` (its AuthCard uses SessionLink for "Try again")                                                                                                                                                                                        | `lock`                   |
+| `lock`           | LockShell, LockAuthentication, SessionScreen, all removed; `StatusBar` (the lock screen's bar) and `auth/` stay for the desktop and the bsm greeter; it is a client, `shell/lock`, not a plugin: see "Decisions"                                                                                                                | `lock`                   |
 | `sidebar`        | TerminalSidebar, Sidebar\*, NotesContextMenu, NotesSlashMenu                                                                                                                                                                                                                                                                    | `desktop`                |
 | `capture`        | CaptureShell, CaptureTool, CaptureHost, CaptureOptions, CaptureOptionRow, CaptureRegionMarker, RecordingRegion                                                                                                                                                                                                                  | `popouts`                |
 | `emoji`          | EmojiPicker, EmojiHost, EmojiShell                                                                                                                                                                                                                                                                                              | `popouts`                |
@@ -91,8 +91,8 @@ The table is the starting map; each surface's agent reads its QML in full and co
 
 - Plugin boundaries follow surfaces: each surface in the table that runs in the desktop session is its own Gnoblin
   plugin with its own `config.kdl` block. A plugin's surface code is a library that is also its own `cdylib`: the crate
-  builds as `["cdylib", "rlib"]` and its `lib.rs` holds the `#[gnoblin::main]` entry. `greeter` and `installer` are the
-  exception: they are bingux-ui Wayland clients, not plugins (see below).
+  builds as `["cdylib", "rlib"]` and its `lib.rs` holds the `#[gnoblin::main]` entry. `greeter`, `installer` and `lock` are
+  the exceptions: they are bingux-ui Wayland clients, not plugins (see below).
 - Plugins are native plugins: libraries the compositor loads into its own process ("Native plugins" below). A surface that
   needs a compositor-thread hook (the switcher's input filter for the Alt release, a dialog provider) has it in the same plugin;
   there is no forwarding plugin. What stays a program, and why, is listed in "Native plugins".
@@ -156,6 +156,15 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
+- The lock is a client, `shell/lock`, built on `bingux_ui::session_lock`, the general path that draws a bingux-ui root into
+  the `ext-session-lock-v1` surface of each output. Gnoblin's own lock model has the plugin that draws the screen hand a typed
+  password to the compositor, which checks it against a fixed PAM service and answers yes or no. That cannot carry what the
+  Bingux lock does: the prompts a PAM stack writes (a password change, a one-time code with echo, a message such as an account
+  lock), a second fingerprint conversation beside the password one, and the stack's own limit of tries. The client owns the
+  PAM conversation, so a typed password never leaves the process that checks it, and the compositor keeps what only it can:
+  covering every output, stopping other input, refusing capture and staying locked when the client ends. The unlock waits for
+  the exit motion and for the sync that proves the compositor processed it. `lock-screen false` turns Gnoblin's bundled lock
+  screen off so that the client is the one that draws.
 - The greeter runs under the OS session manager's compositor, and the OS installer runs in its own session; neither
   runs under the desktop's Gnoblin. Both become bingux-ui Wayland clients in a later stage, and the Quickshell
   runtime (`shell/runtime`, `shell/quickshell-patches`) is removed only after both have moved. The sidebar terminal

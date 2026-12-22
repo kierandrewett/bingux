@@ -14,7 +14,7 @@ For example, a 20px popup with 8px padding gives its menu rows a 12px radius.
 Circular indicators, slider handles and pills retain their circular geometry.
 Top bar controls use full-height hit targets and hover-only backgrounds.
 Volume and microphone changes show a temporary OSD above the dock. On the desktop it is the `osd` Gnoblin plugin
-(`shell/plugins/osd`); on the lock screen it is the shell's own `OsdCard`, fed by `bingux-statusd`'s volume and microphone
+(`shell/plugins/osd`); on the lock screen it is `session_osd` of `bingux_ui::desktop` (`shell/lock/src/osd.rs`), fed by `bingux-statusd`'s volume and microphone
 records, with the same styling: the device name when available, an eased level bar, and a fade without scaling. Display and
 keyboard brightness have no producer yet. Bingux disables Gnoblin's native OSD and installs a compatibility event
 bridge for running compositors that predate the native OSD signal.
