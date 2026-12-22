@@ -40,6 +40,13 @@
 //!   [`EmbedRoot::popup`]: a second root in the same process that shares the opener's reactive
 //!   state. The opener keeps the keyboard: send the keys a popup surface gets to the root the
 //!   popup grew from. With no backend, popups are drawn inside the root, clipped to its buffer.
+//! - **A popup cannot outlive its opener.** A popup root reads the state of the root it grew from (its tokens, its overlays, what
+//!   the opener provided), and that state goes when the opener's runner does. The embed layer keeps the rule for every host, whatever
+//!   order a host or a plugin drops things in. Dropping an [`EmbedRoot`] closes the popups still open that grew from it, through its
+//!   backend. A popup root whose opener is gone ([`orphaned`](EmbedRoot::orphaned)) takes no input, ticks nothing, draws nothing and
+//!   wants no frame: its card may still be fading out in the host, frozen, until the host drops it. What the backend tells the opener
+//!   of a popup ([`OpenRequest::notify`]) writes the opener's state, so it is dropped once the opener is gone, and a host builds no
+//!   popup for a root that has gone since it asked ([`EmbedRoot::exists`]).
 //! - **Windows.** What a tree asks of its window ([`WindowRequest`]: a title, a close, a drag)
 //!   is collected for [`take_requests`](EmbedRoot::take_requests).
 //!
@@ -396,6 +403,8 @@ pub struct EmbedRoot {
     tokens: Option<SharedTokens>,
     open_popups: Rc<RefCell<HashSet<Token>>>,
     overlay_open: Rc<Cell<bool>>,
+    /// The popup backend the root installed, which closes the popups still open when the root is dropped.
+    backend: Option<Rc<popup::Tracked>>,
     /// What a popup root was mounted for, so it can be kept and shown again ([`reopen_popup`](Self::reopen_popup)).
     popup: Option<popup::PopupMount>,
 }
@@ -430,6 +439,7 @@ impl EmbedRoot {
             tokens,
             open_popups: Rc::default(),
             overlay_open,
+            backend: None,
             popup: None,
         }
     }
@@ -472,6 +482,22 @@ impl EmbedRoot {
     /// The id the host knows this root by: `Parent::Window(id)` of the popups it opens.
     pub fn id(&self) -> u64 {
         self.core.id()
+    }
+
+    /// For a popup root, the root it grew from ([`OpenRequest::window`]): the one whose state its tree reads.
+    pub fn opener(&self) -> Option<u64> {
+        self.popup.as_ref().and_then(|mount| mount.window)
+    }
+
+    /// Whether this is a popup root whose opener is gone. See "The popup's life" in the [module](self) docs: it draws nothing
+    /// and runs nothing more, and the host drops it.
+    pub fn orphaned(&self) -> bool {
+        self.core.orphaned()
+    }
+
+    /// Whether the embed root `id` still exists: a popup of a root that is gone must not be asked for.
+    pub fn exists(id: u64) -> bool {
+        popup::window_alive(id)
     }
 
     /// The root's size in logical pixels.
@@ -535,11 +561,16 @@ impl EmbedRoot {
     /// Installs the backend that opens popups of this root and of the popups it opens. Install it
     /// before the first [`tick`](Self::tick): a panel decides how to draw when it renders.
     pub fn set_popup_backend(&mut self, backend: Rc<dyn PopupBackend>) {
-        let tracked: Rc<dyn PopupBackend> =
-            Rc::new(popup::Tracked::new(backend, self.open_popups.clone()));
+        let tracked = Rc::new(popup::Tracked::new(
+            backend,
+            self.open_popups.clone(),
+            self.core.id(),
+        ));
+        self.backend = Some(tracked.clone());
+        let installed: Rc<dyn PopupBackend> = tracked;
         self.core
             .runner
-            .provide_root_context(|| InstalledBackend(tracked));
+            .provide_root_context(|| InstalledBackend(installed));
         self.core.invalidate();
     }
 
@@ -734,6 +765,15 @@ impl EmbedRoot {
             width: area.width(),
             height: area.height(),
         })
+    }
+}
+
+impl Drop for EmbedRoot {
+    /// The popups that grew from the root close with it: their cards read its state and could not be drawn without it.
+    fn drop(&mut self) {
+        if let Some(backend) = &self.backend {
+            backend.close_all();
+        }
     }
 }
 

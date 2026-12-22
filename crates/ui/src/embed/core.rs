@@ -339,6 +339,8 @@ pub(crate) struct Core {
     clock: Instant,
     /// The background the buffer is cleared to; transparent for a shell surface.
     clear: Color,
+    /// For a popup's core, the root whose contexts its tree reads: nothing runs once that root is gone.
+    reads: Option<u64>,
 }
 
 impl Drop for Core {
@@ -450,6 +452,7 @@ impl Core {
             clock: Instant::now(),
             // ui-lint: allow(the buffer's clear colour, not a box: a shell surface is transparent)
             clear: Color::TRANSPARENT,
+            reads: None,
         };
         core.tree.borrow_mut().set_scale_factor(scale as f32);
         core.pump();
@@ -459,6 +462,17 @@ impl Core {
 
     pub(crate) fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Says this core's tree reads the contexts of the root `window`.
+    pub(crate) fn read_contexts_of(&mut self, window: Option<u64>) {
+        self.reads = window;
+    }
+
+    /// Whether this is a popup's core and the root it reads is gone. The states its tree reads went with that root, so
+    /// nothing of the tree runs (no handler, no render, no animation step) and nothing is drawn: a read would panic.
+    pub(crate) fn orphaned(&self) -> bool {
+        self.reads.is_some_and(|window| link_of(window).is_none())
     }
 
     pub(crate) fn size(&self) -> (f32, f32) {
@@ -505,6 +519,9 @@ impl Core {
     /// Puts `saved`, the pixels this core painted last, into `pixels` instead of painting them again, when nothing the
     /// tree shows has changed since. `None` when something has (or `saved` is not a frame of this size): paint then.
     pub(crate) fn restore(&mut self, pixels: &mut [u8], saved: &[u8]) -> Option<Vec<[u32; 4]>> {
+        if self.orphaned() {
+            return None;
+        }
         if self.input_pending {
             self.pump();
         }
@@ -573,6 +590,9 @@ impl Core {
     /// would otherwise be measured against a state that has not seen the press, and the release would not be a
     /// click (a button is pressed when it is released over a node that was pressed).
     pub(crate) fn send(&mut self, event: PlatformEvent) {
+        if self.orphaned() {
+            return;
+        }
         if self.process_chunks() {
             self.activity = true;
         }
@@ -726,6 +746,9 @@ impl Core {
     /// Polls tasks and events, applies what changed to the tree and lays it out. Returns whether
     /// there was anything to do.
     pub(crate) fn pump(&mut self) -> bool {
+        if self.orphaned() {
+            return false;
+        }
         {
             // The host is turning: what this turn does to the runner's channel needs no wake.
             let _quiet = Muted::new(&self.wake);
@@ -914,6 +937,9 @@ impl Core {
     /// [`pump`](Core::pump) has not run (the animations the last frame let step). `None` while nothing is: then only a
     /// wake brings the next turn.
     pub(crate) fn next_frame_due(&self) -> Option<Instant> {
+        if self.orphaned() {
+            return None;
+        }
         if self.frame_wanted() {
             Some(self.last_render.map_or(self.clock, |last| last + FRAME))
         } else if self.work_pending {
@@ -930,6 +956,9 @@ impl Core {
     /// the rectangles that differ from the last frame. Nothing is painted, and `pixels` is not
     /// touched, while nothing changed.
     pub(crate) fn render(&mut self, pixels: &mut [u8]) -> Vec<[u32; 4]> {
+        if self.orphaned() {
+            return Vec::new();
+        }
         // Input or a resize the host has not ticked yet is in this frame.
         if self.input_pending {
             self.pump();

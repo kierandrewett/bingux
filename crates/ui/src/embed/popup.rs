@@ -17,8 +17,15 @@ pub(super) struct PopupMount {
     content: Rc<RefCell<crate::popup_windows::PopupContent>>,
     slot: portal::ParentSlot,
     parent: Parent,
+    /// The root whose contexts the tree reads ([`OpenRequest::window`]): it is driven only while that root exists.
+    pub(super) window: Option<u64>,
     origin: PopupOrigin,
     gutter: f32,
+}
+
+/// Whether the embed root `window` still exists. Its states go with it.
+pub(super) fn window_alive(window: u64) -> bool {
+    super::core::link_of(window).is_some()
 }
 
 /// The root of the popup `request` asked for: its card in a surface of the card's size plus the
@@ -32,22 +39,31 @@ pub(super) fn mount(request: &OpenRequest, token: Token, scale: f64) -> EmbedRoo
     let origin = PopupOrigin(request.origin);
     let slot = portal::ParentSlot::new();
     slot.set(Some(token), (gutter, gutter));
+    let window = request.window;
     let root: Rc<dyn Fn() -> Element> = {
         let (content, slot) = (content.clone(), slot.clone());
         Rc::new(move || {
+            // The opener is already gone (a popup asked for in a turn that came after its root was dropped): nothing to read.
+            if window.is_some_and(|window| !window_alive(window)) {
+                return rect().expanded().into_element();
+            }
             let current = content.borrow().clone();
             portal::popup_root_in(&current, &contexts, origin, &slot)
         })
     };
+    let mut core = Core::new(root, size, scale, |_| {});
+    core.read_contexts_of(window);
     EmbedRoot {
-        core: Core::new(root, size, scale, |_| {}),
+        core,
         tokens: None,
         open_popups: Rc::default(),
         overlay_open: Rc::default(),
+        backend: None,
         popup: Some(PopupMount {
             content,
             slot,
             parent: request.parent,
+            window,
             origin,
             gutter,
         }),
@@ -60,7 +76,11 @@ pub(super) fn mount(request: &OpenRequest, token: Token, scale: f64) -> EmbedRoo
 pub(super) fn reopen(mount: &PopupMount, request: &OpenRequest, token: Token) -> bool {
     let same_window =
         matches!((mount.parent, request.parent), (Parent::Window(a), Parent::Window(b)) if a == b);
-    if !same_window || mount.origin != PopupOrigin(request.origin) || mount.gutter != request.gutter
+    if !same_window
+        || mount.window != request.window
+        || mount.window.is_some_and(|window| !window_alive(window))
+        || mount.origin != PopupOrigin(request.origin)
+        || mount.gutter != request.gutter
     {
         return false;
     }
@@ -74,14 +94,35 @@ pub(super) fn reopen(mount: &PopupMount, request: &OpenRequest, token: Token) ->
 /// A host's backend, with a note of which popups of the root are open, for
 /// [`EmbedRoot::wants_keyboard`]. Only popups that grow from the root itself count: the ones
 /// that grow from them close with them.
+///
+/// Every popup of the root and of the popups it opens is asked for through it, so it is where a request learns which root it
+/// grew from ([`OpenRequest::window`]), and where what the opener is told of the popup stops when the opener is gone: the
+/// events write the opener's state, which went with it.
 pub(super) struct Tracked {
     inner: Rc<dyn PopupBackend>,
     open: Rc<RefCell<HashSet<Token>>>,
+    window: u64,
 }
 
 impl Tracked {
-    pub(super) fn new(inner: Rc<dyn PopupBackend>, open: Rc<RefCell<HashSet<Token>>>) -> Self {
-        Self { inner, open }
+    pub(super) fn new(
+        inner: Rc<dyn PopupBackend>,
+        open: Rc<RefCell<HashSet<Token>>>,
+        window: u64,
+    ) -> Self {
+        Self {
+            inner,
+            open,
+            window,
+        }
+    }
+
+    /// Closes the popups of the root that are open, as the root is dropped.
+    pub(super) fn close_all(&self) {
+        let open: Vec<Token> = self.open.borrow().iter().copied().collect();
+        for token in open {
+            self.close(token);
+        }
     }
 }
 
@@ -95,6 +136,14 @@ impl PopupBackend for Tracked {
     }
 
     fn open(&self, mut request: OpenRequest) -> Token {
+        request.window = Some(self.window);
+        let window = self.window;
+        let told = request.on_event.clone();
+        request.on_event = Rc::new(move |event| {
+            if window_alive(window) {
+                told(event);
+            }
+        });
         let root_popup = matches!(request.parent, Parent::Window(_));
         if !root_popup {
             return self.inner.open(request);

@@ -6315,6 +6315,16 @@ opener), `Dismissed` on an outside click or Escape on the grab (the menu closes)
 same backend with `Parent::Popup`. A host's refusal affects one popup; only the application's own
 `xdg_popup` backend remembers a refusal for the rest of the session.
 
+A popup cannot outlive its opener. The popup's root reads the opener's tokens, overlays and every state the opener
+provided, and those states go when the opener's root is dropped, in whatever order a host or a plugin drops its
+roots and cards. The embed layer keeps the rule, so a host needs no ordering of its own: dropping an `EmbedRoot`
+closes the popups still open that grew from it (`PopupBackend::close`, and a nested popup closes with its parent);
+a popup root whose opener is gone (`EmbedRoot::orphaned`) takes no input, ticks nothing, draws nothing and asks for
+no frame, so a card that is still fading out in the host is frozen until the host drops it; the events of
+`request.notify(...)` are dropped once the opener is gone, because they write its state; and a host that builds the
+popup in its next turn checks `EmbedRoot::exists(request.window())` first. `bingux_shell_host::embed::EmbedPopups`
+does all of that, and `shell/host/tests/embed_popups.rs` is its contract.
+
 ### Testing
 
 `bingux_ui::embed` tests run on `testing`: render a root and compare it with `Snapshot`'s frame,

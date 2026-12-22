@@ -744,6 +744,63 @@ fn a_dropped_root_leaves_nothing_behind() {
     }
 }
 
+/// The first row of the page menu's card, in the card's own pixels (a card has a gutter of 8 px around it).
+const FIRST_ROW: (f32, f32) = (60.0, 30.0);
+/// A point lower in the card.
+const LOWER_IN_THE_CARD: (f32, f32) = (60.0, 70.0);
+
+#[test]
+fn dropping_the_opener_closes_the_popups_that_grew_from_it() {
+    let (root, _pixels, _popup, _popup_pixels, host) = open_page_menu();
+    let token = host.asked.borrow()[0].0;
+    assert!(host.closed.borrow().is_empty(), "the menu is open");
+    drop(root);
+    assert_eq!(
+        *host.closed.borrow(),
+        vec![token],
+        "the card read the root's state: it goes with the root"
+    );
+}
+
+#[test]
+fn a_popup_root_whose_opener_is_gone_takes_no_input_runs_nothing_and_draws_nothing() {
+    let (root, _pixels, mut popup, mut popup_pixels, _host) = open_page_menu();
+    let opener = root.id();
+    assert!(!popup.orphaned());
+    assert_eq!(popup.opener(), Some(opener));
+    // The row lights up: the root now has a transition to run, and reads the opener's tokens on each frame of it.
+    popup.pointer_move(FIRST_ROW.0, FIRST_ROW.1);
+    popup.tick(Instant::now());
+    assert!(popup.next_frame_due().is_some(), "a hover is a transition");
+
+    drop(root);
+    assert!(popup.orphaned() && !EmbedRoot::exists(opener));
+    popup.pointer_move(LOWER_IN_THE_CARD.0, LOWER_IN_THE_CARD.1);
+    popup.tick(Instant::now());
+    assert_eq!(popup.next_frame_due(), None, "an orphan wants no frame");
+    let drew = popup.render(&mut popup_pixels);
+    assert!(drew.is_empty(), "an orphan draws nothing: {drew:?}");
+    let mut shown = vec![0_u8; popup_pixels.len()];
+    assert!(
+        popup.restore_frame(&mut shown, &popup_pixels).is_none(),
+        "and gives back nothing it saved"
+    );
+}
+
+#[test]
+fn what_a_backend_tells_an_opener_that_is_gone_is_not_delivered() {
+    let (root, _pixels, _popup, _popup_pixels, host) = open_page_menu();
+    drop(root);
+    let asked = host.asked.borrow();
+    let (_, request) = &asked[0];
+    // A dismissal writes the opener's state, which went with it.
+    let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        request.notify(PopupEvent::Dismissed);
+        request.notify(PopupEvent::Refused);
+    }));
+    assert!(told.is_ok(), "the notice reached a state that is gone");
+}
+
 /// A bar with one menu button, as a shell draws it.
 #[derive(PartialEq, Clone)]
 struct ButtonBar;
