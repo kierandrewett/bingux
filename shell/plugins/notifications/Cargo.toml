@@ -1,0 +1,31 @@
+[package]
+name = "bingux-shell-notifications"
+description = "The notification toasts, the history centre and the notification server role of the Bingux shell, as a native Gnoblin plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_notifications"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-ui.workspace = true
+gnoblin = { workspace = true, features = ["services"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", features = ["local-offset", "formatting", "macros"] }
+
+[dev-dependencies]
+bingux-ui = { workspace = true, features = ["testing"] }
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

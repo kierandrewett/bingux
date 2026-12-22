@@ -25,9 +25,11 @@ use std::time::{Duration, Instant};
 use crate::content::{Attach, Content, Cursor, Damage, Frame, Input};
 use crate::curve::Curve;
 use crate::input::InputState;
+use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
 use crate::stage::{Event, GrabId, GrabScope, Level, Nid, OutputInfo, Picture, Stage, Timed, Val};
+use crate::timing::{self, Over, Painted, Part, Timing};
 
 /// How long a burst of output changes is waited out before the nodes follow it.
 pub const SETTLE: Duration = Duration::from_millis(30);
@@ -170,6 +172,20 @@ impl PopupMotion {
     }
 }
 
+/// A live picture of a window inside a card: a `view` node of the window, scaled to fit `rect`. The compositor draws it, so
+/// it stays current and sharp on every output; the card's own pixels are under it, and fading the card fades it too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowView {
+    /// The window's node.
+    pub window: Nid,
+    /// How much of the window is shown: its width and height in logical pixels from its top left.
+    pub size: (f64, f64),
+    /// Where the picture goes, in the card's own logical pixels. The window is scaled by `rect.width / size.0`.
+    pub rect: Rect,
+    /// The corner radius of the picture, in the card's pixels.
+    pub radius: f64,
+}
+
 /// What a popup tells its opener, when the opener is not the plugin's own code (a toolkit root that asked for it).
 #[derive(Clone, Default)]
 pub struct Hooks {
@@ -177,6 +193,10 @@ pub struct Hooks {
     pub on_open: Option<Rc<dyn Fn()>>,
     /// Called when the user dismissed it (an outside click), so the opener can close its menu. The popup is closed too.
     pub on_dismiss: Option<Rc<dyn Fn()>>,
+    /// Called once the popup is gone, however it ended: its opener closed it, the user dismissed it, its output went, or the
+    /// compositor removed its node. The opener drops what it holds for the popup. It runs in the host's turn: it may ask the
+    /// [`Handle`] for more, and may open the popup again if it should still be up.
+    pub on_close: Option<Rc<dyn Fn()>>,
 }
 
 impl std::fmt::Debug for Hooks {
@@ -184,6 +204,7 @@ impl std::fmt::Debug for Hooks {
         f.debug_struct("Hooks")
             .field("on_open", &self.on_open.is_some())
             .field("on_dismiss", &self.on_dismiss.is_some())
+            .field("on_close", &self.on_close.is_some())
             .finish()
     }
 }
@@ -227,6 +248,22 @@ pub struct PopupSpec {
     pub key_target: Option<Nid>,
     /// Calls back into the opener.
     pub hooks: Hooks,
+    /// Whether it is a free card rather than a menu: it floats over the shell with nothing under it, so a click beside it
+    /// reaches the windows beneath, and it never takes the grab or Escape, takes the keyboard only if `keyboard` says so (a
+    /// dialog), is not closed by an outside click or by [`Handle::close_all_popups`], and keeps its place while menus open and
+    /// close. A toast is one. A free card is
+    /// moved and animated by [`Handle::set_popup_number`] and [`Handle::animate_popup`].
+    pub free: bool,
+    /// Whether the pointer reaches it. A card that only shows something (a tooltip) sets this to `false`, and the pointer
+    /// goes through it to what is beneath.
+    pub input: bool,
+    /// A free card's clip, in global logical pixels: the card sits in a clipping group of its own at this rectangle, so
+    /// nothing of it shows outside (a toast sliding in from past the edge of its output, a stack scrolled under its
+    /// viewport). The rectangle should lie within one output. [`Handle::set_popup_clip`] changes it; a card's `x` and `y`
+    /// stay in global pixels. Without it a free card is cut to its output.
+    pub clip: Option<Rect>,
+    /// Live pictures of windows drawn inside the card, over its pixels (a window switcher's thumbnails).
+    pub views: Vec<WindowView>,
 }
 
 impl PopupSpec {
@@ -249,6 +286,10 @@ impl PopupSpec {
             rect: None,
             key_target: None,
             hooks: Hooks::default(),
+            free: false,
+            input: true,
+            views: Vec::new(),
+            clip: None,
         }
     }
 }
@@ -322,6 +363,10 @@ enum Request {
         id: PopupId,
         size: (f64, f64),
     },
+    PopupViews {
+        id: PopupId,
+        views: Vec<WindowView>,
+    },
     Animate {
         node: Nid,
         motion: Motion,
@@ -349,17 +394,48 @@ enum Request {
         node: Nid,
         scale: f64,
     },
+    PopupNumber {
+        id: PopupId,
+        property: &'static str,
+        value: f64,
+    },
+    PopupAnimate {
+        id: PopupId,
+        motion: Motion,
+    },
+    PopupClip {
+        id: PopupId,
+        rect: Rect,
+    },
 }
+
+/// Clears the flag that says a turn was asked for, when the turn that serves the queue ends or unwinds.
+struct Served(Arc<AtomicBool>);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// The flag a queued request sets and the call that asks the plugin thread for a turn.
+type QueueWake = (Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>);
 
 struct Queue {
     requests: Vec<Request>,
     next_popup: u32,
+    /// Asks the plugin thread for a turn when a request is queued outside one (from a timer or an event callback): the flag
+    /// coalesces asks and the shell clears it when it has served the queue.
+    wake: Option<QueueWake>,
+    /// The outputs as the shell last read them, for [`Handle::output`].
+    outputs: Vec<OutputInfo>,
 }
 
 /// The way from a content back to the host. Clone it freely; it is for the plugin thread.
 #[derive(Clone)]
 pub struct Handle {
     queue: Rc<RefCell<Queue>>,
+    caps: Rc<std::cell::Cell<Caps>>,
 }
 
 impl std::fmt::Debug for Handle {
@@ -374,12 +450,30 @@ impl Handle {
             queue: Rc::new(RefCell::new(Queue {
                 requests: Vec::new(),
                 next_popup: 1,
+                wake: None,
+                outputs: Vec::new(),
             })),
+            caps: Rc::new(std::cell::Cell::new(Caps::default())),
         }
     }
 
+    /// What the renderer draws and whether the user asked for reduced motion, as the shell read it at its start (all
+    /// false until then): a plugin that opens cards from events reads it to choose its motion and its flat palette.
+    pub fn caps(&self) -> Caps {
+        self.caps.get()
+    }
+
     fn push(&self, request: Request) {
-        self.queue.borrow_mut().requests.push(request);
+        let wake = {
+            let mut queue = self.queue.borrow_mut();
+            queue.requests.push(request);
+            queue.wake.clone()
+        };
+        if let Some((asked, notify)) = wake
+            && !asked.swap(true, Ordering::AcqRel)
+        {
+            notify();
+        }
     }
 
     /// Opens a popup drawn by `content`; it appears in the host's next turn. The id is for [`Handle::close_popup`].
@@ -417,9 +511,25 @@ impl Handle {
         id
     }
 
+    /// The output named `connector` as it is now: its size and scale change with a mode or scale change, which a content made
+    /// before it cannot see in the [`Attach`](crate::Attach) it was given.
+    pub fn output(&self, connector: &str) -> Option<OutputInfo> {
+        self.queue
+            .borrow()
+            .outputs
+            .iter()
+            .find(|output| output.connector == connector)
+            .cloned()
+    }
+
     /// Gives a popup's card a new size, in logical pixels.
     pub fn resize_popup(&self, id: PopupId, size: (f64, f64)) {
         self.push(Request::ResizePopup { id, size });
+    }
+
+    /// Replaces the window views of an open popup: its old views go and the new ones are made.
+    pub fn set_popup_views(&self, id: PopupId, views: Vec<WindowView>) {
+        self.push(Request::PopupViews { id, views });
     }
 
     /// Closes a popup and the popups opened from it.
@@ -474,6 +584,27 @@ impl Handle {
     /// Writes the scale of a node at once, the same on both axes, about the middle of the node.
     pub fn set_scale(&self, node: Nid, scale: f64) {
         self.push(Request::SetScale { node, scale });
+    }
+
+    /// Writes a number to a property of a popup's node at once. `x` and `y` are in global logical pixels, as
+    /// [`PopupSpec::rect`] is; the popup's rectangle follows.
+    pub fn set_popup_number(&self, id: PopupId, property: &'static str, value: f64) {
+        self.push(Request::PopupNumber {
+            id,
+            property,
+            value,
+        });
+    }
+
+    /// Plays a [`Motion`] on a popup's node. `x` and `y` are in global logical pixels, as [`PopupSpec::rect`] is.
+    pub fn animate_popup(&self, id: PopupId, motion: Motion) {
+        self.push(Request::PopupAnimate { id, motion });
+    }
+
+    /// Moves and resizes the clip of a free card (see [`PopupSpec::clip`]). When only its size changes the card does not
+    /// move; when its origin changes the card is written again at its place, which ends a motion that is playing on it.
+    pub fn set_popup_clip(&self, id: PopupId, rect: Rect) {
+        self.push(Request::PopupClip { id, rect });
     }
 }
 
@@ -560,9 +691,15 @@ struct PopupState {
     output: Nid,
     spec: Box<PopupSpec>,
     rect: Rect,
+    /// The origin of the clipping group the card sits in, in global pixels: `x` and `y` are written relative to it.
+    clip_origin: Option<(f64, f64)>,
+    /// The clipping group, if the card has one.
+    wrapper: Option<Nid>,
     phase: Phase,
     /// The opening motion, until the first picture is written and it starts.
     opening: Option<Opening>,
+    /// The nodes of its window views (a holder and its view for each), made after the popup's node.
+    views: Vec<Nid>,
 }
 
 /// What a popup plays when its first picture is written: the fade, the slide into place and the zoom.
@@ -586,6 +723,12 @@ impl PopupState {
 struct Layer {
     group: Nid,
     catcher: Nid,
+    rect: Rect,
+}
+
+/// The group of the free cards of one output: a plain group at the overlay band at the output's rectangle, with no catcher in it.
+struct Cards {
+    group: Nid,
     rect: Rect,
 }
 
@@ -619,6 +762,7 @@ pub struct Shell<S: Stage> {
     panes: BTreeMap<Nid, Pane>,
     popups: Vec<PopupState>,
     layers: BTreeMap<Nid, Layer>,
+    cards: BTreeMap<Nid, Cards>,
     outputs: Vec<OutputInfo>,
     reserved: BTreeMap<Nid, [u32; 4]>,
     settle: Option<Instant>,
@@ -630,7 +774,15 @@ pub struct Shell<S: Stage> {
     /// How many times each cover surface has been made on each output: a node made again must not be named as the last one was.
     incarnations: BTreeMap<(SurfaceId, Nid), u32>,
     woken: Arc<AtomicBool>,
+    /// Set when a request was queued and a turn asked for; cleared at the end of the turn that serves it.
+    asked: Arc<AtomicBool>,
     notify: Arc<dyn Fn() + Send + Sync>,
+    timing: Timing,
+    /// A pane was left owed a picture because its turn was used up: the next turn is due at once.
+    deferred: bool,
+    /// The pixels of pictures written so far in this turn (all its rounds).
+    turn_pixels: u64,
+    on_wake: Option<Box<dyn FnMut()>>,
 }
 
 impl<S: Stage> Shell<S> {
@@ -646,6 +798,7 @@ impl<S: Stage> Shell<S> {
             panes: BTreeMap::new(),
             popups: Vec::new(),
             layers: BTreeMap::new(),
+            cards: BTreeMap::new(),
             outputs: Vec::new(),
             reserved: BTreeMap::new(),
             settle: None,
@@ -659,8 +812,23 @@ impl<S: Stage> Shell<S> {
             deadlines: Vec::new(),
             incarnations: BTreeMap::new(),
             woken: Arc::new(AtomicBool::new(false)),
+            asked: Arc::new(AtomicBool::new(false)),
             notify: Arc::new(|| {}),
+            timing: Timing::default(),
+            deferred: false,
+            turn_pixels: 0,
+            on_wake: None,
         }
+    }
+
+    /// Sets the CPU time a turn may take before it is logged as a slow turn (`timing::BUDGET`, or `BINGUX_SHELL_TURN_BUDGET_MS`).
+    pub fn set_turn_budget(&mut self, budget: Duration) {
+        self.timing.set_budget(budget);
+    }
+
+    /// Sets the CPU time a picture write may take for each million pixels before it is logged as a slow write.
+    pub fn set_write_budget(&mut self, ms_per_mpx: f64) {
+        self.timing.set_write_budget(ms_per_mpx);
     }
 
     /// The way back to the host, for contents.
@@ -680,6 +848,7 @@ impl<S: Stage> Shell<S> {
 
     /// Says what to do when a [`Waker`] wakes the shell from another thread: schedule a turn on the plugin thread.
     pub fn set_notify(&mut self, notify: Arc<dyn Fn() + Send + Sync>) {
+        self.handle.queue.borrow_mut().wake = Some((Arc::clone(&self.asked), Arc::clone(&notify)));
         self.notify = notify;
     }
 
@@ -689,6 +858,17 @@ impl<S: Stage> Shell<S> {
             flag: Arc::clone(&self.woken),
             notify: Arc::clone(&self.notify),
         }
+    }
+
+    /// Ties a [`LateWaker`] to this shell. Only the first binding of a waker counts.
+    pub fn bind(&self, late: &LateWaker) {
+        late.bind(self.waker());
+    }
+
+    /// Runs `handler` on the plugin thread at the start of each turn that a [`Waker`] asked for, before the contents are asked
+    /// to paint: the place a plugin takes what its other threads made.
+    pub fn on_wake(&mut self, handler: impl FnMut() + 'static) {
+        self.on_wake = Some(Box::new(handler));
     }
 
     /// Adds a surface. Its nodes appear on every output it is for, now if the shell has started, else at [`start`](Self::start).
@@ -711,6 +891,7 @@ impl<S: Stage> Shell<S> {
     /// Reads what the renderer can draw and puts every surface on every output.
     pub fn start(&mut self, now: Instant) {
         self.caps = Caps::read(&mut self.stage);
+        self.handle.caps.set(self.caps);
         self.started = true;
         self.reconcile();
         self.pump(now);
@@ -779,28 +960,69 @@ impl<S: Stage> Shell<S> {
         if !self.started {
             return;
         }
+        self.timing.begin();
+        self.turn_pixels = 0;
+        // A panic in a content's turn unwinds out of here (the compositor catches it and delivers the next event). The flag is
+        // cleared then too: left set, no request queued afterwards would ask the plugin thread for a turn again.
+        let _served = Served(Arc::clone(&self.asked));
+        self.pump_rounds(now);
+        if let Some((over, line)) = self.timing.end() {
+            match over {
+                Over::Turn => {
+                    let budget = self.timing.budget().as_micros();
+                    self.log(
+                        Level::Warn,
+                        &format!(
+                            "shell: slow turn (budget {budget} us of cpu, writes apart): {line}"
+                        ),
+                    );
+                }
+                Over::Write => self.log(
+                    Level::Warn,
+                    &format!(
+                        "shell: slow write ({} ms of cpu for each million pixels at most): {line}",
+                        timing::WRITE_MS_PER_MPX
+                    ),
+                ),
+                Over::Nothing => self.log(Level::Info, &format!("shell-turn {line}")),
+            }
+        }
+    }
+
+    fn pump_rounds(&mut self, now: Instant) {
         if self.woken.swap(false, Ordering::AcqRel) {
+            if let Some(handler) = self.on_wake.as_mut() {
+                handler();
+            }
             for pane in self.panes.values_mut() {
                 pane.ask();
             }
         }
         for round in 0..MOST_ROUNDS {
+            let began = Instant::now();
             let events = self.stage.take_events();
             let mut busy = !events.is_empty();
             for event in events {
                 self.event(event, now);
             }
+            self.timing.part(Part::Events, began);
             if self.settle.is_some_and(|due| due <= now) {
+                let began = Instant::now();
                 self.settle = None;
                 self.reconcile();
                 busy = true;
+                self.timing.part(Part::Reconcile, began);
             }
+            let began = Instant::now();
             for (node, input) in self.input.due_repeats(now) {
                 self.deliver(node, &input);
                 busy = true;
             }
             self.run_deadlines(now);
+            self.timing.part(Part::Deadlines, began);
+            let began = Instant::now();
             busy |= self.serve_requests(now);
+            self.timing.part(Part::Requests, began);
             busy |= self.paint(now, round == 0);
             if !busy {
                 break;
@@ -812,6 +1034,9 @@ impl<S: Stage> Shell<S> {
     /// frame or a closing popup's deadline. `None` when everything is still.
     pub fn next_wake(&self) -> Option<Instant> {
         let mut wake = self.settle;
+        if self.deferred {
+            wake = Some(Instant::now());
+        }
         let mut sooner = |at: Option<Instant>| {
             if let Some(at) = at {
                 wake = Some(wake.map_or(at, |current| current.min(at)));
@@ -841,6 +1066,7 @@ impl<S: Stage> Shell<S> {
                     self.settle.get_or_insert(now + SETTLE);
                 }
             }
+            Event::NodeGone(node) => self.node_gone(node, now),
             Event::TrackEnded {
                 node,
                 property,
@@ -898,6 +1124,104 @@ impl<S: Stage> Shell<S> {
         }
     }
 
+    /// A node the shell made is no longer in the tree (the compositor removed it, or it went with its parent). Nothing is written
+    /// to it again, and what it was part of is settled once:
+    ///
+    /// - a surface's slot (its node, its layer or a tile) is given up whole and made again at the next settle, with a new node and a
+    ///   new content, because a surface exists on every output it asks for;
+    /// - a popup is closed, with the popups opened from it, as it is when its time is up: it was a one-time thing, and its opener
+    ///   hears nothing more of it;
+    /// - a popup layer or the group of the free cards takes its popups with it.
+    fn node_gone(&mut self, node: Nid, now: Instant) {
+        let layer = self
+            .layers
+            .iter()
+            .find(|(_, layer)| layer.group == node || layer.catcher == node)
+            .map(|(output, _)| (*output, false));
+        let cards = self
+            .cards
+            .iter()
+            .find(|(_, cards)| cards.group == node)
+            .map(|(output, _)| (*output, true));
+        if let Some((output, free)) = layer.or(cards) {
+            self.log(
+                Level::Warn,
+                "shell: the node the popups sit in left the tree; they are closed",
+            );
+            if free {
+                if let Some(cards) = self.cards.remove(&output) {
+                    let _ = self.stage.destroy(cards.group);
+                }
+            } else if let Some(layer) = self.layers.remove(&output) {
+                let _ = self.stage.destroy(layer.group);
+                let _ = self.stage.destroy(layer.catcher);
+            }
+            let inside: Vec<PopupId> = self
+                .popups
+                .iter()
+                .filter(|p| p.output == output && p.spec.free == free)
+                .map(|p| p.id)
+                .collect();
+            for id in inside {
+                self.finish_close(id);
+            }
+            return;
+        }
+        if let Some(popup) = self
+            .popups
+            .iter()
+            .find(|p| p.node == node || p.frame == node || p.wrapper == Some(node))
+        {
+            let (id, name) = (popup.id, popup.spec.name.clone());
+            self.log(
+                Level::Warn,
+                &format!("shell: the node of popup {name} left the tree; it is closed"),
+            );
+            let mut closing = vec![id];
+            while let Some(next) = closing.pop() {
+                closing.extend(
+                    self.popups
+                        .iter()
+                        .filter(|p| p.spec.parent == Some(next))
+                        .map(|p| p.id),
+                );
+                self.finish_close(next);
+            }
+            return;
+        }
+        if let Some(popup) = self.popups.iter_mut().find(|p| p.views.contains(&node)) {
+            popup.views.retain(|view| *view != node);
+            return;
+        }
+        for index in 0..self.surfaces.len() {
+            let hit = self.surfaces[index]
+                .slots
+                .iter()
+                .find(|(_, slot)| {
+                    slot.node == node
+                        || slot.layer == Some(node)
+                        || slot.tiles.iter().any(|tile| tile.node == node)
+                })
+                .map(|(output, _)| *output);
+            let Some(output) = hit else {
+                continue;
+            };
+            let name = self.surfaces[index].spec.name.clone();
+            if let Some(slot) = self.surfaces[index].slots.remove(&output) {
+                self.drop_slot(slot);
+            }
+            self.log(
+                Level::Warn,
+                &format!("shell: a node of {name} left the tree; it is made again"),
+            );
+            self.settle.get_or_insert(now + SETTLE);
+            return;
+        }
+        if self.panes.contains_key(&node) {
+            self.drop_pane(node);
+        }
+    }
+
     /// Escape on a popup's node closes it, after its content heard the key.
     fn escape(&mut self, node: Nid, now: Instant) {
         let target = self
@@ -916,7 +1240,7 @@ impl<S: Stage> Shell<S> {
         let hooks: Vec<Rc<dyn Fn()>> = self
             .popups
             .iter()
-            .filter(|p| p.is_open())
+            .filter(|p| p.is_open() && !p.spec.free)
             .filter_map(|p| p.spec.hooks.on_dismiss.clone())
             .collect();
         for hook in hooks {
@@ -1044,6 +1368,7 @@ impl<S: Stage> Shell<S> {
                 return;
             }
         };
+        self.handle.queue.borrow_mut().outputs.clone_from(&outputs);
         self.outputs = outputs;
         let live: Vec<OutputInfo> = self
             .outputs
@@ -1475,6 +1800,7 @@ impl<S: Stage> Shell<S> {
                     }
                 }
                 Request::ResizePopup { id, size } => self.resize_popup(id, size),
+                Request::PopupViews { id, views } => self.apply_views(id, &views),
                 Request::Animate { node, motion } => self.animate(node, &motion),
                 Request::SetLook { node, look } => {
                     if let Err(error) = look.apply(&mut self.stage, node, &self.caps) {
@@ -1496,6 +1822,37 @@ impl<S: Stage> Shell<S> {
                     if let Some(pane) = self.panes.get_mut(&node) {
                         pane.ask();
                     }
+                }
+                Request::PopupNumber {
+                    id,
+                    property,
+                    value,
+                } => self.popup_number(id, property, value),
+                Request::PopupClip { id, rect } => self.popup_clip(id, rect),
+                Request::PopupAnimate { id, mut motion } => {
+                    let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open())
+                    else {
+                        continue;
+                    };
+                    let (target, shift) = popup_target(popup.frame, popup.node, motion.property);
+                    let origin = popup.clip_origin.unwrap_or_else(|| {
+                        self.outputs
+                            .iter()
+                            .find(|o| o.id == popup.output)
+                            .map_or((0.0, 0.0), |o| (o.x, o.y))
+                    });
+                    match motion.property {
+                        "x" => {
+                            popup.rect.x = motion.to;
+                            motion.to -= origin.0;
+                        }
+                        "y" => {
+                            popup.rect.y = motion.to;
+                            motion.to -= origin.1 - shift;
+                        }
+                        _ => {}
+                    }
+                    self.animate(target, &motion);
                 }
                 Request::Set { node, .. }
                 | Request::SetScale { node, .. }
@@ -1635,7 +1992,12 @@ impl<S: Stage> Shell<S> {
                 bounds,
             )
         });
-        let Some(layer) = self.ensure_layer(&output) else {
+        let layer = if spec.free {
+            self.ensure_cards(&output)
+        } else {
+            self.ensure_layer(&output)
+        };
+        let Some(layer) = layer else {
             return;
         };
         let name = format!("{}#{}", spec.name, id.0);
@@ -1660,16 +2022,25 @@ impl<S: Stage> Shell<S> {
                 return;
             }
         };
-        let (local_x, local_y) = (rect.x - bounds.x, rect.y - bounds.y);
+        // A card with a clip sits in a clipping group of its own, and its place is the group's.
+        let wrapper = spec.clip.filter(|_| spec.free).and_then(|clip| {
+            self.make_clip(&name, clip, bounds, layer)
+                .map(|group| (group, clip))
+        });
+        let container = wrapper.map_or(layer, |(group, _)| group);
+        let clip_origin = wrapper.map(|(_, clip)| (clip.x, clip.y));
+        let origin = clip_origin.unwrap_or((bounds.x, bounds.y));
+        let (local_x, local_y) = (rect.x - origin.0, rect.y - origin.1);
         // The frame's top is half the band above the card's top edge, the card half the band into the frame.
         let rest_y = local_y - PIVOT_BAND / 2.0;
+        let motion = spec.motion.filter(|motion| motion.seconds > 0.0);
         // With a motion the popup starts invisible and `slide` pixels from its place, toward the side it opened from.
-        let (start_y, hidden) = match spec.motion {
+        let (start_y, hidden) = match motion {
             Some(motion) if rect.y >= spec.anchor.y => (rest_y - motion.slide, true),
             Some(motion) => (rest_y + motion.slide, true),
             None => (rest_y, false),
         };
-        let zoom = spec.motion.and(spec.zoom_from);
+        let zoom = motion.and(spec.zoom_from);
         let made = self
             .stage
             .set(frame, "x", Val::Num(local_x))
@@ -1688,9 +2059,16 @@ impl<S: Stage> Shell<S> {
                     Ok(())
                 }
             })
+            .and_then(|()| {
+                if spec.input {
+                    Ok(())
+                } else {
+                    self.stage.set(node, "input", Val::Bool(false))
+                }
+            })
             .and_then(|()| spec.look.apply(&mut self.stage, node, &self.caps))
             .and_then(|()| self.stage.insert_into(node, frame))
-            .and_then(|()| self.stage.insert_into(frame, layer));
+            .and_then(|()| self.stage.insert_into(frame, container));
         if let Err(error) = made {
             self.log(
                 Level::Warn,
@@ -1698,11 +2076,27 @@ impl<S: Stage> Shell<S> {
             );
             let _ = self.stage.destroy(node);
             let _ = self.stage.destroy(frame);
+            if let Some((group, _)) = wrapper {
+                let _ = self.stage.destroy(group);
+            }
             self.drop_layer_if_unused(output.id);
             return;
         }
         let scale = self.scale_of(node, output.scale);
         let mut content = content;
+        content.attached(&Attach {
+            node,
+            stack: node,
+            output: output.clone(),
+            origin: (rect.x, rect.y),
+            tile: Rect::new(
+                rect.x - output.x,
+                rect.y - output.y,
+                rect.width,
+                rect.height,
+            ),
+            handle: self.handle.clone(),
+        });
         content.set_waker(self.waker());
         let mut pane = Pane {
             content,
@@ -1716,12 +2110,13 @@ impl<S: Stage> Shell<S> {
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
-        let opening = spec.motion.map(|motion| Opening {
+        let opening = motion.map(|motion| Opening {
             motion,
             frame,
             zoom,
             y: (motion.slide != 0.0).then_some(rest_y),
         });
+        let spec_views = spec.views.clone();
         self.popups.push(PopupState {
             id,
             node,
@@ -1729,9 +2124,13 @@ impl<S: Stage> Shell<S> {
             output: output.id,
             spec,
             rect,
+            clip_origin,
+            wrapper: wrapper.map(|(group, _)| group),
             phase: Phase::Open,
             opening,
+            views: Vec::new(),
         });
+        self.apply_views(id, &spec_views);
         self.refocus();
         if let Some(on_open) = self
             .popups
@@ -1740,6 +2139,151 @@ impl<S: Stage> Shell<S> {
         {
             on_open();
         }
+    }
+
+    /// Writes a number to a popup, translating a global `x` or `y` to the output's own: a card's place is its frame's, and its
+    /// frame's top is half a [`PIVOT_BAND`] above the card's top edge.
+    fn popup_number(&mut self, id: PopupId, property: &'static str, value: f64) {
+        let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
+            return;
+        };
+        let (node, shift) = popup_target(popup.frame, popup.node, property);
+        let origin = popup.clip_origin.unwrap_or_else(|| {
+            self.outputs
+                .iter()
+                .find(|o| o.id == popup.output)
+                .map_or((0.0, 0.0), |o| (o.x, o.y))
+        });
+        let value = match property {
+            "x" => {
+                popup.rect.x = value;
+                value - origin.0
+            }
+            "y" => {
+                popup.rect.y = value;
+                value - origin.1 + shift
+            }
+            _ => value,
+        };
+        if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+            self.log(
+                Level::Warn,
+                &format!("shell: {property} of a popup could not be written: {error}"),
+            );
+        }
+    }
+
+    /// A clipping group for the free card `name` at `clip` (global pixels), in `layer` on the output at `bounds`.
+    fn make_clip(&mut self, name: &str, clip: Rect, bounds: Rect, layer: Nid) -> Option<Nid> {
+        let group = match self.stage.create_group(&format!("{name} clip")) {
+            Ok(group) => group,
+            Err(error) => {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: the clip of {name} could not be made: {error}"),
+                );
+                return None;
+            }
+        };
+        let local = Rect::new(
+            clip.x - bounds.x,
+            clip.y - bounds.y,
+            clip.width,
+            clip.height,
+        );
+        let made = self
+            .stage
+            .set(group, "clip", Val::Bool(true))
+            // A group takes input by default, and the topmost node under the point takes it: one card's group would hold the
+            // presses of every card below it. The card is what takes a press.
+            .and_then(|()| self.stage.set(group, "input", Val::Bool(false)))
+            .map(|()| self.place_node(group, local))
+            .and_then(|()| self.stage.insert_into(group, layer));
+        if let Err(error) = made {
+            self.log(
+                Level::Warn,
+                &format!("shell: the clip of {name} could not be set up: {error}"),
+            );
+            let _ = self.stage.destroy(group);
+            return None;
+        }
+        Some(group)
+    }
+
+    /// Moves and resizes the clip of a free card.
+    fn popup_clip(&mut self, id: PopupId, clip: Rect) {
+        let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
+            return;
+        };
+        let (Some(group), Some(old)) = (popup.wrapper, popup.clip_origin) else {
+            return;
+        };
+        let (frame, rect) = (popup.frame, popup.rect);
+        popup.clip_origin = Some((clip.x, clip.y));
+        let bounds = self
+            .outputs
+            .iter()
+            .find(|o| o.id == popup.output)
+            .map_or((0.0, 0.0), |o| (o.x, o.y));
+        self.place_node(
+            group,
+            Rect::new(
+                clip.x - bounds.0,
+                clip.y - bounds.1,
+                clip.width,
+                clip.height,
+            ),
+        );
+        if old != (clip.x, clip.y) {
+            let _ = self.stage.set(frame, "x", Val::Num(rect.x - clip.x));
+            let _ = self.stage.set(
+                frame,
+                "y",
+                Val::Num(rect.y - clip.y - PIVOT_BAND / 2.0),
+            );
+        }
+    }
+
+    /// The group the free cards of `output` go in, made if there is none: no catcher, so a click beside a card goes through.
+    fn ensure_cards(&mut self, output: &OutputInfo) -> Option<Nid> {
+        if let Some(cards) = self.cards.get(&output.id) {
+            return Some(cards.group);
+        }
+        let rect = Rect::new(output.x, output.y, output.width, output.height);
+        let tag = if output.connector.is_empty() {
+            format!("{}", output.id.0)
+        } else {
+            output.connector.clone()
+        };
+        let group = match self.stage.create_group(&format!("bingux-cards {tag}")) {
+            Ok(node) => node,
+            Err(error) => {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: the card layer could not be made: {error}"),
+                );
+                return None;
+            }
+        };
+        let made = self
+            .stage
+            .set(group, "band", Val::from(Band::Overlay.name()))
+            .and_then(|()| self.stage.set(group, "clip", Val::Bool(true)))
+            // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
+            // tests its children, which is what lets the pointer reach what is under and beside a card.
+            .and_then(|()| self.stage.set(group, "input", Val::Bool(false)))
+            .map(|()| self.place_node(group, rect))
+            .and_then(|()| self.stage.insert_top(group));
+        if let Err(error) = made {
+            self.log(
+                Level::Warn,
+                &format!("shell: the card layer could not be set up: {error}"),
+            );
+            let _ = self.stage.destroy(group);
+            return None;
+        }
+        self.cards.insert(output.id, Cards { group, rect });
+        Some(group)
     }
 
     /// The catcher layer of `output`, made if there is none. Returns the group the popups go in.
@@ -1828,7 +2372,7 @@ impl<S: Stage> Shell<S> {
             .collect();
         for output in gone {
             if let Some(layer) = self.layers.remove(&output) {
-                let _ = self.stage.destroy(layer.group);
+                self.destroy_layer(&layer);
             }
         }
         for output in live {
@@ -1845,14 +2389,55 @@ impl<S: Stage> Shell<S> {
             let _ = self.stage.set(catcher, "width", Val::Num(rect.width));
             let _ = self.stage.set(catcher, "height", Val::Num(rect.height));
         }
+        let gone: Vec<Nid> = self
+            .cards
+            .keys()
+            .copied()
+            .filter(|id| !live.iter().any(|o| o.id == *id))
+            .collect();
+        for output in gone {
+            if let Some(cards) = self.cards.remove(&output) {
+                let _ = self.stage.destroy(cards.group);
+            }
+        }
+        for output in live {
+            let rect = Rect::new(output.x, output.y, output.width, output.height);
+            let Some(cards) = self.cards.get_mut(&output.id) else {
+                continue;
+            };
+            if cards.rect == rect {
+                continue;
+            }
+            cards.rect = rect;
+            let group = cards.group;
+            self.place_node(group, rect);
+        }
+    }
+
+    /// Takes a popup layer out of the tree: the catcher first, then its group. The catcher is destroyed on its own, and not only
+    /// with its parent, so the stage forgets it: a node that left with its parent is reported gone later, by which time the
+    /// compositor may have given its id to the next layer's catcher, and that report would close the next layer's popups.
+    fn destroy_layer(&mut self, layer: &Layer) {
+        let _ = self.stage.destroy(layer.catcher);
+        let _ = self.stage.destroy(layer.group);
     }
 
     fn drop_layer_if_unused(&mut self, output: Nid) {
-        if self.popups.iter().any(|p| p.output == output) {
-            return;
+        if !self
+            .popups
+            .iter()
+            .any(|p| p.output == output && !p.spec.free)
+            && let Some(layer) = self.layers.remove(&output)
+        {
+            self.destroy_layer(&layer);
         }
-        if let Some(layer) = self.layers.remove(&output) {
-            let _ = self.stage.destroy(layer.group);
+        if !self
+            .popups
+            .iter()
+            .any(|p| p.output == output && p.spec.free)
+            && let Some(cards) = self.cards.remove(&output)
+        {
+            let _ = self.stage.destroy(cards.group);
         }
     }
 
@@ -1877,7 +2462,7 @@ impl<S: Stage> Shell<S> {
         let _ = self.stage.set(node, "input", Val::Bool(false));
         self.input.forget_node(node);
         self.refocus();
-        match motion {
+        match motion.filter(|motion| motion.closing().0 > 0.0) {
             Some(motion) => {
                 let (seconds, curve) = motion.closing();
                 self.animate(
@@ -1902,12 +2487,92 @@ impl<S: Stage> Shell<S> {
         let open: Vec<PopupId> = self
             .popups
             .iter()
-            .filter(|p| p.is_open())
+            .filter(|p| p.is_open() && !p.spec.free)
             .map(|p| p.id)
             .collect();
         for id in open {
             self.close_popup(id, now);
         }
+    }
+
+    /// Replaces the window views of popup `id` with `views`: a holder node scaled to the view's place, and under it a `view`
+    /// of the window. A node of no size scales about its corner, so the window's top left stays at the place's.
+    fn apply_views(&mut self, id: PopupId, views: &[WindowView]) {
+        let Some(at) = self.popups.iter().position(|p| p.id == id && p.is_open()) else {
+            return;
+        };
+        let parent = self.popups[at].node;
+        for node in std::mem::take(&mut self.popups[at].views).iter().rev() {
+            let _ = self.stage.destroy(*node);
+        }
+        let mut made = Vec::new();
+        for (index, view) in views.iter().enumerate() {
+            match self.make_view(parent, index, view) {
+                Ok(nodes) => made.extend(nodes),
+                Err(error) => self.log(
+                    Level::Warn,
+                    &format!("shell: a window view could not be made: {error}"),
+                ),
+            }
+        }
+        if let Some(popup) = self.popups.iter_mut().find(|p| p.id == id) {
+            popup.views = made;
+        }
+    }
+
+    fn make_view(
+        &mut self,
+        parent: Nid,
+        index: usize,
+        view: &WindowView,
+    ) -> crate::stage::Result<[Nid; 2]> {
+        let scale = if view.size.0 > 0.0 {
+            view.rect.width / view.size.0
+        } else {
+            1.0
+        };
+        let holder = self
+            .stage
+            .create_group(&format!("bingux-window-view {index}"))?;
+        let shown = self
+            .stage
+            .set(holder, "x", Val::Num(view.rect.x))
+            .and_then(|()| self.stage.set(holder, "y", Val::Num(view.rect.y)))
+            .and_then(|()| {
+                self.stage
+                    .set(holder, "scale", Val::List(vec![scale, scale, 1.0]))
+            })
+            .and_then(|()| self.stage.set(holder, "input", Val::Bool(false)))
+            .and_then(|()| self.stage.insert_into(holder, parent));
+        if let Err(error) = shown {
+            let _ = self.stage.destroy(holder);
+            return Err(error);
+        }
+        let picture = match self.stage.create_view(&format!("bingux-window {index}")) {
+            Ok(picture) => picture,
+            Err(error) => {
+                let _ = self.stage.destroy(holder);
+                return Err(error);
+            }
+        };
+        let set = self
+            .stage
+            .set(picture, "width", Val::Num(view.size.0))
+            .and_then(|()| self.stage.set(picture, "height", Val::Num(view.size.1)))
+            .and_then(|()| self.stage.set(picture, "source", Val::Node(view.window)))
+            .and_then(|()| {
+                self.stage
+                    .set(picture, "corner_radius", Val::Num(view.radius))
+            })
+            .and_then(|()| self.stage.set(picture, "transparent", Val::Bool(true)))
+            .and_then(|()| self.stage.set(picture, "input", Val::Bool(false)))
+            .and_then(|()| self.stage.insert_into(picture, holder));
+        if let Err(error) = set {
+            let _ = self.stage.destroy(picture);
+            let _ = self.stage.destroy(holder);
+            return Err(error);
+        }
+        Ok([holder, picture])
     }
 
     fn finish_close(&mut self, id: PopupId) {
@@ -1917,10 +2582,19 @@ impl<S: Stage> Shell<S> {
         let popup = self.popups.remove(at);
         self.deadlines
             .retain(|(_, Deadline::Remove(other))| *other != id);
+        for node in popup.views.iter().rev() {
+            let _ = self.stage.destroy(*node);
+        }
         self.drop_pane(popup.node);
         let _ = self.stage.destroy(popup.frame);
+        if let Some(group) = popup.wrapper {
+            let _ = self.stage.destroy(group);
+        }
         self.refocus();
         self.drop_layer_if_unused(popup.output);
+        if let Some(on_close) = &popup.spec.hooks.on_close {
+            on_close();
+        }
     }
 
     fn run_deadlines(&mut self, now: Instant) {
@@ -2019,7 +2693,7 @@ impl<S: Stage> Shell<S> {
     // ---- painting ---------------------------------------------------------------------------------------------------
 
     /// Paints every pane that owes a frame, and, with `scheduled`, every pane whose content says its next frame is due.
-    /// Returns whether a picture was written.
+    /// Returns whether the turn has more to do: a picture was written, or a node was found to be gone and was settled.
     fn paint(&mut self, now: Instant, scheduled: bool) -> bool {
         let nodes: Vec<Nid> = self
             .panes
@@ -2032,23 +2706,39 @@ impl<S: Stage> Shell<S> {
             .collect();
         let mut wrote = false;
         let mut opened: Vec<(Nid, Opening)> = Vec::new();
+        let mut lost = Vec::new();
+        self.deferred = false;
         for node in nodes {
+            // A turn paints what fits its slice and leaves the rest owed: other plugins share the thread. The first pane of a turn
+            // is always painted, so a picture bigger than the slice still gets made.
+            if self.turn_pixels > 0
+                && (self.turn_pixels >= timing::PIXELS_PER_TURN
+                    || self.timing.elapsed() >= timing::SLICE)
+            {
+                self.deferred = true;
+                break;
+            }
             let Some(pane) = self.panes.get_mut(&node) else {
                 continue;
             };
             let owed = std::mem::replace(&mut pane.owed, Owed::Nothing);
+            let tick_started = Instant::now();
             pane.content.tick(now);
+            self.timing.part(Part::Tick, tick_started);
+            let render_started = Instant::now();
             let damage = if pane.draws {
                 pane.content.render(&mut pane.frame)
             } else {
                 Damage::none()
             };
+            let render = render_started.elapsed();
             let label = pane.content.label();
             if label != pane.label {
                 pane.label.clone_from(&label);
                 let _ = self.stage.set(node, "label", Val::Text(label));
             }
             if damage.is_empty() && owed != Owed::Whole {
+                self.timing.rendered(render, timing::take_stages());
                 continue;
             }
             let rects = if owed == Owed::Whole {
@@ -2062,7 +2752,26 @@ impl<S: Stage> Shell<S> {
                 rows: pane.frame.rows(),
                 damage: &rects,
             };
-            match self.stage.set_pixels(node, &picture) {
+            let write_started = Instant::now();
+            let write_cpu = timing::thread_cpu();
+            let written = self.stage.set_pixels(node, &picture);
+            let write_cpu = timing::thread_cpu().saturating_sub(write_cpu);
+            self.turn_pixels += u64::from(picture.width) * u64::from(picture.height);
+            let parts = Painted {
+                render,
+                stages: timing::take_stages(),
+                write: write_started.elapsed(),
+                write_cpu,
+                pixels: picture_pixels(&picture),
+                picture: u64::from(picture.width) * u64::from(picture.height),
+            };
+            if let Some(first) = self.timing.painted(node, &parts) {
+                self.stage.log(
+                    Level::Info,
+                    &format!("shell-first-paint {}", first.line(node)),
+                );
+            }
+            match written {
                 Ok(()) => {
                     wrote = true;
                     // A popup's motion starts with the picture it plays on.
@@ -2074,6 +2783,8 @@ impl<S: Stage> Shell<S> {
                         opened.push((node, opening));
                     }
                 }
+                // The node is gone for good: writing again can only fail again, so the picture is not owed any more.
+                Err(error) if error.is_gone() => lost.push(node),
                 Err(error) => {
                     self.stage.log(
                         Level::Warn,
@@ -2086,7 +2797,11 @@ impl<S: Stage> Shell<S> {
         for (node, opening) in opened {
             self.play_opening(node, &opening);
         }
-        wrote
+        let settled = !lost.is_empty();
+        for node in lost {
+            self.node_gone(node, now);
+        }
+        wrote || settled
     }
 
     /// Starts the opening of a popup whose first picture has just been written: the fade on its node, the zoom and the slide
@@ -2122,6 +2837,29 @@ impl<S: Stage> Shell<S> {
                 },
             );
         }
+    }
+}
+
+/// The pixels a write names: the area of its damage, or the whole picture when it lists none.
+fn picture_pixels(picture: &Picture<'_>) -> u64 {
+    if picture.damage.is_empty() {
+        u64::from(picture.width) * u64::from(picture.height)
+    } else {
+        picture
+            .damage
+            .iter()
+            .map(|rect| u64::from(rect[2]) * u64::from(rect[3]))
+            .sum()
+    }
+}
+
+/// The node a write to `property` of a popup goes to, and what to add to a value in the layer's coordinates: a card's place is
+/// its frame's, whose top is half a [`PIVOT_BAND`] above the card's top edge; everything else is the card's.
+fn popup_target(frame: Nid, node: Nid, property: &str) -> (Nid, f64) {
+    match property {
+        "x" => (frame, 0.0),
+        "y" => (frame, -PIVOT_BAND / 2.0),
+        _ => (node, 0.0),
     }
 }
 

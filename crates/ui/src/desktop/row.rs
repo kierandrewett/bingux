@@ -1,4 +1,4 @@
-//! The control centre's row, tile and state message: `ControlRow.qml` and `StateMessage.qml`.
+//! The control centre's row and tile: `ControlRow.qml`.
 //!
 //! A [`ControlRow`] is one thing in three shapes. A **row** is 40 px high (56 with a subtitle, a badge or a tile surface),
 //! an 18 px icon 12 px from the edge, a title and a subtitle that scroll when they do not fit, and a trailing part:
@@ -6,9 +6,6 @@
 //! on the elevated surface, 12 px round, with the icon and the trailing controls on one line and the title under them.
 //! A row that is [`passive`](ControlRow::passive) takes no hover, no focus and no press of its own, so only the switch
 //! or chevron inside it is a control.
-//!
-//! A [`StateMessage`] is the one treatment of "nothing here", "still loading" and "that failed": a glyph or a spinner, a
-//! title, a detail line and an action.
 
 use freya::prelude::*;
 
@@ -18,7 +15,6 @@ use super::control::{ControlState, control_switch, state_fill};
 use super::marquee::marquee_text;
 use super::symbolic::symbolic_icon;
 use crate::controls::press::use_press;
-use crate::controls::{SpinnerSize, spinner};
 use crate::motion::{Focusable, use_tween_curve};
 use crate::style::desktop::space;
 use crate::style::*;
@@ -593,219 +589,6 @@ impl Component for ControlRow {
                 })
             })
             .child(body)
-    }
-}
-
-/// What a message stands for (`StateMessage.tone`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tone {
-    /// Empty or loading.
-    #[default]
-    Neutral,
-    Success,
-    Warning,
-    Danger,
-}
-
-/// "Nothing here", "still loading" or "that failed" (`StateMessage.qml`). See the module doc.
-#[derive(PartialEq)]
-pub struct StateMessage {
-    title: String,
-    detail: String,
-    icon: String,
-    tone: Tone,
-    loading: bool,
-    compact: bool,
-    fill: bool,
-    action: Option<(String, EventHandler<()>)>,
-}
-
-/// A message titled `title`.
-pub fn state_message(title: impl Into<String>) -> StateMessage {
-    StateMessage {
-        title: title.into(),
-        detail: String::new(),
-        icon: String::new(),
-        tone: Tone::Neutral,
-        loading: false,
-        compact: false,
-        fill: false,
-        action: None,
-    }
-}
-
-impl StateMessage {
-    pub fn detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = detail.into();
-        self
-    }
-
-    /// Overrides the tone's own glyph.
-    pub fn icon(mut self, icon: impl Into<String>) -> Self {
-        self.icon = icon.into();
-        self
-    }
-
-    pub fn tone(mut self, tone: Tone) -> Self {
-        self.tone = tone;
-        self
-    }
-
-    /// A spinner in place of the glyph.
-    pub fn loading(mut self) -> Self {
-        self.loading = true;
-        self
-    }
-
-    /// A leading glyph and left-aligned text, for a message inside a list.
-    pub fn compact(mut self) -> Self {
-        self.compact = true;
-        self
-    }
-
-    /// Takes all the height it is given and centres the message in it.
-    pub fn fill(mut self) -> Self {
-        self.fill = true;
-        self
-    }
-
-    pub fn action(
-        mut self,
-        label: impl Into<String>,
-        on_action: impl Into<EventHandler<()>>,
-    ) -> Self {
-        self.action = Some((label.into(), on_action.into()));
-        self
-    }
-}
-
-impl Component for StateMessage {
-    fn render(&self) -> impl IntoElement {
-        let tokens = use_tokens();
-        let tone_ink = match self.tone {
-            Tone::Danger => DeskPaint::Danger,
-            Tone::Warning => DeskPaint::Warning,
-            Tone::Success => DeskPaint::Success,
-            Tone::Neutral => DeskPaint::Muted,
-        };
-        let icon = if !self.icon.is_empty() {
-            self.icon.clone()
-        } else {
-            match self.tone {
-                Tone::Danger => "dialog-error-symbolic",
-                Tone::Warning => "dialog-warning-symbolic",
-                Tone::Success => "object-select-symbolic",
-                Tone::Neutral => "",
-            }
-            .to_owned()
-        };
-        let has_glyph = self.loading || !icon.is_empty();
-        let inset = if self.compact { 12.0 } else { 20.0 };
-        let glyph_side = if self.compact { 16.0 } else { 28.0 };
-        let title_ink = if self.tone == Tone::Neutral && self.compact {
-            DeskPaint::Muted
-        } else {
-            DeskPaint::Text
-        };
-        let title_style = TextStyle {
-            size: if self.compact {
-                TextSize::Sm
-            } else {
-                TextSize::Md
-            },
-            weight: if self.compact {
-                FontWeight::NORMAL
-            } else {
-                FontWeight::SEMI_BOLD
-            },
-            ink: Ink::Desk(title_ink),
-            ..DESK_TEXT
-        };
-        let align = if self.compact {
-            TextAlign::Left
-        } else {
-            TextAlign::Center
-        };
-        let glyph = has_glyph.then(|| {
-            let inner: Element = if self.loading {
-                spinner(if self.compact {
-                    SpinnerSize::Small
-                } else {
-                    SpinnerSize::Large
-                })
-                .into_element()
-            } else {
-                symbolic_icon(icon.clone())
-                    .size(if self.compact {
-                        IconSize::Control
-                    } else {
-                        IconSize::Large
-                    })
-                    .paint(Paint::Desk(tone_ink))
-                    .into_element()
-            };
-            rect()
-                .width(Size::px(glyph_side))
-                .height(Size::px(glyph_side))
-                .tw(&tokens, &[center()])
-                .child(inner)
-        });
-        let lines = rect()
-            .width(Size::flex(1.0))
-            .spacing(4.0)
-            .maybe_child((!self.title.is_empty()).then(|| {
-                title_style
-                    .paragraph(&tokens, self.title.clone())
-                    .text_align(align)
-                    .width(Size::fill())
-            }))
-            .maybe_child((!self.detail.is_empty()).then(|| {
-                DESK_CAPTION
-                    .paragraph(&tokens, self.detail.clone())
-                    .text_align(align)
-                    .width(Size::fill())
-            }))
-            .maybe_child(self.action.as_ref().map(|(label, handler)| {
-                rect()
-                    .margin((4.0, 0.0, 0.0, 0.0))
-                    .maybe(!self.compact, |it| it.cross_align(Alignment::Center))
-                    .child(super::control::desk_button(label.clone(), handler.clone()))
-            }));
-        let layout = if self.compact {
-            rect()
-                .horizontal()
-                .content(Content::Flex)
-                .width(Size::fill())
-                .spacing(8.0)
-                .maybe_child(glyph)
-                .child(lines)
-        } else {
-            rect()
-                .width(Size::fill())
-                .cross_align(Alignment::Center)
-                .spacing(8.0)
-                .maybe_child(glyph)
-                .child(lines)
-        };
-        let accessible = if self.detail.is_empty() {
-            self.title.clone()
-        } else {
-            format!("{}. {}", self.title, self.detail)
-        };
-        rect()
-            .component("StateMessage")
-            .a11y_role(if self.tone == Tone::Danger {
-                AccessibilityRole::Alert
-            } else {
-                AccessibilityRole::Label
-            })
-            .a11y_alt(accessible)
-            .width(Size::fill())
-            .maybe(self.fill, |it| {
-                it.height(Size::fill()).main_align(Alignment::Center)
-            })
-            .padding(inset)
-            .child(layout)
     }
 }
 

@@ -59,6 +59,8 @@ pub mod locale;
 #[cfg(feature = "location")]
 pub mod location;
 pub mod media;
+#[cfg(all(test, feature = "testing"))]
+mod min_width_tests;
 pub mod motion;
 #[cfg(all(test, feature = "testing"))]
 mod motion_stress;
@@ -116,7 +118,7 @@ pub mod prelude {
     };
     pub use crate::about::{AppInfo, app_menu};
     pub use crate::app::{Application, Title};
-    pub use crate::app_icon::{AppChoice, AppIcon, app_icon};
+    pub use crate::app_icon::{AppChoice, AppIcon, PixmapIcon, app_icon, pixmap_icon};
     pub use crate::charts::{
         Curve, Segment, Series, Unit, bar_chart, compass, day_arc, donut, line_chart, range_bar,
         ring, sparkline,
@@ -139,8 +141,9 @@ pub mod prelude {
     };
     pub use crate::list::{ListRow, ListView, SwipeAction, list_row, list_view, swipe_action};
     pub use crate::motion::{
-        AnimatedNumber, Crossfade, NumberFormat, Presence, Reveal, RevealBlock, animated_number,
-        crossfade, presence, reveal, reveal_block, use_presence, use_tween,
+        AnimatedNumber, Crossfade, NumberFormat, Presence, Reveal, RevealBlock, SlidePages,
+        animated_number, crossfade, presence, reveal, reveal_block, slide_pages, use_presence,
+        use_tween,
     };
     pub use crate::nav::{
         Confirmation, Location, ModalKind, Mode, NavModel, Params, PopGuard, RouteKind, RouteTable,

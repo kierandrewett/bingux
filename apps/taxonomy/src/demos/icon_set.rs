@@ -73,17 +73,19 @@ impl Component for IconSet {
         for name in &names {
             grid = grid.child(IconCell { name, size: size() });
         }
-        let mut column = vstack(S3)
-            .tw(&tokens, &[w_full()])
-            .child(
-                hstack(S2)
-                    .child(search_field(query, |_| {}).width(Dim::Field))
-                    .child(segmented(options, &size().to_string(), move |key: String| {
+        let mut column = vstack(S3).tw(&tokens, &[w_full()]).child(
+            hstack(S2)
+                .child(search_field(query, |_| {}).width(Dim::Field))
+                .child(segmented(
+                    options,
+                    &size().to_string(),
+                    move |key: String| {
                         if let Ok(px) = key.parse() {
                             size.set(px);
                         }
-                    })),
-            );
+                    },
+                )),
+        );
         let colour = colour_names(&query.read());
         if names.is_empty() && colour.is_empty() {
             column = column.child(status(Status::Empty("No icon matches.".into())));
@@ -267,6 +269,19 @@ pub const APP_ICON: &[Spec] = &[
     }),
     Spec::forced("Missing icon", || {
         app_icon("no-such-icon", IconSize::App).into_element()
+    }),
+    Spec::forced("From pixels", || {
+        // A tray item's pixmap: a 16 px square, blue over orange, straight-alpha RGBA.
+        let pixels: Vec<u8> = (0..16 * 16)
+            .flat_map(|at| {
+                if at / 16 < 8 {
+                    [0x3b, 0x82, 0xf6, 0xff]
+                } else {
+                    [0xff, 0x7a, 0x00, 0xff]
+                }
+            })
+            .collect();
+        pixmap_icon(16, 16, &pixels, IconSize::App).into_element()
     }),
     Spec::forced("In a row", || {
         rows(vec![

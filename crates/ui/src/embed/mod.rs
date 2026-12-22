@@ -40,6 +40,13 @@
 //!   [`EmbedRoot::popup`]: a second root in the same process that shares the opener's reactive
 //!   state. The opener keeps the keyboard: send the keys a popup surface gets to the root the
 //!   popup grew from. With no backend, popups are drawn inside the root, clipped to its buffer.
+//! - **A popup cannot outlive its opener.** A popup root reads the state of the root it grew from (its tokens, its overlays, what
+//!   the opener provided), and that state goes when the opener's runner does. The embed layer keeps the rule for every host, whatever
+//!   order a host or a plugin drops things in. Every popup of a root is a panel's, and the panel closes it when its root is dropped
+//!   (the panel's `use_drop`). A popup root whose opener is gone ([`orphaned`](EmbedRoot::orphaned)) takes no input, ticks nothing, draws nothing and
+//!   wants no frame: its card may still be fading out in the host, frozen, until the host drops it. What the backend tells the opener
+//!   of a popup ([`OpenRequest::notify`]) writes the opener's state, so it is dropped once the opener is gone, and a host builds no
+//!   popup for a root that has gone since it asked ([`EmbedRoot::exists`]).
 //! - **Windows.** What a tree asks of its window ([`WindowRequest`]: a title, a close, a drag)
 //!   is collected for [`take_requests`](EmbedRoot::take_requests).
 //!
@@ -80,7 +87,7 @@ pub use crate::popup_windows::place::{
 };
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
-pub use core::prepare_thread;
+pub use core::{prepare_thread, warm_process_caches};
 pub use shared::Shared;
 
 /// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per
@@ -90,6 +97,60 @@ pub struct FrameStages {
     pub layout_ms: Vec<f64>,
     pub paint_ms: Vec<f64>,
     pub compare_ms: Vec<f64>,
+}
+
+/// How long the passes of a pump took since the last [`take_pump_stages`], in milliseconds, on this thread: running the components and
+/// diffing the tree (`build`), applying what changed to the layout tree (`apply`), catching up with fonts that arrived (`fonts`), and
+/// laying out and measuring (`measure`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PumpStages {
+    pub build_ms: f64,
+    pub apply_ms: f64,
+    pub fonts_ms: f64,
+    pub measure_ms: f64,
+}
+
+thread_local! {
+    static PUMP: std::cell::Cell<[f64; 4]> = const { std::cell::Cell::new([0.0; 4]) };
+}
+
+/// Adds the time since `began` to pass `index` of the pump.
+pub(crate) fn pump_stage(index: usize, began: Instant) {
+    PUMP.with(|stages| {
+        let mut now = stages.get();
+        now[index] += began.elapsed().as_secs_f64() * 1000.0;
+        stages.set(now);
+    });
+}
+
+/// The pump pass times of this thread since the last call.
+pub fn take_pump_stages() -> PumpStages {
+    let [build_ms, apply_ms, fonts_ms, measure_ms] = PUMP.with(|stages| stages.replace([0.0; 4]));
+    PumpStages {
+        build_ms,
+        apply_ms,
+        fonts_ms,
+        measure_ms,
+    }
+}
+
+/// How long each component's own render took on this thread since the last call, in milliseconds, longest first, with the
+/// components of one type added up: where a first pump goes (a name is the component's type). Recorded while
+/// [`time_frame_stages`] is on.
+pub fn take_component_times() -> Vec<(String, f64, usize)> {
+    let mut sums: std::collections::BTreeMap<&'static str, (f64, usize)> =
+        std::collections::BTreeMap::new();
+    for (name, took) in freya_core::bingux_frame::take_components() {
+        let entry = sums.entry(name).or_default();
+        entry.0 += took.as_secs_f64() * 1000.0;
+        entry.1 += 1;
+    }
+    let mut list: Vec<(String, f64, usize)> = sums
+        .into_iter()
+        .map(|(name, (ms, count))| (name.to_owned(), ms, count))
+        .collect();
+    list.sort_by(|a, b| b.1.total_cmp(&a.1));
+    list
 }
 
 /// Starts timing the stages of every frame of the process (a few clock reads a frame); see [`take_frame_stages`].
@@ -439,6 +500,22 @@ impl EmbedRoot {
         self.core.id()
     }
 
+    /// For a popup root, the root it grew from ([`OpenRequest::window`]): the one whose state its tree reads.
+    pub fn opener(&self) -> Option<u64> {
+        self.popup.as_ref().and_then(|mount| mount.window)
+    }
+
+    /// Whether this is a popup root whose opener is gone. See "The popup's life" in the [module](self) docs: it draws nothing
+    /// and runs nothing more, and the host drops it.
+    pub fn orphaned(&self) -> bool {
+        self.core.orphaned()
+    }
+
+    /// Whether the embed root `id` still exists: a popup of a root that is gone must not be asked for.
+    pub fn exists(id: u64) -> bool {
+        popup::window_alive(id)
+    }
+
     /// The root's size in logical pixels.
     pub fn size(&self) -> (f32, f32) {
         self.core.size()
@@ -500,11 +577,14 @@ impl EmbedRoot {
     /// Installs the backend that opens popups of this root and of the popups it opens. Install it
     /// before the first [`tick`](Self::tick): a panel decides how to draw when it renders.
     pub fn set_popup_backend(&mut self, backend: Rc<dyn PopupBackend>) {
-        let tracked: Rc<dyn PopupBackend> =
-            Rc::new(popup::Tracked::new(backend, self.open_popups.clone()));
+        let installed: Rc<dyn PopupBackend> = Rc::new(popup::Tracked::new(
+            backend,
+            self.open_popups.clone(),
+            self.core.id(),
+        ));
         self.core
             .runner
-            .provide_root_context(|| InstalledBackend(tracked));
+            .provide_root_context(|| InstalledBackend(installed));
         self.core.invalidate();
     }
 
@@ -716,6 +796,16 @@ impl PartialEq for EmbedShell {
 
 impl Component for EmbedShell {
     fn render(&self) -> impl IntoElement {
+        // Every root a host makes is a desktop root: a surface, a card, a menu. Their sizes are
+        // fixed by the design and not by the width of the buffer, which is the card's and may be
+        // narrower than a phone, so the host pins the regular density and a mouse here, once. A
+        // popup root takes it from its opener's contexts, so a menu card reads it too.
+        use_provide_context(|| {
+            crate::style::WindowDensity::new(
+                crate::style::SizeClass::Regular,
+                crate::style::PointerKind::Mouse,
+            )
+        });
         let shared = use_consume::<SharedTokens>();
         let _ = crate::theme::bridge_tokens(shared);
         rect()

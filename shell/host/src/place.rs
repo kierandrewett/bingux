@@ -289,9 +289,17 @@ pub const MAX_SIDE: u32 = 8192;
 /// The most bytes of a picture the tree takes.
 pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
+/// The most pixels of one piece of a picture over a whole output. The plugin thread copies a whole picture for every write, so a
+/// cover is cut into pieces that one turn can write in about a budget (`timing::BUDGET`): a million pixels is 4 MiB, about 3 ms.
+pub const TILE_PIXELS: f64 = 2_200_000.0;
+
+/// The widest and the tallest piece of a cover, in pixels: 2048 by 1080 is under [`TILE_PIXELS`], and a 1080p output is one piece.
+const TILE_WIDE: f64 = 2048.0;
+const TILE_HIGH: f64 = 1080.0;
+
 /// The pieces a picture over a whole output of `width` by `height` logical pixels at `scale` is made in, as rectangles in the
-/// output's own logical pixels: one when the picture fits the tree's limits, else a grid of tiles that each do, so nothing is
-/// made smaller. Tile edges are whole multiples of 4 logical pixels (which are whole device pixels at every scale in steps
+/// output's own logical pixels: one when the picture is at most [`TILE_PIXELS`] (and fits the tree's limits), else a grid of tiles
+/// that each are, so nothing is made smaller. Tile edges are whole multiples of 4 logical pixels (which are whole device pixels at every scale in steps
 /// of a quarter), so neighbouring pictures meet on a pixel edge.
 pub fn tiles(width: f64, height: f64, scale: f64) -> Vec<Rect> {
     let scale = if scale.is_finite() && scale > 0.0 {
@@ -303,13 +311,13 @@ pub fn tiles(width: f64, height: f64, scale: f64) -> Vec<Rect> {
     let (pixels_wide, pixels_high) = ((width * scale).ceil(), (height * scale).ceil());
     let fits = pixels_wide <= f64::from(MAX_SIDE)
         && pixels_high <= f64::from(MAX_SIDE)
-        && pixels_wide * pixels_high * 4.0 <= MAX_BYTES as f64;
+        && pixels_wide * pixels_high <= TILE_PIXELS;
     if fits {
         return vec![Rect::new(0.0, 0.0, width, height)];
     }
-    // 4000 by 2000 pixels is 30.5 MiB: under the limit with room for the rounding of a fractional scale.
-    let columns = (pixels_wide / 4000.0).ceil().max(1.0) as usize;
-    let rows = (pixels_high / 2000.0).ceil().max(1.0) as usize;
+    // Pieces of at most 2048 by 1080 pixels, with room for the rounding of a fractional scale.
+    let columns = (pixels_wide / TILE_WIDE).ceil().max(1.0) as usize;
+    let rows = (pixels_high / TILE_HIGH).ceil().max(1.0) as usize;
     let edge = |count: usize, at: usize, extent: f64| {
         if at == count {
             extent
@@ -548,17 +556,16 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_inside_the_limits_is_one_tile_and_a_larger_one_is_cut_at_full_resolution() {
+    fn a_picture_of_a_1080p_output_or_less_is_one_tile_and_a_larger_one_is_cut_at_full_resolution()
+    {
         assert_eq!(
             tiles(1920.0, 1080.0, 1.0),
-            vec![Rect::new(0.0, 0.0, 1920.0, 1080.0)]
-        );
-        assert_eq!(
-            tiles(1920.0, 1080.0, 2.0).len(),
-            1,
-            "3840x2160 pixels fit: 31.6 MiB"
+            vec![Rect::new(0.0, 0.0, 1920.0, 1080.0)],
+            "2 million pixels is the most one write copies in a turn"
         );
         for (width, height, scale) in [
+            (1920.0, 1080.0, 2.0),
+            (2560.0, 1440.0, 1.0),
             (5120.0, 2880.0, 1.0),
             (3840.0, 2160.0, 2.0),
             (7680.0, 4320.0, 1.0),
@@ -582,6 +589,10 @@ mod tests {
                 assert!(
                     w <= MAX_SIDE && u64::from(w) * u64::from(h) * 4 <= MAX_BYTES,
                     "{w}x{h}"
+                );
+                assert!(
+                    f64::from(w) * f64::from(h) <= TILE_PIXELS * 1.05,
+                    "one write of a tile is a turn's: {w}x{h}"
                 );
                 assert!(
                     tile.x >= 0.0

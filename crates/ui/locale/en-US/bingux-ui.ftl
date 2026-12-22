@@ -2418,6 +2418,38 @@ ui-compress-kind-audio = Audio
 ui-compress-keep-format = Keep format
 ui-compress-codec-flac = FLAC (lossless)
 
+# $count (Number) - how many notifications are unread
+ui-desk-notification-count = { $count ->
+    [one] { $count } notification
+   *[other] { $count } notifications
+}
+
+# Shown in a graph that has fewer than two readings to draw
+ui-desk-graph-collecting = Collecting history…
+
+## Notifications (the toast and the history centre)
+
+# The name shown for a notification that has no application name or summary.
+ui-notification-default-title = Notification
+# Name of the button that dismisses one notification.
+ui-notification-dismiss = Dismiss notification
+# Spoken name of the time a notification arrived. $time (Text) - for example "Sat 20 Dec, 17:00".
+ui-notification-received = Received at { $time }
+# Name of the ring that shows how long a toast stays. $percent (Integer) - how much of the time has passed.
+ui-notification-timeout = Notification timeout, { NUMBER($percent, useGrouping: "false") }% elapsed
+# What follows the count on the toggle under the newest notification of a group.
+ui-notification-group-more = notifications · Show more
+# What follows the count on the toggle of an open group.
+ui-notification-group-less = notifications · Show less
+# Spoken name of the toggle of a closed group. $count (Integer) - how many the group has.
+ui-notification-group-expand = Show all { NUMBER($count, useGrouping: "false") } notifications
+# Spoken name of the toggle of an open group.
+ui-notification-group-collapse = Collapse notifications
+# Shown in the history centre when there are no notifications.
+ui-notification-empty = No notifications
+# The button that removes every notification from the history centre.
+ui-notification-clear-all = Clear all
+
 ## The on-screen display (volume, microphone, brightness)
 
 # Title of the on-screen display when the volume changes.

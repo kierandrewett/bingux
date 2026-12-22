@@ -130,6 +130,7 @@ ALLOWED: list[dict] = [
     },
 ]
 
+
 # Defects found and not fixed in this change, each with what is wrong and who owns
 # the code. They are listed on every run and do not fail it; the day one is fixed
 # its entry is reported as unused and goes. Same shape as ALLOWED.
@@ -208,7 +209,11 @@ KNOWN: list[dict] = [
         "Phone file chooser (taxonomy): the places button is 58 px wide, its name (w_flex, ellipsis) gets 5 px and runs under the chevron "
         "(files/places_view.rs PlacesMenu). Not fixed: hiding the name below a width did not change the finding (not understood).",
     ),
-    _known("tab-order", r"docs/bingux-ui.md#components", "Taxonomy status-page specimen: Tab goes from a control 2880 px down the page to the next docs link above it. Not diagnosed."),
+    _known(
+        "tab-order",
+        r"docs/bingux-ui.md#components",
+        "Taxonomy status-page specimen: Tab goes from a control 2880 px down the page to the next docs link above it. Not diagnosed.",
+    ),
     _known(
         "state-hover",
         r"IconButton “Back”|IconMenuButton “Main menu”|> Switch$",
@@ -333,11 +338,15 @@ def main() -> int:
     parser.add_argument("--rules", default="", help="comma-separated rule keys to report")
     parser.add_argument("--jobs", type=int, default=2, help="captures to run at once")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per capture run")
-    parser.add_argument("--job", default="", help="run only the captures whose name matches this regex (settings-sound-desktop, taxonomy-controls)")
+    parser.add_argument(
+        "--job",
+        default="",
+        help="run only the captures whose name matches this regex (settings-sound-desktop, taxonomy-controls)",
+    )
     parser.add_argument(
         "--taxonomy-pages",
         default="",
-        help="only these taxonomy pages (`containers/desktop-surfaces`, comma-separated), one capture run each, instead of the categories",
+        help="comma-separated taxonomy pages as `category/page` (foundations/desktop,controls/desktop-bar): sweep only these, one process each",
     )
     parser.add_argument("--json", help="write every finding to this file")
     parser.add_argument("--keep", help="keep captures and logs in this directory")
@@ -361,8 +370,14 @@ def main() -> int:
     if args.fixtures:
         return subprocess.run(
             [
-                "cargo", "test", "--features", "testing", "--manifest-path", str(ROOT / "crates" / "ui" / "Cargo.toml"),
-                "--lib", "state_checks",
+                "cargo",
+                "test",
+                "--features",
+                "testing",
+                "--manifest-path",
+                str(ROOT / "crates" / "ui" / "Cargo.toml"),
+                "--lib",
+                "state_checks",
             ],
             env=dict(os.environ, CARGO_TARGET_DIR=str(lint.TARGET)),
         ).returncode
@@ -399,10 +414,7 @@ def main() -> int:
     workdir.mkdir(parents=True, exist_ok=True)
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        futures = [
-            pool.submit(run, job, workdir, args.timeout, env)
-            for job in jobs
-        ]
+        futures = [pool.submit(run, job, workdir, args.timeout, env) for job in jobs]
         for future in concurrent.futures.as_completed(futures):
             result = future.result()
             results.append(result)

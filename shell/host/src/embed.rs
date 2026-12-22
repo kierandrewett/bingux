@@ -20,29 +20,32 @@ use bingux_ui::embed::{
     PopupBackend, PopupEvent, Rect as UiRect, ScrollPhase, ScrollUnit, Token, resolve_popup,
 };
 
+use crate::blur::Blur;
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
 use crate::follow;
-use crate::look::{Caps, Look};
+use crate::look::{Border, Caps, Look, Shadow};
 use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
-use crate::stage::{Nid, OutputInfo};
+use crate::stage::{Nid, OutputInfo, Rgba};
 
 /// How many units of the compositor's scroll value are one wheel notch (libinput's 15 per click).
 const SCROLL_PER_NOTCH: f64 = 15.0;
-
-/// How long a new root is given to get its icons and fonts into frame one.
-const SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long a popup root is kept after its menu closed, for the next time the menu opens.
 const KEEP: Duration = Duration::from_secs(60);
 
 /// How many popup roots are kept at most (one per menu that was opened lately).
 const KEEP_AT_MOST: usize = 4;
-/// The root hears the primary button only.
-fn ui_button(button: Button) -> Option<PointerButton> {
-    matches!(button, Button::Left).then_some(PointerButton::Left)
+/// The root hears the primary button, and the others only when its content was told to forward them.
+fn ui_button(button: Button, secondary: bool) -> Option<PointerButton> {
+    match button {
+        Button::Left => Some(PointerButton::Left),
+        Button::Right if secondary => Some(PointerButton::Right),
+        Button::Middle if secondary => Some(PointerButton::Middle),
+        _ => None,
+    }
 }
 
 fn ui_modifiers(modifiers: Modifiers) -> UiModifiers {
@@ -51,6 +54,66 @@ fn ui_modifiers(modifiers: Modifiers) -> UiModifiers {
         ctrl: modifiers.ctrl,
         alt: modifiers.alt,
         logo: modifiers.logo,
+    }
+}
+
+/// How much of a shadow token's opacity the compositor's node shadow needs to look like the QML's `RectangularShadow`
+/// (`PopupShadow.qml`) for the same layer. The two renderers read the same numbers differently: the node shadow is stronger and
+/// wider than Qt's, so a layer taken as listed draws too dark and too far out.
+///
+/// Measured on a gles session with the reference wallpaper: the luminance profile under the empty search card's bottom edge, 4 to 95
+/// px out, against the reference session's (the backdrop is 36). The layers as listed gave a squared error of 626 (11 at the edge,
+/// the reference 18); opacity x 0.55 with blur x 0.6 gave 15.7, and the other pairs of a sweep gave 18 to 55 or worse.
+pub const SHADOW_OPACITY: f32 = 0.55;
+/// How much of a shadow token's blur radius the node shadow takes: see [`SHADOW_OPACITY`].
+pub const SHADOW_BLUR: f64 = 0.6;
+
+/// The node shadow that draws a shadow token's layer as the QML does: the one place the host turns a token (`POPUP_SHADOW`, the
+/// layers of `PopupShadow.qml`) into the compositor's parameters, so every surface that takes its shadow from the token gets the
+/// conversion ([`SHADOW_OPACITY`], [`SHADOW_BLUR`]) and none repeats it. Offsets and spread are the same in both renderers.
+pub fn token_shadow(layer: &bingux_ui::style::desktop::ShadowLayer) -> Shadow {
+    Shadow {
+        offset_x: f64::from(layer.x),
+        offset_y: f64::from(layer.y),
+        blur: f64::from(layer.blur) * SHADOW_BLUR,
+        spread: f64::from(layer.spread),
+        colour: Rgba::new(
+            0,
+            0,
+            0,
+            (layer.opacity * SHADOW_OPACITY * 255.0).round() as u8,
+        ),
+        inset: false,
+    }
+}
+
+/// The look a card of `chrome` has as node effects: its corner radius, the inner outline over the backdrop, the black stroke
+/// outside it, the shadow layers ([`token_shadow`]) and the blur, each only when the chrome has it (a flat chrome has no shadow and
+/// no blur). The buffer stays tight to the card and the tree paints only the fill, as [`ChromeDraw::Host`] says.
+///
+/// [`ChromeDraw::Host`]: bingux_ui::desktop::ChromeDraw::Host
+pub fn chrome_look(chrome: &bingux_ui::desktop::PopupChrome) -> Look {
+    let colour = |c: [u8; 4]| Rgba::new(c[0], c[1], c[2], c[3]);
+    let mut borders = vec![Border {
+        width: 1.0,
+        offset: 0.0,
+        colour: colour(chrome.outline),
+        inset: true,
+    }];
+    if chrome.outer_outline[3] > 0 {
+        borders.push(Border {
+            width: 1.0,
+            offset: 0.0,
+            colour: colour(chrome.outer_outline),
+            inset: false,
+        });
+    }
+    Look {
+        radius: f64::from(chrome.radius),
+        background: None,
+        shadows: chrome.shadows.iter().map(token_shadow).collect(),
+        borders,
+        blur: chrome.blur.then(Blur::default),
     }
 }
 
@@ -101,6 +164,8 @@ pub struct EmbedContent {
     painted: Vec<u8>,
     /// What a kept root painted when it was kept: its first frame is this again if the tree shows the same.
     restore: Option<Vec<u8>>,
+    /// Whether the right and middle buttons reach the root (a bar's tray item answers them).
+    secondary: bool,
     /// The backend whose pool this content keeps tidy (a surface's content: it is ticked when a kept root has idled too long).
     popups: Option<EmbedPopups>,
     /// How the root looks now, when it has an appearance of its own: a popup's root reads its opener's.
@@ -110,8 +175,9 @@ pub struct EmbedContent {
 }
 
 impl EmbedContent {
-    /// A root of `app` at `size` logical pixels and `scale`. Reads the interface font the first time in a process, and waits
-    /// a moment for what a first frame needs: call it at start-up, not in a frame.
+    /// A root of `app` at `size` logical pixels and `scale`. Reads the interface font the first time in a process. It returns
+    /// at once: every native plugin shares one thread, so nothing here may sleep. What a first frame waits for (icons rasterised
+    /// on a worker, a font load) arrives later and wakes the shell through the content's waker, which paints the next frame.
     pub fn new<E: bingux_ui::embed::view::IntoElement>(
         app: impl Fn() -> E + 'static,
         size: (f32, f32),
@@ -120,8 +186,7 @@ impl EmbedContent {
     ) -> Self {
         let seen = follow::generation();
         let appearance = follow::overlay(appearance);
-        let mut root = EmbedRoot::new(app, size, scale, appearance.clone());
-        root.settle(SETTLE);
+        let root = EmbedRoot::new(app, size, scale, appearance.clone());
         let mut content = Self::from_root(root);
         content.appearance = Some(appearance);
         content.seen = seen;
@@ -136,6 +201,7 @@ impl EmbedContent {
             pool: Weak::new(),
             painted: Vec::new(),
             restore: None,
+            secondary: false,
             popups: None,
             appearance: None,
             seen: follow::generation(),
@@ -167,6 +233,12 @@ impl EmbedContent {
         if let Some(popups) = &self.popups {
             popups.inner.pool.borrow_mut().clear();
         }
+    }
+
+    /// Lets the root hear the right and middle buttons too. Components that answer only the primary button ignore them; a
+    /// root that has none that act on them is better left without, as a menu is.
+    pub fn forward_secondary_buttons(&mut self, forward: bool) {
+        self.secondary = forward;
     }
 
     /// The root's id, which the popups it opens name it by ([`Parent::Window`]).
@@ -212,7 +284,7 @@ impl Content for EmbedContent {
                 button,
                 pressed,
             } => {
-                let Some(button) = ui_button(*button) else {
+                let Some(button) = ui_button(*button, self.secondary) else {
                     return;
                 };
                 let (x, y) = (*x as f32, *y as f32);
@@ -423,9 +495,13 @@ impl EmbedPopups {
         );
     }
 
-    /// Forgets a root that is gone.
+    /// Forgets a root that is gone, and the popup roots kept for its menus.
     pub fn unbind(&self, root_id: u64) {
         self.inner.roots.borrow_mut().remove(&root_id);
+        self.inner
+            .pool
+            .borrow_mut()
+            .retain(|kept| kept.root.opener() != Some(root_id));
     }
 
     /// The popups asked for and not closed, for the tests.
@@ -472,7 +548,7 @@ impl Inner {
             pool.clear();
             return;
         }
-        pool.retain(|kept| now.duration_since(kept.since) < KEEP);
+        pool.retain(|kept| now.duration_since(kept.since) < KEEP && !kept.root.orphaned());
     }
 
     /// When the oldest kept root is due to go.
@@ -492,6 +568,13 @@ impl Inner {
     ) -> Option<(PopupSpec, Box<dyn Content>)> {
         let notify = request.notifier();
         let parent = request.parent();
+        // The root that asked has gone since: its state is what the card reads, and nobody is left to hear of the popup.
+        if request
+            .window()
+            .is_some_and(|window| !EmbedRoot::exists(window))
+        {
+            return None;
+        }
         let (root_id, origin, parent_popup) = match parent {
             Parent::Window(id) => {
                 let roots = self.roots.borrow();
@@ -507,7 +590,9 @@ impl Inner {
         let (node, output) = {
             let roots = self.roots.borrow();
             let info = roots.get(&root_id)?;
-            (info.node, info.output.clone())
+            // The output as it is now: a mode change after the root was made moves the edges a popup is kept inside.
+            let live = self.handle.output(&info.output.connector);
+            (info.node, live.unwrap_or_else(|| info.output.clone()))
         };
         let bounds = UiRect {
             x: output.x as f32,
@@ -548,6 +633,7 @@ impl Inner {
                 move || notify(PopupEvent::Ready)
             })),
             on_dismiss: Some(Rc::new(move || notify(PopupEvent::Dismissed))),
+            ..Hooks::default()
         };
         let mut popup = EmbedContent::from_root(root);
         popup.restore = restore;
@@ -624,5 +710,217 @@ impl PopupBackend for EmbedPopups {
         if let Some(info) = info {
             self.inner.handle.close_popup(info.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use bingux_ui::desktop::PopupChrome;
+    use bingux_ui::embed::view::{
+        ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, Size, rect,
+    };
+    use bingux_ui::embed::{Adjust, Edge, Insets, PopupRequest};
+    use bingux_ui::style::desktop::POPUP_SHADOW;
+
+    use super::*;
+
+    fn dark_tokens(flat: bool) -> bingux_ui::theme::Tokens {
+        let tokens =
+            bingux_ui::theme::Tokens::new("blue", bingux_ui::theme::Scheme::PreferDark, false);
+        if flat {
+            tokens.flat_desktop()
+        } else {
+            tokens.desktop()
+        }
+    }
+
+    #[test]
+    fn a_shadow_token_layer_is_drawn_at_the_strength_qt_draws_it() {
+        // `POPUP_SHADOW`'s first layer: 0, 18, blur 64, spread 8, opacity 0.38.
+        let shadow = token_shadow(&POPUP_SHADOW[0]);
+        assert_eq!(
+            (shadow.offset_x, shadow.offset_y, shadow.spread),
+            (0.0, 18.0, 8.0)
+        );
+        assert!(
+            (shadow.blur - 64.0 * SHADOW_BLUR).abs() < 1e-9,
+            "the blur is scaled: {shadow:?}"
+        );
+        assert_eq!(shadow.colour, Rgba::new(0, 0, 0, 53), "0.38 x 0.55 of 255");
+        assert!(!shadow.inset);
+    }
+
+    #[test]
+    fn every_card_that_takes_the_popup_shadow_from_the_token_gets_the_conversion() {
+        let expected: Vec<Shadow> = POPUP_SHADOW.iter().map(token_shadow).collect();
+        let tokens = dark_tokens(false);
+        for chrome in [PopupChrome::of(&tokens), PopupChrome::overlay(&tokens)] {
+            assert_eq!(chrome_look(&chrome).shadows, expected);
+        }
+    }
+
+    #[test]
+    fn a_flat_card_has_no_shadow_and_no_blur() {
+        let look = chrome_look(&PopupChrome::of(&dark_tokens(true)));
+        assert!(look.shadows.is_empty());
+        assert!(look.blur.is_none());
+    }
+
+    const OUTPUT: UiRect = UiRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1024.0,
+        height: 768.0,
+    };
+
+    /// The room a shell with a bar on top and a dock below keeps: what `DeskMenuAt::request` asks for.
+    const SAFE_ROOM: Insets = Insets {
+        left: 8.0,
+        top: 40.0,
+        right: 8.0,
+        bottom: 112.0,
+    };
+
+    /// A menu at a point, as `DeskMenuAt::Point` asks for it: 1 px clear of the point on whichever side has room.
+    fn menu_at(point: (f32, f32), keep_clear: Insets, adjust: Adjust) -> PopupRequest {
+        PopupRequest {
+            anchor: UiRect {
+                x: point.0 - 1.0,
+                y: point.1 - 1.0,
+                width: 2.0,
+                height: 2.0,
+            },
+            edge: Edge::BottomRight,
+            gravity: Edge::BottomRight,
+            adjust,
+            size: (220.0, 275.0),
+            keep_clear,
+        }
+    }
+
+    fn card(request: &PopupRequest) -> (f32, f32) {
+        let card = resolve_popup(request, (0.0, 0.0), OUTPUT);
+        (card.x, card.y)
+    }
+
+    #[test]
+    fn the_room_a_request_keeps_clear_is_applied_once() {
+        // Under the bar the card is slid to the bar's edge, not 40 px further; at the side, to 8 px, not 16.
+        let request = menu_at((100.0, 14.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (101.0, 40.0));
+        let request = menu_at((2.0, 60.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (8.0, 61.0));
+    }
+
+    #[test]
+    fn a_request_that_keeps_nothing_clear_gets_no_room_from_the_host() {
+        let request = menu_at((100.0, 14.0), Insets::NONE, Adjust::ALL);
+        assert_eq!(card(&request), (101.0, 15.0));
+    }
+
+    #[test]
+    fn a_flip_tests_the_outputs_edge_and_the_slide_then_keeps_the_room() {
+        // At 1000 px there is no room right of the point on a 1024 px output: the card goes to its left, 1 px clear.
+        let request = menu_at((1000.0, 300.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (779.0, 301.0));
+        // At 700 px there is no room below the point: the card goes above it, then up to the dock's room.
+        let request = menu_at((100.0, 700.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (101.0, 381.0));
+        // At 450 px the card fits the output but runs into the dock's room: it slides up and does not flip.
+        let request = menu_at((100.0, 450.0), SAFE_ROOM, Adjust::ALL);
+        assert_eq!(card(&request), (101.0, 381.0));
+    }
+
+    #[test]
+    fn a_request_that_does_not_flip_only_slides() {
+        let slide = Adjust {
+            flip_x: false,
+            flip_y: false,
+            slide_x: true,
+            slide_y: true,
+        };
+        let request = menu_at((1000.0, 300.0), SAFE_ROOM, slide);
+        assert_eq!(card(&request), (796.0, 301.0));
+    }
+
+    /// A root whose tree never goes quiet (a spinner turns for ever) is made without sleeping: every native plugin shares one
+    /// thread, so a plugin that waited for its first frame to settle would hold up the turns of all the others. It used to wait
+    /// 200 ms.
+    #[test]
+    fn making_a_root_that_never_goes_quiet_does_not_sleep_the_plugin_thread() {
+        use bingux_ui::embed::view::{ChildrenExt, rect};
+        use bingux_ui::prelude::{SpinnerSize, spinner};
+        // The first root of a process reads the interface font: that is a cold cost, not the wait this test is about.
+        drop(EmbedContent::new(
+            rect,
+            (10.0, 10.0),
+            1.0,
+            Appearance::default(),
+        ));
+        let started = std::time::Instant::now();
+        let content = EmbedContent::new(
+            || rect().child(spinner(SpinnerSize::Large)),
+            (200.0, 100.0),
+            1.0,
+            Appearance::default(),
+        );
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(100),
+            "a root was made in {took:?}: it must not wait for a first frame to settle"
+        );
+        drop(content);
+    }
+
+    /// The buttons a root heard, by the name freya gives them.
+    fn heard(secondary: bool, pressed: &[Button]) -> Vec<String> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&log);
+        let mut content = EmbedContent::new(
+            move || {
+                let sink = Rc::clone(&sink);
+                rect()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .on_pointer_down(move |event: Event<PointerEventData>| {
+                        sink.borrow_mut()
+                            .push(format!("{:?}", event.data().button()));
+                    })
+                    .into_element()
+            },
+            (100.0, 100.0),
+            1.0,
+            Appearance::default(),
+        );
+        content.forward_secondary_buttons(secondary);
+        let caps = Caps::default();
+        content.resize(100.0, 100.0, 1.0, &caps);
+        let mut frame = Frame::new(100, 100);
+        content.render(&mut frame);
+        for button in pressed {
+            content.input(&Input::PointerMove { x: 50.0, y: 50.0 });
+            content.input(&Input::PointerButton {
+                x: 50.0,
+                y: 50.0,
+                button: *button,
+                pressed: true,
+            });
+            content.tick(Instant::now());
+        }
+        log.borrow().clone()
+    }
+
+    #[test]
+    fn a_root_that_asks_for_them_hears_the_right_and_middle_buttons() {
+        let heard = heard(true, &[Button::Left, Button::Right, Button::Middle]);
+        assert_eq!(heard, ["Some(Left)", "Some(Right)", "Some(Middle)"]);
+    }
+
+    #[test]
+    fn a_root_that_does_not_ask_hears_the_primary_button_only() {
+        let heard = heard(false, &[Button::Left, Button::Right, Button::Middle]);
+        assert_eq!(heard, ["Some(Left)"]);
     }
 }

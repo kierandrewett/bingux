@@ -40,6 +40,13 @@ struct Seen {
     damage: Option<Vec<[u32; 4]>>,
     /// A frame is due at this time without any input.
     due: Option<Instant>,
+    /// The next render burns this much CPU time first, as a slow paint would.
+    spin: Option<Duration>,
+    /// Each time the content was told where its node is: the node, the output's connector, the node's origin, the number of
+    /// paints so far.
+    attached: Vec<(Nid, String, (f64, f64), usize)>,
+    /// The next tick panics.
+    panic_in_tick: bool,
 }
 
 struct Probe {
@@ -81,7 +88,12 @@ impl Content for Probe {
     }
 
     fn tick(&mut self, _now: Instant) {
-        self.seen.borrow_mut().ticks += 1;
+        let panic = {
+            let mut seen = self.seen.borrow_mut();
+            seen.ticks += 1;
+            std::mem::take(&mut seen.panic_in_tick)
+        };
+        assert!(!panic, "the probe was told to panic in its tick");
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -91,6 +103,12 @@ impl Content for Probe {
     fn render(&mut self, frame: &mut Frame) -> Damage {
         let mut seen = self.seen.borrow_mut();
         seen.renders += 1;
+        if let Some(spin) = seen.spin.take() {
+            let until = Instant::now() + spin;
+            while Instant::now() < until {
+                std::hint::spin_loop();
+            }
+        }
         for pixel in frame.rows_mut().as_chunks_mut::<4>().0 {
             *pixel = [40, 40, 40, 255];
         }
@@ -118,6 +136,17 @@ impl Content for Probe {
             .borrow_mut()
             .ended
             .push((property.to_owned(), completed));
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        let mut seen = self.seen.borrow_mut();
+        let renders = seen.renders;
+        seen.attached.push((
+            attach.node,
+            attach.output.connector.clone(),
+            attach.origin,
+            renders,
+        ));
     }
 }
 
@@ -925,6 +954,69 @@ fn a_popup_is_a_node_over_an_outside_click_catcher_at_the_overlay_band() {
 }
 
 #[test]
+fn a_card_that_takes_no_input_lets_the_pointer_through_and_one_that_does_not_ask_takes_it() {
+    for (input, expected) in [(false, Some(false)), (true, None)] {
+        let mut popups = with_popup(move || {
+            let mut spec = plain_popup();
+            spec.free = true;
+            spec.input = input;
+            spec
+        });
+        let (_, node) = popups.open();
+        let got = popups.rig.comp.value(node.0, "input");
+        match expected {
+            Some(false) => assert!(
+                matches!(got, Some(MirrorValue::Bool(false))),
+                "input off: {got:?}"
+            ),
+            _ => assert!(
+                !matches!(got, Some(MirrorValue::Bool(false))),
+                "input on: {got:?}"
+            ),
+        }
+        assert_eq!(popups.rig.warnings(), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn the_layer_of_free_cards_takes_no_pointer_so_the_pointer_reaches_what_is_under_and_beside_a_card()
+{
+    // The layer covers the whole output. The pick skips a node whose `input` is off and still tests its children, so with the
+    // layer's own input off a card that asks for none is the only thing in it that could take the pointer, and it takes none
+    // either; a card that asks for input is still hit on its own rectangle.
+    for card_input in [false, true] {
+        let mut popups = with_popup(move || {
+            let mut spec = plain_popup();
+            spec.free = true;
+            spec.input = card_input;
+            spec
+        });
+        let (_, node) = popups.open();
+        let rig = &popups.rig;
+        let layer = rig.comp.named("bingux-cards DP-1").expect("the card layer");
+        assert_eq!(
+            rect_of(rig, Nid(layer)),
+            (0.0, 0.0, 1920.0, 1080.0),
+            "the layer covers the output"
+        );
+        assert!(
+            matches!(
+                rig.comp.value(layer, "input"),
+                Some(MirrorValue::Bool(false))
+            ),
+            "the layer takes no pointer: {:?}",
+            rig.comp.value(layer, "input")
+        );
+        assert_eq!(rig.comp.parent_of(node.0), Some(layer));
+        assert!(
+            rig.comp.named("bingux-popups-catcher DP-1").is_none(),
+            "no catcher: a click beside a card goes through"
+        );
+        assert_eq!(rig.warnings(), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn a_popup_takes_the_keyboard_and_escape_gives_it_back() {
     let mut popups = with_popup(plain_popup);
     let (_, node) = popups.open();
@@ -1240,6 +1332,73 @@ fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_
 }
 
 #[test]
+fn a_popup_that_opens_whole_and_has_no_fade_out_closes_at_once() {
+    // A switcher under reduced motion: no time to open, none to leave. The compositor takes no zero-second animation, so the
+    // popup is removed in the turn that closes it and no fade is asked for.
+    let motion = PopupMotion {
+        seconds: 0.0,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: Some((0.0, Curve::OutCubic)),
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    rig.comp.clear_sent();
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    assert!(
+        timed_sets(rig, node, "opacity").is_empty(),
+        "no fade is asked for"
+    );
+    assert!(!rig.comp.exists(node.0), "it is gone in the same turn");
+}
+
+#[test]
+fn the_layer_of_the_last_popup_is_destroyed_whole_so_that_no_late_report_can_name_the_next_layers_node()
+ {
+    // The compositor gives the ids of destroyed nodes to the nodes made next, and it reports a child that left with its parent
+    // only later. A catcher destroyed only with its group would be reported gone after the next popup's layer had taken its
+    // id, and the host would close that layer's popups: a history opened again just after it closed never heard Escape. So the
+    // host destroys the catcher itself, which makes the stage forget it, and then the group.
+    let motion = PopupMotion {
+        seconds: 0.0,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: Some((0.0, Curve::OutCubic)),
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (id, _) = popups.open();
+    let rig = &mut popups.rig;
+    let catcher = rig.node("bingux-popups-catcher DP-1");
+    let group = rig.node("bingux-popups DP-1");
+    rig.comp.clear_sent();
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    let destroyed: Vec<u64> = rig
+        .comp
+        .ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            TxOp::Destroy { node } => Some(node),
+            _ => None,
+        })
+        .collect();
+    let at = |node: Nid| destroyed.iter().position(|destroyed| *destroyed == node.0);
+    assert!(
+        at(catcher).is_some() && at(group).is_some(),
+        "both the catcher and the group were destroyed by the host: {destroyed:?}"
+    );
+    assert!(at(catcher) < at(group), "the catcher first");
+}
+
+#[test]
 fn a_closing_popup_is_removed_at_its_deadline_if_the_compositor_never_says_it_ended() {
     let motion = PopupMotion {
         seconds: 0.1,
@@ -1329,6 +1488,62 @@ fn closing_a_popup_closes_the_popups_opened_from_it() {
     rig.turn();
     assert!(!rig.comp.exists(parent_node.0));
     assert_eq!(rig.stage().focus(), Some(Nid(popups.window)));
+}
+
+#[test]
+fn a_request_queued_outside_a_turn_asks_for_one_turn() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&asked);
+    rig.shell.set_notify(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    rig.start();
+    rig.turn();
+    let handle = rig.shell.handle();
+    // A timer callback opens a popup and resizes it: the plugin thread is asked once, and the popup appears on that turn.
+    let id = handle.open_popup(
+        PopupSpec::new("menu", Rect::new(10.0, 10.0, 50.0, 20.0), (100.0, 100.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    handle.resize_popup(id, (120.0, 100.0));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    rig.turn();
+    assert!(rig.shell.popup_node(id).is_some(), "the popup opened");
+    handle.close_popup(id);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "and a later request asks again"
+    );
+}
+
+#[test]
+fn a_popup_content_is_told_where_its_node_is_once_before_its_first_paint() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let id = rig.shell.handle().open_popup(
+        PopupSpec::new("menu", Rect::new(40.0, 30.0, 50.0, 20.0), (100.0, 100.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    rig.start();
+    rig.turn();
+    let node = rig.shell.popup_node(id).expect("the popup's node");
+    {
+        let seen = seen.borrow();
+        assert_eq!(seen.attached.len(), 1, "told once: {:?}", seen.attached);
+        let (told, connector, origin, paints) = &seen.attached[0];
+        assert_eq!(*told, node, "the popup's own buffer node");
+        assert_eq!(connector, "DP-1");
+        let (x, y, _, _) = rect_of(&rig, node);
+        assert_eq!(*origin, (x, y), "where its node's top left is");
+        assert_eq!(*paints, 0, "before the first paint");
+        assert!(seen.renders > 0, "and then it painted");
+    }
+    rig.advance(Duration::from_millis(100));
+    assert_eq!(seen.borrow().attached.len(), 1, "never told again");
+    assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
 #[test]
@@ -1497,6 +1712,89 @@ fn a_content_woken_from_another_thread_is_ticked_without_any_input() {
 }
 
 #[test]
+fn a_panic_in_a_contents_turn_leaves_the_shell_able_to_ask_for_the_next_turn() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&asked);
+    rig.shell.set_notify(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    let handle = rig.shell.handle();
+
+    // A callback of a plugin asks for a repaint; the turn that serves it panics in the content, as a plugin's callback may.
+    seen.borrow_mut().panic_in_tick = true;
+    handle.repaint(bar);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "the first ask reached the plugin thread"
+    );
+    let now = rig.now;
+    let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rig.shell.pump(now)));
+    assert!(
+        turn.is_err(),
+        "the panic left the turn (the compositor's callback guard catches it)"
+    );
+
+    handle.repaint(bar);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "a request queued after the panic asks for a turn again: the turn that panicked cleared the flag of the ask"
+    );
+    rig.turn();
+    assert!(seen.borrow().renders > 0, "and the next turn runs");
+}
+
+#[test]
+fn a_thread_started_before_the_shell_wakes_it_and_the_handler_runs_on_the_next_turn() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    let late = bingux_shell_host::LateWaker::new();
+    // Before it is bound a wake is not an error, and asks for nothing.
+    late.wake();
+    let woken = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&woken);
+    rig.shell.set_notify(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    let ran = Rc::new(RefCell::new(0usize));
+    let count = Rc::clone(&ran);
+    rig.shell.on_wake(move || *count.borrow_mut() += 1);
+    rig.shell.bind(&late);
+    rig.start();
+    rig.turn();
+    assert_eq!(
+        *ran.borrow(),
+        0,
+        "a turn nobody asked for does not run the handler"
+    );
+
+    let from_worker = late.clone();
+    std::thread::spawn(move || {
+        from_worker.wake();
+        from_worker.wake();
+    })
+    .join()
+    .expect("the thread ends");
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        1,
+        "the plugin thread is asked once"
+    );
+    rig.turn();
+    assert_eq!(*ran.borrow(), 1, "the handler ran once on that turn");
+    rig.turn();
+    assert_eq!(*ran.borrow(), 1, "and not again on the next");
+}
+
+#[test]
 fn an_output_with_no_size_gets_no_node_and_no_warning() {
     let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 0.0, 0.0), 1.0)]);
     let seen = Rc::new(RefCell::new(Seen::default()));
@@ -1508,6 +1806,25 @@ fn an_output_with_no_size_gets_no_node_and_no_warning() {
             .borrow()
             .iter()
             .all(|(level, _)| *level != Level::Warn)
+    );
+}
+
+// ---- the cost of a turn ------------------------------------------------------------------------------------------------
+
+#[test]
+fn an_idle_turn_is_never_logged() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let before = rig.logs.borrow().len();
+    for _ in 0..5 {
+        rig.turn();
+    }
+    assert_eq!(
+        rig.logs.borrow().len(),
+        before,
+        "nothing is logged by turns that did nothing"
     );
 }
 
@@ -1564,6 +1881,7 @@ fn backed() -> Backed {
                     spec.hooks = bingux_shell_host::Hooks {
                         on_open: Some(Rc::new(move || on_open.borrow_mut().push("open"))),
                         on_dismiss: Some(Rc::new(move || on_dismiss.borrow_mut().push("dismiss"))),
+                        ..bingux_shell_host::Hooks::default()
                     };
                     Some((spec, Box::new(Probe::new(&popup_seen)) as Box<dyn Content>))
                 });
@@ -1681,4 +1999,382 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
     drop(seen);
     let written = picture(&mut backed.rig, node);
     assert_eq!((written.width, written.height), (260, 180));
+}
+
+fn free_card() -> PopupSpec {
+    let mut spec = PopupSpec::new(
+        "card",
+        Rect::new(1500.0, 40.0, 384.0, 100.0),
+        (384.0, 100.0),
+    );
+    spec.rect = Some(Rect::new(1500.0, 40.0, 384.0, 100.0));
+    spec.free = true;
+    spec.keyboard = false;
+    spec.close_on_escape = false;
+    spec
+}
+
+#[test]
+fn a_free_card_has_no_catcher_takes_no_keyboard_and_survives_close_all() {
+    let mut popups = with_popup(free_card);
+    let (id, _) = popups.open();
+    let rig = &mut popups.rig;
+    assert!(
+        rig.comp.named("bingux-popups-catcher DP-1").is_none(),
+        "no catcher under a free card"
+    );
+    assert!(
+        rig.comp.named("bingux-cards DP-1").is_some(),
+        "it has a group of its own"
+    );
+    rig.shell.close_all_popups(rig.now);
+    rig.turn();
+    assert!(
+        rig.shell.open_popups().contains(&id),
+        "close_all_popups leaves a free card"
+    );
+    rig.shell.close_popup(id, rig.now);
+    rig.turn();
+    assert!(
+        rig.comp.named("bingux-cards DP-1").is_none(),
+        "the group goes with the last card"
+    );
+}
+
+#[test]
+fn a_free_card_that_asks_for_the_keyboard_has_it_with_no_catcher_and_gives_it_back() {
+    // A dialog that the desktop stays usable beside: the keyboard is the card's while it is up, nothing catches a click outside.
+    let mut popups = with_popup(|| PopupSpec {
+        keyboard: true,
+        ..free_card()
+    });
+    let (id, node) = popups.open();
+    let window = popups.window;
+    let rig = &mut popups.rig;
+    assert_eq!(rig.stage().focus(), Some(node), "the card has the keyboard");
+    assert!(
+        rig.comp.named("bingux-popups-catcher DP-1").is_none(),
+        "and still no catcher under it"
+    );
+    rig.shell.close_popup(id, rig.now);
+    rig.turn();
+    assert_eq!(
+        rig.stage().focus(),
+        Some(Nid(window)),
+        "the window that had the keyboard has it again"
+    );
+}
+
+#[test]
+fn a_free_card_is_moved_by_id_in_global_pixels() {
+    let mut popups = with_popup(free_card);
+    let (id, node) = popups.open();
+    popups.rig.shell.handle().set_popup_number(id, "x", 1600.0);
+    popups.rig.turn();
+    assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.x), Some(1600.0));
+    assert_eq!(popups.rig.stage().number(node, "x"), 1600.0);
+}
+
+fn clipped_card() -> PopupSpec {
+    let mut spec = free_card();
+    spec.clip = Some(Rect::new(1524.0, 40.0, 396.0, 300.0));
+    spec
+}
+
+#[test]
+fn a_clipped_card_sits_in_a_clipping_group_and_is_still_placed_in_global_pixels() {
+    let mut popups = with_popup(clipped_card);
+    let (id, node) = popups.open();
+    let group = Nid(popups
+        .rig
+        .comp
+        .named(&format!("card#{} clip", id.0))
+        .expect("a group of its own"));
+    assert_eq!(
+        rect_of(&popups.rig, group),
+        (1524.0, 40.0, 396.0, 300.0),
+        "the group is the clip"
+    );
+    assert_eq!(
+        popups.rig.comp.value(group.0, "clip"),
+        Some(MirrorValue::Bool(true))
+    );
+    assert_eq!(
+        popups.rig.stage().number(node, "x"),
+        1500.0 - 1524.0,
+        "the card's place is the group's"
+    );
+    popups.rig.shell.handle().set_popup_number(id, "y", 60.0);
+    popups.rig.turn();
+    assert_eq!(popups.rig.stage().number(node, "y"), 60.0 - 40.0);
+    assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.y), Some(60.0));
+}
+
+#[test]
+fn a_clip_that_only_changes_size_leaves_the_card_and_one_that_moves_writes_it_again() {
+    let mut popups = with_popup(clipped_card);
+    let (id, node) = popups.open();
+    let group = Nid(popups
+        .rig
+        .comp
+        .named(&format!("card#{} clip", id.0))
+        .expect("a group of its own"));
+    let handle = popups.rig.shell.handle();
+    handle.set_popup_clip(id, Rect::new(1524.0, 40.0, 396.0, 120.0));
+    popups.rig.turn();
+    assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 120.0));
+    assert_eq!(popups.rig.stage().number(node, "x"), -24.0);
+    handle.set_popup_clip(id, Rect::new(1500.0, 30.0, 420.0, 120.0));
+    popups.rig.turn();
+    assert_eq!(popups.rig.stage().number(node, "x"), 0.0);
+    assert_eq!(popups.rig.stage().number(node, "y"), 10.0);
+}
+
+#[test]
+fn the_groups_of_free_cards_take_no_input_however_the_clip_and_the_place_change_after_they_open() {
+    // Gnoblin gives the topmost node under the pointer the hit, a group among them: a card's clip group that took input
+    // would hold the presses of every card drawn under it. Whatever the opener does to the clip and the place of a card
+    // after it opened, the groups stay out of the way and the card's own rectangle is where it is drawn.
+    let mut popups = with_popup(clipped_card);
+    let (id, node) = popups.open();
+    let group = Nid(popups
+        .rig
+        .comp
+        .named(&format!("card#{} clip", id.0))
+        .expect("a group of its own"));
+    let cards = popups
+        .rig
+        .comp
+        .named("bingux-cards DP-1")
+        .expect("the cards' group");
+    let handle = popups.rig.shell.handle();
+    handle.set_popup_clip(id, Rect::new(1524.0, 40.0, 396.0, 700.0));
+    handle.set_popup_number(id, "y", 300.0);
+    handle.resize_popup(id, (384.0, 148.0));
+    popups.rig.turn();
+    assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 700.0));
+    assert_eq!(
+        rect_of(&popups.rig, node),
+        (-24.0, 260.0, 384.0, 148.0),
+        "drawn where the opener put it, inside the clip"
+    );
+    for (what, group) in [
+        ("the card's clip group", group.0),
+        ("the cards' group", cards),
+    ] {
+        assert_eq!(
+            popups.rig.comp.value(group, "input"),
+            Some(MirrorValue::Bool(false)),
+            "{what} takes no input"
+        );
+    }
+}
+
+#[test]
+fn the_clipping_group_goes_with_its_card_and_every_free_group_clips_to_its_output() {
+    let mut popups = with_popup(clipped_card);
+    let (id, _) = popups.open();
+    let name = format!("card#{} clip", id.0);
+    let cards = popups
+        .rig
+        .comp
+        .named("bingux-cards DP-1")
+        .expect("the cards' group");
+    assert_eq!(
+        popups.rig.comp.value(cards, "clip"),
+        Some(MirrorValue::Bool(true)),
+        "a card never shows past its output"
+    );
+    popups.rig.shell.close_popup(id, popups.rig.now);
+    popups.rig.turn();
+    assert!(popups.rig.comp.named(&name).is_none());
+}
+
+// ---- nodes that leave the tree ----------------------------------------------------------------------------------------------
+
+/// Makes `node` owe a frame whose picture differs, as input or a wake would.
+fn owe_frame(rig: &mut Rig, seen: &Rc<RefCell<Seen>>, node: Nid) {
+    seen.borrow_mut().damage = Some(vec![[0, 0, 2, 2]]);
+    rig.shell.handle().repaint(node);
+}
+
+fn picture_warnings(rig: &Rig) -> usize {
+    rig.warnings()
+        .iter()
+        .filter(|line| line.contains("a picture could not be written"))
+        .count()
+}
+
+fn leaving_warnings(rig: &Rig) -> usize {
+    rig.warnings()
+        .iter()
+        .filter(|line| line.contains("left the tree"))
+        .count()
+}
+
+#[test]
+fn a_surface_whose_node_leaves_the_tree_is_made_again_once_and_the_old_node_is_never_written_to() {
+    // Both ways the shell can learn it: the stage says the node left, or it only refuses the first write as `no such node`.
+    for tells_gone in [true, false] {
+        let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+        if !tells_gone {
+            rig.stage().stop_telling_gone();
+        }
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+        rig.start();
+        rig.turn();
+        let old = rig.node("bar DP-1");
+        let resizes = seen.borrow().resizes.len();
+
+        rig.comp.destroy(old.0);
+        owe_frame(&mut rig, &seen, old);
+        rig.comp.clear_sent();
+        for _ in 0..120 {
+            rig.advance(FRAME);
+        }
+
+        let new = rig.node("bar DP-1");
+        assert_ne!(
+            new, old,
+            "(tells {tells_gone}) the surface has a node of its own again"
+        );
+        assert_eq!(
+            rig.stage().picture_writes(old),
+            0,
+            "(tells {tells_gone}) nothing is written to a node that is gone"
+        );
+        assert_eq!(
+            rig.stage().picture_writes(new),
+            1,
+            "(tells {tells_gone}) the new node got its picture once, and no frame since"
+        );
+        assert_eq!(
+            seen.borrow().resizes.len(),
+            resizes + 1,
+            "(tells {tells_gone}) one content was made for it"
+        );
+        assert_eq!(
+            picture_warnings(&rig),
+            0,
+            "(tells {tells_gone}) no warning per frame"
+        );
+        assert_eq!(
+            leaving_warnings(&rig),
+            1,
+            "(tells {tells_gone}) one line says it"
+        );
+        assert_eq!(
+            reserve_of(&rig, DP1),
+            [32.0, 0.0, 0.0, 0.0],
+            "(tells {tells_gone}) the room is still reserved"
+        );
+        assert_eq!(
+            rig.shell.next_wake(),
+            None,
+            "(tells {tells_gone}) the shell is idle"
+        );
+    }
+}
+
+#[test]
+fn a_popup_whose_node_leaves_the_tree_is_closed_and_the_old_node_is_never_written_to() {
+    for tells_gone in [true, false] {
+        let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+        if !tells_gone {
+            rig.stage().stop_telling_gone();
+        }
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        let id = rig
+            .shell
+            .handle()
+            .open_popup(plain_popup(), Box::new(Probe::new(&seen)));
+        rig.start();
+        rig.turn();
+        let node = rig.shell.popup_node(id).expect("the popup's node");
+
+        rig.comp.destroy(node.0);
+        owe_frame(&mut rig, &seen, node);
+        rig.comp.clear_sent();
+        for _ in 0..120 {
+            rig.advance(FRAME);
+        }
+
+        assert!(
+            rig.shell.open_popups().is_empty(),
+            "(tells {tells_gone}) a popup with no node is closed"
+        );
+        assert_eq!(
+            rig.stage().any_picture_writes(),
+            0,
+            "(tells {tells_gone}) nothing was written"
+        );
+        assert!(
+            rig.comp.named("bingux-popups DP-1").is_none(),
+            "(tells {tells_gone}) its layer goes with its last popup"
+        );
+        assert_eq!(
+            picture_warnings(&rig),
+            0,
+            "(tells {tells_gone}) no warning per frame"
+        );
+        assert_eq!(
+            leaving_warnings(&rig),
+            1,
+            "(tells {tells_gone}) one line says it"
+        );
+        assert_eq!(
+            rig.shell.next_wake(),
+            None,
+            "(tells {tells_gone}) the shell is idle"
+        );
+    }
+}
+
+#[test]
+fn the_node_the_popups_sit_in_leaves_the_tree_and_the_next_popup_gets_a_new_one() {
+    for free in [false, true] {
+        let mut popups = with_popup(move || {
+            let mut spec = plain_popup();
+            spec.free = free;
+            spec
+        });
+        let (id, node) = popups.open();
+        let group_name = if free {
+            "bingux-cards DP-1"
+        } else {
+            "bingux-popups DP-1"
+        };
+        let group = popups.rig.node(group_name);
+
+        popups.rig.comp.destroy(group.0);
+        popups.rig.comp.clear_sent();
+        popups.rig.turn();
+        popups.rig.advance(Duration::from_millis(31));
+        assert!(
+            popups.rig.shell.open_popups().is_empty(),
+            "(free {free}) the popups of a group that is gone are closed"
+        );
+        assert!(!popups.rig.comp.exists(node.0));
+        assert_eq!(
+            popups.rig.stage().any_picture_writes(),
+            0,
+            "(free {free}) nothing was written"
+        );
+        assert_eq!(picture_warnings(&popups.rig), 0);
+        let _ = id;
+
+        let (again, fresh) = popups.open();
+        let regroup = popups.rig.node(group_name);
+        assert_ne!(
+            regroup, group,
+            "(free {free}) the next popup sits in a group of its own"
+        );
+        assert_ne!(fresh, node);
+        assert!(popups.rig.shell.open_popups().contains(&again));
+        assert!(
+            popups.rig.stage().picture_writes(fresh) >= 1,
+            "(free {free}) and is drawn"
+        );
+    }
 }

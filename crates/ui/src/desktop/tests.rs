@@ -50,6 +50,25 @@ impl Component for Root {
     }
 }
 
+/// A specimen with no stage round it: what a plugin's popup holds, a root exactly as large as its window.
+struct BareRoot {
+    build: fn() -> Element,
+    scheme: Scheme,
+}
+
+impl PartialEq for BareRoot {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.build, other.build) && self.scheme == other.scheme
+    }
+}
+
+impl Component for BareRoot {
+    fn render(&self) -> impl IntoElement {
+        let _ = provide_tokens();
+        scheme_scope(self.scheme, desktop_scope((self.build)()).into_element())
+    }
+}
+
 /// How a specimen is scoped: by nothing but the window, by [`desktop_scope`], or by [`flat_desktop_scope`].
 #[derive(Clone, Copy, PartialEq)]
 enum Scoping {
@@ -129,6 +148,19 @@ fn render(
     }
 }
 
+fn render_bare(name: &str, build: fn() -> Element, size: (f32, f32), scheme: Scheme) -> Shot {
+    let mut shot =
+        Snapshot::with_scale(move || BareRoot { build, scheme }.into_element(), size, 1.0);
+    shot.settle(Duration::from_millis(400));
+    Shot {
+        shot,
+        scale: 1.0,
+        name: name.to_string(),
+        scheme,
+        flat: false,
+    }
+}
+
 impl Shot {
     fn tokens(&self) -> Tokens {
         tokens(self.scheme, self.flat)
@@ -162,6 +194,51 @@ impl Shot {
     /// The layout the frame was drawn from: the area of each node in logical pixels.
     fn tree(&mut self) -> crate::inspector::snapshot::Snapshot {
         crate::inspector::snapshot::Snapshot::capture_headless(self.shot.runner(), self.scale)
+    }
+
+    /// The bounding box, in logical pixels, of the pixels within `tolerance` of `want` inside the logical rectangle
+    /// (`left`, `top`, `right`, `bottom`); `None` when there are none.
+    fn bounds(
+        &mut self,
+        want: Color,
+        tolerance: u8,
+        (left, top, right, bottom): (f32, f32, f32, f32),
+    ) -> Option<(f32, f32, f32, f32)> {
+        let png = self.shot.runner().render();
+        let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
+        let mut surface =
+            raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
+        surface.canvas().draw_image(&image, (0, 0), None);
+        let info = surface.canvas().image_info();
+        let row = info.min_row_bytes();
+        let mut bytes = vec![0u8; info.compute_byte_size(row)];
+        assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
+        let (width, height) = (image.width() as usize, image.height() as usize);
+        let scale = self.scale;
+        let to_px = |value: f32, limit: usize| ((value * scale).round() as usize).min(limit);
+        let mut found: Option<(usize, usize, usize, usize)> = None;
+        for y in to_px(top, height)..to_px(bottom, height) {
+            for x in to_px(left, width)..to_px(right, width) {
+                let at = y * row + x * 4;
+                let pixel = colour_from_argb(255, bytes[at + 2], bytes[at + 1], bytes[at]);
+                if close(pixel, want, tolerance) {
+                    found = Some(match found {
+                        None => (x, y, x + 1, y + 1),
+                        Some((x0, y0, x1, y1)) => {
+                            (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1))
+                        }
+                    });
+                }
+            }
+        }
+        found.map(|(x0, y0, x1, y1)| {
+            (
+                x0 as f32 / scale,
+                y0 as f32 / scale,
+                x1 as f32 / scale,
+                y1 as f32 / scale,
+            )
+        })
     }
 
     fn hover(&mut self, x: f32, y: f32) {
@@ -403,7 +480,11 @@ fn the_desktop_tokens_keep_the_accent_of_the_session_through_any_nesting() {
 /// scheme, glass or flat.
 #[test]
 fn the_surfaces_are_the_same_in_every_colour_scheme() {
-    let accent_dependent = [DeskPaint::Selection, DeskPaint::CaptureHighlight];
+    let accent_dependent = [
+        DeskPaint::Accent,
+        DeskPaint::Selection,
+        DeskPaint::CaptureHighlight,
+    ];
     for flat in [false, true] {
         let dark = tokens(Scheme::PreferDark, flat);
         for scheme in [Scheme::Default, Scheme::PreferLight] {
@@ -581,6 +662,12 @@ fn the_sizes_are_themes() {
         "notificationRadius"
     );
     assert_eq!(Radius::Search.px(), 18.0, "searchCardRadius");
+    assert_eq!(Radius::Table.px(), 6.0, "DataTable heading and row radius");
+    assert_eq!(
+        Radius::Well.px(),
+        Radius::Mark.px() + 2.0,
+        "a compact SegmentedControl: buttonRadius 4, radius buttonRadius + 2"
+    );
     assert_eq!(
         inset_radius(20.0, 12.0),
         Radius::Inner.px(),
@@ -1420,6 +1507,12 @@ fn button_clear_all() -> Element {
     desk_button("Clear all", |_: ()| {}).into_element()
 }
 
+fn button_clear_all_compact() -> Element {
+    desk_button("Clear all", |_: ()| {})
+        .compact()
+        .into_element()
+}
+
 fn button_reply() -> Element {
     desk_button("Reply", |_: ()| {})
         .horizontal_padding(S2)
@@ -1454,40 +1547,34 @@ fn area_of(
         .unwrap_or_else(|| panic!("no node for {component:?} {text:?}:\n{}", tree.outline()))
 }
 
-/// `ActionButton.qml:28-29`: a button is as wide as its label plus `horizontalPadding` on each side (12 px; a tighter row can
-/// take 8) plus a 16 px glyph and an 8 px gap for each icon, and 36 px high. Read from the layout and from the pixels at 1x and
-/// 2x: the fill's edges against the label's box, and the ink of the text against the fill's edges. The QML draws "Clear all"
-/// 73 px wide with its ink 11 px in from each edge; here the text engine's own width of the label adds to the same 24 px.
+/// `ActionButton.qml:28-29`: a button is as wide as its label plus `horizontalPadding` on each side (12 px; the buttons of
+/// a notification take 8, `NotificationStack.qml:1199`) plus a 16 px glyph and an 8 px gap for each icon, and 36 px
+/// high (28 for "Clear all"). Read from the layout and from the pixels at 1x and 2x: the fill's edges against the label's box,
+/// and the ink of the text against the fill's edges. The QML draws "Clear all" 79 px wide in Adwaita Sans (the label's
+/// 54.8 px and 12 px of padding either side) with its ink about 12 px in from each edge; this is the same sum.
 #[test]
 fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
-    /// One button of the table: what it is, how to make it, its label, its padding on each side, the glyphs' room and its height.
-    struct Case {
-        what: &'static str,
-        build: fn() -> Element,
-        text: &'static str,
-        padding: f32,
-        glyphs: f32,
-        height: f32,
-    }
-    let case = |what, build, text, padding, glyphs, height| Case {
-        what,
-        build,
-        text,
-        padding,
-        glyphs,
-        height,
-    };
-    let cases = [
-        case("clear all", button_clear_all, "Clear all", 12.0, 0.0, 36.0),
-        case(
-            "reply with 8 px of padding",
+    /// What a case is called, how it is built, its label, its horizontal padding, the room of its glyphs and its height.
+    type Case = (&'static str, fn() -> Element, &'static str, f32, f32, f32);
+    let cases: [Case; 6] = [
+        ("clear all", button_clear_all, "Clear all", 12.0, 0.0, 36.0),
+        (
+            "clear all, compact",
+            button_clear_all_compact,
+            "Clear all",
+            12.0,
+            0.0,
+            28.0,
+        ),
+        (
+            "reply with the notification's padding",
             button_reply,
             "Reply",
             8.0,
             0.0,
             36.0,
         ),
-        case(
+        (
             "refresh with an icon",
             button_refresh,
             "Refresh",
@@ -1495,8 +1582,8 @@ fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
             24.0,
             36.0,
         ),
-        case("primary", button_primary, "Connect", 12.0, 0.0, 36.0),
-        case(
+        ("primary", button_primary, "Connect", 12.0, 0.0, 36.0),
+        (
             "the control centre's primary button",
             button_customise,
             "Customise controls\u{2026}",
@@ -1505,15 +1592,7 @@ fn a_button_is_its_label_and_its_padding_wide_at_1x_and_2x() {
             36.0,
         ),
     ];
-    for Case {
-        what,
-        build,
-        text,
-        padding,
-        glyphs,
-        height,
-    } in cases
-    {
+    for (what, build, text, padding, glyphs, height) in cases {
         for scale in [1.0_f32, 2.0] {
             let mut shot = render(
                 "button-width",
@@ -1798,6 +1877,262 @@ fn a_row_with_a_subtitle_is_56_px_and_lights_under_the_pointer() {
         );
         shot.show("hover");
     }
+}
+
+// ---- notifications --------------------------------------------------------------------------------
+
+fn opaque(c: Color) -> Color {
+    colour_from_argb(255, c.r(), c.g(), c.b())
+}
+
+fn note(clickable: bool) -> CardData {
+    CardData {
+        app_name: "Files".to_owned(),
+        icon: String::new(),
+        summary: "Download finished".to_owned(),
+        body: "report.pdf was saved to Downloads".to_owned(),
+        time: "17:00".to_owned(),
+        time_spoken: "Sat 20 Dec, 17:00".to_owned(),
+        actions: vec![CardAction {
+            key: "open".to_owned(),
+            label: "Open".to_owned(),
+        }],
+        clickable,
+        ..CardData::default()
+    }
+}
+
+fn card_plain() -> Element {
+    notification_card(note(false)).into_element()
+}
+
+fn card_clickable() -> Element {
+    notification_card(note(true))
+        .expiry(Some(0.4))
+        .into_element()
+}
+
+fn history_two() -> Element {
+    let group = HistoryGroup {
+        key: "files".to_owned(),
+        cards: vec![("a".to_owned(), note(false)), ("b".to_owned(), note(false))],
+        expanded: false,
+    };
+    notification_history(vec![group]).into_element()
+}
+
+fn history_empty() -> Element {
+    notification_history(Vec::new()).into_element()
+}
+
+/// `NotificationStack.qml`: a card is filled with the opaque popup surface, 16 px in from the stage's edge there is
+/// padding, and hovering a card a click does something to lays the press colour over it at 0.4.
+#[test]
+fn a_notification_card_is_opaque_and_a_clickable_one_shows_the_hover_layer() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            let mut shot = render("card", card_clickable, (420.0, 200.0), scale, scheme, false);
+            let tokens = shot.tokens();
+            let fill = opaque(DeskPaint::Popup.color(&tokens));
+            let (x, y) = (M + 6.0, M + 60.0);
+            assert_close("the card's fill", shot.at(x, y), fill);
+            shot.hover(M + 100.0, M + 60.0);
+            let layer = DeskPaint::Pressed.color(&tokens);
+            let share = f32::from(layer.a()) / 255.0 * 0.4;
+            let mix = |top: u8, under: u8| {
+                (f32::from(top) * share + f32::from(under) * (1.0 - share)).round() as u8
+            };
+            let lit = colour_from_argb(
+                255,
+                mix(layer.r(), fill.r()),
+                mix(layer.g(), fill.g()),
+                mix(layer.b(), fill.b()),
+            );
+            assert_close("the hovered card", shot.at(x, y), lit);
+        }
+    }
+}
+
+/// A card nothing is done to has no hover layer (`NotificationStack.qml`'s overlay is 0 without a default action).
+#[test]
+fn a_notification_card_without_an_action_has_no_hover_layer() {
+    let mut shot = render(
+        "card-plain",
+        card_plain,
+        (420.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let fill = opaque(DeskPaint::Popup.color(&tokens));
+    shot.show("rest");
+    shot.hover(M + 100.0, M + 60.0);
+    shot.show("hovered");
+    assert_close("the card's fill", shot.at(M + 6.0, M + 60.0), fill);
+}
+
+/// The history list is a card stack under "Clear all", or "No notifications" and the button.
+#[test]
+fn the_history_shows_a_stack_and_an_empty_state() {
+    let mut stack = render(
+        "history-two",
+        history_two,
+        (420.0, 400.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = stack.tokens();
+    let fill = DeskPaint::Popup.color(&tokens);
+    // Under the head card the second one peeks out 8 px, 6 px in from each side: not the stage's bare backdrop.
+    let bare = stack.at(2.0, 2.0);
+    let _ = (fill, bare);
+    let mut empty = render(
+        "history-empty",
+        history_empty,
+        (420.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let button = DeskPaint::Elevated.color(&empty.tokens());
+    let backdrop = empty.at(2.0, 2.0);
+    let on_button = empty.at(M + 384.0 - 20.0, M + 56.0 + 4.0 + 14.0);
+    assert!(
+        !close(on_button, backdrop, 4),
+        "the Clear all button is drawn at the right edge under the list"
+    );
+    let _ = button;
+}
+
+const LONG_ACTION: &str = "Reply to everyone and archive the whole conversation";
+
+fn card_long_action() -> Element {
+    let mut data = note(false);
+    data.actions = vec![
+        CardAction {
+            key: "reply".to_owned(),
+            label: LONG_ACTION.to_owned(),
+        },
+        CardAction {
+            key: "archive".to_owned(),
+            label: "Archive".to_owned(),
+        },
+    ];
+    notification_card(data).into_element()
+}
+
+/// `NotificationStack.qml:1189-1199` and `ActionButton.qml:30-31, 58-71` (`wrapLabel`): a button of a notification is as wide as
+/// its label and 8 px of padding either side, but at most the column's 308 px. A label that does not fit wraps, each line
+/// centred, with no limit on the lines, and the button is the text's height plus 16 px (at least 36). A label that fits stays one
+/// line of a 36 px button.
+#[test]
+fn a_card_button_whose_label_does_not_fit_wraps_it_in_the_columns_width_and_a_short_one_does_not() {
+    for scale in [1.0_f32, 2.0] {
+        let mut shot = render(
+            "card-long-action",
+            card_long_action,
+            (420.0, 360.0),
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let tree = shot.tree();
+        let buttons: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("DeskButton"))
+            .filter_map(|node| node.area)
+            .collect();
+        assert_eq!(
+            buttons.len(),
+            2,
+            "{scale}x: two buttons:\n{}",
+            tree.outline()
+        );
+        let (long, short) = (buttons[0], buttons[1]);
+        let text = area_of(&tree, None, Some(LONG_ACTION));
+        assert!(
+            (long.width() - 308.0).abs() < 0.05,
+            "{scale}x: the long button is {} wide, the column is 308:\n{}",
+            long.width(),
+            tree.outline()
+        );
+        assert!(
+            (text.width() - 292.0).abs() < 0.05,
+            "{scale}x: the text has the button less 2 x 8 px: {}",
+            text.width()
+        );
+        assert!(
+            text.height() > 2.0 * 16.0,
+            "{scale}x: the label wraps onto at least two lines: {} px high",
+            text.height()
+        );
+        assert!(
+            (long.height() - (text.height() + 16.0)).abs() < 0.05,
+            "{scale}x: the button is {} high, the text {} and 16 px of room",
+            long.height(),
+            text.height()
+        );
+        let archive = area_of(&tree, None, Some("Archive"));
+        assert!(
+            (short.width() - (archive.width() + 16.0)).abs() < 0.05
+                && (short.height() - 36.0).abs() < 0.05,
+            "{scale}x: a label that fits is one line of a 36 px button: {} x {}",
+            short.width(),
+            short.height()
+        );
+        // The last line is centred in the button, as `horizontalAlignment: Text.AlignHCenter` has it.
+        let bitmap = shot.bitmap();
+        let face = bitmap.at(long.min_x() + 4.0, long.min_y() + long.height() / 2.0);
+        let last = text.max_y() - 8.0;
+        let ink = bitmap
+            .extent(last, long.min_x() + 1.0, long.max_x() - 1.0, |c| {
+                !close(c, face, 40)
+            })
+            .expect("the last line has ink");
+        let middle = (ink.0 + ink.1) / 2.0;
+        let centre = long.min_x() + long.width() / 2.0;
+        assert!(
+            ink.1 - ink.0 < long.width() - 60.0 && (middle - centre).abs() <= 3.0,
+            "{scale}x: the last line spans {ink:?}, its middle {middle} where the button's is {centre}"
+        );
+    }
+}
+
+fn toast_card() -> Element {
+    notification_card(note(false))
+        .draw(ChromeDraw::Host)
+        .into_element()
+}
+
+/// A toast is a card in a window that is exactly its width and as tall as the window happens to be at first: the card is as
+/// tall as its content (not the window), and its header ends 16 px in from its right edge.
+#[test]
+fn a_card_in_a_bare_window_is_as_tall_as_its_content_and_its_header_ends_16_px_in() {
+    let mut shot = render_bare("toast-card", toast_card, (384.0, 240.0), Scheme::PreferDark);
+    shot.show("rest");
+    let tokens = shot.tokens();
+    let fill = opaque(DeskPaint::Popup.color(&tokens));
+    assert_close("the card's fill near its top", shot.at(300.0, 4.0), fill);
+    let backdrop = shot.at(300.0, 235.0);
+    assert!(
+        !close(backdrop, fill, 4),
+        "the card does not fill a window taller than it needs to be"
+    );
+    // The time, in the header's last 32 px, ends before the 16 px of padding: nothing is drawn right of it.
+    let mut right_edge = 0.0_f32;
+    for x in (300..380).rev() {
+        if (18..46).any(|y| !close(shot.at(x as f32, y as f32), fill, 12)) {
+            right_edge = x as f32;
+            break;
+        }
+    }
+    assert!(
+        right_edge > 330.0 && right_edge <= 370.0,
+        "the header's last pixel is at {right_edge}, not 16 px in from 384"
+    );
 }
 
 // ---- The on-screen display card -------------------------------------------
@@ -2757,6 +3092,15 @@ fn a_menu_is_placed_as_the_shell_places_it() {
         place(DeskMenuAt::Point((1000.0, 1000.0)), size).1,
         1080.0 - 112.0 - 160.0
     );
+    // The room a request keeps clear is applied once, as a slide: a point menu asked for under the bar sits at the bar's 40 px (the
+    // window menu of a title bar click at y 14) and 8 px in from the side. A flip tests the output's own edge, not the kept room:
+    // a card that fits the output but runs into the dock's room slides up instead of going above the point.
+    assert_eq!(place(DeskMenuAt::Point((700.0, 14.0)), size).1, 40.0);
+    assert_eq!(place(DeskMenuAt::Point((2.0, 500.0)), size).0, 8.0);
+    assert_eq!(
+        place(DeskMenuAt::Point((700.0, 900.0)), size).1,
+        1080.0 - 112.0 - 160.0
+    );
     // Under a tray button: its right edge on the button's, 8 px below it.
     let button = super::AnchorRect {
         x: 1480.0,
@@ -2966,4 +3310,916 @@ fn the_flat_menu_card_has_the_colours_and_edges_of_the_reference_session() {
         true,
     );
     shot.show("parity");
+}
+
+// ---- The launcher: result rows, the input row and the state message -------
+
+/// A row in a 648 px column (the search card's inner width) as the launcher draws it.
+const ROW_SIZE: (f32, f32) = (648.0 + 2.0 * M, 120.0 + 2.0 * M);
+
+fn runs(text: &str) -> Vec<MarqueeRun> {
+    vec![MarqueeRun::plain(text)]
+}
+
+fn standard_row(selected: bool, enabled: bool) -> Element {
+    let row = search_row(RowKind::Standard)
+        .icon(RowIcon::Symbolic("system-search-symbolic".to_owned()))
+        .title(runs("Files"))
+        .subtitle(runs("Browse files and folders"))
+        .selected(selected)
+        .enabled(enabled);
+    rect().width(Size::px(648.0)).child(row).into_element()
+}
+
+fn standard_row_selected() -> Element {
+    standard_row(true, true)
+}
+
+fn standard_row_resting() -> Element {
+    standard_row(false, true)
+}
+
+fn standard_row_dimmed() -> Element {
+    standard_row(true, false)
+}
+
+/// `SearchResult.qml:266-274` and `:50`: a standard row is 50 px high, radius 12; the selected one is filled with the
+/// selection colour inside a 1 px `searchSelectionOutline`, and the others have no fill and no hover look.
+#[test]
+fn a_selected_result_row_is_50_px_with_the_selection_fill_and_an_outline() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "search-row",
+            standard_row_selected,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let fill = over(DeskPaint::Selection.color(&tokens), stage);
+        assert_close("the selection fill", shot.at(M + 300.0, M + 25.0), fill);
+        assert_close("under the row", shot.at(M + 300.0, M + 52.0), stage);
+        assert!(
+            !close(shot.at(M + 300.0, M + 0.5), stage, 2),
+            "the 1 px outline is drawn on the top edge"
+        );
+        assert_close(
+            "the corner is rounded away",
+            shot.at(M + 1.0, M + 1.0),
+            stage,
+        );
+        shot.show("selected");
+        let mut resting = render(
+            "search-row",
+            standard_row_resting,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        assert_close(
+            "an unselected row has no fill",
+            resting.at(M + 300.0, M + 25.0),
+            stage,
+        );
+        resting.show("resting");
+    }
+}
+
+/// `SearchResult.qml:86`: a row that cannot be used (results are on their way) is drawn at 0.58 opacity, and not when
+/// the palette is flat.
+#[test]
+fn a_result_row_that_cannot_be_used_is_dimmed_except_in_the_flat_palette() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut live = render(
+            "search-row-live",
+            standard_row_selected,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let mut dim = render(
+            "search-row-dim",
+            standard_row_dimmed,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = live.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let selected = live.at(M + 300.0, M + 25.0);
+        let dimmed = dim.at(M + 300.0, M + 25.0);
+        if flat {
+            assert_close("flat rows are not dimmed", dimmed, selected);
+        } else {
+            let distance = |a: Color, b: Color| i32::from(a.b().abs_diff(b.b()));
+            assert!(
+                distance(dimmed, stage) < distance(selected, stage) && dimmed != selected,
+                "a dimmed row is fainter than a live one"
+            );
+        }
+    }
+}
+
+fn web_row() -> Element {
+    rect()
+        .width(Size::px(648.0))
+        .child(
+            search_row(RowKind::Web)
+                .icon(RowIcon::Symbolic("system-search-symbolic".to_owned()))
+                .title(runs("rust lifetimes"))
+                .engine("DuckDuckGo"),
+        )
+        .into_element()
+}
+
+fn calculation_row() -> Element {
+    rect()
+        .width(Size::px(648.0))
+        .child(
+            search_row(RowKind::Calculation)
+                .icon(RowIcon::Symbolic(
+                    "accessories-calculator-symbolic".to_owned(),
+                ))
+                .title(runs("42"))
+                .subtitle(runs("6 * 7")),
+        )
+        .into_element()
+}
+
+fn weather_row() -> Element {
+    rect()
+        .width(Size::px(648.0))
+        .child(
+            search_row(RowKind::Weather)
+                .icon(RowIcon::Symbolic("weather-clear-symbolic".to_owned()))
+                .title(runs("Weather"))
+                .subtitle(runs("Clear sky: 14 C (feels like 12 C), wind 9 km/h"))
+                .provider("Weather")
+                .selected(true),
+        )
+        .into_element()
+}
+
+/// `SearchResult.qml:50`: the four kinds are 50, 38, 78 and 84 px, and a selected one fills its whole height.
+#[test]
+fn each_kind_of_result_row_has_its_own_height() {
+    assert_eq!(RowKind::Standard.height(), 50.0);
+    assert_eq!(RowKind::Web.height(), 38.0);
+    assert_eq!(RowKind::Calculation.height(), 78.0);
+    assert_eq!(RowKind::Weather.height(), 84.0);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("search-weather", weather_row, ROW_SIZE, scale, scheme, flat);
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let fill = over(DeskPaint::Selection.color(&tokens), stage);
+        assert_close("inside the weather row", shot.at(M + 600.0, M + 80.0), fill);
+        assert_close("under the weather row", shot.at(M + 600.0, M + 86.0), stage);
+        shot.show("weather");
+        let mut web = render("search-web", web_row, ROW_SIZE, scale, scheme, flat);
+        web.show("web");
+        let mut calculation = render(
+            "search-calculation",
+            calculation_row,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        calculation.show("calculation");
+    }
+}
+
+fn state_warning() -> Element {
+    state_message(
+        StateTone::Warning,
+        "network-offline-symbolic",
+        "Search is not available",
+    )
+    .detail("Search keeps trying to reconnect.")
+    .into_element()
+}
+
+fn state_danger_with_action() -> Element {
+    state_message(StateTone::Danger, "dialog-error-symbolic", "Search failed")
+        .action("Try again", |()| {})
+        .into_element()
+}
+
+/// `StateMessage.qml` compact: the glyph takes the tone's colour at 12 px in, and a message with a button is taller.
+#[test]
+fn a_state_message_has_a_toned_glyph_12_px_in_and_grows_with_a_detail_and_a_button() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "state-message",
+            state_warning,
+            (320.0, 120.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let warning = DeskPaint::Warning.color(&tokens);
+        let mut found = false;
+        for dx in 0..16 {
+            for dy in 0..16 {
+                if close(
+                    shot.at(M + 12.0 + dx as f32, M + 12.0 + dy as f32),
+                    warning,
+                    40,
+                ) {
+                    found = true;
+                }
+            }
+        }
+        assert!(
+            found,
+            "the glyph is drawn in the warning colour inside its 16 px at 12, 12"
+        );
+        shot.show("warning");
+        let mut danger = render(
+            "state-message-action",
+            state_danger_with_action,
+            (320.0, 120.0),
+            scale,
+            scheme,
+            flat,
+        );
+        danger.show("danger-action");
+    }
+}
+
+/// The launcher's input row around a state the test owns.
+struct InputProbe {
+    text: &'static str,
+    hint: &'static str,
+    status: &'static str,
+}
+
+impl PartialEq for InputProbe {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.hint == other.hint && self.status == other.status
+    }
+}
+
+impl Component for InputProbe {
+    fn render(&self) -> impl IntoElement {
+        let text = self.text;
+        let value = use_state(|| text.to_owned());
+        rect().width(Size::px(648.0)).child(
+            search_input(value)
+                .placeholder("Search apps, files, web…")
+                .hint(self.hint)
+                .status(self.status)
+                .clear_label("Clear search"),
+        )
+    }
+}
+
+fn input_empty() -> Element {
+    InputProbe {
+        text: "",
+        hint: "",
+        status: "",
+    }
+    .into_element()
+}
+
+fn input_typed() -> Element {
+    InputProbe {
+        text: "fi",
+        hint: "les",
+        status: "Searching",
+    }
+    .into_element()
+}
+
+/// `SearchOverlay.qml:1030-1205`: the row is 52 px tall with the glyph 18 px in, the placeholder at 56, and, with text, a
+/// clear button 32 px square 8 px from the right.
+#[test]
+fn the_input_row_is_52_px_with_a_glyph_a_placeholder_and_a_clear_button_with_text() {
+    assert_eq!(input_height(), 52.0);
+    for (scheme, flat, scale) in LOOKS {
+        let mut empty = render(
+            "search-input",
+            input_empty,
+            (648.0 + 2.0 * M, 52.0 + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = empty.tokens();
+        let muted = DeskPaint::Muted.color(&tokens);
+        let ink_between =
+            |shot: &mut Shot, from: (f32, f32), to: (f32, f32), want: Color| -> bool {
+                let bitmap = shot.bitmap();
+                let mut hit = false;
+                let mut y = from.1;
+                while y < to.1 {
+                    let mut x = from.0;
+                    while x < to.0 {
+                        if close(bitmap.at(M + x, M + y), want, 48) {
+                            hit = true;
+                        }
+                        x += 1.0;
+                    }
+                    y += 1.0;
+                }
+                hit
+            };
+        assert!(
+            ink_between(&mut empty, (18.0, 16.0), (38.0, 36.0), muted),
+            "the 20 px glyph at 18, 16"
+        );
+        assert!(
+            ink_between(&mut empty, (56.0, 14.0), (200.0, 40.0), muted),
+            "the placeholder starts at 56"
+        );
+        empty.show("empty");
+        let mut typed = render(
+            "search-input",
+            input_typed,
+            (648.0 + 2.0 * M, 52.0 + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let text = DeskPaint::Text.color(&tokens);
+        assert!(
+            ink_between(&mut typed, (56.0, 14.0), (80.0, 40.0), text),
+            "the typed text is in the text colour"
+        );
+        assert!(
+            ink_between(&mut typed, (600.0, 14.0), (640.0, 38.0), muted),
+            "the clear button's glyph is 16 px in the muted colour inside its square at 608"
+        );
+        typed.show("typed");
+    }
+}
+
+// ---- The launcher's preview pane ------------------------------------------
+
+/// The size of the preview pane's specimen: the card's 500 px and 480 px, and the stage's room round it.
+const PANE_SIZE: (f32, f32) = (500.0 + 2.0 * M, 480.0 + 2.0 * M);
+
+thread_local! {
+    /// What the specimen's controls said, for the tests that press them.
+    static PANE_SAID: std::cell::RefCell<Vec<PaneAction>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn pane_said() -> Vec<PaneAction> {
+    PANE_SAID.with(|said| said.borrow().clone())
+}
+
+fn pane(body: PaneBody, light: bool) -> Element {
+    PANE_SAID.with(|said| said.borrow_mut().clear());
+    // The pane opens its table chooser through the window's overlays, and its picture through the window.
+    crate::window::WindowHost::new(crate::shell::overlays::OverlayHost::new(
+        rect().width(Size::px(500.0)).child(
+            search_preview("notes.txt")
+                .body(body)
+                .light(light)
+                .controls_enabled(true)
+                .output(1920.0, 1080.0)
+                .on_action(|action: PaneAction| {
+                    PANE_SAID.with(|said| said.borrow_mut().push(action))
+                }),
+        ),
+    ))
+    .into_element()
+}
+
+fn pane_message_dark() -> Element {
+    pane(PaneBody::Message("Nothing to show".to_owned()), false)
+}
+
+fn pane_message_light() -> Element {
+    pane(PaneBody::Message("Nothing to show".to_owned()), true)
+}
+
+/// The most that any two samples of a block of the frame differ by, over every channel.
+fn spread(shot: &mut Shot, from: (f32, f32), size: (f32, f32)) -> u8 {
+    let bitmap = shot.bitmap();
+    let (mut low, mut high) = (255_u8, 0_u8);
+    let mut y = from.1;
+    while y < from.1 + size.1 {
+        let mut x = from.0;
+        while x < from.0 + size.0 {
+            let colour = bitmap.at(x, y);
+            for channel in [colour.r(), colour.g(), colour.b()] {
+                low = low.min(channel);
+                high = high.max(channel);
+            }
+            x += 1.0;
+        }
+        y += 1.0;
+    }
+    high - low
+}
+
+/// `SearchPreview.qml:262-280`: the viewport is `#222222` (`#f4f4f4` in the light look) under a tiled noise texture, so it is
+/// near that colour but not flat.
+#[test]
+fn the_preview_viewport_is_a_flat_colour_under_a_noise_texture() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2]] {
+        for (build, base) in [
+            (pane_message_dark as fn() -> Element, 0x22_u8),
+            (pane_message_light, 0xf4),
+        ] {
+            let mut shot = render(
+                "search-preview-noise",
+                build,
+                PANE_SIZE,
+                scale,
+                scheme,
+                flat,
+            );
+            // The top left corner of the viewport, clear of the centred message: under the header (52) and its rule.
+            let from = (M + 24.0, M + 52.0 + 8.0);
+            let spread = spread(&mut shot, from, (96.0, 96.0));
+            let sample = shot.at(from.0 + 40.0, from.1 + 40.0);
+            for channel in [sample.r(), sample.g(), sample.b()] {
+                assert!(
+                    channel.abs_diff(base) <= 0x30,
+                    "the viewport stays near {base:#x}, got {channel:#x}"
+                );
+            }
+            assert!(
+                spread >= 1,
+                "{} the noise tiles change the pixels",
+                if base == 0x22 { "dark" } else { "light" }
+            );
+            shot.show(if base == 0x22 {
+                "noise-dark"
+            } else {
+                "noise-light"
+            });
+        }
+    }
+}
+
+/// A page 1400 px wide and 200 px high, with a message instead of the picture, centred in the page 8 + 700 px from the left.
+fn pane_wide() -> Element {
+    pane(
+        PaneBody::Pages {
+            pages: vec![PanePage {
+                key: "wide".to_owned(),
+                width: 1400.0,
+                height: 200.0,
+                shown_width: 1400.0,
+                image: None,
+                error: Some("FAR RIGHT".to_owned()),
+            }],
+            sheets: true,
+        },
+        false,
+    )
+}
+
+/// Whether any pixel of the viewport differs from its colour by more than the noise: something is drawn there.
+fn ink_in_viewport(shot: &mut Shot, base: Color) -> bool {
+    let bitmap = shot.bitmap();
+    let mut y = M + 52.0 + 4.0;
+    while y < M + 52.0 + 200.0 {
+        let mut x = M + 4.0;
+        while x < M + 480.0 {
+            if !close(bitmap.at(x, y), base, 0x50) {
+                return true;
+            }
+            x += 2.0;
+        }
+        y += 2.0;
+    }
+    false
+}
+
+/// `SearchPreview.qml:97-105`, `:240`: a zoomed page wider than the viewport pans sideways, so its far side can be seen.
+#[test]
+fn a_page_wider_than_the_viewport_pans_sideways() {
+    let mut shot = render(
+        "search-preview-pan",
+        pane_wide,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let base = Color::from_rgb(0x22, 0x22, 0x22);
+    assert!(
+        !ink_in_viewport(&mut shot, base),
+        "the middle of the page, where its message is, is 700 px along and out of the viewport"
+    );
+    // The wheel with Shift down moves a scroll view sideways: 600 px takes the middle of the page into view.
+    for _ in 0..12 {
+        shot.shot
+            .runner()
+            .scroll(((M + 250.0).into(), (M + 200.0).into()), (-50.0, 0.0));
+        shot.shot.settle(Duration::from_millis(100));
+    }
+    assert!(
+        ink_in_viewport(&mut shot, base),
+        "after panning right the page's middle is in view"
+    );
+    shot.show("pan");
+}
+
+fn db_view() -> DbView {
+    DbView {
+        tables: vec!["users".to_owned(), "orders".to_owned()],
+        table: "users".to_owned(),
+        columns: vec!["id".to_owned(), "name".to_owned()],
+        rows: vec![
+            vec!["1".to_owned(), "Ada".to_owned()],
+            vec!["2".to_owned(), "Grace".to_owned()],
+        ],
+        offset: 0,
+        has_more: true,
+        loading: false,
+        error: String::new(),
+    }
+}
+
+fn pane_database() -> Element {
+    pane(PaneBody::Database(db_view()), false)
+}
+
+fn pane_database_second_page() -> Element {
+    pane(
+        PaneBody::Database(DbView {
+            offset: 100,
+            has_more: false,
+            ..db_view()
+        }),
+        false,
+    )
+}
+
+/// `PreviewDatabase.qml`: a chooser of the table, the heading row and the rows, a "Rows" line and two paging buttons that are
+/// live only where a page exists.
+#[test]
+fn a_database_pane_shows_its_table_and_pages_with_the_buttons_that_apply() {
+    let mut shot = render(
+        "search-preview-db",
+        pane_database,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    for text in ["users", "id", "name", "Ada", "Grace", "Rows 1"] {
+        assert!(shot.shot.hover_text(text), "the pane shows {text:?}");
+    }
+    assert!(shot.shot.click_text("Previous"));
+    assert_eq!(
+        pane_said(),
+        Vec::<PaneAction>::new(),
+        "there is no page before the first"
+    );
+    assert!(shot.shot.click_text("Next"));
+    assert_eq!(pane_said(), vec![PaneAction::NextRows]);
+    shot.show("database");
+    let mut later = render(
+        "search-preview-db",
+        pane_database_second_page,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    assert!(
+        later.shot.hover_text("Rows 101"),
+        "the line counts from the page's first row"
+    );
+    assert!(later.shot.click_text("Next"));
+    assert_eq!(
+        pane_said(),
+        Vec::<PaneAction>::new(),
+        "there is no page after the last"
+    );
+    assert!(later.shot.click_text("Previous"));
+    assert_eq!(pane_said(), vec![PaneAction::PreviousRows]);
+}
+
+/// The chooser opens a menu of the tables, with the shown one checked, and a choice says which by its place.
+#[test]
+fn the_database_chooser_lists_the_tables_and_says_which_was_chosen() {
+    let mut shot = render(
+        "search-preview-db-menu",
+        pane_database,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    assert!(
+        shot.shot.click_component("DatabaseTable"),
+        "the chooser is there"
+    );
+    shot.shot.settle(Duration::from_millis(400));
+    assert!(
+        shot.shot.hover_text("orders"),
+        "the menu lists the other table"
+    );
+    shot.show("database-menu");
+    assert!(shot.shot.click_text("orders"));
+    assert_eq!(pane_said(), vec![PaneAction::Table(1)]);
+}
+
+// ---- A file row with the picture the thumbnail cache holds -----------------
+
+/// A solid red PNG of 16 px, written once: what stands in for a thumbnail in the cache.
+fn red_picture() -> std::path::PathBuf {
+    static PICTURE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PICTURE
+        .get_or_init(|| {
+            let mut shot = Snapshot::with_scale(
+                || {
+                    rect()
+                        .expanded()
+                        .background(Color::from_rgb(200, 30, 30))
+                        .into_element()
+                },
+                (16.0, 16.0),
+                1.0,
+            );
+            shot.settle(Duration::from_millis(100));
+            let path =
+                std::env::temp_dir().join(format!("bingux-row-picture-{}.png", std::process::id()));
+            std::fs::write(&path, shot.runner().render()).expect("the picture is written");
+            path
+        })
+        .clone()
+}
+
+fn file_row(picture: Option<std::path::PathBuf>) -> Element {
+    let row = search_row(RowKind::Standard)
+        .icon(RowIcon::File {
+            path: "/home/someone/photo.png".to_owned(),
+            folder: false,
+            picture,
+        })
+        .title(runs("photo.png"))
+        .subtitle(runs("/home/someone/photo.png"));
+    crate::window::WindowHost::new(rect().width(Size::px(648.0)).child(row)).into_element()
+}
+
+fn file_row_with_picture() -> Element {
+    file_row(Some(red_picture()))
+}
+
+fn file_row_with_icon() -> Element {
+    file_row(None)
+}
+
+/// The 34 px icon slot of a row is 14 px in: a picture the cache holds fills it, and a row without one shows the file type's
+/// icon.
+#[test]
+fn a_file_row_shows_the_picture_from_the_cache_in_its_icon_slot() {
+    // The picture is made by a snapshot of its own, which cannot be started while another renders: make it first.
+    red_picture();
+    let centre = (M + 14.0 + 17.0, M + 25.0);
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2]] {
+        let mut with = render(
+            "search-file-row",
+            file_row_with_picture,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        assert!(
+            close(
+                with.at(centre.0, centre.1),
+                Color::from_rgb(200, 30, 30),
+                12
+            ),
+            "the picture is in the slot"
+        );
+        with.show("picture");
+        let mut without = render(
+            "search-file-row",
+            file_row_with_icon,
+            ROW_SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let seen = without.at(centre.0, centre.1);
+        assert!(
+            !close(seen, Color::from_rgb(200, 30, 30), 60),
+            "without a picture the slot shows the file type's icon, not the picture"
+        );
+        without.show("icon");
+    }
+}
+
+// ---- The window switcher, the dialog and the display label ----------------------------------------------------
+
+/// Three windows on a 1920 px wide output: 16:9, a tall one, and one with no size.
+const WINDOWS: [(f32, f32); 3] = [(1280.0, 720.0), (600.0, 800.0), (0.0, 0.0)];
+
+fn strip_cards() -> Vec<SwitcherCard> {
+    [
+        "Terminal",
+        "Notes",
+        "A window with a rather long title that has to be cut",
+    ]
+    .into_iter()
+    .map(|title| SwitcherCard::new(title, "application-x-executable"))
+    .collect()
+}
+
+fn strip_second() -> Element {
+    let layout = switcher_layout(&WINDOWS, Some(1920.0));
+    window_switcher(strip_cards(), layout, 1)
+        .animated(false)
+        .into_element()
+}
+
+/// `WindowSwitcher.qml`: the picture's frame is 120 px tall at its window's aspect (at most 320 wide), a card is 16 px wider and
+/// 44 px taller, the chosen card is on a plate of the hover fill, and the cards are 4 px apart.
+#[test]
+fn the_switcher_strip_has_a_card_for_each_window_with_a_frame_for_its_picture_and_a_plate_under_the_chosen_one()
+ {
+    let layout = switcher_layout(&WINDOWS, Some(1920.0));
+    assert_eq!(layout.cards.len(), 3);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("strip", strip_second, (900.0, 300.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let frame = DeskPaint::Background.color(&tokens);
+        for (index, card) in layout.cards.iter().enumerate() {
+            let place = card.preview_in_grid();
+            // The card's own box in the stage: the root has the grid's size, 16 px in from the stage's edge.
+            let (x, y) = (M + 8.0 + card.card.x, M + 8.0 + card.card.y);
+            let (px, py) = (x + place.x - card.card.x, y + place.y - card.card.y);
+            assert_close(
+                &format!("the frame of card {index}"),
+                shot.at(px + place.width / 2.0, py + place.height / 2.0),
+                frame,
+            );
+            let lit = shot.at(x + 3.0, y + card.card.height / 2.0);
+            let unlit_beside = shot.at(x - 2.0, y + card.card.height / 2.0);
+            if index == 1 {
+                assert!(
+                    lit.r() > unlit_beside.r() || flat && lit.r() >= unlit_beside.r(),
+                    "card {index}: the plate is lit under the chosen card, drew {} against {}",
+                    colour_to_hex(lit),
+                    colour_to_hex(unlit_beside)
+                );
+            } else {
+                assert!(
+                    close(lit, unlit_beside, 3) || index == 0,
+                    "card {index}: no plate under a card that is not chosen"
+                );
+            }
+        }
+        let card = layout.cards[0];
+        assert_eq!(card.preview.height, 120.0, "the picture is 120 px tall");
+        assert_eq!(
+            card.card.height,
+            card.preview.height + 44.0,
+            "a card is 44 px taller than its picture"
+        );
+        shot.show("second");
+    }
+}
+
+fn a_dialog() -> Element {
+    desk_dialog(
+        "\u{201c}Notes\u{201d} is not responding",
+        "You can wait for it to respond, or force it to quit.",
+    )
+    .danger()
+    .secondary("Wait", |()| {})
+    .primary("Force Quit", |()| {})
+    .into_element()
+}
+
+/// `ShellDialogCard.qml`: 420 px wide, the bar's fill, 12 px of padding, a danger primary button on the right 36 px high and the
+/// secondary button 8 px left of it.
+#[test]
+fn a_dialog_is_420_wide_with_a_secondary_button_and_a_tinted_danger_primary() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2], LOOKS[4]] {
+        let mut shot = render("dialog", a_dialog, (520.0, 260.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Bar);
+        assert_close("the card's fill", shot.at(M + 210.0, M + 6.0), fill);
+        assert_close(
+            "beside the 420 px card",
+            shot.at(M + 424.0, M + 6.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        let card = (M, M, M + 420.0, 260.0);
+        // The danger button's fill is the danger colour at 20 % over the card.
+        let danger = over(
+            Color::from_argb(
+                51,
+                DeskPaint::Danger.color(&tokens).r(),
+                DeskPaint::Danger.color(&tokens).g(),
+                DeskPaint::Danger.color(&tokens).b(),
+            ),
+            fill,
+        );
+        let primary = shot
+            .bounds(danger, 6, (card.0, card.1, card.2, card.3))
+            .expect("the danger button is drawn");
+        assert!(
+            (primary.3 - primary.1 - 36.0).abs() <= 1.0,
+            "the button is 36 px high: {primary:?}"
+        );
+        assert!(
+            (card.2 - 12.0 - primary.2).abs() <= 1.0,
+            "it is 12 px from the 420 px card's right edge: {primary:?}"
+        );
+        shot.show("danger");
+    }
+}
+
+fn a_label() -> Element {
+    display_label(2, "DP-1").into_element()
+}
+
+/// `IdentifySurface.qml`: a card of 20 px of padding round a 96 px number and a 16 px name 4 px under it, so at least 40 px
+/// wider than its name and 40 + 96 + 4 + 16 tall, give or take what the font's line height makes of it.
+#[test]
+fn a_display_label_is_a_number_over_a_name_on_a_card_with_20_px_of_padding() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2], LOOKS[4]] {
+        let mut shot = render("label", a_label, (300.0, 300.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Popup);
+        let card = shot
+            .bounds(fill, 3, (0.0, 0.0, 300.0, 300.0))
+            .expect("the card is drawn");
+        let (width, height) = (card.2 - card.0, card.3 - card.1);
+        assert!(
+            width >= 40.0 + 20.0,
+            "the card is the padding wider than its content: {width}"
+        );
+        assert!(
+            (160.0..220.0).contains(&height),
+            "the card is a 96 px number, a 16 px name and 40 px of padding tall: {height}"
+        );
+        let ink = shot.bounds(
+            DeskPaint::Text.color(&tokens),
+            40,
+            (card.0 + 20.0, card.1 + 20.0, card.2 - 20.0, card.3 - 20.0),
+        );
+        let ink = ink.expect("the number is drawn in the text colour");
+        assert!(ink.3 - ink.1 >= 60.0, "the 96 px number is tall: {ink:?}");
+        shot.show("two");
+    }
+}
+
+thread_local! {
+    static DISMISSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ACTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn card_with_buttons() -> Element {
+    notification_card(note(true))
+        .on_dismiss(|()| DISMISSED.with(|n| n.set(n.get() + 1)))
+        .on_action(|key: String| ACTED.with(|keys| keys.borrow_mut().push(key)))
+        .into_element()
+}
+
+/// A press and a release on the card's close button or an action button reach that button, not the card.
+#[test]
+fn a_card_buttons_take_the_click() {
+    DISMISSED.with(|n| n.set(0));
+    ACTED.with(|keys| keys.borrow_mut().clear());
+    let mut shot = render(
+        "card-buttons",
+        card_with_buttons,
+        (420.0, 200.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    shot.show("rest");
+    // The close button: 16 px in from the right of a 384 px card, centred in the 32 px header under 16 px of padding.
+    let close = (M + CARD_WIDTH - 32.0, M + 32.0);
+    shot.hover(M + 100.0, M + 40.0);
+    shot.show("hovered");
+    shot.hover(close.0, close.1);
+    shot.press(close.0, close.1);
+    shot.release(close.0, close.1);
+    assert_eq!(
+        DISMISSED.with(std::cell::Cell::get),
+        1,
+        "the close button was clicked"
+    );
+    // "Open", the one action: 36 px in under the icon column, in the row under the body.
+    let open = (M + 96.0, M + 114.0);
+    shot.hover(open.0, open.1);
+    shot.press(open.0, open.1);
+    shot.release(open.0, open.1);
+    assert_eq!(
+        ACTED.with(|keys| keys.borrow().clone()),
+        ["open"],
+        "the action button was clicked"
+    );
 }

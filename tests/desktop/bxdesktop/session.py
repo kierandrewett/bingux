@@ -11,7 +11,7 @@ What starts, in order, inside one bubblewrap sandbox (`sandbox.py`):
 2. `gnoblin --config config.kdl` on its headless backend (`GNOBLIN_BACKEND=headless`): virtual outputs with no window and
    no hardware, whose pictures `grim` reads through `wlr-screencopy`. The compositor draws with the software renderer
    unless the config names another (`SessionConfig.renderer`). `config.kdl` is written by `kdl.py` from what the test
-   asks for: the plugins that run, a program plugin's file, and nothing else. There is no `init.lua` and no Mutter.
+   asks for: the plugins that run, a plugin library's file, and nothing else. There is no `init.lua` and no Mutter.
 3. what the config starts: for `desktop="quickshell"` the autostart entries the QML shell needs (the wallpaper, the shell
    and the popouts from `shell/bingux`); for `desktop="plugins"` the Gnoblin plugins of the test, which are the shell;
 4. `bingux-statusd` (CPU/RAM, network, notifications), when it is built and the QML shell runs;
@@ -265,6 +265,9 @@ class Session:
     _inner_pid: int = field(init=False, default=0)
     _spawned: list[Client] = field(init=False, default_factory=list)
     _pointer: wlinput.VirtualPointer | None = field(init=False, default=None)
+    _keyboard: wlinput.VirtualPointer | None = field(
+        init=False, default=None
+    )  # the same one-line protocol as the pointer
     _killed: dict[int, str] = field(init=False, default_factory=dict)
     _shots: int = field(init=False, default=0)
     started_at: float = field(init=False, default=0.0)
@@ -414,6 +417,7 @@ class Session:
             target = home / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content if isinstance(content, bytes) else content.encode())
+        self._install_app_icons(home)
         # The commands the autostart names, as the packaged launchers run them.
         for command, entry in (
             ("bingux", ""),
@@ -431,6 +435,15 @@ class Session:
                 shutil.copy2(source, services / source.name)
         (self.root / "tmp" / "dbus.conf").write_text(self._dbus_config(services))
         (self.root / "tmp" / "init.sh").write_text(self._init_script())
+
+    def _install_app_icons(self, home: Path) -> None:
+        """The Bingux applications' icons, where `make install` puts them (`scripts/install-shell.py`): the hicolor theme's
+        scalable apps. The sandbox has no prefix of the build, so they go to the user's icon directory, which every icon lookup
+        searches first; the rows of search and the dock then show what a real session shows."""
+        target = home / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps"
+        target.mkdir(parents=True, exist_ok=True)
+        for icon in sorted((self.stack.repo / "apps").glob("*/bingux-*.svg")):
+            shutil.copy2(icon, target / icon.name)
 
     def _dbus_config(self, services: Path) -> str:
         gnoblin_services = self.stack.gnoblin_prefix / "share" / "dbus-1" / "services"
@@ -477,6 +490,7 @@ class Session:
         # Quickshell's directory is only needed when it lives outside /usr.
         read_only = [p for p in read_only if not str(p).startswith(("/usr/bin", "/usr/local/bin"))]
         pointer_program = wlinput.build_virtual_pointer(self.root / "tmp")
+        keyboard_program = wlinput.build_virtual_keyboard(self.root / "tmp")
         status_read, status_write = os.pipe()
         spec = SandboxSpec(
             root=self.root,
@@ -514,7 +528,7 @@ class Session:
             self._wait_for(lambda: bool(self.shell_ipc("shell", "status")), timeout, "the shell's IPC")
             for service in self.services:
                 self._start_service(service)
-        self._start_input(pointer_program)
+        self._start_input(pointer_program, keyboard_program)
         self.namespaces = {
             kind: os.readlink(f"/proc/{self._inner_pid}/ns/{kind}") for kind in ("pid", "mnt", "net", "user")
         }
@@ -565,7 +579,7 @@ class Session:
             return
         self.spawn([str(binary)], name=program).service = True
 
-    def _start_input(self, pointer_program: Path) -> None:
+    def _start_input(self, pointer_program: Path, keyboard_program: Path) -> None:
 
         def start() -> subprocess.Popen:
             _, _, width, height = self.size  # read when the pointer starts, so a changed layout is followed
@@ -579,6 +593,17 @@ class Session:
             )
 
         self._pointer = wlinput.VirtualPointer(start)
+        self._keyboard = wlinput.VirtualPointer(
+            lambda: subprocess.Popen(
+                self._nsenter(["/tmp/" + keyboard_program.name]),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=(self.artefacts / "virtual-keyboard.log").open("ab"),
+                env=self.client_env(),
+                text=True,
+            )
+        )
+        self._keyboard.send("tap Shift_L")  # the keyboard is new to the seat, as the pointer's first motion is
         # The virtual keyboard of the first wtype is new to the seat; a first Shift tap makes it known without a visible effect.
         self.run(["wtype", "-k", "Shift_L"], check=False)
 
@@ -617,6 +642,9 @@ class Session:
         if self._pointer is not None:
             self._pointer.close()
             self._pointer = None
+        if self._keyboard is not None:
+            self._keyboard.close()
+            self._keyboard = None
         killed: dict[int, str] = dict(self._killed)
 
         def kill(pids) -> None:
@@ -857,6 +885,23 @@ class Session:
         self.run(wlinput.wtype_argv(chord))
         time.sleep(settle)
 
+    def key_down(self, keysym: str, settle: float = 0.15) -> None:
+        """Press a key and keep it down (`Alt_L`) until `key_up`: the keyboard of `tests/lib/virtual-keyboard.c`."""
+        assert self._keyboard is not None, "the session has no keyboard"
+        self._keyboard.send(f"down {keysym}")
+        time.sleep(settle)
+
+    def key_up(self, keysym: str, settle: float = 0.15) -> None:
+        assert self._keyboard is not None, "the session has no keyboard"
+        self._keyboard.send(f"up {keysym}")
+        time.sleep(settle)
+
+    def key_tap(self, keysym: str, settle: float = 0.15) -> None:
+        """Press and release a key while the keys already down stay down: `key_down("Alt_L")`, `key_tap("Tab")`."""
+        assert self._keyboard is not None, "the session has no keyboard"
+        self._keyboard.send(f"tap {keysym}")
+        time.sleep(settle)
+
     def type(self, text: str, settle: float = 0.15) -> None:
         self.run(["wtype", "--", text])
         time.sleep(settle)
@@ -881,6 +926,32 @@ class Session:
         time.sleep(hold)  # toolkits that handle press and release on separate frames drop a zero-length click
         self._pointer.send(f"release {button}")
         time.sleep(settle)
+
+    def press(self, button: str = "left", settle: float = 0.1) -> None:
+        """Hold a button down where the pointer is, until `release`."""
+        assert self._pointer is not None, "the session has no pointer"
+        if button not in ("left", "right", "middle"):
+            raise SessionError(f"the virtual pointer has no {button!r} button")
+        self._pointer.send(f"press {button}")
+        time.sleep(settle)
+
+    def release(self, button: str = "left", settle: float = 0.3) -> None:
+        assert self._pointer is not None, "the session has no pointer"
+        self._pointer.send(f"release {button}")
+        time.sleep(settle)
+
+    def drag(self, start: tuple[int, int], end: tuple[int, int], *, steps: int = 8, release: bool = True) -> None:
+        """Press at `start` and move to `end` in `steps` motions, then let go (or keep the button down with `release=False`)."""
+        self.move(*start, settle=0.15)
+        self.press()
+        for step in range(1, steps + 1):
+            self.move(
+                round(start[0] + (end[0] - start[0]) * step / steps),
+                round(start[1] + (end[1] - start[1]) * step / steps),
+                settle=0.04,
+            )
+        if release:
+            self.release()
 
     def settled(
         self, region: imaging.Box | None = None, timeout: float = 20.0, quiet: float = 0.7

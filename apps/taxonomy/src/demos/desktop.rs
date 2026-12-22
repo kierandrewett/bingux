@@ -2,6 +2,8 @@
 //! tokens they are made of. Every specimen sits on [`stage`], a stand-in for the wallpaper, in a
 //! [`desktop_scope`] that pins the shell's density, as the shell's own surfaces are.
 
+use std::rc::Rc;
+
 use bingux_ui::desktop::*;
 use bingux_ui::prelude::*;
 use bingux_ui::style::catalogue::PAINTS;
@@ -210,6 +212,8 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
         DeskMotion::CalendarPage,
         DeskMotion::SearchOpen,
         DeskMotion::SearchClose,
+        DeskMotion::SearchEntrance,
+        DeskMotion::LaunchEffect,
         DeskMotion::PreviewFade,
         DeskMotion::PreviewOpen,
         DeskMotion::PreviewClose,
@@ -516,17 +520,48 @@ pub const SWITCH: &[Spec] = &[Spec::live("On, off and disabled", || {
     ]))
 })];
 
-pub const SEGMENTED: &[Spec] = &[Spec::live("Three options", || {
-    let mut mode = use_state(|| "balanced".to_string());
+pub const SEGMENTED: &[Spec] = &[
+    Spec::live("Three options", || {
+        let mut mode = use_state(|| "balanced".to_string());
+        on_stage(card(vec![
+            segment_rail(
+                vec![
+                    ("saver".into(), "Saver".into()),
+                    ("balanced".into(), "Balanced".into()),
+                    ("performance".into(), "Performance".into()),
+                ],
+                &mode.read().clone(),
+                move |next: String| mode.set(next),
+            )
+            .into_element(),
+        ]))
+    }),
+    Spec::live("Compact", || {
+        let mut range = use_state(|| "1m".to_string());
+        on_stage(card(vec![
+            segment_rail(
+                vec![("1m".into(), "1m".into()), ("5m".into(), "5m".into())],
+                &range.read().clone(),
+                move |next: String| range.set(next),
+            )
+            .sized(88.0, 28.0)
+            .small_corners()
+            .into_element(),
+        ]))
+    }),
+];
+
+pub const PAGE_TABS: &[Spec] = &[Spec::live("Three pages", || {
+    let mut page = use_state(|| "usage".to_string());
     on_stage(card(vec![
-        segment_rail(
+        page_tabs(
             vec![
-                ("saver".into(), "Saver".into()),
-                ("balanced".into(), "Balanced".into()),
-                ("performance".into(), "Performance".into()),
+                ("usage".into(), "Overview".into()),
+                ("processes".into(), "Processes".into()),
+                ("services".into(), "Services".into()),
             ],
-            &mode.read().clone(),
-            move |next: String| mode.set(next),
+            &page.read().clone(),
+            move |next: String| page.set(next),
         )
         .into_element(),
     ]))
@@ -600,6 +635,83 @@ pub const MARQUEE: &[Spec] = &[Spec::live("Hover the row", || {
             )
             .into_element(),
     ]))
+})];
+
+pub const METRIC_GRAPH: &[Spec] = &[Spec::forced("A filled line, a gap and two series", || {
+    let tokens = use_tokens();
+    let line = |scale: f64, phase: f64| {
+        Rc::new(
+            (0..60)
+                .map(|n| {
+                    let at = f64::from(n) * 1000.0;
+                    // A gap of several seconds is a break in the line, not a slope across it.
+                    let value = (n != 30 && n != 31 && n != 32)
+                        .then(|| (50.0 + 40.0 * (f64::from(n) / 6.0 + phase).sin()) * scale);
+                    (at, value)
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    on_stage(
+        rect()
+            .tw(&tokens, &[flex_col(), gap(S3), w(Dim::Box24)])
+            .child(
+                metric_graph([GraphSeries::new(line(1.0, 0.0)).ink(Paint::Accent).filled()])
+                    .end(59_000.0)
+                    // ui-lint: allow(a specimen's own height: the graph is as tall as its caller says)
+                    .height(40.0),
+            )
+            .child(
+                metric_graph([
+                    GraphSeries::new(line(1.0, 0.0)).ink(Paint::Accent).filled(),
+                    GraphSeries::new(line(0.5, 2.0)).ink(Paint::Desk(DeskPaint::Muted)),
+                ])
+                .end(59_000.0)
+                // ui-lint: allow(a specimen's own height: the graph is as tall as its caller says)
+                .height(40.0),
+            ),
+    )
+})];
+
+pub const DESK_TABLE: &[Spec] = &[Spec::live("Rows, a sort heading, a menu", || {
+    let tokens = use_tokens();
+    let mut sorted = use_state(|| 0usize);
+    let rows = use_hook(|| {
+        Rc::new(
+            ["gnoblin", "foot", "firefox", "pipewire", "bash"]
+                .iter()
+                .enumerate()
+                .map(|(at, name)| ((*name).to_owned(), at as f64 * 3.5))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let label = |at: usize, title: &str| DeskHeading {
+        label: if sorted() == at {
+            format!("{title} \u{2193}")
+        } else {
+            title.to_owned()
+        },
+        sorted: sorted() == at,
+    };
+    on_stage(
+        rect().tw(&tokens, &[w(Dim::Box24), h(Dim::Box24)]).child(
+            desk_table(
+                rows,
+                vec![DeskColumn::flex(80.0), DeskColumn::fixed(76.0).align_end()],
+                |row: &(String, f64)| row.0.clone(),
+                |row, tokens| {
+                    vec![
+                        table_text(tokens, DESK_TEXT, row.0.clone()),
+                        table_text(tokens, DESK_TEXT, format!("{:.1}%", row.1)),
+                    ]
+                },
+            )
+            .headings(vec![label(0, "Name"), label(1, "CPU")])
+            .on_sort(move |column: usize| sorted.set(column))
+            .row_menu(|keys: &[String]| vec![menu_item(format!("End {}", keys.len()), |()| {})])
+            .label("Processes"),
+        ),
+    )
 })];
 
 pub const SYMBOLIC: &[Spec] = &[Spec::forced(
@@ -747,6 +859,82 @@ pub const TOOLTIP: &[Spec] = &[
     }),
 ];
 
+pub const STATUS_INDICATOR: &[Spec] = &[Spec::live("Shown and hidden", || {
+    let mut shown = use_state(|| true);
+    on_stage(card(vec![
+        hstack(S3)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(status_indicator(
+                "network-wireless-signal-excellent-symbolic",
+                "Wi-Fi",
+            ))
+            .child(status_indicator("audio-volume-high-symbolic", "Volume").shown(shown()))
+            .child(status_indicator("bluetooth-active-symbolic", "Bluetooth").available(false))
+            .child(desk_button("Toggle", move |_: ()| shown.set(!shown())))
+            .into_element(),
+    ]))
+})];
+
+pub const DESK_SPINNER: &[Spec] = &[Spec::live("Sizes and inks", || {
+    on_stage(card(vec![
+        hstack(S4)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(desk_spinner().size(16.0))
+            .child(desk_spinner())
+            .child(desk_spinner().size(40.0).ink(DeskPaint::Text))
+            .into_element(),
+    ]))
+})];
+
+pub const NOTIFICATION_BADGE: &[Spec] = &[Spec::live("Counts and the archive pulse", || {
+    let mut count = use_state(|| 4_i64);
+    let mut pulse = use_state(|| 0_u64);
+    on_stage(card(vec![
+        hstack(S3)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(notification_badge(count()).pulse(pulse()))
+            .child(desk_button("+1", move |_: ()| count.set(count() + 1)))
+            .child(desk_button("Pulse", move |_: ()| pulse.set(pulse() + 1)))
+            .child(desk_button("+100", move |_: ()| count.set(count() + 100)))
+            .into_element(),
+    ]))
+})];
+
+pub const ACTIVITY_INDICATOR: &[Spec] = &[Spec::forced(
+    "Recording, saving, sharing and the unfilled marks",
+    || {
+        on_stage(card(vec![
+            hstack(S2)
+                .tw(&use_tokens(), &[items(Align::Center)])
+                .child(
+                    activity_indicator("0:12  Stop")
+                        .filled(true)
+                        .colour(DeskPaint::RecordingIndicator)
+                        .trailing_icon("media-playback-stop-symbolic")
+                        .on_press(|_: ()| {}),
+                )
+                .child(
+                    activity_indicator("Saving\u{2026}")
+                        .filled(true)
+                        .colour(DeskPaint::SavingIndicator)
+                        .trailing_icon("document-save-symbolic"),
+                )
+                .child(
+                    activity_indicator("")
+                        .filled(true)
+                        .colour(DeskPaint::PrivacyIndicator)
+                        .icon("screen-shared-symbolic")
+                        .trailing_icon("media-playback-stop-symbolic")
+                        .on_press(|_: ()| {}),
+                )
+                .child(activity_indicator("").icon("camera-web-symbolic"))
+                .child(activity_indicator("").icon("audio-input-microphone-symbolic"))
+                .child(activity_indicator("").icon("find-location-symbolic"))
+                .into_element(),
+        ]))
+    },
+)];
+
 pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", || {
     let tokens = use_tokens();
     on_stage(DESK_TEXT.label(
@@ -808,18 +996,21 @@ pub const CONTROL_ROW: &[Spec] = &[
     }),
 ];
 
-pub const STATE_MESSAGE: &[Spec] = &[Spec::live("Empty, loading and failed", || {
+pub const LIST_SECTION: &[Spec] = &[Spec::live("A titled run of rows", || {
     on_stage(card(vec![
-        state_message("No paired devices").compact().into_element(),
-        state_message("Looking for networks\u{2026}")
-            .loading()
-            .compact()
-            .into_element(),
-        state_message("Could not load connections")
-            .detail("Open Network settings to manage them.")
-            .tone(Tone::Danger)
-            .action("Try again", |()| {})
-            .into_element(),
+        list_section(
+            "Nearby",
+            vec![
+                control_row("Speakers")
+                    .icon("audio-speakers-symbolic")
+                    .into_element(),
+                control_row("Headphones")
+                    .subtitle("Connected")
+                    .icon("audio-headphones-symbolic")
+                    .into_element(),
+            ],
+        )
+        .into_element(),
     ]))
 })];
 
@@ -895,6 +1086,78 @@ pub const MEDIA_CARD: &[Spec] = &[
             .players(2, 0)
             .into_element(),
         ]))
+    }),
+];
+
+// ---- Notifications --------------------------------------------------------
+
+fn sample_card(summary: &str, body: &str) -> CardData {
+    CardData {
+        app_name: "Files".to_owned(),
+        summary: summary.to_owned(),
+        body: body.to_owned(),
+        time: "17:00".to_owned(),
+        time_spoken: "17:00".to_owned(),
+        ..CardData::default()
+    }
+}
+
+pub const NOTIFICATION: &[Spec] = &[
+    Spec::forced("A toast with a button and its expiry ring", || {
+        let mut data = sample_card("Download finished", "report.pdf was saved to Downloads");
+        data.actions = vec![CardAction {
+            key: "open".to_owned(),
+            label: "Open".to_owned(),
+        }];
+        data.clickable = true;
+        on_stage(notification_card(data).expiry(Some(0.4)))
+    }),
+    Spec::forced("A card of the history, and a group of three", || {
+        on_stage(notification_history(vec![
+            HistoryGroup {
+                key: "files".to_owned(),
+                cards: vec![
+                    (
+                        "a".to_owned(),
+                        sample_card("Download finished", "report.pdf"),
+                    ),
+                    ("b".to_owned(), sample_card("Copy finished", "12 files")),
+                    ("c".to_owned(), sample_card("Trash emptied", "")),
+                ],
+                expanded: false,
+            },
+            HistoryGroup {
+                key: "mail".to_owned(),
+                cards: vec![(
+                    "d".to_owned(),
+                    sample_card("New message", "Lunch on Friday?"),
+                )],
+                expanded: false,
+            },
+        ]))
+    }),
+    Spec::forced("An expanded group, and no notifications", || {
+        on_stage(
+            vstack(S4)
+                .child(notification_history(vec![HistoryGroup {
+                    key: "files".to_owned(),
+                    cards: vec![
+                        (
+                            "a".to_owned(),
+                            sample_card("Download finished", "report.pdf"),
+                        ),
+                        ("b".to_owned(), sample_card("Copy finished", "12 files")),
+                    ],
+                    expanded: true,
+                }]))
+                .child(notification_history(Vec::new())),
+        )
+    }),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(notification_card(sample_card(
+            "Download finished",
+            "report.pdf",
+        )))
     }),
 ];
 
@@ -1135,5 +1398,378 @@ pub const MENU: &[Spec] = &[
             column = column.child(typography::CODE.label(&tokens, line));
         }
         column.into_element()
+    }),
+];
+
+// ---- The launcher ---------------------------------------------------------
+
+fn plain(text: &str) -> Vec<MarqueeRun> {
+    vec![MarqueeRun::plain(text)]
+}
+
+fn matched(before: &str, hit: &str, after: &str) -> Vec<MarqueeRun> {
+    let mut runs = Vec::new();
+    for (text, accent) in [(before, false), (hit, true), (after, false)] {
+        if !text.is_empty() {
+            runs.push(MarqueeRun {
+                text: text.to_owned(),
+                accent,
+            });
+        }
+    }
+    runs
+}
+
+pub const SEARCH_ROWS: &[Spec] = &[
+    Spec::forced("An application row, selected, and one at rest", || {
+        on_stage(
+            vstack(S1)
+                .child(
+                    search_row(RowKind::Standard)
+                        .icon(RowIcon::Symbolic("folder-symbolic".to_owned()))
+                        .title(matched("", "Fi", "les"))
+                        .subtitle(plain("Browse files and folders"))
+                        .selected(true),
+                )
+                .child(
+                    search_row(RowKind::Standard)
+                        .icon(RowIcon::Symbolic("web-browser-symbolic".to_owned()))
+                        .title(matched("", "Fi", "refox"))
+                        .subtitle(plain("Browse the web")),
+                ),
+        )
+    }),
+    Spec::forced(
+        "A result that is dimmed while the next query is awaited",
+        || {
+            on_stage(
+                search_row(RowKind::Standard)
+                    .icon(RowIcon::Symbolic("folder-symbolic".to_owned()))
+                    .title(plain("Files"))
+                    .subtitle(plain("Browse files and folders"))
+                    .selected(true)
+                    .enabled(false),
+            )
+        },
+    ),
+    Spec::forced("A web search, a calculation and the weather", || {
+        on_stage(
+            vstack(S1)
+                .child(
+                    search_row(RowKind::Web)
+                        .icon(RowIcon::Symbolic("system-search-symbolic".to_owned()))
+                        .title(plain("rust lifetimes"))
+                        .engine("DuckDuckGo"),
+                )
+                .child(
+                    search_row(RowKind::Calculation)
+                        .icon(RowIcon::Symbolic(
+                            "accessories-calculator-symbolic".to_owned(),
+                        ))
+                        .title(plain("42"))
+                        .subtitle(plain("6 * 7")),
+                )
+                .child(
+                    search_row(RowKind::Weather)
+                        .icon(RowIcon::Symbolic("weather-clear-symbolic".to_owned()))
+                        .title(plain("Weather"))
+                        .subtitle(plain("Clear sky: 14 C (feels like 12 C), wind 9 km/h"))
+                        .provider("Weather"),
+                ),
+        )
+    }),
+    Spec::forced(
+        "A file row with a preview on offer, closed and open",
+        || {
+            on_stage(
+                vstack(S1)
+                    .child(
+                        search_row(RowKind::Standard)
+                            .icon(RowIcon::Symbolic("text-x-generic-symbolic".to_owned()))
+                            .title(plain("notes.txt"))
+                            .subtitle(plain("/home/user/notes.txt"))
+                            .selected(true)
+                            .preview(Some(RowPreview {
+                                label: "Preview".to_owned(),
+                                open: false,
+                            })),
+                    )
+                    .child(
+                        search_row(RowKind::Standard)
+                            .icon(RowIcon::Symbolic("text-x-generic-symbolic".to_owned()))
+                            .title(plain("notes.txt"))
+                            .subtitle(plain("/home/user/notes.txt"))
+                            .selected(true)
+                            .preview(Some(RowPreview {
+                                label: "Hide".to_owned(),
+                                open: true,
+                            })),
+                    ),
+            )
+        },
+    ),
+];
+
+pub const SEARCH_INPUT: &[Spec] = &[Spec::forced(
+    "Empty, and typed with a hint and a status",
+    || {
+        on_stage(
+            vstack(S1)
+                .child(search_input(use_state(String::new)).placeholder("Search apps, files, web…"))
+                .child(
+                    search_input(use_state(|| "fi".to_owned()))
+                        .hint("les")
+                        .status("Searching")
+                        .clear_label("Clear search"),
+                ),
+        )
+    },
+)];
+
+pub const STATE_MESSAGES: &[Spec] = &[Spec::forced("Neutral, warning and danger", || {
+    on_stage(
+        vstack(S1)
+            .child(
+                state_message(StateTone::Neutral, "system-search-symbolic", "No results")
+                    .detail("Try a different word, or fewer words."),
+            )
+            .child(
+                state_message(
+                    StateTone::Warning,
+                    "network-offline-symbolic",
+                    "Search is not available",
+                )
+                .detail("Search keeps trying to reconnect."),
+            )
+            .child(
+                state_message(StateTone::Danger, "dialog-error-symbolic", "Search failed")
+                    .action("Try again", |()| {}),
+            ),
+    )
+}),
+Spec::live("Loading, without a glyph and stacked", || {
+    on_stage(card(vec![
+        state_message(StateTone::Neutral, "", "No paired devices").into_element(),
+        state_message(StateTone::Neutral, "", "Looking for networks\u{2026}")
+            .loading()
+            .into_element(),
+        state_message(StateTone::Danger, "dialog-error-symbolic", "Could not load connections")
+            .detail("Open Network settings to manage them.")
+            .action("Try again", |()| {})
+            .stacked()
+            .into_element(),
+    ]))
+})];
+
+pub const SEARCH_PREVIEW: &[Spec] = &[Spec::forced("Loading, a message and text", || {
+    on_stage(
+        hstack(S4)
+            .child(
+                rect()
+                    .width(Size::px(500.0))
+                    .height(Size::px(260.0))
+                    .child(search_preview("report.pdf").summary("PDF document · 1.2 MiB")),
+            )
+            .child(
+                rect().width(Size::px(500.0)).height(Size::px(260.0)).child(
+                    search_preview("archive.zip")
+                        .body(PaneBody::Message(
+                            "This file is too large to preview (20 MB limit).".to_owned(),
+                        ))
+                        .summary("ZIP archive · 40.0 MiB"),
+                ),
+            )
+            .child(
+                rect().width(Size::px(500.0)).height(Size::px(260.0)).child(
+                    search_preview("notes.txt")
+                        .summary("Plain text · 812 B")
+                        .body(PaneBody::Text {
+                            text: "A line of the file.\nAnother line.".to_owned(),
+                            plain: true,
+                        })
+                        .label("Preview")
+                        .controls_enabled(true)
+                        .facts(vec![
+                            PaneFact {
+                                label: "Modified".to_owned(),
+                                value: "21 Dec 2026, 10:00".to_owned(),
+                                middle: false,
+                            },
+                            PaneFact {
+                                label: "Where".to_owned(),
+                                value: "/home/user/Documents".to_owned(),
+                                middle: true,
+                            },
+                        ]),
+                ),
+            ),
+    )
+})];
+
+pub const ICON_BURST: &[Spec] = &[Spec::forced("An icon at the start of its burst", || {
+    on_stage(
+        rect()
+            .width(Size::px(burst_edge(34.0)))
+            .height(Size::px(burst_edge(34.0)))
+            .child(icon_burst(
+                RowIcon::Symbolic("folder-symbolic".to_owned()),
+                34.0,
+            )),
+    )
+})];
+
+// ---- The window switcher, the dialog and the display label ---------------------
+
+/// The sizes of the windows of a strip: 16:9, a tall one and one that reports none.
+const STRIP_SIZES: [(f32, f32); 3] = [(1280.0, 720.0), (600.0, 800.0), (0.0, 0.0)];
+
+/// The cards of a strip, whose pictures are not there: the application's icon stands in for each.
+fn strip_cards() -> Vec<SwitcherCard> {
+    [
+        ("Terminal", "org.gnome.Console"),
+        ("Notes", "org.gnome.TextEditor"),
+        (
+            "A window with a rather long title that has to be cut",
+            "org.gnome.Nautilus",
+        ),
+    ]
+    .into_iter()
+    .map(|(title, icon)| {
+        let mut card = SwitcherCard::new(title, icon);
+        card.placeholder = true;
+        card
+    })
+    .collect()
+}
+
+/// The width of the output a specimen strip is laid out for: a strip is at most 40 % of its output wide
+/// (`WindowSwitcher.qml:45`), and the page's column leaves 383 px inside the stage, so a 900 px output gives a strip of at most
+/// 360 px. On a 1920 px output the strip would be wider than the column and the column would clip its cards.
+const STRIP_OUTPUT_WIDTH: f32 = 900.0;
+
+/// A strip of `cards` for windows of `sizes` on a `STRIP_OUTPUT_WIDTH` wide output, with card `selected` chosen.
+fn strip(cards: Vec<SwitcherCard>, sizes: &[(f32, f32)], selected: usize) -> Element {
+    window_switcher(
+        cards,
+        switcher_layout(sizes, Some(STRIP_OUTPUT_WIDTH)),
+        selected,
+    )
+    .animated(false)
+    .draw(ChromeDraw::Tree)
+    .into_element()
+}
+
+pub const SWITCHER: &[Spec] = &[
+    Spec::forced("Three windows, the second chosen", || {
+        on_stage(strip(strip_cards(), &STRIP_SIZES, 1))
+    }),
+    Spec::forced("The audio and the notification badges on the icon", || {
+        let mut cards = strip_cards();
+        cards[0].audio = true;
+        cards[1].notifications = 3;
+        on_stage(strip(cards, &STRIP_SIZES, 0))
+    }),
+    Spec::forced("Nine windows wrap into rows", || {
+        let cards = (1..=9)
+            .map(|number| {
+                let mut card = SwitcherCard::new(format!("Window {number}"), "org.gnome.Console");
+                card.placeholder = true;
+                card
+            })
+            .collect();
+        on_stage(strip(cards, &[(600.0, 800.0); 9], 4))
+    }),
+    Spec::forced("Flat palette: opaque, no shadow", || {
+        on_flat_stage(strip(strip_cards(), &STRIP_SIZES, 1))
+    }),
+];
+
+/// A dialog specimen's width: the page's column leaves 383 px inside the stage, and the shell's dialog is 420 (480 for the
+/// introduction), so the specimens are narrower than the card is.
+const DIALOG_SPECIMEN_WIDTH: f32 = 380.0;
+
+pub const DIALOG: &[Spec] = &[
+    Spec::forced("A danger dialog: the safe button has the keyboard", || {
+        on_stage(
+            desk_dialog(
+                "\u{201c}Notes\u{201d} is not responding",
+                "You can wait for it to respond, or force it to quit. Unsaved work in this application is lost.",
+            )
+            .danger()
+            .secondary("Wait", |()| {})
+            .primary("Force Quit", |()| {})
+            // ui-lint: allow(the specimen fits the page's column)
+            .width(DIALOG_SPECIMEN_WIDTH)
+            .draw(ChromeDraw::Tree),
+        )
+    }),
+    Spec::forced("A disabled primary button", || {
+        on_stage(
+            desk_dialog(
+                "Save the changes?",
+                "They are lost if you close without saving.",
+            )
+            .secondary("Cancel", |()| {})
+            .primary("Save", |()| {})
+            .primary_enabled(false)
+            // ui-lint: allow(the specimen fits the page's column)
+            .width(DIALOG_SPECIMEN_WIDTH)
+            .draw(ChromeDraw::Tree),
+        )
+    }),
+    Spec::forced("A list of shortcuts, as the first-login card has", || {
+        on_stage(
+            desk_dialog(
+                "Welcome to Bingux",
+                "These shortcuts are set up for this desktop. You can open this again from Settings.",
+            )
+            .rows([
+                ("Super", "Tap on its own to open search for apps, files and settings."),
+                ("Alt + Tab", "Switch windows. Add Shift to go backwards."),
+                ("Right-click wallpaper", "Change the background or display settings."),
+            ])
+            .secondary("Open Settings", |()| {})
+            .primary("Got it", |()| {})
+            // ui-lint: allow(the specimen fits the page's column, 383 px inside the stage, the card is 420 or 480 in the shell)
+            .width(DIALOG_SPECIMEN_WIDTH)
+            .draw(ChromeDraw::Tree),
+        )
+    }),
+    Spec::forced(
+        "A title and a body and no buttons: the move and resize hint",
+        || {
+            on_stage(
+                desk_dialog(
+                    "Move",
+                    "Arrow keys move the window. Return keeps it, Escape puts it back.",
+                )
+                // ui-lint: allow(the specimen fits the page's column)
+                .width(DIALOG_SPECIMEN_WIDTH)
+                .draw(ChromeDraw::Tree),
+            )
+        },
+    ),
+    Spec::forced("Flat palette: opaque, no shadow", || {
+        on_flat_stage(
+            desk_dialog("Quit the application?", "Unsaved work is lost.")
+                .danger()
+                .secondary("Wait", |()| {})
+                .primary("Force Quit", |()| {})
+                // ui-lint: allow(the specimen fits the page's column)
+                .width(DIALOG_SPECIMEN_WIDTH)
+                .draw(ChromeDraw::Tree),
+        )
+    }),
+];
+
+pub const LABEL: &[Spec] = &[
+    Spec::forced("A number over a connector's name", || {
+        on_stage(display_label(1, "HDMI-A-1").draw(ChromeDraw::Tree))
+    }),
+    Spec::forced("Two digits and a long name widen the card", || {
+        on_stage(display_label(12, "DisplayPort-1-long-name").draw(ChromeDraw::Tree))
+    }),
+    Spec::forced("Flat palette: opaque, no shadow", || {
+        on_flat_stage(display_label(2, "DP-1").draw(ChromeDraw::Tree))
     }),
 ];

@@ -292,6 +292,12 @@ pub trait Content {
         let _ = (property, completed);
     }
 
+    /// A popup's content is told where its node is, once, before its first paint: what a content needs to bind the popups it
+    /// opens itself ([`crate::embed::EmbedPopups::bind`]). A surface's factory is given the same [`Attach`] instead.
+    fn attached(&mut self, attach: &Attach) {
+        let _ = attach;
+    }
+
     /// Gives the content a way to ask the host for a turn from another thread (a finished task has something to paint).
     fn set_waker(&mut self, waker: crate::Waker) {
         let _ = waker;

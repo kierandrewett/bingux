@@ -92,7 +92,9 @@ class Rig:
         ]
         self.vm._qmp.execute("input-send-event", {"events": events})
         if down is not None:
-            self.vm._qmp.execute("input-send-event", {"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]})
+            self.vm._qmp.execute(
+                "input-send-event", {"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]}
+            )
 
     def click(self, x, y):
         self.pointer(x, y)
@@ -121,7 +123,6 @@ class Rig:
 
 
 def red_text(frame, box):
-    import numpy as np
 
     crop = frame[box[1] : box[3], box[0] : box[2]].astype(int)
     mask = (crop[:, :, 0] > 225) & (crop[:, :, 1] < 150) & (crop[:, :, 2] < 130) & (crop[:, :, 0] - crop[:, :, 1] > 90)
@@ -131,7 +132,9 @@ def red_text(frame, box):
 def diff(a, b, box):
     import numpy as np
 
-    return float(np.abs(a[box[1] : box[3], box[0] : box[2]].astype(int) - b[box[1] : box[3], box[0] : box[2]].astype(int)).mean())
+    return float(
+        np.abs(a[box[1] : box[3], box[0] : box[2]].astype(int) - b[box[1] : box[3], box[0] : box[2]].astype(int)).mean()
+    )
 
 
 def main():
@@ -149,7 +152,17 @@ def main():
     inject.mkdir()
     if not args.no_shell_update:
         subprocess = __import__("subprocess")
-        subprocess.run([sys.executable, str(ROOT / "scripts/pack-shell.py"), "--version", "0.1.0", str(inject / "bingux-shell.sxa")], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/pack-shell.py"),
+                "--version",
+                "0.1.0",
+                str(inject / "bingux-shell.sxa"),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
         (inject / "apply.sh").write_text(
             "#!/bin/sh\nset -e\n"
             "dest=$(ls /usr/lib/bingux/bingux-shell.sxa /usr/lib64/bingux/bingux-shell.sxa 2>/dev/null | head -n 1)\n"
@@ -166,7 +179,10 @@ def main():
             print("no serial shell")
             return 1
         vm.run("systemctl is-system-running --wait 2>&1 | head -1", 120)
-        vm.run(f"id {USER_B[0]} >/dev/null 2>&1 || (useradd -m -G video,audio -s /bin/bash {USER_B[0]} && echo {USER_B[0]}:{USER_B[1]} | chpasswd)", 30)
+        vm.run(
+            f"id {USER_B[0]} >/dev/null 2>&1 || (useradd -m -G video,audio -s /bin/bash {USER_B[0]} && echo {USER_B[0]}:{USER_B[1]} | chpasswd)",
+            30,
+        )
         if not args.no_shell_update:
             applied = vm.run(
                 "mkdir -p /mnt/bsm-inject && modprobe 9pnet_virtio; modprobe 9p; "
@@ -203,17 +219,35 @@ def main():
         from PIL import Image
 
         Image.fromarray(picker).save(out / "login-picker.png")
-        check("login: clicking Switch user opens the picker", picker is not None and login is not None and diff(login, picker, (420, 560, 860, 780)) > 8)
-        labels = vm.run("true", 5)
+        check(
+            "login: clicking Switch user opens the picker",
+            picker is not None and login is not None and diff(login, picker, (420, 560, 860, 780)) > 8,
+        )
+        vm.run("true", 5)
         rig.click(640, 735)  # the second row
         time.sleep(1.5)
         switched = rig.shot("login-other-account", 1.5)
         status = rig.status()
-        check("login: choosing the other account selects it", status.get("selected_uid") == uid_b, str(status.get("selected_uid")))
-        check("login: nothing was revealed", status.get("foreground") in (None, "") and status.get("seat") in ("greeter", "authenticating"), json.dumps(status)[:200])
-        check("login: the avatar and name changed", switched is not None and diff(login, switched, (480, 520, 800, 660)) > 6)
+        check(
+            "login: choosing the other account selects it",
+            status.get("selected_uid") == uid_b,
+            str(status.get("selected_uid")),
+        )
+        check(
+            "login: nothing was revealed",
+            status.get("foreground") in (None, "") and status.get("seat") in ("greeter", "authenticating"),
+            json.dumps(status)[:200],
+        )
+        check(
+            "login: the avatar and name changed",
+            switched is not None and diff(login, switched, (480, 520, 800, 660)) > 6,
+        )
         state = rig.state()
-        check("login: the greeter began a conversation for it", state.get("selectedUid") == uid_b and state.get("phase") in ("prompting", "waiting"), json.dumps(state))
+        check(
+            "login: the greeter began a conversation for it",
+            state.get("selectedUid") == uid_b and state.get("phase") in ("prompting", "waiting"),
+            json.dumps(state),
+        )
 
         # 2. Sign in as A with the keyboard.
         rig.click(83, 764)
@@ -224,8 +258,16 @@ def main():
         before = vm.event_count()
         vm.type_text(USER_A[1])
         vm.key("ret")
-        shot = rig.shot("login-progress", 6)
-        done = vm.wait_monitor(lambda e: e.get("event") == "transition" and e.get("kind") == "new_login_fade" and e.get("phase") in ("completed", "committed"), 240, since=before)
+        rig.shot("login-progress", 6)
+        done = vm.wait_monitor(
+            lambda e: (
+                e.get("event") == "transition"
+                and e.get("kind") == "new_login_fade"
+                and e.get("phase") in ("completed", "committed")
+            ),
+            240,
+            since=before,
+        )
         check("login: the session starts and is revealed", done is not None)
         time.sleep(5)
         rig.shot("desktop", 1)
@@ -237,21 +279,37 @@ def main():
             session = next((s.get("id") for s in out_s if s.get("uid") == uid_a), None)
         mark = vm.event_count()
         vm.bsmctl_json(f"lock {session}" if session else "lock")
-        locked_event = vm.wait_monitor(lambda e: e.get("event") == "lock_state_changed" and e.get("locked") is True, 30, since=mark)
+        locked_event = vm.wait_monitor(
+            lambda e: e.get("event") == "lock_state_changed" and e.get("locked") is True, 30, since=mark
+        )
         check("lock: bsm reports the session locked", locked_event is not None)
         time.sleep(4)
         locked = rig.shot("locked", 1)
         state = rig.state()
         (out / "state-locked.json").write_text(json.dumps(state, indent=2) + "\n")
-        check("lock: no stale busy message is left under the avatar", locked is not None and not red_text(locked, (400, 655, 880, 685)))
-        check("lock: the greeter shows the unlock form of the owner", state.get("mode") == "unlock" and state.get("selectedUid") == uid_a, json.dumps(state))
-        check("lock: the handle is offered with the conversation open", state.get("canSwitchUser") is True, json.dumps(state))
+        check(
+            "lock: no stale busy message is left under the avatar",
+            locked is not None and not red_text(locked, (400, 655, 880, 685)),
+        )
+        check(
+            "lock: the greeter shows the unlock form of the owner",
+            state.get("mode") == "unlock" and state.get("selectedUid") == uid_a,
+            json.dumps(state),
+        )
+        check(
+            "lock: the handle is offered with the conversation open",
+            state.get("canSwitchUser") is True,
+            json.dumps(state),
+        )
         rig.click(640, 776)
         picker = rig.wait_changed(locked, (420, 480, 860, 780))
         time.sleep(0.8)
         picker = vm.frame()
         Image.fromarray(picker).save(out / "locked-picker-click.png")
-        check("lock: clicking the handle opens the picker", picker is not None and locked is not None and diff(locked, picker, (420, 480, 860, 780)) > 8)
+        check(
+            "lock: clicking the handle opens the picker",
+            picker is not None and locked is not None and diff(locked, picker, (420, 480, 860, 780)) > 8,
+        )
         vm.key("esc")
         time.sleep(1.5)
         closed = rig.shot("locked-picker-closed", 0.5)
@@ -261,7 +319,10 @@ def main():
         swiped = vm.frame()
         Image.fromarray(swiped).save(out / "locked-picker-swipe.png")
         (out / "state-after-swipe.json").write_text(json.dumps(rig.state(), indent=2) + "\n")
-        check("lock: swiping up from the bottom edge opens the picker", swiped is not None and closed is not None and diff(closed, swiped, (420, 480, 860, 780)) > 8)
+        check(
+            "lock: swiping up from the bottom edge opens the picker",
+            swiped is not None and closed is not None and diff(closed, swiped, (420, 480, 860, 780)) > 8,
+        )
         # Close the picker again by dragging its handle down, then reopen it with a click to pick.
         closed_again = None
         rig.pointer(640, 626)
@@ -276,19 +337,42 @@ def main():
         time.sleep(0.8)
         closed_again = vm.frame()
         Image.fromarray(closed_again).save(out / "locked-picker-dragged-closed.png")
-        check("lock: dragging the picker handle down closes it", closed_again is not None and diff(swiped, closed_again, (420, 600, 860, 780)) > 8)
+        check(
+            "lock: dragging the picker handle down closes it",
+            closed_again is not None and diff(swiped, closed_again, (420, 600, 860, 780)) > 8,
+        )
         rig.click(640, 776)
         time.sleep(2.0)
         rig.click(640, 735)
         time.sleep(1.5)
         other = rig.shot("locked-other-account", 1.5)
         status = rig.status()
-        check("lock: choosing the other account selects it", status.get("selected_uid") == uid_b, str(status.get("selected_uid")))
-        check("lock: nothing was revealed", status.get("foreground") in (None, "") or status.get("seat") in ("locked_greeter", "greeter", "authenticating", "switching_user"), json.dumps(status)[:240])
-        check("lock: the avatar and name changed", other is not None and locked is not None and diff(locked, other, (480, 520, 800, 660)) > 6)
+        check(
+            "lock: choosing the other account selects it",
+            status.get("selected_uid") == uid_b,
+            str(status.get("selected_uid")),
+        )
+        check(
+            "lock: nothing was revealed",
+            status.get("foreground") in (None, "")
+            or status.get("seat") in ("locked_greeter", "greeter", "authenticating", "switching_user"),
+            json.dumps(status)[:240],
+        )
+        check(
+            "lock: the avatar and name changed",
+            other is not None and locked is not None and diff(locked, other, (480, 520, 800, 660)) > 6,
+        )
         users = rig.users()
-        check("lock: the owner is listed as running", any(u.get("uid") == uid_a and "running" in str(u.get("availability")) for u in users), str(users)[:240])
-        check("lock: the other account is listed as not signed in", any(u.get("uid") == uid_b and u.get("availability") == "not_signed_in" for u in users), str(users)[:240])
+        check(
+            "lock: the owner is listed as running",
+            any(u.get("uid") == uid_a and "running" in str(u.get("availability")) for u in users),
+            str(users)[:240],
+        )
+        check(
+            "lock: the other account is listed as not signed in",
+            any(u.get("uid") == uid_b and u.get("availability") == "not_signed_in" for u in users),
+            str(users)[:240],
+        )
         (out / "state-final.json").write_text(json.dumps(rig.state(), indent=2) + "\n")
         (out / "checks.json").write_text(json.dumps(checks, indent=2) + "\n")
         return 0 if all(checks.values()) else 1

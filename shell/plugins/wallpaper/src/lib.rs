@@ -2,7 +2,7 @@
 //!
 //! ```kdl
 //! wallpaper {
-//!     path "/path/to/bingux-shell-wallpaper"
+//!     path "/path/to/libbingux_shell_wallpaper.so"
 //! }
 //! ```
 //!
@@ -256,7 +256,7 @@ const ALL_EDGES: Anchor = Anchor {
 };
 
 thread_local! {
-    /// The plugin's wallpaper: a program plugin has one thread, so what its workers answer to is a thread-local.
+    /// The plugin's wallpaper: every native plugin shares one thread but each library has its own thread-locals, so what its workers answer to is a thread-local.
     static ACTIVE: RefCell<Option<Wallpaper>> = const { RefCell::new(None) };
 }
 
@@ -278,7 +278,7 @@ pub(crate) fn decoded(ticket: Ticket, result: Result<Arc<Decoded>, String>, now:
     }
 }
 
-/// The plugin: starts the workers, installs the surfaces and runs the shell until the compositor stops the plugin.
+/// The plugin: starts the workers, installs the surfaces and runs the shell until the generation retires.
 ///
 /// # Errors
 ///
@@ -299,5 +299,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let launcher = Rc::new(system::System::new(host));
     let wallpaper = Wallpaper::new(&env, Rc::new(workers), launcher, Ready::from_env(ROLE));
     ACTIVE.with(|active| *active.borrow_mut() = Some(wallpaper.clone()));
+    // The workers stop with the wallpaper that owns them.
+    bingux_shell_host::on_shutdown(|| ACTIVE.with(|active| *active.borrow_mut() = None));
     bingux_shell_host::start(g, move |shell| wallpaper.install(shell))
+}
+
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+#[gnoblin::main]
+fn entry(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
+    run(g)
 }

@@ -184,8 +184,8 @@ fn providers_are_read_like_the_control_centre_reads_them() {
     assert!(tailscale.connected);
     assert_eq!(tailscale.status, Status::ExitNodeActive);
     assert_eq!(tailscale.exit_node, "n3");
-    assert_eq!(tailscale.preferences["accept-dns"], true);
-    assert_eq!(tailscale.preferences["accept-routes"], false);
+    assert!(tailscale.preferences["accept-dns"]);
+    assert!(!tailscale.preferences["accept-routes"]);
     // This machine first, then online peers, then offline ones.
     let names: Vec<_> = tailscale.nodes.iter().map(|n| n.name.as_str()).collect();
     assert_eq!(names, ["laptop", "se-sto-wg-001", "nas"]);
@@ -218,8 +218,8 @@ fn mullvad_states() {
         row(r#"{"state":"disconnected","details":{"locked_down":true}}"#).status,
         Status::Blocked
     );
-    assert_eq!(row(r#"{"state":"connecting"}"#).can_toggle, false);
-    assert_eq!(row(r#"{"state":"error"}"#).can_toggle, true);
+    assert!(!row(r#"{"state":"connecting"}"#).can_toggle);
+    assert!(row(r#"{"state":"error"}"#).can_toggle);
     assert_eq!(row(r#"{"state":"surprise"}"#).status, Status::Unavailable);
 }
 

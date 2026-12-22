@@ -179,6 +179,13 @@ pub enum Radius {
     /// The desktop's search card and its result rows (`Theme.searchCardRadius`): 18 px, a step
     /// under [`Radius::Overlay`].
     Search,
+    /// The desktop table's heading row, its rows and the ends of its headings (`DataTable.qml`, `TableRowSurface.qml`): 6 px.
+    Table,
+    /// The rail of a compact segmented control (`SegmentedControl.radius` with `buttonRadius: 4`): 6 px, around
+    /// [`Radius::Mark`] segments.
+    Well,
+    /// The desktop's filter field (`FilterField.qml`): 7 px.
+    Field,
 }
 
 /// Bits of the window corner radius in force (12 px until a host sets one).
@@ -213,6 +220,9 @@ impl Radius {
             Radius::Segment => 7.0,
             Radius::Rail => 9.0,
             Radius::Search => 18.0,
+            Radius::Table => 6.0,
+            Radius::Well => 6.0,
+            Radius::Field => 7.0,
         }
     }
 
@@ -257,9 +267,15 @@ pub enum TextSize {
     Lead,
     /// A processor or battery figure (`ProcessorDetails.qml`): 24 px.
     Stat,
+    /// The answer of a launcher's calculation row (`SearchResult.qml:501`): 23 px.
+    Answer,
+    /// The scale and axis text of a metric graph and a processor core (`SystemPerformance.qml`, `ProcessorDetails.qml`): 10 px.
+    Micro,
     /// A large readout of a metric graph (`SystemPerformance.qml`): 26 px, `RollingNumber`'s
     /// default size.
     Metric,
+    /// A number set large on a card of its own (`Theme.fontDisplay`, the display label's number): 96 px.
+    Banner,
 }
 
 impl TextSize {
@@ -289,8 +305,11 @@ impl TextSize {
             TextSize::Dense => (12.0, 12.0),
             TextSize::Search => (19.0, 19.0),
             TextSize::Lead => (20.0, 20.0),
+            TextSize::Micro => (10.0, 10.0),
             TextSize::Stat => (24.0, 24.0),
             TextSize::Metric => (26.0, 26.0),
+            TextSize::Answer => (23.0, 23.0),
+            TextSize::Banner => (96.0, 96.0),
         }
     }
 }

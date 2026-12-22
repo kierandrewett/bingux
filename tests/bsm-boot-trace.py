@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
 # Guest-side boot tracer: logs changes of DRM clients (master flag), CRTC state,
 # scanout framebuffer owner, VT and console mode with CLOCK_MONOTONIC stamps.
-import fcntl, glob, os, re, sys, time
+import fcntl
+import glob
+import os
+import re
+import time
 
 LOG = "/run/bsm-boot-trace.log"
 out = open(LOG, "a", buffering=1)
 last = {}
 t0 = time.monotonic()
 
+
 def emit(kind, text):
     out.write("%.4f %s %s\n" % (time.monotonic(), kind, text))
+
 
 def watch(kind, value):
     if last.get(kind) != value:
         last[kind] = value
         emit(kind, value)
+
 
 def read(path):
     try:
@@ -23,6 +30,7 @@ def read(path):
     except OSError:
         return None
 
+
 def mark():
     # Lets tests/bsm_boot_analysis.py put the kernel log (printk clock) on CLOCK_MONOTONIC.
     try:
@@ -30,6 +38,7 @@ def mark():
             k.write("bsm-boot-trace: mono=%.6f\n" % time.monotonic())
     except OSError:
         pass
+
 
 emit("start", "tracer up")
 mark()
@@ -67,7 +76,15 @@ while True:
                     if cur is None:
                         continue
                     s = line.strip()
-                    for key in ("enable", "active", "crtc", "fb", "mode_changed", "active_changed", "connectors_changed"):
+                    for key in (
+                        "enable",
+                        "active",
+                        "crtc",
+                        "fb",
+                        "mode_changed",
+                        "active_changed",
+                        "connectors_changed",
+                    ):
                         if s.startswith(key + "="):
                             cur[2][key] = s.split("=", 1)[1]
                     if s.startswith("mode:"):

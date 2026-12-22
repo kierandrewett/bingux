@@ -262,6 +262,63 @@ pub fn prepare_thread() {
     });
 }
 
+/// Builds, once for the process, what the first root would otherwise build inside its turn and what any thread may build:
+///
+/// - the interface font's files and the names of the interface and monospace families, which each run `fc-list` or `fc-match`
+///   and wait for it;
+/// - the system font manager: fontconfig reads its configuration and the cache of every installed font the first time it is asked
+///   for a family, a style or a fallback for a character, which takes tens of milliseconds;
+/// - the localiser's bundles, which parse the catalogue of the interface language.
+///
+/// The shell calls it from a thread of its own as soon as a plugin starts; a root made before it ends waits for what it needs.
+pub fn warm_process_caches() {
+    // The interface and the monospace families and the interface font's files: each asks fontconfig by running `fc-list` or
+    // `fc-match` and waiting for it, the first time in the process, which is whichever thread builds the first root.
+    let _ = interface_fonts();
+    let _ = crate::typography::mono_family();
+    let system = FontMgr::default();
+    let _ = system.count_families();
+    let _ = system.match_family("sans-serif").count();
+    let _ = system.match_family_style_character(
+        "",
+        freya::engine::prelude::FontStyle::default(),
+        &[] as &[&str],
+        i32::from(b'a'),
+    );
+    // The messages of the interface language: parsing the catalogue takes milliseconds the first text of a root would wait for.
+    crate::i18n::warm();
+    warm_text_layout();
+}
+
+/// Lays out a paragraph with a font collection of this thread's own and drops it: the first layout of the process loads the
+/// text libraries' tables (script and line-break data, shaping, the glyph caches), which is tens of milliseconds, and nothing
+/// of it belongs to a thread or a collection. A root that laid its first label out itself would spend them in its turn.
+fn warm_text_layout() {
+    use freya::engine::prelude::{
+        FontStyle, ParagraphBuilder, ParagraphStyle, TextStyle as SkTextStyle,
+    };
+    let shared = SharedFonts::new();
+    for (size, weight) in [(12.0, 400), (20.0, 600)] {
+        let mut text = SkTextStyle::new();
+        text.set_font_size(size);
+        text.set_font_families(&shared.default);
+        text.set_font_style(FontStyle::new(
+            weight.into(),
+            freya::engine::prelude::Width::NORMAL,
+            freya::engine::prelude::Slant::Upright,
+        ));
+        let mut style = ParagraphStyle::new();
+        style.set_text_style(&text);
+        let mut builder = ParagraphBuilder::new(&style, shared.collection.clone());
+        builder.push_style(&text);
+        builder.add_text(
+            "Aa Bb 0123456789 % \u{2026} \u{2192} \u{65e5}\u{672c}\u{8a9e} \u{627}\u{644}",
+        );
+        let mut paragraph = builder.build();
+        paragraph.layout(240.0);
+    }
+}
+
 impl Fonts {
     fn new() -> Self {
         let (manager, collection, default) = SHARED_FONTS.with_borrow_mut(|slot| {
@@ -339,6 +396,8 @@ pub(crate) struct Core {
     clock: Instant,
     /// The background the buffer is cleared to; transparent for a shell surface.
     clear: Color,
+    /// For a popup's core, the root whose contexts its tree reads: nothing runs once that root is gone.
+    reads: Option<u64>,
 }
 
 impl Drop for Core {
@@ -450,6 +509,7 @@ impl Core {
             clock: Instant::now(),
             // ui-lint: allow(the buffer's clear colour, not a box: a shell surface is transparent)
             clear: Color::TRANSPARENT,
+            reads: None,
         };
         core.tree.borrow_mut().set_scale_factor(scale as f32);
         core.pump();
@@ -459,6 +519,17 @@ impl Core {
 
     pub(crate) fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Says this core's tree reads the contexts of the root `window`.
+    pub(crate) fn read_contexts_of(&mut self, window: Option<u64>) {
+        self.reads = window;
+    }
+
+    /// Whether this is a popup's core and the root it reads is gone. The states its tree reads went with that root, so
+    /// nothing of the tree runs (no handler, no render, no animation step) and nothing is drawn: a read would panic.
+    pub(crate) fn orphaned(&self) -> bool {
+        self.reads.is_some_and(|window| link_of(window).is_none())
     }
 
     pub(crate) fn size(&self) -> (f32, f32) {
@@ -505,6 +576,9 @@ impl Core {
     /// Puts `saved`, the pixels this core painted last, into `pixels` instead of painting them again, when nothing the
     /// tree shows has changed since. `None` when something has (or `saved` is not a frame of this size): paint then.
     pub(crate) fn restore(&mut self, pixels: &mut [u8], saved: &[u8]) -> Option<Vec<[u32; 4]>> {
+        if self.orphaned() {
+            return None;
+        }
         if self.input_pending {
             self.pump();
         }
@@ -573,6 +647,9 @@ impl Core {
     /// would otherwise be measured against a state that has not seen the press, and the release would not be a
     /// click (a button is pressed when it is released over a node that was pressed).
     pub(crate) fn send(&mut self, event: PlatformEvent) {
+        if self.orphaned() {
+            return;
+        }
         if self.process_chunks() {
             self.activity = true;
         }
@@ -726,6 +803,9 @@ impl Core {
     /// Polls tasks and events, applies what changed to the tree and lays it out. Returns whether
     /// there was anything to do.
     pub(crate) fn pump(&mut self) -> bool {
+        if self.orphaned() {
+            return false;
+        }
         {
             // The host is turning: what this turn does to the runner's channel needs no wake.
             let _quiet = Muted::new(&self.wake);
@@ -789,12 +869,16 @@ impl Core {
             let mut busy = self.process_focus();
             busy |= self.process_chunks();
             self.runner.handle_events_immediately();
+            let began = std::time::Instant::now();
             let mutations = self.runner.sync_and_update();
+            super::pump_stage(0, began);
             let empty = mutations.is_empty();
             let scale = self.scale as f32;
+            let began = std::time::Instant::now();
             let result = self
                 .runner
                 .run_in(|| self.tree.borrow_mut().apply_mutations(mutations, scale));
+            super::pump_stage(1, began);
             if result.needs_render {
                 self.render_needed = true;
             }
@@ -803,13 +887,17 @@ impl Core {
                 self.link.focus.borrow_mut().replace(strategy);
                 busy = true;
             }
+            let began = std::time::Instant::now();
             if self.fonts.catch_up() {
                 let mut tree = self.tree.borrow_mut();
                 tree.layout.reset();
                 tree.text_cache.reset();
                 self.render_needed = true;
             }
+            super::pump_stage(2, began);
+            let began = std::time::Instant::now();
             self.measure();
+            super::pump_stage(3, began);
             self.commit_accessibility();
             if empty && !busy && !result.needs_render {
                 break;
@@ -906,6 +994,9 @@ impl Core {
     /// [`pump`](Core::pump) has not run (the animations the last frame let step). `None` while nothing is: then only a
     /// wake brings the next turn.
     pub(crate) fn next_frame_due(&self) -> Option<Instant> {
+        if self.orphaned() {
+            return None;
+        }
         if self.frame_wanted() {
             Some(self.last_render.map_or(self.clock, |last| last + FRAME))
         } else if self.work_pending {
@@ -922,6 +1013,9 @@ impl Core {
     /// the rectangles that differ from the last frame. Nothing is painted, and `pixels` is not
     /// touched, while nothing changed.
     pub(crate) fn render(&mut self, pixels: &mut [u8]) -> Vec<[u32; 4]> {
+        if self.orphaned() {
+            return Vec::new();
+        }
         // Input or a resize the host has not ticked yet is in this frame.
         if self.input_pending {
             self.pump();
@@ -1011,6 +1105,33 @@ impl Core {
                         .map(|span| span.text.to_string())
                         .collect(),
                 );
+            }
+        });
+        found
+    }
+
+    /// Each label and paragraph of the tree with the font size it draws at, in logical pixels, as a
+    /// whole number the way the engine takes it (tests).
+    #[cfg(test)]
+    pub(crate) fn text_sizes(&self) -> Vec<(String, i32)> {
+        let tree = self.tree.borrow();
+        let mut found = Vec::new();
+        tree.traverse_depth(|id| {
+            let Some(element) = tree.elements.get(&id) else {
+                return;
+            };
+            if let Some(label) = Label::try_downcast(element.as_ref()) {
+                let size = label.text_style_data.font_size.map_or(0, |size| *size);
+                found.push((label.text.to_string(), size));
+            } else if let Some(paragraph) = Paragraph::try_downcast(element.as_ref()) {
+                for span in &paragraph.spans {
+                    let size = span
+                        .text_style_data
+                        .font_size
+                        .or(paragraph.text_style_data.font_size)
+                        .map_or(0, |size| *size);
+                    found.push((span.text.to_string(), size));
+                }
             }
         });
         found

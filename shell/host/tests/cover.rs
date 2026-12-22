@@ -84,15 +84,20 @@ fn text(rig: &Rig, node: Nid, key: &str) -> String {
 }
 
 #[test]
-fn a_cover_surface_is_a_clipping_frame_a_layer_and_one_tile_at_the_outputs_pixels() {
+fn a_cover_surface_is_a_clipping_frame_a_layer_and_one_tile_at_the_outputs_pixels_when_it_is_1080p_or_less()
+ {
     let mut rig = rig(&[
         (SMALL, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
-        (BIG, "DP-2", (1920.0, 0.0, 1280.0, 720.0), 2.0),
+        (BIG, "DP-2", (1920.0, 0.0, 1000.0, 500.0), 2.0),
     ]);
     let log = Rc::new(RefCell::new(Log::default()));
     let (spec, factory) = cover("wp", &log);
     let surface = rig.shell.add_surface(spec, factory);
     rig.start();
+    // A turn writes about two million pixels of pictures, and the two outputs have that much each.
+    for _ in 0..4 {
+        rig.turn();
+    }
 
     let frame = rig.node("wp DP-1 frame");
     let layer = rig.node("wp DP-1 layer");
@@ -117,7 +122,7 @@ fn a_cover_surface_is_a_clipping_frame_a_layer_and_one_tile_at_the_outputs_pixel
     let second = rig.node("wp DP-2 frame");
     assert_eq!(
         (n(second, "x"), n(second, "width"), n(second, "height")),
-        (1920.0, 1280.0, 720.0),
+        (1920.0, 1000.0, 500.0),
         "each output has a frame of its own at its place"
     );
 
@@ -135,7 +140,7 @@ fn a_cover_surface_is_a_clipping_frame_a_layer_and_one_tile_at_the_outputs_pixel
     let picture = rig.stage().picture(tiles[0].0).expect("a picture");
     assert_eq!(
         (picture.width, picture.height),
-        (2560, 1440),
+        (2000, 1000),
         "at scale 2 the picture is the output's own pixels"
     );
     assert!(
@@ -156,15 +161,25 @@ fn a_cover_surface_is_a_clipping_frame_a_layer_and_one_tile_at_the_outputs_pixel
 }
 
 #[test]
-fn an_output_over_the_trees_limits_is_cut_into_tiles_each_at_full_resolution() {
+fn an_output_over_1080p_is_cut_into_tiles_each_at_full_resolution() {
     let mut rig = rig(&[(SMALL, "DP-1", (0.0, 0.0, 5120.0, 2880.0), 1.0)]);
     let log = Rc::new(RefCell::new(Log::default()));
     let (spec, factory) = cover("wp", &log);
     let surface = rig.shell.add_surface(spec, factory);
     rig.start();
 
+    // A turn writes about a million pixels of pictures and leaves the rest to the next one.
+    for _ in 0..60 {
+        rig.turn();
+    }
     let tiles = rig.shell.surface_tiles(surface, Nid(SMALL));
     assert!(tiles.len() > 1, "{tiles:?}");
+    assert!(
+        tiles
+            .iter()
+            .all(|(_, rect)| rect.width * rect.height <= 2_300_000.0),
+        "a write copies a whole picture, so a tile is at most about two million pixels: {tiles:?}"
+    );
     let mut covered = 0.0;
     for (node, rect) in &tiles {
         let picture = rig.stage().picture(*node).expect("a picture");

@@ -1,0 +1,38 @@
+[package]
+name = "bingux-shell-search"
+description = "The search overlay of the Bingux shell (applications, files, calculations, the web and file previews), as a native Gnoblin plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_search"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-ui.workspace = true
+# The thumbnails of file rows: the desktop cache and the installed thumbnailers.
+bingux-files = { path = "../../../crates/files" }
+# `previews.enabled`, `previews.prewarm` and `previews.max_megabytes`, read as `bingux-config dump` gives them to the helper.
+bingux-config = { path = "../../../crates/config" }
+gnoblin.workspace = true
+# The records of the search daemon's socket and the preview worker's pipes are lines of JSON.
+serde_json = "1"
+# A page of a preview arrives as a `data:image/png;base64` URL.
+base64 = "0.23"
+# Dates in the preview's facts, in the person's time zone.
+jiff = "0.2"
+
+[dev-dependencies]
+bingux-ui = { workspace = true, features = ["testing"] }
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

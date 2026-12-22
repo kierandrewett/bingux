@@ -11,7 +11,7 @@
 #![allow(dead_code, clippy::type_complexity)]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -45,6 +45,10 @@ pub struct Fake {
     pub logs: Rc<RefCell<Vec<(Level, String)>>>,
     next_claim: i64,
     reserves: BTreeMap<u64, [u32; 4]>,
+    /// The nodes the shell made that have not been reported gone.
+    made: BTreeSet<u64>,
+    /// Whether the stage tells the shell that a node left the tree. A stage that does not still refuses writes to the node.
+    tells_gone: bool,
 }
 
 fn value(value: Val) -> MirrorValue {
@@ -58,7 +62,7 @@ fn value(value: Val) -> MirrorValue {
 }
 
 fn refused(what: &str, error: impl std::fmt::Debug) -> StageError {
-    StageError(format!("{what}: {error:?}"))
+    StageError::new(format!("{what}: {error:?}"))
 }
 
 /// The effect kinds a GLES or Vulkan renderer lists, and the software renderer's.
@@ -113,6 +117,8 @@ impl Fake {
             logs: Rc::new(RefCell::new(Vec::new())),
             next_claim: 1,
             reserves: BTreeMap::new(),
+            made: BTreeSet::new(),
+            tells_gone: true,
         }
     }
 
@@ -139,6 +145,18 @@ impl Fake {
                         class, key, node, ..
                     } if class == "buffer" && key == "buffer_scale" => {
                         self.pending.push(Event::BufferScale(Nid(*node)));
+                    }
+                    Changed::Destroyed { node, removed, .. } if self.tells_gone => {
+                        // One report per node that left, the deepest first, as the compositor's destruction callback gives them.
+                        let left = removed
+                            .iter()
+                            .map(|(id, _)| id)
+                            .chain(std::iter::once(node));
+                        for gone in left {
+                            if self.made.contains(gone) {
+                                self.pending.push(Event::NodeGone(Nid(*gone)));
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -222,6 +240,40 @@ impl Fake {
             .count()
     }
 
+    /// The damage of each picture the shell wrote to `node`, oldest first, as `[x, y, width, height]` in pixels; a write with no
+    /// rectangle repainted the whole picture.
+    pub fn picture_damage(&self, node: Nid) -> Vec<Vec<[u32; 4]>> {
+        self.comp
+            .ops()
+            .into_iter()
+            .filter_map(|op| match op {
+                gnoblin_tree_client::tree_mirror::TxOp::Set {
+                    node: n,
+                    key,
+                    value: MirrorValue::Bytes(bytes),
+                    ..
+                } if n == node.0 && key == "pixels" => Some(bytes),
+                _ => None,
+            })
+            .map(|bytes| {
+                let word = |at: usize| {
+                    u32::from_le_bytes(bytes[at * 4..at * 4 + 4].try_into().expect("four bytes"))
+                };
+                (0..word(3) as usize)
+                    .map(|rect| {
+                        let first = 4 + rect * 4;
+                        [
+                            word(first),
+                            word(first + 1),
+                            word(first + 2),
+                            word(first + 3),
+                        ]
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// Every write of any `pixels` since the last [`FakeCompositor::clear_sent`].
     pub fn any_picture_writes(&self) -> usize {
         self.comp
@@ -237,6 +289,33 @@ impl Fake {
             .iter()
             .map(|(_, line)| line.clone())
             .collect()
+    }
+
+    /// Makes the stage stop telling the shell that nodes left the tree (it still refuses writes to them as `no such node`).
+    pub fn stop_telling_gone(&mut self) {
+        self.tells_gone = false;
+    }
+
+    /// Settles the answer of a call about `nodes`: a refusal is the node's own when the mirror no longer holds one of them, and
+    /// then it is told as gone, and the node is queued as gone, as the Gnoblin stage does.
+    fn settle<T>(&mut self, nodes: &[Nid], result: Result<T>) -> Result<T> {
+        let Err(error) = &result else {
+            return result;
+        };
+        let mut gone = false;
+        for node in nodes {
+            if self.session.class_of(node.0).is_none() {
+                gone = true;
+                if self.tells_gone && self.made.contains(&node.0) {
+                    self.pending.push(Event::NodeGone(*node));
+                }
+            }
+        }
+        if gone {
+            Err(StageError::gone(error.to_string()))
+        } else {
+            result
+        }
     }
 
     pub fn reserved(&self, output: u64) -> [u32; 4] {
@@ -289,6 +368,7 @@ impl Stage for Fake {
             .session
             .create("buffer")
             .map_err(|e| refused("create", e))?;
+        self.made.insert(id);
         self.session
             .set(
                 id,
@@ -305,6 +385,24 @@ impl Stage for Fake {
             .session
             .create("node")
             .map_err(|e| refused("create", e))?;
+        self.made.insert(id);
+        self.session
+            .set(
+                id,
+                "name",
+                MirrorValue::Text(name.to_owned()),
+                TxAnimation::default(),
+            )
+            .map_err(|e| refused("name", e))?;
+        Ok(Nid(id))
+    }
+
+    fn create_view(&mut self, name: &str) -> Result<Nid> {
+        let id = self
+            .session
+            .create("view")
+            .map_err(|e| refused("create", e))?;
+        self.made.insert(id);
         self.session
             .set(
                 id,
@@ -318,18 +416,26 @@ impl Stage for Fake {
 
     fn insert_top(&mut self, node: Nid) -> Result<()> {
         let root = self.session.root();
-        self.session
+        let result = self
+            .session
             .insert(node.0, root, -1)
-            .map_err(|e| refused("insert", e))
+            .map_err(|e| refused("insert", e));
+        self.settle(&[node], result)
     }
 
     fn insert_into(&mut self, node: Nid, parent: Nid) -> Result<()> {
-        self.session
+        let result = self
+            .session
             .insert(node.0, parent.0, -1)
-            .map_err(|e| refused("insert", e))
+            .map_err(|e| refused("insert", e));
+        self.settle(&[node, parent], result)
     }
 
     fn destroy(&mut self, node: Nid) -> Result<()> {
+        self.made.remove(&node.0);
+        if self.session.class_of(node.0).is_none() {
+            return Ok(());
+        }
         self.session
             .destroy(node.0)
             .map(|_| ())
@@ -337,9 +443,11 @@ impl Stage for Fake {
     }
 
     fn set(&mut self, node: Nid, property: &str, val: Val) -> Result<()> {
-        self.session
+        let result = self
+            .session
             .set(node.0, property, value(val), TxAnimation::default())
-            .map_err(|e| refused(property, e))
+            .map_err(|e| refused(property, e));
+        self.settle(&[node], result)
     }
 
     fn get_num(&mut self, node: Nid, property: &str) -> Option<f64> {
@@ -356,9 +464,11 @@ impl Stage for Fake {
             tween: None,
             samples: Some(timing.samples.clone()),
         };
-        self.session
+        let result = self
+            .session
             .set(node.0, property, MirrorValue::Double(to), animation)
-            .map_err(|e| refused(property, e))
+            .map_err(|e| refused(property, e));
+        self.settle(&[node], result)
     }
 
     fn set_timed_list(
@@ -374,21 +484,25 @@ impl Stage for Fake {
             tween: None,
             samples: Some(timing.samples.clone()),
         };
-        self.session
+        let result = self
+            .session
             .set(node.0, property, MirrorValue::List(to.to_vec()), animation)
-            .map_err(|e| refused(property, e))
+            .map_err(|e| refused(property, e));
+        self.settle(&[node], result)
     }
 
     fn set_effects(&mut self, node: Nid, effects: &[Fx]) -> Result<()> {
         let list = effects.iter().map(effect_properties).collect();
-        self.session
+        let result = self
+            .session
             .set(
                 node.0,
                 "effects",
                 MirrorValue::Effects(list),
                 TxAnimation::default(),
             )
-            .map_err(|e| refused("effects", e))
+            .map_err(|e| refused("effects", e));
+        self.settle(&[node], result)
     }
 
     fn set_pixels(&mut self, node: Nid, picture: &Picture<'_>) -> Result<()> {
@@ -403,14 +517,16 @@ impl Stage for Fake {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
         bytes.extend_from_slice(picture.rows);
-        self.session
+        let result = self
+            .session
             .set(
                 node.0,
                 "pixels",
                 MirrorValue::Bytes(Arc::from(bytes)),
                 TxAnimation::default(),
             )
-            .map_err(|e| refused("pixels", e))
+            .map_err(|e| refused("pixels", e));
+        self.settle(&[node], result)
     }
 
     fn effect_kinds(&mut self) -> Vec<String> {
@@ -495,7 +611,13 @@ impl Stage for Fake {
     }
 
     fn take_events(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.pending)
+        let mut events = std::mem::take(&mut self.pending);
+        // A node is reported once.
+        events.retain(|event| match event {
+            Event::NodeGone(node) => self.made.remove(&node.0),
+            _ => true,
+        });
+        events
     }
 
     fn log(&mut self, level: Level, message: &str) {
@@ -578,8 +700,13 @@ impl Rig {
         let stage = Fake::new(outputs, kinds);
         let comp = stage.comp.clone();
         let logs = Rc::clone(&stage.logs);
+        let mut shell = Shell::new(stage);
+        // The fake compositor and the test contents are slower than a plugin's own, and the tests run on busy machines: the
+        // budgets are for the tests of the budget (`a_turn_that_spends_more_cpu_than_its_budget...`), which set their own.
+        shell.set_turn_budget(Duration::from_secs(60));
+        shell.set_write_budget(1.0e6);
         Self {
-            shell: Shell::new(stage),
+            shell,
             comp,
             logs,
             now: Instant::now(),

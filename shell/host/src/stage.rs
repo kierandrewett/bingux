@@ -60,13 +60,54 @@ impl From<Nid> for Val {
     }
 }
 
+/// Why a tree operation was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The compositor said no (a value the schema rejects, a parent that cannot take a child): the host logs it.
+    Refused,
+    /// The node the call named is not in the tree (any more). The compositor never reuses a node's id, so no later write to it
+    /// can succeed: a host that gets this stops writing to the node.
+    NodeGone,
+}
+
 /// A tree operation failed. The text says which and why; the host logs it and carries on.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StageError(pub String);
+pub struct StageError {
+    text: String,
+    kind: Refusal,
+}
+
+impl StageError {
+    /// A refusal the host can do nothing about but log.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            kind: Refusal::Refused,
+        }
+    }
+
+    /// A refusal because the node is not in the tree.
+    pub fn gone(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            kind: Refusal::NodeGone,
+        }
+    }
+
+    /// Why the call was refused.
+    pub fn kind(&self) -> Refusal {
+        self.kind
+    }
+
+    /// Whether the node the call named is gone from the tree.
+    pub fn is_gone(&self) -> bool {
+        self.kind == Refusal::NodeGone
+    }
+}
 
 impl fmt::Display for StageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
@@ -236,6 +277,9 @@ pub enum Event {
     BufferScale(Nid),
     /// An input event for a node the host made.
     Node(NodeEvent),
+    /// A node the host made is no longer in the tree: the compositor removed it (with its parent, or by itself) or refused a write
+    /// to it as `no such node`. A stage reports each node once, and `take_events` says so before any later event about it.
+    NodeGone(Nid),
     /// A timed write ended.
     TrackEnded {
         /// The node.
@@ -280,6 +324,9 @@ pub trait Stage {
     fn create_buffer(&mut self, name: &str) -> Result<Nid>;
     /// Makes a plain `node` called `name`, which groups children and takes a band.
     fn create_group(&mut self, name: &str) -> Result<Nid>;
+    /// Makes a `view` node called `name`, which draws another node's subtree (a window) as a live picture. Its `source` is
+    /// written with [`Val::Node`]. It is in no parent yet.
+    fn create_view(&mut self, name: &str) -> Result<Nid>;
     /// Puts `node` under the root above everything of its band.
     fn insert_top(&mut self, node: Nid) -> Result<()>;
     /// Puts `node` under `parent`, last.
@@ -301,7 +348,7 @@ pub trait Stage {
         timing: &Timed,
     ) -> Result<()> {
         let _ = (node, value, timing);
-        Err(StageError(format!(
+        Err(StageError::new(format!(
             "{property}: this stage has no timed writes of lists"
         )))
     }

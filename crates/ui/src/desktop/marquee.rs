@@ -18,13 +18,61 @@ use crate::motion::use_cycle;
 use crate::style::desktop::space;
 use crate::style::*;
 use crate::surface::use_tokens;
-use crate::typography::TextStyle;
+use crate::typography::{Ink, TextStyle};
 
 /// How fast the line scrolls, in px a second (`MarqueeText.qml:61`).
 const SPEED: f32 = 32.0;
 /// The gap between the end of the line and its second copy, and the shortest pass in ms.
 const GAP: f32 = 32.0;
 const SHORTEST_PASS_MS: f32 = 1000.0;
+
+/// A stretch of a marquee's text. An `accent` run is drawn bold in the accent, as a search match is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarqueeRun {
+    pub text: String,
+    pub accent: bool,
+}
+
+impl MarqueeRun {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            accent: false,
+        }
+    }
+
+    pub fn accent(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            accent: true,
+        }
+    }
+
+    /// The style the run is drawn in when the line is in `style`.
+    fn style(&self, style: TextStyle) -> TextStyle {
+        if self.accent {
+            TextStyle {
+                weight: FontWeight::BOLD,
+                ink: Ink::Desk(DeskPaint::Accent),
+                ..style
+            }
+        } else {
+            style
+        }
+    }
+}
+
+/// The text of `runs` as one string.
+fn joined(runs: &[MarqueeRun]) -> String {
+    runs.iter().map(|run| run.text.as_str()).collect()
+}
+
+/// How wide `runs` are in `style`, an accented run in bold: what a line of runs measures for its marquee.
+pub fn run_width(runs: &[MarqueeRun], style: TextStyle) -> f32 {
+    runs.iter()
+        .map(|run| text_width(&run.text, run.style(style)))
+        .sum()
+}
 
 /// A line of `text` in [`DESK_TEXT`] that scrolls while `active` when it does not fit.
 pub fn marquee_text(text: impl Into<String>) -> MarqueeText {
@@ -35,6 +83,8 @@ pub fn marquee_text(text: impl Into<String>) -> MarqueeText {
         style: DESK_TEXT,
         active: false,
         scrolled: None,
+        runs: None,
+        rest_runs: None,
     }
 }
 
@@ -46,9 +96,27 @@ pub struct MarqueeText {
     style: TextStyle,
     active: bool,
     scrolled: Option<f32>,
+    runs: Option<Vec<MarqueeRun>>,
+    rest_runs: Option<Vec<MarqueeRun>>,
 }
 
 impl MarqueeText {
+    /// The line as runs, some of them accented (a search result's matches). The text is the runs
+    /// joined, and a scrolling line of runs has no faded edges.
+    pub fn runs(mut self, runs: Vec<MarqueeRun>) -> Self {
+        self.text = joined(&runs);
+        self.rest_text = self.text.clone();
+        self.runs = Some(runs);
+        self
+    }
+
+    /// What a line of [`runs`](Self::runs) shows before it scrolls, as [`rest_text`](Self::rest_text) does.
+    pub fn rest_runs(mut self, runs: Vec<MarqueeRun>) -> Self {
+        self.rest_text = joined(&runs);
+        self.rest_runs = Some(runs);
+        self
+    }
+
     /// What the line shows before it scrolls, when it differs from `text` (a path with its
     /// middle cut short), `restText`.
     pub fn rest_text(mut self, rest_text: impl Into<String>) -> Self {
@@ -100,7 +168,13 @@ impl Component for MarqueeText {
         let mut width = use_state(|| 0.0_f32);
         let revealed = use_state(|| false);
         let generation = use_state(|| 0_u64);
-        let measured = text_width(&self.text, self.style);
+        let measured = match &self.runs {
+            Some(runs) => runs
+                .iter()
+                .map(|run| text_width(&run.text, run.style(self.style)))
+                .sum(),
+            None => text_width(&self.text, self.style),
+        };
         let overflow = (measured - width()).max(0.0);
         let reduced = tokens.reduced_motion;
         let dwell = DeskMotion::MarqueeDwell.ms();
@@ -140,18 +214,25 @@ impl Component for MarqueeText {
         let line = self.style.size.px() * self.style.leading;
         let scroller = |offset: Option<f32>| MarqueeLine {
             text: self.text.clone(),
+            runs: self.runs.clone(),
             style: self.style,
             width: width(),
             measured,
             offset,
         };
         let body: Element = match mode {
-            Mode::Rest => self
-                .style
-                .label(&tokens, self.rest_text.clone())
-                .max_lines(1)
-                .text_overflow(TextOverflow::Ellipsis)
-                .into_element(),
+            Mode::Rest => match self.rest_runs.as_ref().or(self.runs.as_ref()) {
+                Some(runs) => run_paragraph(self.style, &tokens, runs)
+                    .max_lines(1)
+                    .text_overflow(TextOverflow::Ellipsis)
+                    .into_element(),
+                None => self
+                    .style
+                    .label(&tokens, self.rest_text.clone())
+                    .max_lines(1)
+                    .text_overflow(TextOverflow::Ellipsis)
+                    .into_element(),
+            },
             Mode::Held(offset) => scroller(Some(offset)).into_element(),
             Mode::Running => MarqueeCycle {
                 line: scroller(None),
@@ -167,6 +248,18 @@ impl Component for MarqueeText {
     }
 }
 
+/// The line of `runs` in `style`: each run in the style it asks for.
+fn run_paragraph(
+    style: TextStyle,
+    tokens: &crate::theme::Tokens,
+    runs: &[MarqueeRun],
+) -> Paragraph {
+    style.styled_runs(
+        tokens,
+        runs.iter().map(|run| (run.style(style), run.text.clone())),
+    )
+}
+
 /// What the line is doing: showing its cut-short text, held scrolled by a wheel, or running.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
@@ -180,6 +273,7 @@ enum Mode {
 #[derive(Clone, PartialEq)]
 struct MarqueeLine {
     text: String,
+    runs: Option<Vec<MarqueeRun>>,
     style: TextStyle,
     width: f32,
     measured: f32,
@@ -217,13 +311,19 @@ impl MarqueeLine {
                 .stop(GradientStop::new(ink, right_out))
                 .stop(GradientStop::new(ink.with_a(0), end))
                 .stop(GradientStop::new(ink.with_a(0), 100.0));
+            let text: Element = match &self.runs {
+                Some(runs) => run_paragraph(self.style, tokens, runs)
+                    .max_lines(1)
+                    .into_element(),
+                None => self
+                    .style
+                    .label_filled(tokens, self.text.clone(), gradient)
+                    .max_lines(1)
+                    .into_element(),
+            };
             rect()
                 .position(Position::new_absolute().top(0.0).left(x))
-                .child(
-                    self.style
-                        .label_filled(tokens, self.text.clone(), gradient)
-                        .max_lines(1),
-                )
+                .child(text)
         };
         rect()
             .width(Size::px(visible))

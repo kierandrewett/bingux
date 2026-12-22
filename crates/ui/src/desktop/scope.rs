@@ -95,9 +95,9 @@ impl Component for Stage {
 /// two looks side by side. It is [`desktop_scope`] with the flat palette, in either order, and
 /// follows the window's accent and scheme as they change.
 ///
-/// It is a [`desktop_scope`] too: it pins the same regular density, so a host chooses one or the
-/// other by the renderer and never needs both. Without the pin a popup narrower than a phone
-/// would read as compact and draw its 14 px text at 15.
+/// It pins the same density as [`desktop_scope`], so a host chooses one of the two by its renderer
+/// and needs no other. (An `EmbedRoot` pins the density for every root it
+/// makes and for the popups that grow from it, whatever scope the tree has.)
 ///
 /// [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
 pub fn flat_desktop_scope(child: impl Into<Element>) -> FlatDesktopScope {

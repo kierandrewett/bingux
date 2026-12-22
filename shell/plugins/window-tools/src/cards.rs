@@ -1,0 +1,205 @@
+//! Cards of the plugin that are not menus: a dialog, a label, a hint. Each is one popup of the host that floats over the shell
+//! (a free card: nothing catches a click beside it), drawn by a bingux-ui root, and placed in the middle of an output by the
+//! size its layout gives it.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Instant;
+
+use bingux_shell_host::embed::{EmbedContent, chrome_look};
+use bingux_shell_host::{
+    Caps, Content, Curve, Damage, Frame, Handle, Input, OutputInfo, PopupId, PopupMotion,
+    PopupSpec, Rect, Waker,
+};
+use bingux_ui::desktop::{PopupChrome, desktop_scope, flat_desktop_scope};
+use bingux_ui::embed::Appearance;
+use bingux_ui::embed::view::{Element, IntoElement};
+
+use crate::style::card_tokens;
+
+/// The room a card of a guessed size takes until its layout says how big it is.
+const GUESS: (f64, f64) = (420.0, 160.0);
+
+/// What a card is for, which decides its chrome and its motion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A dialog (`ShellDialogCard.qml`): no motion, takes the keyboard.
+    Dialog,
+    /// What the move and resize hint is: the dialog's card, but it never takes the keyboard, which the compositor's keyboard mode
+    /// holds until Return or Escape ends it.
+    Hint,
+    /// A display label (`IdentifySurface.qml`): fades in over 160 ms and out over 180 ms.
+    Label,
+}
+
+/// Where a card goes on its output.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    /// In the middle.
+    Middle,
+    /// With its top left corner this far from the output's, in logical pixels.
+    Corner(f64, f64),
+}
+
+impl Place {
+    fn rect(self, output: &OutputInfo, size: (f64, f64)) -> Rect {
+        let (x, y) = match self {
+            Self::Middle => (
+                output.x + ((output.width - size.0) / 2.0).max(0.0),
+                output.y + ((output.height - size.1) / 2.0).max(0.0),
+            ),
+            Self::Corner(dx, dy) => (output.x + dx, output.y + dy),
+        };
+        Rect::new(x.round(), y.round(), size.0.round(), size.1.round())
+    }
+}
+
+/// Which card to open: what it is for, where it goes and the name its popup node has.
+#[derive(Clone, Copy, Debug)]
+pub struct Card<'a> {
+    /// What the card is for.
+    pub kind: Kind,
+    /// Where it goes on its output.
+    pub place: Place,
+    /// The name of its popup node.
+    pub name: &'a str,
+}
+
+/// A root that tells what size its layout gave it, once and whenever it changes.
+struct Measured {
+    inner: EmbedContent,
+    size: Rc<Cell<(f32, f32)>>,
+    reported: (f32, f32),
+    on_size: Box<dyn Fn((f32, f32))>,
+}
+
+impl Measured {
+    fn check(&mut self) {
+        let size = self.size.get();
+        if size != self.reported && size.0 > 0.0 && size.1 > 0.0 {
+            self.reported = size;
+            (self.on_size)(size);
+        }
+    }
+}
+
+impl Content for Measured {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, input: &Input) {
+        self.inner.input(input);
+    }
+
+    fn tick(&mut self, now: Instant) {
+        self.inner.tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        self.inner.next_frame_due()
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        let damage = self.inner.render(frame);
+        self.check();
+        damage
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        self.inner.set_waker(waker);
+    }
+
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        self.inner.wants_keyboard()
+    }
+}
+
+/// Opens `card` on `output`. `build` makes the root's element and is given the function the card's layout reports its size
+/// to. `gone` is told when the card is gone, however it ended (the plugin closed it, or the compositor took its node away).
+pub fn open(
+    handle: &Handle,
+    caps: &Caps,
+    output: &OutputInfo,
+    card: Card<'_>,
+    gone: Rc<dyn Fn(PopupId)>,
+    build: impl Fn(Rc<dyn Fn((f32, f32))>) -> Element + 'static,
+) -> PopupId {
+    let Card { kind, place, name } = card;
+    let tokens = card_tokens(caps);
+    let flat = !caps.program;
+    let chrome = match kind {
+        Kind::Dialog | Kind::Hint => PopupChrome::dialog(&tokens),
+        Kind::Label => PopupChrome::display_label(&tokens),
+    };
+    let reduced = flat || caps.reduced_motion;
+    let mut appearance = Appearance::default();
+    appearance.reduced_motion |= reduced;
+    let guess = Place::rect(place, output, GUESS);
+    let mut spec = PopupSpec::new(name, guess, (guess.width, guess.height));
+    spec.rect = Some(guess);
+    spec.free = true;
+    spec.keyboard = kind == Kind::Dialog;
+    spec.close_on_escape = false;
+    spec.look = chrome_look(&chrome);
+    if kind == Kind::Label && !reduced {
+        spec.motion = Some(PopupMotion {
+            seconds: 0.16,
+            curve: Curve::OutCubic,
+            slide: 0.0,
+            close: Some((0.18, Curve::OutCubic)),
+        });
+    }
+    let size = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
+    let id = Rc::new(Cell::new(None::<PopupId>));
+    spec.hooks.on_close = Some(Rc::new({
+        let id = Rc::clone(&id);
+        move || {
+            if let Some(id) = id.get() {
+                gone(id);
+            }
+        }
+    }));
+    let report: Rc<dyn Fn((f32, f32))> = {
+        let size = Rc::clone(&size);
+        Rc::new(move |measured| size.set(measured))
+    };
+    let root = EmbedContent::new(
+        move || {
+            let card = build(Rc::clone(&report));
+            if flat {
+                flat_desktop_scope(card).into_element()
+            } else {
+                desktop_scope(card).into_element()
+            }
+        },
+        (guess.width as f32, guess.height as f32),
+        1.0,
+        appearance,
+    );
+    let content = Measured {
+        inner: root,
+        size: Rc::clone(&size),
+        reported: (0.0, 0.0),
+        on_size: {
+            let (handle, output, id) = (handle.clone(), output.clone(), Rc::clone(&id));
+            Box::new(move |measured| {
+                let Some(id) = id.get() else {
+                    return;
+                };
+                let size = (f64::from(measured.0), f64::from(measured.1));
+                let rect = place.rect(&output, size);
+                handle.resize_popup(id, (rect.width, rect.height));
+                handle.set_popup_number(id, "x", rect.x);
+                handle.set_popup_number(id, "y", rect.y);
+            })
+        },
+    };
+    let opened = handle.open_popup(spec, Box::new(content));
+    id.set(Some(opened));
+    opened
+}

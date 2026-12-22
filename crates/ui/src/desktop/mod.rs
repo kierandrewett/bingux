@@ -31,17 +31,33 @@ mod bar;
 mod capped_scroll;
 mod control;
 mod count;
+mod dialog;
+mod graph;
+mod icon_burst;
+mod label;
 mod marquee;
 mod media_card;
 pub(crate) mod menu;
+mod notification;
+mod notification_history;
 mod osd;
 mod popup;
+mod rich_text;
 mod row;
 mod scope;
+mod search_input;
+mod search_preview;
+mod search_row;
 mod slider;
+mod spinner;
+mod state_message;
+mod status;
+mod switcher;
 mod symbolic;
 mod symbolic_set;
 mod table;
+mod table_parts;
+mod tabs;
 mod tooltip;
 
 #[cfg(all(test, feature = "testing"))]
@@ -56,24 +72,58 @@ pub use control::{
     segment_rail, state_fill,
 };
 pub use count::{AnimatedCount, animated_count};
-pub use marquee::{MarqueeText, marquee_text};
+pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
+pub use graph::{
+    GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
+    metric_graph, rate_maximum,
+};
+pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
+pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
+pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
 pub use media_card::{MediaAction, MediaCard, MediaState, media_card};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
     desk_menu_item, desk_menu_section, desk_menu_separator, desk_row_button, desk_submenu,
 };
+pub use notification::{
+    CARD_WIDTH, CardAction, CardData, CardFill, DISMISS_DISTANCE, GroupToggle, NotificationCard,
+    Swipe, notification_card,
+};
+pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
 pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
-pub use row::{
-    ControlRow, ListSection, RowShape, StateMessage, Tone, control_row, list_section, state_message,
-};
+pub use row::{ControlRow, ListSection, RowShape, control_row, list_section};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
+pub use search_input::{
+    FieldAction, FieldReading, INPUT_TEXT, SearchInput, TEXT_LEFT, input_height, search_input,
+};
+pub use search_preview::{
+    DbView, PaneAction, PaneBody, PaneFact, PanePage, PaneView, PreviewPane, search_preview,
+};
+pub use search_row::{
+    CARD_INSET, EDGE_INSET, PREVIEW_RESERVE, RowIcon, RowKind, RowPreview, SearchRow, search_row,
+};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
+pub use spinner::{DeskSpinner, desk_spinner};
+pub use state_message::{STATE_MESSAGE_INSET, StateMessage, StateTone, state_message};
+pub use status::{
+    ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,
+    activity_indicator_width, notification_badge, status_indicator,
+};
+pub use switcher::{
+    CARD_MIN_WIDTH, CARD_PADDING, CardBox, GRID_GAP, HEADER_HEIGHT, SwitcherCard, SwitcherLayout,
+    SwitcherRect, WindowSwitcher, grid_max_width, switcher_layout, window_switcher,
+};
 pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use table::{
+    DeskColumn, DeskHeading, DeskTable, HEADING_HEIGHT, column_widths, desk_table, table_step,
+    table_text, table_text_end,
+};
+pub use table_parts::{
     TableCell, TableColumn, TableHeader, TableRow, table_cell, table_header, table_row,
 };
+pub use tabs::{PageTabs, page_tabs};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
 
 /// A desktop colour as a [`crate::style::Paint`], for the `bg(..)` and `ink(..)` utilities.

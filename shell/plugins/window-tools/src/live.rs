@@ -1,0 +1,206 @@
+//! What the window tools ask of Gnoblin: the facts of a window, and what the menu does to it.
+//!
+//! The menu's rows are the pure logic of [`crate::rows`]; this is the one place they meet the compositor. A window is known by
+//! its node number, which is the id of its client in the model.
+
+use std::rc::Rc;
+
+use gnoblin::stdlib::prelude::*;
+use gnoblin::stdlib::{ClientState, WindowState};
+use gnoblin::{Client, Gnoblin, LogLevel};
+
+use crate::rows::{Action, Facts, OutputBox};
+
+/// What the menu and the dialog need to know of a window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Info {
+    pub id: u64,
+    pub title: String,
+    pub app_id: String,
+    pub facts: Facts,
+    /// Every output, in the order `Facts::output` and `Action::Output` index.
+    pub outputs: Vec<OutputBox>,
+}
+
+/// The compositor, as the window tools use it.
+pub trait Desktop {
+    /// The window, or `None` when it is gone.
+    fn info(&self, id: u64) -> Option<Info>;
+    /// Does what the menu row asks of the window. False when the compositor did not take it: a keyboard move or resize of a window
+    /// that is maximised, fullscreen, tiled, gone or not showing does not start.
+    fn act(&self, id: u64, action: Action) -> bool;
+    /// Ends the program that owns the window, the way the compositor's force quit does.
+    fn kill(&self, id: u64);
+    /// The window that has the keyboard and where its top left corner is, in global logical pixels.
+    fn focused(&self) -> Option<(u64, (f64, f64))>;
+}
+
+/// The desktop of a running Gnoblin.
+pub struct Live {
+    g: Gnoblin,
+}
+
+impl Live {
+    pub fn new(g: &Gnoblin) -> Rc<Self> {
+        Rc::new(Self { g: g.clone() })
+    }
+
+    fn client(&self, id: u64) -> Option<Client> {
+        let wanted = id.to_string();
+        self.g
+            .clients()
+            .ok()?
+            .to_list()
+            .ok()?
+            .into_iter()
+            .find(|client| client.id().is_ok_and(|held| held == wanted))
+    }
+
+    fn boxes(&self) -> Vec<OutputBox> {
+        self.g
+            .outputs()
+            .and_then(|outputs| outputs.to_list())
+            .unwrap_or_default()
+            .iter()
+            .filter(|output| output.enabled().unwrap_or(true))
+            .filter_map(|output| {
+                Some(OutputBox {
+                    x: output.x().ok()?,
+                    y: output.y().ok()?,
+                    width: output.width().ok()?,
+                    height: output.height().ok()?,
+                })
+            })
+            .collect()
+    }
+
+    fn warn(&self, what: &str, error: &dyn std::fmt::Display) {
+        self.g.host().log_at(
+            LogLevel::Warn,
+            &format!("window-tools: {what} failed: {error}"),
+        );
+    }
+
+    fn run(&self, id: u64, action: Action) -> gnoblin::Result<bool> {
+        let Some(client) = self.client(id) else {
+            return Ok(false);
+        };
+        let std = self.g.objects()?.std()?;
+        match action {
+            Action::Maximise => {
+                WindowState::get(&std)?.maximise(&client)?;
+            }
+            Action::Restore => {
+                let state = WindowState::get(&std)?;
+                if client.minimised()? {
+                    client.set_minimised(false)?;
+                } else if client.fullscreen()? {
+                    state.leave_fullscreen(&client)?;
+                } else if client.maximised()? {
+                    state.unmaximise(&client)?;
+                } else {
+                    ClientState::of(&std, &client)?.unsnap()?;
+                }
+            }
+            Action::Minimise => {
+                WindowState::get(&std)?.minimise(&client)?;
+            }
+            Action::Move => return client.move_with_keys(),
+            Action::Resize => return client.resize_with_keys(),
+            Action::ToggleAbove => client.set_keep_above(!client.keep_above()?)?,
+            Action::Workspace(index) => {
+                let list = self.g.workspaces()?.list()?;
+                if let Some(workspace) = list.get(index) {
+                    client.move_to_workspace(workspace)?;
+                }
+            }
+            Action::Output(index) => {
+                let outputs: Vec<_> = self
+                    .g
+                    .outputs()?
+                    .to_list()?
+                    .into_iter()
+                    .filter(|output| output.enabled().unwrap_or(true))
+                    .collect();
+                if let Some(output) = outputs.get(index) {
+                    client.move_to_output(output)?;
+                }
+            }
+            Action::Close => client.close()?,
+        }
+        Ok(true)
+    }
+}
+
+impl Desktop for Live {
+    fn info(&self, id: u64) -> Option<Info> {
+        let client = self.client(id)?;
+        let outputs = self.boxes();
+        let centre = (
+            client.x().ok()? + client.width().ok()? / 2.0,
+            client.y().ok()? + client.height().ok()? / 2.0,
+        );
+        let output = outputs.iter().position(|output| {
+            centre.0 >= output.x
+                && centre.1 >= output.y
+                && centre.0 < output.x + output.width
+                && centre.1 < output.y + output.height
+        });
+        let workspaces = self
+            .g
+            .workspaces()
+            .and_then(|workspaces| workspaces.list())
+            .unwrap_or_default();
+        let held = client
+            .workspace()
+            .ok()
+            .flatten()
+            .and_then(|workspace| workspace.id().ok());
+        let workspace = held.and_then(|held| {
+            workspaces
+                .iter()
+                .position(|workspace| workspace.id().is_ok_and(|id| id == held))
+        });
+        Some(Info {
+            id,
+            title: client.title().unwrap_or_default(),
+            app_id: client.app_id().unwrap_or_default(),
+            facts: Facts {
+                minimised: client.minimised().unwrap_or(false),
+                maximised: client.maximised().unwrap_or(false),
+                above: client.keep_above().unwrap_or(false),
+                workspace,
+                workspaces: workspaces.len(),
+                output,
+            },
+            outputs,
+        })
+    }
+
+    fn act(&self, id: u64, action: Action) -> bool {
+        match self.run(id, action) {
+            Ok(taken) => taken,
+            Err(error) => {
+                self.warn(&format!("{action:?}"), &error);
+                false
+            }
+        }
+    }
+
+    fn focused(&self) -> Option<(u64, (f64, f64))> {
+        let client = self.g.clients().ok()?.focused().ok()??;
+        Some((
+            client.id().ok()?.parse().ok()?,
+            (client.x().ok()?, client.y().ok()?),
+        ))
+    }
+
+    fn kill(&self, id: u64) {
+        let Some(client) = self.client(id) else {
+            return;
+        };
+        if let Err(error) = client.kill() {
+            self.warn("force quit", &error);
+        }
+    }
+}

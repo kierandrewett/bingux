@@ -39,7 +39,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import SessionConfig, program_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -94,7 +94,7 @@ def preferences(path: str) -> str:
 
 @pytest.fixture
 def wallpaper_binary(plugin_stack):
-    binary = plugin_stack.shell_binary("bingux-shell-wallpaper")
+    binary = plugin_stack.shell_plugin("bingux-shell-wallpaper")
     if binary is None:
         pytest.skip(
             "bingux-shell-wallpaper is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
@@ -112,7 +112,7 @@ def start(request, plugin_stack, artifact_root, wallpaper_binary):
     ) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(program_plugin("wallpaper", wallpaper_binary),),
+            plugins=(native_plugin("wallpaper", wallpaper_binary),),
         )
         label = f"wallpaper-{request.node.name}{name}"
         session = Session(
@@ -607,3 +607,73 @@ def test_a_second_output_gets_the_picture_and_its_own_menu(start, plugin_stack):
     before = session.settled()
     box, _ = open_menu(session, before, first_width + 200, 150)
     assert box is not None and box[0] >= first_width, f"the menu opens on the output that was clicked: {box}"
+
+
+# ---- reload and the pictures of a large output -----------------------------------------------------------------------------
+
+
+def reload_plugin(session: Session) -> None:
+    """Changes the plugin's block in `config.kdl` and reloads the configuration: Gnoblin starts a new generation of the plugin."""
+    config = session.root / "home" / ".config" / "gnoblin" / "config.kdl"
+    config.write_text(config.read_text().replace("wallpaper {", "wallpaper {\n    generation-marker 2", 1))
+    session.gnoblinctl("config", "reload")
+
+
+def test_a_reload_while_a_picture_is_decoding_and_a_fade_is_running_ends_cleanly_and_shows_the_picture(start):
+    """The plugin's threads end with its generation (design/shell.md, "Native plugins"): a reload in the middle of a decode and of a
+    reveal leaves one working wallpaper, no panic, and the picture the preferences name."""
+    session = start_with_pictures(start, {"a.png": (1920, 1080, 1), "b.png": (3840, 2160, 2)}, settings="a.png")
+    write_preferences(session, "b.png")  # a decode of a 4K picture starts
+    time.sleep(0.15)
+    reload_plugin(session)
+    session.wait_until(lambda: plugin_state(session) == "running", 60, "the wallpaper plugin to run again")
+    width, height = physical(session)
+    wait_for_picture(
+        session,
+        covered(session.root / "home" / "Pictures" / "b.png", width, height),
+        tolerance=4.0,
+        timeout=60,
+        what="the picture after the reload",
+    )
+    log = session.tail("gnoblin.log", 100000)
+    assert "panicked" not in log, "no thread or callback of either generation panicked"
+    assert session.alive
+
+
+def flat(path: Path, width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    Image.fromarray(np.full((height, width, 3), rgb, dtype=np.uint8)).save(path)
+    return path.read_bytes()
+
+
+def test_a_change_on_a_4k_output_never_shows_tiles_of_two_pictures_in_one_frame(start):
+    """A 4K cover is nine tiles, written over several turns. Both pictures are one flat colour, so a frame with tiles of both shows
+    two colours at once: every frame captured while the picture changes must be one colour over the whole output."""
+    scratch = Path(tempfile.mkdtemp(prefix="bingux-wallpaper-flat-"))
+    red, blue = (200, 40, 40), (40, 40, 200)
+    files = {
+        "Pictures/red.png": flat(scratch / "red.png", 3840, 2160, red),
+        "Pictures/blue.png": flat(scratch / "blue.png", 3840, 2160, blue),
+    }
+    shutil.rmtree(scratch, ignore_errors=True)
+    session = start(files=files)
+    output = session._objects("output")[0]["id"]
+    session.gnoblinctl("output", "call", str(output), "apply", "mode=3840x2160@60.000", "scale=1")
+    session.relayout()
+    time.sleep(1.0)
+    write_preferences(session, "red.png")
+    wait_for_picture(session, np.full((2160, 3840, 3), red, dtype=np.uint8), tolerance=6.0, timeout=60, what="red")
+    write_preferences(session, "blue.png")
+    grid = [(x, y) for x in (100, 1920, 3740) for y in (100, 1080, 2060)]
+    seen = []
+    deadline = time.monotonic() + 12.0
+    while time.monotonic() < deadline:
+        shot = session.capture().pixels
+        colours = np.array([shot[y, x, :3] for x, y in grid], dtype=int)
+        spread = int((colours.max(axis=0) - colours.min(axis=0)).max())
+        seen.append(spread)
+        assert spread <= 24, (
+            f"a frame shows two pictures: the nine sample points differ by {spread} levels: {colours.tolist()}"
+        )
+        if abs(int(colours[0][2]) - blue[2]) <= 6 and abs(int(colours[0][0]) - blue[0]) <= 6:
+            break
+    assert seen, "a frame was captured after the picture was asked to change"

@@ -1,0 +1,19 @@
+[package]
+name = "bingux-test-panel-peer"
+description = "A test plugin: stands in for the plugin that owns a panel, over the shell's plugin events."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_test_panel_peer"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+gnoblin.workspace = true
+
+[lints]
+workspace = true

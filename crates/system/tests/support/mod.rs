@@ -424,24 +424,22 @@ pub fn start() -> Nm {
     Nm { bus, fake, world }
 }
 
-/// An access point.
+/// An access point: no WPA1 flags and no privacy flag, as every scene the tests build has; `rsn` carries the security.
 pub fn access_point(
     fake: &Fake,
     index: u32,
     ssid: &str,
     strength: u8,
-    wpa: u32,
     rsn: u32,
     freq: u32,
-    privacy: bool,
     bssid: &str,
 ) {
     let path = format!("{ROOT}/AccessPoint/{index}");
     let iface = "org.freedesktop.NetworkManager.AccessPoint";
     fake.set(&path, iface, "Ssid", ssid.as_bytes().to_vec());
     fake.set(&path, iface, "Strength", strength);
-    fake.set(&path, iface, "Flags", u32::from(privacy));
-    fake.set(&path, iface, "WpaFlags", wpa);
+    fake.set(&path, iface, "Flags", 0u32);
+    fake.set(&path, iface, "WpaFlags", 0u32);
     fake.set(&path, iface, "RsnFlags", rsn);
     fake.set(&path, iface, "Frequency", freq);
     fake.set(&path, iface, "HwAddress", bssid.to_string());

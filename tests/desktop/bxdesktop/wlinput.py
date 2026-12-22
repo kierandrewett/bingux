@@ -1,6 +1,8 @@
 """Keyboard and pointer input for a session, through the Wayland protocols Gnoblin serves.
 
-* **Keyboard**: `wtype`, which speaks `zwp_virtual_keyboard_v1`. Each call is one short process in the session.
+* **Keyboard**: `wtype`, which speaks `zwp_virtual_keyboard_v1`. Each call is one short process in the session, so it cannot hold
+  a modifier across a screenshot. `virtual-keyboard` (`tests/lib/virtual-keyboard.c`), one process kept running, can: `down KEYSYM`,
+  `up KEYSYM` and `tap KEYSYM`, each answered with `ok`.
 * **Pointer**: `virtual-pointer`, a small client of `zwlr_virtual_pointer_v1` (`tests/lib/virtual-pointer.c`). A headless
   session has no pointer device, so a client sees no `wl_pointer` until a virtual one exists. One process is kept running,
   and told what to do on its standard input: `move X Y`, `press [BUTTON]`, `release [BUTTON]` (`left`, `right` or `middle`), `scroll N`, each answered with `ok`.
@@ -62,8 +64,29 @@ def build_virtual_pointer(directory: Path) -> Path:
     return module.build_virtual_pointer(directory)
 
 
+def build_virtual_keyboard(directory: Path) -> Path:
+    """Compile `tests/lib/virtual-keyboard.c` into `directory` and return the program."""
+    protocol = REPO / "tests" / "protocols" / "virtual-keyboard-unstable-v1.xml"
+    header = directory / "virtual-keyboard-unstable-v1-client-protocol.h"
+    code = directory / "virtual-keyboard-unstable-v1-protocol.c"
+    subprocess.run(["wayland-scanner", "client-header", str(protocol), str(header)], check=True)
+    subprocess.run(["wayland-scanner", "private-code", str(protocol), str(code)], check=True)
+    program = directory / "virtual-keyboard"
+    flags = subprocess.run(
+        ["pkg-config", "--cflags", "--libs", "wayland-client", "xkbcommon"], check=True, capture_output=True, text=True
+    ).stdout.split()
+    subprocess.run(
+        [
+            "cc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", str(directory),
+            str(REPO / "tests" / "lib" / "virtual-keyboard.c"), str(code), "-o", str(program), *flags,
+        ],
+        check=True,
+    )  # fmt: skip
+    return program
+
+
 class VirtualPointer:
-    """The pointer process, started in the session on first use."""
+    """The pointer process, started in the session on first use. The keyboard process speaks the same one-line protocol."""
 
     def __init__(self, start) -> None:
         self._start = start  # () -> subprocess.Popen, text mode, stdin and stdout pipes
@@ -77,7 +100,7 @@ class VirtualPointer:
         self._process.stdin.flush()
         answer = self._process.stdout.readline().strip()
         if answer != "ok":
-            raise RuntimeError(f"the virtual pointer answered {answer!r} to {command!r}")
+            raise RuntimeError(f"the virtual device answered {answer!r} to {command!r}")
 
     def close(self) -> None:
         process, self._process = self._process, None

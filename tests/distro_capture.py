@@ -30,7 +30,6 @@ and take regions as `WxH+X+Y` geometry strings.
 from __future__ import annotations
 
 import json
-import os
 import socket
 import struct
 import subprocess
@@ -223,10 +222,26 @@ class Recorder:
         self.t0 = t0
         self._ffmpeg = subprocess.Popen(
             [
-                "ffmpeg", "-y", "-loglevel", "error",
-                "-f", "rawvideo", "-pix_fmt", "rgb24",
-                "-s", f"{self.reference_size[0]}x{self.reference_size[1]}", "-r", str(FPS), "-i", "-",
-                "-an", "-r", str(FPS), *ENCODER, "-movflags", "+faststart",
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-s",
+                f"{self.reference_size[0]}x{self.reference_size[1]}",
+                "-r",
+                str(FPS),
+                "-i",
+                "-",
+                "-an",
+                "-r",
+                str(FPS),
+                *ENCODER,
+                "-movflags",
+                "+faststart",
                 str(self.out / "flow.mp4"),
             ],
             stdin=subprocess.PIPE,
@@ -263,7 +278,10 @@ class Recorder:
             "fps": FPS,
             "clock": "seconds since power-on (QEMU start), monotonic",
             "events": sorted(
-                ({"name": name, "t": round(t, 3), "source": self.sources.get(name, "frame")} for name, t in self.events.items()),
+                (
+                    {"name": name, "t": round(t, 3), "source": self.sources.get(name, "frame")}
+                    for name, t in self.events.items()
+                ),
                 key=lambda e: e["t"],
             ),
             "capture": self.stats,
@@ -484,7 +502,6 @@ class Recorder:
                     self.expectations.pop(name, None)
 
 
-
 class VncConnection:
     """Just enough RFB 3.8 for raw framebuffer updates over a unix socket, with no auth."""
 
@@ -588,9 +605,21 @@ def recording_events(out_dir):
 
 def video_size(video):
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-         "-of", "csv=p=0", str(video)],
-        capture_output=True, text=True, check=True,
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+            str(video),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.strip()
     width, height = out.split(",")
     return int(width), int(height)
@@ -601,9 +630,24 @@ def decode_window(video, start, end, fps=FPS):
     width, height = video_size(video)
     count = max(1, int(round((end - start) * fps)) + 1)
     raw = subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-ss", f"{start:.3f}", "-i", str(video),
-         "-frames:v", str(count), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-        capture_output=True, check=True,
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{start:.3f}",
+            "-i",
+            str(video),
+            "-frames:v",
+            str(count),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
     ).stdout
     size = width * height * 3
     return [
