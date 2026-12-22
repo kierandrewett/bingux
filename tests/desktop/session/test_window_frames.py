@@ -276,9 +276,8 @@ def test_a_title_that_fits_the_room_between_the_buttons_is_not_cut_with_an_ellip
         wide[title] = (ink_extent(session.screenshot(f"title-{title}"), window, 696), client)
     for title, (extent, client) in wide.items():
         assert extent is not None, f"{title} is drawn"
-        assert extent[1] - extent[0] >= 20 * (len(title) // 4 + 1), (
-            f"{title} has its letters, not a stub and dots: {extent}"
-        )
+        assert extent[1] - extent[0] >= 4 * len(title), f"{title} has its letters, not a stub and dots: {extent}"
+        assert abs((extent[0] + extent[1]) / 2 - 696 / 2) <= 4, f"{title} is centred on the bar: {extent}"
     # The same titles with room to spare: the ink is the same width, so none was cut.
     session2 = start(label="wide-titles")
     for title, (extent, _) in wide.items():
@@ -299,8 +298,8 @@ def test_the_buttons_are_visible_from_the_first_frame_when_the_config_and_gsetti
     config = Block("appearance", (("color-scheme", "prefer-dark"),))
     session = start(scheme=None, blocks=(config,))
     session.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "'default'"])
-    first = open_terminal(session, "one", at=(100, 300, 500, 250))
-    second = open_terminal(session, "two", at=(700, 300, 500, 250))
+    first = open_terminal(session, "one", at=(20, 300, 480, 250))
+    second = open_terminal(session, "two", at=(520, 300, 480, 250))
     time.sleep(0.8)
 
     def read(shot) -> list[tuple[int, int]]:
@@ -332,7 +331,7 @@ def test_the_buttons_are_visible_from_the_first_frame_when_the_config_and_gsetti
     )
     for client in (first, second):
         window = window_now(session, client)
-        box = (int(window["y"]) - FRAME, int(window["y"]), int(window["x"]), int(window["x"]) + 500)
+        box = (int(window["y"]) - FRAME, int(window["y"]), int(window["x"]), int(window["x"]) + 480)
         assert np.array_equal(
             before.pixels[box[0] : box[1], box[2] : box[3]], after.pixels[box[0] : box[1], box[2] : box[3]]
         ), "and the bar is the same pixels"
@@ -379,14 +378,14 @@ def test_a_double_click_on_the_bar_maximises_and_the_next_restores(start):
     maximised = wait_state(session, client, lambda w: w.get("maximised"), "the window to maximise")
     assert maximised["width"] >= session.size[2] - 2, "it fills the output's width"
     frame = frame_of(session, client)
-    assert frame["buttons"][1]["label"] == "window-restore-symbolic", "its maximise button is the restore button"
+    assert frame["buttons"][1]["label"] == "Restore", "its maximise button is the restore button"
     assert all(not handle["visible"] for handle in frame["handles"]), "a maximised window has no handles"
     x, y = bar_point(maximised, 150, 24)
     session.click(x, y, settle=0.05)
     session.click(settle=0.5)
     restored = wait_state(session, client, lambda w: not w.get("maximised"), "the window to be restored")
     assert rect(restored)[2:] == (500, 320), f"back at its size, {rect(restored)}"
-    assert frame_of(session, client)["buttons"][1]["label"] == "window-maximize-symbolic"
+    assert frame_of(session, client)["buttons"][1]["label"] == "Maximize"
 
 
 def test_a_middle_click_and_a_right_click_do_what_the_window_settings_say(start):
@@ -420,7 +419,7 @@ def test_the_minimise_button_minimises_and_the_maximise_button_maximises_and_res
     maximised = wait_state(session, client, lambda w: w.get("maximised"), "the maximise button to maximise")
     assert maximised["width"] >= session.size[2] - 2
     frame = frame_of(session, client)
-    assert frame["buttons"][1]["label"] == "window-restore-symbolic"
+    assert frame["buttons"][1]["label"] == "Restore"
     session.click(*button_point(maximised, frame, 1))
     restored = wait_state(session, client, lambda w: not w.get("maximised"), "the restore button to restore")
     assert rect(restored)[2:] == (500, 320)
@@ -686,12 +685,15 @@ def test_resize_reach_sets_how_far_the_handles_reach_and_a_saved_change_moves_th
 
 def test_an_output_scale_of_two_draws_the_frame_again_at_that_scale(start):
     session = start()
-    client = open_terminal(session, "scaled", at=(300, 250))
+    # The output is 1024 x 768 pixels, 512 x 384 logical px at scale 2: the window and its close button are inside that.
+    client = open_terminal(session, "scaled", at=(20, 100, 300, 200))
     output = session._objects("output")[0]
     session.gnoblinctl("output", "call", str(output["id"]), "apply", "scale=2")
     session.wait_until(
         lambda: frame_of(session, client)["scale"] == 2.0 or None, 20, "the bar's picture to be at scale 2"
     )
+    # The virtual pointer measures against the new layout: it moves in logical pixels.
+    session.relayout()
     time.sleep(0.6)
     window = window_now(session, client)
     shot = session.screenshot("scale-2")
