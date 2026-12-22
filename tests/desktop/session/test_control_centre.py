@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import threading
 import time
@@ -146,6 +147,7 @@ def start(request, plugin_stack, artifact_root, control_centre_library, peer_lib
         mode: str | None = None,
         session_exit: int = 0,
         bar: bool = False,
+        timing: bool = False,
     ) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
@@ -178,6 +180,7 @@ def start(request, plugin_stack, artifact_root, control_centre_library, peer_lib
             config=config,
             services=(),
             env=({} if motion else {"BINGUX_REDUCED_MOTION": "1"})
+            | ({"BINGUX_SHELL_TIMING": "1"} if timing else {})
             | {"PATH": path, "BINGUX_GNOBLINCTL": "/tmp/bin/gnoblinctl-session"},
             home_files=files,
         )
@@ -380,6 +383,8 @@ def test_the_bars_control_opens_the_card_under_it_and_a_second_press_closes_it(s
     session.screenshot("from-the-bar")
     assert shown.changed_fraction(empty, box) > 0.3, "the card is drawn under the control"
     session.click(*control)
+    # The pointer resting on the control would raise the bar's own tooltip under it, inside the card's box.
+    session.move(session.size[2] // 2, session.size[3] // 2)
     gone = later(session, box, shown)
     assert gone.changed_fraction(empty, box, tolerance=12) < 0.02, "a second press of the control takes it away"
     session.log_report().assert_clean()
@@ -901,3 +906,86 @@ def tailscale_calls(session: Session) -> list[str]:
 
 def json_of(text: str) -> object:
     return json.loads(text)
+
+
+TURN_BUDGET_US = 5000
+NUMBER = re.compile(r"(\w+)=(\d+)")
+PLUGIN = re.compile(r'plugin="([\w-]+)"')
+
+
+def card_turns(session: Session) -> list[tuple[int, int, str]]:
+    """Each turn the control centre painted in the log: when it was logged (ms) and its CPU time apart from the picture writes (us)."""
+    text = session.gnoblinctl("log", "--json", "--limit", "1000000", check=False, timeout=120)
+    found = []
+    for line in text.splitlines():
+        if not line.startswith("{"):
+            continue
+        record = json.loads(line)
+        message = record.get("message", "")
+        if not (message.startswith("shell-turn") or message.startswith("shell: slow turn")):
+            continue
+        named = PLUGIN.search(record.get("fields", ""))
+        if not named or named.group(1) != "control-centre":
+            continue
+        numbers = {key: int(value) for key, value in NUMBER.findall(message)}
+        found.append((int(record["time_ms"]), numbers.get("cpu_us", 0) - numbers.get("write_cpu_us", 0), message))
+    return found
+
+
+def test_the_card_and_every_page_stay_within_the_turn_budget(start):
+    """What the control centre costs the plugin thread in a turn (the budget is `design/shell.md`'s): the first open and each page."""
+    session = start(timing=True, tailscale=True, shown={"vpn": True})
+    time.sleep(3.0)  # the plugin's warm-up turns, as in `test_first_roots.py`
+    box = card_box(session, 760)
+    marks: list[tuple[str, int, int]] = []
+
+    def phase(name: str, act) -> None:
+        began = int(time.time() * 1000)
+        act()
+        time.sleep(0.8)
+        marks.append((name, began, int(time.time() * 1000)))
+
+    shots = {}
+
+    def opened() -> None:
+        shots["empty"], shots["overview"] = open_card(session)
+
+    phase("first open", opened)
+    overview = shots["overview"]
+    for page, spot in [*PAGE_CONTROLS, ("vpn", (372, 308))]:
+
+        def forward(spot=spot) -> None:
+            press(session, spot)
+            shots["page"] = later(session, box, overview)
+
+        phase(page, forward)
+        phase(f"back from {page}", lambda: press(session, BACK))
+        later(session, box, shots["page"])
+    for page in ("display", "power", "customise"):
+
+        def request_page(page=page) -> None:
+            call(session, "controls::page", page)
+            shots["page"] = later(session, box, overview)
+
+        phase(page, request_page)
+        phase(f"back from {page}", lambda: session.key("Escape"))
+        later(session, box, shots["page"])
+
+    every = card_turns(session)
+    report = {}
+    for name, began, ended in marks:
+        inside = [us for at, us, _ in every if began <= at <= ended]
+        report[name] = {"turns": len(inside), "worst_us": max(inside, default=0)}
+    (session.root / "turn-report.json").write_text(json.dumps(report, indent=2))
+    print("\ncontrol-centre plugin-thread turns (cpu apart from picture writes):")
+    for name, row in report.items():
+        print(f"  {name:<24} turns={row['turns']:>3} worst={row['worst_us'] / 1000:.2f} ms")
+    for at, us, line in every:
+        if us > TURN_BUDGET_US:
+            print(f"  over budget ({us / 1000:.2f} ms): {line}")
+    assert every, "the control centre logged its turns"
+    over = {name: row["worst_us"] for name, row in report.items() if row["worst_us"] > TURN_BUDGET_US}
+    # On a busy machine every number is inflated by an unknown factor: the counts are a report, and only an idle machine
+    # (`BINGUX_BUDGET_GATE=1`, `docs/desktop-testing.md`, "The turn budget") fails the run on a turn over the budget.
+    if os.environ.get("BINGUX_BUDGET_GATE") == "1":
+        assert not over, f"turns over the {TURN_BUDGET_US} us budget: {over}"

@@ -259,9 +259,18 @@ fn the_card_opens_centred_above_the_middle_and_takes_the_keyboard() {
         64.0,
         "the field and the card's inset"
     );
-    assert_eq!(fixture.rig.comp.number(node.0, "x"), 630.0);
+    // The card sits in its popup's frame: the frame carries the place, and the card is half the frame's band into it.
+    let frame = fixture
+        .rig
+        .comp
+        .parent_of(node.0)
+        .expect("the card's frame");
     assert_eq!(
-        fixture.rig.comp.number(node.0, "y"),
+        fixture.rig.comp.number(frame, "x") + fixture.rig.comp.number(node.0, "x"),
+        630.0
+    );
+    assert_eq!(
+        fixture.rig.comp.number(frame, "y") + fixture.rig.comp.number(node.0, "y"),
         area.card_top(64.0).round()
     );
     assert_eq!(

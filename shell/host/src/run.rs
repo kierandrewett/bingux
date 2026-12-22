@@ -42,6 +42,8 @@ struct Running {
     prepared: Prepared,
     /// Warms the process's font manager and localiser off the plugin thread (`embed` builds); dropped, and joined, with the generation.
     _fonts: Option<crate::worker::Worker>,
+    /// The wake that asks for a turn to prepare the text engine, while it is not prepared.
+    retry: Option<Subscription>,
 }
 
 thread_local! {
@@ -89,7 +91,37 @@ fn turn() {
         running.shell.pump(Instant::now());
         arm(running);
         prepare(running);
+        wait_to_prepare(running);
     });
+}
+
+/// How long a plugin with nothing to paint waits before a turn that prepares the thread's text engine, in milliseconds. The
+/// warm-up thread usually has finished by then; a turn that finds it has not asks again.
+const PREPARE_EVERY_MS: u32 = 250;
+
+/// Makes sure a turn will come to [`prepare`] the text engine. A plugin that has surfaces takes turns of its own, but one that
+/// only opens a popup on request (the control centre) takes none until the request, and its first root would then make the
+/// fonts inside the turn that opens it.
+fn wait_to_prepare(running: &mut Running) {
+    if running.prepared == Prepared::Done || running.retry.is_some() {
+        return;
+    }
+    match running.host.after(PREPARE_EVERY_MS, |_| {
+        RUNNING.with(|running| {
+            if let Ok(mut running) = running.try_borrow_mut()
+                && let Some(running) = running.as_mut()
+            {
+                running.retry = None;
+            }
+        });
+        turn();
+    }) {
+        Ok(subscription) => running.retry = Some(subscription),
+        Err(error) => running.host.log_at(
+            LogLevel::Warn,
+            &format!("shell: the text engine could not be prepared later: {error}"),
+        ),
+    }
 }
 
 /// Makes the thread's shared fonts and text engine once, from the second turn on: the first turn is the one that shows the plugin's
@@ -193,6 +225,7 @@ where
             host,
             timer: None,
             prepared: Prepared::After(1),
+            retry: None,
             _fonts: warm_fonts(),
         })
     });
@@ -201,6 +234,7 @@ where
         if let Some(running) = running.as_mut() {
             running.shell.start(Instant::now());
             arm(running);
+            wait_to_prepare(running);
         }
     });
     Ok(())

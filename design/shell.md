@@ -211,6 +211,10 @@ the numbers do not show. The rules instead:
       publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took on a loaded
       machine (the plugin host cut such a post off at its 2 s budget). `prepare_thread` does nothing until the warm-up has
       ended (Skia's font manager and the FreeType lock are held in it), and a root built before that makes its fonts itself.
+    - A plugin with no surface of its own (the control centre opens a popup on request and paints nothing between) takes no turn
+      that could prepare the text engine, so its first root made the fonts itself: 35 to 70 ms of CPU inside the turn that opened
+      the card, in `requests`. The host now asks for a turn every 250 ms until the engine is prepared (`run.rs`,
+      `wait_to_prepare`), so the first open finds it ready.
     - The wallpaper's whole-picture write (30 ms at 4K) is covered by the tiles and the pacing above, and has its own budget.
       **Reload and shutdown.** Gnoblin never unmaps a retired plugin library (`gnoblin-plugin-host`, `native.rs`, `retire.rs`:
       `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go

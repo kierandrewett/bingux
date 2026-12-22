@@ -1009,7 +1009,7 @@ fn the_layer_of_free_cards_takes_no_pointer_so_the_pointer_reaches_what_is_under
             "the layer takes no pointer: {:?}",
             rig.comp.value(layer, "input")
         );
-        assert_eq!(rig.comp.parent_of(node.0), Some(layer));
+        assert_eq!(rig.comp.parent_of(frame_of(rig, node).0), Some(layer));
         assert!(
             rig.comp.named("bingux-popups-catcher DP-1").is_none(),
             "no catcher: a click beside a card goes through"
@@ -1538,7 +1538,7 @@ fn a_popup_content_is_told_where_its_node_is_once_before_its_first_paint() {
         let (told, connector, origin, paints) = &seen.attached[0];
         assert_eq!(*told, node, "the popup's own buffer node");
         assert_eq!(connector, "DP-1");
-        let (x, y, _, _) = rect_of(&rig, node);
+        let (x, y, _, _) = card_of(&rig, node);
         assert_eq!(*origin, (x, y), "where its node's top left is");
         assert_eq!(*paints, 0, "before the first paint");
         assert!(seen.renders > 0, "and then it painted");
@@ -2074,7 +2074,7 @@ fn a_free_card_is_moved_by_id_in_global_pixels() {
     popups.rig.shell.handle().set_popup_number(id, "x", 1600.0);
     popups.rig.turn();
     assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.x), Some(1600.0));
-    assert_eq!(popups.rig.stage().number(node, "x"), 1600.0);
+    assert_eq!(card_of(&popups.rig, node).0, 1600.0);
 }
 
 fn clipped_card() -> PopupSpec {
@@ -2102,13 +2102,13 @@ fn a_clipped_card_sits_in_a_clipping_group_and_is_still_placed_in_global_pixels(
         Some(MirrorValue::Bool(true))
     );
     assert_eq!(
-        popups.rig.stage().number(node, "x"),
+        card_of(&popups.rig, node).0,
         1500.0 - 1524.0,
         "the card's place is the group's"
     );
     popups.rig.shell.handle().set_popup_number(id, "y", 60.0);
     popups.rig.turn();
-    assert_eq!(popups.rig.stage().number(node, "y"), 60.0 - 40.0);
+    assert_eq!(card_of(&popups.rig, node).1, 60.0 - 40.0);
     assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.y), Some(60.0));
 }
 
@@ -2125,11 +2125,11 @@ fn a_clip_that_only_changes_size_leaves_the_card_and_one_that_moves_writes_it_ag
     handle.set_popup_clip(id, Rect::new(1524.0, 40.0, 396.0, 120.0));
     popups.rig.turn();
     assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 120.0));
-    assert_eq!(popups.rig.stage().number(node, "x"), -24.0);
+    assert_eq!(card_of(&popups.rig, node).0, -24.0);
     handle.set_popup_clip(id, Rect::new(1500.0, 30.0, 420.0, 120.0));
     popups.rig.turn();
-    assert_eq!(popups.rig.stage().number(node, "x"), 0.0);
-    assert_eq!(popups.rig.stage().number(node, "y"), 10.0);
+    assert_eq!(card_of(&popups.rig, node).0, 0.0);
+    assert_eq!(card_of(&popups.rig, node).1, 10.0);
 }
 
 #[test]
@@ -2156,7 +2156,7 @@ fn the_groups_of_free_cards_take_no_input_however_the_clip_and_the_place_change_
     popups.rig.turn();
     assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 700.0));
     assert_eq!(
-        rect_of(&popups.rig, node),
+        card_of(&popups.rig, node),
         (-24.0, 260.0, 384.0, 148.0),
         "drawn where the opener put it, inside the clip"
     );
