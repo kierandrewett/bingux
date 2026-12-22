@@ -101,7 +101,7 @@ paint the whole bar on every resize. The plugin follows Gnoblin's design instead
   one over the write budget `shell: slow write`, as the host's turn does. `BINGUX_SHELL_TIMING=1` logs every turn that drew.
 - The root, fonts and icons are built when the plugin loads (`Painter::warm`), not in the callback of the first window.
 
-Measured figures are at the end of this page.
+Measured figures are under "Measured".
 
 ## Tests
 
@@ -113,12 +113,25 @@ Measured figures are at the end of this page.
 | `tests/desktop/session/test_window_frames.py`        | Session with real pointer input on both renderers: drag, double click, middle and right click, each button and its states, each handle, yielding to a window, `frameless`, title, focus, accent, scheme, refused close, reach and reload, scale 2, 20 windows |
 | `tests/desktop/parity-window-frames.py`              | A bingux-ui program's bar over a terminal's frame in both schemes at 1x and 2x, with numbers                                                                                                                                                                  |
 
+## Measured
+
+`shell/plugins/window-frames/tests/contract.rs`, `twenty_windows_draw_their_shared_parts_once_and_a_title_each`, release build, CPU time of the
+plugin thread, on a busy shared machine (load average about 20 on 8 cores), so the figures are upper bounds:
+
+| Scale | 20 windows opened | Slowest window | Refocus of all 20 | Resize of all 20 |
+| ----- | ----------------- | -------------- | ----------------- | ---------------- |
+| 1x    | 7.6 ms            | 1.25 ms        | 4.3 ms            | 0.02 ms          |
+| 2x    | 9.0 ms            | 1.14 ms        | 5.2 ms            | 0.02 ms          |
+
+A resize draws no picture. The root, fonts, icons and the glyphs of an ordinary title are warmed when the plugin loads
+(`Painter::warm`), so the first window does not pay for them.
+
 ## Gaps in Gnoblin
 
 - The seat property `decorations_available` is in Gnoblin's schema (`crates/gnoblin-schema/schema/tree/seat.toml`), but the marker node
   named `window-frames-generation` is not documented anywhere (not in the docs, the schema or the window-frame recipe): it is a private
   detail of Gnoblin's bundled plugin. This plugin depends on it so that a reload between the two frame plugins does not take the seat's
-  declaration away. It needs a documented way for a plugin to say "I draw the decorations" (a counted claim on the seat, say).
+  declaration away. It needs a documented way for a plugin to say "I draw the decorations" (a counted claim on the seat, say). Filed as Gnoblin issue #895.
 - No in-process test double for `Host`: a plugin that uses `Host` directly can be tested only in a session, so this plugin keeps its
   decisions (`model`, `gesture`, `painter`, `turns`) free of the tree and tests them without a compositor.
 - `Node::set_pixels` copies the whole picture whatever its damage (`design/shell.md`).
