@@ -105,12 +105,30 @@ impl Content for Spy {
         self.inner.motion_ended(property, completed);
     }
 
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
+    }
+
     fn set_waker(&mut self, waker: Waker) {
         self.inner.set_waker(waker);
     }
 
     fn wants_keyboard(&self) -> bool {
         self.inner.wants_keyboard()
+    }
+}
+
+/// A look that says in its corner radius which appearance it was worked out for: 6 for the dark scheme and 14 for the light one, and
+/// one more for the red accent.
+fn probe_look(appearance: &Appearance, _caps: &Caps) -> Look {
+    let scheme = if appearance.scheme == Scheme::PreferLight {
+        14.0
+    } else {
+        6.0
+    };
+    Look {
+        radius: scheme + f64::from(u8::from(appearance.accent == "red")),
+        ..Look::default()
     }
 }
 
@@ -194,7 +212,7 @@ fn world() -> World {
         Box::new(move |attach: &Attach| {
             let popups = EmbedPopups::new(
                 attach.handle.clone(),
-                Look::default(),
+                probe_look,
                 Some(PopupMotion {
                     seconds: 0.0,
                     curve: bingux_shell_host::Curve::Linear,
@@ -220,6 +238,8 @@ fn world() -> World {
                 .root_mut()
                 .set_popup_backend(Rc::new(popups.clone()));
             content.tidy(&popups);
+            content.follow_look(probe_look);
+            content.attached(attach);
             let painted: Rc<RefCell<Painted>> = Rc::default();
             made.borrow_mut().push((attach.node, Rc::clone(&painted)));
             Box::new(Spy {
@@ -389,4 +409,37 @@ fn a_root_made_after_a_change_starts_with_it() {
     let at = ((12 * 100 + 50) * 4) as usize;
     let first = [frame.rows()[at], frame.rows()[at + 1], frame.rows()[at + 2]];
     assert!(near(first, green), "its first frame is green: {first:?}");
+}
+
+#[test]
+fn the_look_of_a_surface_and_of_an_open_popup_is_worked_out_again_when_the_appearance_changes() {
+    let mut world = world();
+    let (bar, _) = world.bars[0].clone();
+    assert_eq!(
+        world.rig.comp.number(bar.0, "corner_radius"),
+        6.0,
+        "the bar's look is the dark one to begin with"
+    );
+    world.rig.comp.pointer(bar.0, "press", 40.0, 16.0, 0x110);
+    world.rig.comp.pointer(bar.0, "release", 40.0, 16.0, 0x110);
+    world.until("the menu to be drawn", |world| {
+        !world.menu.borrow().rows.is_empty()
+    });
+    let opened = world.rig.shell.open_popups();
+    assert_eq!(opened.len(), 1, "the menu's card is the one popup");
+    let popup = world.rig.node(&format!("bingux-popup#{}", opened[0].0));
+    assert_eq!(world.rig.comp.number(popup.0, "corner_radius"), 6.0);
+
+    world.set_desktop(Scheme::PreferLight, "red");
+    world.until("the looks to follow", |world| {
+        world.rig.comp.number(bar.0, "corner_radius") == 15.0
+            && world.rig.comp.number(popup.0, "corner_radius") == 15.0
+    });
+    assert_eq!(world.rig.warnings(), Vec::<String>::new());
+
+    world.set_desktop(Scheme::PreferDark, "blue");
+    world.until("the looks to follow back", |world| {
+        world.rig.comp.number(bar.0, "corner_radius") == 6.0
+            && world.rig.comp.number(popup.0, "corner_radius") == 6.0
+    });
 }

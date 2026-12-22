@@ -15,11 +15,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
-use bingux_shell_host::{
-    Attach, Blur, Border, Caps, Content, Curve, Damage, Frame, Input, Look, PopupMotion, Rgba,
-    Waker,
-};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look, menu_tokens};
+use bingux_shell_host::{Attach, Caps, Content, Curve, Damage, Frame, Input, PopupMotion, Waker};
 use bingux_ui::access::{self, Access};
 use bingux_ui::desktop::{DeskMenuAt, PopupChrome, desk_menu, desk_menu_item};
 use bingux_ui::embed::view::{
@@ -27,7 +24,6 @@ use bingux_ui::embed::view::{
 };
 use bingux_ui::embed::{Appearance, PointerButton};
 use bingux_ui::prelude::use_overlays;
-use bingux_ui::theme::{Tokens, accent_named};
 
 use crate::menu::{Entry, Launcher, dispatch};
 
@@ -40,20 +36,16 @@ const POLL: Duration = Duration::from_millis(100);
 /// How long a root is given to open a menu before it is dropped as one that never will.
 const GIVE_UP: Duration = Duration::from_secs(3);
 
-/// How the menu's card looks and moves on one renderer, and what the roots that draw it are told.
+/// How the menu's card moves on one renderer, and what the roots that draw it are told.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardStyle {
-    /// The card's node effects: its corners, the 1 px outline inside the edge, the 1 px black stroke outside it and the blur
-    /// behind (`ShellPopup.qml`, `PanelOutline.qml`). No shadow: the QML's menus set no `windowShadow`.
-    pub look: Look,
     /// How the card appears and goes: it fades in over 160 ms and out over 120 ms, both along out cubic (`Theme.popupOpenMotion`,
     /// `Theme.popupCloseMotion`). None when motion is off.
     pub motion: Option<PopupMotion>,
     /// The renderer has no `program` effects, so no blur: the card and its rows take the flat palette (opaque, `Theme.flatSurfaces`)
     /// and every motion is off, as the QML does under software rendering (`Theme.qml:82,233`).
     pub flat: bool,
-    /// The appearance the roots are made with: the one asked for, with motion off when the compositor, the environment or a flat
-    /// renderer says so.
+    /// The appearance the roots are made with: with motion off when the compositor, the environment or a flat renderer says so.
     pub appearance: Appearance,
 }
 
@@ -65,39 +57,7 @@ pub fn card_style(appearance: &Appearance, caps: &Caps) -> CardStyle {
     let flat = !caps.program;
     let mut appearance = appearance.clone();
     appearance.reduced_motion |= caps.reduced_motion || flat;
-    let accent = accent_named(&appearance.accent).unwrap_or("blue");
-    let access = Access::current();
-    let tokens = Tokens::with_access(
-        accent,
-        appearance.scheme,
-        Access {
-            reduced_motion: appearance.reduced_motion,
-            reduce_transparency: flat || access.reduce_transparency,
-            ..access
-        },
-    );
-    let chrome = PopupChrome::of(&tokens);
-    let colour = |bytes: [u8; 4]| Rgba::new(bytes[0], bytes[1], bytes[2], bytes[3]);
-    let look = Look {
-        radius: f64::from(chrome.radius),
-        background: None,
-        shadows: Vec::new(),
-        borders: vec![
-            Border {
-                width: 1.0,
-                offset: 0.0,
-                colour: colour(chrome.outline),
-                inset: true,
-            },
-            Border {
-                width: 1.0,
-                offset: 0.0,
-                colour: colour(chrome.outer_outline),
-                inset: false,
-            },
-        ],
-        blur: chrome.blur.then(Blur::default),
-    };
+    let chrome = PopupChrome::of(&menu_tokens(&appearance, caps));
     let motion = (chrome.open_ms > 0 || chrome.close_ms > 0).then(|| PopupMotion {
         seconds: chrome.open_ms as f64 / 1000.0,
         curve: Curve::OutCubic,
@@ -105,7 +65,6 @@ pub fn card_style(appearance: &Appearance, caps: &Caps) -> CardStyle {
         close: Some((chrome.close_ms as f64 / 1000.0, Curve::OutCubic)),
     });
     CardStyle {
-        look,
         motion,
         flat,
         appearance,
@@ -185,7 +144,6 @@ struct Styled {
 /// The click catcher of one output.
 pub struct Desktop {
     attach: Attach,
-    appearance: Appearance,
     styled: Option<Styled>,
     /// The output's size in logical pixels, from the last resize.
     size: (f32, f32),
@@ -200,7 +158,6 @@ impl Desktop {
     pub fn new(attach: &Attach, entries: Rc<Vec<Entry>>, launcher: Rc<dyn Launcher>) -> Self {
         Self {
             attach: attach.clone(),
-            appearance: Appearance::default(),
             styled: None,
             size: (0.0, 0.0),
             entries,
@@ -281,7 +238,7 @@ impl Content for Desktop {
         if self.styled.is_some() {
             return;
         }
-        let style = card_style(&self.appearance, caps);
+        let style = card_style(&Appearance::default(), caps);
         if style.flat {
             // The popup draws with the tokens of the root that opened it, and a root takes its transparency from the process's
             // preferences: a renderer that cannot blur asks for opaque surfaces here, once, before any root exists.
@@ -292,7 +249,7 @@ impl Content for Desktop {
             });
         }
         self.styled = Some(Styled {
-            popups: EmbedPopups::new(self.attach.handle.clone(), style.look, style.motion),
+            popups: EmbedPopups::new(self.attach.handle.clone(), menu_look, style.motion),
             appearance: style.appearance,
         });
     }
@@ -346,6 +303,8 @@ impl Content for Desktop {
 
 #[cfg(test)]
 mod tests {
+    use bingux_shell_host::Rgba;
+
     use super::*;
 
     /// A renderer with every kind of effect, and the software renderer's, which has no programs.
@@ -371,16 +330,13 @@ mod tests {
 
     #[test]
     fn the_card_has_the_qml_s_corners_two_outlines_and_blur_and_no_shadow() {
-        let style = card_style(&appearance(), &GPU);
-        assert!(!style.flat);
-        assert_eq!(style.look.radius, 20.0, "`Theme.cardRadius`");
-        assert!(style.look.shadows.is_empty(), "no menu sets `windowShadow`");
-        assert_eq!(style.look.background, None, "the tree paints the fill");
-        assert!(
-            style.look.blur.is_some(),
-            "the compositor blurs behind the card"
-        );
-        let [inner, outer] = style.look.borders.as_slice() else {
+        let look = menu_look(&appearance(), &GPU);
+        assert!(!card_style(&appearance(), &GPU).flat);
+        assert_eq!(look.radius, 20.0, "`Theme.cardRadius`");
+        assert!(look.shadows.is_empty(), "no menu sets `windowShadow`");
+        assert_eq!(look.background, None, "the tree paints the fill");
+        assert!(look.blur.is_some(), "the compositor blurs behind the card");
+        let [inner, outer] = look.borders.as_slice() else {
             panic!("an outline inside the edge and a stroke outside it");
         };
         assert_eq!((inner.width, inner.inset), (1.0, true));
@@ -409,38 +365,50 @@ mod tests {
     #[test]
     fn a_renderer_without_programs_is_flat_with_no_blur_and_no_motion() {
         let style = card_style(&appearance(), &SOFTWARE);
+        let look = menu_look(&appearance(), &SOFTWARE);
         assert!(style.flat);
-        assert_eq!(style.look.blur, None, "software rendering has no blur");
+        assert_eq!(look.blur, None, "software rendering has no blur");
         assert_eq!(style.motion, None, "and `reducedMotion` is on with it");
         assert!(style.appearance.reduced_motion);
-        let gpu = card_style(&appearance(), &GPU);
+        let gpu = menu_look(&appearance(), &GPU);
         assert_ne!(
-            style.look.borders[0].colour, gpu.look.borders[0].colour,
+            look.borders[0].colour, gpu.borders[0].colour,
             "the outline is composed over the opaque fill, not translucent"
         );
-        assert_eq!(style.look.radius, gpu.look.radius);
+        assert_eq!(look.radius, gpu.radius);
     }
 
     #[test]
     fn reduced_motion_from_the_compositor_or_the_environment_keeps_the_blur_and_stops_the_fade() {
-        let compositor = card_style(
-            &appearance(),
-            &Caps {
-                reduced_motion: true,
-                ..GPU
-            },
-        );
+        let caps = Caps {
+            reduced_motion: true,
+            ..GPU
+        };
+        let compositor = card_style(&appearance(), &caps);
         assert_eq!(compositor.motion, None);
-        assert!(compositor.look.blur.is_some());
+        assert!(menu_look(&appearance(), &caps).blur.is_some());
         assert!(!compositor.flat);
-        let asked = card_style(
+        let asked_appearance = Appearance {
+            reduced_motion: true,
+            ..appearance()
+        };
+        let asked = card_style(&asked_appearance, &GPU);
+        assert_eq!(asked.motion, None);
+        assert!(menu_look(&asked_appearance, &GPU).blur.is_some());
+    }
+
+    #[test]
+    fn the_chrome_is_the_shell_s_one_palette_in_every_scheme() {
+        // `Theme.qml` has one set of surfaces: the colour scheme changes the accent and nothing a card's edge is drawn with. The look
+        // is still worked out from the appearance, so a card that is up when the settings change is written again.
+        let dark = menu_look(&appearance(), &GPU);
+        let light = menu_look(
             &Appearance {
-                reduced_motion: true,
+                scheme: bingux_ui::theme::Scheme::PreferLight,
                 ..appearance()
             },
             &GPU,
         );
-        assert_eq!(asked.motion, None);
-        assert!(asked.look.blur.is_some());
+        assert_eq!(dark, light);
     }
 }

@@ -130,6 +130,14 @@ The table is the starting map; each surface's agent reads its QML in full and co
   root made later starts with them. Only the scheme and accent are followed: `Theme.qml` follows nothing else of GNOME
   (its reduced motion is `BINGUX_REDUCED_MOTION` or software rendering, fixed for the run, and it has no text scale). The
   desktop's surfaces are dark in every scheme and the scheme changes only the accent (`desktop_scope`).
+- A card's node effects (corners, outlines, shadow, blur) are a function of the appearance and of what the renderer draws, not a
+  value a plugin computes once: `EmbedPopups::new` takes `Fn(&Appearance, &Caps) -> Look`, and a content that sits in a node of its own
+  (an OSD card, a toast, a free card, a strip, the search card) calls `EmbedContent::follow_look`. The content works the look out for
+  the first node (`EmbedContent::look` for a popup's spec) and again, in the turn that gives its root the new scheme or accent, whenever
+  the look has changed. Reduced motion from a flat renderer goes through `EmbedContent::set_reduced_motion`, which keeps the followed
+  scheme and accent. No plugin keeps its own copy of a start-up appearance to draw a look from. Today a card's look is the same in every
+  scheme and accent (`Theme.qml` has one set of surfaces), so no pixel shows it; the look is a function so that one that does
+  depend on them (an accent edge, a contrast mode that is followed live) follows like the content does.
 - Every embed root, a surface's, a card's or a popup's, is drawn at the desktop's regular density with a mouse, whatever its
   width: a 220 px menu card is not a phone, so its 14 px text stays 14 px. `EmbedRoot` pins it once for the root and for the
   popups that grow from it; a plugin adds no scope for it (`desktop_scope` and `flat_desktop_scope` are for the palette).

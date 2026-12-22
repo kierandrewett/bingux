@@ -98,12 +98,6 @@ osd {
 
 ## Not ported yet
 
-- The accent and the colour scheme. `Theme.qml` follows GNOME's `accent-color` and `color-scheme` live (`Theme.qml:137-138,276-315`,
-  polled with `gsettings`): the card's icon and fill are the accent, lightened 22% towards white under `prefer-dark`, so blue is
-  `#3584E4` under `default` and `#619FEA` under `prefer-dark`. The plugin takes the same token and the same lightening, but reads
-  its appearance once at start: the shell's own defaults (dark, blue) and the `BINGUX_COLOR_SCHEME` and `BINGUX_ACCENT` pins, as every
-  plugin does. Following the desktop's settings is a job for the host (reading them blocks, so it needs a worker), not for one surface.
-
 - The compositor's own OSD requests (`gnoblin.osd.requested`, `gnoblin.rs:621-656`) have no Gnoblin equivalent in the SDK, so the
   plugin never shows them. Which Mutter actions raised them was never established.
 - Brightness has no producer, as in the QML (`docs/desktop-shell.md:127-128`). The card supports it and `osd::show` accepts it.
