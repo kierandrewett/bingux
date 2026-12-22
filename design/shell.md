@@ -213,11 +213,26 @@ the numbers do not show. The rules instead:
       before it ends has built nothing: it draws nothing, asks for no frame, keeps the input it is given, and the end of the warm-up
       wakes it (`Core::fonts_ready`), when it takes its text engine, builds its tree and replays the input. Where a root used to make
       the fonts itself on the plugin thread, the compositor struck the callback (`post ran past its 2s budget`: 2.6 to 13.6 s in 12 of
-      12 runs with a cold cache, a loaded disk and four busy loops, none in 12 runs after). `prepare_thread` completes the thread's text
-      engine once the warm-up has ended. A host that never announces a warm-up (an application, a test) has roots that make the fonts
+      12 runs with a cold cache, a loaded disk and four busy loops, none in 12 runs after). The text engine itself (the font collection with
+      the interface font registered in it, and the paragraph and shaping caches that laying out every size and weight of the desktop's
+      text, and the digits of a calendar, fills) is made by the warm-up thread and handed to the first thread that asks
+      (`complete_shared_fonts`): taking it costs a pointer, so no turn of a plugin builds fonts. When the thread completed the engine
+      itself, the first root's turn carried `root_fonts_us=39485` and the toasts of the notifications plugin went from 8 ms of CPU to 36.
+      Text a plugin measures outside a root (a list that cuts its paths to the room they have, in the plugin's own turn) is laid out in
+      that engine and remembered (`controls::path_label::measure_with`); with the system's own collection it was cold and measured every
+      string again at each turn (about 45 ms of a search turn). The interface language's messages are built first by the warm-up, since
+      any text the plugin thread asks for before it ends is built there. A host that never announces a warm-up (an application, a test) has roots that make the fonts
       themselves. The host logs `shell: the font warm-up took ...` (info) when it took 100 ms of wall time or more, and `shell: slow
 callback` (warn) for any plugin callback that held the thread that long, split into CPU time, time runnable in the run queue
       (`runnable_wait_us`, the machine's load) and time asleep (`asleep_us`, a wait): only the last is a defect of the code.
+    - Pictures that change are made on a worker. A metric graph is a new SVG at every reading, and rasterising one on the plugin thread
+      was 11 ms: the metrics popup's sixteen were one turn of 183 ms of CPU. They are rasterised on a worker now, the last picture
+      stays up until the next lands (`SvgViewer::keep_previous`), and each goes when nothing shows it. A day of the calendar renders
+      when what it shows changes: a cell that compared the handler it was given (a new one at each render of the grid) rendered 126
+      times, three passes of 42 cells, when the popup opened (62 ms of layout); it renders about 45 times.
+    - A card that has an icon shows whole: the OSD root draws `osd_idle` before its first record (the icons the desktop's senders ask for,
+      rasterised ahead in the tints the card uses), and an entrance waits until `EmbedRoot::is_whole` says the tree is built and every
+      picture in it has landed (`design/surfaces/osd.md`).
     - The wallpaper's whole-picture write (30 ms at 4K) is covered by the tiles and the pacing above, and has its own budget.
       **Reload and shutdown.** Gnoblin never unmaps a retired plugin library (`gnoblin-plugin-host`, `native.rs`, `retire.rs`:
       `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go
