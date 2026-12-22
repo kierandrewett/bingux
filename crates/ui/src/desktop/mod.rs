@@ -41,6 +41,7 @@ mod osd;
 mod popup;
 mod scope;
 mod slider;
+mod spinner;
 mod status;
 mod switcher;
 mod symbolic;
@@ -81,6 +82,7 @@ pub use osd::{OsdCard, OsdReading, osd_card};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
+pub use spinner::{DeskSpinner, desk_spinner};
 pub use status::{
     ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,
     activity_indicator_width, notification_badge, status_indicator,
