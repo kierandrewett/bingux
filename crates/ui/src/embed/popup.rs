@@ -58,7 +58,6 @@ pub(super) fn mount(request: &OpenRequest, token: Token, scale: f64) -> EmbedRoo
         tokens: None,
         open_popups: Rc::default(),
         overlay_open: Rc::default(),
-        backend: None,
         popup: Some(PopupMount {
             content,
             slot,
@@ -114,14 +113,6 @@ impl Tracked {
             inner,
             open,
             window,
-        }
-    }
-
-    /// Closes the popups of the root that are open, as the root is dropped.
-    pub(super) fn close_all(&self) {
-        let open: Vec<Token> = self.open.borrow().iter().copied().collect();
-        for token in open {
-            self.close(token);
         }
     }
 }

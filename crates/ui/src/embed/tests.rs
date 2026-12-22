@@ -750,19 +750,6 @@ const FIRST_ROW: (f32, f32) = (60.0, 30.0);
 const LOWER_IN_THE_CARD: (f32, f32) = (60.0, 70.0);
 
 #[test]
-fn dropping_the_opener_closes_the_popups_that_grew_from_it() {
-    let (root, _pixels, _popup, _popup_pixels, host) = open_page_menu();
-    let token = host.asked.borrow()[0].0;
-    assert!(host.closed.borrow().is_empty(), "the menu is open");
-    drop(root);
-    let closed = host.closed.borrow();
-    assert!(
-        !closed.is_empty() && closed.iter().all(|closed| *closed == token),
-        "the card read the root's state: it goes with the root, and only it: {closed:?}"
-    );
-}
-
-#[test]
 fn a_popup_root_whose_opener_is_gone_takes_no_input_runs_nothing_and_draws_nothing() {
     let (root, _pixels, mut popup, mut popup_pixels, _host) = open_page_menu();
     let opener = root.id();

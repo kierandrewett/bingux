@@ -26,8 +26,8 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   host then stops writing to it: a surface's slot is made again at the next settle, a popup is closed and its opener is told
   (`Hooks::on_close`), and nothing is retried on every frame.
 - A popup cannot outlive the root that opened it. A popup's root reads the opener's tokens and state, which go with the opener's
-  root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: dropping a root closes
-  the popups that grew from it, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
+  root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
+  popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
   the host, and the events the host sends an opener about a popup stop once the opener is gone (`docs/bingux-ui.md`, "Popups").
 
 ## Crates
