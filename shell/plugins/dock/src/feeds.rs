@@ -1,23 +1,10 @@
-//! The two feeds of the tiles' badges: the notifications plugin's per-app export, and the audio meter's streams.
+//! The feed of the tiles' notification badges and cards: the notifications plugin's per-app export.
 //!
 //! The notifications plugin exports [`APPS_EXPORT`], which answers one JSON text with how many notifications each sender has and
 //! the newest few of them, and emits [`CHANGED_EVENT`] whenever the answer changes (`design/shell.md`, "Notifications"); the dock
-//! asks once when it starts and again on each event. The meter is a program (`bingux-audio-meter`, or what `BINGUX_AUDIO_METER`
-//! names) that prints one JSON array of the playing streams per change (`DockActivity.qml`); it is started again three seconds
-//! after it exits.
+//! asks once when it starts and again on each event. The sound of the tiles' badges comes from [`bingux_shell_host::sound`].
 
-use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
-
-use bingux_shell_host::{Stop, Worker};
-use gnoblin::{LogLevel, Poster};
-
-use crate::matching::{Card, Notification, Stream};
-
-/// How long the meter is left alone after it ends before it is started again.
-const RESTART: Duration = Duration::from_secs(3);
+use crate::matching::{Card, Notification};
 
 /// The export of the notifications plugin that answers the per-sender counts and newest cards.
 pub const APPS_EXPORT: &str = "bingux.notifications.apps";
@@ -111,136 +98,6 @@ pub fn parse_apps(text: &str) -> Vec<Notification> {
         .unwrap_or_default()
 }
 
-/// The streams a line of the meter's output lists: each `{"id", "properties": {"application.id", ...}}`.
-pub fn parse_streams(line: &str) -> Option<Vec<Stream>> {
-    let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    let streams = value.as_array()?;
-    Some(
-        streams
-            .iter()
-            .map(|stream| {
-                let property = |key: &str| {
-                    stream
-                        .get("properties")
-                        .and_then(|properties| properties.get(key))
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned()
-                };
-                let first = |names: &[&str]| {
-                    names
-                        .iter()
-                        .map(|name| property(name))
-                        .find(|value| !value.is_empty())
-                        .unwrap_or_default()
-                };
-                Stream {
-                    desktop_id: first(&["application.id", "application.desktop"]),
-                    binary: property("application.process.binary"),
-                    name: first(&["application.name", "node.name"]),
-                }
-            })
-            .collect(),
-    )
-}
-
-/// The command that starts the meter.
-pub fn meter_command(env: &dyn Fn(&str) -> Option<String>) -> String {
-    env("BINGUX_AUDIO_METER")
-        .filter(|program| !program.is_empty())
-        .unwrap_or_else(|| "bingux-audio-meter".to_owned())
-}
-
-/// One run of the meter: each list it prints goes to `update` until it ends or `stop` is set. `child` holds the running child so
-/// that the worker's wake-up can kill it, which ends the blocking read.
-fn run_meter(
-    program: &str,
-    update: &dyn Fn(Vec<Stream>),
-    child: &Mutex<Option<Child>>,
-    stop: &Stop,
-) -> std::io::Result<()> {
-    let mut started = Command::new(program)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .stdin(Stdio::null())
-        .spawn()?;
-    let output = started.stdout.take();
-    {
-        let mut slot = child.lock().unwrap_or_else(PoisonError::into_inner);
-        if stop.is_set() {
-            let _ = started.kill();
-        }
-        *slot = Some(started);
-    }
-    if let Some(output) = output {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            if let Some(streams) = parse_streams(&line) {
-                update(streams);
-            }
-        }
-    }
-    let ended = child.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let Some(mut ended) = ended {
-        let _ = ended.wait();
-    }
-    Ok(())
-}
-
-/// Starts the thread that keeps the meter running. Each list is handed to `update` on the plugin's thread, and an empty list
-/// follows the end of the meter. Dropping the [`Worker`] kills the meter and joins the thread.
-///
-/// The meter stays a child program and only its blocking read is a thread (`design/surfaces/dock.md`, "The audio meter").
-///
-/// # Errors
-///
-/// The thread could not be started.
-pub fn start_meter(poster: Poster, update: fn(Vec<Stream>)) -> std::io::Result<Worker> {
-    let child: Arc<Mutex<Option<Child>>> = Arc::default();
-    let killer = Arc::clone(&child);
-    Worker::spawn(
-        "dock-audio",
-        move || {
-            if let Some(running) = killer
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_mut()
-            {
-                let _ = running.kill();
-            }
-        },
-        move |stop| {
-            let program = meter_command(&|name| std::env::var(name).ok());
-            let mut reported = false;
-            while !stop.is_set() {
-                let each = poster.clone();
-                let result = run_meter(
-                    &program,
-                    &move |streams| {
-                        let _ = each.post(move |_| update(streams));
-                    },
-                    &child,
-                    stop,
-                );
-                if let Err(error) = result
-                    && !std::mem::replace(&mut reported, true)
-                {
-                    poster.log_at(
-                        LogLevel::Warn,
-                        &format!("dock: {program} did not start, so no tile shows sound: {error}"),
-                    );
-                }
-                if stop.is_set() {
-                    break;
-                }
-                let _ = poster.post(move |_| update(Vec::new()));
-                if stop.sleep(RESTART) {
-                    break;
-                }
-            }
-        },
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,29 +142,5 @@ mod tests {
         );
         assert!(parse_apps("not json").is_empty());
         assert!(parse_apps("{}").is_empty());
-    }
-
-    #[test]
-    fn a_meter_line_gives_the_streams_by_the_names_matching_uses() {
-        let line = r#"[{"id":7,"properties":{"application.id":"","application.desktop":"player.desktop","application.process.binary":"/usr/bin/player","application.name":"","node.name":"output.player"}}]"#;
-        assert_eq!(
-            parse_streams(line),
-            Some(vec![Stream {
-                desktop_id: "player.desktop".into(),
-                binary: "/usr/bin/player".into(),
-                name: "output.player".into()
-            }])
-        );
-        assert_eq!(parse_streams("[]"), Some(Vec::new()));
-        assert_eq!(parse_streams("{}"), None);
-    }
-
-    #[test]
-    fn the_meter_is_the_one_the_environment_names_else_the_default() {
-        assert_eq!(meter_command(&|_| None), "bingux-audio-meter");
-        assert_eq!(
-            meter_command(&|name| (name == "BINGUX_AUDIO_METER").then(|| "/x/meter".to_owned())),
-            "/x/meter"
-        );
     }
 }

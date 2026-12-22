@@ -338,6 +338,14 @@ fn a_right_click_opens_the_apps_menu_over_its_tile_after_a_moment() {
         .expect("a menu");
     assert_eq!(menu.0, "terminal");
     assert_eq!(menu.1.width, 72.0);
+    let surface = rig.dock.surface_rect(rig.now);
+    assert!(
+        (menu.1.y - surface.y).abs() < 1.0,
+        "the menu hangs from the surface's top ({}), not the tile's, which is {} lower: {}",
+        surface.y,
+        rig.dock.metrics().item_padding(),
+        menu.1.y
+    );
     // The tile stays lit while its menu is open, and a second right click closes it.
     assert_eq!(rig.dock.view(rig.now).tiles[1].plate, Plate::Hover);
     rig.click(1, Button::Right);

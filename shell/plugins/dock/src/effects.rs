@@ -67,7 +67,7 @@ pub enum Effect {
     Notify(Notice),
     /// A tile was used: the search panel, if it is up, closes.
     Interacted,
-    /// Open the app's menu over the tile.
+    /// Open the app's menu over the tile; `tile` is what it hangs from ([`Dock::menu_anchor`](crate::dock::Dock::menu_anchor)).
     AppMenu { group: String, tile: Place },
     /// Close the app menu.
     CloseAppMenu,

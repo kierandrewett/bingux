@@ -970,6 +970,20 @@ impl Dock {
         })
     }
 
+    /// What the app menu of the tile `id` hangs from: the tile's column and the dock's surface. The card stands one gap over the
+    /// surface's top, not over the tile's, which is the surface's padding lower (`DockAppMenu.qml:41`: `dockTopFromBottom` is the
+    /// surface's).
+    pub(crate) fn menu_anchor(&self, id: &str, now: Instant) -> Option<Place> {
+        let tile = self.tile_place(id, now)?;
+        let surface = self.surface_rect(now);
+        Some(Place {
+            x: tile.x,
+            y: surface.y,
+            width: tile.width,
+            height: surface.height,
+        })
+    }
+
     // ---- what is drawn -----------------------------------------------------------------------------------------------
 
     /// The frame at `now`.

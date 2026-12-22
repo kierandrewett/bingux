@@ -10,10 +10,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
-use bingux_shell_host::{
-    Attach, Blur, Border, Content, Curve, Frame, Input, Look, Modifiers, PopupMotion, Rgba, Waker,
-};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
+use bingux_shell_host::{Attach, Content, Curve, Frame, Input, Modifiers, PopupMotion, Waker};
 use bingux_ui::desktop::{
     AnchorRect, CardAction, CardData, DeskMenu, DeskMenuAt, DeskMenuItem, MEDIA_HEIGHT,
     MediaAction, MediaView, NOTIFICATION_LIST_MAX, NotificationCard, RowGlyph, desk_menu,
@@ -43,31 +41,6 @@ const ROOT_SIZE: f32 = 8.0;
 /// The app menu is this wide, or the wider one with media or notifications (`DockAppMenu.qml:39`).
 const NARROW: f32 = 280.0;
 const WIDE: f32 = 320.0;
-
-/// The look of the menu's card (`ShellPopup.qml`, `PanelOutline.qml`): radius 20, a 1 px outline inside the edge, a 1 px black
-/// stroke outside it, and the blur behind.
-fn card_look() -> Look {
-    Look {
-        radius: 20.0,
-        background: None,
-        shadows: Vec::new(),
-        borders: vec![
-            Border {
-                width: 1.0,
-                offset: 0.0,
-                colour: Rgba::new(80, 80, 80, 191),
-                inset: true,
-            },
-            Border {
-                width: 1.0,
-                offset: 0.0,
-                colour: Rgba::new(0, 0, 0, 128),
-                inset: false,
-            },
-        ],
-        blur: Some(Blur::default()),
-    }
-}
 
 /// How the card appears and goes: it fades in over 160 ms and out over 120 ms (`Theme.popupOpenMotion`, `popupCloseMotion`).
 fn card_motion() -> PopupMotion {
@@ -182,7 +155,7 @@ impl Menus {
         // A menu's position is the output's own logical pixels, whatever the node of the dock is.
         let mut attach = attach.clone();
         attach.origin = (attach.output.x, attach.output.y);
-        let popups = EmbedPopups::new(attach.handle.clone(), card_look(), Some(card_motion()));
+        let popups = EmbedPopups::new(attach.handle.clone(), menu_look, Some(card_motion()));
         if let Some(waker) = &waker {
             popups.set_waker(waker.clone());
         }

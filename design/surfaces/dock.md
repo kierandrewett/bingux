@@ -59,7 +59,10 @@ All numbers are logical pixels.
   `containers.dock.display` can show text). A failed launch draws it at half strength (and, with a GPU, grey).
 - **Badges** (24 px circles): notifications (top right, `#e52f3c`, bold count, "99+"), audio (bottom right, icon colour),
   launch failure (bottom left, `danger`), the pin preview while an unpinned tile is over the pinned section (top left). Fade
-  in 120 ms; the audio badge fades out over 2 s.
+  in 120 ms; the audio badge fades out over 2 s. Each is a sibling after the icon, so it is above it (`AppIcon.qml`: the
+  notification badge's top is 4 px over the icon's top and its right edge 4 px past the icon's right edge, `anchors.margins: -4`):
+  Freya paints by depth first, and the icon's tile is nested deeper than a badge's circle, so the badge takes a layer of its own
+  (`BADGE_LAYER` in `crates/ui/src/desktop/dock.rs`, pinned by `the_notification_badge_is_a_24_px_circle_...`).
 - **Window dots** (`DockWindowIndicators.qml`): at most four 6 px dots, the focused one a 16 px accent pill; with more windows
   the strip scrolls (240 ms out quart) and marks the hidden side. While a launch waits it is a 16 x 6 pill with a bar that
   sweeps (750 ms); when the window comes the pill fills and the dots grow in (240 ms out back).
@@ -140,7 +143,7 @@ card of its own. A window with no app id that appears while a launch waits joins
 | Preferences, layout | `bingux.toml` `[desktop]` (`dock_size`, `dock_alignment`, `dock_click`, ..., `dock_apps`, `dock_folders`), read twice a second; while `dock_apps` is not saved, the pins and the order are in `gnoblin/dock.ini` of the configuration directory, in the QML's own format (`pinnedApps` and `unpinnedApps` are the additions and removals, `order`, `observedOrder`), and only `dock_folders` goes to `bingux.toml`         |
 | Notifications       | the notifications plugin's export `bingux.notifications.apps`, asked again on each `bingux.notifications.changed` (`feeds.rs`, `design/shell.md`, "Notifications")                                                                                                                                                                                                                                                         |
 | Media players       | Gnoblin's `Media` service (MPRIS), read when an app menu opens and then from the service's change events (a player coming or going, its track, playback, position and abilities: `Live::watch_media`); only the playhead of a playing card is moved by the plugin's own clock, every frame (every second under reduced motion) while its seek bar is not held, as `MediaControls.qml:139-146` does (`live.rs`, `media.rs`) |
-| Audio               | the output of `bingux-audio-meter`, started again three seconds after it exits, read on a host `Worker` thread (`feeds::start_meter`; "The audio meter" below)                                                                                                                                                                                                                                                             |
+| Audio               | the lists of `bingux-audio-meter`: from the plugin that owns the meter, else from a meter this plugin starts and owns (`bingux_shell_host::sound`; "The audio meter" below)                                                                                                                                                                                                                                                |
 
 Ordering (`refreshAppGroupsNow`): pinned groups first by the saved order, then running ones by when their newest window
 opened; folder members are hidden in their folder; a group that went keeps its slot until its exit is over.
@@ -148,26 +151,38 @@ opened; folder members are hidden in their folder; a group that went keeps its s
 ## Native plugin and what stays a program
 
 The dock is a native plugin: `libbingux_shell_dock.so`, loaded into the compositor (`design/shell.md`, "Native plugins"). Its
-threads are `bingux_shell_host::Worker`s, stopped and joined when its generation retires: the preferences watch, the
-applications watch and the audio meter's reader.
+threads are `bingux_shell_host::Worker`s, stopped and joined when its generation retires: the preferences watch and the
+applications watch, and the audio meter's reader when this plugin owns the meter.
+
+The dock follows the desktop's colour scheme and accent while it runs (`bingux_shell_host::follow`) and keeps no appearance of its
+own to draw with. Every root takes the appearance the host gives it, and every look of a node is a function of the appearance:
+the dock's own look is `dock_look` and the folder card's is `folderhost::look`, both kept on the node by the content
+(`EmbedContent::follow_look`), and the app menu's card is the shell's menu look (`bingux_shell_host::embed::menu_look`, the one
+`ShellPopup.qml` gives every menu). The tooltip, the dragged icon and the launch icon draw their own fill in the tree and have no
+node look to follow. `test_the_dock_and_its_menu_follow_the_desktops_accent_and_scheme_with_no_restart` changes the settings under
+a running dock with its menu open.
 
 Two things are programs, each started as a child:
 
 - **The application launcher** (`launch-application.py`, `BINGUX_APP_LAUNCHER_HELPER`): it starts the application detached with
   `setsid`, so an application that crashes, or that outlives a reload of the dock, never reaches the compositor.
 - **`bingux-audio-meter`**: it listens to the sound server and prints the playing streams (`design/shell.md`, "What stays a
-  program"). The dock reads its output on a `Worker` thread, not in a poll on the plugin thread.
+  program"). Its output is read on a `Worker` thread, not in a poll on the plugin thread, and one meter serves the session.
 
 ### The audio meter
 
-Decision: the meter stays a child program and only its blocking read moves into the plugin, on a host `Worker`. The reasons:
+Decision: the meter stays a child program, its blocking read is a host `Worker`, and the session runs one meter for the dock and
+the switcher. Whichever of the two plugins starts first owns it and tells the other the lists through the export
+`bingux.audio.streams` and the events `bingux.audio.changed` and `bingux.audio.released`; either plugin works with the other turned
+off, because a plugin that finds no owner becomes it (`design/shell.md`, "The audio meter", has the contract and the alternatives
+that were turned down; the code is `bingux_shell_host::sound`, shared with the switcher). The reasons for the rest:
 
 - The read blocks until the meter prints, which can be minutes. The plugin thread is shared by every native plugin and a turn
   over 5 ms is a test failure, so the read cannot be there; a `Worker` is the form the host gives a blocking read.
-- The sound server's client library would load into the compositor if the dock listened itself: a fault in it ends the
+- The sound server's client library would load into the compositor if the plugin listened itself: a fault in it ends the
   session. The meter as a child makes that a dead child, which the worker starts again three seconds later.
-- Dropping the worker kills the child (its wake-up) and joins the thread, so a reload leaves no meter behind
-  (`feeds.rs`, `run_meter`).
+- Dropping the owner's `Sound` kills the child (the worker's wake-up), joins the thread, gives up the export and tells the
+  readers, so a reload leaves no meter behind and a reader takes it over (`sound.rs`).
 
 ## Differences from the QML shell
 

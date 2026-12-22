@@ -330,6 +330,23 @@ def test_the_pinned_apps_are_drawn_as_tiles_in_a_dock_in_the_middle_of_the_botto
     session.log_report().assert_clean()
 
 
+def test_the_dock_has_its_fill_in_the_palette_of_its_renderer(start, request):
+    """`Theme.shellSurface` over `Theme.bar`: opaque #181818 in the flat palette that software rendering gets, the 50 % glass of the
+    bar over what is behind it (the empty session's black) with a renderer that blurs."""
+    session = start()
+    geometry = Geometry(session, 2)
+    shot = wait_dock(session, geometry)
+    # In the dock's padding, 4 px in from its left edge: no tile, and past the 1 px outline.
+    colour = tuple(int(channel) for channel in shot.pixels[geometry.y, int(geometry.left) + 4, :3])
+    session.screenshot("dock-fill")
+    if request.config.getoption("--renderer") == "software":
+        assert all(abs(channel - 24) <= 2 for channel in colour), f"the flat dock's fill is {colour}, not #181818"
+    else:
+        assert all(10 <= channel <= 17 for channel in colour), (
+            f"the glass dock's fill over black is {colour}, not about 13"
+        )
+
+
 def test_a_window_of_a_pinned_app_shows_in_its_tile_and_one_of_an_app_that_is_not_pinned_gets_a_tile(start):
     session = start()
     geometry = Geometry(session, 2)
@@ -584,7 +601,9 @@ def test_a_right_click_opens_the_app_menu_over_the_tile_and_its_rows_pin_and_sta
     assert abs((box[0] + box[2]) / 2 - x) <= 3, (
         f"the card is centred on {(box[0] + box[2]) / 2}, not on the tile at {x}"
     )
-    assert abs(box[3] - (geometry.y - geometry.tile / 2 - 8)) <= 4, f"the card ends at {box[3]}, 8 px over the tile"
+    # `DockAppMenu.qml:41`: the card stands 8 px over the dock's top, which is the surface's: 8 px over the tile's top and the
+    # surface's own 8 px of padding.
+    assert abs(box[3] - (geometry.y - geometry.tile / 2 - 8 - 8)) <= 2, f"the card ends at {box[3]}, 8 px over the dock"
     row = lambda index: box[1] + 1 + 8 + index * 40 + 19  # noqa: E731 - 38 px rows, 2 apart, in a card inset by 8
     # "Launch new..." starts another window of the app.
     session.click(x, row(1))
@@ -1260,3 +1279,68 @@ def test_escape_closes_the_app_menu_as_the_qml_does(start):
     session.wait_until(
         lambda: session.capture().changed_fraction(idle, below, tolerance=6) < 0.002, 15, "Escape to close the menu"
     )
+
+
+# ---- the desktop's colour scheme and accent ------------------------------------------------------------------------------
+
+INTERFACE = "org.gnome.desktop.interface"
+
+
+def gsettings(session: Session, key: str, value: str) -> None:
+    session.run(["gsettings", "set", INTERFACE, key, value])
+
+
+def accent_of(shot, box) -> tuple[int, int, int] | None:
+    """The mean colour of the strongly coloured pixels of `box` (the tiles and the cards are grey), or None when it has none."""
+    x0, y0, x1, y1 = box
+    pixels = shot.pixels[y0:y1, x0:x1, :3].astype(int)
+    coloured = (pixels.max(axis=2) - pixels.min(axis=2)) > 60
+    if int(coloured.sum()) < 6:
+        return None
+    mean = pixels[coloured].mean(axis=0)
+    return int(mean[0]), int(mean[1]), int(mean[2])
+
+
+def hue_of(colour: tuple[int, int, int] | None) -> str | None:
+    return None if colour is None else ("red", "green", "blue")[max(range(3), key=lambda channel: colour[channel])]
+
+
+def test_the_dock_and_its_menu_follow_the_desktops_accent_and_scheme_with_no_restart(start):
+    """`Theme.qml` follows `accent-color` and `color-scheme` live. The focused window's dot under a tile is the accent, and so is the
+    label of the active window's row in the app menu: both change with the settings while the dock runs and while the menu is open,
+    and the dock draws no appearance of its own from the start."""
+    session = start()
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    x = geometry.tile_x(0)
+    # The dot of alpha's focused window: 16 by 6, in the lowest 10 px of the tile's column, under the icon.
+    dots = (x - 12, session.size[3] - 22, x + 12, session.size[3] - 12)
+    gsettings(session, "color-scheme", "'default'")
+    gsettings(session, "accent-color", "'blue'")
+    session.wait_until(
+        lambda: hue_of(accent_of(session.capture(), dots)) == "blue", 30, "the dot to be the default scheme's blue"
+    )
+    default_blue = accent_of(session.capture(), dots)
+    assert default_blue is not None
+    gsettings(session, "color-scheme", "'prefer-dark'")
+    session.wait_until(
+        lambda: (got := accent_of(session.capture(), dots)) is not None and sum(got) > sum(default_blue) + 40,
+        30,
+        "the dot to turn the dark scheme's lighter blue",
+    )
+    session.screenshot("dark-blue")
+    gsettings(session, "accent-color", "'green'")
+    session.wait_until(lambda: hue_of(accent_of(session.capture(), dots)) == "green", 30, "the dot to turn green")
+    # A menu that opens now is drawn in green; one that is open when the accent changes follows too. (The open menu has the keyboard,
+    # so the window is not the focused one and its dot is muted: the dock is read before.)
+    idle = session.settled(geometry.region)
+    box = open_menu(session, geometry, x, geometry.y, idle)
+    session.wait_until(
+        lambda: hue_of(accent_of(session.capture(), box)) == "green", 30, "the app menu's active window to be green"
+    )
+    session.screenshot("menu-green")
+    gsettings(session, "accent-color", "'red'")
+    session.wait_until(lambda: hue_of(accent_of(session.capture(), box)) == "red", 30, "the open menu to turn red")
+    session.screenshot("menu-red")
+    session.log_report().assert_clean()

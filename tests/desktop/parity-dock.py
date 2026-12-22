@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from bxdesktop import Session, Stack
+from bxdesktop import Client, Session, Stack
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image, ImageDraw
 
@@ -181,19 +181,29 @@ def pairs(reference: Path, ours: Path, out: Path) -> list[str]:
     return done
 
 
-def start_player(session: Session) -> None:
+BUS_NAME = "org.mpris.MediaPlayer2.foot"
+
+
+def on_bus(session: Session) -> bool:
+    return BUS_NAME in session.run(["busctl", "--user", "list", "--no-pager"], check=False).stdout
+
+
+def start_player(session: Session) -> Client:
     source = Path(__file__).resolve().parent / "bxdesktop" / "mpris.py"
     target = session.root / "tmp" / "bin" / "mpris.py"
     shutil.copy(source, target)
     (session.root / "tmp" / "mpris.log").write_text("")
-    session.spawn(["python3", "/tmp/bin/mpris.py", "foot", "foot", "A song", "240", "/tmp/mpris.log"], name="mpris")
-    session.wait_until(
-        lambda: (
-            "org.mpris.MediaPlayer2.foot" in session.run(["busctl", "--user", "list", "--no-pager"], check=False).stdout
-        ),
-        20,
-        "the player",
+    player = session.spawn(
+        ["python3", "/tmp/bin/mpris.py", "foot", "foot", "A song", "240", "/tmp/mpris.log"], name="mpris"
     )
+    session.wait_until(lambda: on_bus(session), 20, "the player")
+    return player
+
+
+def stop_player(session: Session, player: Client) -> None:
+    """Ends the player and waits until it has left the bus: the menus of the states after it show no player card."""
+    player.end(3.0)
+    session.wait_until(lambda: not on_bus(session), 20, "the player to leave the bus")
 
 
 def menu_box(before: Image.Image, after: Image.Image) -> tuple[int, int, int, int] | None:
@@ -256,7 +266,7 @@ def main() -> int:
         time.sleep(0.8)
         session.key("Escape")
         time.sleep(1.5)
-        start_player(session)
+        player = start_player(session)
         time.sleep(1.5)
         open_menu(session, foot)
         save(session, directory, "03-app-menu-foot-with-player")
@@ -280,9 +290,7 @@ def main() -> int:
         session._pointer.send("release left")
         time.sleep(1.0)
         # A notification of the app, with a button; then four more, and the wheel over the list.
-        for client in list(session._spawned):
-            if client.argv[:2] == ["python3", "/tmp/bin/mpris.py"]:
-                client.process.terminate()
+        stop_player(session, player)
         time.sleep(1.5)
         notify(
             session,

@@ -12,17 +12,17 @@ use std::time::Instant;
 
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::{
-    Blur, Border, Button, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input, Look,
-    PopupId, PopupMotion, PopupSpec, Rect, Rgba, Waker,
+    Attach, Blur, Border, Button, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks,
+    Input, Look, PopupId, PopupMotion, PopupSpec, Rect, Rgba, Waker,
 };
 use bingux_ui::desktop::{FolderCardView, FolderChrome, Rename, desktop_scope, folder_card};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::{EventHandler, WritableUtils, *};
-use bingux_ui::theme::Tokens;
 
 use crate::cards::DragIcon;
 use crate::effects::{Intent, Place};
 use crate::foldercard::{CardData, Event, FolderCard};
+use crate::plugin::tokens_of;
 
 /// The gap between the card and the dock under it, and the room kept from the output's sides and from the bar over it
 /// (`ShellPopup.qml:243-244`).
@@ -39,9 +39,10 @@ pub enum Heard {
     Dismissed,
 }
 
-/// The look of the card: radius 28, the popup's fill, an outline inside and a stroke outside the edge, and the blur behind it.
-pub fn look(tokens: &Tokens) -> Look {
-    let chrome = FolderChrome::of(tokens);
+/// The look of the card: radius 28, the popup's fill, an outline inside and a stroke outside the edge, and the blur behind it, in
+/// the scheme and accent of `appearance`. The card's content keeps its node in it as the appearance changes.
+pub fn look(appearance: &Appearance, caps: &Caps) -> Look {
+    let chrome = FolderChrome::of(&tokens_of(appearance, caps));
     let colour = |bytes: [u8; 4]| Rgba::new(bytes[0], bytes[1], bytes[2], bytes[3]);
     Look {
         radius: f64::from(chrome.radius),
@@ -225,6 +226,10 @@ impl Content for CardContent {
         self.inner.resize(width, height, scale, caps);
     }
 
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
+    }
+
     fn input(&mut self, input: &Input) {
         let now = Instant::now();
         let shared = Rc::clone(&self.shared);
@@ -321,7 +326,6 @@ impl FolderHost {
     pub fn open(
         handle: &Handle,
         output: Rect,
-        tokens: &Tokens,
         folder: &str,
         intent: Intent,
         data: CardData,
@@ -374,13 +378,29 @@ impl FolderHost {
         let rect = shared.rect_for(size);
         shared.place.set(rect);
         shared.card.borrow_mut().set_origin((rect.x, rect.y));
+        let view = shared.state;
+        let mut inner = EmbedContent::new(
+            move || {
+                let view = view.read().clone();
+                desktop_scope(folder_card(view))
+            },
+            (FIRST.0, FIRST.1),
+            1.0,
+            Appearance::default(),
+        );
+        inner.follow_look(look);
+        let card_look = inner.look(&handle.caps());
+        let content = CardContent {
+            inner,
+            shared: Rc::clone(&shared),
+        };
         let mut spec = PopupSpec::new(
             "bingux-dock-folder",
             Rect::new(tile.x, tile.y, tile.width, tile.height),
             size,
         );
         spec.rect = Some(rect);
-        spec.look = look(tokens);
+        spec.look = card_look;
         spec.motion = Some(motion());
         spec.close_on_escape = false;
         spec.keyboard = true;
@@ -394,20 +414,6 @@ impl FolderHost {
                 }
             })),
             ..Hooks::default()
-        };
-        let view = shared.state;
-        let inner = EmbedContent::new(
-            move || {
-                let view = view.read().clone();
-                desktop_scope(folder_card(view))
-            },
-            (FIRST.0, FIRST.1),
-            1.0,
-            Appearance::default(),
-        );
-        let content = CardContent {
-            inner,
-            shared: Rc::clone(&shared),
         };
         let id = handle.open_popup(spec, Box::new(content));
         shared.popup.set(Some(id));

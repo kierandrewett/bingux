@@ -789,7 +789,7 @@ impl Dock {
             let exiting = self.group(&id).is_none_or(|group| group.exiting());
             if exiting || self.drag.is_active() {
                 self.menu = None;
-            } else if let Some(tile) = self.tile_place(&id, now) {
+            } else if let Some(tile) = self.menu_anchor(&id, now) {
                 self.menu = Some((id.clone(), None));
                 self.effects.push(Effect::AppMenu { group: id, tile });
             }

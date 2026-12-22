@@ -108,16 +108,8 @@ pub fn notification_cards(
     cards
 }
 
-/// What an audio stream says of the program that plays it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Stream {
-    /// `application.id` or `application.desktop`.
-    pub desktop_id: String,
-    /// The basename of `application.process.binary`.
-    pub binary: String,
-    /// `application.name`, else `node.name`.
-    pub name: String,
-}
+/// What an audio stream says of the program that plays it: what the shared meter lists.
+pub use bingux_shell_host::sound::Stream;
 
 /// Whether the stream is the tile's (`matchesAudio`): the desktop id when there is one, else the process, else the name.
 pub fn plays(stream: &Stream, identities: &HashSet<String>, entry_name: Option<&str>) -> bool {

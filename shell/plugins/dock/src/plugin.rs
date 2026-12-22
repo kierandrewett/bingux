@@ -13,14 +13,17 @@ use std::time::{Duration, Instant};
 use crate::popups::{MenuAction, Menus};
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::ready::Ready;
+use bingux_shell_host::sound::Sound;
 use bingux_shell_host::{
     Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Damage, Edge, Frame, Handle,
     Input, Look, Margin, OutputInfo, Outputs, Rect, Rgba, Shell, Size, SurfaceId, SurfaceSpec,
     Waker, Worker,
 };
-use bingux_ui::desktop::{DockChrome, DockStrip, desktop_scope, dock_strip};
+use bingux_ui::desktop::{
+    DockChrome, DockStrip, desktop_scope, dock_strip, filled_dock_strip, flat_desktop_scope,
+};
 use bingux_ui::embed::Appearance;
-use bingux_ui::embed::view::{State, WritableUtils};
+use bingux_ui::embed::view::{IntoElement, State, WritableUtils};
 use bingux_ui::platform::apps::{self, Dirs};
 use bingux_ui::theme::Tokens;
 use gnoblin::{Gnoblin, Host, LogLevel};
@@ -74,6 +77,8 @@ pub struct Plugin {
     backend: Rc<dyn Backend>,
     host: Host,
     strip: State<DockStrip>,
+    /// Whether the strip is drawn in the flat palette: the renderer has no blur, as under the QML's software rendering.
+    flat: State<bool>,
     surfaces: RefCell<Surfaces>,
     tooltip: RefCell<Option<Rc<Tooltip>>>,
     drag_icon: RefCell<Option<Rc<DragIcon>>>,
@@ -86,8 +91,6 @@ pub struct Plugin {
     /// The host's waker, kept for the menus' roots.
     waker: RefCell<Option<Waker>>,
     caps: Cell<Caps>,
-    /// Whether the flat look has been given to the node.
-    flat: Cell<bool>,
     /// Whether the dock has been told the first data is in.
     started: Cell<bool>,
     /// When the model last ran: the next frame of a motion is 16 ms after it.
@@ -167,6 +170,7 @@ impl Plugin {
             backend,
             host: host.clone(),
             strip,
+            flat: State::create_global(false),
             surfaces: RefCell::new(Surfaces {
                 pill: None,
                 gap: None,
@@ -183,7 +187,6 @@ impl Plugin {
             tooltip: RefCell::new(None),
             drag_icon: RefCell::new(None),
             caps: Cell::new(Caps::default()),
-            flat: Cell::new(false),
             started: Cell::new(false),
             last_turn: Cell::new(Instant::now()),
             ready,
@@ -217,15 +220,6 @@ impl Plugin {
     }
 
     // ---- the folder's card -------------------------------------------------------------------------------------------
-
-    fn tokens(&self) -> Tokens {
-        let tokens = Tokens::new("blue", bingux_ui::theme::Scheme::PreferDark, false);
-        if self.flat.get() {
-            tokens.flat_desktop()
-        } else {
-            tokens
-        }
-    }
 
     /// Opens, closes and turns the page of the folder's card.
     fn folder_effect(self: &Rc<Self>, card: FolderCard, now: Instant) {
@@ -266,7 +260,6 @@ impl Plugin {
                 let host = FolderHost::open(
                     &handle,
                     self.output_rect(),
-                    &self.tokens(),
                     &folder,
                     intent,
                     data,
@@ -862,49 +855,9 @@ impl Plugin {
         }
     }
 
-    /// A renderer with no blur draws the flat palette, as the QML does under software rendering: an opaque fill.
-    fn flatten(&self, caps: &Caps) {
-        if caps.program || self.flat.replace(true) {
-            return;
-        }
-        let surfaces = self.surfaces.borrow();
-        if let (Some(handle), Some(node)) = (&surfaces.handle, surfaces.node) {
-            let tokens =
-                Tokens::new("blue", bingux_ui::theme::Scheme::PreferDark, false).flat_desktop();
-            handle.set_look(node, Self::look(&tokens));
-        }
-    }
-
-    /// The look of the dock's node: its radius, fill, two outlines and the blur behind it, from [`DockChrome`].
-    pub fn look(tokens: &Tokens) -> Look {
-        let chrome = DockChrome::of(tokens);
-        let colour = |bytes: [u8; 4]| Rgba::new(bytes[0], bytes[1], bytes[2], bytes[3]);
-        Look {
-            radius: f64::from(chrome.radius),
-            background: Some(colour(chrome.surface)),
-            shadows: Vec::new(),
-            borders: vec![
-                Border {
-                    width: 1.0,
-                    offset: 0.0,
-                    colour: colour(chrome.outline),
-                    inset: true,
-                },
-                Border {
-                    width: 1.0,
-                    offset: 0.0,
-                    colour: colour(chrome.outer_outline),
-                    inset: false,
-                },
-            ],
-            blur: chrome.blur.then(Blur::default),
-        }
-    }
-
     /// Puts the dock's surfaces on `shell`.
     pub fn install<S: bingux_shell_host::Stage>(self: &Rc<Self>, shell: &mut Shell<S>) {
         let metrics = self.dock.borrow().metrics();
-        let tokens = Tokens::new("blue", bingux_ui::theme::Scheme::PreferDark, false);
         let bottom = Anchor {
             top: false,
             right: false,
@@ -924,14 +877,15 @@ impl Plugin {
             bottom: metrics.bottom_gap() as u32,
             ..Margin::default()
         };
-        pill.look = Self::look(&tokens);
         pill.outputs = Outputs::Primary;
         let plugin = Rc::clone(self);
         let pill_id = shell.add_surface(
             pill,
             Box::new(move |attach: &Attach| -> Box<dyn Content> {
                 plugin.attached(attach);
-                Box::new(DockContent::new(Rc::clone(&plugin)))
+                let mut content = DockContent::new(Rc::clone(&plugin));
+                content.inner.attached(attach);
+                Box::new(content)
             }),
         );
         let mut gap = SurfaceSpec::new(
@@ -1044,6 +998,46 @@ impl Plugin {
     }
 }
 
+/// The tokens the dock's own cards are worked out in: the desktop's scheme and accent as `appearance` has them, in the palette the
+/// renderer with `caps` allows (the flat one when it cannot blur).
+pub fn tokens_of(appearance: &Appearance, caps: &Caps) -> Tokens {
+    let accent = bingux_ui::theme::accent_named(&appearance.accent).unwrap_or("blue");
+    let tokens = Tokens::new(accent, appearance.scheme, appearance.reduced_motion);
+    if caps.program {
+        tokens
+    } else {
+        tokens.flat_desktop()
+    }
+}
+
+/// The look of the dock's node: its radius, two outlines and the blur behind it, from [`DockChrome`] (the fill is in the picture,
+/// [`filled_dock_strip`]), in the scheme and accent
+/// of `appearance`. The dock's content keeps the node in it as the appearance changes ([`EmbedContent::follow_look`]).
+pub fn dock_look(appearance: &Appearance, caps: &Caps) -> Look {
+    let chrome = DockChrome::of(&tokens_of(appearance, caps));
+    let colour = |bytes: [u8; 4]| Rgba::new(bytes[0], bytes[1], bytes[2], bytes[3]);
+    Look {
+        radius: f64::from(chrome.radius),
+        background: None,
+        shadows: Vec::new(),
+        borders: vec![
+            Border {
+                width: 1.0,
+                offset: 0.0,
+                colour: colour(chrome.outline),
+                inset: true,
+            },
+            Border {
+                width: 1.0,
+                offset: 0.0,
+                colour: colour(chrome.outer_outline),
+                inset: false,
+            },
+        ],
+        blur: chrome.blur.then(Blur::default),
+    }
+}
+
 /// The content of the dock's node: the strip of tiles.
 struct DockContent {
     plugin: Rc<Plugin>,
@@ -1053,12 +1047,21 @@ struct DockContent {
 impl DockContent {
     fn new(plugin: Rc<Plugin>) -> Self {
         let state = plugin.strip;
-        let inner = EmbedContent::new(
-            move || desktop_scope(dock_strip(state.read().clone())),
+        let flat = plugin.flat;
+        let mut inner = EmbedContent::new(
+            move || {
+                let strip = filled_dock_strip(dock_strip(state.read().clone()));
+                if *flat.read() {
+                    flat_desktop_scope(strip).into_element()
+                } else {
+                    desktop_scope(strip).into_element()
+                }
+            },
             (1.0, 88.0),
             1.0,
             Appearance::default(),
         );
+        inner.follow_look(dock_look);
         Self { plugin, inner }
     }
 }
@@ -1066,11 +1069,14 @@ impl DockContent {
 impl Content for DockContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
         self.plugin.caps.set(*caps);
+        let mut flat = self.plugin.flat;
+        if *flat.peek() == caps.program {
+            flat.set(!caps.program);
+        }
         self.plugin
             .dock
             .borrow_mut()
             .set_reduced_motion(!caps.program || caps.reduced_motion);
-        self.plugin.flatten(caps);
         self.inner.resize(width, height, scale, caps);
     }
 
@@ -1207,9 +1213,10 @@ fn application_stamp(dirs: &Dirs) -> Vec<Option<std::time::SystemTime>> {
 /// The threads the dock starts, which end with its generation.
 type Workers = Vec<Worker>;
 
-/// Starts the threads that read what the dock waits on: the preferences' changes, the installed applications and the audio
-/// meter. Each is a [`Worker`] the caller keeps until the generation retires.
-fn start_workers(host: &Host) -> Workers {
+/// Starts the threads that read what the dock waits on: the preferences' changes and the installed applications, each a
+/// [`Worker`], and the sound ([`Sound`], which also owns the audio meter's thread when this plugin owns the meter). The caller keeps
+/// them until the generation retires.
+fn start_workers(host: &Host) -> (Workers, Sound) {
     let mut workers = Workers::new();
     let poster = host.poster();
     let preferences_poster = poster.clone();
@@ -1318,18 +1325,13 @@ fn start_workers(host: &Host) -> Workers {
         ),
     }
     ask();
-    match crate::feeds::start_meter(poster, |streams| {
+    // The sound: the audio meter's lists, from the plugin that owns the meter (this one, when no other does).
+    let sound = Sound::start(host, |streams| {
         if let Some(plugin) = active() {
             plugin.set_streams(streams);
         }
-    }) {
-        Ok(worker) => workers.push(worker),
-        Err(error) => host.log_at(
-            LogLevel::Warn,
-            &format!("dock: the audio meter cannot start: {error}"),
-        ),
-    }
-    workers
+    });
+    (workers, sound)
 }
 
 /// Subscribes to the compositor's windows: each change reads them all again, which is cheap and cannot drift.
@@ -1420,9 +1422,11 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             &format!("dock: the media players could not be watched: {error}"),
         );
     }
-    let workers = start_workers(&host);
+    let (workers, sound) = start_workers(&host);
     bingux_shell_host::on_shutdown(move || {
         ACTIVE.with(|active| *active.borrow_mut() = None);
+        // The meter ends first, if this plugin owns it, and the plugin that reads from it is told.
+        drop(sound);
         drop(workers);
     });
     let installed = Rc::clone(&plugin);
