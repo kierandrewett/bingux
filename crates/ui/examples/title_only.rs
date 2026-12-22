@@ -7,6 +7,9 @@
 //! It is the window `tests/desktop/parity-window-frames.py` puts beside the titlebar the compositor draws for a program that has
 //! none of its own: the two are made of the same `HeaderBar::new(title).slim(true)` with `WindowControls` in a `Screen`, so they
 //! should match to the pixel. The title is the first argument (`Terminal` by default).
+//!
+//! The window is 760 px wide, more than [`bingux_ui::theme::NARROW_BELOW`]: a narrower bingux-ui window is a phone's and draws the
+//! compact density (a 44 px slim bar), where a frame the compositor draws is always the desktop's regular one (32 px).
 
 use bingux_ui::prelude::*;
 use bingux_ui::theme::{SharedTokens, load_tokens};
@@ -18,7 +21,7 @@ fn main() {
         .unwrap_or_else(|| "Terminal".to_owned());
     Application::new("bingux-title-only")
         .title(title.clone())
-        .size(700.0, 420.0)
+        .size(760.0, 420.0)
         .borderless()
         .run(move || Root(title.clone()));
 }

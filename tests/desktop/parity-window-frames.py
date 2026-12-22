@@ -37,7 +37,9 @@ from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image
 
 FRAME = 33
-WIDTH = 700
+# The example's window is wider than a bingux-ui window can be and still read as a phone's (`NARROW_BELOW`, 740 px), so it draws the
+# desktop's regular density, which is what every frame is.
+WIDTH = 760
 HEIGHT = 420
 STATES = ("rest", "hover-close", "held-close", "hover-maximise", "terminal-without-the-keyboard")
 
@@ -107,7 +109,7 @@ def add_rules(session: Session, rules: tuple[tuple[str, str | None, int, int], .
 
 
 def crop(shot, scale: float, x: float, y: float) -> np.ndarray:
-    """The bar's 49 logical rows from (x, y), WIDTH wide, as the screenshot has them."""
+    """The bar's `FRAME` logical rows (the header and its hairline) from (x, y), WIDTH wide, as the screenshot has them."""
     left, top = round(x * scale), round(y * scale)
     return shot.pixels[top : top + round(FRAME * scale), left : left + round(WIDTH * scale), :3]
 
@@ -253,7 +255,8 @@ def main() -> int:
     for name, numbers in rows:
         lines.append(
             f"| ![{name}]({name}) `{name}` | {numbers['fill_mean']:.2f} | {numbers['fill_max']} | "
-            f"{numbers['buttons_mean']:.2f} | {numbers['buttons_max']} |"
+            f"{numbers['title_mean']:.2f} | {numbers['title_max']} | "
+            f"{numbers['buttons_mean']:.2f} | {numbers['buttons_max']} | {numbers['whole_max']} |"
         )
     (args.out / "index.md").write_text("\n".join(lines) + "\n")
     print((args.out / "index.md").read_text())
