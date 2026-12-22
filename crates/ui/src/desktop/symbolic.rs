@@ -58,6 +58,8 @@ const ALIASES: &[(&str, &str)] = &[
 
 /// What an unknown name draws.
 const FALLBACK: &str = "application-x-executable-symbolic";
+/// The files of the capture tool (`capture-*.svg`) are line icons: they have a stroke and no fill.
+const LINE_PREFIX: &str = "capture-";
 
 static INDEX: LazyLock<HashMap<&'static str, &'static [u8]>> =
     LazyLock::new(|| SET.iter().copied().collect());
@@ -137,13 +139,16 @@ impl Component for SymbolicIcon {
             .or_else(|| symbolic_bytes(FALLBACK))
             .unwrap_or(&[]);
         let edge = self.edge.unwrap_or_else(|| self.size.px());
-        crate::icons::off_thread(
-            SvgViewer::new(ImageSource::from((bytes.as_ptr() as usize, bytes)))
-                .width(Size::px(edge))
-                .height(Size::px(edge))
-                .fill(colour),
-            colour,
-        )
+        let viewer = SvgViewer::new(ImageSource::from((bytes.as_ptr() as usize, bytes)))
+            .width(Size::px(edge))
+            .height(Size::px(edge));
+        // The capture tool's icons are drawn with a line and no fill: the tint is the line's.
+        let viewer = if self.name.starts_with(LINE_PREFIX) {
+            viewer.stroke(colour)
+        } else {
+            viewer.fill(colour)
+        };
+        crate::icons::off_thread(viewer, colour)
     }
 }
 

@@ -200,6 +200,12 @@ ALLOWED: list[tuple[str, str, str, str]] = [
     ),
     (
         "*",
+        r"^crates/ui/src/desktop/emoji\.rs$",
+        r"^(Noto Color Emoji|Smileys & Emotion|People & Body|Animals & Nature|Food & Drink|Travel & Places)$",
+        "the name of a font family and the group names of the emoji catalogue's data: keys that are matched, not text a person reads",
+    ),
+    (
+        "*",
         r"^apps/taxonomy/src/demos/",
         r".*",
         "specimen content of the taxonomy: sample labels, rows and sentences that show how a component lays out "

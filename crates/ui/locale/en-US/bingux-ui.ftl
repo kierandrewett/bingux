@@ -2427,6 +2427,117 @@ ui-desk-notification-count = { $count ->
 # Shown in a graph that has fewer than two readings to draw
 ui-desk-graph-collecting = Collecting history…
 
+## The emoji picker
+
+# The empty search field of the emoji picker.
+ui-emoji-search-placeholder = Search emoji…
+# Name of the search field of the emoji picker, for a screen reader.
+ui-emoji-search-label = Search emoji
+# Name of the skin-tone button. $tone (Text) - the chosen tone, for example "Medium".
+ui-emoji-tone-button = Skin tone: { $tone }
+# Name of one tone in the open row of tones. $tone (Text) - the tone, for example "Medium".
+ui-emoji-tone-option = { $tone } skin tone
+# The skin tones, in the order of the row.
+ui-emoji-tone-default = Default
+ui-emoji-tone-light = Light
+ui-emoji-tone-medium-light = Medium-light
+ui-emoji-tone-medium = Medium
+ui-emoji-tone-medium-dark = Medium-dark
+ui-emoji-tone-dark = Dark
+# Names and tooltips of the categories of the emoji picker.
+ui-emoji-category-all = All emoji
+ui-emoji-category-recent = Recently used
+ui-emoji-category-smileys = Smileys
+ui-emoji-category-people = People
+ui-emoji-category-nature = Nature
+ui-emoji-category-food = Food
+ui-emoji-category-travel = Travel
+ui-emoji-category-activities = Activities
+ui-emoji-category-objects = Objects
+ui-emoji-category-symbols = Symbols
+ui-emoji-category-flags = Flags
+
+## The capture tool
+
+# The three targets of the capture toolbar and the name of each button.
+ui-capture-target-region = Selection
+ui-capture-target-screen = Screen
+ui-capture-target-window = Window
+# The two modes of the capture toolbar.
+ui-capture-kind-screenshot = Screenshot
+ui-capture-kind-recording = Recording
+# The name of the shutter button, by mode.
+ui-capture-shutter-screenshot = Take screenshot
+ui-capture-shutter-recording = Start recording
+# The name of the toggle for the pointer in the picture, by its state.
+ui-capture-cursor-on = Mouse cursor included
+ui-capture-cursor-off = Mouse cursor hidden
+# The name of the button that opens the settings page.
+ui-capture-settings = Capture settings
+# The name of the button that closes the capture tool, and its tooltip.
+ui-capture-cancel = Cancel
+ui-capture-cancel-hint = Cancel (Esc)
+# The shutter's tooltip while the recorder is not up, and once it is. $name (Text) - what the shutter does, for example "Take screenshot".
+ui-capture-preparing = Preparing capture…
+ui-capture-shutter-hint = { $name } (Enter)
+# The size of the selected region, in the label on its border. $width (Integer), $height (Integer) - in pixels.
+ui-capture-size = { NUMBER($width, useGrouping: "false") } × { NUMBER($height, useGrouping: "false") }
+
+# The back button and the title of the settings page, by mode.
+ui-capture-back = Back to capture
+ui-capture-settings-screenshot = Screenshot settings
+ui-capture-settings-recording = Recording settings
+# The sound switches of a recording and what each takes.
+ui-capture-system-audio = System audio
+ui-capture-system-audio-hint = Sound from apps and games
+ui-capture-microphone = Microphone
+ui-capture-microphone-hint = Default input device
+# The switches of the settings page.
+ui-capture-pointer = Show pointer
+ui-capture-copy = Copy to clipboard
+# Under the switches of a recording when the system has no sound recording.
+ui-capture-audio-unavailable = Audio recording is unavailable on this system.
+# The delay before a capture starts, and its choices.
+ui-capture-delay = Start delay
+ui-capture-delay-off = Off
+ui-capture-delay-3 = 3 s
+ui-capture-delay-5 = 5 s
+ui-capture-delay-10 = 10 s
+# The file format of a screenshot, and its choices.
+ui-capture-format = Image format
+ui-capture-format-png = PNG
+ui-capture-format-jpeg = JPEG
+# The quality of a JPEG or a recording, and its choices.
+ui-capture-quality = Quality
+ui-capture-quality-compact = Compact
+ui-capture-quality-balanced = Balanced
+ui-capture-quality-high = High
+# The folder row, what it says while no folder is chosen (by mode), and the button that goes back to that.
+ui-capture-folder = Save to
+ui-capture-folder-videos = Videos / Recordings
+ui-capture-folder-pictures = Pictures / Screenshots
+ui-capture-folder-reset = Reset
+# The row that opens the rarely changed settings.
+ui-capture-advanced = Advanced
+# The frame rate of a recording, and its choices.
+ui-capture-fps = Frame rate
+ui-capture-fps-15 = 15 fps
+ui-capture-fps-30 = 30 fps
+ui-capture-fps-60 = 60 fps
+# The largest height of a recording, and its choices.
+ui-capture-height = Resolution limit
+ui-capture-height-720 = 720p
+ui-capture-height-1080 = 1080p
+ui-capture-height-1440 = 1440p
+ui-capture-height-2160 = 4K
+ui-capture-height-native = Native
+# How a recording is encoded, and the choices of it and of the capture backend.
+ui-capture-encoder = Encoding
+ui-capture-automatic = Automatic
+ui-capture-software = Software
+ui-capture-backend = Capture backend
+ui-capture-portal = Desktop portal
+
 ## Notifications (the toast and the history centre)
 
 # The name shown for a notification that has no application name or summary.

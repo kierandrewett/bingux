@@ -287,6 +287,13 @@ pub enum DeskMotion {
     Roll,
     /// The emoji grid brings the chosen row into view (`EmojiPicker.qml:309-333`, `gridScroll`, 140).
     GridScroll,
+    /// A capture marker turns to the accent, the edge line of its handle shows, and the toolbar dims while a region is
+    /// dragged (`CaptureRegionMarker.qml:14-18`, `CaptureTool.qml:926-931,1065-1075`, 100).
+    CaptureMarker,
+    /// The capture toolbar swaps its pages (`CaptureTool.qml:1090-1095`, 160).
+    CapturePage,
+    /// The capture toolbar grows to the settings page and back (`CaptureTool.qml:1096-1107`, 180).
+    CaptureResize,
     /// A marquee waits before it scrolls (`MarqueeText.qml:39`, 500).
     MarqueeDwell,
     /// A marquee rests at the end of a pass (`MarqueeText.qml:62`, 800).
@@ -297,13 +304,17 @@ impl DeskMotion {
     /// The duration in milliseconds, before reduced motion.
     pub const fn ms(self) -> u64 {
         match self {
-            DeskMotion::PopupOpen | DeskMotion::Tooltip | DeskMotion::PageSlide => 160,
+            DeskMotion::PopupOpen
+            | DeskMotion::Tooltip
+            | DeskMotion::PageSlide
+            | DeskMotion::CapturePage => 160,
             DeskMotion::PopupClose | DeskMotion::Quick | DeskMotion::OsdLevel => 120,
             DeskMotion::StatusIndicator
             | DeskMotion::MediaAction
             | DeskMotion::OsdClose
             | DeskMotion::CalendarFade
-            | DeskMotion::PreviewFade => 180,
+            | DeskMotion::PreviewFade
+            | DeskMotion::CaptureResize => 180,
             DeskMotion::NotificationEnter | DeskMotion::SessionEnter => 420,
             DeskMotion::NotificationGroup => 260,
             DeskMotion::NotificationStack => 320,
@@ -317,7 +328,7 @@ impl DeskMotion {
             DeskMotion::PreviewClose => 150,
             DeskMotion::SessionExit => 360,
             DeskMotion::Press | DeskMotion::SwitchWidth => 80,
-            DeskMotion::SwitchTravel => 100,
+            DeskMotion::SwitchTravel | DeskMotion::CaptureMarker => 100,
             DeskMotion::Roll | DeskMotion::GridScroll => 140,
             DeskMotion::MarqueeDwell => 500,
             DeskMotion::MarqueeRest => 800,
@@ -425,6 +436,18 @@ pub enum DeskPaint {
     RecordingShade,
     /// `ThemeQml.captureHighlight`: the accent at 30 %.
     CaptureHighlight,
+    /// The white the capture tool draws with: the selection's border, the size label's text and the title of a highlighted window
+    /// (`CaptureTool.qml:837-847,972-988`, `color: "white"`).
+    CaptureInk,
+    /// The ring of a corner marker (`CaptureRegionMarker.qml`, `surfaceColor(rgba(0, 0, 0, 0.4), color)`): black at 40 %, over the
+    /// marker's own fill in the flat palette.
+    CaptureMarkerRing,
+    /// The capture toolbar's close button (`CaptureTool.qml:1144-1152`, #242424 in both looks).
+    CaptureClose,
+    /// ... under the pointer (#363636).
+    CaptureCloseHover,
+    /// ... while it is down (#424242).
+    CaptureClosePressed,
     /// A stand-in for the wallpaper behind glass, for a specimen or a test; the shell has the
     /// real one. A plain mid-tone, so a translucent surface over it reads as it does over
     /// a wallpaper.
@@ -501,6 +524,14 @@ impl DeskPaint {
             DeskPaint::CaptureRegionShade => glass(Color::from_argb(136, 0, 0, 0), grey(0.20)),
             DeskPaint::RecordingShade => glass(Color::from_argb(51, 0, 0, 0), grey(0.20)),
             DeskPaint::CaptureHighlight => glass(accent.with_af32(0.30), popup),
+            DeskPaint::CaptureInk => Color::WHITE,
+            DeskPaint::CaptureMarkerRing => glass(
+                Color::from_argb(102, 0, 0, 0),
+                DeskPaint::Text.color(tokens),
+            ),
+            DeskPaint::CaptureClose => Color::from_rgb(0x24, 0x24, 0x24),
+            DeskPaint::CaptureCloseHover => Color::from_rgb(0x36, 0x36, 0x36),
+            DeskPaint::CaptureClosePressed => Color::from_rgb(0x42, 0x42, 0x42),
             DeskPaint::PreviewLight => Color::from_rgb(0xf4, 0xf4, 0xf4),
             DeskPaint::PreviewDark => Color::from_rgb(0x22, 0x22, 0x22),
             DeskPaint::PreviewSheet => Color::WHITE,

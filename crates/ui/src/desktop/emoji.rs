@@ -34,6 +34,7 @@ use super::paint;
 use super::symbolic::symbolic_icon;
 use crate::component::ComponentName;
 use crate::controls::press::use_press;
+use crate::i18n_id;
 use crate::motion::use_tween_curve;
 use crate::style::desktop::DESK_SMALL;
 use crate::style::*;
@@ -54,6 +55,7 @@ pub const EMOJI_CELL_HEIGHT: f32 = 48.0;
 const FIELD_HEIGHT: f32 = 40.0;
 const CATEGORY_HEIGHT: f32 = 32.0;
 /// The face of every emoji (`font.family: "Noto Color Emoji"`).
+// ui-lint: allow(the name of a font family, not text a person reads)
 const EMOJI_FONT: &str = "Noto Color Emoji";
 /// How long a keyboard move takes to bring its row into view (`gridScroll`: 140 ms out cubic).
 const SCROLL_MS: u64 = 140;
@@ -72,7 +74,7 @@ pub struct EmojiCell {
 pub struct EmojiCategory {
     /// What the model filters by: `""` for all, `recent`, or a group of the catalogue.
     pub id: &'static str,
-    /// The tooltip and the button's name.
+    /// The message ID of the tooltip and the button's name.
     pub label: &'static str,
     /// The glyph the button shows; `None` for the two that show a symbolic icon.
     pub glyph: Option<&'static str>,
@@ -82,71 +84,76 @@ pub struct EmojiCategory {
 pub const EMOJI_CATEGORIES: [EmojiCategory; 11] = [
     EmojiCategory {
         id: "",
-        label: "All emoji",
+        label: i18n_id!("ui-emoji-category-all"),
         glyph: None,
     },
     EmojiCategory {
         id: "recent",
-        label: "Recently used",
+        label: i18n_id!("ui-emoji-category-recent"),
         glyph: None,
     },
     EmojiCategory {
+        // ui-lint: allow(a group name of the catalogue data, not shown)
         id: "Smileys & Emotion",
-        label: "Smileys",
+        label: i18n_id!("ui-emoji-category-smileys"),
         glyph: Some("😀"),
     },
     EmojiCategory {
+        // ui-lint: allow(a group name of the catalogue data, not shown)
         id: "People & Body",
-        label: "People",
+        label: i18n_id!("ui-emoji-category-people"),
         glyph: Some("👋"),
     },
     EmojiCategory {
+        // ui-lint: allow(a group name of the catalogue data, not shown)
         id: "Animals & Nature",
-        label: "Nature",
+        label: i18n_id!("ui-emoji-category-nature"),
         glyph: Some("🌿"),
     },
     EmojiCategory {
+        // ui-lint: allow(a group name of the catalogue data, not shown)
         id: "Food & Drink",
-        label: "Food",
+        label: i18n_id!("ui-emoji-category-food"),
         glyph: Some("🍋"),
     },
     EmojiCategory {
+        // ui-lint: allow(a group name of the catalogue data, not shown)
         id: "Travel & Places",
-        label: "Travel",
+        label: i18n_id!("ui-emoji-category-travel"),
         glyph: Some("🚀"),
     },
     EmojiCategory {
         id: "Activities",
-        label: "Activities",
+        label: i18n_id!("ui-emoji-category-activities"),
         glyph: Some("⚽"),
     },
     EmojiCategory {
         id: "Objects",
-        label: "Objects",
+        label: i18n_id!("ui-emoji-category-objects"),
         glyph: Some("💡"),
     },
     EmojiCategory {
         id: "Symbols",
-        label: "Symbols",
+        label: i18n_id!("ui-emoji-category-symbols"),
         glyph: Some("💛"),
     },
     EmojiCategory {
         id: "Flags",
-        label: "Flags",
+        label: i18n_id!("ui-emoji-category-flags"),
         glyph: Some("🏁"),
     },
 ];
 
 /// The hand in each skin tone, for the tone button and its row (`skinTones`).
 pub const SKIN_TONES: [&str; 6] = ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"];
-/// Each tone's name (`skinToneNames`).
-pub const SKIN_TONE_NAMES: [&str; 6] = [
-    "Default",
-    "Light",
-    "Medium-light",
-    "Medium",
-    "Medium-dark",
-    "Dark",
+/// The message ID of each tone's name (`skinToneNames`).
+pub const SKIN_TONE_IDS: [&str; 6] = [
+    i18n_id!("ui-emoji-tone-default"),
+    i18n_id!("ui-emoji-tone-light"),
+    i18n_id!("ui-emoji-tone-medium-light"),
+    i18n_id!("ui-emoji-tone-medium"),
+    i18n_id!("ui-emoji-tone-medium-dark"),
+    i18n_id!("ui-emoji-tone-dark"),
 ];
 
 /// Where the keyboard is in the picker.
@@ -271,6 +278,7 @@ impl Component for GlyphButton {
             (Some(glyph), None) => label()
                 .text(glyph.clone())
                 .font_family(EMOJI_FONT)
+                // ui-lint: allow(an emoji glyph's size: no text style has 24 or 28 px)
                 .font_size(self.font)
                 .max_lines(1)
                 .into_element(),
@@ -450,7 +458,7 @@ impl Component for EmojiPicker {
         let colours = InputColorsThemePartial {
             background: Some(colour(DeskPaint::Elevated)),
             focus_background: Some(colour(DeskPaint::Elevated)),
-            border_fill: Some(Preference::Specific(Color::TRANSPARENT)),
+            border_fill: Some(Preference::Specific(Paint::Transparent.color(&tokens))),
             focus_border_fill: Some(colour(DeskPaint::Outline)),
             color: Some(colour(DeskPaint::Text)),
             placeholder_color: Some(colour(DeskPaint::Muted)),
@@ -461,13 +469,14 @@ impl Component for EmojiPicker {
         };
         let field = Input::new(value)
             // The row's room less the tone button and the 8 px gap: a field that fills would push the button out.
+            // ui-lint: allow(the row's room less the tone button, measured at run time)
             .width(Size::px((width() - FIELD_HEIGHT - 8.0).max(0.0)))
             .height(Size::px(FIELD_HEIGHT))
             .theme_colors(colours)
             .theme_layout(layout)
-            .placeholder("Search emoji…")
+            .placeholder(crate::tr!("ui-emoji-search-placeholder"))
             .a11y_id(input_id)
-            .a11y_label("Search emoji")
+            .a11y_label(crate::tr!("ui-emoji-search-label"))
             .role(AccessibilityRole::SearchInput)
             .probe(probe)
             // The owner took the keys it wants before the tree; a chord the field has no edit for is not typed.
@@ -484,7 +493,10 @@ impl Component for EmojiPicker {
 
         let tone_button = GlyphButton {
             name: "EmojiToneButton",
-            label: format!("Skin tone: {}", SKIN_TONE_NAMES[view.tone.min(5)]),
+            label: crate::tr!(
+                "ui-emoji-tone-button",
+                tone = crate::i18n::text(SKIN_TONE_IDS[view.tone.min(5)])
+            ),
             glyph: Some(SKIN_TONES[view.tone.min(5)].to_string()),
             icon: None,
             size: (FIELD_HEIGHT, FIELD_HEIGHT),
@@ -567,6 +579,8 @@ impl Component for EmojiPicker {
         .length(rows)
         .item_size(EMOJI_CELL_HEIGHT)
         .scroll_with_arrows(false)
+        // Qt draws the grid's scroll bar only while it is used (`ScrollBar` of the grid, as needed); at rest there is none.
+        .show_scrollbar(false)
         .initial_size(viewport.peek().size)
         .on_sized(move |event: Event<SizedEventData>| viewport.set_if_modified(event.area));
 
@@ -586,11 +600,13 @@ impl Component for EmojiPicker {
                 .child(
                     crate::style::desktop::DESK_TEXT
                         .label(&tokens, text)
+                        // ui-lint: allow(the label's ink is the muted token, resolved here)
                         .color(DeskPaint::Muted.color(&tokens))
                         .max_lines(1),
                 )
         });
         let grid = rect()
+            .component("EmojiGrid")
             .tw(&tokens, &[w_full(), h_flex()])
             .child(list)
             .maybe_child(empty);
@@ -607,6 +623,7 @@ impl Component for EmojiPicker {
             (view.error.clone(), DeskPaint::SliderWarning)
         };
         let footer = rect()
+            .component("EmojiFooter")
             .tw(
                 &tokens,
                 &[
@@ -639,7 +656,10 @@ impl Component for EmojiPicker {
                 let on_tone = actions.on_tone.clone();
                 GlyphButton {
                     name: "EmojiToneOption",
-                    label: format!("{} skin tone", SKIN_TONE_NAMES[index]),
+                    label: crate::tr!(
+                        "ui-emoji-tone-option",
+                        tone = crate::i18n::text(SKIN_TONE_IDS[index])
+                    ),
                     glyph: Some((*glyph).to_string()),
                     icon: None,
                     size: (36.0, 38.0),
@@ -680,7 +700,7 @@ impl Component for EmojiPicker {
         rect()
             .component("EmojiPicker")
             .expanded()
-            .tw(&tokens, &[flex_col(), gap(S2)])
+            .tw(&tokens, &[flex_col(), gap(S2), grow_children()])
             .on_sized(move |event: Event<SizedEventData>| width.set_if_modified(event.area.width()))
             .on_global_pointer_down(move |_| {
                 if open {
@@ -736,6 +756,7 @@ impl Component for GlyphButtonFill {
                 .into_element(),
             (None, Some(glyph)) => label()
                 .text(glyph)
+                // ui-lint: allow(an emoji glyph's size: no text style has 18 px)
                 .font_size(18.0)
                 .max_lines(1)
                 .into_element(),
@@ -744,7 +765,7 @@ impl Component for GlyphButtonFill {
         control_surface(&tokens, Paint::Transparent, state, Radius::Inner)
             .component("EmojiCategory")
             .a11y_role(AccessibilityRole::Button)
-            .a11y_alt(self.label)
+            .a11y_alt(crate::i18n::text(self.label))
             .tw(
                 &tokens,
                 &[flex_row(), items(Align::Center), justify(Align::Center)],

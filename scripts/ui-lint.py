@@ -597,6 +597,8 @@ RAW_PRESS_ALLOWED = {
     "crates/ui/src/desktop/bar.rs": "the bar's own controls: a pill and an icon button with the bar face's hover, pressed and selected layers, which no library button draws",
     "crates/ui/src/desktop/status.rs": "the activity indicator: a bar control with the bar face's hover, pressed and focus layers, which no library button draws",
     "crates/ui/src/desktop/table.rs": "a heading of the desktop table: a sort button with the table's own hover fill, rounded at the table's two ends only",
+    "crates/ui/src/desktop/capture.rs": "the capture toolbar's own buttons (a target, a mode, the shutter, an icon button, a settings row and the close button): control surfaces with the shell's state layers, which no library button draws",
+    "crates/ui/src/desktop/emoji.rs": "the emoji picker's glyph buttons (an emoji, a category, a tone) and its category buttons: control surfaces with the shell's state layers around a glyph, which no library button draws",
     "crates/ui/src/desktop/control.rs": "the desktop's action button: the shell's tone fills and ring, which no library button draws",
     "crates/ui/src/desktop/notification.rs": "the notification card, its close button and its group toggle: the card carries the swipe-to-dismiss and the hover that shows the close button, and the two buttons are the shell's own hover and pressed fills over a card, which no library button draws",
     "crates/ui/src/desktop/search_preview.rs": "the launcher preview's toolbar buttons (a flat 28 px button that scales as it is pressed, with a glyph or a percentage and a turn) and its database table picker (a field-shaped button with the shell's elevated fill and outline): neither is a library button's shape",

@@ -74,6 +74,7 @@ const DIMS: &[(&str, Dim)] = &[
     ("CalendarCellMin", Dim::CalendarCellMin),
     ("CalendarDot", Dim::CalendarDot),
     ("CalendarBar", Dim::CalendarBar),
+    ("CaptureEdge", Dim::CaptureEdge),
     ("Dot", Dim::Dot),
     ("Track", Dim::Track),
     ("SliderTrack", Dim::SliderTrack),
@@ -348,6 +349,20 @@ pub const PAINTS: &[(&str, Paint)] = &[
     (
         "Desk(CaptureHighlight)",
         Paint::Desk(DeskPaint::CaptureHighlight),
+    ),
+    ("Desk(CaptureInk)", Paint::Desk(DeskPaint::CaptureInk)),
+    (
+        "Desk(CaptureMarkerRing)",
+        Paint::Desk(DeskPaint::CaptureMarkerRing),
+    ),
+    ("Desk(CaptureClose)", Paint::Desk(DeskPaint::CaptureClose)),
+    (
+        "Desk(CaptureCloseHover)",
+        Paint::Desk(DeskPaint::CaptureCloseHover),
+    ),
+    (
+        "Desk(CaptureClosePressed)",
+        Paint::Desk(DeskPaint::CaptureClosePressed),
     ),
     ("Desk(Stage)", Paint::Desk(DeskPaint::Stage)),
 ];

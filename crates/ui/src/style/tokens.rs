@@ -634,6 +634,8 @@ pub enum Dim {
     Label,
     /// A hairline: 1 px.
     Hairline,
+    /// The edge of the capture tool's window highlight: 3 px (`CaptureTool.qml:818`).
+    CaptureEdge,
     /// The strip at the bottom edge of a phone-size window that the system's
     /// gesture bar may use: 16 px at compact density, none on a desktop.
     /// Pages, sheets, toasts and footers end this far above the edge, so no
@@ -864,6 +866,7 @@ impl Dim {
             | Dim::Swatch
             | Dim::Label
             | Dim::Hairline
+            | Dim::CaptureEdge
             | Dim::SafeBottom
             | Dim::Indicator
             | Dim::Check
@@ -1022,6 +1025,7 @@ impl Dim {
             Dim::Swatch => same(16.0),
             Dim::Label => same(96.0),
             Dim::Hairline => same(1.0),
+            Dim::CaptureEdge => same(3.0),
             Dim::SafeBottom => (0.0, 16.0),
             Dim::Indicator => same(2.0),
             Dim::FieldColour => same(144.0),

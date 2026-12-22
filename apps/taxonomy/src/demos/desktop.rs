@@ -224,6 +224,9 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
         DeskMotion::SwitchWidth,
         DeskMotion::Roll,
         DeskMotion::GridScroll,
+        DeskMotion::CaptureMarker,
+        DeskMotion::CapturePage,
+        DeskMotion::CaptureResize,
         DeskMotion::MarqueeDwell,
         DeskMotion::MarqueeRest,
     ] {
@@ -1191,6 +1194,133 @@ pub const EMOJI: &[Spec] = &[
     }),
     Spec::forced("Flat palette", || {
         on_flat_stage(emoji_card(emoji_view(emoji_sample(64))))
+    }),
+];
+
+// ---- The capture tool -------------------------------------------------------
+
+/// The output a capture specimen stands for, and the close button's side.
+const CAPTURE_OUTPUT: (f32, f32) = (480.0, 300.0);
+const CAPTURE_CLOSE: f32 = 32.0;
+
+fn capture_view(target: CaptureTarget) -> CaptureOverlayView {
+    CaptureOverlayView {
+        size: CAPTURE_OUTPUT,
+        active: true,
+        target,
+        region: CaptureRect::new(120.0, 70.0, 240.0, 150.0),
+        window: None,
+        top: 0.0,
+        message: String::new(),
+        handle: None,
+    }
+}
+
+/// An output's worth of the desktop under a selector: the stage colour, which a shade reads over.
+fn capture_output(child: impl IntoElement) -> Element {
+    rect()
+        .width(Size::px(CAPTURE_OUTPUT.0))
+        .height(Size::px(CAPTURE_OUTPUT.1))
+        .tw(&use_tokens(), &[bg(Paint::Desk(DeskPaint::Stage))])
+        .child(child)
+        .into_element()
+}
+
+fn capture_toolbar_view(pages: CapturePages, options: CaptureOptionsView) -> CaptureToolbarView {
+    CaptureToolbarView {
+        target: CaptureTarget::Region,
+        kind: if options.video {
+            CaptureKind::Recording
+        } else {
+            CaptureKind::Screenshot
+        },
+        window_enabled: true,
+        kind_enabled: true,
+        ready: true,
+        shutter_enabled: true,
+        cursor: false,
+        pages,
+        options,
+    }
+}
+
+pub const CAPTURE: &[Spec] = &[
+    Spec::forced("The selector over a region, a handle lit", || {
+        let mut view = capture_view(CaptureTarget::Region);
+        view.handle = Some(0);
+        on_stage(capture_output(capture_overlay(view)))
+    }),
+    Spec::forced("The screen target", || {
+        on_stage(capture_output(capture_overlay(capture_view(
+            CaptureTarget::Screen,
+        ))))
+    }),
+    Spec::forced("A window chosen, and a message", || {
+        let mut view = capture_view(CaptureTarget::Window);
+        view.window = Some(CaptureWindowView {
+            rect: CaptureRect::new(60.0, 50.0, 300.0, 180.0),
+            title: "Files".to_string(),
+            icon: "org.gnome.Nautilus".to_string(),
+        });
+        view.message = "Live preview".to_string();
+        on_stage(capture_output(capture_overlay(view)))
+    }),
+    Spec::forced("The recording guide", || {
+        on_stage(capture_output(capture_guide(CaptureGuideView {
+            size: CAPTURE_OUTPUT,
+            region: CaptureRect::new(120.0, 70.0, 240.0, 150.0),
+        })))
+    }),
+    Spec::forced("The toolbar, compact", || {
+        on_stage(
+            popup_card(
+                capture_toolbar(
+                    capture_toolbar_view(CapturePages::compact(), CaptureOptionsView::default()),
+                    CaptureToolbarActions::inert(),
+                )
+                .into_element(),
+            )
+            .draw(ChromeDraw::Tree)
+            .width_px(CAPTURE_COMPACT_WIDTH)
+            .height_px(CAPTURE_COMPACT_HEIGHT),
+        )
+    }),
+    Spec::forced(
+        "The settings page, a screenshot's and a recording's",
+        || {
+            let shot = CaptureOptionsView::default();
+            let video = CaptureOptionsView {
+                video: true,
+                audio_available: true,
+                advanced: true,
+                ..CaptureOptionsView::default()
+            };
+            let page = |options: CaptureOptionsView| {
+                let height = capture_settings_height(&options);
+                capture_toolbar(
+                    capture_toolbar_view(CapturePages::settings(height), options),
+                    CaptureToolbarActions::inert(),
+                )
+                .into_element()
+            };
+            on_stage(hstack(S4).child(page(shot)).child(page(video)))
+        },
+    ),
+    Spec::forced("The close button", || {
+        on_stage(
+            rect()
+                .width(Size::px(CAPTURE_CLOSE))
+                .height(Size::px(CAPTURE_CLOSE))
+                .child(capture_close_button(
+                    EventHandler::new(|()| {}),
+                    EventHandler::new(|_: Option<(AnchorRect, String)>| {}),
+                )),
+        )
+    }),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(capture_output(capture_overlay(capture_view(
+            CaptureTarget::Region,
+        ))))
     }),
 ];
 

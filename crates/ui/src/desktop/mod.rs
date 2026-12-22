@@ -28,6 +28,7 @@
 //! [`Tokens::desktop`]: crate::theme::Tokens::desktop
 
 mod bar;
+mod capture;
 mod control;
 mod count;
 mod dialog;
@@ -63,6 +64,14 @@ mod tests;
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
+pub use capture::{
+    CAPTURE_COMPACT_HEIGHT, CAPTURE_COMPACT_WIDTH, CAPTURE_EXPANDED_WIDTH, CAPTURE_HANDLE_HIT,
+    CaptureCloseButton, CaptureDrag, CaptureGuide, CaptureGuideView, CaptureKind,
+    CaptureOptionsView, CaptureOverlay, CaptureOverlayView, CapturePages, CaptureRect,
+    CaptureTarget, CaptureTip, CaptureToolbar, CaptureToolbarActions, CaptureToolbarView,
+    CaptureWindowView, capture_close_button, capture_guide, capture_overlay,
+    capture_settings_height, capture_toolbar,
+};
 pub use control::{
     ButtonTone, ControlState, DeskButton, control_surface, control_switch, desk_button,
     segment_rail, state_fill,
@@ -72,7 +81,7 @@ pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dial
 pub use emoji::{
     EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EMOJI_CATEGORIES, EMOJI_CELL_HEIGHT, EMOJI_COLUMNS,
     EMOJI_CONTENT_HEIGHT, EMOJI_CONTENT_WIDTH, EmojiActions, EmojiCategory, EmojiCell, EmojiFocus,
-    EmojiPicker, EmojiView, SKIN_TONE_NAMES, SKIN_TONES, emoji_picker,
+    EmojiPicker, EmojiView, SKIN_TONE_IDS, SKIN_TONES, emoji_picker,
 };
 pub use graph::{
     GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
