@@ -70,6 +70,8 @@ impl Part {
 pub struct Parts {
     ids: [Cell<Option<SurfaceId>>; 7],
     nodes: [Cell<Option<Nid>>; 7],
+    /// Where the panel's top left is in its output, slide included: what a row's place in the panel's pixels is added to.
+    pub panel_origin: Cell<(f64, f64)>,
 }
 
 impl Parts {
@@ -161,6 +163,10 @@ pub trait Notify {
     /// A panel was shown for the first time while the sidebar was open, so its body is made from now on: the place to start what
     /// the panel reads.
     fn loaded(&self, _panel: Panel) {}
+    /// The panel's rows are no longer under the pointer: the sidebar closed or another panel came.
+    fn rows_gone(&self) {}
+    /// The sidebar opened or hid: the shortcut that closes it is claimed only while it is open.
+    fn opened(&self, _open: bool) {}
 }
 
 /// What the sidebar asks of the cards that hang from it.
@@ -514,6 +520,7 @@ impl Core {
         self.gesture.handle_visible = false;
         self.focus_until = Some(now + FOCUS_GRAB);
         self.opened = true;
+        self.notify.opened(true);
         self.remember_open(true);
         self.animate_to(1.0, now);
         self.focus_stamp += 1;
@@ -527,10 +534,12 @@ impl Core {
         if !self.opened {
             return;
         }
+        self.notify.rows_gone();
         self.close_menu();
         self.focus_until = None;
         self.animate_to(0.0, now);
         self.opened = false;
+        self.notify.opened(false);
         self.remember_open(false);
         self.apply(now);
     }
@@ -549,6 +558,7 @@ impl Core {
         if !self.panels().contains(&panel) {
             return;
         }
+        self.notify.rows_gone();
         self.saved.content = panel;
         self.save();
         self.publish();
@@ -565,6 +575,7 @@ impl Core {
         let was_open = self.opened;
         self.reveal.set(0.0, now);
         self.opened = false;
+        self.notify.opened(false);
         self.gesture.panel_hidden();
         if self.saved.detached {
             self.saved.detached = false;
@@ -606,6 +617,7 @@ impl Core {
         self.close_menu();
         self.reveal.set(0.0, now);
         self.opened = false;
+        self.notify.opened(false);
         self.saved.edge = edge;
         self.save();
         self.reopen = was_open;
@@ -839,6 +851,7 @@ impl Core {
             Finish::Close => {
                 self.animate_to(0.0, now);
                 self.opened = false;
+                self.notify.opened(false);
                 self.remember_open(false);
                 self.focus_until = None;
             }
@@ -1291,6 +1304,10 @@ impl Core {
             return;
         };
         let plan = self.plan(now);
+        let panel = panel_rect(plan.edge, self.screen, self.extent());
+        self.parts
+            .panel_origin
+            .set((panel.x + plan.panel.offset.0, panel.y + plan.panel.offset.1));
         let before = self.applied;
         if before == Some(plan) {
             return;

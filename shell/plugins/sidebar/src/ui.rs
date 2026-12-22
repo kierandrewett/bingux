@@ -34,6 +34,13 @@ pub trait Bodies {
 
     /// Takes what the workers of the bodies made: called by the host at the start of a turn a worker asked for.
     fn drain(&self) {}
+
+    /// The panel's surface exists on an output: where tooltips for its rows are placed, and where the panel is in that output.
+    fn attached(&self, _place: bingux_shell_panes::tooltip::Place, _parts: Rc<crate::core::Parts>) {
+    }
+
+    /// The panel's rows are no longer under the pointer: their tooltip goes.
+    fn rows_gone(&self) {}
 }
 
 /// What the panel's tree is made from.

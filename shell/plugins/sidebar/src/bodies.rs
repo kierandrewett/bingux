@@ -120,4 +120,12 @@ impl Bodies for PaneBodies {
     fn drain(&self) {
         self.panes.drain();
     }
+
+    fn attached(&self, place: bingux_shell_panes::tooltip::Place, parts: Rc<crate::core::Parts>) {
+        self.panes.attached(place, parts);
+    }
+
+    fn rows_gone(&self) {
+        self.panes.rows_gone();
+    }
 }

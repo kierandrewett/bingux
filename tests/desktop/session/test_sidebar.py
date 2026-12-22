@@ -10,7 +10,6 @@ strip and a drag inward past 6 px starts a drag, and a release of 150 px or more
 Differences from the QML shell that remain, each with its reason:
 
 * There is no pop-out window: a plugin cannot make one (design/surfaces/sidebar.md, "Pop-out").
-* The dock is not a plugin in this tree yet, so the bar and the OSD stand for the surfaces that keep to the desktop area.
 """
 
 from __future__ import annotations
@@ -19,6 +18,7 @@ import json
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 from bxdesktop import Session
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
@@ -59,40 +59,63 @@ STATUS_KEYS = {
     "cornerSize",
 }
 
+# The dock's tiles: three pinned applications, none running, so the strip is as wide as the page's formulas say (3 tiles of 72 px,
+# 4 px apart, 8 px of padding at each side, `design/surfaces/dock.md`, "Geometry").
+DOCK_FILES = {
+    ".config/bingux/bingux.toml": (
+        '[desktop]\n[desktop.dock_apps]\npinned_apps = ["alpha", "beta", "gamma"]\norder = ["alpha", "beta", "gamma"]\n'
+    ),
+    **{
+        f".local/share/applications/{name}.desktop": (
+            f"[Desktop Entry]\nType=Application\nName={name.capitalize()}\nExec=foot -a {name} -T {name} sleep 600\n"
+            f"Icon=utilities-terminal\nStartupWMClass={name}\n"
+        )
+        for name in ("alpha", "beta", "gamma")
+    },
+}
+DOCK_WIDTH = 3 * 72 + 2 * 4 + 16
+# The dock's middle row: 8 px above the output's bottom edge, then half of the 88 px strip.
+DOCK_ROW = HEIGHT - 8 - 44
+
 
 @pytest.fixture
 def start(request, plugin_stack, artifact_root):
     sidebar = plugin_stack.shell_plugin("bingux-shell-sidebar")
     bar = plugin_stack.shell_plugin("bingux-shell-top-bar")
+    dock = plugin_stack.shell_plugin("bingux-shell-dock")
     if sidebar is None or bar is None:
         pytest.skip(
             "bingux-shell-sidebar or bingux-shell-top-bar is not built: `cargo build --manifest-path shell/Cargo.toml`"
         )
     sessions: list[Session] = []
 
-    def start(files: dict[str, str] | None = None) -> Session:
+    def start(files: dict[str, str] | None = None, with_dock: bool = False) -> Session:
+        if with_dock and dock is None:
+            pytest.skip("bingux-shell-dock is not built: `cargo build --manifest-path shell/Cargo.toml`")
         label = f"sidebar-{request.node.name}"
+        plugins = [
+            Block("safe-areas", switch=True),
+            native_plugin("top-bar", bar),
+            native_plugin("sidebar", sidebar),
+        ]
+        home = dict(files or {})
+        if with_dock:
+            plugins.append(native_plugin("dock", dock))
+            home.update(DOCK_FILES)
         session = Session(
             plugin_stack,
             artifact_root / label,
             name=label,
             gpu=request.config.getoption("--gpu"),
             desktop="plugins",
-            config=SessionConfig(
-                renderer=request.config.getoption("--renderer"),
-                plugins=(
-                    Block("safe-areas", switch=True),
-                    native_plugin("top-bar", bar),
-                    native_plugin("sidebar", sidebar),
-                ),
-            ),
+            config=SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins)),
             services=(),
             env={"BINGUX_REDUCED_MOTION": "1"},
-            home_files=files or {},
+            home_files=home,
         )
         sessions.append(session)
         session.start()
-        for name in ("top-bar", "sidebar"):
+        for name in ("top-bar", "sidebar", *(("dock",) if with_dock else ())):
             session.wait_until(lambda name=name: plugin_state(session, name) == "running", 30, f"{name} to run")
         output = session._objects("output")[0]["id"]
         session.gnoblinctl("output", "call", str(output), "apply", f"mode={MODE}", "scale=1")
@@ -181,6 +204,46 @@ def test_the_bar_keeps_to_the_desktop_area_beside_a_sidebar_on_each_edge(start, 
         assert state["contentY"] == BAR_HEIGHT
 
 
+def dock_extent(session: Session, left: int, right: int) -> tuple[int, int] | None:
+    """Where the dock's strip is on its middle row between the columns `left` and `right`: its first and last column plus one."""
+    row = session.capture().pixels[DOCK_ROW, left:right, :3].astype(int)
+    columns = np.flatnonzero(np.abs(row - row[4]).max(axis=1) > 6)
+    return (left + int(columns.min()), left + int(columns.max()) + 1) if columns.size else None
+
+
+def dock_is_centred_in(session: Session, left: int, right: int) -> bool:
+    extent = dock_extent(session, left, right)
+    return (
+        extent is not None
+        and abs(extent[1] - extent[0] - DOCK_WIDTH) <= 4
+        and abs((extent[0] + extent[1]) / 2 - (left + right) / 2) <= 4
+    )
+
+
+@pytest.mark.parametrize("edge", ["right", "left"])
+def test_the_dock_keeps_to_the_desktop_area_beside_a_sidebar_on_each_edge(start, edge):
+    """The dock takes the sidebar's insets as the bar and the OSD do: its strip stays whole, in the middle of what is left."""
+    session = start(with_dock=True)
+    settle(session)
+    session.wait_until(lambda: dock_is_centred_in(session, 8, WIDTH - 8), 30, "the dock in the middle of the output")
+    call(session, "edge", edge)
+    session.wait_until(lambda: status(session)["edge"] == edge, 10, f"the {edge} edge")
+    call(session, "open")
+    wait_open(session, True, f"the sidebar to open on the {edge} edge")
+    settle(session)
+    # The panel is 30 % of the output wide (576 px); a few pixels beside it are its own outline and the corner join.
+    area = (8, WIDTH - 576 - 8) if edge == "right" else (576 + 8, WIDTH - 8)
+    try:
+        session.wait_until(lambda: dock_is_centred_in(session, *area), 10, f"the dock to centre in {area}")
+    except TimeoutError as error:
+        session.screenshot(f"dock-beside-the-{edge}-sidebar")
+        raise AssertionError(f"{error}; the dock is at {dock_extent(session, *area)}") from error
+    call(session, "hide")
+    wait_open(session, False, "the sidebar to close")
+    settle(session)
+    session.wait_until(lambda: dock_is_centred_in(session, 8, WIDTH - 8), 10, "the dock to come back to the middle")
+
+
 def test_a_drag_from_the_edge_that_ends_past_150_px_opens_and_one_that_ends_short_does_not(start):
     session = start()
     middle = HEIGHT // 2
@@ -216,6 +279,31 @@ def test_the_close_shortcut_hides_the_open_panel(start):
     session.key_tap("F12")
     session.key_up("Shift_L")
     session.key_up("Control_L")
+    try:
+        wait_open(session, False, "the shortcut to close the sidebar")
+    except TimeoutError as error:
+        raise AssertionError(f"{error}; the panel last heard {status(session)['lastKey']!r}") from error
+
+
+@pytest.mark.parametrize("how", ["held-keys", "chord"])
+def test_the_close_shortcut_hides_the_panel_while_the_terminal_has_the_keyboard(start, how):
+    """The terminal is the panel that takes most keys: it is clicked and shown to have them (what is typed runs in its shell), and
+    the chord still closes the sidebar instead of reaching the shell as an escape sequence."""
+    session = start()
+    show(session, "terminal")
+    session.click(PANEL_LEFT + 200, 200)
+    session.type("touch $HOME/the-terminal-has-the-keyboard\n")
+    session.wait_until(
+        lambda: home_file(session, "the-terminal-has-the-keyboard").exists(), 20, "the shell to run the command"
+    )
+    if how == "chord":
+        session.key("Control_L", "Shift_L", "F12")
+    else:
+        session.key_down("Control_L")
+        session.key_down("Shift_L")
+        session.key_tap("F12")
+        session.key_up("Shift_L")
+        session.key_up("Control_L")
     try:
         wait_open(session, False, "the shortcut to close the sidebar")
     except TimeoutError as error:

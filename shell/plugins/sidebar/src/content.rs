@@ -8,9 +8,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bingux_shell_host::embed::EmbedContent;
-use bingux_shell_host::{
-    Caps, Content, Cursor, Damage, Frame, Input, Modifiers, OutputInfo, Rect, Waker,
-};
+use bingux_shell_host::{Caps, Content, Cursor, Damage, Frame, Input, OutputInfo, Rect, Waker};
 
 use crate::core::{Core, Part};
 
@@ -41,19 +39,6 @@ fn accent_of(appearance: &bingux_ui::embed::Appearance) -> [u8; 3] {
     [colour.r(), colour.g(), colour.b()]
 }
 
-/// Whether `input` is Ctrl+Shift+F12, the key that closes the panel while it has the keyboard (`:900-904`).
-fn closes(input: &Input) -> bool {
-    matches!(
-        input,
-        Input::Key {
-            key,
-            pressed: true,
-            modifiers: Modifiers { ctrl: true, shift: true, .. },
-            ..
-        } if key == "F12"
-    )
-}
-
 impl Content for PanelContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
         let flat = !caps.program;
@@ -67,7 +52,6 @@ impl Content for PanelContent {
     }
 
     fn input(&mut self, input: &Input) {
-        let now = Instant::now();
         if let Input::Key {
             key,
             pressed: true,
@@ -88,12 +72,6 @@ impl Content for PanelContent {
                 held(modifiers.ctrl, "ctrl"),
                 held(modifiers.shift, "shift")
             ));
-        }
-        if closes(input) {
-            if let Ok(mut core) = self.core.try_borrow_mut() {
-                core.hide(now);
-            }
-            return;
         }
         // While a full-screen selector has the input, the panel is not there.
         if self.core.try_borrow().is_ok_and(|core| core.suspended) {

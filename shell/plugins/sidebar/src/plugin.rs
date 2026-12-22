@@ -125,12 +125,27 @@ struct Events {
     g: Gnoblin,
     /// What the panels show, once it is made (it needs the controller's task list, which needs these events).
     bodies: RefCell<Option<Rc<dyn Bodies>>>,
+    /// The chord that closes the sidebar, claimed from the compositor while the sidebar is open. The compositor knows the
+    /// modifiers however they were pressed; a node's key events carry none.
+    chord: RefCell<Option<gnoblin::Binding>>,
 }
 
 impl Notify for Events {
+    fn opened(&self, open: bool) {
+        if let Some(binding) = self.chord.borrow().as_ref() {
+            let _ = binding.set_enabled(open);
+        }
+    }
+
     fn loaded(&self, panel: Panel) {
         if let Some(bodies) = self.bodies.borrow().as_ref() {
             bodies.loaded(panel);
+        }
+    }
+
+    fn rows_gone(&self) {
+        if let Some(bodies) = self.bodies.borrow().as_ref() {
+            bodies.rows_gone();
         }
     }
 
@@ -327,6 +342,8 @@ pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, bodies:
         panel.clip = Some(Margin::default());
         panel
     };
+    let placed = Rc::clone(&bodies);
+    let panel_parts = Rc::clone(&parts);
     let ctx = Ctx::new(face.clone(), Rc::clone(&actions), bodies);
     add(
         Part::Panel,
@@ -341,6 +358,14 @@ pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, bodies:
                     Instant::now(),
                 );
             }
+            placed.attached(
+                bingux_shell_panes::tooltip::Place {
+                    handle: attach.handle.clone(),
+                    connector: attach.output.connector.clone(),
+                    output: output_rect(&attach.output),
+                },
+                Rc::clone(&panel_parts),
+            );
             let reader = ctx.clone();
             let shared = face.clone();
             let mut inner = EmbedContent::new(
@@ -577,7 +602,37 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let events = Rc::new(Events {
         g: g.clone(),
         bodies: RefCell::new(None),
+        chord: RefCell::new(None),
     });
+    match g.input().and_then(|input| input.primary()) {
+        Ok(seat) => {
+            let bound = seat.bind_with(
+                "Control+Shift+F12",
+                Some(|_: &Gnoblin, _event| {
+                    if let Some(sidebar) = active() {
+                        sidebar.with(Core::hide);
+                    }
+                    Ok(true)
+                }),
+                None,
+            );
+            match bound {
+                Ok(binding) => {
+                    // Claimed only while the sidebar is open.
+                    let _ = binding.set_enabled(false);
+                    *events.chord.borrow_mut() = Some(binding);
+                }
+                Err(error) => g.host().log_at(
+                    LogLevel::Warn,
+                    &format!("sidebar: Ctrl+Shift+F12 cannot be bound, so it does not close the sidebar: {error}"),
+                ),
+            }
+        }
+        Err(error) => g.host().log_at(
+            LogLevel::Warn,
+            &format!("sidebar: the seat is not available, so Ctrl+Shift+F12 does not close the sidebar: {error}"),
+        ),
+    }
     let wake = LateWaker::new();
     let core = Rc::new(RefCell::new(Core::new(Setup {
         prefs,

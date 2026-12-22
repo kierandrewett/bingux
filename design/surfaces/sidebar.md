@@ -7,14 +7,14 @@ Notes, System, Calendar, Media, Tasks). It is the Gnoblin plugin `shell/plugins/
 
 ## Open and close
 
-| Trigger              | What it does                                                                                                                                                                                                                   | QML                                |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
-| Edge drag            | the pointer rests 300 ms on the middle 40% of the edge, a pill shows; press the strip or the pill and drag inward 6 px; a release of 150 px opens                                                                              | `TerminalSidebar.qml:319-364,1116` |
-| A click, no drag     | pulses the pill twice (scale and accent); never opens                                                                                                                                                                          | `:265-288`                         |
-| `sidebar::open` etc. | exports of the plugin, for shortcuts and scripts (`gnoblinctl plugin call sidebar::toggle`): `open`, `hide`, `toggle`, `select ID`, `edge NAME`, `status` (`popout` and `dock` answer that there is no pop-out, see "Pop-out") | `:586-647`                         |
-| Ctrl+Shift+F12       | closes it while the panel has the keyboard                                                                                                                                                                                     | `:900-904`                         |
-| Start-up             | opens again when `wasOpen` was saved and `desktop.sidebar` is on                                                                                                                                                               | `:426-432`                         |
-| Closes               | a release under 150 px, `hide`, a fullscreen window on the output, `desktop.sidebar` off, an edge change (closes, then opens on the next turn)                                                                                 | `:195-203,451-458,539-564`         |
+| Trigger              | What it does                                                                                                                                                                                                                                                   | QML                                |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Edge drag            | the pointer rests 300 ms on the middle 40% of the edge, a pill shows; press the strip or the pill and drag inward 6 px; a release of 150 px opens                                                                                                              | `TerminalSidebar.qml:319-364,1116` |
+| A click, no drag     | pulses the pill twice (scale and accent); never opens                                                                                                                                                                                                          | `:265-288`                         |
+| `sidebar::open` etc. | exports of the plugin, for shortcuts and scripts (`gnoblinctl plugin call sidebar::toggle`): `open`, `hide`, `toggle`, `select ID`, `edge NAME`, `status` (`popout` and `dock` answer that there is no pop-out, see "Pop-out")                                 | `:586-647`                         |
+| Ctrl+Shift+F12       | closes it. The plugin claims the chord from the compositor while the sidebar is open (a node's key events carry no modifiers, so a chord read from them is missed whenever the modifiers are set by the keyboard's modifier state, as a virtual keyboard does) | `:900-904`                         |
+| Start-up             | opens again when `wasOpen` was saved and `desktop.sidebar` is on                                                                                                                                                                                               | `:426-432`                         |
+| Closes               | a release under 150 px, `hide`, a fullscreen window on the output, `desktop.sidebar` off, an edge change (closes, then opens on the next turn)                                                                                                                 | `:195-203,451-458,539-564`         |
 
 `sidebar::status` answers the JSON the QML's `status()` answered (`:612-646`), so a test reads the same keys.
 
@@ -59,8 +59,8 @@ the insets change, and once when a plugin asks with `bingux.sidebar.request`. Th
 (`shell/host/src/inset.rs`): `inset::follow` keeps the numbers per output, and a surface made with `SurfaceSpec::inset` is laid out in
 its output less them (its content is told its new size). The room reserved with the compositor is not touched. The top bar, the OSD and
 the toasts use it; the bar's divider stops short of the corner join and a sidebar along the top hides it. The dock takes the same two
-lines (`spec.inset = true` and `inset::follow`) when it lands. `tests/desktop/session/test_sidebar.py` asserts the bars' rectangles
-while the sidebar is open on each edge.
+lines (see "The dock"). `tests/desktop/session/test_sidebar.py` asserts the bar's and the dock's rectangles while the sidebar is open
+on each edge.
 
 ## The panel's tree
 
@@ -124,8 +124,8 @@ QML's own files: `~/.config/bingux/sidebar.ini` (`wasOpen`, `detached`, `edge`, 
 
 ## Tooltips
 
-The QML sidebar's own files have none: `TerminalSidebar.qml`, `SidebarTasks.qml`, `SidebarMedia.qml`, `SidebarMonitor.qml` and `SidebarCalendar.qml` hold no `ToolTip` (a search for `ToolTip` and `tooltip` finds nothing). The tooltips a person sees in the System panel come from the shared metrics components (a table row's words), and the Media card's from its transport buttons. The sidebar plugin has no tooltip card, so those two are not shown: a card needs the top bar's `Tooltips` (`shell/plugins/top-bar/src/tooltip.rs`) moved to a shared place, which is not done.
+The QML sidebar's own files have none: `TerminalSidebar.qml`, `SidebarTasks.qml`, `SidebarMedia.qml`, `SidebarMonitor.qml` and `SidebarCalendar.qml` hold no `ToolTip` (a search for `ToolTip` and `tooltip` finds nothing). The tooltips a person sees come from shared components, and both kinds are here. A table row of the System panel (a storage volume, a process, a service) asks for the bar's tooltip card through `row_tip`: the card is the one the top bar uses (`shell/panes/src/tooltip.rs`, driven by `shell/panes/src/tips.rs`), a card of its own that the panel's edge does not cut, 8 px under the row or over it, with the same 500 ms delay and one second of warmth. The sidebar gives it the row's place in the output (the panel's position, slide included, is `Parts::panel_origin`) and takes the tooltip away when the sidebar closes or another panel comes. The Media panel's transport buttons, art and seek bar draw their own tips inside the panel, as `MediaControls.qml` does.
 
 ## The dock
 
-The dock follows the sidebar's room the way the OSD does (`shell/plugins/osd/src/lib.rs:103,192`): make its surface with `spec.inset = true` and call `bingux_shell_host::inset::follow(&plugin, shell.handle(), |_, _| {})` once. The event is `bingux.sidebar.inset` (connector, left, right, top, bottom, corner), and `bingux.sidebar.request` asks for the numbers again. It waits on `sp/dock` reaching `feat/shell-plugins` (it is not there yet); then it is those two lines and a session test beside the OSD's.
+The dock follows the sidebar's room the way the OSD does (`shell/plugins/osd/src/lib.rs:103,192`): its pill and its hit strip are made with `spec.inset = true`, and `bingux_shell_host::inset::follow` runs once when the surfaces are made. The event is `bingux.sidebar.inset` (connector, left, right, top, bottom, corner), and `bingux.sidebar.request` asks for the numbers again. The dock's model lays itself out in the area the sidebar leaves (`Insets::area` of the output): its icon size is worked out from that width and its strip is centred in it, as the QML dock's layer shrinks by the sidebar's inset. Its tooltip, menus and folder card keep to the whole output.

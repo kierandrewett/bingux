@@ -13,6 +13,7 @@ use bingux_shell_panes::desk::{self, Desk};
 use bingux_shell_panes::model::{Hub, Model};
 use bingux_shell_panes::monitor::DEFAULT_MONITORS;
 use bingux_shell_panes::preferences;
+use bingux_shell_panes::tooltip::{Place, Tooltips};
 use bingux_shell_panes::ui::calendar::Calendar;
 use bingux_shell_panes::ui::metrics::{MetricsPopup, View};
 use bingux_shell_panes::ui::{Actions, CalendarCommand, Ctx, MetricsCommand, ServicesCommand, Tip};
@@ -20,6 +21,7 @@ use bingux_ui::desktop::AnchorRect;
 use bingux_ui::embed::view::*;
 use gnoblin::{Host, LogLevel};
 
+use crate::core::Parts;
 use crate::ini::{self, Ini};
 use crate::store::Store;
 
@@ -37,11 +39,33 @@ struct Link {
     host: Host,
     store: Rc<Store>,
     system: RefCell<Ini>,
+    /// The tooltip card of the rows of a table, keyed by the row.
+    tooltips: Tooltips<String>,
+    /// Where the panel is in its output, once its surface exists.
+    parts: Rc<OnceCell<Rc<Parts>>>,
 }
 
 impl Actions for Link {
-    /// The sidebar has no tooltip card: a row's own words are not shown.
-    fn row_tip(&self, _row: Option<(String, AnchorRect, Tip)>) {}
+    /// A row of a table was entered or left: its words show in a card of their own, which the panel's edge does not cut.
+    fn row_tip(&self, row: Option<(String, AnchorRect, Tip)>) {
+        let Some((key, anchor, tip)) = row else {
+            if let Some(key) = self.tooltips.watching() {
+                self.tooltips.release(key);
+            }
+            return;
+        };
+        // The row is in the panel's pixels; the card is placed in the output's.
+        let Some(parts) = self.parts.get() else {
+            return;
+        };
+        let (x, y) = parts.panel_origin.get();
+        let anchor = AnchorRect {
+            x: anchor.x + x as f32,
+            y: anchor.y + y as f32,
+            ..anchor
+        };
+        self.tooltips.request(key, anchor, tip);
+    }
 
     fn metrics(&self, command: MetricsCommand) {
         let Some(desk) = self.desk.get() else {
@@ -86,6 +110,8 @@ pub struct Panes {
     wake: LateWaker,
     monitors_file: Option<PathBuf>,
     me: Weak<Panes>,
+    tooltips: Tooltips<String>,
+    parts: Rc<OnceCell<Rc<Parts>>>,
 }
 
 impl Panes {
@@ -106,11 +132,15 @@ impl Panes {
             ..View::default()
         });
         let desk = Slot::default();
+        let tooltips = Tooltips::new(host.clone(), "sidebar");
+        let parts = Rc::new(OnceCell::new());
         let link = Link {
             desk: Rc::clone(&desk),
             host: host.clone(),
             store,
             system: RefCell::new(system),
+            tooltips: tooltips.clone(),
+            parts: Rc::clone(&parts),
         };
         let ctx = Ctx::new(model, Rc::new(link));
         Rc::new_cyclic(|me| Self {
@@ -121,6 +151,8 @@ impl Panes {
             wake: wake.clone(),
             monitors_file,
             me: me.clone(),
+            tooltips,
+            parts,
         })
     }
 
@@ -174,6 +206,17 @@ impl Panes {
 
     pub fn ctx(&self) -> &Ctx {
         &self.ctx
+    }
+
+    /// The panel's surface exists on an output: the tooltip card is placed in it.
+    pub fn attached(&self, place: Place, parts: Rc<Parts>) {
+        self.tooltips.place(place);
+        let _ = self.parts.set(parts);
+    }
+
+    /// The rows are gone from under the pointer: no tooltip stays.
+    pub fn rows_gone(&self) {
+        self.tooltips.clear();
     }
 }
 
