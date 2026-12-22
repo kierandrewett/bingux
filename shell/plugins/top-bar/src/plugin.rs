@@ -14,8 +14,8 @@ use bingux_shell_host::{
     Anchor, Attach, Band, Content, Edge, LateWaker, Outputs, Rect, Size, SurfaceSpec,
 };
 use bingux_ui::desktop::{AnchorRect, desktop_scope};
-use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
+use bingux_ui::embed::{Appearance, Shared};
 use gnoblin::services::Val;
 use gnoblin::{Gnoblin, Host, LogLevel};
 
@@ -27,7 +27,7 @@ use crate::layout;
 use crate::model::{BarMenu, Hub, Model, Panel};
 use crate::popups::{self, Card, Notify, Place, Popups};
 use crate::tooltip::Tooltips;
-use crate::ui::bar::Bar;
+use crate::ui::bar::{Bar, Join};
 use crate::ui::menus::MenuKind;
 use crate::ui::{Actions, CalendarCommand, Ctx, Slot, TrayClick};
 use crate::words;
@@ -53,6 +53,8 @@ pub struct Plugin {
     store: RefCell<crate::calendar::Store>,
     ctx: RefCell<Option<Ctx>>,
     bar_width: std::cell::Cell<f32>,
+    /// What the bar's tree reads of its place: its width and what a sidebar beside it does to its divider.
+    shape: RefCell<Option<Shared<Shape>>>,
     tray: crate::tray::Handle,
     /// Where the monitor choices are kept (`monitors.ini`), if there is a home directory.
     monitors_file: Option<std::path::PathBuf>,
@@ -65,6 +67,23 @@ pub struct Plugin {
 }
 
 impl Plugin {
+    /// The sidebar beside the bar changed: the bar's origin moves with its node, and its divider with the corner joins.
+    fn inset_changed(&self, connector: &str, insets: bingux_shell_host::Insets) {
+        if *self.output.borrow() != connector {
+            return;
+        }
+        if let Some(output) = self.popups.output() {
+            self.origin
+                .set((output.x + f64::from(insets.left), output.y));
+        }
+        if let Some(shape) = self.shape.borrow().as_ref() {
+            shape.set(Shape {
+                join: join_of(insets),
+                ..shape.get()
+            });
+        }
+    }
+
     pub fn new(
         host: Host,
         hub: Hub,
@@ -86,6 +105,7 @@ impl Plugin {
             })),
             ctx: RefCell::default(),
             bar_width: std::cell::Cell::default(),
+            shape: RefCell::default(),
             tray: crate::tray::start(wake),
             monitors_file,
             services: crate::services::start(wake),
@@ -437,10 +457,7 @@ impl Plugin {
             f64::from(anchor.height),
         );
         let _ = slot;
-        let width = self
-            .popups
-            .output()
-            .map_or_else(|| self.bar_width.get(), |output| output.width as f32);
+        let width = self.bar_width.get();
         let card = match panel {
             "overflow" => {
                 let items = crate::ui::bar::overflowed(&ctx.model(), ctx.config().metrics, width);
@@ -984,13 +1001,15 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         );
         spec.exclusive = Some(Edge::Top);
         spec.outputs = Outputs::Primary;
-        let output = plugin.output.clone();
-        let _ = output;
+        spec.inset = true;
+        let followed = Rc::clone(&plugin);
+        let host_log = plugin.host.clone();
         let plugin = Rc::clone(&plugin);
         let factory = Box::new(move |attach: &Attach| -> Box<dyn Content> {
             *plugin.output.borrow_mut() = attach.output.connector.clone();
-            plugin.origin.set((attach.output.x, attach.output.y));
-            plugin.bar_width.set(attach.output.width as f32);
+            let insets = attach.handle.output_insets(&attach.output.connector);
+            plugin.origin.set((attach.tile.x, attach.tile.y));
+            plugin.bar_width.set(attach.tile.width as f32);
             plugin.popups.place(Place {
                 handle: attach.handle.clone(),
                 connector: attach.output.connector.clone(),
@@ -1011,9 +1030,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                     attach.output.height,
                 ),
             });
-            let width = attach.output.width as f32;
+            let width = attach.tile.width as f32;
+            let shape = Shared::new(Shape {
+                width,
+                join: join_of(insets),
+            });
+            *plugin.shape.borrow_mut() = Some(shape.clone());
             let ctx = ctx.clone();
-            let live = Rc::clone(&plugin);
+            let reader = shape.clone();
             let popups = EmbedPopups::new(
                 attach.handle.clone(),
                 popups::card_look(),
@@ -1021,15 +1045,12 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             );
             let mut content = EmbedContent::new(
                 move || {
-                    // The output may have changed its mode since the bar was made.
-                    let width = live
-                        .popups
-                        .output()
-                        .map_or(width, |output| output.width as f32);
+                    let shape = reader.use_value();
                     desktop_scope(
                         Bar {
                             ctx: ctx.clone(),
-                            width,
+                            width: shape.width,
+                            join: shape.join,
                         }
                         .into_element(),
                     )
@@ -1045,10 +1066,100 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 .root_mut()
                 .set_popup_backend(Rc::new(popups.clone()));
             content.tidy(&popups);
-            Box::new(content)
+            Box::new(Sized {
+                inner: content,
+                shape,
+                plugin: Rc::clone(&plugin),
+            })
         });
         shell.add_surface(spec, factory);
+        // A sidebar beside the bar narrows it and shortens its divider; the host moves the node, this plugin tells the tree.
+        if let Err(error) =
+            bingux_shell_host::inset::follow(g, shell.handle(), move |connector, insets| {
+                followed.inset_changed(connector, insets);
+            })
+        {
+            host_log.log_at(
+                LogLevel::Warn,
+                &format!("top-bar: the sidebar's insets are not followed: {error}"),
+            );
+        }
     })
+}
+
+/// What the bar's tree reads of its place.
+#[derive(Clone, Copy, PartialEq)]
+struct Shape {
+    width: f32,
+    join: Join,
+}
+
+/// The divider's ends: stopped short of a sidebar by its corner join, and hidden under a sidebar along the top.
+fn join_of(insets: bingux_shell_host::Insets) -> Join {
+    let corner = insets.corner as f32;
+    Join {
+        left: if insets.left > 0 { corner } else { 0.0 },
+        right: if insets.right > 0 { corner } else { 0.0 },
+        covered: insets.top > 0,
+    }
+}
+
+/// The bar's root, which tells the tree how wide the node is when the host resizes it.
+struct Sized {
+    inner: EmbedContent,
+    shape: Shared<Shape>,
+    plugin: Rc<Plugin>,
+}
+
+impl Content for Sized {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &bingux_shell_host::Caps) {
+        self.plugin.bar_width.set(width as f32);
+        self.shape.set(Shape {
+            width: width as f32,
+            ..self.shape.get()
+        });
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, input: &bingux_shell_host::Input) {
+        self.inner.input(input);
+    }
+
+    fn tick(&mut self, now: std::time::Instant) {
+        self.inner.tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<std::time::Instant> {
+        self.inner.next_frame_due()
+    }
+
+    fn render(&mut self, frame: &mut bingux_shell_host::Frame) -> bingux_shell_host::Damage {
+        self.inner.render(frame)
+    }
+
+    fn cursor(&self) -> bingux_shell_host::Cursor {
+        self.inner.cursor()
+    }
+
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+
+    fn output_changed(&mut self, output: &bingux_shell_host::OutputInfo) {
+        self.inner.output_changed(output);
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        self.inner.motion_ended(property, completed);
+    }
+
+    fn set_waker(&mut self, waker: bingux_shell_host::Waker) {
+        self.inner.set_waker(waker);
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        self.inner.wants_keyboard()
+    }
 }
 
 /// The panel a `bingux.panel.opened` names, if the bar has a selected look for it.

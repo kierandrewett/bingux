@@ -29,12 +29,26 @@ use crate::model::{
 };
 use crate::readout;
 
+/// How a sidebar beside the bar changes its divider (`shell.qml:1104-1113`): the divider stops short of the side that faces the
+/// sidebar by the size of the corner join, and a sidebar along the top covers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Join {
+    /// The corner join's size at the left end, 0 when nothing is beside that side.
+    pub left: f32,
+    /// The same at the right end.
+    pub right: f32,
+    /// The divider is hidden: a sidebar lies under the bar.
+    pub covered: bool,
+}
+
 /// The bar.
 #[derive(Clone, PartialEq)]
 pub struct Bar {
     pub ctx: Ctx,
     /// The surface's width in logical pixels.
     pub width: f32,
+    /// What a sidebar beside it does to its divider.
+    pub join: Join,
 }
 
 fn primary() -> Space {
@@ -648,7 +662,20 @@ impl Component for Bar {
             )
             .width(bingux_ui::embed::view::Size::fill())
             .height(bingux_ui::embed::view::Size::px(1.0))
-            .tw(&tokens, &[bg(Paint::Desk(DeskPaint::BarDivider))]);
+            .padding(bingux_ui::embed::view::Gaps::new(
+                0.0,
+                self.join.right,
+                0.0,
+                self.join.left,
+            ))
+            .maybe(!self.join.covered, |outer| {
+                outer.child(
+                    rect()
+                        .width(bingux_ui::embed::view::Size::fill())
+                        .height(bingux_ui::embed::view::Size::px(1.0))
+                        .tw(&tokens, &[bg(Paint::Desk(DeskPaint::BarDivider))]),
+                )
+            });
         rect()
             .width(bingux_ui::embed::view::Size::fill())
             .height(bingux_ui::embed::view::Size::fill())

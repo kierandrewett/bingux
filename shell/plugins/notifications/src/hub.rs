@@ -707,6 +707,20 @@ impl Hub {
         }
     }
 
+    /// The room a sidebar leaves changed: the toasts move into what is left, and the column's clip with them.
+    pub fn insets_changed(&self) {
+        {
+            let core = self.core.borrow();
+            if let (Some(handle), Some(out)) = (core.handle.clone(), core.backend.output()) {
+                let x = out.x + out.width - CARD - EDGE_GAP;
+                for toast in core.toasts.iter().filter(|toast| !toast.leaving) {
+                    handle.set_popup_number(toast.popup, "x", x);
+                }
+            }
+        }
+        self.relayout();
+    }
+
     /// Moves the toasts that stay to where the column puts them.
     fn relayout(&self) {
         self.relayout_with(REFLOW_MOTION);

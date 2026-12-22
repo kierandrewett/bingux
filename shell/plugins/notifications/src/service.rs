@@ -37,9 +37,18 @@ pub struct Live {
     away: RefCell<Option<(IdleWatch, IdleListener)>>,
     /// The claim of the notification name was refused because the agent was not on the session bus yet.
     waiting: Cell<bool>,
+    /// What a sidebar covers of each output, by connector (`bingux.sidebar.inset`).
+    insets: RefCell<HashMap<String, bingux_shell_host::Insets>>,
 }
 
 impl Live {
+    /// A sidebar covers `insets` of the output `connector` now.
+    pub fn set_insets(&self, connector: &str, insets: bingux_shell_host::Insets) {
+        self.insets
+            .borrow_mut()
+            .insert(connector.to_owned(), insets);
+    }
+
     pub fn new(g: &Gnoblin, state: PathBuf) -> Rc<Self> {
         Rc::new(Self {
             gnoblin: g.clone(),
@@ -51,6 +60,7 @@ impl Live {
             apps: RefCell::new(Catalogue::default()),
             away: RefCell::new(None),
             waiting: Cell::new(false),
+            insets: RefCell::new(HashMap::new()),
         })
     }
 
@@ -172,6 +182,13 @@ impl Backend for Live {
             output.get_f64("width").unwrap_or(0.0),
             output.get_f64("height").unwrap_or(0.0),
         );
+        // The toasts keep to what a sidebar leaves of the output (`NotificationSurface.qml:78-87`).
+        let covered = output
+            .get_text("connector")
+            .ok()
+            .and_then(|connector| self.insets.borrow().get(&connector).copied())
+            .unwrap_or_default();
+        let rect = covered.area(rect);
         (rect.width > 0.0).then_some(rect)
     }
 
