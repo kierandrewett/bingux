@@ -150,6 +150,11 @@ class Screen:
         width, height = self.capture().size
         return 0, 0, width, height
 
+    @property
+    def layout_size(self):
+        """(left, top, width, height) of the session's layout, which is known before any frame is."""
+        return self._session.size
+
 
 class Rig:
     """The pieces of one lock scenario: the PAM stack, the watcher and what to read from the session."""
@@ -391,6 +396,13 @@ def test_super_l_starts_the_lock_program_which_takes_the_lock(rig):
     rig.neighbours()
     rig.install_launcher()
     assert rig.state() == "unlocked", "the session starts unlocked"
+    # The plugin set is applied after the session says it is ready, and a loaded machine takes a while over it: a key pressed
+    # before the shortcuts plugin has bound its entry goes to no one.
+    desktop.wait_until(
+        lambda: "shortcuts: 1 bound" in desktop.log_path("gnoblin.log").read_text(errors="replace"),
+        60,
+        "the shortcuts plugin to bind Super+L",
+    )
     desktop.key("Super_L", "l", settle=0.5)
     desktop.wait_until(lambda: rig.state() == "locked", 30, "Super+L to lock the session")
     desktop.wait_until(lambda: bool(desktop.frames()), 30, "the program Super+L started to attach a frame")
@@ -463,6 +475,8 @@ def test_every_output_is_covered_and_has_a_field(rig):
     desktop.wait_until(lambda: len(desktop._objects("output")) == 2, 20, "the second output")
     desktop.relayout()
     rig.lock()
+    # Each output's lock surface is configured, drawn and committed on its own; the first frame says nothing of the others.
+    desktop.wait_until(lambda: len(desktop.frames()) == 2, 20, "a frame from each output")
     frames = desktop.frames()
     assert len(frames) == 2, f"a frame from each output: {sorted(frames)}"
     for output in sorted(frames):
@@ -650,6 +664,15 @@ def test_a_logind_lock_request_starts_the_lock_program_through_statusd(start_loc
     same call, since a session without logind has no other way to ask."""
     rig = statusd_rig(start_lock)
     session = rig.session
+    # The idle plugin answers a logind request with a lock of the compositor's own unless the shipped drop-in has told it not to,
+    # and the plugin set is applied after the session says it is ready: wait for the plugin to say what it read.
+    session.wait_until(
+        lambda: (
+            "lock before sleep off, lock on request off" in session.log_path("gnoblin.log").read_text(errors="replace")
+        ),
+        60,
+        "the idle plugin to read the drop-in",
+    )
     # The signal is not kept for a watcher that comes late: wait for statusd's watch to be up.
     session.wait_until(
         lambda: session.run(["pgrep", "-f", "gnoblinctl --json session watch"], check=False).returncode == 0,
@@ -739,7 +762,8 @@ def test_the_field_shows_the_wallpaper_behind_it_blurred_only_with_effects(rig):
     from PIL import Image
 
     desktop = rig.session
-    left, top, width, height = rig.size
+    # The layout, not a frame: nothing is locked yet, and the wallpaper has to be set before the program starts.
+    left, top, width, height = desktop.layout_size
     # Red on the left half, blue on the right, at the screen's own size so that the seam is sharp: it is in the middle of
     # the field.
     picture = Image.new("RGB", (width, height), (220, 20, 20))
@@ -747,8 +771,10 @@ def test_the_field_shows_the_wallpaper_behind_it_blurred_only_with_effects(rig):
         for y in range(height):
             picture.putpixel((x, y), (20, 20, 220))
     rig.neighbours(wallpaper=picture)
-    rig.lock()
-    time.sleep(1.0)
+    # `field_drawn` compares the field's brightness with what is under it, which a blurred red and blue picture does not change:
+    # this scenario reads the seam itself instead, after the frame has settled.
+    rig.lock(drawn=False)
+    time.sleep(2.0)
     shot = rig.screenshot("wallpaper-field")
     box = rig.field_box()
     seam = (box[0] + 100 - 6, box[1] + 8, box[0] + 100 + 6, box[3] - 8)

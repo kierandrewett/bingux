@@ -468,6 +468,10 @@ impl LockApp for Lock {
     type Message = Msg;
 
     fn root(&mut self, output: &Output, poster: &Poster<Msg>) -> Box<dyn Fn() -> Element> {
+        eprintln!(
+            "bingux-lock: output {}: surface {}x{} at scale {}",
+            output.name, output.size.0, output.size.1, output.scale
+        );
         let look = self.look.clone();
         let name = output.name.clone();
         let flat = self.settings.flat;
@@ -518,12 +522,14 @@ impl LockApp for Lock {
     }
 
     fn locked(&mut self, control: &mut Control<Msg>) {
+        eprintln!("bingux-lock: the compositor confirmed the lock");
         self.feed(Event::Secure(true), control);
         control.after(clock::until_next_minute(Moment::now()), Msg::Minute);
         self.publish();
     }
 
     fn finished(&mut self, control: &mut Control<Msg>) {
+        eprintln!("bingux-lock: the compositor ended or refused the lock");
         self.feed(Event::Refused, control);
         self.publish();
     }

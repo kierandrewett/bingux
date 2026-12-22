@@ -22,12 +22,16 @@ export BINGUX_SHELL_TARGET=$target
 export BINGUX_TEST_ARTIFACTS=${BINGUX_TEST_ARTIFACTS:-$repo/build/desktop-test/lock-session}
 mkdir -p "$target/lock-test" "$BINGUX_TEST_ARTIFACTS"
 
-CARGO_TARGET_DIR=$target/lock-test cargo build --locked --release --features test-pam-dir --manifest-path "$repo/shell/lock/Cargo.toml"
-# The tool that plugs a second output into a headless Gnoblin (`gnoblinctl` has no verb for it), found by the tests in the shell's
-# target directory like the other session suites find it.
-CARGO_TARGET_DIR=$target cargo build --locked --release --manifest-path "$repo/shell/Cargo.toml" -p bingux-test-output
-# The daemon that answers Gnoblin's lock requests (idle, before sleep, `gnoblinctl lock`), found by the tests in the Cargo target.
-CARGO_TARGET_DIR=$target cargo build --locked --release --manifest-path "$repo/services/statusd/Cargo.toml"
+# LOCK_SESSION_NO_BUILD=1 reuses the binaries of the previous run, for a second renderer on the same tree: each cargo call waits for
+# a build slot on a shared machine.
+if [ -z "${LOCK_SESSION_NO_BUILD:-}" ]; then
+    CARGO_TARGET_DIR=$target/lock-test cargo build --locked --release --features test-pam-dir --manifest-path "$repo/shell/lock/Cargo.toml"
+    # The tool that plugs a second output into a headless Gnoblin (`gnoblinctl` has no verb for it), found by the tests in the
+    # shell's target directory like the other session suites find it.
+    CARGO_TARGET_DIR=$target cargo build --locked --release --manifest-path "$repo/shell/Cargo.toml" -p bingux-test-output
+    # The daemon that answers Gnoblin's lock requests (idle, before sleep, `gnoblinctl lock`), found by the tests in the Cargo target.
+    CARGO_TARGET_DIR=$target cargo build --locked --release --manifest-path "$repo/services/statusd/Cargo.toml"
+fi
 # Linked against libpam (`pam_get_item` is its): the program opens libpam privately, so a module that leaves the symbol undefined
 # is refused by libpam with PAM_MODULE_UNKNOWN, as every real module links the library.
 cc -shared -fPIC -Wall -Wextra -O2 -o "$target/lock-test/pam_bxtest.so" "$repo/tests/desktop/lock/pam_bxtest.c" -l:libpam.so.0
