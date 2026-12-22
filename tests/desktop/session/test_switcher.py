@@ -17,6 +17,7 @@ Differences from the QML shell that remain are listed in `design/surfaces/switch
 from __future__ import annotations
 
 import json
+import math
 import stat
 import time
 
@@ -119,12 +120,12 @@ def set_colour(session: Session, name: str, rgb: tuple[int, int, int]) -> None:
     (session.root / "tmp" / f"colour-{name}").write_text("%d;%d;%d" % rgb)
 
 
-def open_window(session: Session, name: str, rgb: tuple[int, int, int] | None = None):
-    """A terminal titled `name` that fills itself with one colour; the new window takes focus."""
+def open_window(session: Session, name: str, rgb: tuple[int, int, int] | None = None, size: str | None = None):
+    """A terminal titled `name` that fills itself with one colour; the new window takes focus. `size` is `WIDTHxHEIGHT` in
+    pixels; by default the terminal is 50 columns by 14 rows."""
     set_colour(session, name, rgb or COLOURS[name])
-    client = session.launch(
-        ["foot", "-T", name, "-a", name, "-W", "50x14", "sh", "/tmp/bin/colour-loop", name], title=name
-    )
+    shape = ["-w", size] if size else ["-W", "50x14"]
+    client = session.launch(["foot", "-T", name, "-a", name, *shape, "sh", "/tmp/bin/colour-loop", name], title=name)
     session.wait_until(lambda: focused(session) == name, 10, f"{name} to take focus")
     # The terminal's first frame, then a moment for it to be the picture the compositor has.
     session.wait_until(
@@ -537,6 +538,77 @@ def test_the_strip_is_in_the_middle_of_the_output(start):
     middle = ((first[1] - 44) + (last[3] + 16)) / 2
     assert abs(across - (left + width / 2)) <= 1.5, across
     assert abs(middle - (top + height / 2)) <= 1.5, middle
+
+
+def qml_strip(sizes: list[tuple[int, int]], output_width: int) -> tuple[list[tuple[int, int]], int]:
+    """The pictures and the strip's width the QML lays out for windows of `sizes`: `WindowSwitcher.qml:45-48` (the wrap
+    width), `:245-258` (a picture is 120 px tall at the window's aspect, at most 320 and at most the wrap width less 16 wide;
+    a card is 16 px wider, at least 124) and `:259-300,531` (cards wrap into rows 4 px apart, the strip is the widest row and
+    8 px each side). A window with no size has the 16:9 frame."""
+
+    def js_round(value: float) -> int:
+        return math.floor(value + 0.5)
+
+    wrap = max(240, js_round(output_width * 0.4) - 16)
+    pictures = []
+    for width, height in sizes:
+        aspect = width / height if width > 0 and height > 0 else 16 / 9
+        picture_width = max(1, min(wrap - 16, 320, js_round(120 * aspect)))
+        pictures.append((picture_width, max(1, js_round(picture_width / aspect))))
+    rows: list[int] = []
+    row = 0
+    for picture_width, _ in pictures:
+        card = max(124, picture_width + 16)
+        if row and row + 4 + card > wrap:
+            rows.append(row)
+            row = 0
+        row += (4 if row else 0) + card
+    rows.append(row)
+    return pictures, max(rows) + 16
+
+
+def check_strip_follows_windows(session: Session) -> None:
+    """Open the strip and compare each picture's size and the strip's width with the QML's for the windows' own sizes."""
+    windows = {window["title"]: window for window in session.windows()}
+    order = ["blue", "green", "red"]
+    sizes = [(windows[name]["width"], windows[name]["height"]) for name in order]
+    pictures, strip_width = qml_strip(sizes, session.size[2])
+    _, box, _, found = open_strip(session, "strip-width")
+    release_alt(session)
+    for name, (width, height) in zip(order, pictures, strict=True):
+        left, top, right, bottom = found[name]
+        assert abs((right - left) - width) <= 1 and abs((bottom - top) - height) <= 1, (
+            f"{name}: the picture is {right - left}x{bottom - top}, the QML's is {width}x{height}"
+            f" for a window of {windows[name]['width']}x{windows[name]['height']}"
+        )
+    # The fill stops 1 px inside the strip's outline, which the host draws over the backdrop.
+    assert abs((box[2] - box[0]) - (strip_width - 2)) <= 2, (
+        f"the strip is {box[2] - box[0] + 2} px wide with the outline, the QML's is {strip_width}"
+    )
+
+
+def test_the_pictures_and_the_strip_take_their_size_from_the_windows(start):
+    """The strip's width is what the windows' aspects make it, as in the QML: 120 px tall pictures of the window's shape."""
+    check_strip_follows_windows(start())
+
+
+def test_windows_of_the_16_to_9_shape_give_pictures_of_213_by_120(start):
+    """16:9 windows (the frame the QML draws for a window that reports no size) give 213 px wide pictures and, in a wide
+    enough output, a strip of 711 px; the strip is not narrower for the windows' being a different shape."""
+    session = start(windows=())
+    for name in ("blue", "green", "red"):
+        open_window(session, name, size="640x360")
+    windows = {window["title"]: window for window in session.windows()}
+    assert [(windows[name]["width"], windows[name]["height"]) for name in ("blue", "green", "red")] == [(640, 360)] * 3
+    pictures, _ = qml_strip([(640, 360)] * 3, session.size[2])
+    assert pictures == [(213, 120)] * 3
+    check_strip_follows_windows(session)
+
+    wide, width = qml_strip([(640, 360)] * 3, 1920)
+    assert wide == [(213, 120)] * 3
+    assert width == 711, "three 16:9 cards of 229 px, 4 px apart, 8 px of padding each side"
+    _, narrow = qml_strip([(1000, 640)] * 3, 1920)
+    assert narrow == 636, "three 188 px pictures: the same windows 1000 x 640 give the narrower strip"
 
 
 def test_with_one_window_alt_tab_chooses_it(start):
