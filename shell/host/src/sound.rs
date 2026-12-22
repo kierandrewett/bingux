@@ -97,7 +97,8 @@ thread_local! {
 
 /// What a plugin keeps to show sound: dropped when its generation retires, which lets go of the meter if this plugin owns it.
 pub struct Sound {
-    inner: Rc<Inner>,
+    /// Held for its `Drop`, which lets go of the meter.
+    _inner: Rc<Inner>,
 }
 
 struct Inner {
@@ -155,7 +156,7 @@ impl Sound {
             }
         }
         inner.claim();
-        Self { inner }
+        Self { _inner: inner }
     }
 }
 
