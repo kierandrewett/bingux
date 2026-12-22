@@ -27,6 +27,7 @@ pub mod catalogue;
 pub mod desktop;
 pub mod painted;
 pub mod recipes;
+pub(crate) mod terminal;
 pub mod tokens;
 
 use freya::prelude::*;
@@ -589,6 +590,7 @@ pub(crate) fn line_border(tokens: &Tokens, line: Line) -> Border {
         Line::Outline => one(side(hair, hair, hair, hair), tokens.outline),
         Line::Edge(paint) => one(side(hair, hair, hair, hair), paint.color(tokens)),
         Line::Ring(paint) => one(side(ring, ring, ring, ring), paint.color(tokens)),
+        Line::Quote(paint) => one(side(0.0, 0.0, 0.0, 3.0), paint.color(tokens)),
         Line::Stroke(width, paint) => {
             let width = width.px();
             one(side(width, width, width, width), paint.color(tokens))

@@ -50,6 +50,7 @@ mod scope;
 mod search_input;
 mod search_preview;
 mod search_row;
+mod session;
 mod slider;
 mod spinner;
 mod state_message;
@@ -117,6 +118,15 @@ pub use search_preview::{
 };
 pub use search_row::{
     CARD_INSET, EDGE_INSET, PREVIEW_RESERVE, RowIcon, RowKind, RowPreview, SearchRow, search_row,
+};
+pub use session::{
+    AVATAR_SIZE, BarView, CLOCK_TIME, CardView, ClockFace, FIELD_HEIGHT, FIELD_WIDTH,
+    FieldBackdrop, FieldText, FieldView, LayoutChoice, LayoutView, SESSION_CARD_WIDTH, ScreenView,
+    SessionAvatar, SessionBackground, SessionBar, SessionCard, SessionClock, SessionField,
+    SessionLayoutPill, SessionLink, SessionOsd, SessionScreen, SessionScrim, initials,
+    monogram_colours, monogram_hue, pulse_opacity, session_avatar, session_background, session_bar,
+    session_card, session_clock, session_field, session_layout_pill, session_link, session_osd,
+    session_screen, session_scrim, shake_offset,
 };
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use spinner::{DeskSpinner, desk_spinner};

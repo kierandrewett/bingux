@@ -1086,6 +1086,116 @@ pub const OSD: &[Spec] = &[
     }),
 ];
 
+// ---- The lock screen ------------------------------------------------------
+
+fn lock_field(text: FieldText, enabled: bool, focused: bool) -> FieldView {
+    FieldView {
+        prompt: "Password".to_owned(),
+        text,
+        enabled,
+        focused,
+        submit_label: "Unlock".to_owned(),
+        backdrop: None,
+    }
+}
+
+/// The width the card specimens are laid out at: narrower than the 480 px the lock gives it, so the sizes show.
+const LOCK_CARD_WIDTH: f32 = 360.0;
+
+fn lock_card(status: &str, error: bool, field: FieldView, retry: bool) -> Element {
+    session_card(
+        CardView {
+            name: "Ada Lovelace".to_owned(),
+            picture: None,
+            status: status.to_owned(),
+            error,
+            field,
+            retry,
+            shakes: 0,
+        },
+        |()| {},
+        |()| {},
+    )
+    .width(LOCK_CARD_WIDTH)
+    .into_element()
+}
+
+pub const SESSION: &[Spec] = &[
+    Spec::forced(
+        "The card: a prompt, an answer being typed and a refusal",
+        || {
+            on_stage(
+                vstack(S4)
+                    .child(lock_card(
+                        "Password:",
+                        false,
+                        lock_field(FieldText::Masked(0), true, true),
+                        false,
+                    ))
+                    .child(lock_card(
+                        "Password:",
+                        false,
+                        lock_field(FieldText::Masked(9), true, true),
+                        false,
+                    ))
+                    .child(lock_card(
+                        "Authentication failed",
+                        true,
+                        lock_field(FieldText::Masked(0), false, false),
+                        true,
+                    )),
+            )
+        },
+    ),
+    Spec::forced("An answer that is shown, the clock and the avatar", || {
+        on_stage(
+            vstack(S4)
+                .child(session_field(
+                    lock_field(FieldText::Visible("123456".to_owned()), true, true),
+                    |()| {},
+                ))
+                .child(session_clock(ClockFace {
+                    date: "Sun 20 Dec".to_owned(),
+                    time: "5:44".to_owned(),
+                    period: Some("PM".to_owned()),
+                }))
+                .child(session_avatar("Ada Lovelace", None)),
+        )
+    }),
+    Spec::forced("The keyboard layout selector on the lock's bar", || {
+        let layouts = |current: Option<usize>, busy: bool| LayoutView {
+            choices: vec![
+                LayoutChoice {
+                    short: "en".to_owned(),
+                    name: "English (UK)".to_owned(),
+                },
+                LayoutChoice {
+                    short: "de".to_owned(),
+                    name: "German".to_owned(),
+                },
+            ],
+            current,
+            busy,
+            error: None,
+            cycling: None,
+        };
+        on_stage(
+            hstack(S4)
+                .child(session_layout_pill(layouts(Some(0), false), |_| {}, |_| {}))
+                .child(session_layout_pill(layouts(Some(1), false), |_| {}, |_| {}))
+                .child(session_layout_pill(layouts(None, true), |_| {}, |_| {})),
+        )
+    }),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(lock_card(
+            "Password:",
+            false,
+            lock_field(FieldText::Masked(4), true, true),
+            false,
+        ))
+    }),
+];
+
 // ---- Menus ----------------------------------------------------------------
 
 /// A tray item's menu: plain rows, a ticked one, a submenu, a disabled one, two separators.

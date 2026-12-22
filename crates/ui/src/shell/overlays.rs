@@ -14,7 +14,7 @@ use freya_core::current_context::CurrentContext;
 
 use crate::component::ComponentName;
 use crate::desktop::menu::{DeskMenuLayer, DeskMenuOpen, DeskNav};
-use crate::desktop::{DeskMenu, DeskMenuAt};
+use crate::desktop::{AnchorRect, DeskMenu, DeskMenuAt, TooltipBubble};
 use crate::focus::owner::{OverlayPhase, Restore, keeps_focus, restore_on_close};
 use crate::motion::use_presence;
 use crate::nav::try_router;
@@ -110,6 +110,9 @@ pub struct Overlays {
     /// The shell's menu ([`crate::desktop::desk_menu`]) and where its keyboard is.
     desk_menu: State<Option<DeskMenuOpen>>,
     desk_closing: State<bool>,
+    /// The shell's hover tooltip ([`crate::desktop::tooltip_bubble`]) and when the last one went.
+    desk_tip: State<Option<(AnchorRect, TooltipBubble)>>,
+    desk_tip_hid: State<Option<Instant>>,
     pub(crate) desk_nav: State<DeskNav>,
     /// The focus node of the shell's open menu: the opener keeps the keyboard for it.
     pub(crate) desk_panel: AccessibilityId,
@@ -139,6 +142,8 @@ impl Overlays {
             menu_page: State::create_in_scope(None, scope),
             desk_menu: State::create_in_scope(None, scope),
             desk_closing: State::create_in_scope(false, scope),
+            desk_tip: State::create_in_scope(None, scope),
+            desk_tip_hid: State::create_in_scope(None, scope),
             desk_nav: State::create_in_scope(DeskNav::default(), scope),
             desk_panel: AccessibilityId::new_unique(),
             toasts: State::create_in_scope(Vec::new(), scope),
@@ -243,6 +248,30 @@ impl Overlays {
         self.desk_closing.set(false);
         self.desk_nav.set(DeskNav::opening(&menu));
         self.desk_menu.set(Some(DeskMenuOpen { at, menu }));
+    }
+
+    /// Shows `bubble` under `anchor`, a control's box in this window's coordinates, centred on it, 8 px below it and kept 8 px
+    /// from the window's edges. When it shows is the caller's: after 500 ms of rest, or at once when
+    /// [`Overlays::desk_tip_warm`] says another has just been up.
+    pub fn show_desk_tip(mut self, anchor: AnchorRect, bubble: TooltipBubble) {
+        self.desk_tip.set(Some((anchor, bubble)));
+    }
+
+    /// Takes the shell's tooltip down and starts the cooldown in which the next opens at once.
+    pub fn hide_desk_tip(mut self) {
+        if self.desk_tip.peek().is_some() {
+            self.desk_tip.set(None);
+            self.desk_tip_hid.set(Some(Instant::now()));
+        }
+    }
+
+    /// Whether a tooltip opens at once: one is up, or went within the last second.
+    pub fn desk_tip_warm(self) -> bool {
+        self.desk_tip.peek().is_some()
+            || self
+                .desk_tip_hid
+                .peek()
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(Desk::TOOLTIP_COOLDOWN_MS))
     }
 
     /// Closes the shell's menu: it fades out, then is gone.
@@ -537,6 +566,7 @@ impl Component for OverlayLayers {
         let menu_closing = *overlays.menu_closing.read();
         let desk = overlays.desk_menu.read().clone();
         let desk_closing = *overlays.desk_closing.read();
+        let tip = overlays.desk_tip.read().clone();
 
         rect()
             .position(Position::new_absolute().top(0.0).left(0.0))
@@ -566,6 +596,38 @@ impl Component for OverlayLayers {
                 closing: desk_closing,
                 layer: stack.menu_layer(over_dialog),
             }))
+            .maybe_child(tip.map(|(anchor, bubble)| DeskTipLayer {
+                anchor,
+                bubble,
+                layer: stack.menu_layer(false),
+            }))
+    }
+}
+
+/// The shell's hover tooltip: the bubble under its control, placed once it has a size (`BarTooltip.qml`).
+#[derive(PartialEq)]
+struct DeskTipLayer {
+    anchor: AnchorRect,
+    bubble: TooltipBubble,
+    layer: Layer,
+}
+
+impl Component for DeskTipLayer {
+    fn render(&self) -> impl IntoElement {
+        let mut size = use_state(|| None::<(f32, f32)>);
+        let surface = crate::surface::window_size();
+        let (x, y) = size().map_or((0.0, 0.0), |size| {
+            self.anchor
+                .tooltip_position(size, (surface.width, surface.height))
+        });
+        rect()
+            .position(Position::new_absolute().top(y).left(x))
+            .layer(self.layer)
+            .opacity(if size().is_some() { 1.0 } else { 0.0 })
+            .on_sized(move |event: Event<SizedEventData>| {
+                size.set_if_modified(Some((event.area.width(), event.area.height())));
+            })
+            .child(self.bubble.clone())
     }
 }
 

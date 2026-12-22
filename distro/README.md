@@ -89,8 +89,8 @@ QEMU runs of the tests below):
 - The `bingux-os` package holds everything that makes this Bingux OS rather
   than Arch with two extra packages, and it is the same package the installer
   puts on disk, so the live image and an installed system do not drift apart:
-  the greetd configuration, the `init.lua` in `/etc/skel` that loads
-  `/usr/share/gnoblin/conf.d/*.lua` and the user's own `conf.d/`, the
+  the greetd configuration, the `config.kdl` in `/etc/skel` that includes
+  `/usr/share/gnoblin/conf.d/*.kdl` and the user's own `conf.d/`, the
   default wallpaper (generated at build time, so no picture is checked in)
   with a gsettings override that selects it, the repository configuration, and
   an install hook that enables greetd, NetworkManager and the global
@@ -201,9 +201,8 @@ tests/distro-branding.py [--iso ISO] [--root DIR]   # no "Arch" in names the use
 
 Screenshots for the docs come from `tests/installer-shots.py` (written to
 `build/installer-shots`, or `BINGUX_INSTALLER_SHOTS`), `tests/greeter-ui.py`
-(`build/kiosk-shots`, or `BINGUX_GREETER_SHOTS`) and `tests/lock-ui.py`
-(`BINGUX_LOCK_SHOT`). Convert the PNGs to webp before committing them under
-`docs/images/`.
+(`build/kiosk-shots`, or `BINGUX_GREETER_SHOTS`). Convert the PNGs to webp before
+committing them under `docs/images/`.
 
 Both start QEMU headless (KVM when `/dev/kvm` is writable), press keys and
 take screenshots through the QEMU monitor, and write their results to

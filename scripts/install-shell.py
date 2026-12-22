@@ -338,6 +338,10 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             # The file names the packaged locations: the plugin libraries and the programs Gnoblin starts. GDM does not
             # necessarily include the user's command-link folder in PATH, so this install's own paths are written in.
             generated = path.read_text()
+            # The `prefix` of the blocks of plugins that start programs: this install's own, written as the setting says.
+            generated = re.sub(
+                r'(?m)^(\s+prefix )"/usr"$', lambda match: match.group(1) + json.dumps(str(prefix)), generated
+            )
             generated = generated.replace("/usr/lib/bingux/plugins/", str(plugin_dir(qml)) + "/")
             generated = generated.replace("/usr/libexec/bingux/", str(prefix / "libexec/bingux") + "/")
             generated = generated.replace("/usr/bin/", str(prefix / "bin") + "/")

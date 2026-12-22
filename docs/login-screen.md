@@ -8,7 +8,7 @@ no greeter account.
 Bingux OS ships its own login screen, `bingux-greeter`. It is a greetd greeter:
 greetd owns the PAM conversation and the privileged session start, Gnoblin in
 greeter mode (`gnoblin --greeter`) is the compositor it runs on, and the greeter
-is a Quickshell client built on the same `SessionScreen` as the lock screen.
+is a Quickshell client (`GreeterShell.qml`).
 
 ```mermaid
 sequenceDiagram
@@ -123,11 +123,11 @@ is removed. The packaged default wallpaper gets the same treatment at build
 time: `bingux-session blur-wallpaper` writes `default-blur.jpg` beside
 `default.jpg`, and firstboot installs it for the live account as `wallpaper-blur`.
 
-A new account's first session has no snapshot yet. Its compositor paints the
-packaged `default-blur.jpg` from the skel drop-in (`bingux-background.lua`),
-which `useradd -m` copies into the account at creation, instead of Gnoblin's
-grey. The export replaces that drop-in during the session, and the change
-applies from the next login.
+A new account's first session has no snapshot yet. The skel `config.kdl` carries no background:
+Gnoblin's `config.kdl` has no setting for the compositor's background picture (a Gnoblin gap), so
+the compositor's first frame is Gnoblin's own colour until the `wallpaper` plugin draws the
+account's picture (`desktop.wallpaper`, else the GNOME background setting the package's gsettings
+override points at the packaged default).
 
 ### Remembered choice
 
@@ -155,21 +155,17 @@ the dim overlay lifts and the wallpaper pushes in. Only then does the greeter
 call `Greetd.launch`, after `bingux-session remember` has returned. greetd
 ends the greeter session and starts Gnoblin for the user.
 
-Neither compositor shows black in between:
+The greeter's compositor shows no black between the greeter and its client. The user's compositor does show Gnoblin's own colour between the login and the wallpaper plugin's first picture (a Gnoblin gap, below):
 
 - The greeter's compositor paints the remembered account's wallpaper as its
   `compositor.background`. `bingux-greeter-session` asks
   `bingux-session greeter-background` for that Lua, writes it after a
   `gnoblin.load` of the packaged greeter configuration into the greeter
   account's runtime directory, and passes the file to `gnoblin --greeter`.
-- The user's compositor paints the greeter's blurred copy from
-  `~/.config/gnoblin/conf.d/bingux-background.lua`. `bingux-session export`
-  writes that drop-in during the session (`bingux-greeter-export.service`, a
-  user unit started by `bingux.target`). It names the blurred twin beside the
-  account's snapshot, so the next login's compositor paints the picture the
-  greeter showed. The installer's `init.lua` loads `conf.d/**/*.lua`.
-- The desktop wallpaper then fades in sharp over that frame once it is ready.
-  The frame never goes black and the picture does not move.
+- The user's compositor cannot paint the greeter's blurred copy first: `config.kdl` has no compositor background setting.
+  `bingux-session export` still writes `~/.config/gnoblin/conf.d/bingux-background.lua`, which Gnoblin does not read. The file goes
+  when Gnoblin has the setting and the export writes it into `config.kdl`.
+- The desktop wallpaper fades in sharp once the `wallpaper` plugin is ready.
 
 What remains is the modeset between the two compositors, which is the
 kernel's and the display's, not the shell's.
@@ -196,14 +192,14 @@ would start the user desktop helpers for it. The search, status, portal and
 wallpaper-export units carry `ConditionUser=!greeter` and `ConditionUser=!greetd`
 so they start only for real users. The greeter's Gnoblin autostart already runs
 the status service. The greeter's shell does not start the gsettings readers in
-`Theme.qml`: they run only in the desktop and lock shells. `bingux-os` ships
+`Theme.qml`: they run only in the desktop shell. `bingux-os` ships
 `greetd.service.d/plymouth.conf`, which orders greetd after
 `plymouth-quit-wait.service`, so the greeter takes the display once the splash
 releases it. The GRUB menu waits 5 seconds (`distro/profile/grub`).
 
 ## Testing
 
-`make check-session` runs both screens in headless Sway:
+`make check-session` runs the login screens in headless Sway:
 
 - `tests/greeter-ui.py` speaks greetd's IPC from a fake server, rejects one
   password, accepts the next and checks the `start_session` command and
@@ -213,8 +209,6 @@ releases it. The GRUB menu waits 5 seconds (`distro/profile/grub`).
   failure state;
   `BINGUX_GREETER_WALLPAPER=/path.jpg` uses a real wallpaper;
   `BINGUX_SOFTWARE_RENDERING=0` renders blur and shadows.
-- `tests/lock-ui.py` does the same for the lock screen through
-  `ext-session-lock-v1`.
 
 `tests/session-context.test.py` keeps the widget contexts and the capability
 gate explicit.

@@ -80,8 +80,10 @@ def start(stack: Stack, out: Path, renderer: str, scale: float, name: str, schem
     loop.chmod(loop.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     for window, rgb in COLOURS.items():
         (session.root / "tmp" / f"colour-{window}").write_text("%d;%d;%d" % rgb)
+        # 16:9, the frame the QML draws for a window that reports no size: the strip's width follows the windows' aspect
+        # (`WindowSwitcher.qml:245-252`), so windows of another shape make another width.
         session.launch(
-            ["foot", "-T", window, "-a", window, "-w", "1000x640", "sh", "/tmp/bin/colour-loop", window], title=window
+            ["foot", "-T", window, "-a", window, "-w", "1280x720", "sh", "/tmp/bin/colour-loop", window], title=window
         )
         session.wait_until(
             lambda w=window: next((x for x in session.windows() if x["title"] == w and x.get("focused")), None),

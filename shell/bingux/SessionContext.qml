@@ -3,7 +3,7 @@ import QtQuick
 import Quickshell
 
 // Which kind of session this Quickshell process serves. The desktop shell
-// leaves it at "desktop"; LockShell sets "locked", GreeterShell sets
+// leaves it at "desktop"; a lock host sets "locked", GreeterShell sets
 // "greeter" and a kiosk host sets "kiosk" before any widget loads. Widget
 // tables and SessionServices read it to decide what may appear and what may
 // act.

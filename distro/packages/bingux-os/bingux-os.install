@@ -22,16 +22,16 @@ install_repository() {
 # seeds its own example, which does not load the Bingux drop-ins, and the
 # session shows no shell.
 seed_existing_accounts() {
-    local skel=/etc/skel/.config/gnoblin/init.lua name uid gid home existing
+    local skel=/etc/skel/.config/gnoblin/config.kdl name uid gid home existing
     while IFS=: read -r name _ uid gid _ home _; do
         { [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ -d "$home" ]; } 2>/dev/null || continue
         existing=
-        for file in init.lua gnoblin.toml gnoblin.conf; do
+        for file in config.kdl init.lua gnoblin.toml gnoblin.conf; do
             [ -e "$home/.config/gnoblin/$file" ] && existing=1
         done
         [ -z "$existing" ] || continue
         install -d -o "$uid" -g "$gid" -m 755 "$home/.config" "$home/.config/gnoblin"
-        install -o "$uid" -g "$gid" -m 644 "$skel" "$home/.config/gnoblin/init.lua"
+        install -o "$uid" -g "$gid" -m 644 "$skel" "$home/.config/gnoblin/config.kdl"
     done </etc/passwd
 }
 

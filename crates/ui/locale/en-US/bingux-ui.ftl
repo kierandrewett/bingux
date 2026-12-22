@@ -2507,3 +2507,146 @@ ui-osd-unavailable = { $action } unavailable
 ui-osd-muted = Muted
 # The level of the on-screen display. $value (Integer) - the level in percent; it can pass 100.
 ui-osd-percent = { NUMBER($value, useGrouping: "false") }%
+
+# The note editor: the slash menu, the context menu and the text around them.
+
+ui-notes-command-plain = Text
+ui-notes-command-plain-hint = Start a plain paragraph
+ui-notes-command-plain-aliases = text plain paragraph
+ui-notes-command-heading1 = Heading 1
+ui-notes-command-heading1-hint = Large heading
+ui-notes-command-heading1-aliases = h1 # heading
+ui-notes-command-heading1-glyph = H1
+ui-notes-command-heading2 = Heading 2
+ui-notes-command-heading2-hint = Medium heading
+ui-notes-command-heading2-aliases = h2 ## heading
+ui-notes-command-heading2-glyph = H2
+ui-notes-command-heading3 = Heading 3
+ui-notes-command-heading3-hint = Small heading
+ui-notes-command-heading3-aliases = h3 ### heading
+ui-notes-command-heading3-glyph = H3
+ui-notes-command-bullet = Bulleted list
+ui-notes-command-bullet-hint = A list with bullet points
+ui-notes-command-bullet-aliases = bullet list unordered
+ui-notes-command-numbered = Numbered list
+ui-notes-command-numbered-hint = A list with numbered steps
+ui-notes-command-numbered-aliases = num numbered list ordered
+ui-notes-command-todo = To-do list
+ui-notes-command-todo-hint = A checklist for tasks
+ui-notes-command-todo-aliases = todo to-do checkbox task checklist
+ui-notes-command-table = Table
+ui-notes-command-table-hint = Two columns with editable cells
+ui-notes-command-table-aliases = table columns rows grid
+ui-notes-command-quote = Quote
+ui-notes-command-quote-hint = Set a quotation apart
+ui-notes-command-quote-aliases = quote blockquote
+ui-notes-command-divider = Divider
+ui-notes-command-divider-hint = Separate sections with a line
+ui-notes-command-divider-aliases = div divider separator horizontal rule
+ui-notes-command-code = Code block
+ui-notes-command-code-hint = Keep code and spacing literal
+ui-notes-command-code-aliases = code fenced preformatted
+ui-notes-command-bold = Bold
+ui-notes-command-bold-hint = Write bold text
+ui-notes-command-bold-aliases = bold strong
+ui-notes-command-italic = Italic
+ui-notes-command-italic-hint = Write italic text
+ui-notes-command-italic-aliases = italic italics emphasis
+ui-notes-command-strikeout = Strikethrough
+ui-notes-command-strikeout-hint = Cross out text
+ui-notes-command-strikeout-aliases = strike strikethrough strikeout
+ui-notes-command-inline-code = Inline code
+ui-notes-command-inline-code-hint = Code within a sentence
+ui-notes-command-inline-code-aliases = inline code monospace
+ui-notes-command-link = Link
+ui-notes-command-link-hint = Insert and edit a Markdown link
+ui-notes-command-link-aliases = link url web bookmark book
+ui-notes-command-image = Image
+ui-notes-command-image-hint = Insert a Markdown image URL or file path
+ui-notes-command-image-aliases = image picture photo
+ui-notes-command-date = Date
+ui-notes-command-date-hint = Insert today's date
+ui-notes-command-date-aliases = date today timestamp
+ui-notes-command-duplicate = Duplicate block
+ui-notes-command-duplicate-hint = Copy the current paragraph below it
+ui-notes-command-duplicate-aliases = duplicate copy block
+ui-notes-command-delete = Delete block
+ui-notes-command-delete-hint = Remove the current paragraph
+ui-notes-command-delete-aliases = delete remove block
+ui-notes-command-heading4 = Heading 4
+ui-notes-command-heading4-hint = Fourth-level heading
+ui-notes-command-heading4-aliases = h4 #### heading
+ui-notes-command-heading4-glyph = H4
+ui-notes-command-heading5 = Heading 5
+ui-notes-command-heading5-hint = Fifth-level heading
+ui-notes-command-heading5-aliases = h5 ##### heading
+ui-notes-command-heading5-glyph = H5
+ui-notes-command-heading6 = Heading 6
+ui-notes-command-heading6-hint = Sixth-level heading
+ui-notes-command-heading6-aliases = h6 ###### heading
+ui-notes-command-heading6-glyph = H6
+
+ui-notes-menu-undo = Undo
+ui-notes-menu-redo = Redo
+ui-notes-menu-cut = Cut
+ui-notes-menu-copy = Copy
+ui-notes-menu-paste = Paste
+ui-notes-menu-select-all = Select all
+ui-notes-menu-bold = Bold
+ui-notes-menu-italic = Italic
+ui-notes-menu-strikethrough = Strikethrough
+ui-notes-menu-heading = Heading
+ui-notes-menu-bulleted-list = Bulleted list
+ui-notes-menu-numbered-list = Numbered list
+ui-notes-menu-quote = Quote
+ui-notes-menu-code-block = Code block
+ui-notes-menu-plain-text = Plain text
+ui-notes-menu-back = Back
+ui-notes-menu-heading-1 = Heading 1
+ui-notes-menu-heading-2 = Heading 2
+ui-notes-menu-heading-3 = Heading 3
+ui-notes-menu-heading-4 = Heading 4
+ui-notes-menu-heading-5 = Heading 5
+ui-notes-menu-heading-6 = Heading 6
+
+ui-notes-slash-title = Insert a block or style
+# $query (String) - what was typed after the slash
+ui-notes-slash-title-query = Insert /{ $query }
+ui-notes-slash-empty = No matching commands
+ui-notes-slash-footer = ↑↓ Choose   Enter Insert   Esc Close
+
+# The terminal: why a program could not be started. $error is the system's own words.
+ui-terminal-no-pty = No pseudo-terminal: { $error }
+ui-terminal-no-start = { $program }: { $error }
+ui-terminal-no-channel = The terminal has no channel to the program: { $error }
+ui-terminal-no-thread-program = No thread for the program: { $error }
+ui-terminal-no-thread-session = No thread for the terminal: { $error }
+
+# What a command inserts for the person to replace: a styled span, a link and an image written in Markdown, a table's columns.
+ui-notes-insert-bold = Bold text
+ui-notes-insert-italic = Italic text
+ui-notes-insert-strike = Text
+ui-notes-insert-code = code
+ui-notes-insert-link = [Link text](https://example.com)
+ui-notes-insert-image = ![Image description](file:///path/to/image.png)
+# $number (Number) - the column's place, from 1
+ui-notes-insert-column = Column { $number }
+
+## The lock screen
+
+# The link under a refused password that asks for the password again.
+ui-session-try-again = Try again
+# Title of the menu of keyboard layouts, and the name of that menu for assistive technology.
+ui-session-layout-heading = Keyboard layout
+# Spoken name of the keyboard layout selector in the lock screen's bar. $name (Text) - the layout in use, such as "English (UK)".
+ui-session-layout-pill = Keyboard layout { $name }
+# Spoken name of the keyboard layout selector when the compositor reports no layout.
+ui-session-layout-pill-none = Keyboard layout unavailable
+# Tooltip of the keyboard layout selector when the compositor reports no layout.
+ui-session-layout-unavailable = Language unavailable
+# The second line of the keyboard layout selector's tooltip.
+ui-session-layout-hint = Super + Space to switch
+# Spoken name of the notification bell in the lock screen's bar, which does nothing while the session is locked.
+ui-session-bar-notifications = Notifications
+# Spoken name of the search button in the lock screen's bar, which is disabled while the session is locked.
+ui-session-bar-search = Search

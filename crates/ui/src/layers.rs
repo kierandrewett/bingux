@@ -78,6 +78,21 @@ pub(crate) const SLIDE_CONTROLS: i16 = 2600;
 /// The shield that takes the touch while a back drag runs.
 pub(crate) const BACK_SHIELD: i16 = 3000;
 
+// The lock screen. Its parts sit in the window host's box, whose own fill is painted by its layer and so before anything a
+// negative layer holds: a backdrop on a negative layer would be behind that fill. Each part that must be over another goes
+// up instead, a step wider than the deepest thing the one below it holds (a wallpaper is an image in nested boxes), so
+// nothing of the lower part, however deep, is painted over the higher.
+/// The scrim over the wallpaper of a lock screen's background.
+pub(crate) const LOCK_SCRIM: i16 = 8;
+/// The clock and the account card, over the background and its scrim.
+pub(crate) const LOCK_CONTENT: i16 = 16;
+/// The bar across the top of a lock screen, over its content.
+pub(crate) const LOCK_BAR: i16 = 32;
+/// The volume card over a lock screen: over everything it holds.
+pub(crate) const LOCK_OVERLAY: i16 = 48;
+/// The glass, the text, the caret and the arrow of the lock's field, over the wallpaper it blurs.
+pub(crate) const FIELD_FRONT: i16 = 8;
+
 // Overlay levels, lowest first (`Layer::OverlayLevel`).
 /// A menu, dropdown list or popover drawn in its window.
 pub(crate) const LEVEL_MENU: u8 = 8;

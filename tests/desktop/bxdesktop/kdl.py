@@ -68,10 +68,16 @@ class SessionConfig:
     renderer: str = "software"  # compositor.renderer: software, gles or vulkan
     plugins: tuple[Block, ...] = ()
     blocks: tuple[Block, ...] = field(default=())
+    # Files a package installs into `share/gnoblin/conf.d`: copied to the session's `conf.d` and read with an `include` first, as
+    # a session's config.kdl reads them, so a line of the file's own after the include wins.
+    drop_ins: tuple[Path, ...] = ()
 
     def render(self) -> str:
         compositor = Block("compositor", (("renderer", self.renderer),))
-        out = ["// Written by tests/desktop: what this test session runs, and nothing else.", *compositor.lines()]
+        out = ["// Written by tests/desktop: what this test session runs, and nothing else."]
+        if self.drop_ins:
+            out.append('include "conf.d/*.kdl"')
+        out += compositor.lines()
         for block in (*self.plugins, *self.blocks):
             out += block.lines()
         return "\n".join(out) + "\n"

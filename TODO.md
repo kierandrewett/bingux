@@ -31,8 +31,18 @@ work belongs in Git history and does not stay here as a second changelog.
       (`tests/distro-boot.py`), with Gnoblin `a05f29ae`, `2317ff42` and
       `4f33ee52` (frame callbacks, lock surface paint, commits after the lock
       surface is gone). Not tried on real hardware.
-- [ ] Lock on idle timeout and on logind `Lock` (lid close, suspend). Both
-      reach Gnoblin as the same lock request; only the idle policy is missing.
+- [x] `bingux-statusd` answers logind's lock request (`lock_requested`) and the sleep that logind announces (`before_sleep`) by
+      following `gnoblinctl --json session watch` (the event name it waited for before did not exist).
+- [ ] **Needs the owner.** `gnoblinctl lock`, `org.freedesktop.ScreenSaver.Lock` and the `idle` plugin's `lock-after` take a lock of
+      the compositor's own (`run_lock_calls`, locker `internal`) and send the session no signal. `bingux-lock` cannot take that
+      lock over: the compositor refuses its request with `already-locked` (the session log of
+      `test_a_logind_lock_request_starts_the_lock_program_through_statusd` before `idle { lock-on-request false }` shows
+      `the request was refused ... reason="already-locked"`). With `lock-screen false` that cover has no prompt. Until this is
+      decided, an idle timeout (`lock-after`) leaves a blank cover that nothing can unlock, so no `lock-after` may be set.
+      Options: (a) a Gnoblin setting that starts a configured locker for internal lock requests; (b) a Bingux idle timer in
+      `bingux-statusd` (`ext-idle-notify-v1` and the Power page's `lock-delay`) with the plugin's `lock-after` unused.
+      The idle scenario in `tests/desktop/session/test_lock.py` fails until one exists.
+      Before sleep, statusd starts the program but does not hold the sleep until the lock is up (`delay_sleep` is a plugin call).
 - [ ] Adopt `StatusBar` in the desktop top bar, greeter, lock and kiosk; the component exists and `tests/status-bar-parity.py` matches the desktop top bar.
 - [ ] Let the locked `StatusBar` show the user's own extensions once an extension
       capability contract exists; today `contexts` is recorded only.
@@ -309,7 +319,6 @@ Results: `tests/distro-install.py` uefi-luks 24/24, uefi 23/23, bios 24/24; `tes
       Run `QML_IMPORT_PATH=build/qml QS_TEST_BIN=build/bingux-shell/quickshell/src/bingux-shell python3 tests/desktop-baseline.py`; add `--update` to
       regenerate the references after an intended visual change.
 - [ ] `tests/desktop-baseline.py` top-bar drift (542 px, 1.32%) fails on HEAD too; the reference is stale or the readout is not masked. Pre-existing.
-- [ ] `tests/lock-ui.py` volume-key step can fail headless (pipewire Errno 112); it passed on HEAD and on the tree when re-run.
 
 ## Extensions
 

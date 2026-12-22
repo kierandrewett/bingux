@@ -154,6 +154,8 @@ fn text(args: &[Val], at: usize) -> Option<&str> {
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    // The preview worker is made below, before `start`: the install it is found from must be known first.
+    bingux_shell_host::install::init(g);
     let block = g.config()?;
     let mut config = Config {
         bar_height: f64::from(whole(&block, "bar-height", 32)),

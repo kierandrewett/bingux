@@ -58,26 +58,39 @@ fn ui_modifiers(modifiers: Modifiers) -> UiModifiers {
     }
 }
 
-/// How much of a shadow token's opacity the compositor's node shadow needs to look like the QML's `RectangularShadow`
-/// (`PopupShadow.qml`) for the same layer. The two renderers read the same numbers differently: the node shadow is stronger and
-/// wider than Qt's, so a layer taken as listed draws too dark and too far out.
+/// What the compositor's node shadow needs to look like the QML's `RectangularShadow` (`PopupShadow.qml`) for the same layer.
 ///
-/// Measured on a gles session with the reference wallpaper: the luminance profile under the empty search card's bottom edge, 4 to 95
-/// px out, against the reference session's (the backdrop is 36). The layers as listed gave a squared error of 626 (11 at the edge,
-/// the reference 18); opacity x 0.55 with blur x 0.6 gave 15.7, and the other pairs of a sweep gave 18 to 55 or worse.
-pub const SHADOW_OPACITY: f32 = 0.55;
-/// How much of a shadow token's blur radius the node shadow takes: see [`SHADOW_OPACITY`].
-pub const SHADOW_BLUR: f64 = 0.6;
+/// The two draw different curves. Qt's shader (`rectangularshadow.frag`, `QQuickRectangularShadowPrivate::updateSizeProperties`)
+/// casts the shadow from the item's rectangle grown by `spread - 0.8 x blur` (it shrinks as the blur grows, so the blur reaches
+/// inwards too), and falls off over `2.1 x blur + 1` px as `(1 - smoothstep)^2`, clipped at `blur + spread` px from the item. The
+/// node shadow casts from the rectangle grown by `spread`, falls off over `blur` px as `1 - smoothstep` and is opaque at its edge.
+/// A layer taken as listed therefore draws too dark and too far out, and a single scale of one number does not fit it.
+///
+/// The three constants map a token layer to the node's parameters so that, for the three layers of `POPUP_SHADOW`, the node's
+/// profile follows Qt's analytic one to within 0.03 in transmitted light at every distance from the card on its bottom, top and
+/// sides (`the_node_shadow_follows_qts_profile_at_every_distance`, which holds the model). They were fitted to that model, not to a
+/// capture, so they hold for every card whatever its size. The pair they replace (opacity x 0.55, blur x 0.6) was fitted to
+/// the luminance profile under one card with its wallpaper gradient in it, and is up to 0.16 of the light off Qt's profile
+/// elsewhere.
+///
+/// How much of a token layer's opacity the node shadow takes.
+pub const SHADOW_OPACITY: f32 = 0.83;
+/// How much of a token layer's blur radius the node shadow takes: see [`SHADOW_OPACITY`].
+pub const SHADOW_BLUR: f64 = 1.36;
+/// How much of a token layer's blur radius the node shadow's spread is lowered by: see [`SHADOW_OPACITY`]. It stays under
+/// 0.8 (Qt's own shrink) so that the shadow's shape, the card shrunk by this on every side, stays a rectangle for the shortest
+/// card that takes the token (the empty search card, 64 px): a spread of -30 leaves 4 px.
+pub const SHADOW_SHRINK: f64 = 0.59;
 
 /// The node shadow that draws a shadow token's layer as the QML does: the one place the host turns a token (`POPUP_SHADOW`, the
 /// layers of `PopupShadow.qml`) into the compositor's parameters, so every surface that takes its shadow from the token gets the
-/// conversion ([`SHADOW_OPACITY`], [`SHADOW_BLUR`]) and none repeats it. Offsets and spread are the same in both renderers.
+/// conversion ([`SHADOW_OPACITY`], [`SHADOW_BLUR`], [`SHADOW_SHRINK`]) and none repeats it. Offsets are the same in both renderers.
 pub fn token_shadow(layer: &bingux_ui::style::desktop::ShadowLayer) -> Shadow {
     Shadow {
         offset_x: f64::from(layer.x),
         offset_y: f64::from(layer.y),
         blur: f64::from(layer.blur) * SHADOW_BLUR,
-        spread: f64::from(layer.spread),
+        spread: f64::from(layer.spread) - f64::from(layer.blur) * SHADOW_SHRINK,
         colour: Rgba::new(
             0,
             0,
@@ -985,16 +998,80 @@ mod tests {
     fn a_shadow_token_layer_is_drawn_at_the_strength_qt_draws_it() {
         // `POPUP_SHADOW`'s first layer: 0, 18, blur 64, spread 8, opacity 0.38.
         let shadow = token_shadow(&POPUP_SHADOW[0]);
-        assert_eq!(
-            (shadow.offset_x, shadow.offset_y, shadow.spread),
-            (0.0, 18.0, 8.0)
-        );
+        assert_eq!((shadow.offset_x, shadow.offset_y), (0.0, 18.0));
         assert!(
             (shadow.blur - 64.0 * SHADOW_BLUR).abs() < 1e-9,
             "the blur is scaled: {shadow:?}"
         );
-        assert_eq!(shadow.colour, Rgba::new(0, 0, 0, 53), "0.38 x 0.55 of 255");
+        assert!(
+            (shadow.spread - (8.0 - 64.0 * SHADOW_SHRINK)).abs() < 1e-9,
+            "the spread is lowered by the shrink Qt's shader applies: {shadow:?}"
+        );
+        assert_eq!(shadow.colour, Rgba::new(0, 0, 0, 80), "0.38 x 0.83 of 255");
         assert!(!shadow.inset);
+    }
+
+    /// `smoothstep(0, edge, x)`.
+    fn smoothstep(edge: f64, x: f64) -> f64 {
+        let t = (x / edge).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    /// The share of light that gets through the token's shadow `d` px beyond the card's edge, on the card's bottom (`side` 1),
+    /// top (-1) or side (0), as Qt's `RectangularShadow` draws it: each layer casts from the rectangle grown by
+    /// `spread - 0.8 x blur`, moved by the layer's offset, falls off over `2.1 x blur + 1` px as `(1 - smoothstep)^2` and ends
+    /// `blur + spread` px from the item (`rectangularshadow.frag`, `QQuickRectangularShadowPrivate::updateSizeProperties`).
+    fn qt_transmitted(d: f64, side: f64) -> f64 {
+        POPUP_SHADOW.iter().fold(1.0, |light, layer| {
+            let (blur, spread) = (f64::from(layer.blur), f64::from(layer.spread));
+            let shift = side * f64::from(layer.y);
+            if d > blur + spread + shift {
+                return light;
+            }
+            let covered = 1.0 - smoothstep(2.1 * blur + 1.0, d - shift - (spread - 0.8 * blur));
+            light * (1.0 - f64::from(layer.opacity) * covered * covered)
+        })
+    }
+
+    /// The same for the node shadows `shadows`: each casts from the rectangle grown by its spread, moved by its offset, and falls
+    /// off over its blur as `1 - smoothstep`.
+    fn node_transmitted(shadows: &[Shadow], d: f64, side: f64) -> f64 {
+        shadows.iter().fold(1.0, |light, shadow| {
+            let covered = 1.0 - smoothstep(shadow.blur, d - side * shadow.offset_y - shadow.spread);
+            light * (1.0 - f64::from(shadow.colour.a) / 255.0 * covered)
+        })
+    }
+
+    #[test]
+    fn the_node_shadow_follows_qts_profile_at_every_distance() {
+        let tokens = dark_tokens(false);
+        for chrome in [PopupChrome::of(&tokens), PopupChrome::overlay(&tokens)] {
+            let shadows = chrome_look(&chrome).shadows;
+            for (name, side) in [("below", 1.0), ("above", -1.0), ("beside", 0.0)] {
+                let worst = (0..=110)
+                    .map(|d| {
+                        let d = f64::from(d);
+                        (node_transmitted(&shadows, d, side) - qt_transmitted(d, side)).abs()
+                    })
+                    .fold(0.0, f64::max);
+                assert!(
+                    worst < 0.03,
+                    "the node shadow {name} the card is {worst} of the light off Qt's"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_node_shadow_keeps_its_shape_for_the_shortest_card_that_takes_the_token() {
+        // The node clamps the shape it casts from to a pixel: a card shorter than twice the spread's shrink would cast from a
+        // line, not a rectangle. The empty search card is 64 px high.
+        for shadow in chrome_look(&PopupChrome::of(&dark_tokens(false))).shadows {
+            assert!(
+                64.0 + 2.0 * shadow.spread >= 1.0,
+                "a 64 px card still has a shape under {shadow:?}"
+            );
+        }
     }
 
     #[test]

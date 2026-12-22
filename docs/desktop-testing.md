@@ -558,3 +558,46 @@ Gnoblin, no patched Quickshell, and on Ubuntu 24.04 block the unprivileged user 
 What has been run: the commands of `lint` (with `--from-ref origin/main --to-ref HEAD`) and `static`, locally, and
 the workflow file through `actionlint`. What has not: any job on a GitHub runner, the `snapshot` job's package list,
 and the `desktop` job. `act` is not installed on the machine that wrote this.
+
+## The lock screen test
+
+`shell/lock` is the lock program (design/shell.md, "Decisions"). Its session test starts a headless Gnoblin with its own lock
+screen off (`lock-screen false`), so that the program is the one that draws, and drives it with the virtual keyboard:
+
+```sh
+GNOBLIN_PREFIX=PREFIX tests/desktop/lock-session.sh [--renderer gles]
+```
+
+The script builds `bingux-lock` with `--features test-pam-dir`, which makes the program read its PAM services from the
+directory named by `BINGUX_LOCK_TEST_PAM_DIR`, and compiles `tests/desktop/lock/pam_bxtest.c`, a scripted PAM module with no
+PAM headers: it knows a test credential made for the run, can ask for a one-time code with the answer shown, says messages,
+counts refusals to `PAM_MAXTRIES`, and stands in for a finger with a file. No account of the machine and no real password
+takes part. The program people run is built without that feature, so the environment cannot choose the stack that decides
+who may unlock.
+
+Every scenario runs in a Gnoblin session of its own (`start_lock` in `tests/desktop/conftest.py`). A lock outlives the test that
+took it: the compositor keeps a session locked when its locker dies, and only the locker's password check unlocks it, so a test
+that failed halfway would hand the next one a locked session. Ending the session is the one teardown that does not depend on
+what the test did, and the fixture asserts that a scenario starts unlocked. The script also builds `bingux-test-output` (the
+way the other session suites plug a second output into a headless Gnoblin; `gnoblinctl` has no verb for it) and `bingux-statusd`
+(the answerer of Gnoblin's lock requests), which the tests find in the Cargo target.
+
+`session/test_lock.py` starts the program, which takes the lock itself as any `ext-session-lock-v1` locker does (the desktop's
+`bingux-statusd` starts it when the compositor asks for a lock; `gnoblinctl lock` alone covers the outputs with the blank cover
+and then refuses a locker), types with `wtype` and reads the compositor's `lock_state` (`gnoblinctl --json status`) and the
+program's frames. It proves that the lock covers the output; that a wrong password shows "Authentication failed" in the danger
+colour and the right one unlocks and ends the program; that keys typed while locked reach no window behind and the first keys
+after the unlock do; that every output is covered and has its field; that killing the program leaves the session locked; that a
+one-time code, the stack's limit of tries and a finger work; and that the typed passwords are in no log. The tests that check
+state, keys and the process (unlocking, keys, killing, the finger, the logs) do not read a pixel beyond waiting for the first
+frame.
+
+### How the lock screen is seen
+
+The compositor refuses every screen capture while the session is locked and never draws a lock surface into one, so `grim`
+shows nothing of the lock screen. The test build of `bingux-lock` (`test-pam-dir`) therefore writes its own frames: with
+`BINGUX_LOCK_TEST_FRAME_DIR` set it writes the pixels of each buffer it attaches (the bytes it hands the compositor, not a second
+render) to that directory as `OUTPUT-SEQUENCE.ppm`, and removes the file of the commit before. The tests read the newest file of
+an output (`Screen.capture` in `test_lock.py`). The installed program has no such path: `scripts/check-lock-binary.py` fails a
+binary that holds the variable's name. `BINGUX_LOCK_PARITY_DIR` makes `test_the_states_of_the_parity_pairs_are_captured_at_1920_by_1080`
+write the screens of one visit to the lock as PNG files for the parity pairs.

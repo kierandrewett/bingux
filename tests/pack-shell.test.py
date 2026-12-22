@@ -22,7 +22,6 @@ REPO = Path(__file__).resolve().parents[1]
 PACKER = REPO / "scripts/pack-shell.py"
 ENTRY_FILES = {
     "shell.qml",
-    "LockShell.qml",
     "GreeterShell.qml",
     "PopoutsShell.qml",
     "SearchShell.qml",

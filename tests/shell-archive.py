@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run the production greeter and lock shells from a staged package install.
+"""Run the production greeter shells from a staged package install.
 
 This is the path a package takes: `install-shell.py --destdir` stages the build
-under a scratch root, then the installed `bingux-greeter` and `bingux-lock`
-symlinks start `bingux-shell`, which unpacks the shell archive into the scratch
-cache and runs GreeterShell.qml and LockShell.qml from there, inside a headless
-Sway session with the fake greetd from greeter-ui.py.
+under a scratch root, then the installed `bingux-greeter` and `bingux-bsm-greeter`
+commands start `bingux-shell`, which unpacks the shell archive into the scratch
+cache and runs the greeter entry files from there, inside a headless Sway session
+with the fake greetd from greeter-ui.py. The lock screen is a separate Rust
+program (`shell/lock`) and is covered by `tests/desktop/lock-session.sh`.
 
 The check is that each shell stays up, loads without QML errors (a TypeError or
 a missing-signal warning in the log fails the run) and paints more than the
@@ -119,7 +120,7 @@ def main():
             [
                 sys.executable,
                 str(ROOT / "scripts/install-shell.py"),
-                # The login screens of Bingux OS run from the same archive as the lock screen.
+                # The login screens of Bingux OS run from the shell archive.
                 "--os-image",
                 "--prefix",
                 "/usr",
@@ -228,8 +229,7 @@ def main():
             }
 
             all_ok = True
-            # The lock goes last: sway keeps the output locked (red) after a lock client ends.
-            for name in ("bingux-greeter", "bingux-bsm-greeter", "bingux-lock"):
+            for name in ("bingux-greeter", "bingux-bsm-greeter"):
                 command = prefix / "bin" / name
                 shell_environment = environment
                 if name == "bingux-bsm-greeter":

@@ -279,6 +279,10 @@ pub enum TextSize {
     Metric,
     /// A number set large on a card of its own (`Theme.fontDisplay`, the display label's number): 96 px.
     Banner,
+    /// The lock screen's time (`AuthClock.qml:350`): 120 px.
+    Clock,
+    /// The lock screen's AM or PM beside a 12 hour time (`AuthClock.qml:364`): 32 px.
+    ClockPeriod,
 }
 
 impl TextSize {
@@ -313,6 +317,8 @@ impl TextSize {
             TextSize::Metric => (26.0, 26.0),
             TextSize::Answer => (23.0, 23.0),
             TextSize::Banner => (96.0, 96.0),
+            TextSize::Clock => (120.0, 120.0),
+            TextSize::ClockPeriod => (32.0, 32.0),
         }
     }
 }
@@ -649,6 +655,8 @@ pub enum Dim {
     Track,
     /// The ring of a medium spinner: 3 px.
     SpinnerMedium,
+    /// The outline of a small mark that holds a state, a task's box in a note: 1.5 px.
+    MarkStroke,
     /// A radio dot and a checkbox's mixed-state dash length: 8 px.
     Dot,
     /// The thickness of a checkbox's mixed-state dash: 2 px.
@@ -871,6 +879,7 @@ impl Dim {
             | Dim::Check
             | Dim::Track
             | Dim::SpinnerMedium
+            | Dim::MarkStroke
             | Dim::Dot
             | Dim::DashHeight
             | Dim::IconRow
@@ -1032,6 +1041,7 @@ impl Dim {
             Dim::Check => same(18.0),
             Dim::Track => same(6.0),
             Dim::SpinnerMedium => same(3.0),
+            Dim::MarkStroke => same(1.5),
             Dim::Dot => same(8.0),
             Dim::DashHeight => same(2.0),
             Dim::IconRow => IconSize::Row.sizes(),
@@ -1393,6 +1403,8 @@ pub enum Line {
     Edge(Paint),
     /// A 2 px ring in a paint: the selected swatch or preview card.
     Ring(Paint),
+    /// A 3 px bar down the leading edge in a paint: the rule beside a quotation.
+    Quote(Paint),
 }
 
 /// A drop shadow, by how high the box floats.

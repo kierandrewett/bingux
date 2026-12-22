@@ -194,6 +194,12 @@ NOT_TEXT_CALLS = re.compile(
 ALLOWED: list[tuple[str, str, str, str]] = [
     (
         "*",
+        r"^crates/ui/src/typography\.rs$",
+        r"^DejaVu Sans Mono$",
+        "a font family name in the typography tokens (the terminal's face), a name that is the same in every language",
+    ),
+    (
+        "*",
         r"^apps/taxonomy/src/demos/",
         r".*",
         "specimen content of the taxonomy: sample labels, rows and sentences that show how a component lays out "
@@ -205,6 +211,13 @@ ALLOWED: list[tuple[str, str, str, str]] = [
         r".*",
         "the words of a player's card, as the shell's QML (MediaControls.qml) writes them: the dock plugin has no message catalogue "
         "yet, and the constants are the one place a catalogue replaces them",
+    ),
+    (
+        "*",
+        r"^crates/ui/src/session_lock\.rs$",
+        r"^(?:the [A-Za-z -]+|P6.*255.*)$",
+        "diagnostics of the lock program, which draws no window to read them in: the step that failed, written in English "
+        "to the program's log like any log line, and the header of a test frame's PPM file",
     ),
     (
         "*",

@@ -483,6 +483,22 @@ def stuck(session: Session, client):
         session.run(["kill", "-CONT", str(pid)], check=False)
 
 
+def ring_share(shot: Screenshot, box: Box) -> float:
+    """The share of the accent blue along the straight parts of the outer 2 px of the button at `box`: a focus ring is that
+    all the way round, and a button without one has none of it (the corners are round, so they are left out)."""
+    left, top, right, bottom = box
+    pixels = shot.pixels[top:bottom, left:right, :3].astype(int)
+    height, width = pixels.shape[:2]
+    blue = (pixels[..., 2] - pixels[..., 0] > 80) & (pixels[..., 2] > 150)
+    parts = [
+        blue[:2, width // 4 : width * 3 // 4],
+        blue[-2:, width // 4 : width * 3 // 4],
+        blue[height // 4 : height * 3 // 4, :2],
+        blue[height // 4 : height * 3 // 4, -2:],
+    ]
+    return float(np.mean(np.concatenate([part.ravel() for part in parts])))
+
+
 def dialog(session: Session, before: Screenshot, wanted: list[str]) -> Card:
     """The not-responding dialog: a card in the middle of the output, 420 px wide."""
     card = appear(session, before, wanted, middle(session), timeout=40)
@@ -501,6 +517,9 @@ def test_a_window_that_stops_answering_gets_a_dialog_and_wait_keeps_it_away(star
         card = dialog(session, before, ["stuck", "not responding", "You can wait for it to respond"])
         session.screenshot("not-responding")
         assert card.button_labels() == ["Wait", "Force Quit"], "the dialog has the two buttons, the way out first"
+        wait, force = card.buttons()
+        assert ring_share(card.shot, wait) > 0.8, "Wait, the default button, has its accent ring on the first frame"
+        assert ring_share(card.shot, force) < 0.1, "and Force Quit has none"
         time.sleep(0.7)  # a press on its way when the dialog opened must not take it
         card.click_button(session, "Wait", settle=1.0)
         session.wait_until(lambda: card.gone(session), 10, "Wait to close the dialog")
