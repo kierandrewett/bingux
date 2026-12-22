@@ -237,11 +237,12 @@ impl Component for SearchInput {
         };
         let right = right_margin(status_width, clear);
         let colour = |paint: DeskPaint| Preference::Specific(paint.color(&tokens));
+        let clear_fill = || Preference::Specific(Paint::Transparent.color(&tokens));
         let colours = InputColorsThemePartial {
-            background: Some(Preference::Specific(Color::TRANSPARENT)),
-            focus_background: Some(Preference::Specific(Color::TRANSPARENT)),
-            border_fill: Some(Preference::Specific(Color::TRANSPARENT)),
-            focus_border_fill: Some(Preference::Specific(Color::TRANSPARENT)),
+            background: Some(clear_fill()),
+            focus_background: Some(clear_fill()),
+            border_fill: Some(clear_fill()),
+            focus_border_fill: Some(clear_fill()),
             color: Some(colour(DeskPaint::Text)),
             placeholder_color: Some(colour(DeskPaint::Muted)),
         };
