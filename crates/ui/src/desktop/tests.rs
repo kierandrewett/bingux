@@ -3225,8 +3225,9 @@ fn a_selected_result_row_is_50_px_with_the_selection_fill_and_an_outline() {
             shot.at(M + 0.3, M + 25.0),
             over(outline, stage),
         );
+        // (The flat palette's ring is opaque, so it reads the same over anything.)
         assert!(
-            !close(shot.at(M + 300.0, M + 0.3), over(outline, fill), 2),
+            flat || !close(shot.at(M + 300.0, M + 0.3), over(outline, fill), 2),
             "the outline is not drawn over the fill"
         );
         assert_close(
