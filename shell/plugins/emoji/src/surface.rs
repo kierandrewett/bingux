@@ -1,0 +1,546 @@
+//! The picker's card: a popup of the host with the keyboard, a bingux-ui root inside, and the model behind it.
+//!
+//! [`Core`] is the one place the model, the card and the files meet. A key reaches [`Core::key`] before the tree does (the field
+//! would move its caret on Left and Right and the picker moves the selection), a pointer action reaches the method of its name, and
+//! each of them ends in [`Core::publish`], which hands the model's view to the root. Opening and closing play `ShellPopup.qml`'s
+//! motion on the card's node: the card fades in over 160 ms while it grows from 0.9, and fades out over 120 ms without scaling.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Instant;
+
+use bingux_shell_host::embed::{EmbedContent, menu_look};
+use bingux_shell_host::{
+    Attach, Caps, Content, Curve, Damage, Frame, Handle, Input, OutputInfo, PopupId, PopupMotion,
+    PopupSpec, Rect, Waker, Zoom,
+};
+use bingux_ui::desktop::{
+    ChromeDraw, EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EmojiActions, EmojiView, desktop_scope,
+    emoji_picker, flat_desktop_scope, popup_card,
+};
+use bingux_ui::embed::view::{EventHandler, IntoElement};
+use bingux_ui::embed::{Appearance, Shared};
+use bingux_ui::style::{Desk, DeskMotion};
+
+use crate::model::{Held, Picker, Verdict};
+use crate::store::Store;
+
+/// The gap an output's edge keeps from the card (`ShellPopup.qml:243`).
+const MARGIN: f64 = 8.0;
+/// The room the bar takes at the top of the output: `barHeight + gap` (`popupSafeTop`).
+const SAFE_TOP: f64 = 40.0;
+/// The room the dock takes at the bottom of the output: its clearance and a gap (`popupDockSafeBottom`, `H - 104 - 8`).
+const SAFE_BOTTOM: f64 = 112.0;
+/// Where the card's top sits when the output is tall enough: a third of the room under the card (`(height - popupHeight) * 0.32`).
+const REST: f64 = 0.32;
+
+/// Where the card goes on `output`, in global logical pixels (`ShellPopup.qml:52-56,243-246`, `EmojiPicker.qml:15-18`): centred
+/// along the output and 32 % of the free height down, kept 8 px inside the sides and between the bar and the dock.
+pub fn place(output: &OutputInfo) -> Rect {
+    let (width, height) = (output.width, output.height);
+    let card_width = f64::from(EMOJI_CARD_WIDTH).min(width - 2.0 * MARGIN);
+    let tallest = (height * 0.8).min(height - SAFE_BOTTOM - SAFE_TOP);
+    let card_height = f64::from(EMOJI_CARD_HEIGHT)
+        .min(tallest)
+        .min(height - 2.0 * MARGIN);
+    // The preferred spot is of the card's nominal size, as the QML's is; the clamps use its real one.
+    let preferred_x = (width - f64::from(EMOJI_CARD_WIDTH)) / 2.0;
+    let preferred_y = (height - f64::from(EMOJI_CARD_HEIGHT)) * REST;
+    let x = preferred_x.min(width - card_width - MARGIN).max(MARGIN);
+    let y = preferred_y
+        .min(height - SAFE_BOTTOM - card_height)
+        .max(SAFE_TOP);
+    Rect::new(
+        output.x + x.round(),
+        output.y + y.round(),
+        card_width.round(),
+        card_height.round(),
+    )
+}
+
+/// The footer's words after a choice: the QML's failure path, with the reason (`design/surfaces/emoji.md`, "What the Gnoblin SDK cannot do yet").
+pub const NOT_INSERTED: &str = "Could not insert: Gnoblin cannot type into the focused app yet.";
+
+/// What the plugin outside the card is told.
+pub trait Outside {
+    /// An emoji was chosen.
+    fn chosen(&self, emoji: &str);
+    /// The card opened (`true`) or went (`false`).
+    fn panel(&self, open: bool);
+    /// A problem worth a log line.
+    fn warn(&self, text: &str);
+}
+
+/// The picker: model, card and files.
+pub struct Core {
+    handle: Handle,
+    picker: RefCell<Picker>,
+    face: Shared<EmojiView>,
+    store: Option<Store>,
+    outputs: Rc<RefCell<Vec<OutputInfo>>>,
+    caps: Box<dyn Fn() -> Caps>,
+    outside: Box<dyn Outside>,
+    /// The card that is up, if there is one.
+    current: Cell<Option<PopupId>>,
+    waker: RefCell<Option<Waker>>,
+    /// How many times the picker was asked to open, for the status.
+    activations: Cell<u64>,
+}
+
+impl Core {
+    /// A picker over `picker`, drawn on a card of `handle`'s shell.
+    pub fn new(
+        handle: Handle,
+        picker: Picker,
+        store: Option<Store>,
+        outputs: Rc<RefCell<Vec<OutputInfo>>>,
+        caps: Box<dyn Fn() -> Caps>,
+        outside: Box<dyn Outside>,
+    ) -> Rc<Self> {
+        let face = Shared::new(picker.view());
+        Rc::new(Self {
+            handle,
+            picker: RefCell::new(picker),
+            face,
+            store,
+            outputs,
+            caps,
+            outside,
+            current: Cell::new(None),
+            waker: RefCell::new(None),
+            activations: Cell::new(0),
+        })
+    }
+
+    /// Whether the card is up.
+    pub fn is_open(&self) -> bool {
+        self.current.get().is_some()
+    }
+
+    /// The model, for the status.
+    pub fn picker(&self) -> std::cell::Ref<'_, Picker> {
+        self.picker.borrow()
+    }
+
+    /// How many times it was asked to open.
+    pub fn activations(&self) -> u64 {
+        self.activations.get()
+    }
+
+    /// The card's rectangle now, in global logical pixels.
+    pub fn rect(&self) -> Option<Rect> {
+        self.current
+            .get()
+            .and_then(|_| self.target().map(|o| place(&o)))
+    }
+
+    /// The output the card opens on: the primary one, else the first.
+    fn target(&self) -> Option<OutputInfo> {
+        // What a carrier was told when it came is the output as it was then; a mode or scale change since is in the handle's.
+        let outputs: Vec<OutputInfo> = self
+            .outputs
+            .borrow()
+            .iter()
+            .map(|known| {
+                self.handle
+                    .output(&known.connector)
+                    .unwrap_or_else(|| known.clone())
+            })
+            .filter(|output| output.enabled)
+            .collect();
+        outputs
+            .iter()
+            .find(|output| output.primary)
+            .or_else(|| outputs.first())
+            .cloned()
+    }
+
+    fn publish(&self) {
+        let view = self.picker.borrow().view();
+        if self.face.set(view)
+            && let Some(waker) = self.waker.borrow().as_ref()
+        {
+            waker.wake();
+        }
+    }
+
+    /// The shortcut, or the `open` of the export: a card that is up goes, one that is not comes (`open`).
+    pub fn toggle(self: &Rc<Self>) {
+        if self.is_open() {
+            self.close();
+        } else {
+            self.open();
+        }
+    }
+
+    /// Opens the card on an output with an empty query. Nothing happens when it is up.
+    pub fn open(self: &Rc<Self>) {
+        if self.is_open() {
+            return;
+        }
+        let Some(output) = self.target() else {
+            self.outside
+                .warn("emoji: there is no output to open the picker on");
+            return;
+        };
+        self.activations.set(self.activations.get() + 1);
+        self.picker.borrow_mut().open();
+        self.face.set(self.picker.borrow().view());
+        let caps = (self.caps)();
+        // No renderer programs means no blur: the flat palette and no motion, as the QML does under software rendering.
+        let flat = !caps.program;
+        let mut appearance = Appearance::default();
+        appearance.reduced_motion |= caps.reduced_motion || flat;
+        let rect = place(&output);
+        let reduced = appearance.reduced_motion;
+        let mut spec = PopupSpec::new("bingux-emoji-card", rect, (rect.width, rect.height));
+        spec.rect = Some(rect);
+        // Escape is the picker's own (the tone row's Escape closes the row and not the card), and the shortcut that opened the
+        // card must reach the compositor again to close it: so no grab.
+        spec.close_on_escape = false;
+        spec.grab = false;
+        if !reduced {
+            spec.motion = Some(PopupMotion {
+                seconds: DeskMotion::PopupOpen.ms() as f64 / 1000.0,
+                curve: Curve::OutCubic,
+                slide: 0.0,
+                close: Some((DeskMotion::PopupClose.ms() as f64 / 1000.0, Curve::OutCubic)),
+            });
+        }
+        let id = Rc::new(Cell::new(None::<PopupId>));
+        spec.hooks.on_close = Some(Rc::new({
+            let (core, id) = (Rc::clone(self), Rc::clone(&id));
+            move || {
+                if let Some(id) = id.get() {
+                    core.gone(id);
+                }
+            }
+        }));
+        let reader = self.face.clone();
+        let core = Rc::clone(self);
+        let (width, height) = (rect.width as f32, rect.height as f32);
+        let mut root = EmbedContent::new(
+            move || {
+                let view = reader.use_value();
+                let card = popup_card(emoji_picker(view, core.actions()).into_element())
+                    .draw(ChromeDraw::Host)
+                    .width_px(width)
+                    .height_px(height);
+                if flat {
+                    flat_desktop_scope(card).into_element()
+                } else {
+                    desktop_scope(card).into_element()
+                }
+            },
+            (width, height),
+            output.scale,
+            appearance,
+        );
+        // The card's corners, outlines and blur follow the desktop's scheme and accent while it is up.
+        root.follow_look(menu_look);
+        spec.look = root.look(&caps);
+        let content = CardContent {
+            inner: root,
+            core: Rc::clone(self),
+        };
+        let opened = self.handle.open_popup(spec, Box::new(content));
+        id.set(Some(opened));
+        self.current.set(Some(opened));
+        if !reduced {
+            self.handle.zoom_popup(
+                opened,
+                Zoom {
+                    from: f64::from(Desk::POPUP_INITIAL_SCALE),
+                    to: 1.0,
+                    seconds: DeskMotion::PopupOpen.ms() as f64 / 1000.0,
+                    delay: 0.0,
+                    curve: Curve::OutCubic,
+                },
+            );
+        }
+        self.outside.panel(true);
+    }
+
+    /// Closes the card: it fades out over 120 ms.
+    pub fn close(&self) {
+        if let Some(id) = self.current.take() {
+            self.handle.close_popup(id);
+            self.picker.borrow_mut().closed();
+            self.outside.panel(false);
+        }
+    }
+
+    /// The card with this id is gone, however it ended.
+    fn gone(&self, id: PopupId) {
+        if self.current.get() == Some(id) {
+            self.current.set(None);
+            self.picker.borrow_mut().closed();
+            self.outside.panel(false);
+        }
+    }
+
+    /// What the root's pointer does, as the callbacks of its tree.
+    fn actions(self: &Rc<Self>) -> EmojiActions {
+        let core = Rc::clone(self);
+        let query = move |text: String| {
+            core.picker.borrow_mut().set_query(text);
+            core.publish();
+        };
+        let hover = Rc::clone(self);
+        let press = Rc::clone(self);
+        let category = Rc::clone(self);
+        let tone_button = Rc::clone(self);
+        let tone = Rc::clone(self);
+        let outside = Rc::clone(self);
+        EmojiActions {
+            on_query: EventHandler::new(query),
+            on_hover: EventHandler::new(move |index: usize| {
+                hover.picker.borrow_mut().hover(index);
+                hover.publish();
+            }),
+            on_choose: EventHandler::new(move |index: usize| {
+                let verdict = press.picker.borrow_mut().press(index);
+                press.settle(verdict);
+            }),
+            on_category: EventHandler::new(move |id: String| {
+                category.picker.borrow_mut().pick_category(&id);
+                category.publish();
+            }),
+            on_tone_button: EventHandler::new(move |()| {
+                tone_button.picker.borrow_mut().open_tones();
+                tone_button.publish();
+            }),
+            on_tone: EventHandler::new(move |index: usize| {
+                let changed = tone.picker.borrow_mut().pick_tone(index);
+                if changed {
+                    tone.save_tone();
+                }
+                tone.publish();
+            }),
+            on_outside: EventHandler::new(move |()| {
+                outside.picker.borrow_mut().close_tones();
+                outside.publish();
+            }),
+        }
+    }
+
+    /// A key went down in the card: what the picker takes it does, and what it leaves ([`Verdict::Pass`]) the root types.
+    pub fn key(&self, key: &str, shift: bool) -> Verdict {
+        let tone = self.picker.borrow().tone();
+        let verdict = self.picker.borrow_mut().key(key, Held { shift });
+        // A tone chosen with the keys is kept as one chosen with the pointer is.
+        if self.picker.borrow().tone() != tone {
+            self.save_tone();
+        }
+        if verdict != Verdict::Pass {
+            self.settle(verdict.clone());
+        }
+        verdict
+    }
+
+    /// What a verdict asks: the card closes for a close; a choice is kept and announced and the footer says it was not inserted.
+    fn settle(&self, verdict: Verdict) {
+        match verdict {
+            Verdict::Pass => {}
+            Verdict::Taken => self.publish(),
+            Verdict::Close => self.close(),
+            Verdict::Chose(emoji) => {
+                self.save_recent();
+                self.outside.chosen(&emoji);
+                // The QML's failed insertion: the footer says why and the picker stays (`insertionFailed`). Gnoblin has no call
+                // that types into the focused client, so every choice ends here.
+                self.picker.borrow_mut().fail(NOT_INSERTED);
+                self.publish();
+            }
+        }
+    }
+
+    fn save_recent(&self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        if let Err(error) = store.save_recent(self.picker.borrow().recent()) {
+            self.outside.warn(&format!(
+                "emoji: the recents could not be saved in {}: {error}",
+                store.dir().display()
+            ));
+        }
+    }
+
+    fn save_tone(&self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        if let Err(error) = store.save_tone(self.picker.borrow().tone()) {
+            self.outside.warn(&format!(
+                "emoji: the skin tone could not be saved in {}: {error}",
+                store.dir().display()
+            ));
+        }
+    }
+}
+
+/// The content of the card: the root, with the keys the picker takes read first.
+struct CardContent {
+    inner: EmbedContent,
+    core: Rc<Core>,
+}
+
+impl Content for CardContent {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, input: &Input) {
+        if let Input::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } = input
+            && !modifiers.ctrl
+            && !modifiers.alt
+            && !modifiers.logo
+        {
+            if self.core.key(key, modifiers.shift) != Verdict::Pass {
+                return;
+            }
+        }
+        self.inner.input(input);
+    }
+
+    fn tick(&mut self, now: Instant) {
+        self.inner.tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        self.inner.next_frame_due()
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        self.inner.render(frame)
+    }
+
+    fn cursor(&self) -> bingux_shell_host::Cursor {
+        self.inner.cursor()
+    }
+
+    fn label(&self) -> String {
+        "Emoji picker".to_owned()
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        self.inner.motion_ended(property, completed);
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
+    }
+
+    fn set_waker(&mut self, waker: Waker) {
+        *self.core.waker.borrow_mut() = Some(waker.clone());
+        self.inner.set_waker(waker);
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        true
+    }
+}
+
+/// The outputs, as the carrier surface learns them. The carrier is a surface on the primary output that draws nothing and takes no
+/// input: the plugin needs the outputs, and a surface is how the host tells it.
+pub struct Carrier {
+    outputs: Rc<RefCell<Vec<OutputInfo>>>,
+    output: OutputInfo,
+}
+
+impl Carrier {
+    /// The carrier of the output `attach` describes.
+    pub fn new(outputs: &Rc<RefCell<Vec<OutputInfo>>>, attach: &Attach) -> Self {
+        let mut list = outputs.borrow_mut();
+        list.retain(|known| known.id != attach.output.id);
+        list.push(attach.output.clone());
+        Self {
+            outputs: Rc::clone(outputs),
+            output: attach.output.clone(),
+        }
+    }
+}
+
+impl Drop for Carrier {
+    fn drop(&mut self) {
+        self.outputs
+            .borrow_mut()
+            .retain(|known| known.id != self.output.id);
+    }
+}
+
+impl Content for Carrier {
+    fn resize(&mut self, _width: f64, _height: f64, _scale: f64, _caps: &Caps) {}
+
+    fn input(&mut self, _input: &Input) {}
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        None
+    }
+
+    fn render(&mut self, _frame: &mut Frame) -> Damage {
+        Damage::none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bingux_shell_host::Nid;
+
+    fn output(width: f64, height: f64) -> OutputInfo {
+        OutputInfo {
+            id: Nid(1),
+            connector: "DP-1".to_owned(),
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+            scale: 1.0,
+            enabled: true,
+            primary: true,
+        }
+    }
+
+    #[test]
+    fn on_1080p_the_card_is_at_740_215_and_440_by_408() {
+        let at = place(&output(1920.0, 1080.0));
+        assert_eq!(
+            (at.x, at.y, at.width, at.height),
+            (740.0, 215.0, 440.0, 408.0)
+        );
+    }
+
+    #[test]
+    fn a_second_output_places_the_card_in_global_pixels() {
+        let mut second = output(1280.0, 720.0);
+        second.x = 1920.0;
+        let at = place(&second);
+        assert_eq!(at.x, 1920.0 + 420.0);
+        assert_eq!(at.y, ((720.0_f64 - 408.0) * 0.32).round());
+    }
+
+    #[test]
+    fn a_short_output_shrinks_the_card_to_what_fits_between_the_bar_and_the_dock() {
+        let at = place(&output(1920.0, 600.0));
+        // `maximumPopupHeight` is min(0.8 H, H - 112 - 40) = 448 on 600; the card is 408, but it must keep to the dock:
+        assert_eq!(at.height, 408.0);
+        assert!(at.y + at.height <= 600.0 - 112.0);
+        assert!(at.y >= 40.0);
+        let tiny = place(&output(1920.0, 400.0));
+        assert_eq!(tiny.height, (400.0_f64 - 112.0 - 40.0).min(320.0));
+    }
+
+    #[test]
+    fn a_narrow_output_shrinks_the_card_to_its_width_less_16() {
+        let at = place(&output(300.0, 1080.0));
+        assert_eq!(at.width, 284.0);
+        assert_eq!(at.x, 8.0);
+    }
+}

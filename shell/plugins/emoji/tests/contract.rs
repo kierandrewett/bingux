@@ -1,0 +1,325 @@
+//! Contract tests of the emoji picker: its card against Gnoblin's test compositor.
+//!
+//! They assert what pixels cannot show: where the card goes and how big it is, that it takes the keyboard and gives it back, the
+//! compositor-side motion with its curve and length, that a choice is kept and announced and closes the card, that Escape in the
+//! tone row closes the row and not the card, that a card on a flat renderer plays no motion, and that nothing is written to the
+//! picture while the card is idle.
+#[path = "../../../host/tests/support/mod.rs"]
+mod support;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use bingux_shell_emoji::catalogue::Catalogue;
+use bingux_shell_emoji::model::Picker;
+use bingux_shell_emoji::store::Store;
+use bingux_shell_emoji::surface::{Carrier, Core, Outside};
+use bingux_shell_host::stage::Stage;
+use bingux_shell_host::{Anchor, Band, Caps, Nid, OutputInfo, Outputs, Size, SurfaceSpec};
+use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
+use support::{GPU_KINDS, Rig, SOFTWARE_KINDS};
+
+const ONE: u64 = 30;
+
+#[derive(Default)]
+struct Told {
+    chosen: Vec<String>,
+    panels: Vec<bool>,
+    warnings: Vec<String>,
+}
+
+struct Listener(Rc<RefCell<Told>>);
+
+impl Outside for Listener {
+    fn chosen(&self, emoji: &str) {
+        self.0.borrow_mut().chosen.push(emoji.to_owned());
+    }
+
+    fn panel(&self, open: bool) {
+        self.0.borrow_mut().panels.push(open);
+    }
+
+    fn warn(&self, text: &str) {
+        self.0.borrow_mut().warnings.push(text.to_owned());
+    }
+}
+
+struct Setup {
+    rig: Rig,
+    core: Rc<Core>,
+    told: Rc<RefCell<Told>>,
+    state: std::path::PathBuf,
+}
+
+fn caps(kinds: &[&str]) -> Caps {
+    let has = |name: &str| kinds.contains(&name);
+    Caps {
+        shadow: has("shadow"),
+        inset_shadow: has("inset-shadow"),
+        border: has("border"),
+        background: has("background"),
+        program: has("program"),
+        reduced_motion: false,
+    }
+}
+
+fn setup(kinds: &[&str], name: &str) -> Setup {
+    let mut rig = Rig::with_kinds(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], kinds);
+    let outputs: Rc<RefCell<Vec<OutputInfo>>> = Rc::default();
+    let mut spec = SurfaceSpec::new(
+        "bingux-emoji",
+        Band::Overlay,
+        Anchor {
+            top: true,
+            left: true,
+            ..Anchor::default()
+        },
+        Size {
+            width: 8,
+            height: 8,
+        },
+    );
+    spec.input = false;
+    spec.draws = false;
+    spec.outputs = Outputs::Primary;
+    let known = Rc::clone(&outputs);
+    rig.shell.add_surface(
+        spec,
+        Box::new(move |attach| Box::new(Carrier::new(&known, attach))),
+    );
+    let state = std::env::temp_dir().join(format!(
+        "bingux-emoji-contract-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&state);
+    let told: Rc<RefCell<Told>> = Rc::default();
+    let catalogue = Catalogue::bundled().expect("the catalogue loads");
+    let kinds: Vec<String> = kinds.iter().map(|kind| (*kind).to_owned()).collect();
+    let core = Core::new(
+        rig.shell.handle(),
+        Picker::new(Some(Rc::new(catalogue)), Vec::new(), 0),
+        Some(Store::new(state.clone())),
+        outputs,
+        Box::new(move || {
+            let names: Vec<&str> = kinds.iter().map(String::as_str).collect();
+            caps(&names)
+        }),
+        Box::new(Listener(Rc::clone(&told))),
+    );
+    rig.start();
+    rig.turn();
+    Setup {
+        rig,
+        core,
+        told,
+        state,
+    }
+}
+
+/// The node of the card that was opened last.
+fn open_card(rig: &Rig) -> Nid {
+    let id = *rig.shell.open_popups().last().expect("a card is open");
+    rig.shell.popup_node(id).expect("the card has a node")
+}
+
+fn timed(rig: &Rig, node: Nid, key: &str) -> Vec<(Vec<f64>, f64)> {
+    rig.comp
+        .ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            TxOp::Set {
+                node: n,
+                key: k,
+                value,
+                seconds: Some(seconds),
+                ..
+            } if n == node.0 && k == key => {
+                let to = match value {
+                    MirrorValue::Double(to) => vec![to],
+                    MirrorValue::List(list) => list,
+                    other => panic!("{other:?}"),
+                };
+                Some((to, seconds))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_card_opens_at_740_215_on_a_1080p_output_and_takes_the_keyboard() {
+    let mut s = setup(&GPU_KINDS, "place");
+    assert!(!s.core.is_open());
+    s.core.open();
+    s.rig.turn();
+    assert!(s.core.is_open());
+    let card = open_card(&s.rig);
+    assert_eq!(
+        s.rig.stage().focus(),
+        Some(card),
+        "the card has the keyboard"
+    );
+    assert_eq!(
+        s.rig.comp.value(card.0, "x"),
+        Some(MirrorValue::Double(740.0))
+    );
+    assert_eq!(
+        s.rig.comp.value(card.0, "y"),
+        Some(MirrorValue::Double(215.0))
+    );
+    assert_eq!(
+        s.rig.comp.value(card.0, "width"),
+        Some(MirrorValue::Double(440.0))
+    );
+    assert_eq!(
+        s.rig.comp.value(card.0, "height"),
+        Some(MirrorValue::Double(408.0))
+    );
+    assert_eq!(s.told.borrow().panels, [true]);
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn it_fades_in_over_160_ms_from_a_scale_of_0_9_and_fades_out_over_120_ms_without_scaling() {
+    let mut s = setup(&GPU_KINDS, "motion");
+    s.core.open();
+    s.rig.turn();
+    let card = open_card(&s.rig);
+    let fades = timed(&s.rig, card, "opacity");
+    assert!(
+        fades
+            .iter()
+            .any(|(to, seconds)| to == &[1.0] && (*seconds - 0.16).abs() < 1e-9),
+        "an opacity to 1 over 160 ms: {fades:?}"
+    );
+    let scales = timed(&s.rig, card, "scale");
+    assert!(
+        scales
+            .iter()
+            .any(|(to, seconds)| to == &[1.0, 1.0, 1.0] && (*seconds - 0.16).abs() < 1e-9),
+        "a scale to 1 over 160 ms: {scales:?}"
+    );
+    s.rig.advance(Duration::from_millis(400));
+    s.core.close();
+    s.rig.turn();
+    let fades = timed(&s.rig, card, "opacity");
+    assert!(
+        fades
+            .iter()
+            .any(|(to, seconds)| to == &[0.0] && (*seconds - 0.12).abs() < 1e-9),
+        "an opacity to 0 over 120 ms: {fades:?}"
+    );
+    let scales_after = timed(&s.rig, card, "scale").len();
+    assert_eq!(scales_after, scales.len(), "no scale on the way out");
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn a_flat_renderer_plays_no_motion() {
+    let mut s = setup(&SOFTWARE_KINDS, "flat");
+    s.core.open();
+    s.rig.turn();
+    let card = open_card(&s.rig);
+    assert!(timed(&s.rig, card, "opacity").is_empty());
+    assert!(timed(&s.rig, card, "scale").is_empty());
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn the_shortcut_toggles_and_escape_closes() {
+    let mut s = setup(&GPU_KINDS, "toggle");
+    s.core.toggle();
+    s.rig.turn();
+    assert!(s.core.is_open());
+    s.core.toggle();
+    s.rig.advance(Duration::from_millis(400));
+    assert!(!s.core.is_open());
+    s.core.toggle();
+    s.rig.turn();
+    let card = open_card(&s.rig);
+    s.rig.comp.key(card.0, "Escape", "", true);
+    s.rig.comp.key(card.0, "Escape", "", false);
+    s.rig.advance(Duration::from_millis(400));
+    s.rig.advance(Duration::from_millis(400));
+    assert!(!s.core.is_open());
+    assert!(
+        !s.rig.comp.exists(card.0),
+        "the card is gone after its fade"
+    );
+    assert_eq!(s.told.borrow().panels, [true, false, true, false]);
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn a_choice_is_kept_and_announced_and_the_footer_says_it_was_not_inserted() {
+    let mut s = setup(&GPU_KINDS, "choose");
+    s.core.open();
+    s.rig.turn();
+    let card = open_card(&s.rig);
+    s.rig.comp.key(card.0, "Right", "", true);
+    s.rig.comp.key(card.0, "Right", "", false);
+    s.rig.comp.key(card.0, "Return", "", true);
+    s.rig.comp.key(card.0, "Return", "", false);
+    s.rig.advance(Duration::from_millis(400));
+    assert_eq!(s.told.borrow().chosen, ["😃"]);
+    assert!(
+        s.core.is_open(),
+        "the QML's failed insertion leaves the picker up"
+    );
+    assert_eq!(
+        s.core.picker().error(),
+        bingux_shell_emoji::surface::NOT_INSERTED
+    );
+    let kept = Store::new(s.state.clone()).load_recent();
+    assert_eq!(kept, ["😃"], "the recents are on disk");
+    assert!(s.told.borrow().warnings.is_empty());
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn escape_in_the_tone_row_closes_the_row_and_the_card_stays() {
+    let mut s = setup(&GPU_KINDS, "tones");
+    s.core.open();
+    s.rig.turn();
+    let card = open_card(&s.rig);
+    for key in ["Tab", "Return"] {
+        s.rig.comp.key(card.0, key, "", true);
+        s.rig.comp.key(card.0, key, "", false);
+    }
+    s.rig.turn();
+    assert!(s.core.picker().tone_open());
+    s.rig.comp.key(card.0, "Escape", "", true);
+    s.rig.comp.key(card.0, "Escape", "", false);
+    s.rig.advance(Duration::from_millis(400));
+    assert!(!s.core.picker().tone_open());
+    assert!(s.core.is_open(), "the card stays");
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn an_idle_card_writes_no_pixels() {
+    let mut s = setup(&GPU_KINDS, "idle");
+    s.core.open();
+    s.rig.advance(Duration::from_millis(600));
+    let card = open_card(&s.rig);
+    let before = s.rig.stage().picture_writes(card);
+    assert!(before > 0, "the first frame was written");
+    for _ in 0..5 {
+        s.rig.advance(Duration::from_millis(200));
+    }
+    assert_eq!(s.rig.stage().picture_writes(card), before);
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn the_carrier_is_one_transparent_pixel() {
+    let mut s = setup(&GPU_KINDS, "carrier");
+    let carrier = s.rig.node("bingux-emoji DP-1");
+    assert!(
+        s.rig.stage().picture_writes(carrier) <= 1,
+        "a surface that draws nothing is one transparent pixel, written once"
+    );
+    let _ = std::fs::remove_dir_all(&s.state);
+}
