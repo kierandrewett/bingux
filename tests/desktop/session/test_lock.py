@@ -163,11 +163,13 @@ class Rig:
     def stack(self, *, options="", fingerprint=False):
         """Writes the PAM services of the run. `options` are arguments of the scripted module for the password stack."""
         module = self.session.pam_module
+        accounts = "account required pam_permit.so\n"
         (self.pam / "bingux-lock").write_text(
-            f"auth required {module} password=/tmp/lock/password counter=/tmp/lock/refusals {options}\n"
+            f"auth required {module} password=/tmp/lock/password counter=/tmp/lock/refusals {options}\n{accounts}"
         )
         (self.pam / "bingux-lock-fingerprint").write_text(
-            f"auth required {module} finger=/tmp/lock/finger\n" if fingerprint else "auth required pam_deny.so\n"
+            (f"auth required {module} finger=/tmp/lock/finger\n" if fingerprint else "auth required pam_deny.so\n")
+            + accounts
         )
         (self.dir / "refusals").unlink(missing_ok=True)
         self.finger.unlink(missing_ok=True)
@@ -211,6 +213,16 @@ class Rig:
             20,
             "the stream to be up",
         )
+
+    def install_launcher(self):
+        """`bingux-lock` on the session's PATH as the shipped Super+L shortcut runs it, with the test build's settings."""
+        exports = " ".join(f'{name}="{value}"' for name, value in self.env().items())
+        launcher = Path(self.session.root) / "tmp" / "bin" / "bingux-lock"
+        launcher.parent.mkdir(exist_ok=True)
+        launcher.write_text(
+            f'#!/bin/sh\nexport {exports}\nPATH="/tmp/lock/bin:$PATH"\nexec /tmp/lock/bingux-lock >>/logs/lock.log 2>&1\n'
+        )
+        launcher.chmod(0o755)
 
     def clear_frames(self):
         for stale in self.session.frames_dir.glob("*.ppm"):
@@ -337,17 +349,26 @@ def test_a_lock_request_covers_the_output_with_the_clock_the_account_and_the_fie
     assert not shot.is_blank(hint, spread=20), "the status line says something"
 
 
+def test_super_l_starts_the_lock_program_which_takes_the_lock(rig):
+    """The shipped shortcut (`gnoblin/bingux.kdl`, read by the session) runs `bingux-lock`, which takes the lock itself."""
+    desktop = rig.session
+    rig.neighbours()
+    rig.install_launcher()
+    assert rig.state() == "unlocked", "the session starts unlocked"
+    desktop.key("Super_L", "l", settle=0.5)
+    desktop.wait_until(lambda: rig.state() == "locked", 30, "Super+L to lock the session")
+    desktop.wait_until(lambda: bool(desktop.frames()), 30, "the program Super+L started to attach a frame")
+    assert rig.lock_program_running(), "the key started the lock program"
+    desktop.wait_until(rig.field_drawn, 30, "the lock screen to draw its field")
+
+
 def test_a_wrong_password_says_so_in_the_danger_colour_and_offers_another_try(rig):
     desktop = rig.session
     rig.lock()
     rig.type(WRONG)
     rig.submit()
-    status = (
-        desktop.size[0] // 2 - 200,
-        desktop.size[1] * 9 // 10 - 120,
-        desktop.size[0] // 2 + 200,
-        desktop.size[1] * 9 // 10 - 20,
-    )
+    _, _, width, height = desktop.size
+    status = (width // 2 - 200, height * 9 // 10 - 120, width // 2 + 200, height * 9 // 10 - 20)
     desktop.wait_until(
         lambda: desktop.capture().find_colour(DANGER, tolerance=40, box=status) is not None,
         20,
@@ -456,12 +477,8 @@ def test_too_many_tries_is_said_in_the_stacks_words(rig):
     desktop = rig.session
     rig.stack(options="tries=2 error=Denied")
     rig.lock()
-    status = (
-        desktop.size[0] // 2 - 200,
-        desktop.size[1] * 9 // 10 - 120,
-        desktop.size[0] // 2 + 200,
-        desktop.size[1] * 9 // 10 - 20,
-    )
+    _, _, width, height = desktop.size
+    status = (width // 2 - 200, height * 9 // 10 - 120, width // 2 + 200, height * 9 // 10 - 20)
     for _ in range(2):
         rig.type(WRONG)
         rig.submit()
