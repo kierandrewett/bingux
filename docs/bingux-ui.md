@@ -3079,6 +3079,12 @@ steps of at least 1.25x, and a weight or colour change at each step. Use
 normal in Adwaita Sans; medium is only checked by eye, so re-check it if
 `LINK` ever looks like normal text.
 
+A style at another weight is the same style with `.regular()`, `.medium()`, `.semibold()` or `.bold()` (a `const fn`, so
+`DESK_CAPTION.medium()` can be a `const`); code outside `typography.rs` and `style/` never names a `FontWeight`, which
+`scripts/ui-lint.py` fails. Text of a document the reader scales, such as a file preview zoomed with Ctrl+Plus, has a
+size that is a run-time number and no step of the ramp: `document_paragraph(size, ink)`, `document_span(text, size, ink)`
+and `bold_span(span)` set it in one place, and the colour is still one a token gave.
+
 Row values are drawn with `select_text` (the shared selectable-text control,
 see Selectable text below), so a user can select them with the mouse and copy
 them with Ctrl+C or a right-click Copy. This covers the `value`, `mono_value`
