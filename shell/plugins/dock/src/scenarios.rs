@@ -36,12 +36,14 @@ fn apps() -> Apps {
 }
 
 fn prefs(pinned: &[&str], folders: Vec<DockFolder>) -> Prefs {
-    let mut desktop = Desktop::default();
-    desktop.dock_apps = Some(DockApps {
-        pinned_apps: pinned.iter().map(|id| (*id).to_owned()).collect(),
-        order: pinned.iter().map(|id| (*id).to_owned()).collect(),
-    });
-    desktop.dock_folders = folders;
+    let desktop = Desktop {
+        dock_apps: Some(DockApps {
+            pinned_apps: pinned.iter().map(|id| (*id).to_owned()).collect(),
+            order: pinned.iter().map(|id| (*id).to_owned()).collect(),
+        }),
+        dock_folders: folders,
+        ..Desktop::default()
+    };
     Prefs::from_desktop(&desktop)
 }
 

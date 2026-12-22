@@ -190,7 +190,7 @@ impl Grouper {
             return true;
         }
         let identity = Self::pin_identity(apps, &group.identity());
-        pinned.iter().any(|pin| *pin == identity)
+        pinned.contains(&identity)
     }
 
     /// Removes a group whose motion out is over; whether it was there and leaving.

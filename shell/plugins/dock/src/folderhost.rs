@@ -119,16 +119,16 @@ impl Shared {
         let size = self.card.borrow().size(&self.data.borrow(), now);
         let rect = self.rect_for(size);
         let old = self.place.get();
-        if (old.width - rect.width).abs() > 0.5 || (old.height - rect.height).abs() > 0.5 {
-            if let Some(popup) = self.popup.get() {
-                self.handle.resize_popup(popup, (rect.width, rect.height));
-            }
+        if ((old.width - rect.width).abs() > 0.5 || (old.height - rect.height).abs() > 0.5)
+            && let Some(popup) = self.popup.get()
+        {
+            self.handle.resize_popup(popup, (rect.width, rect.height));
         }
-        if (old.x - rect.x).abs() > 0.5 || (old.y - rect.y).abs() > 0.5 {
-            if let Some(popup) = self.popup.get() {
-                self.handle.set_popup_number(popup, "x", rect.x);
-                self.handle.set_popup_number(popup, "y", rect.y);
-            }
+        if ((old.x - rect.x).abs() > 0.5 || (old.y - rect.y).abs() > 0.5)
+            && let Some(popup) = self.popup.get()
+        {
+            self.handle.set_popup_number(popup, "x", rect.x);
+            self.handle.set_popup_number(popup, "y", rect.y);
         }
         self.place.set(rect);
         self.card.borrow_mut().set_origin((rect.x, rect.y));

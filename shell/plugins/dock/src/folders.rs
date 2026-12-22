@@ -296,11 +296,7 @@ pub fn remove_from(
     slot: Option<usize>,
 ) -> Option<Layout> {
     let identity = identity_of(app);
-    if !find(&layout.folders, folder_id)?
-        .apps
-        .iter()
-        .any(|member| *member == identity)
-    {
+    if !find(&layout.folders, folder_id)?.apps.contains(&identity) {
         return None;
     }
     let mut next = layout.clone();
