@@ -432,6 +432,8 @@ struct Inner {
     wrap: RefCell<Option<Wrap>>,
     /// The roots of popups that closed, in the order they closed: a menu that opens again takes its own back.
     pool: RefCell<Vec<Kept>>,
+    /// Asks the host for a turn when a popup has gone, for an opener that counts its popups ([`EmbedPopups::open_count_of`]).
+    waker: RefCell<Option<Waker>>,
 }
 
 /// bingux-ui's [`PopupBackend`] over the host's popups. Install one `Rc<EmbedPopups>` on every root of a surface
@@ -455,8 +457,15 @@ impl EmbedPopups {
                 next: Cell::new(1),
                 wrap: RefCell::new(None),
                 pool: RefCell::default(),
+                waker: RefCell::new(None),
             }),
         }
+    }
+
+    /// Makes the host take a turn whenever a popup of this backend has gone, however it ended (an outside click, its node
+    /// leaving the tree, the opener closing it), so a content that counts [`open_count_of`](Self::open_count_of) hears of it.
+    pub fn set_waker(&self, waker: Waker) {
+        *self.inner.waker.borrow_mut() = Some(waker);
     }
 
     /// Makes `wrap` decorate the content of each popup this backend makes.
@@ -603,7 +612,19 @@ impl Inner {
                 move || notify(PopupEvent::Ready)
             })),
             on_dismiss: Some(Rc::new(move || notify(PopupEvent::Dismissed))),
-            ..Hooks::default()
+            // A popup the user dismissed is closed by the host: its opener answers `Dismissed` by forgetting the token, so it
+            // never calls `close` for it. The record goes when the popup does, however it ended.
+            on_close: Some(Rc::new({
+                let inner = Rc::downgrade(self);
+                move || {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.popups.borrow_mut().remove(&token);
+                        if let Some(waker) = inner.waker.borrow().as_ref() {
+                            waker.wake();
+                        }
+                    }
+                }
+            })),
         };
         let mut popup = EmbedContent::from_root(root);
         popup.restore = restore;

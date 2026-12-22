@@ -16,8 +16,8 @@ use bingux_shell_host::Stage as _;
 use bingux_shell_host::stage::Level;
 use bingux_shell_host::{
     Align, Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Curve, Damage, Edge,
-    Frame, Handle, Input, Look, Margin, Motion, Nid, Outputs, PopupMotion, PopupSpec, Rect, Rgba,
-    Shadow, Side, Size, SurfaceSpec,
+    Frame, Handle, Input, Look, Margin, Motion, Nid, OutputInfo, Outputs, PopupMotion, PopupSpec,
+    Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
 };
 use gnoblin_testkit::compositor::ROOT;
 use gnoblin_tree_client::tree_mirror::{EventFields, MirrorValue, TreeEvent, TreeIncoming, TxOp};
@@ -31,6 +31,7 @@ const FRAME: Duration = Duration::from_millis(16);
 #[derive(Default)]
 struct Seen {
     resizes: Vec<(f64, f64, f64, Caps)>,
+    outputs: Vec<OutputInfo>,
     inputs: Vec<Input>,
     ticks: usize,
     renders: usize,
@@ -70,6 +71,10 @@ impl Content for Probe {
             .resizes
             .push((width, height, scale, *caps));
         self.first = true;
+    }
+
+    fn output_changed(&mut self, output: &OutputInfo) {
+        self.seen.borrow_mut().outputs.push(output.clone());
     }
 
     fn input(&mut self, input: &Input) {
@@ -460,6 +465,60 @@ fn a_burst_of_output_changes_moves_the_node_once() {
         (size.width, size.height),
         (2560, 64),
         "repainted at the new scale"
+    );
+}
+
+#[test]
+fn a_content_is_told_once_when_its_output_changes_after_it_was_made() {
+    let mut rig = Rig::new(&[
+        (DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
+        (HDMI, "HDMI-A-1", (1920.0, 0.0, 1280.0, 720.0), 1.0),
+    ]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    assert!(
+        seen.borrow().outputs.is_empty(),
+        "a content made on an output has it in its Attach, and is not told again: {:?}",
+        seen.borrow().outputs
+    );
+
+    // A mode switch resizes and rescales the output in two batches, as a burst: the content hears the settled output once.
+    rig.comp
+        .external_set(DP1, "width", MirrorValue::Double(1280.0));
+    rig.turn();
+    rig.advance(Duration::from_millis(10));
+    rig.comp
+        .external_set(DP1, "output_scale", MirrorValue::Double(2.0));
+    rig.advance(Duration::from_millis(9));
+    assert!(
+        seen.borrow().outputs.is_empty(),
+        "nothing is told before the settle"
+    );
+    rig.advance(Duration::from_millis(30));
+    {
+        let seen = seen.borrow();
+        assert_eq!(seen.outputs.len(), 1, "{:?}", seen.outputs);
+        let output = &seen.outputs[0];
+        assert_eq!(output.connector, "DP-1");
+        assert_eq!((output.width, output.height), (1280.0, 1080.0));
+        assert_eq!(output.scale, 2.0);
+    }
+
+    // The other output did not change and is not told; an idle shell tells nobody.
+    rig.advance(Duration::from_millis(500));
+    assert_eq!(seen.borrow().outputs.len(), 1);
+
+    // The content is painted afterwards, so it can show what it did with the news.
+    let renders = seen.borrow().renders;
+    rig.comp
+        .external_set(DP1, "height", MirrorValue::Double(720.0));
+    rig.turn();
+    rig.advance(Duration::from_millis(40));
+    assert_eq!(seen.borrow().outputs.len(), 2);
+    assert!(
+        seen.borrow().renders > renders,
+        "the host asks for a frame after the news"
     );
 }
 
