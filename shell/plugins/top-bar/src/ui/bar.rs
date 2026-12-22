@@ -22,12 +22,11 @@ use bingux_ui::typography::TextStyle;
 
 use super::widths;
 use super::{Actions, Ctx, Slot, TrayClick};
-use crate::config::Monitor;
 use crate::layout::{self, Control};
-use crate::model::{
-    Capture, Clock, Indicators, Keyboard, Metrics, Model, Panel, Point, Privacy, TrayItem,
-};
-use crate::readout;
+use crate::model::{Capture, Clock, Indicators, Keyboard, Model, Panel, Privacy, TrayItem};
+use bingux_shell_panes::model::{Metrics, Point};
+use bingux_shell_panes::monitor::Monitor;
+use bingux_shell_panes::readout;
 
 /// How a sidebar beside the bar changes its divider (`shell.qml:1104-1113`): the divider stops short of the side that faces the
 /// sidebar by the size of the corner join, and a sidebar along the top covers it.

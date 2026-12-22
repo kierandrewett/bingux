@@ -20,7 +20,8 @@ use gnoblin::{Host, LogLevel};
 use crate::model::{Model, TipView};
 use crate::popups::Place;
 use crate::tips::{Change, Tips};
-use crate::ui::{Slot, Tip};
+use crate::ui::Slot;
+use bingux_shell_panes::ui::Tip;
 
 /// How long the bubble takes to fade out before its card is taken away (`Theme.tooltipMotion`).
 const FADE_OUT: Duration = Duration::from_millis(160);

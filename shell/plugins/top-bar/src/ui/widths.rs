@@ -8,10 +8,10 @@ use bingux_ui::desktop::activity_indicator_width;
 use bingux_ui::style::{DESK_TEXT_STRONG, TextSize};
 use bingux_ui::typography::TextStyle;
 
-use crate::config::Monitor;
 use crate::layout::{EDGE_WIDTH, Widths};
 use crate::model::{Capture, Indicators, Keyboard, Privacy, TrayItem};
-use crate::readout;
+use bingux_shell_panes::monitor::Monitor;
+use bingux_shell_panes::readout;
 
 /// The side padding of the clock, the metrics and the controls pill: `Theme.barPrimaryPadding`.
 pub const PRIMARY_PAD: f32 = 16.0;

@@ -2,8 +2,8 @@
 //!
 //! Pure functions of the model's numbers, so the words and the rounding are tested without a root.
 
-use crate::config::Monitor;
 use crate::model::{Point, Sample};
+use crate::monitor::Monitor;
 
 /// What a missing reading is written as.
 pub const NONE: &str = "\u{2014}";

@@ -345,7 +345,7 @@ pub fn start(path: Option<PathBuf>, wake: &LateWaker) -> Feed {
     let (sender, receiver) = wire::channel(wake);
     if let Some(path) = path {
         let _ = std::thread::Builder::new()
-            .name("top-bar-metrics".to_owned())
+            .name("panes-metrics".to_owned())
             .spawn(move || work(&path, &sender));
     }
     Feed { receiver }

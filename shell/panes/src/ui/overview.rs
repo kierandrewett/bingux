@@ -22,8 +22,8 @@ use bingux_ui::typography::{Ink, TextStyle};
 
 use super::metrics::View;
 use super::{Ctx, MetricsCommand, Tip};
-use crate::config::Monitor;
 use crate::model::{Gpu, Hardware, Metrics, Point, Volume};
+use crate::monitor::Monitor;
 use crate::readout::{self, Usage};
 
 /// A monitor's history as a graph plots it.

@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use bingux_ui::desktop::AnchorRect;
 
-use crate::ui::{Slot as Source, Tip};
+use crate::ui::Slot as Source;
+use bingux_shell_panes::ui::Tip;
 
 /// How long the pointer rests before a tooltip shows when none is warm (`Theme.tooltipDelay`).
 pub const DELAY: Duration = Duration::from_millis(500);
