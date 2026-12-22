@@ -608,6 +608,9 @@ struct Pane {
     draws: bool,
     /// The size in logical pixels it was last sized for.
     logical: (f64, f64),
+    /// Whether this pane's frame was left to the next turn because the turn had used its slice before drawing it: a pane waits
+    /// once, so a content whose every tick is dear still gets its frames.
+    rested: bool,
 }
 
 impl Pane {
@@ -977,7 +980,8 @@ impl<S: Stage> Shell<S> {
             busy |= self.serve_requests(now);
             self.timing.part(Part::Requests, began);
             busy |= self.paint(now, round == 0);
-            if !busy {
+            // A frame was left to the next turn: the thread goes back to the other plugins first.
+            if !busy || self.deferred {
                 break;
             }
         }
@@ -1463,6 +1467,7 @@ impl<S: Stage> Shell<S> {
             label: String::new(),
             draws: self.surfaces[index].spec.draws,
             logical: (rect.width, rect.height),
+            rested: false,
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
@@ -1671,6 +1676,7 @@ impl<S: Stage> Shell<S> {
                 owed: Owed::Whole,
                 label: String::new(),
                 draws,
+                rested: false,
             };
             configure(&mut pane, (piece.width, piece.height), scale, &self.caps);
             self.panes.insert(node, pane);
@@ -2021,6 +2027,7 @@ impl<S: Stage> Shell<S> {
             label: String::new(),
             draws: true,
             logical: (rect.width, rect.height),
+            rested: false,
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
@@ -2638,6 +2645,15 @@ impl<S: Stage> Shell<S> {
             let tick_started = Instant::now();
             pane.content.tick(now);
             self.timing.part(Part::Tick, tick_started);
+            // A root made in this turn, or a tick that took long, has used the slice: its first frame (layout and paint) is the
+            // next turn's, so a first root costs two turns of a few milliseconds each and not one of the sum. Once per pane.
+            if !pane.rested && self.timing.elapsed() >= timing::SLICE {
+                pane.rested = true;
+                pane.owed = owed;
+                self.deferred = true;
+                break;
+            }
+            pane.rested = false;
             let render_started = Instant::now();
             let damage = if pane.draws {
                 pane.content.render(&mut pane.frame)
