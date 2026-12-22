@@ -647,6 +647,8 @@ pub enum Dim {
     Track,
     /// The ring of a medium spinner: 3 px.
     SpinnerMedium,
+    /// The outline of a small mark that holds a state, a task's box in a note: 1.5 px.
+    MarkStroke,
     /// A radio dot and a checkbox's mixed-state dash length: 8 px.
     Dot,
     /// The thickness of a checkbox's mixed-state dash: 2 px.
@@ -867,6 +869,7 @@ impl Dim {
             | Dim::Check
             | Dim::Track
             | Dim::SpinnerMedium
+            | Dim::MarkStroke
             | Dim::Dot
             | Dim::DashHeight
             | Dim::IconRow
@@ -1026,6 +1029,7 @@ impl Dim {
             Dim::Check => same(18.0),
             Dim::Track => same(6.0),
             Dim::SpinnerMedium => same(3.0),
+            Dim::MarkStroke => same(1.5),
             Dim::Dot => same(8.0),
             Dim::DashHeight => same(2.0),
             Dim::IconRow => IconSize::Row.sizes(),
@@ -1387,6 +1391,8 @@ pub enum Line {
     Edge(Paint),
     /// A 2 px ring in a paint: the selected swatch or preview card.
     Ring(Paint),
+    /// A 3 px bar down the leading edge in a paint: the rule beside a quotation.
+    Quote(Paint),
 }
 
 /// A drop shadow, by how high the box floats.

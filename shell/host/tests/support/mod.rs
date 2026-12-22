@@ -49,6 +49,8 @@ pub struct Fake {
     made: BTreeSet<u64>,
     /// Whether the stage tells the shell that a node left the tree. A stage that does not still refuses writes to the node.
     tells_gone: bool,
+    /// The tokens of `when_answered` that the compositor has not answered yet.
+    awaiting: Vec<u64>,
 }
 
 fn value(value: Val) -> MirrorValue {
@@ -119,6 +121,7 @@ impl Fake {
             reserves: BTreeMap::new(),
             made: BTreeSet::new(),
             tells_gone: true,
+            awaiting: Vec::new(),
         }
     }
 
@@ -128,6 +131,11 @@ impl Fake {
             let sent = self.session.flush().expect("a flush");
             let pumped = self.session.pump().expect("a pump");
             let quiet = pumped.is_empty() && !sent;
+            if self.session.is_settled() {
+                for token in self.awaiting.drain(..) {
+                    self.pending.push(Event::Answered(token));
+                }
+            }
             for change in &pumped.changes {
                 match change {
                     Changed::Created { class, .. } | Changed::Destroyed { class, .. }
@@ -559,6 +567,11 @@ impl Stage for Fake {
                 TxAnimation::default(),
             )
             .map_err(|e| refused("focus", e))
+    }
+
+    fn when_answered(&mut self, token: u64) -> Result<()> {
+        self.awaiting.push(token);
+        Ok(())
     }
 
     fn grab(&mut self, node: Nid, scope: GrabScope) -> Result<GrabId> {
