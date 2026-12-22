@@ -11,11 +11,13 @@ but some window controls and shortcuts require Gnoblin.
 
 ## Install
 
-The supported source-install path is a managed per-user install:
+The supported source-install path is a managed per-user install. The shell's
+surfaces are Gnoblin plugins that link against Gnoblin's own libraries, so the
+build needs the Gnoblin install they are for:
 
 ```sh
 make doctor
-make install-user
+make install-user GNOBLIN_PREFIX=/path/to/gnoblin
 ```
 
 Everything is kept under `$XDG_DATA_HOME/bingux` (normally
@@ -37,11 +39,28 @@ Removal stops Bingux and deletes the install root while preserving
 `$XDG_CONFIG_HOME/bingux` user settings. For package builds, use the separate
 staging flow documented in [package management](docs/package-management.md).
 
-A package install needs no Gnoblin configuration: Gnoblin loads the Bingux
-integration, `/usr/share/gnoblin/conf.d/bingux.lua`, from its system drop-in
-directory. The managed installer links its own copy into
-`~/.config/gnoblin/conf.d` and adds the loader to your `init.lua` itself. Bingux
-user settings remain under `$XDG_CONFIG_HOME/bingux`.
+The installer enables the shell in your Gnoblin session. Gnoblin is configured
+by `~/.config/gnoblin/config.kdl` alone, so the installer puts two lines at the
+top of that file (it creates the file when there is none, keeps your own lines
+after them and never writes them twice):
+
+```kdl
+// Bingux: the session's plugins, shortcuts and autostart (conf.d/bingux.kdl). `make uninstall-user` removes these two lines.
+include "conf.d/*.kdl"
+```
+
+`~/.config/gnoblin/conf.d/bingux.kdl` links to the installed `share/gnoblin/conf.d/bingux.kdl`,
+which enables every shell plugin, switches off the bundled Gnoblin plugins they replace and starts the
+helper programs. Log in to the **Gnoblin** session to use it. A package install puts the same file at
+`/usr/share/gnoblin/conf.d/bingux.kdl` and Gnoblin reads no system directory by itself, so add this line to
+`~/.config/gnoblin/config.kdl` once:
+
+```kdl
+include "/usr/share/gnoblin/conf.d/*.kdl"
+```
+
+See [the desktop shell](docs/desktop-shell.md#the-session-configuration) for what the file holds. Bingux user
+settings remain under `$XDG_CONFIG_HOME/bingux`.
 
 Signed package repositories for Fedora, Debian 13 and Arch, each with a `stable`
 and a `nightly` channel, are described in

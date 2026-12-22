@@ -96,9 +96,14 @@ There is no `init.lua`, no Mutter and no devkit window.
 Two desktops can run on it:
 
 - `desktop="quickshell"`: the QML shell from `shell/bingux`, started by an `autostart` block that names the three
-  launchers the harness writes to the sandbox's `/tmp/bin` (the wallpaper, the shell, the popouts). This replaces
-  `gnoblin/bingux.lua`, which no longer loads.
+  launchers the harness writes to the sandbox's `/tmp/bin` (the wallpaper, the shell, the popouts). This is what
+  the Quickshell session needed before the shell's surfaces became plugins.
 - `desktop="plugins"`: the Gnoblin plugins of `shell/` are the desktop (`shell/plugins/hello` today).
+
+`session/test_installed_session.py` starts Gnoblin on the `config.kdl` and `conf.d/bingux.kdl` that `scripts/install-shell.py --user`
+wrote into a scratch config directory, with the plugin libraries from the scratch prefix, and drives every surface with real input
+(the header of the file says how to run it: `BINGUX_INSTALLED_PREFIX`, `BINGUX_INSTALLED_CONFIG`, `BINGUX_TEST_PREFIX`). It is the
+test of the file a machine runs, as the other session tests are of one plugin each.
 
 Input is `wtype` for keys (`zwp_virtual_keyboard_v1`) and a virtual pointer (`zwlr_virtual_pointer_v1`,
 `tests/lib/virtual-pointer.c`, which has only the left button and the wheel). Both are clients of the session's socket,
