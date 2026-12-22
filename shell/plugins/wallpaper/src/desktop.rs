@@ -215,6 +215,11 @@ impl Desktop {
         let (Some(open), Some(styled)) = (&mut self.open, &self.styled) else {
             return;
         };
+        // A root made while the font warm-up runs builds nothing until it ends (seconds on a loaded machine with a cold cache), and
+        // its menu opens then: the wait is not time the click has had to open a menu.
+        if !open.seen && open.root.root_mut().waits_for_fonts() {
+            open.since = now;
+        }
         let popups = styled.popups.open_count();
         if popups > 0 {
             open.seen = true;

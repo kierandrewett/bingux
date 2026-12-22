@@ -712,6 +712,12 @@ impl EmbedRoot {
         self.core.set_focused(true);
     }
 
+    /// Whether the root was mounted while the host's font warm-up ran and is waiting for its end, which wakes it: it has built
+    /// nothing yet, so a host that gives up on a root that shows nothing should not count this time.
+    pub fn waits_for_fonts(&self) -> bool {
+        self.core.waits_for_fonts()
+    }
+
     /// Whether the root has built its tree and every picture in it (an icon rasterised on a worker) has landed and been drawn into
     /// it: the next [`render`](Self::render) is whole. A host that shows a root only whole (an OSD card, whose icon would
     /// otherwise appear after the card) waits for this after a [`tick`](Self::tick).

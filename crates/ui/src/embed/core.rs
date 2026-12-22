@@ -821,6 +821,11 @@ impl Core {
         Size2D::new(width as f32, height as f32)
     }
 
+    /// Whether the root was mounted while the process's font warm-up ran and is still waiting for it: it has built nothing.
+    pub(crate) fn waits_for_fonts(&self) -> bool {
+        self.pending
+    }
+
     /// Whether the tree is built and every picture in it (icons rasterised on a worker) is in its cache and drawn into the tree: what
     /// the next frame shows is whole.
     pub(crate) fn is_whole(&self) -> bool {
