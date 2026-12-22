@@ -12,7 +12,7 @@
 //!   logged as a warning starting `shell: slow turn`, always. The session tests fail on one.
 //! - A picture write is a copy of the whole picture, so it has a budget of its own, in time for each million pixels
 //!   ([`WRITE_MS_PER_MPX`]); a turn that writes more than that is logged as `shell: slow write`. The session tests fail on one.
-//! - With `BINGUX_SHELL_TIMING=1` every turn that painted, and the first picture of each node, is logged at info level as
+//! - With `BINGUX_SHELL_TIMING=1` every turn that painted or took 0.3 ms of CPU time, and the first picture of each node, is logged at info level as
 //!   `shell-turn ...` and `shell-first-paint ...`, one `key=value` list a line, for `tests/desktop/shell-turns.py`.
 
 use std::collections::BTreeSet;
@@ -202,7 +202,11 @@ impl Timing {
         } else {
             Over::Nothing
         };
-        let worth = over != Over::Nothing || (self.mode == Mode::Every && self.tally.painted > 0);
+        // In `Every` mode a turn that painted is worth a line, and so is one that did not but took long enough to matter to the
+        // plugins that share the thread: the turn that builds a root and leaves its first frame to the next paints nothing.
+        let worth = over != Over::Nothing
+            || (self.mode == Mode::Every
+                && (self.tally.painted > 0 || cpu >= Duration::from_micros(300)));
         if !worth {
             return None;
         }

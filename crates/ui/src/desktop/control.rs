@@ -195,8 +195,8 @@ impl DeskButton {
 
     /// A height other than the default, with the corner of the default button: a call site's `implicitHeight` (the database
     /// pane's "Previous" and "Next" set 28).
-    pub fn height(mut self, height: f32) -> Self {
-        self.height = Some(height);
+    pub fn height(mut self, height: Dim) -> Self {
+        self.height = Some(height.px());
         self
     }
 
@@ -326,8 +326,7 @@ impl Component for DeskButton {
             .maybe_child(self.icon.as_ref().map(glyph))
             .child(match label_room {
                 Some(room) => DESK_TEXT
-                    .paragraph(&tokens, self.text.clone())
-                    .color(ink)
+                    .paragraph_filled(&tokens, self.text.clone(), ink)
                     .text_align(TextAlign::Center)
                     .width(Size::px(room))
                     .into_element(),

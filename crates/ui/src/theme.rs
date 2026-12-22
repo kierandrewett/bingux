@@ -1170,8 +1170,8 @@ pub fn watch_appearance(mut tokens: State<Tokens>) -> crate::platform::appearanc
 /// own font, or the fontconfig default sans-serif when Adwaita Sans is not
 /// installed. GNOME's font setting is not consulted.
 pub fn font_family() -> &'static str {
-    static FAMILY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FAMILY.get_or_init(|| {
+    static FAMILY: crate::computed::Computed<String> = crate::computed::Computed::new();
+    FAMILY.get_or_compute(|| {
         let configured = crate::platform::appearance::configured_font_family();
         configured.unwrap_or_else(|| {
             if !font_files(DEFAULT_FONT_FAMILY, 1).is_empty() {
@@ -1189,6 +1189,32 @@ pub fn font_family() -> &'static str {
                 .unwrap_or_else(|| DEFAULT_FONT_FAMILY.to_string())
         })
     })
+}
+
+/// The interface font's files, read from the system once for the whole process: every core of every thread builds its
+/// typefaces from them, and `fc-list` and the file reads are not repeated.
+pub(crate) fn interface_font_files() -> &'static [std::sync::Arc<[u8]>] {
+    static FILES: crate::computed::Computed<Vec<std::sync::Arc<[u8]>>> =
+        crate::computed::Computed::new();
+    FILES.get_or_compute(|| {
+        crate::computed::diagnostic_pause();
+        font_files(font_family(), 4)
+            .into_iter()
+            .map(std::sync::Arc::from)
+            .collect()
+    })
+}
+
+/// The families a label tries after the ones its own style names: the interface font when its files are loaded (the hosts
+/// register it as the default so every weight is a real instance, see [`with_font`]), else the system defaults of Freya.
+/// What a label draws with and what [`crate::controls::path_label::text_width`] measures with, so a measurement never
+/// asks the system for a family the label does not use.
+pub(crate) fn fallback_families() -> Vec<std::borrow::Cow<'static, str>> {
+    if interface_font_files().is_empty() {
+        freya_core::style::default_fonts::default_fonts()
+    } else {
+        vec![std::borrow::Cow::Borrowed(font_family())]
+    }
 }
 
 /// The font files fontconfig has for `family`, upright faces only, at most
@@ -1299,8 +1325,8 @@ pub(crate) fn with_font(config: LaunchConfig) -> LaunchConfig {
     let family = font_family();
     let mut config = config;
     let mut found = false;
-    for bytes in font_files(family, 4) {
-        config = config.with_font(family, bytes);
+    for bytes in interface_font_files() {
+        config = config.with_font(family, bytes.to_vec());
         found = true;
     }
     if found {

@@ -130,7 +130,7 @@ pub const ROW: &[Spec] = &[
     Spec::forced("Long title beside status (phone stacks it)", || {
         let tokens = use_tokens();
         rows(vec![
-            row("Xbox Wireless Controller")
+            row("Wireless controller")
                 .leading(Icon::Gamepad)
                 .trailing(Element::from(
                     hstack(S2)
@@ -146,7 +146,7 @@ pub const ROW: &[Spec] = &[
                 .on_press(|_| {})
                 .into_element(),
             row("Remote Support")
-                .subtitle("Allow · Any application · Screen sharing")
+                .subtitle("Allowed · any application · screen sharing")
                 .trailing(
                     hstack(S2)
                         .child(icon_button(Icon::PanUp, |_| {}).tooltip("Move rule up"))

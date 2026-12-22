@@ -126,7 +126,7 @@ impl Component for PopoverDemo {
             .child(
                 Group::new(None::<String>).row(
                     row("Connection is secure")
-                        .subtitle("What you send to this site is private on its way there.")
+                        .subtitle("What you send to this site is private on its way there")
                         .leading(Icon::NetworkWirelessEncrypted),
                 ),
             )
