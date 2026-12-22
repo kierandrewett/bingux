@@ -1028,6 +1028,24 @@ Every loop reads its position from `motion::use_cycle(ms)`: a phase from 0 to 1 
 
 `controls/progress_tests.rs` holds the checks. It steps the animation clock and reads where the segment is laid out and what the renderer draws on each step: the segment starts off the left edge, moves on every step, reaches the right edge and starts again from the left, stays inside the track, goes on from where it was after the page draws again, a determinate bar has none, a bar and a spinner under reduced motion still change on every step, and `use_cycle` runs 0 to 1 and starts over. `scripts/loop-check.py` is the same check on the taxonomy's rendered pages, and the taxonomy's Progress bar and Spinner pages hold the live specimens, with a dialog and a popup that carry an indeterminate bar and a reduced-motion one of each.
 
+### Frame bar
+
+`bingux_ui::shell::FrameBar` is the titlebar of a window the compositor frames, for a program that has no bingux-ui tree of its own
+(a terminal, a Qt program): the look of a `HeaderBar` with `WindowControls` on the chrome tone, 48 px tall with the hairline of a
+`Screen` under it (49 px; `FrameMetrics::height`), the title in `EMPHASIS` centred on the bar and cut with an ellipsis, three
+24 px circles (`Dim::WindowControl`) in 32 px targets, the hover and press layers of a header's buttons and the danger fill for
+close. A window that does not have the keyboard is drawn with its title and glyphs in the muted ink: a header bar of an application
+does not dim, because only the compositor knows which window has the keyboard.
+
+A host that places nodes (the `bingux-window-frames` plugin) uses the parts, not the whole tree.
+`FrameMetrics::desktop().layout(width, natural)` says where the title and the buttons are on a bar of any width, with no renderer;
+`FramePart::{Fill, Title, Button}`
+is one picture of the bar as an element that fills the box it is given. The pictures of equal parts are equal, so a host draws each
+once for a colour scheme and a scale and shares it between windows, and a resize moves the pictures and draws none (the fill is one
+pixel wide and is stretched over the bar). `window_control_face` and `header_title` are the two drawing functions `HeaderBar` and
+`WindowControls` and the frame bar both use, so a change to either shows in both; `shell/frame_bar_tests.rs` holds the frame bar to a
+real header, pixel by pixel, in both schemes at 1x and 2x, for the rest state and every hover and pressed state.
+
 ### Tab strip
 
 `tab_strip(tabs, selected)` is the tab strip of a window that holds several views of one kind: the folders of Files, the documents of an editor. A tab is a floating neutral tile of `Radius::Tab` (10 px, no border), 30 px tall in the 40 px strip; the chosen tab is the raised tile (`Paint::Raised`), the others have no fill at rest, the pointer's fill is `Paint::Hover` and a press is `Paint::Pressed`. The tabs stand on the strip's own tone (`Paint::Strip`) and are separate from the toolbar and the content under them: nothing joins them, and the chosen tab never grows to the strip's height or takes the chrome colour. The design thesis, what it replaced and the numbers are in `design/tabs.md`. The host owns the list and the selected id; the strip holds no state. `.on_detach(f)` lets a tab be torn off (dragged a strip height past the strip, released there, or, for a lone tab, dragged at all; `f` gets `Detach { id, pointer, press, grab, released }` and the strip puts the tab back and ends its drag, the host takes it out of its list); `.insertion(Some(i))` draws the accent marker of where a tab brought from another window would land; `.probe(&StripProbe)` publishes the tab bodies' places (`StripLayout::index_at`, `boundary`) so a host can work out that place. The thresholds and hysteresis (`TearGate`) are in `controls/tab_tear.rs`; what the compositors allow is in `design/tab-tearoff.md`. `bingux_ui::app::open_window(seed, location, size)` opens another window of the application and `use_window_seed::<T>()` hands the seed to its root; `Application::transparent()` gives windows an alpha channel so one can be drawn faded. Use `segmented(..).tabs()` instead for a few fixed pages that cannot be closed and have no content of their own to attach to (the inspector's tabs, the Properties dialog).

@@ -63,7 +63,11 @@ fn text(scene: Scene, text: &str) -> String {
 
 /// A label of Sort by: under the level beyond it at depth 4, so swapped with the rest there.
 fn text_under(scene: Scene, label: &str) -> String {
-    if scene.depth > 3 { text(scene, label) } else { label.to_owned() }
+    if scene.depth > 3 {
+        text(scene, label)
+    } else {
+        label.to_owned()
+    }
 }
 
 fn items(scene: Scene) -> Vec<MenuItem> {
@@ -106,7 +110,10 @@ fn items(scene: Scene) -> Vec<MenuItem> {
                 menu_item(t("List"), |_| {}).checked(true),
                 menu_item(t("Grid"), |_| {}).checked(false),
                 menu_separator(),
-                submenu(t("Icon size"), vec![menu_item("Small", |_| {}), menu_item("Large", |_| {})]),
+                submenu(
+                    t("Icon size"),
+                    vec![menu_item("Small", |_| {}), menu_item("Large", |_| {})],
+                ),
                 submenu("Sort by", sort),
                 menu_separator(),
                 menu_item(t("Show hidden files"), |_| {}).shortcut(t("Ctrl+H")),
@@ -135,24 +142,30 @@ impl Component for Page {
         let _ = crate::surface::use_tokens();
         let overlays = try_consume_context::<Overlays>();
         let scene = self.0;
-        rect().expanded().on_pointer_down(move |event: Event<PointerEventData>| {
-            let right = matches!(
-                event.data(),
-                PointerEventData::Mouse(mouse) if mouse.button == Some(MouseButton::Right)
-            );
-            let (Some(overlays), true) = (overlays, right) else {
-                return;
-            };
-            let at = event.global_location();
-            overlays.show_menu((at.x as f32, at.y as f32), items(scene));
-        })
+        rect()
+            .expanded()
+            .on_pointer_down(move |event: Event<PointerEventData>| {
+                let right = matches!(
+                    event.data(),
+                    PointerEventData::Mouse(mouse) if mouse.button == Some(MouseButton::Right)
+                );
+                let (Some(overlays), true) = (overlays, right) else {
+                    return;
+                };
+                let at = event.global_location();
+                overlays.show_menu((at.x as f32, at.y as f32), items(scene));
+            })
     }
 }
 
 /// The cascade opened down to `scene.depth` in a window of `window`, settled. The pointer opens
 /// the menu 52 px in from the start edge, as in the report (the phone's menu is at its edge).
 fn open(scene: Scene, window: (f32, f32)) -> Snapshot {
-    let direction = if scene.rtl { Direction::Rtl } else { Direction::Ltr };
+    let direction = if scene.rtl {
+        Direction::Rtl
+    } else {
+        Direction::Ltr
+    };
     let mut shot = Snapshot::with_scale(
         move || window_directed(direction, Root(scene)).into_element(),
         window,
@@ -201,7 +214,9 @@ fn card(shot: &mut Snapshot, label: &str, width: f32) -> Area {
 
 /// The cards of a scene, root first: each is found by a row only it has.
 fn cards(shot: &mut Snapshot, scene: Scene) -> Vec<Area> {
-    let (wide, narrow) = shot.runner().run_in(|| (Dim::MenuWide.px(), Dim::Menu.px()));
+    let (wide, narrow) = shot
+        .runner()
+        .run_in(|| (Dim::MenuWide.px(), Dim::Menu.px()));
     // Each card is found by the first row only it has, as the scene spells it, in a place no
     // later card covers.
     let mut found = vec![
@@ -232,8 +247,14 @@ impl Frame {
         let row = info.min_row_bytes();
         let mut bytes = vec![0u8; info.compute_byte_size(row)];
         assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
-        let rgb = bytes.chunks_exact(4).map(|px| [px[2], px[1], px[0]]).collect();
-        Frame { width: image.width() as usize, rgb }
+        let rgb = bytes
+            .chunks_exact(4)
+            .map(|px| [px[2], px[1], px[0]])
+            .collect();
+        Frame {
+            width: image.width() as usize,
+            rgb,
+        }
     }
 
     fn at(&self, x: f32, y: f32) -> [u8; 3] {
@@ -300,12 +321,24 @@ fn assert_one_surface(shot: &mut Snapshot, scene: Scene, window: &str) {
         seen
     };
     let root = strip(0);
-    assert!(!root.is_empty(), "{window}: the root's top padding is in the open");
+    assert!(
+        !root.is_empty(),
+        "{window}: the root's top padding is in the open"
+    );
     for level in 1..cards.len() {
         let seen = strip(level);
-        assert!(!seen.is_empty(), "{window}: level {} has top padding in the open", level + 1);
+        assert!(
+            !seen.is_empty(),
+            "{window}: level {} has top padding in the open",
+            level + 1
+        );
         for colour in seen {
-            assert_eq!(colour, root[0], "{window}: level {} has the fill of the root menu", level + 1);
+            assert_eq!(
+                colour,
+                root[0],
+                "{window}: level {} has the fill of the root menu",
+                level + 1
+            );
         }
     }
 }
@@ -318,7 +351,12 @@ fn check(scene: Scene, window: (f32, f32), reference: bool) {
     let shown_cards = cards(&mut shown, scene);
     let shown_frame = Frame::of(&mut shown);
     let name = |what: &str| {
-        format!("{}-{what}-{}-{}", if scene.rtl { "rtl" } else { "ltr" }, window.0, scene.depth)
+        format!(
+            "{}-{what}-{}-{}",
+            if scene.rtl { "rtl" } else { "ltr" },
+            window.0,
+            scene.depth
+        )
     };
     keep(&mut shown, &name("shown"));
     assert_one_surface(&mut shown, scene, "shown");
@@ -327,13 +365,22 @@ fn check(scene: Scene, window: (f32, f32), reference: bool) {
     let last = shown_cards.len() - 1;
     let over = (0..last).any(|index| {
         let (a, b) = (shown_cards[last], shown_cards[index]);
-        a.min_x() < b.max_x() && b.min_x() < a.max_x() && a.min_y() < b.max_y() && b.min_y() < a.max_y()
+        a.min_x() < b.max_x()
+            && b.min_x() < a.max_x()
+            && a.min_y() < b.max_y()
+            && b.min_y() < a.max_y()
     });
-    assert!(over, "{shown_cards:?}: the last level lies over an earlier one in a {window:?} window");
+    assert!(
+        over,
+        "{shown_cards:?}: the last level lies over an earlier one in a {window:?} window"
+    );
 
     // With the text of every menu under the last swapped for other text, the last is the same
     // pixels.
-    let swapped = Scene { swapped: true, ..scene };
+    let swapped = Scene {
+        swapped: true,
+        ..scene
+    };
     let mut other = open(swapped, window);
     let other_cards = cards(&mut other, swapped);
     let other_frame = Frame::of(&mut other);
@@ -371,34 +418,114 @@ fn check(scene: Scene, window: (f32, f32), reference: bool) {
 
 #[test]
 fn the_third_level_is_a_card_of_its_own_over_the_root() {
-    check(Scene { depth: 3, rtl: false, swapped: false }, NARROW, false);
+    check(
+        Scene {
+            depth: 3,
+            rtl: false,
+            swapped: false,
+        },
+        NARROW,
+        false,
+    );
 }
 
 #[test]
 fn the_fourth_level_is_a_card_of_its_own_over_the_ones_before_it() {
-    check(Scene { depth: 4, rtl: false, swapped: false }, NARROW, false);
+    check(
+        Scene {
+            depth: 4,
+            rtl: false,
+            swapped: false,
+        },
+        NARROW,
+        false,
+    );
 }
 
 #[test]
 fn the_third_level_is_a_card_of_its_own_in_a_right_to_left_window() {
-    check(Scene { depth: 3, rtl: true, swapped: false }, NARROW, false);
+    check(
+        Scene {
+            depth: 3,
+            rtl: true,
+            swapped: false,
+        },
+        NARROW,
+        false,
+    );
 }
 
 #[test]
 fn the_fourth_level_is_a_card_of_its_own_in_a_right_to_left_window() {
-    check(Scene { depth: 4, rtl: true, swapped: false }, NARROW, false);
+    check(
+        Scene {
+            depth: 4,
+            rtl: true,
+            swapped: false,
+        },
+        NARROW,
+        false,
+    );
 }
 
 #[test]
 fn every_level_is_the_card_it_is_with_room_at_the_regular_density() {
-    check(Scene { depth: 3, rtl: false, swapped: false }, REGULAR, true);
-    check(Scene { depth: 4, rtl: false, swapped: false }, REGULAR, true);
-    check(Scene { depth: 3, rtl: true, swapped: false }, REGULAR, true);
-    check(Scene { depth: 4, rtl: true, swapped: false }, REGULAR, true);
+    check(
+        Scene {
+            depth: 3,
+            rtl: false,
+            swapped: false,
+        },
+        REGULAR,
+        true,
+    );
+    check(
+        Scene {
+            depth: 4,
+            rtl: false,
+            swapped: false,
+        },
+        REGULAR,
+        true,
+    );
+    check(
+        Scene {
+            depth: 3,
+            rtl: true,
+            swapped: false,
+        },
+        REGULAR,
+        true,
+    );
+    check(
+        Scene {
+            depth: 4,
+            rtl: true,
+            swapped: false,
+        },
+        REGULAR,
+        true,
+    );
 }
 
 #[test]
 fn every_level_is_a_card_of_its_own_on_a_phone() {
-    check(Scene { depth: 3, rtl: false, swapped: false }, PHONE, false);
-    check(Scene { depth: 4, rtl: true, swapped: false }, PHONE, false);
+    check(
+        Scene {
+            depth: 3,
+            rtl: false,
+            swapped: false,
+        },
+        PHONE,
+        false,
+    );
+    check(
+        Scene {
+            depth: 4,
+            rtl: true,
+            swapped: false,
+        },
+        PHONE,
+        false,
+    );
 }
