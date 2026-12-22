@@ -2816,9 +2816,16 @@ pub static ENTRIES: &[Entry] = &[
         name: "On-screen display card",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "osd_card(OsdReading::new(icon, label, level, max_level) | OsdReading::status(icon, label)).palette(OsdPalette).width(px).draw(ChromeDraw::Tree | Host).animate_level(bool): OsdCard.qml, 360 by 100 px; the title and detail come from the icon's name, the bar and the percentage from the level",
+        api: "osd_card(OsdReading::new(icon, label, level, max_level) | OsdReading::status(icon, label)).palette(OsdPalette).width(px).draw(ChromeDraw::Tree | Host).animate_level(bool): OsdCard.qml, 360 by 100 px; the title and detail come from the icon's name, the bar and the percentage from the level; osd_idle() is what a host draws before the first card, which rasterises the icons ahead",
         doc: "desktop-components",
-        covers: &["OsdCard", "OsdReading", "OsdPalette", "osd_card"],
+        covers: &[
+            "OsdCard",
+            "OsdIdle",
+            "OsdReading",
+            "OsdPalette",
+            "osd_card",
+            "osd_idle",
+        ],
         body: Body::States(desktop::OSD),
     },
     Entry {

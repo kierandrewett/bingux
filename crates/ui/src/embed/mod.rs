@@ -712,6 +712,13 @@ impl EmbedRoot {
         self.core.set_focused(true);
     }
 
+    /// Whether the root has built its tree and every picture in it (an icon rasterised on a worker) has landed and been drawn into
+    /// it: the next [`render`](Self::render) is whole. A host that shows a root only whole (an OSD card, whose icon would
+    /// otherwise appear after the card) waits for this after a [`tick`](Self::tick).
+    pub fn is_whole(&self) -> bool {
+        self.core.is_whole()
+    }
+
     /// The root lost the keyboard: the keys still held are released.
     pub fn focus_out(&mut self) {
         self.core.set_focused(false);

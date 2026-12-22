@@ -17,7 +17,7 @@ use bingux_shell_host::{
     Waker, Zoom,
 };
 use bingux_ui::desktop::{
-    ChromeDraw, OsdReading, PopupChrome, desktop_scope, flat_desktop_scope, osd_card,
+    ChromeDraw, OsdReading, PopupChrome, desktop_scope, flat_desktop_scope, osd_card, osd_idle,
 };
 use bingux_ui::embed::view::IntoElement;
 use bingux_ui::embed::{Appearance, Shared};
@@ -248,6 +248,9 @@ pub struct OsdContent {
     /// Whether the renderer is the flat one, known at the first size.
     flat: Option<bool>,
     seen: u64,
+    /// The entrance of a card that appeared, held until the card's pictures are in its frame: the node stays transparent
+    /// meanwhile, so a card is whole when it first shows (the QML's icon is there with the card).
+    held: Option<Play>,
 }
 
 impl OsdContent {
@@ -263,7 +266,9 @@ impl OsdContent {
             move || {
                 let face = reader.use_value();
                 match face.reading {
-                    None => bingux_ui::embed::view::rect().into_element(),
+                    // No card yet: nothing is drawn, and the icons of the card are rasterised ahead.
+                    None if face.flat => flat_desktop_scope(osd_idle()).into_element(),
+                    None => desktop_scope(osd_idle()).into_element(),
                     Some(reading) => {
                         let card = osd_card(reading)
                             .draw(ChromeDraw::Host)
@@ -301,6 +306,7 @@ impl OsdContent {
             asked_reduced: reduced,
             flat: None,
             seen: 0,
+            held: None,
         }
     }
 
@@ -383,11 +389,22 @@ impl Content for OsdContent {
             }
             self.seen = serial;
         }
-        if let Some(play) = step.play {
-            self.play(play);
+        match step.play {
+            // The card appears from nothing: it is drawn first, and shown once its icon is.
+            Some(play @ Play::Enter { .. }) => self.held = Some(play),
+            Some(play) => {
+                self.held = None;
+                self.play(play);
+            }
+            None => {}
         }
         self.hub.state.borrow_mut().sweep(now);
         self.inner.tick(now);
+        if self.held.is_some() && self.inner.root_mut().is_whole() {
+            if let Some(play) = self.held.take() {
+                self.play(play);
+            }
+        }
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -407,8 +424,12 @@ impl Content for OsdContent {
     }
 
     fn label(&self) -> String {
+        // What the card says, once it shows: its words are the interface language's, which the process's warm-up has built by then
+        // (the card waits for it as it waits for its fonts), so the plugin thread never builds them.
         match self.face.get().reading {
-            Some(reading) if self.life.presence() != Presence::Hidden => reading.spoken(),
+            Some(reading) if self.life.presence() != Presence::Hidden && self.held.is_none() => {
+                reading.spoken()
+            }
             _ => String::new(),
         }
     }

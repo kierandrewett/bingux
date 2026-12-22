@@ -26,7 +26,7 @@ use freya::prelude::*;
 
 use super::count::animated_count;
 use super::popup::ChromeDraw;
-use super::symbolic::symbolic_icon;
+use super::symbolic::{symbolic_icon, warm_symbolic};
 use crate::component::ComponentName;
 use crate::motion::use_tween_with;
 use crate::style::desktop::{OsdPalette, outlined_frame, space};
@@ -186,6 +186,56 @@ fn percent_text(value: i64) -> String {
     crate::tr!("ui-osd-percent", value = value)
 }
 
+/// The tint of the card's icon: dim for a muted or unavailable reading, the accent for a live one.
+fn icon_colour(reading: &OsdReading, palette: &OsdPalette) -> Color {
+    if reading.unavailable() || reading.muted() {
+        palette.muted
+    } else {
+        palette.accent
+    }
+}
+
+/// The icons the desktop's own senders ask a card for (the audio service's, `osd::show` of brightness and of an action the
+/// hardware cannot do), by the names they send.
+const SENT_ICONS: [&str; 13] = [
+    "audio-volume-muted-symbolic",
+    "audio-volume-low-symbolic",
+    "audio-volume-medium-symbolic",
+    "audio-volume-high-symbolic",
+    "audio-volume-overamplified-symbolic",
+    "microphone-sensitivity-muted-symbolic",
+    "microphone-sensitivity-low-symbolic",
+    "microphone-sensitivity-medium-symbolic",
+    "microphone-sensitivity-high-symbolic",
+    "display-brightness-symbolic",
+    "keyboard-brightness-symbolic",
+    UNAVAILABLE,
+    FALLBACK_ICON,
+];
+
+/// What a card draws before its first reading: nothing, while it rasterises the icons of [`SENT_ICONS`] in the tints the card draws
+/// them in. The first card then finds its icon in the cache and is whole in its first frame; without it the icon is made on a worker
+/// after the card is up and the card is a frame or several without its picture.
+pub fn osd_idle() -> OsdIdle {
+    OsdIdle
+}
+
+/// See [`osd_idle`].
+#[derive(Clone, PartialEq)]
+pub struct OsdIdle;
+
+impl Component for OsdIdle {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let palette = OsdPalette::desktop(&tokens);
+        for name in SENT_ICONS {
+            let reading = OsdReading::status(name, "");
+            warm_symbolic(name, IconSize::Large.px(), icon_colour(&reading, &palette));
+        }
+        rect()
+    }
+}
+
 /// An OSD card showing `reading`, drawn in the desktop palette at 360 px.
 pub fn osd_card(reading: OsdReading) -> OsdCard {
     OsdCard {
@@ -258,11 +308,7 @@ impl Component for OsdCard {
             motion.curve().function(),
         );
 
-        let icon_colour = if reading.unavailable() || reading.muted() {
-            palette.muted
-        } else {
-            palette.accent
-        };
+        let icon_colour = icon_colour(reading, &palette);
         let icon_name = if reading.icon.is_empty() {
             FALLBACK_ICON.to_owned()
         } else {

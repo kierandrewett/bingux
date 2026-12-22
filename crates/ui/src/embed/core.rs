@@ -819,6 +819,16 @@ impl Core {
         Size2D::new(width as f32, height as f32)
     }
 
+    /// Whether the tree is built and every picture in it (icons rasterised on a worker) is in its cache and drawn into the tree: what
+    /// the next frame shows is whole.
+    pub(crate) fn is_whole(&self) -> bool {
+        !self.pending
+            && !self.work_pending
+            && self
+                .runner
+                .run_in(|| AssetCacher::try_get().is_none_or(|cacher| cacher.loading() == 0))
+    }
+
     /// Runs `run` in the runtime of this core (states written outside a component).
     pub(crate) fn run_in<T>(&self, run: impl FnOnce() -> T) -> T {
         self.runner.run_in(run)
