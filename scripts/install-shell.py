@@ -37,6 +37,18 @@ OS_USER_UNITS = (
     "bingux-bsm-publish.path",
 )
 
+# The shell's surfaces that are Gnoblin plugins: shell/plugins/<name>, built as libbingux_shell_<name>.so (the crate's `[lib]` name,
+# dashes as underscores) and installed beside the QML directory, in `lib/bingux/plugins`. A plugin runs only when gnoblin/bingux.kdl
+# has its block with its `path`: a plugin added here gets its block there in the same change (tests/standalone-install.py fails on
+# one without the other). `hello` is the host's worked example and ships nowhere.
+SHELL_PLUGINS = ("notifications", "osd", "search", "switcher", "top-bar", "wallpaper", "window-tools")
+
+# The lines the user's config.kdl gets. Gnoblin reads `conf.d/*.kdl` beside the file that includes it, which is where the installer
+# links bingux.kdl and where a user's own drop-ins go. The include stands at the top of config.kdl so that a line of the user's own,
+# which follows it, wins.
+GNOBLIN_INCLUDE = 'include "conf.d/*.kdl"'
+GNOBLIN_INCLUDE_COMMENT = "// Bingux: the session's plugins, shortcuts and autostart (conf.d/bingux.kdl). `make uninstall-user` removes these two lines."
+
 
 def install(source, destination, executable=False):
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -47,6 +59,11 @@ def install(source, destination, executable=False):
         with open(source, "rb") as handle:
             executable = handle.read(2) == b"#!"
     destination.chmod(0o755 if executable else 0o644)
+
+
+def plugin_dir(qml):
+    """Where the plugin libraries go: beside the QML directory (`lib/bingux/plugins` for `lib/bingux/qml`)."""
+    return qml.parent / "plugins"
 
 
 def default_user_prefix():
@@ -117,14 +134,14 @@ def release_gnome_input_source_bindings():
 
 
 def configure_bingux_units():
-    """Keep helper daemons in systemd and surfaces in Gnoblin autostart."""
+    """Keep helper daemons in systemd and the shell's surfaces in Gnoblin's plugins (conf.d/bingux.kdl)."""
     systemctl_user(
         [
             "disable",
             # Older source installs used this generic unit for every Bingux
-            # surface. Keep it from starting a second shell after the Lua
-            # autostart migration; the caller keeps an already-running shell
-            # alive until its Gnoblin-owned replacement is ready.
+            # surface. Keep it from starting a second shell beside the plugins;
+            # the caller keeps an already-running shell alive until its
+            # replacement is ready.
             "quickshell.service",
             "bingux.service",
             "bingux-search-ui.service",
@@ -234,7 +251,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         # Tells bingux-searchd that Settings exposes search: its program (opens a
         # hit's address) and its id. See design/search.md section 8.
         source / "data/search-apps/bingux-settings.json": prefix / "share/bingux/search-apps/bingux-settings.json",
-        source / "gnoblin/bingux.lua": prefix / "share/gnoblin/conf.d/bingux.lua",
         # The session's config.kdl includes it: Gnoblin's bundled lock screen off, because bingux-lock draws it.
         source / "gnoblin/bingux.kdl": prefix / "share/gnoblin/conf.d/bingux.kdl",
         source / "data/portal/bingux.portal": prefix / "share/xdg-desktop-portal/portals/bingux.portal",
@@ -265,6 +281,10 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         payload[path] = prefix / "share/bingux/locale" / relative
     for path in sorted((source / "data/man").glob("*.1")):
         payload[path] = prefix / "share/man/man1" / path.name
+    # The surfaces that are Gnoblin plugins: libraries the compositor loads, from the Cargo build of shell/ (`make shell-plugins`).
+    for name in SHELL_PLUGINS:
+        library = "libbingux_shell_" + name.replace("-", "_") + ".so"
+        payload[cargo / "release" / library] = plugin_dir(qml) / library
     missing = [str(path) for path in payload if not path.is_file()]
     if missing:
         raise ValueError("run make first; missing: " + ", ".join(missing))
@@ -314,31 +334,13 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             destination_path.parent.mkdir(parents=True, exist_ok=True)
             destination_path.write_text(path.read_text().replace("@BINDIR@", str(prefix / "bin")))
             installed.append(destination.relative_to(prefix))
-        elif path == source / "gnoblin/bingux.lua":
-            # GDM does not necessarily include the user's command-link folder
-            # in PATH. Use this install's wrappers and frame command directly.
+        elif path == source / "gnoblin/bingux.kdl":
+            # The file names the packaged locations: the plugin libraries and the programs Gnoblin starts. GDM does not
+            # necessarily include the user's command-link folder in PATH, so this install's own paths are written in.
             generated = path.read_text()
-            for command in (
-                "bingux",
-                "bingux-search-ui",
-                "bingux-switcher-ui",
-                "bingux-capture-ui",
-                "bingux-emoji-ui",
-                "bingux-popouts",
-                "binguxctl",
-            ):
-                # Match the formatter's spacing: `{"name"` and `{ "name"` both occur.
-                generated = re.sub(
-                    r"command = \{(\s*)" + re.escape(json.dumps(command)),
-                    lambda match, command=command: (
-                        "command = {" + match.group(1) + json.dumps(str(prefix / "bin" / command))
-                    ),
-                    generated,
-                )
-            generated = generated.replace(
-                '"/usr/local/libexec/bingux/bingux-frame"',
-                json.dumps(str(prefix / "libexec/bingux/bingux-frame")),
-            )
+            generated = generated.replace("/usr/lib/bingux/plugins/", str(plugin_dir(qml)) + "/")
+            generated = generated.replace("/usr/libexec/bingux/", str(prefix / "libexec/bingux") + "/")
+            generated = generated.replace("/usr/bin/", str(prefix / "bin") + "/")
             write_generated(destination, generated)
         elif path == source / "gnoblin/greeter.lua":
             # The greeter account has no shell profile; the autostart path must
@@ -520,7 +522,6 @@ def integration_paths(prefix, managed=False):
         [(bin_dir / name, prefix / "bin" / name) for name in names]
         + [(unit_dir / name, prefix / "lib/systemd/user" / name) for name in units]
         + [
-            (config_dir / "gnoblin/conf.d/bingux.lua", prefix / "share/gnoblin/conf.d/bingux.lua"),
             (config_dir / "gnoblin/conf.d/bingux.kdl", prefix / "share/gnoblin/conf.d/bingux.kdl"),
         ]
     )
@@ -596,37 +597,85 @@ def migrate_legacy_quickshell_unit():
     print(f"Backed up legacy Quickshell unit: {backup}")
 
 
-def ensure_gnoblin_dropin_loader():
-    """Create or extend init.lua so the managed drop-in is loaded last."""
+def session_config_path():
     config_dir = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    init = config_dir / "gnoblin/init.lua"
-    include = 'gnoblin.load("conf.d/**/*.lua")'
-    if init.exists():
-        if not init.is_file():
-            raise ValueError(f"refusing to replace existing Gnoblin config: {init}")
-        contents = init.read_text()
-        # Repair the exact loader fragment appended by older installers. It
-        # assumed a local `g` variable that many valid configs did not define.
-        legacy = '\n-- Load installed and personal Gnoblin drop-ins.\ng.load("conf.d/**/*.lua")\n'
-        if legacy in contents:
-            contents = contents.replace(legacy, "\n")
-        # This loader is installer-owned. Always place it after the user's
-        # base rules: Bingux supplies the final frame and layer-shell rules.
-        # Removing only this exact call leaves other explicit module ordering
-        # untouched.
-        contents = "\n".join(line for line in contents.split("\n") if line.strip() != include).rstrip()
-        suffix = "" if contents.endswith("\n") else "\n"
-        init.write_text(contents + suffix + "\n-- Load installed and personal Gnoblin drop-ins.\n" + include + "\n")
+    return config_dir / "gnoblin/config.kdl"
+
+
+def ensure_session_config():
+    """Make the user's config.kdl include conf.d/*.kdl, where bingux.kdl is linked.
+
+    The include goes at the top, so the user's own lines, which follow it, win. A file that has the line already is left as it
+    is (the line is never written twice); a missing file is created.
+    """
+    path = session_config_path()
+    block = GNOBLIN_INCLUDE_COMMENT + "\n" + GNOBLIN_INCLUDE + "\n"
+    if path.exists():
+        if not path.is_file():
+            raise ValueError(f"refusing to replace existing Gnoblin config: {path}")
+        contents = path.read_text()
+        if any(line.strip() == GNOBLIN_INCLUDE for line in contents.split("\n")):
+            return
+        path.write_text(block + ("\n" + contents if contents.strip() else ""))
         return
-    init.parent.mkdir(parents=True, exist_ok=True)
-    init.write_text(
-        "-- Generated by Bingux; keep machine-specific settings in conf.d/.\n"
-        'local g = require("gnoblin")\n' + include + "\n"
-    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(block)
+
+
+def remove_session_config():
+    """Take out the two lines `ensure_session_config` wrote, and the file when nothing else is left in it.
+
+    An include the user wrote themselves, with no Bingux comment above it, stays.
+    """
+    path = session_config_path()
+    if not path.is_file():
+        return
+    lines = path.read_text().split("\n")
+    kept = []
+    index = 0
+    removed = False
+    while index < len(lines):
+        if (
+            lines[index].strip() == GNOBLIN_INCLUDE_COMMENT
+            and index + 1 < len(lines)
+            and lines[index + 1].strip() == GNOBLIN_INCLUDE
+        ):
+            index += 2
+            removed = True
+            continue
+        kept.append(lines[index])
+        index += 1
+    if not removed:
+        return
+    if kept and kept[0] == "":
+        # The blank line that separated the two lines from the user's own.
+        kept.pop(0)
+    contents = "\n".join(kept)
+    if contents.strip():
+        path.write_text(contents)
+    else:
+        path.unlink()
+
+
+def read_links(manifest_path):
+    """The links an earlier install recorded, as (path, target) pairs; none when there is no readable manifest."""
+    try:
+        manifest = json.loads(manifest_path.read_text())
+        return [(Path(link["path"]), Path(link["target"])) for link in manifest.get("links", [])]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def retire_replaced_links(previous, current):
+    """Remove the links an earlier install made that this one does not, so an upgrade leaves none dangling."""
+    for link, target_path in previous:
+        if (link, target_path) not in current and link.is_symlink() and Path(os.readlink(link)) == target_path:
+            link.unlink()
 
 
 def install_user(source, build, prefix, qml, no_systemd, cargo=None):
     manifest_path = prefix / ".bingux-install.json"
+    previous_links = read_links(manifest_path)
     if prefix.is_symlink():
         raise ValueError(f"refusing to install through symlink: {prefix}")
     preserved_entries = {"extensions"}
@@ -670,7 +719,8 @@ def install_user(source, build, prefix, qml, no_systemd, cargo=None):
             if link.is_symlink():
                 link.unlink()
             link.symlink_to(target_path)
-        ensure_gnoblin_dropin_loader()
+        ensure_session_config()
+        retire_replaced_links(previous_links, links)
         release_gnome_input_source_bindings()
         migrate_legacy_search_launcher(prefix)
         if not no_systemd:
@@ -699,8 +749,8 @@ def install_user(source, build, prefix, qml, no_systemd, cargo=None):
         print("  helper services: systemd setup skipped (--no-systemd)")
     else:
         print("  helper services: enabled through the systemd user target")
-    print("  shell surfaces: launched by Gnoblin Lua autostart")
-    print("  Gnoblin integration: config drop-in and compositor script installed under XDG data/config directories")
+    print("  shell surfaces: Gnoblin plugins that " + str(session_config_path()) + " enables through conf.d/bingux.kdl")
+    print("  Gnoblin integration: the plugin libraries and bingux.kdl under the prefix, bingux.kdl linked into conf.d")
     print("  remove with: make uninstall-user USER_PREFIX=" + str(prefix))
 
 
@@ -727,6 +777,7 @@ def uninstall_user(prefix, no_systemd):
         target_path = Path(link["target"])
         if path.is_symlink() and path.resolve() == target_path.resolve():
             path.unlink()
+    remove_session_config()
     shutil.rmtree(prefix)
     # bingux-shell unpacks the shell archive here on first start.
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "bingux/shell"
