@@ -289,6 +289,8 @@ pub enum Event {
         /// Whether it reached its target, rather than being cut short.
         completed: bool,
     },
+    /// The compositor has answered every write sent before [`Stage::when_answered`] was called with `token`: applied or refused.
+    Answered(u64),
 }
 
 /// An input event for a node, as the compositor sends it: pointer kinds carry node-local `x`, `y`.
@@ -364,6 +366,13 @@ pub trait Stage {
     fn focus(&mut self) -> Option<Nid>;
     /// Gives the keyboard to `node`; `None` gives it to nothing.
     fn set_focus(&mut self, node: Option<Nid>) -> Result<()>;
+    /// Asks to be told, as [`Event::Answered`] with `token`, once the compositor has answered every write sent so far. A write
+    /// is only a request until then: it may wait behind the transaction in flight, and the compositor may refuse it.
+    ///
+    /// # Errors
+    ///
+    /// The request could not be made.
+    fn when_answered(&mut self, token: u64) -> Result<()>;
     /// Takes the input `scope` for `node` until [`Stage::release`].
     fn grab(&mut self, node: Nid, scope: GrabScope) -> Result<GrabId>;
     /// Ends a grab.
