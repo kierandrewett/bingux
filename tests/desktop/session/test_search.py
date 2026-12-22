@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from bxdesktop import Session
+from bxdesktop import Session, backdrop
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from bxdesktop.session import processes_in_namespace
 
@@ -193,10 +193,17 @@ def library(plugin_stack):
 def start(request, plugin_stack, artifact_root, library):
     sessions: list[tuple[Session, Daemon]] = []
 
-    def start(env: dict[str, str] | None = None, name: str = "", daemon: bool = True) -> tuple[Session, Daemon | None]:
+    def start(
+        env: dict[str, str] | None = None, name: str = "", daemon: bool = True, wallpaper: bool = False
+    ) -> tuple[Session, Daemon | None]:
+        """With `wallpaper`, the desktop behind the card is a bright solid picture, so a surface that draws black around
+        itself shows (the compositor's own background is black)."""
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(native_plugin("search", library, bar_height=BAR, dock_clearance=DOCK),),
+            plugins=(
+                *((backdrop.plugin(plugin_stack),) if wallpaper else ()),
+                native_plugin("search", library, bar_height=BAR, dock_clearance=DOCK),
+            ),
             # The bundled overview opens on the same bare Super tap: search is what answers it here.
             blocks=(Block("overview", switch=False),),
         )
@@ -211,7 +218,7 @@ def start(request, plugin_stack, artifact_root, library):
             config=config,
             services=(),
             env={**helper, **(env or {})},
-            home_files=HOME_FILES,
+            home_files={**HOME_FILES, **(backdrop.HOME_FILES if wallpaper else {})},
         )
         stand_in = None
         session.start()
@@ -230,6 +237,8 @@ def start(request, plugin_stack, artifact_root, library):
         output = session._objects("output")[0]["id"]
         session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
         session.relayout()
+        if wallpaper:
+            backdrop.show(session)
         if stand_in is not None:
             # The plugin connects with a backoff while there is no socket: a query typed before it has connected is held back
             # until the connection is made, so the tests start once it has.
@@ -330,6 +339,31 @@ def test_arrows_move_the_selection_and_return_activates_it(start):
     session.wait_until(lambda: daemon.of("activate"), 10, "the activation to reach the daemon")
     assert daemon.of("activate")[0]["resultId"] == "firefox", "the second row"
     wait_for_card(session, blank, present=False)
+
+
+def test_the_launch_effect_leaves_the_desktop_showing_around_its_icon(start):
+    """`SearchLaunchEffect.qml` is the activated row's icon growing away over the desktop: a card as big as the icon's burst,
+    with nothing behind the icon. Over a bright wallpaper no pixel of any frame of it is black."""
+    session, daemon = start(wallpaper=True)
+    blank = session.settled().pixels.copy()
+    session.key("Super_L")
+    wait_for_card(session, blank)
+    session.type("fi")
+    session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
+    time.sleep(0.8)
+    session.key("Return")
+    session.wait_until(lambda: daemon.of("activate"), 10, "the activation to reach the daemon")
+    width, height = session.size[2], session.size[3]
+    frames = 0
+    deadline = time.monotonic() + 2.5
+    while time.monotonic() < deadline:
+        shot = session.capture()
+        frames += 1
+        black = backdrop.black_pixels(shot, (0, BAR + 2, width, height))
+        if black:
+            session.screenshot("launch-effect-black")
+        assert not black, f"{len(black)} black pixels in frame {frames} after the activation: {black[:6]}"
+    assert frames > 3, "frames were looked at while the effect plays"
 
 
 def test_right_at_the_end_of_a_file_opens_its_preview_and_left_closes_it(start):

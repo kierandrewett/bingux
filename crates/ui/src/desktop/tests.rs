@@ -10,6 +10,7 @@ use std::time::Duration;
 use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
 
+use super::Tile;
 use super::*;
 use crate::controls::{icon_button, segmented, switch};
 use crate::focus::ring_check::Drawn;
@@ -3175,6 +3176,221 @@ fn the_flat_menu_card_has_the_colours_and_edges_of_the_reference_session() {
     shot.show("parity");
 }
 
+// ---- The dock's strip ---------------------------------------------------------
+
+fn dock_tile_at(index: usize, plate: Plate, indicators: Indicators, badges: Badges) -> Tile {
+    Tile {
+        id: format!("tile-{index}"),
+        x: index as f32 * 76.0,
+        slot: 72.0,
+        shift: 0.0,
+        slide: 0.0,
+        opacity: 1.0,
+        scale: 1.0,
+        plate,
+        ring: 0.0,
+        body: Body::App(AppBody {
+            icon: "application-x-executable".to_owned(),
+            show_icon: true,
+            label: None,
+            faded: false,
+            badges,
+        }),
+        indicators,
+        name: format!("tile {index}"),
+        description: String::new(),
+    }
+}
+
+/// `n` dots 6 px wide with the `focused`th a 16 px pill (`DockWindowIndicators.qml`).
+fn dots_of(n: usize, focused: usize) -> Indicators {
+    let mut x = 0.0;
+    let dots: Vec<Dot> = (0..n)
+        .map(|index| {
+            let on = index == focused;
+            let slot = if on { 20.0 } else { 10.0 };
+            let dot = Dot {
+                x,
+                slot,
+                width: if on { 16.0 } else { 6.0 },
+                mix: if on { 1.0 } else { 0.0 },
+                opacity: 1.0,
+                scale: 1.0,
+            };
+            x += slot;
+            dot
+        })
+        .collect();
+    Indicators {
+        width: x,
+        pill: None,
+        dots_opacity: 1.0,
+        dots,
+        viewport: (0.0, x),
+        scroll: 0.0,
+        more_before: 0.0,
+        more_after: 0.0,
+        label: String::new(),
+    }
+}
+
+fn dock_specimen() -> Element {
+    dock_strip(DockStrip {
+        icon: 56.0,
+        item: 72.0,
+        width: 252.0,
+        height: 88.0,
+        origin: 8.0,
+        tiles: vec![
+            dock_tile_at(
+                0,
+                Plate::Active,
+                dots_of(1, 0),
+                Badges {
+                    notifications: (7, 1.0),
+                    ..Badges::default()
+                },
+            ),
+            dock_tile_at(1, Plate::Hover, dots_of(3, 1), Badges::default()),
+            dock_tile_at(2, Plate::Clear, Indicators::default(), Badges::default()),
+        ],
+        divider: None,
+        accent: None,
+    })
+    .into_element()
+}
+
+/// `Dock.qml:2245-2253`, `DockWindowIndicators.qml`, `DockBadge.qml`: a tile is 72 px in a surface 88 high, its plate is the
+/// elevated card for the focused app, the hover fill under the pointer and nothing else; the focused window is a 16 by 6 accent
+/// pill 3 px under the tile and the others 6 px muted dots; a notification badge is the red circle 24 px across at the icon's corner.
+#[test]
+fn the_dock_strip_draws_plates_dots_and_the_notification_badge_in_the_qml_s_numbers() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "dock-strip",
+            dock_specimen,
+            (284.0, 120.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        // The strip starts at the stage's margin; its tiles are 8 down and 8 across (`origin`), 76 apart.
+        let tile = |index: usize| (M + 8.0 + index as f32 * 76.0, M + 8.0);
+        let (x0, y0) = tile(0);
+        assert_close(
+            "the focused app's plate",
+            shot.at(x0 + 6.0, y0 + 36.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        let (x1, y1) = tile(1);
+        assert_close(
+            "the plate under the pointer",
+            shot.at(x1 + 6.0, y1 + 36.0),
+            on_stage(&tokens, DeskPaint::Hover),
+        );
+        let (x2, y2) = tile(2);
+        assert_close("a clear tile", shot.at(x2 + 6.0, y2 + 36.0), stage);
+        assert_close(
+            "the plate ends with its tile: 72 px",
+            shot.at(x1 + 74.0, y1 + 36.0),
+            stage,
+        );
+        // The focused window: an accent pill 16 by 6, its top 68 px down the tile, in the middle of the tile.
+        let accent = tokens.accent;
+        assert_close(
+            "the focused dot's middle",
+            shot.at(x0 + 36.0, y0 + 71.0),
+            accent,
+        );
+        assert_close(
+            "the pill's end, 6 px from its middle",
+            shot.at(x0 + 36.0 + 6.0, y0 + 71.0),
+            accent,
+        );
+        assert_close(
+            "and past it",
+            shot.at(x0 + 36.0 + 9.5, y0 + 71.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        // Three windows: dots of 6 px at 5, 20 + 10 and 40 - 5 of a 40 px strip, the middle one focused.
+        let strip_left = x1 + 36.0 - 20.0;
+        assert_close(
+            "an unfocused dot is muted",
+            shot.at(strip_left + 5.0, y1 + 71.0),
+            DeskPaint::Muted.color(&tokens),
+        );
+        assert_close(
+            "the focused one is the accent",
+            shot.at(strip_left + 20.0, y1 + 71.0),
+            accent,
+        );
+        // The badge: a circle 24 across, its middle 12 in from the icon's top right corner less 4.
+        assert_close(
+            "the notification badge",
+            shot.at(x0 + 47.0, y0 + 16.0),
+            DeskPaint::NotificationBadge.color(&tokens),
+        );
+        assert_close(
+            "and not past its edge",
+            shot.at(x0 + 69.0, y0 + 16.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        shot.show("tiles");
+    }
+}
+
+/// `AppIcon.qml:127-141`: the notification badge is 24 px across with its top 4 px above the icon's top and its right edge 4 px past
+/// the icon's right edge (`anchors.margins: -4`), and it is above the icon. The icon is a tile of its own, nested deeper in the tree
+/// than the badge's circle, and Freya paints deeper nodes over shallower ones: the circle must be painted over it all the same.
+#[test]
+fn the_notification_badge_is_a_24_px_circle_4_px_past_the_icons_top_right_corner_and_over_the_icon()
+{
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "dock-badge",
+            dock_specimen,
+            (284.0, 120.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let badge = DeskPaint::NotificationBadge.color(&tokens);
+        // The first tile, 8 px in from the strip's corner; its icon is 56 px at 8 px in, so its top right corner is at 64, 8.
+        let (x0, y0) = (M + 8.0, M + 8.0);
+        let bitmap = shot.bitmap();
+        let (mut left, mut right, mut top, mut bottom) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        let mut inside = 0;
+        for y in 0..72 {
+            for x in 0..72 {
+                if close(bitmap.at(x0 + x as f32, y0 + y as f32), badge, 12) {
+                    (left, right) = (left.min(x), right.max(x));
+                    (top, bottom) = (top.min(y), bottom.max(y));
+                    // Over the icon: a pixel of the circle that the icon's tile also covers.
+                    if x < 64 && y >= 8 {
+                        inside += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            (43..=45).contains(&left) && (3..=5).contains(&top),
+            "the circle starts at 44, 4 of the tile (4 px past the icon's corner, 24 px across), not {left}, {top}"
+        );
+        assert!(
+            (66..=68).contains(&right) && (26..=28).contains(&bottom),
+            "the circle ends at 67, 27 of the tile, not {right}, {bottom}"
+        );
+        assert!(
+            inside > 200,
+            "the circle is over the icon: {inside} of its pixels are where the icon is, of about 300"
+        );
+        shot.show("badge");
+    }
+}
+
 // ---- The launcher: result rows, the input row and the state message -------
 
 /// A row in a 648 px column (the search card's inner width) as the launcher draws it.
@@ -4133,6 +4349,854 @@ fn a_card_buttons_take_the_click() {
         ["open"],
         "the action button was clicked"
     );
+}
+
+// ---- The dock's folder card, and the cards of its app menu ------------------------------------------------------------
+
+fn folder_cell(plate: CellPlate) -> CardCell {
+    CardCell {
+        icon: "utilities-terminal".into(),
+        name: "Terminal".into(),
+        plate,
+        focused: false,
+        lifted: false,
+        indicators: Indicators::default(),
+        remove: None,
+    }
+}
+
+fn folder_view(apps: usize, pages: usize, options: f32) -> FolderCardView {
+    let plates = [
+        CellPlate::Active,
+        CellPlate::Hover,
+        CellPlate::Drop,
+        CellPlate::Clear,
+    ];
+    FolderCardView {
+        geometry: CardGeometry::new(56.0, pages, apps.min(FOLDER_PAGE_SIZE), options),
+        name: "Tools".into(),
+        rename: None,
+        name_hover: false,
+        count: "4 apps".into(),
+        count_strong: false,
+        colour: "blue".into(),
+        options_hover: false,
+        pages: vec![CardPage {
+            shift: 0.0,
+            cells: (0..apps.min(FOLDER_PAGE_SIZE))
+                .map(|index| folder_cell(plates[index % plates.len()]))
+                .collect(),
+        }],
+        page: 0,
+        swatches: [
+            "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        flight: 1.0,
+        flying: Vec::new(),
+        carried: Vec::new(),
+        options_target: None,
+        ungroup_label: "Ungroup".into(),
+    }
+}
+
+fn folder_specimen() -> Element {
+    folder_card(folder_view(4, 1, 0.0)).into_element()
+}
+
+fn folder_pages_specimen() -> Element {
+    folder_card(folder_view(9, 2, 0.0)).into_element()
+}
+
+fn folder_options_specimen() -> Element {
+    folder_card(folder_view(4, 1, 1.0)).into_element()
+}
+
+/// The fill a translucent tint of `name` makes on the stage: composed over the popup first when the surface is flat.
+fn folder_tint(tokens: &Tokens, name: &str, alpha: f32) -> Color {
+    let colour = crate::theme::accent_for(name, tokens.scheme.is_dark()).with_af32(alpha);
+    let popup = DeskPaint::Popup.color(tokens);
+    let tint = super::dock::surface(colour, popup, tokens);
+    over(tint, DeskPaint::Stage.color(tokens))
+}
+
+/// `DockFolderPopup.qml`: 3 columns of 86 by 90 cells under a 72 px head, 18 px in from the sides; the card is `footerY + 16`
+/// high with one page and `footerY + 36` with several, and the options add 92.
+#[test]
+fn the_folder_card_is_sized_by_its_grid_the_pages_and_the_options() {
+    let one = CardGeometry::new(56.0, 1, 4, 0.0);
+    assert_eq!((one.cell_width(), one.cell_height()), (86.0, 90.0));
+    assert_eq!(one.width(), 3.0 * 86.0 + 36.0);
+    assert_eq!(one.rows(), 2);
+    assert_eq!(one.footer_y(), 72.0 + 2.0 * 90.0 + 8.0);
+    assert_eq!(one.height(), one.footer_y() + 16.0);
+    let paged = CardGeometry::new(56.0, 2, 9, 0.0);
+    assert_eq!(paged.rows(), 3, "a folder with pages always has three rows");
+    assert_eq!(paged.height(), 72.0 + 3.0 * 90.0 + 8.0 + 36.0);
+    let open = CardGeometry::new(56.0, 1, 4, 1.0);
+    assert_eq!(open.height(), one.height() + 92.0);
+    let small = CardGeometry::new(32.0, 1, 4, 0.0);
+    let large = CardGeometry::new(80.0, 1, 4, 0.0);
+    assert_eq!(small.icon, 44.0, "the icons stay between 44 and 64");
+    assert_eq!(large.icon, 64.0);
+    assert_eq!(
+        one.index_at(0.0, 0.0, 0, 4),
+        0,
+        "the grid clamps a point outside it"
+    );
+    assert_eq!(one.index_at(120.0, 80.0, 0, 4), 1);
+    assert_eq!(
+        one.index_at(500.0, 500.0, 0, 4),
+        4,
+        "one past the last app is the end"
+    );
+    assert_eq!(
+        one.index_at(120.0, 80.0, 1, 12),
+        10,
+        "the second page starts at nine"
+    );
+    assert!(one.contains(-6.0, -6.0, 6.0) && !one.contains(-7.0, 0.0, 6.0));
+}
+
+#[test]
+fn the_folder_card_chrome_is_the_popups_fill_with_a_radius_of_28() {
+    let glass = FolderChrome::of(&tokens(Scheme::PreferDark, false));
+    let flat = FolderChrome::of(&tokens(Scheme::PreferDark, true));
+    assert_eq!(glass.radius, 28.0);
+    assert!(glass.blur && !flat.blur, "the blur is the glass look's");
+    assert_eq!(flat.surface[3], 255, "the flat fill is opaque");
+    assert_ne!(glass.outline, glass.outer_outline);
+}
+
+/// `DockFolderPopup.qml:620-622`: an app's plate is the folder's colour at 18 % while the app has the focus, 10 % under the
+/// pointer and 30 % where a drag would drop; it is 14 px wider than the icon, with the icon 7 px down.
+#[test]
+fn the_folder_cards_plates_are_the_folders_colour_at_their_strengths() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "folder-card",
+            folder_specimen,
+            (326.0, 308.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        // A cell's plate starts 8 px in and 70 across; the icon leaves its first 7 px clear.
+        let cell = |index: usize| {
+            (
+                M + 18.0 + (index % 3) as f32 * 86.0,
+                M + 72.0 + (index / 3) as f32 * 90.0,
+            )
+        };
+        let probe = |index: usize| (cell(index).0 + 11.0, cell(index).1 + 35.0);
+        for (index, name, alpha) in [
+            (0, "the focused app's", 0.18),
+            (1, "the hovered", 0.10),
+            (2, "the drop", 0.30),
+        ] {
+            let (x, y) = probe(index);
+            assert_close(
+                &format!("{name} plate"),
+                shot.at(x, y),
+                folder_tint(&tokens, "blue", alpha),
+            );
+        }
+        let (x, y) = probe(3);
+        assert_close(
+            "a clear cell",
+            shot.at(x, y),
+            DeskPaint::Stage.color(&tokens),
+        );
+        // The plate is 70 wide: 8 px of the cell's width is clear on each side.
+        assert_close(
+            "outside the plate",
+            shot.at(cell(0).0 + 3.0, cell(0).1 + 35.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("plates");
+    }
+}
+
+/// `DockFolderPopup.qml:472-482`: the name is a label at `x: 8` of its 36 px row and centred on the row's height, so it starts at the
+/// left. The reference capture (flat, 1920x1080, `05-folder-card`) has "Utilities" at the left, 26 px in from the card's side
+/// (18 + 8); a label centred in the row started a third of the way across.
+#[test]
+fn the_folder_cards_name_stands_at_the_left_of_its_row_and_in_the_middle_of_its_height() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "folder-name",
+            folder_specimen,
+            (326.0, 308.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let bitmap = shot.bitmap();
+        let geometry = CardGeometry::new(56.0, 1, 4, 0.0);
+        let (left, top, width, height) = geometry.name();
+        let base = bitmap.at(M + left + 2.0, M + top + 2.0);
+        let rows = ink_rows(
+            &bitmap,
+            base,
+            (M + left, M + left + width),
+            (M + top, M + top + height),
+        );
+        assert_eq!(rows.len(), 1, "the name is one line of ink: {rows:?}");
+        let middle = (rows[0].0 + rows[0].1) / 2.0;
+        assert!(
+            (middle - height / 2.0).abs() <= 3.0,
+            "the name's ink is centred {middle} px down a row {height} px tall ({scheme:?}, flat {flat}, scale {scale})"
+        );
+        let first = (((M + left) * bitmap.scale) as usize
+            ..((M + left + width) * bitmap.scale) as usize)
+            .find(|&x| {
+                (((M + top) * bitmap.scale) as usize..((M + top + height) * bitmap.scale) as usize)
+                    .any(|y| {
+                        let got = bitmap.pixel(x, y);
+                        u32::from(got.r().abs_diff(base.r()))
+                            + u32::from(got.g().abs_diff(base.g()))
+                            + u32::from(got.b().abs_diff(base.b()))
+                            > 150
+                    })
+            })
+            .map(|x| x as f32 / bitmap.scale - (M + left))
+            .expect("the name has ink");
+        assert!(
+            (6.0..=12.0).contains(&first),
+            "the name's ink starts {first} px in from its row's left, 8 px in the reference ({scheme:?}, flat {flat}, scale {scale})"
+        );
+        shot.show("name");
+    }
+}
+
+/// The dots of a folder with pages: 7 px in the text colour for the page that shows, in a row 16 px a page.
+#[test]
+fn the_folder_cards_page_dots_mark_the_page_that_shows() {
+    let mut shot = render(
+        "folder-pages",
+        folder_pages_specimen,
+        (326.0, 404.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let geometry = CardGeometry::new(56.0, 2, 9, 0.0);
+    let (x, y, _, height) = geometry.dot(0);
+    assert_close(
+        "the current page's dot",
+        shot.at(M + x + 8.0, M + y + height / 2.0),
+        DeskPaint::Text.color(&tokens),
+    );
+    assert_close(
+        "and nothing between the dots' slots and the card's foot",
+        shot.at(M + x + 8.0, M + geometry.height() - 2.0),
+        DeskPaint::Stage.color(&tokens),
+    );
+    shot.show("dots");
+}
+
+/// The options: nine 22 px swatches 6 px apart from the side, a ring round the folder's own colour, and the Ungroup button.
+#[test]
+fn the_folder_cards_options_show_the_colours_and_ungroup() {
+    let mut shot = render(
+        "folder-options",
+        folder_options_specimen,
+        (326.0, 400.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let geometry = CardGeometry::new(56.0, 1, 4, 1.0);
+    let swatch = |index: usize| {
+        let (x, y, size, _) = geometry.swatch(index);
+        (M + x + size / 2.0, M + y + size / 2.0, size)
+    };
+    let dark = tokens.scheme.is_dark();
+    for (index, name) in [(0, "blue"), (2, "green"), (5, "red")] {
+        let (x, y, _) = swatch(index);
+        assert_close(
+            &format!("the {name} swatch"),
+            shot.at(x, y),
+            crate::theme::accent_for(name, dark),
+        );
+    }
+    let (x, y, size) = swatch(0);
+    assert_close(
+        "the folder's own colour has a ring",
+        shot.at(x - size / 2.0 + 1.0, y),
+        DeskPaint::Text.color(&tokens),
+    );
+    let (x, y, size) = swatch(2);
+    assert_close(
+        "another has none",
+        shot.at(x - size / 2.0 + 1.0, y),
+        crate::theme::accent_for("green", dark),
+    );
+    let (ux, uy, _, uh) = geometry.ungroup();
+    assert_close(
+        "the Ungroup button",
+        shot.at(M + ux + 4.0, M + uy + uh / 2.0),
+        on_stage(&tokens, DeskPaint::Elevated),
+    );
+    shot.show("options");
+}
+
+fn media_view() -> MediaView {
+    MediaView {
+        title: "A song".into(),
+        artist: "A band".into(),
+        art: String::new(),
+        playing: false,
+        position: 50.0,
+        length: 200.0,
+        can_previous: true,
+        can_toggle: true,
+        can_next: false,
+        can_seek: true,
+        seeks: false,
+    }
+}
+
+fn media_specimen() -> Element {
+    media_card(media_view(), |_: MediaAction| {}).into_element()
+}
+
+#[test]
+fn a_media_card_says_the_time_as_minutes_and_two_digit_seconds() {
+    assert_eq!(time_label(0.0), "0:00");
+    assert_eq!(time_label(187.9), "3:07");
+    assert_eq!(time_label(3600.0), "60:00");
+    assert_eq!(time_label(f64::NAN), "0:00");
+    assert_eq!(time_label(-4.0), "0:00");
+}
+
+/// `MediaControls.qml`: a card in the menu's raised colour, 12 px round, the art row (64 px), the seek bar (36) and a row of three round
+/// buttons 40 px across; the play button is filled with the accent and a button the player does not allow is a shade fainter.
+#[test]
+fn a_media_card_is_the_raised_card_with_an_accent_play_button() {
+    for (scheme, flat, scale) in LOOKS {
+        let width = 304.0;
+        let mut shot = render(
+            "media-card",
+            media_specimen,
+            (width + 2.0 * M, MEDIA_HEIGHT + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        assert_close(
+            "the card",
+            shot.at(M + 6.0, M + 100.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        assert_close(
+            "and not past its foot",
+            shot.at(M + 6.0, M + MEDIA_HEIGHT + 3.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("player");
+    }
+}
+
+/// The rows of `shot` between `rows.0` and `rows.1` (logical) that hold ink in the logical `columns`: a pixel more than 150 from
+/// `base`, summed over the channels. They come as runs of rows, each `(first, one past the last)` as an offset from `rows.0`.
+fn ink_rows(shot: &Bitmap, base: Color, columns: (f32, f32), rows: (f32, f32)) -> Vec<(f32, f32)> {
+    let apart = 150;
+    let mut runs: Vec<(f32, f32)> = Vec::new();
+    let (first, last) = (
+        (rows.0 * shot.scale) as usize,
+        (rows.1 * shot.scale) as usize,
+    );
+    let (left, right) = (
+        (columns.0 * shot.scale) as usize,
+        (columns.1 * shot.scale) as usize,
+    );
+    for y in first..last {
+        let inked = (left..right).any(|x| {
+            let got = shot.pixel(x, y);
+            u32::from(got.r().abs_diff(base.r()))
+                + u32::from(got.g().abs_diff(base.g()))
+                + u32::from(got.b().abs_diff(base.b()))
+                > apart
+        });
+        if !inked {
+            continue;
+        }
+        let row = y as f32 / shot.scale - rows.0;
+        match runs.last_mut() {
+            Some(run) if row - run.1 <= 1.0 / shot.scale + 0.01 => run.1 = row + 1.0 / shot.scale,
+            _ => runs.push((row, row + 1.0 / shot.scale)),
+        }
+    }
+    runs
+}
+
+/// `MediaControls.qml:312-337`: the title and the artist are one column in the art's row, centred on the art with 4 px between the
+/// lines. The reference capture (flat, 1920x1080, `03-app-menu-foot-with-player`) has the title's ink from 17 to 32 px under the
+/// art's top and the artist's from 40 to 48; a column that is only as tall as its lines sits at the top, 13 px higher.
+#[test]
+fn a_media_cards_title_and_artist_are_one_column_centred_on_the_art() {
+    for (scheme, flat, scale) in LOOKS {
+        let width = 304.0;
+        let mut shot = render(
+            "media-title-column",
+            media_specimen,
+            (width + 2.0 * M, MEDIA_HEIGHT + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let bitmap = shot.bitmap();
+        let card = bitmap.at(M + 6.0, M + 100.0);
+        assert_close("the card", card, on_stage(&tokens, DeskPaint::Elevated));
+        // The text starts after the art and its gap (12 + 64 + 16); the art's row is 64 tall, 12 under the card's top.
+        let (art_top, left) = (M + 12.0, M + 92.0);
+        let runs = ink_rows(
+            &bitmap,
+            card,
+            (left, left + 90.0),
+            (art_top, art_top + 64.0),
+        );
+        assert_eq!(
+            runs.len(),
+            2,
+            "the title and the artist are two lines of ink: {runs:?}"
+        );
+        for (what, got, want) in [
+            ("the title starts", runs[0].0, 17.0),
+            ("the title ends", runs[0].1, 32.0),
+            ("the artist starts", runs[1].0, 40.0),
+            ("the artist ends", runs[1].1, 48.0),
+        ] {
+            assert!(
+                (got - want).abs() <= 2.0,
+                "{what} {got} px under the art's top, not {want} ({scheme:?}, flat {flat}, scale {scale}): {runs:?}"
+            );
+        }
+        shot.show("title-column");
+    }
+}
+
+/// How far the brightest pixel of the logical box (`x`, `y`, `side` square) is from `base`, summed over the channels.
+fn strongest_difference(shot: &Bitmap, base: Color, x: f32, y: f32, side: f32) -> u32 {
+    let mut most = 0;
+    let steps = (side * shot.scale).round() as i32;
+    for dy in 0..steps {
+        for dx in 0..steps {
+            let got = shot.at(x + dx as f32 / shot.scale, y + dy as f32 / shot.scale);
+            let apart = u32::from(got.r().abs_diff(base.r()))
+                + u32::from(got.g().abs_diff(base.g()))
+                + u32::from(got.b().abs_diff(base.b()));
+            most = most.max(apart);
+        }
+    }
+    most
+}
+
+/// `MediaControls.qml`'s transport row: three round buttons 40 px across with an 8 px gap, centred in the card. The play
+/// button is a disc of the accent with an icon in the ink on it; the other two are clear with an icon in the text colour,
+/// and a button the player does not allow is a shade fainter but is drawn.
+#[test]
+fn a_media_card_draws_its_three_transport_buttons() {
+    for (scheme, flat, scale) in LOOKS {
+        let width = 304.0;
+        let mut shot = render(
+            "media-transport",
+            media_specimen,
+            (width + 2.0 * M, MEDIA_HEIGHT + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let bitmap = shot.bitmap();
+        let card = bitmap.at(M + 6.0, M + 100.0);
+        // The row's top: the card's padding, the art row, the seek bar and two gaps (12 + 64 + 8 + 36 + 8, `MediaControls.qml:104,
+        // 349`); its middle is 20 below (a 40 px row, `MediaButton`: `controlHeight + gap`, line 638). The reference capture of
+        // the same card (flat, 1920x1080, `03-app-menu-foot-with-player`) has the disc 40 px across and 48 px between the
+        // middles of two buttons.
+        let middle = M + 12.0 + 64.0 + 8.0 + 36.0 + 8.0 + 20.0;
+        let centre = M + width / 2.0;
+        let pitch = 40.0 + 8.0;
+        // The disc: inside its 20 px radius and clear of the 16 px icon.
+        assert_close(
+            "the play button's disc",
+            bitmap.at(centre, middle - 14.0),
+            Paint::Accent.color(&tokens),
+        );
+        assert_close(
+            "and the card beside it",
+            bitmap.at(centre + 26.0, middle - 14.0),
+            card,
+        );
+        assert!(
+            strongest_difference(
+                &bitmap,
+                Paint::Accent.color(&tokens),
+                centre - 8.0,
+                middle - 8.0,
+                16.0
+            ) > 120,
+            "the play icon is drawn on the disc"
+        );
+        let previous =
+            strongest_difference(&bitmap, card, centre - pitch - 8.0, middle - 8.0, 16.0);
+        assert!(
+            previous > 200,
+            "the previous button's icon is drawn: {previous}"
+        );
+        let next = strongest_difference(&bitmap, card, centre + pitch - 8.0, middle - 8.0, 16.0);
+        assert!(
+            (20..previous).contains(&next),
+            "a next button the player does not allow is drawn fainter ({next}, against {previous})"
+        );
+        shot.show("transport");
+    }
+}
+
+thread_local! {
+    static MEDIA_ASKED: std::cell::RefCell<Vec<MediaAction>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn media_asking() -> Element {
+    media_card(media_view(), |action: MediaAction| {
+        MEDIA_ASKED.with(|asked| asked.borrow_mut().push(action));
+    })
+    .accent(Color::from_rgb(0xe0, 0x30, 0x30))
+    .into_element()
+}
+
+/// `seek.pressed` of `MediaControls.qml`: taking the seek bar says it is held, a seek follows the pointer, and letting go says
+/// it is free again, so the host leaves the playhead alone in between. The bar's fill is the card's own accent.
+#[test]
+fn holding_the_seek_bar_of_a_card_says_so_and_seeks() {
+    MEDIA_ASKED.with(|asked| asked.borrow_mut().clear());
+    let mut shot = render(
+        "media-seek",
+        media_asking,
+        (304.0 + 2.0 * M, MEDIA_HEIGHT + 2.0 * M),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let bar = (M + 150.0, M + 12.0 + 64.0 + 8.0 + 18.0);
+    shot.hover(bar.0, bar.1);
+    shot.press(bar.0, bar.1);
+    let held = MEDIA_ASKED.with(|asked| asked.borrow().clone());
+    assert!(
+        matches!(held.first(), Some(MediaAction::Scrub(true))),
+        "taking the bar says so first: {held:?}"
+    );
+    assert!(
+        held.iter()
+            .any(|action| matches!(action, MediaAction::Seek(_))),
+        "and seeks: {held:?}"
+    );
+    shot.release(bar.0, bar.1);
+    let all = MEDIA_ASKED.with(|asked| asked.borrow().clone());
+    assert!(
+        matches!(all.last(), Some(MediaAction::Scrub(false))),
+        "letting go says so last: {all:?}"
+    );
+}
+
+/// What a menu's notification card shows: a sender with a body and one button.
+fn menu_note(summary: &str, body: &str, actions: &[(&str, &str)]) -> CardData {
+    CardData {
+        app_name: "Mail".to_owned(),
+        icon: String::new(),
+        summary: summary.to_owned(),
+        body: body.to_owned(),
+        time: "13:05".to_owned(),
+        time_spoken: "Sat 20 Dec, 13:05".to_owned(),
+        actions: actions
+            .iter()
+            .map(|(key, label)| CardAction {
+                key: (*key).to_owned(),
+                label: (*label).to_owned(),
+            })
+            .collect(),
+        clickable: true,
+        ..CardData::default()
+    }
+}
+
+thread_local! {
+    static MENU_NOTE: std::cell::RefCell<CardData> = std::cell::RefCell::new(CardData::default());
+    static MENU_DISMISSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static MENU_ACTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn menu_note_specimen() -> Element {
+    notification_card(MENU_NOTE.with(|data| data.borrow().clone()))
+        .in_menu(304.0)
+        .on_dismiss(|()| MENU_DISMISSED.with(|n| n.set(n.get() + 1)))
+        .on_action(|key: String| MENU_ACTED.with(|keys| keys.borrow_mut().push(key)))
+        .into_element()
+}
+
+/// A card in a menu is as tall as `menu_card_height` says, so a menu can leave room for it: its padding, the header, the
+/// summary's lines, the body's up to three and the rows of buttons.
+#[test]
+fn a_notification_card_in_a_menu_is_as_tall_as_menu_card_height_says() {
+    let long = "A body that runs on and on, long enough to wrap onto a second line and then a third one, \
+                and past that onto a fourth that the card does not show.";
+    let cases = [
+        menu_note("Lunch", "", &[]),
+        menu_note("Lunch", "One o'clock, as usual.", &[]),
+        menu_note("Lunch", long, &[]),
+        menu_note("Lunch", "One o'clock.", &[("reply", "Reply")]),
+        menu_note(
+            "Re: a subject long enough that it needs a second line to be read in full",
+            long,
+            &[
+                ("reply", "Reply"),
+                ("archive", "Archive"),
+                ("snooze", "Snooze"),
+            ],
+        ),
+    ];
+    let mut heights = Vec::new();
+    for data in cases {
+        let height = menu_card_height(&data, 304.0);
+        heights.push(height);
+        MENU_NOTE.with(|note| *note.borrow_mut() = data);
+        for (scheme, flat, scale) in LOOKS {
+            let mut shot = render(
+                "menu-note",
+                menu_note_specimen,
+                (304.0 + 2.0 * M, height + 2.0 * M),
+                scale,
+                scheme,
+                flat,
+            );
+            let tokens = shot.tokens();
+            assert_close(
+                "inside its foot",
+                shot.at(M + 6.0, M + height - 3.0),
+                on_stage(&tokens, DeskPaint::Elevated),
+            );
+            assert_close(
+                "inside its head",
+                shot.at(M + 6.0, M + 3.0),
+                on_stage(&tokens, DeskPaint::Elevated),
+            );
+            shot.show("menu-note");
+        }
+    }
+    assert!(heights[1] > heights[0], "a body takes room: {heights:?}");
+    assert!(
+        heights[2] > heights[1],
+        "a longer body takes more: {heights:?}"
+    );
+    assert!(heights[3] > heights[1], "a button takes a row: {heights:?}");
+    assert!(
+        heights[4] > heights[2],
+        "two summary lines and three buttons: {heights:?}"
+    );
+}
+
+/// A small picture stretches a short card to the header, the gap and the picture (`NotificationStack.qml:539`), as
+/// `menu_card_height` says, and the card is filled to that height and no further.
+#[test]
+fn a_small_notification_picture_stretches_a_short_card_in_a_menu() {
+    let plain = menu_note("Lunch", "", &[]);
+    let pictured = CardData {
+        image: Some("/nonexistent/picture.png".to_owned()),
+        ..menu_note("Lunch", "", &[])
+    };
+    let (without, with) = (
+        menu_card_height(&plain, 304.0),
+        menu_card_height(&pictured, 304.0),
+    );
+    assert_eq!(with, 16.0 + 32.0 + 4.0 + 40.0 + 16.0, "the picture's floor");
+    assert!(with > without, "the picture stretches it: {without} {with}");
+    // A tall card is not stretched: its text is taller than the picture's floor.
+    let tall = CardData {
+        image: Some("/nonexistent/picture.png".to_owned()),
+        ..menu_note("Lunch", "One o'clock, as usual.", &[("reply", "Reply")])
+    };
+    assert!(
+        menu_card_height(&tall, 304.0)
+            > menu_card_height(&menu_note("Lunch", "One o'clock, as usual.", &[]), 304.0)
+    );
+    MENU_NOTE.with(|note| *note.borrow_mut() = pictured);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "menu-note-picture",
+            menu_note_specimen,
+            (304.0 + 2.0 * M, with + 2.0 * M + 12.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        assert_close(
+            "inside its foot",
+            shot.at(M + 6.0, M + with - 3.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        assert_close(
+            "under its foot",
+            shot.at(M + 6.0, M + with + 6.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("menu-note-picture");
+    }
+}
+
+thread_local! {
+    static LIST_NOTES: std::cell::RefCell<Vec<CardData>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn note_list_specimen() -> Element {
+    let cards = LIST_NOTES.with(|notes| {
+        notes
+            .borrow()
+            .iter()
+            .enumerate()
+            .map(|(index, data)| (index as u64, notification_card(data.clone()).in_menu(304.0)))
+            .collect()
+    });
+    notification_list(304.0, cards).into_element()
+}
+
+/// The list of an app's notifications is as tall as its cards and the 8 px between them, up to 320, and past that it is a
+/// viewport that scrolls (`DockNotifications.qml:35`), not a taller menu.
+#[test]
+fn the_notifications_of_a_menu_are_a_list_that_scrolls_past_320() {
+    let notes: Vec<CardData> = (0..5)
+        .map(|n| menu_note(&format!("Mail {n}"), "One o'clock, as usual.", &[]))
+        .collect();
+    let one = menu_card_height(&notes[0], 304.0);
+    assert_eq!(notification_list_height(&notes[..1], 304.0, 320.0), one);
+    assert_eq!(
+        notification_list_height(&notes[..2], 304.0, 320.0),
+        2.0 * one + 8.0,
+        "two cards fit, 8 px apart"
+    );
+    assert_eq!(
+        notification_list_height(&notes, 304.0, 320.0),
+        NOTIFICATION_LIST_MAX,
+        "five do not: the list stops at 320"
+    );
+    assert_eq!(notification_list_height(&[], 304.0, 320.0), 0.0);
+    LIST_NOTES.with(|list| *list.borrow_mut() = notes);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "menu-note-list",
+            note_list_specimen,
+            (304.0 + 2.0 * M, NOTIFICATION_LIST_MAX + 2.0 * M + 30.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let card = on_stage(&tokens, DeskPaint::Elevated);
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert_close("the first card", shot.at(M + 6.0, M + 3.0), card);
+        assert_close(
+            "the viewport is cut at 320",
+            shot.at(M + 6.0, M + NOTIFICATION_LIST_MAX + 6.0),
+            stage,
+        );
+        // At the top the second card's head is where the first one's foot and 8 px put it.
+        assert_close(
+            "between the first and the second",
+            shot.at(M + 6.0, M + one + 4.0),
+            stage,
+        );
+        // `NotificationStack.qml:346-380`: with more under the fold the last 64 px fade out, the cards' alpha being
+        // `smoothstep(0, 1, 1 - bottomFade * t)` from 64 px above the foot (t = 0) to the foot (t = 1); `bottomFade` is 1 here
+        // (more than 64 px still to come). The fade is the menu's surface over the cards with the alpha that is taken.
+        let popup = DeskPaint::Popup.color(&tokens);
+        let base_at = |y: f32| if y % (one + 8.0) < one { card } else { stage };
+        let fade_at = |t: f32, shot: &mut Shot| {
+            let y = NOTIFICATION_LIST_MAX - 64.0 * (1.0 - t);
+            let seen = 1.0 - t;
+            let seen = seen * seen * (3.0 - 2.0 * seen);
+            let alpha = ((1.0 - seen) * f32::from(popup.a())).round() as u8;
+            assert_close(
+                &format!("the fade {t} of the way down"),
+                shot.at(M + 6.0, M + y),
+                over(popup.with_a(alpha), base_at(y)),
+            );
+        };
+        if flat {
+            // `Theme.softwareRendering` turns the mask off: the foot is whole.
+            let y = NOTIFICATION_LIST_MAX - 4.0;
+            assert_close(
+                "no fade under software rendering",
+                shot.at(M + 6.0, M + y),
+                base_at(y),
+            );
+        } else {
+            fade_at(0.5, &mut shot);
+            fade_at(0.75, &mut shot);
+        }
+        assert_close(
+            "above the fade the cards are whole",
+            shot.at(M + 6.0, M + NOTIFICATION_LIST_MAX - 64.0 - 8.0),
+            base_at(NOTIFICATION_LIST_MAX - 72.0),
+        );
+        shot.show("menu-note-list-top");
+        // The wheel takes the cards up: after enough of it the last card's foot is the list's.
+        let at = (M + 100.0) * shot.scale;
+        shot.shot.scroll(at, at, -1000.0);
+        shot.shot.settle(Duration::from_millis(400));
+        assert_close(
+            "the last card's foot, scrolled to the end",
+            shot.at(M + 6.0, M + NOTIFICATION_LIST_MAX - 3.0),
+            card,
+        );
+        assert_close(
+            "still cut at 320 once scrolled",
+            shot.at(M + 6.0, M + NOTIFICATION_LIST_MAX + 6.0),
+            stage,
+        );
+        shot.show("menu-note-list-end");
+    }
+}
+
+/// The close button of a card in a menu shows while the pointer is on the card and dismisses it; a button of the card
+/// reports its key; neither reaches a menu row under them.
+#[test]
+fn a_notification_card_in_a_menu_has_a_close_button_and_action_buttons() {
+    MENU_NOTE.with(|note| {
+        *note.borrow_mut() = menu_note("Lunch", "One o'clock, as usual.", &[("reply", "Reply")]);
+    });
+    MENU_DISMISSED.with(|n| n.set(0));
+    MENU_ACTED.with(|keys| keys.borrow_mut().clear());
+    let height = menu_card_height(&MENU_NOTE.with(|note| note.borrow().clone()), 304.0);
+    let mut shot = render(
+        "menu-note-buttons",
+        menu_note_specimen,
+        (304.0 + 2.0 * M, height + 2.0 * M),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    shot.show("rest");
+    // The close button: 16 px in from the right, centred in the 32 px header under 16 px of padding.
+    let close = (M + 304.0 - 32.0, M + 32.0);
+    shot.hover(M + 100.0, M + 40.0);
+    shot.show("hovered");
+    shot.hover(close.0, close.1);
+    shot.press(close.0, close.1);
+    shot.release(close.0, close.1);
+    assert_eq!(MENU_DISMISSED.with(std::cell::Cell::get), 1);
+    // "Reply": under the body, in the column right of the 32 px icon.
+    let reply = (M + 16.0 + 32.0 + 8.0 + 20.0, M + height - 16.0 - 18.0);
+    shot.hover(reply.0, reply.1);
+    shot.press(reply.0, reply.1);
+    shot.release(reply.0, reply.1);
+    assert_eq!(MENU_ACTED.with(|keys| keys.borrow().clone()), ["reply"]);
 }
 
 // ---- The lock screen's pieces ---------------------------------------------

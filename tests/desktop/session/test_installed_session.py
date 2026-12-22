@@ -42,7 +42,7 @@ NOTIFICATIONS = "org.freedesktop.Notifications"
 OBJECT = "/org/freedesktop/Notifications"
 
 # The plugins the installed file enables, by the name Gnoblin knows them by.
-PLUGINS = ("wallpaper", "bingux-notifications", "top-bar", "osd", "switcher", "window-tools", "search")
+PLUGINS = ("wallpaper", "bingux-notifications", "top-bar", "dock", "osd", "switcher", "window-tools", "search")
 # The bundled plugins the file switches off, each replaced by a Bingux surface.
 SWITCHED_OFF = (
     "window-switcher",

@@ -1,0 +1,31 @@
+[package]
+name = "bingux-shell-dock"
+description = "The dock of the Bingux shell, as a native Gnoblin plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_dock"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-ui.workspace = true
+# `desktop.dock_*` in `bingux.toml`: the dock's preferences, and where its pins, order and folders are saved.
+bingux-config = { path = "../../../crates/config" }
+gnoblin = { workspace = true, features = ["services"] }
+serde_json = "1"
+
+[dev-dependencies]
+bingux-ui = { workspace = true, features = ["testing"] }
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -47,7 +47,7 @@ use crate::component::ComponentName;
 use crate::focus::provide_focus_core;
 use crate::nav::Location;
 use crate::style::{
-    INSET_SCALE, Paint, PointerKind, Radius, SizeClass, Tw, WindowDensity, bg, center, clip,
+    INSET_SCALE, Paint, PointerKind, Radius, SizeClass, Tw, Util, WindowDensity, bg, center, clip,
     mirror_density, rounded_scaled, window_density,
 };
 use crate::surface::use_tokens;
@@ -440,6 +440,11 @@ impl WindowParent for Window {
     }
 }
 
+/// Provided by a host that draws a root into a picture it lays over the desktop (a shell surface or card): the window has
+/// nothing of its own behind its page, so the pixels the page leaves unpainted stay clear and the desktop shows through them.
+#[derive(Clone, Copy)]
+pub(crate) struct ClearBackdrop;
+
 /// Provides the main [`Window`] and draws every open popup over `child`.
 #[derive(PartialEq)]
 pub struct WindowHost {
@@ -541,12 +546,20 @@ impl Component for WindowHost {
         };
         let shown = open * (1.0 - drag);
 
+        // A window shows black where its page does not reach (the inset card below sits on it). A root laid over the
+        // desktop has no window to be black: its buffer is clear there.
+        let backdrop = [bg(Paint::Backdrop)];
+        let backdrop: &[Util] = if use_try_consume::<ClearBackdrop>().is_some() {
+            &[]
+        } else {
+            &backdrop
+        };
         // The card is the same element whether or not a popup insets it, so
         // the content keeps its state when the popup opens and closes.
         rect()
             .component("Window")
             .expanded()
-            .tw(&tokens, &[bg(Paint::Backdrop)])
+            .tw(&tokens, backdrop)
             .on_global_key_down(keys)
             .on_global_pointer_down(move |event| latch_pointer(density, event))
             .on_global_pointer_move(move |event| latch_pointer(density, event))

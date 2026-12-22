@@ -31,11 +31,13 @@ pub mod input;
 pub mod install;
 pub mod late_waker;
 mod look;
+pub mod notifications;
 pub mod place;
 pub mod placeholder;
 pub mod ready;
 mod run;
 pub mod shell;
+pub mod sound;
 pub mod stage;
 pub mod timing;
 pub mod worker;
@@ -48,7 +50,7 @@ pub use late_waker::LateWaker;
 pub use look::{Border, Caps, Look, Shadow};
 pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
-pub use run::{on_shutdown, start};
+pub use run::{on_shutdown, start, timed_entry};
 pub use shell::{
     Band, Factory, Handle, Hooks, Motion, MountId, MountSpec, Outputs, PopupId, PopupMotion,
     PopupSpec, Shell, SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,

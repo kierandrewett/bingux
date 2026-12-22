@@ -9,6 +9,7 @@ use freya::prelude::*;
 
 use super::{EmbedRoot, core::Core};
 use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
+use crate::popup_windows::place::PopupRequest;
 use crate::popup_windows::{PopupOrigin, portal};
 
 /// What a popup root was mounted with, to tell whether the root can show the next open of a menu.
@@ -166,8 +167,8 @@ impl PopupBackend for Tracked {
         opened
     }
 
-    fn resize(&self, token: Token, size: (f32, f32)) {
-        self.inner.resize(token, size);
+    fn resize(&self, token: Token, placement: &PopupRequest) {
+        self.inner.resize(token, placement);
     }
 
     fn close(&self, token: Token) {

@@ -402,6 +402,101 @@ fn a_history_restored_from_the_disk_is_in_the_per_app_export() {
     assert!(id >= 1 << 32, "a restored card has no service id: {id}");
 }
 
+/// The id of the newest card of the first sender in the per-app export.
+fn newest_card(s: &Setup) -> i64 {
+    senders(s)["groups"][0]["latest"][0]["id"]
+        .as_i64()
+        .expect("an integer id")
+}
+
+#[test]
+fn a_card_of_the_per_app_export_is_dismissed_by_its_id_as_its_close_button_does() {
+    let mut s = setup();
+    s.hub
+        .received(from("Mail", "org.example.Mail", 1, "Lunch"), 100, s.rig.now);
+    s.hub.received(
+        from("Mail", "org.example.Mail", 2, "Re: lunch"),
+        200,
+        s.rig.now,
+    );
+    s.rig.advance(Duration::from_millis(10));
+    let before = senders_changed(&s);
+    let id = newest_card(&s);
+    assert_eq!(id, 2);
+    assert!(s.hub.dismiss_card(id, s.rig.now));
+    assert_eq!(*s.backend.dismissed.borrow(), [2], "the sender is told");
+    assert_eq!(senders(&s)["groups"][0]["unread"], 1);
+    assert_eq!(newest_card(&s), 1);
+    assert_eq!(senders_changed(&s), before + 1, "and the dock hears of it");
+    assert!(
+        !s.hub.dismiss_card(id, s.rig.now),
+        "a card that has gone cannot be dismissed again"
+    );
+    assert!(!s.hub.dismiss_card(77, s.rig.now), "nor one never held");
+    assert_eq!(*s.backend.dismissed.borrow(), [2]);
+}
+
+#[test]
+fn a_button_or_the_click_of_a_card_is_invoked_by_the_cards_id() {
+    let mut s = setup();
+    s.backend.windows.borrow_mut().push("Mail".to_owned());
+    let mut mail = from("Mail", "org.example.Mail", 5, "Lunch");
+    mail.actions = vec![
+        Action {
+            key: "default".to_owned(),
+            label: "Open".to_owned(),
+        },
+        Action {
+            key: "reply".to_owned(),
+            label: "Reply".to_owned(),
+        },
+    ];
+    s.hub.received(mail, 100, s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    let card = senders(&s)["groups"][0]["latest"][0].clone();
+    let id = card["id"].as_i64().expect("an id");
+    let keys: Vec<&str> = card["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .filter_map(|action| action["key"].as_str())
+        .collect();
+    assert_eq!(keys, ["reply"], "the default action is not a button");
+    assert_eq!(card["actions"][0]["label"], "Reply");
+    assert_eq!(card["clickable"], true, "a window of the sender is open");
+    assert_eq!(card["app_name"], "Mail");
+
+    assert!(s.hub.invoke_card(id, "reply", s.rig.now));
+    assert_eq!(*s.backend.invoked.borrow(), [(5, "reply".to_owned())]);
+
+    assert!(s.hub.invoke_card(id, "default", s.rig.now));
+    assert_eq!(*s.backend.raised.borrow(), ["Mail"]);
+    assert_eq!(
+        s.backend.invoked.borrow().last(),
+        Some(&(5, "default".to_owned())),
+        "the click raises the window and tells the sender"
+    );
+
+    assert!(!s.hub.invoke_card(99, "reply", s.rig.now), "no such card");
+}
+
+#[test]
+fn a_button_of_a_card_the_sender_no_longer_holds_does_nothing() {
+    let s = setup();
+    let saved = r#"{"version":1,"entries":[
+        {"key":"old:4","session":"old","sourceId":4,"receivedAt":50,"appName":"Mail","desktopEntry":"org.example.Mail",
+         "appIcon":"mail-unread","summary":"Kept","body":"from before","image":null}]}"#;
+    s.hub.restore(saved);
+    let id = newest_card(&s);
+    assert!(!s.hub.invoke_card(id, "reply", s.rig.now));
+    assert!(s.backend.invoked.borrow().is_empty());
+    assert!(
+        s.hub.dismiss_card(id, s.rig.now),
+        "a restored card can still be dismissed"
+    );
+    assert_eq!(s.hub.senders(), r#"{"version":1,"groups":[]}"#);
+}
+
 /// The rectangle of each toast, newest first.
 fn toast_rects(s: &Setup) -> Vec<Rect> {
     s.hub

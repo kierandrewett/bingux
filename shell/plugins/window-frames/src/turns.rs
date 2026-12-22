@@ -93,7 +93,9 @@ mod tests {
 
     use super::*;
 
-    fn turns(budget: Duration) -> (Turns, Rc<RefCell<Vec<(bool, String)>>>) {
+    type Lines = Rc<RefCell<Vec<(bool, String)>>>;
+
+    fn turns(budget: Duration) -> (Turns, Lines) {
         let lines = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&lines);
         (

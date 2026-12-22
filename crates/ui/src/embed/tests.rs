@@ -12,6 +12,7 @@ use freya::prelude::*;
 use super::Modifiers;
 use super::*;
 use crate::group::Group;
+use crate::popup_windows::place::PopupRequest;
 use crate::rows::row;
 use crate::shell::menu::{menu_item, menu_separator};
 use crate::shell::overlays::Overlays;
@@ -468,6 +469,8 @@ struct TestHost {
     asked: RefCell<Vec<(Token, OpenRequest)>>,
     closed: RefCell<Vec<Token>>,
     resized: RefCell<Vec<(Token, (f32, f32))>>,
+    /// Each placement the card was asked to be placed again with, in order.
+    replaced: RefCell<Vec<PopupRequest>>,
     next: std::cell::Cell<Token>,
 }
 
@@ -488,8 +491,9 @@ impl PopupBackend for TestHost {
         token
     }
 
-    fn resize(&self, token: Token, size: (f32, f32)) {
-        self.resized.borrow_mut().push((token, size));
+    fn resize(&self, token: Token, placement: &PopupRequest) {
+        self.resized.borrow_mut().push((token, placement.size));
+        self.replaced.borrow_mut().push(*placement);
     }
 
     fn close(&self, token: Token) {
@@ -1659,6 +1663,109 @@ mod desk_menu {
         assert!(open.closed());
         assert!(open.log.borrow().is_empty());
     }
+
+    // ---- A stack menu follows its rows (`DockAppMenu.qml:55-67`) ----
+
+    /// A page that keeps an app-menu-like stack of as many rows as its state says open over a tile, shown again when the number
+    /// changes, as the dock does when a card or a player comes while the menu is open.
+    #[derive(Clone, PartialEq)]
+    struct StackPage {
+        rows: State<usize>,
+    }
+
+    fn stack(rows: usize) -> crate::desktop::DeskMenu {
+        desk_menu(
+            (0..rows)
+                .map(|row| desk_menu_item(format!("Row {row}"), |_: ()| {}))
+                .collect(),
+        )
+        .stack()
+        .fixed_width(280.0)
+        .output(800.0, 600.0)
+    }
+
+    impl Component for StackPage {
+        fn render(&self) -> impl IntoElement {
+            let _ = use_tokens();
+            let overlays = use_overlays();
+            let rows = *self.rows.read();
+            use_side_effect_with_deps(&rows, move |&rows: &usize| {
+                let tile = crate::desktop::AnchorRect {
+                    x: 360.0,
+                    y: 520.0,
+                    width: 80.0,
+                    height: 64.0,
+                };
+                overlays.show_desk_menu(DeskMenuAt::Above(tile), stack(rows));
+            });
+            rect().expanded()
+        }
+    }
+
+    #[test]
+    fn a_stack_menu_shown_again_with_more_rows_grows_over_240_ms_keeping_the_edge_it_hangs_from() {
+        let host = Rc::new(TestHost::default());
+        let rows = State::create_global(2_usize);
+        let page = StackPage { rows };
+        let mut root = EmbedRoot::new(
+            move || page.clone().into_element(),
+            (800.0, 600.0),
+            1.0,
+            appearance(),
+        );
+        root.set_popup_backend(host.clone());
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        let first = host.asked.borrow()[0].1.placement().size;
+        assert_eq!(
+            first,
+            (280.0, 2.0 * 38.0 + 2.0 + 16.0),
+            "two rows, opened at once"
+        );
+        assert!(host.resized.borrow().is_empty(), "opening is not a resize");
+        // Three more rows while it is open.
+        let mut rows = rows;
+        rows.set(5);
+        let started = Instant::now();
+        // The opener draws nothing (its card is the popup's), so a quiet frame does not say the motion is over: run frames for
+        // as long as the motion lasts and a little more.
+        while started.elapsed() < Duration::from_millis(500) {
+            frame(&mut root, &mut pixels);
+            std::thread::sleep(FRAME);
+        }
+        let sizes: Vec<f32> = host
+            .resized
+            .borrow()
+            .iter()
+            .map(|(_, size)| size.1)
+            .collect();
+        let last = 5.0 * 38.0 + 4.0 * 2.0 + 16.0;
+        assert!(
+            (sizes.last().expect("resized") - last).abs() < 0.01,
+            "it ends as tall as its rows: {sizes:?}"
+        );
+        assert!(
+            sizes.windows(2).all(|pair| pair[0] <= pair[1]),
+            "it only grows: {sizes:?}"
+        );
+        let between = sizes.iter().filter(|h| **h > first.1 && **h < last).count();
+        assert!(between >= 4, "it grew in steps, not at once: {sizes:?}");
+        assert!(
+            started.elapsed() >= Duration::from_millis(200),
+            "over 240 ms"
+        );
+        // The card hangs from the tile: its bottom edge is where it was for every step.
+        let anchors: Vec<f32> = host
+            .replaced
+            .borrow()
+            .iter()
+            .map(|request| request.anchor.y)
+            .collect();
+        assert!(
+            anchors.windows(2).all(|pair| pair[0] == pair[1]),
+            "the same anchor every step: {anchors:?}"
+        );
+    }
 }
 
 #[test]
@@ -2165,4 +2272,99 @@ fn a_pill_answers_the_left_the_right_and_the_middle_button_once_each() {
         settle(&mut root, &mut pixels);
     }
     assert_eq!(heard.get(), [1, 1, 1], "left, right and middle");
+}
+
+/// The cells of the box `left..right` by `top..bottom` that lie outside the rounded shape of a card of corner radius `radius`:
+/// the corner cells whose middle is more than `radius` and a little from the corner's circle centre.
+fn outside_the_corners(
+    (left, top, right, bottom): (usize, usize, usize, usize),
+    radius: f32,
+) -> Vec<(usize, usize)> {
+    let mut cells = Vec::new();
+    for y in top..bottom {
+        for x in left..right {
+            let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dx = (left as f32 + radius - cx).max(cx - (right as f32 - radius));
+            let dy = (top as f32 + radius - cy).max(cy - (bottom as f32 - radius));
+            if dx > 0.0 && dy > 0.0 && dx.hypot(dy) > radius + 0.75 {
+                cells.push((x, y));
+            }
+        }
+    }
+    cells
+}
+
+/// The bubble of a tooltip, in a root as the shell's tooltip card makes it, painted into a buffer of its own: every pixel
+/// outside the bubble's rounded corners is clear, as the card is laid over the desktop and the desktop must show through.
+#[test]
+fn a_tooltip_buffer_is_clear_outside_the_rounded_corners_of_its_bubble() {
+    for scale in [1.0_f64, 2.0] {
+        let mut root = EmbedRoot::new(
+            || {
+                crate::desktop::desktop_scope(
+                    rect().child(crate::desktop::tooltip_bubble("Notifications")),
+                )
+                .into_element()
+            },
+            (320.0, 96.0),
+            scale,
+            appearance(),
+        );
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        let (width, height) = root.pixel_size();
+        let (width, height) = (width as usize, height as usize);
+        let alpha = |x: usize, y: usize| pixels[(y * width + x) * 4 + 3];
+        let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+        for y in 0..height {
+            for x in 0..width {
+                if alpha(x, y) != 0 {
+                    left = left.min(x);
+                    top = top.min(y);
+                    right = right.max(x + 1);
+                    bottom = bottom.max(y + 1);
+                }
+            }
+        }
+        assert!(
+            right > left && bottom > top,
+            "the bubble drew something at scale {scale}"
+        );
+        let cells = outside_the_corners((left, top, right, bottom), 12.0 * scale as f32);
+        assert!(!cells.is_empty());
+        let opaque: Vec<_> = cells
+            .iter()
+            .filter(|&&(x, y)| alpha(x, y) > 2)
+            .map(|&(x, y)| {
+                let at = (y * width + x) * 4;
+                (x, y, pixels[at..at + 4].to_vec())
+            })
+            .collect();
+        assert!(
+            opaque.is_empty(),
+            "at scale {scale} the bubble is {left},{top} to {right},{bottom}, and {} of {} pixels outside its rounded corners are not clear: {:?}",
+            opaque.len(),
+            cells.len(),
+            &opaque[..opaque.len().min(6)]
+        );
+    }
+}
+
+/// A root laid over the desktop paints nothing but what its page draws: a page that draws nothing leaves a clear buffer, and
+/// the window's own backdrop (black, behind a window's page) is not in it.
+#[test]
+fn an_embed_root_with_an_empty_page_is_clear() {
+    let mut root = EmbedRoot::new(|| rect().into_element(), (64.0, 32.0), 1.0, appearance());
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    let painted = pixels
+        .chunks(4)
+        .filter(|pixel| pixel != &[0, 0, 0, 0])
+        .count();
+    assert_eq!(
+        painted,
+        0,
+        "{painted} of {} pixels are not clear",
+        pixels.len() / 4
+    );
 }

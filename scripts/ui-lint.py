@@ -597,6 +597,7 @@ RAW_PRESS_ALLOWED = {
     "crates/ui/src/controls/segmented.rs": "the segmented control's segments",
     "crates/ui/src/desktop/session.rs": "the lock screen's own controls: the Try again link, the field's submit arrow and the layout selector's pill answer on white ink over an arbitrary wallpaper, with translucent white hover, pressed and ring layers (`SessionLink.qml`, `AuthCard.qml:263-291`, `InputSourceSelector.qml`), which no library button draws",
     "crates/ui/src/desktop/bar.rs": "the bar's own controls: a pill and an icon button with the bar face's hover, pressed and selected layers, which no library button draws",
+    "crates/ui/src/desktop/cards.rs": "a player card's three round transport buttons: the accent fill of the play button with its lighter hover and pressed fills, which no library button draws",
     "crates/ui/src/desktop/status.rs": "the activity indicator: a bar control with the bar face's hover, pressed and focus layers, which no library button draws",
     "crates/ui/src/desktop/table.rs": "a heading of the desktop table: a sort button with the table's own hover fill, rounded at the table's two ends only",
     "crates/ui/src/desktop/control.rs": "the desktop's action button: the shell's tone fills and ring, which no library button draws",

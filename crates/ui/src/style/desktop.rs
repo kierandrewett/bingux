@@ -236,6 +236,9 @@ pub enum DeskMotion {
     /// A menu's page slides in over the card when a submenu opens or closes
     /// (`TrayMenu.qml:193-200`, 160, out cubic).
     PageSlide,
+    /// An app menu grows or shrinks as rows come and go (`DockAppMenu.qml:55-61`, `popupHeight` and `popupWidth`, 240, out
+    /// cubic).
+    MenuResize,
     /// The common short state change: a slider's track and thumb, a row's chevron
     /// (`Theme.motion`, 120, out cubic where it names one, linear for opacity and colour).
     Quick,
@@ -306,7 +309,7 @@ impl DeskMotion {
             DeskMotion::NotificationGroup => 260,
             DeskMotion::NotificationStack => 320,
             DeskMotion::MediaArt => 220,
-            DeskMotion::CalendarPage => 240,
+            DeskMotion::CalendarPage | DeskMotion::MenuResize => 240,
             DeskMotion::SearchEntrance => 230,
             DeskMotion::LaunchEffect => 260,
             DeskMotion::SearchOpen => 90,
@@ -422,6 +425,10 @@ pub enum DeskPaint {
     RecordingShade,
     /// `ThemeQml.captureHighlight`: the accent at 30 %.
     CaptureHighlight,
+    /// White, the tint of a folder's highlight and of its inner marks (`Color.white` in `Dock.qml`).
+    Highlight,
+    /// The ink on the dock's warning badge (`Dock.qml:2316`).
+    BadgeInk,
     /// A stand-in for the wallpaper behind glass, for a specimen or a test; the shell has the
     /// real one. A plain mid-tone, so a translucent surface over it reads as it does over
     /// a wallpaper.
@@ -498,6 +505,8 @@ impl DeskPaint {
             DeskPaint::CaptureRegionShade => glass(Color::from_argb(136, 0, 0, 0), grey(0.20)),
             DeskPaint::RecordingShade => glass(Color::from_argb(51, 0, 0, 0), grey(0.20)),
             DeskPaint::CaptureHighlight => glass(accent.with_af32(0.30), popup),
+            DeskPaint::Highlight => Color::WHITE,
+            DeskPaint::BadgeInk => Color::from_rgb(0x16, 0x16, 0x16),
             DeskPaint::PreviewLight => Color::from_rgb(0xf4, 0xf4, 0xf4),
             DeskPaint::PreviewDark => Color::from_rgb(0x22, 0x22, 0x22),
             DeskPaint::PreviewSheet => Color::WHITE,
