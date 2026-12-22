@@ -34,6 +34,8 @@ const PAD: f32 = 12.0;
 
 /// How tall a player's card is: its padding, the title row, the seek bar and the transport row, a gap apart.
 pub const MEDIA_HEIGHT: f32 = PAD + ART + GAP + SEEK + GAP + BUTTON + PAD;
+/// The width of a card in the dock's app menu: the menu's 320 less its 8 px of padding on each side (`DockAppMenu.qml:36,39`).
+pub const MENU_CARD_WIDTH: f32 = 304.0;
 
 /// The words of a player's card, kept together so a catalogue can replace them (the QML's own English).
 mod words {
@@ -159,8 +161,20 @@ impl Component for MediaCard {
                 ],
             )
             .child(art);
+        // The two lines are one column, centred on the art's height with `Theme.spaceSmall` between them (`MediaControls.qml:312-
+        // 314`: a `ColumnLayout` in the title row, whose height is the art's): the column is as tall as the row, or `justify`
+        // would have no room to centre in and the lines would sit at the top.
         let text = rect()
-            .tw(&tokens, &[flex_col(), w_flex(), justify(Align::Center)])
+            .tw(
+                &tokens,
+                &[
+                    flex_col(),
+                    w_flex(),
+                    h_full(),
+                    justify(Align::Center),
+                    gap(S1),
+                ],
+            )
             .child(
                 marquee_text(if view.title.is_empty() {
                     words::NOT_PLAYING

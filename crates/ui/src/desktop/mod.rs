@@ -68,7 +68,9 @@ pub use accent::{IconAccent, icon_accent, prefetch_icon_accent};
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
-pub use cards::{MEDIA_HEIGHT, MediaAction, MediaCard, MediaView, media_card, time_label};
+pub use cards::{
+    MEDIA_HEIGHT, MENU_CARD_WIDTH, MediaAction, MediaCard, MediaView, media_card, time_label,
+};
 pub use control::{
     ButtonTone, ControlState, DeskButton, control_surface, control_switch, desk_button,
     segment_rail, state_fill,

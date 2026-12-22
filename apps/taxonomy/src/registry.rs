@@ -2990,6 +2990,7 @@ pub static ENTRIES: &[Entry] = &[
         doc: "desktop-components",
         covers: &[
             "MEDIA_HEIGHT",
+            "MENU_CARD_WIDTH",
             "MediaAction",
             "MediaCard",
             "MediaView",

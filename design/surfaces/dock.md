@@ -99,6 +99,10 @@ All numbers are logical pixels.
 
 A left click on a folder tile (or hovering it with a dragged app for 420 ms, or making a folder, which opens it to rename) opens its
 card: a popup of its own, centred over the tile and 8 px over the dock, 8 px inside the output's sides and 40 px under its top.
+The QML's `ShellPopup` also clamps a card to `popupDockSafeBottom - height`, which the folder's card keeps at its default (the app
+menu sets its own): `height - Theme.dockExclusiveHeight - 8`, where the exclusive height is the 88 px dock with its padding (104)
+whatever the dock's size is. For a dock of the default size that puts the card's foot 16 px over the dock's surface, not 8 (the
+reference capture measures the card's outline 17 px over the surface's), and a smaller dock leaves the card as high as that.
 `FolderCardView` draws it from numbers the plugin's `FolderCard` works out; `FolderChrome` is its material (radius 28, the popup's
 fill, a white outline at 11 % inside the edge, a black stroke outside it, the blur).
 

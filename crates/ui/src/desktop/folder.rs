@@ -368,7 +368,8 @@ impl Component for FolderCardView {
                 name_rect.2 - 16.0,
                 name_rect.3,
             ))
-            .tw(&tokens, &[center()])
+            // Left, 8 px in, and in the middle of the row's height: `x: 8` and `verticalCenter` (`DockFolderPopup.qml:472-482`).
+            .tw(&tokens, &[justify(Align::Center)])
             .child(
                 DESK_HEADING
                     .label(&tokens, self.name.clone())

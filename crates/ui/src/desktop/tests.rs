@@ -4459,6 +4459,58 @@ fn the_folder_cards_plates_are_the_folders_colour_at_their_strengths() {
     }
 }
 
+/// `DockFolderPopup.qml:472-482`: the name is a label at `x: 8` of its 36 px row and centred on the row's height, so it starts at the
+/// left. The reference capture (flat, 1920x1080, `05-folder-card`) has "Utilities" at the left, 26 px in from the card's side
+/// (18 + 8); a label centred in the row started a third of the way across.
+#[test]
+fn the_folder_cards_name_stands_at_the_left_of_its_row_and_in_the_middle_of_its_height() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "folder-name",
+            folder_specimen,
+            (326.0, 308.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let bitmap = shot.bitmap();
+        let geometry = CardGeometry::new(56.0, 1, 4, 0.0);
+        let (left, top, width, height) = geometry.name();
+        let base = bitmap.at(M + left + 2.0, M + top + 2.0);
+        let rows = ink_rows(
+            &bitmap,
+            base,
+            (M + left, M + left + width),
+            (M + top, M + top + height),
+        );
+        assert_eq!(rows.len(), 1, "the name is one line of ink: {rows:?}");
+        let middle = (rows[0].0 + rows[0].1) / 2.0;
+        assert!(
+            (middle - height / 2.0).abs() <= 3.0,
+            "the name's ink is centred {middle} px down a row {height} px tall ({scheme:?}, flat {flat}, scale {scale})"
+        );
+        let first = (((M + left) * bitmap.scale) as usize
+            ..((M + left + width) * bitmap.scale) as usize)
+            .find(|&x| {
+                (((M + top) * bitmap.scale) as usize..((M + top + height) * bitmap.scale) as usize)
+                    .any(|y| {
+                        let got = bitmap.pixel(x, y);
+                        u32::from(got.r().abs_diff(base.r()))
+                            + u32::from(got.g().abs_diff(base.g()))
+                            + u32::from(got.b().abs_diff(base.b()))
+                            > 150
+                    })
+            })
+            .map(|x| x as f32 / bitmap.scale - (M + left))
+            .expect("the name has ink");
+        assert!(
+            (6.0..=12.0).contains(&first),
+            "the name's ink starts {first} px in from its row's left, 8 px in the reference ({scheme:?}, flat {flat}, scale {scale})"
+        );
+        shot.show("name");
+    }
+}
+
 /// The dots of a folder with pages: 7 px in the text colour for the page that shows, in a row 16 px a page.
 #[test]
 fn the_folder_cards_page_dots_mark_the_page_that_shows() {
@@ -4588,6 +4640,86 @@ fn a_media_card_is_the_raised_card_with_an_accent_play_button() {
             DeskPaint::Stage.color(&tokens),
         );
         shot.show("player");
+    }
+}
+
+/// The rows of `shot` between `rows.0` and `rows.1` (logical) that hold ink in the logical `columns`: a pixel more than 150 from
+/// `base`, summed over the channels. They come as runs of rows, each `(first, one past the last)` as an offset from `rows.0`.
+fn ink_rows(shot: &Bitmap, base: Color, columns: (f32, f32), rows: (f32, f32)) -> Vec<(f32, f32)> {
+    let apart = 150;
+    let mut runs: Vec<(f32, f32)> = Vec::new();
+    let (first, last) = (
+        (rows.0 * shot.scale) as usize,
+        (rows.1 * shot.scale) as usize,
+    );
+    let (left, right) = (
+        (columns.0 * shot.scale) as usize,
+        (columns.1 * shot.scale) as usize,
+    );
+    for y in first..last {
+        let inked = (left..right).any(|x| {
+            let got = shot.pixel(x, y);
+            u32::from(got.r().abs_diff(base.r()))
+                + u32::from(got.g().abs_diff(base.g()))
+                + u32::from(got.b().abs_diff(base.b()))
+                > apart
+        });
+        if !inked {
+            continue;
+        }
+        let row = y as f32 / shot.scale - rows.0;
+        match runs.last_mut() {
+            Some(run) if row - run.1 <= 1.0 / shot.scale + 0.01 => run.1 = row + 1.0 / shot.scale,
+            _ => runs.push((row, row + 1.0 / shot.scale)),
+        }
+    }
+    runs
+}
+
+/// `MediaControls.qml:312-337`: the title and the artist are one column in the art's row, centred on the art with 4 px between the
+/// lines. The reference capture (flat, 1920x1080, `03-app-menu-foot-with-player`) has the title's ink from 17 to 32 px under the
+/// art's top and the artist's from 40 to 48; a column that is only as tall as its lines sits at the top, 13 px higher.
+#[test]
+fn a_media_cards_title_and_artist_are_one_column_centred_on_the_art() {
+    for (scheme, flat, scale) in LOOKS {
+        let width = 304.0;
+        let mut shot = render(
+            "media-title-column",
+            media_specimen,
+            (width + 2.0 * M, MEDIA_HEIGHT + 2.0 * M),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let bitmap = shot.bitmap();
+        let card = bitmap.at(M + 6.0, M + 100.0);
+        assert_close("the card", card, on_stage(&tokens, DeskPaint::Elevated));
+        // The text starts after the art and its gap (12 + 64 + 16); the art's row is 64 tall, 12 under the card's top.
+        let (art_top, left) = (M + 12.0, M + 92.0);
+        let runs = ink_rows(
+            &bitmap,
+            card,
+            (left, left + 90.0),
+            (art_top, art_top + 64.0),
+        );
+        assert_eq!(
+            runs.len(),
+            2,
+            "the title and the artist are two lines of ink: {runs:?}"
+        );
+        for (what, got, want) in [
+            ("the title starts", runs[0].0, 17.0),
+            ("the title ends", runs[0].1, 32.0),
+            ("the artist starts", runs[1].0, 40.0),
+            ("the artist ends", runs[1].1, 48.0),
+        ] {
+            assert!(
+                (got - want).abs() <= 2.0,
+                "{what} {got} px under the art's top, not {want} ({scheme:?}, flat {flat}, scale {scale}): {runs:?}"
+            );
+        }
+        shot.show("title-column");
     }
 }
 

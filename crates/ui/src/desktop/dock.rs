@@ -230,17 +230,16 @@ pub struct FilledDockStrip {
 impl Component for FilledDockStrip {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let chrome = DockChrome::of(&tokens);
         rect()
             .width(Size::px(self.strip.width))
             .height(Size::px(self.strip.height))
-            .corner_radius(chrome.radius)
-            .background(Color::from_argb(
-                chrome.surface[3],
-                chrome.surface[0],
-                chrome.surface[1],
-                chrome.surface[2],
-            ))
+            .tw(
+                &tokens,
+                &[
+                    rounded_px(Desk::SHELL_RADIUS),
+                    fill(DeskPaint::Bar.color(&tokens)),
+                ],
+            )
             .child(self.strip.clone())
     }
 }

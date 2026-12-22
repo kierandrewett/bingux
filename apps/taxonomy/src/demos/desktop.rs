@@ -1327,12 +1327,10 @@ fn dock_dots(windows: usize, active: usize) -> Indicators {
     }
 }
 
-/// The strip in its surface: the host draws the fill, so the specimen does.
+/// The strip in its surface, with the fill the picture holds (the host adds the outlines and the blur).
 fn dock_surface(tiles: Vec<Tile>, divider: Option<(f32, f32)>) -> Element {
-    let tokens = use_tokens();
-    let chrome = DockChrome::of(&tokens);
     let width = tiles.last().map_or(0.0, |tile| tile.x + tile.slot) + 16.0;
-    let strip = dock_strip(DockStrip {
+    filled_dock_strip(dock_strip(DockStrip {
         icon: 56.0,
         item: 72.0,
         width,
@@ -1341,19 +1339,8 @@ fn dock_surface(tiles: Vec<Tile>, divider: Option<(f32, f32)>) -> Element {
         tiles,
         divider,
         accent: None,
-    });
-    rect()
-        .width(Size::px(width))
-        .height(Size::px(88.0))
-        .corner_radius(chrome.radius)
-        .background(Color::from_argb(
-            chrome.surface[3],
-            chrome.surface[0],
-            chrome.surface[1],
-            chrome.surface[2],
-        ))
-        .child(strip)
-        .into_element()
+    }))
+    .into_element()
 }
 
 fn dock_row(plates: [Plate; 3]) -> Element {
@@ -1544,13 +1531,13 @@ fn folder_surface(view: FolderCardView) -> Element {
     rect()
         .width(Size::px(width))
         .height(Size::px(height))
-        .corner_radius(chrome.radius)
-        .background(Color::from_argb(
-            chrome.surface[3],
-            chrome.surface[0],
-            chrome.surface[1],
-            chrome.surface[2],
-        ))
+        .tw(
+            &tokens,
+            &[
+                rounded_px(chrome.radius),
+                fill(DeskPaint::Popup.color(&tokens)),
+            ],
+        )
         .child(folder_card(view))
         .into_element()
 }
@@ -1598,7 +1585,7 @@ pub const FOLDER_CARD: &[Spec] = &[
 
 pub const MENU_CARDS: &[Spec] = &[
     Spec::live("A player: art, title, a seek bar and three buttons", || {
-        on_stage(rect().width(Size::px(304.0)).child(media_card(
+        on_stage(rect().width(Size::px(MENU_CARD_WIDTH)).child(media_card(
             MediaView {
                 title: "A song".into(),
                 artist: "A band".into(),
@@ -1616,7 +1603,7 @@ pub const MENU_CARDS: &[Spec] = &[
         )))
     }),
     Spec::forced("A player of long video: the buttons seek", || {
-        on_stage(rect().width(Size::px(304.0)).child(media_card(
+        on_stage(rect().width(Size::px(MENU_CARD_WIDTH)).child(media_card(
             MediaView {
                 title: "A film".into(),
                 artist: "Video".into(),
@@ -1637,7 +1624,7 @@ pub const MENU_CARDS: &[Spec] = &[
         "A notification of the app: the header, the text and a button",
         || {
             on_stage(
-                rect().width(Size::px(304.0)).child(
+                rect().width(Size::px(MENU_CARD_WIDTH)).child(
                     notification_card(CardData {
                         app_name: "Mail".into(),
                         icon: "mail-unread".into(),
@@ -1653,7 +1640,7 @@ pub const MENU_CARDS: &[Spec] = &[
                         clickable: true,
                         ..CardData::default()
                     })
-                    .in_menu(304.0),
+                    .in_menu(MENU_CARD_WIDTH),
                 ),
             )
         },
@@ -1662,7 +1649,7 @@ pub const MENU_CARDS: &[Spec] = &[
         "A small picture stretches a short card to the header, the gap and the picture",
         || {
             on_stage(
-                rect().width(Size::px(304.0)).child(
+                rect().width(Size::px(MENU_CARD_WIDTH)).child(
                     notification_card(CardData {
                         app_name: "Mail".into(),
                         icon: "mail-unread".into(),
@@ -1672,7 +1659,7 @@ pub const MENU_CARDS: &[Spec] = &[
                         image: Some("/nonexistent/picture.png".into()),
                         ..CardData::default()
                     })
-                    .in_menu(304.0),
+                    .in_menu(MENU_CARD_WIDTH),
                 ),
             )
         },
@@ -1693,7 +1680,7 @@ pub const MENU_CARDS: &[Spec] = &[
                             time_spoken: "13:05".into(),
                             ..CardData::default()
                         })
-                        .in_menu(304.0),
+                        .in_menu(MENU_CARD_WIDTH),
                     )
                 })
                 .collect();
