@@ -138,7 +138,7 @@ class Run:
                     {"phase": name, "plugin": plugin, **{k: int(v) for k, v in NUMBER.findall(match.group(1))}}
                 )
             if SLOW.search(line):
-                self.slow.append(f"{name}: {plugin}: {line.strip().split('slow turn', 1)[1][:260]}")
+                self.slow.append(f"{name}: {plugin}: {line.strip().split('slow turn', 1)[1][:900]}")
         every = [row for rows in per.values() for row in rows]
         self.phases[name] = {
             "seconds": round(spent, 2),
