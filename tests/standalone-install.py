@@ -289,8 +289,8 @@ class InstallTest(unittest.TestCase):
             self.assertIn("WantedBy=gnoblin-session.target", target_unit)
             self.assertNotIn("gnome-session@gnoblin.target", target_unit)
             self.assertNotIn("WantedBy=graphical-session.target", target_unit)
-            # Only the helper daemons are pulled in. The shell and its surfaces come from
-            # Gnoblin's Lua autostart, so wanting them here would start a second copy.
+            # Only the helper daemons are pulled in. The shell's surfaces are Gnoblin plugins that config.kdl
+            # enables, so wanting them here would start a second copy.
             wants = next(line for line in target_unit.splitlines() if line.startswith("Wants="))
             self.assertEqual(
                 set(wants[len("Wants=") :].split()),
