@@ -2614,7 +2614,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Desktop button",
         category: Category::Controls,
         page: "Desktop controls",
-        api: "desk_button(text, on_press).tone(ButtonTone::Primary | Danger).flat().icon(\"name\").trailing_icon(\"name\").align_left().short().selected(bool).corner(px).fill_width().enabled(bool): ActionButton.qml, 36 px, or 32 with .short() (the calendar header's `implicitHeight: 32`)",
+        api: "desk_button(text, on_press).tone(ButtonTone::Primary | Danger).flat().icon(\"name\").trailing_icon(\"name\").align_left().short().selected(bool).inset_corner(px).fill_width().enabled(bool): ActionButton.qml, 36 px, or 32 with .short() (the calendar header's `implicitHeight: 32`)",
         doc: "desktop-components",
         covers: &["DeskButton", "ButtonTone", "desk_button"],
         body: Body::States(desktop::DESK_BUTTON),

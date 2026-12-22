@@ -34,8 +34,6 @@ const CONTROL: f32 = 40.0;
 const CONTROL_MARGIN: f32 = 4.0;
 /// The label above the control: its margin of 2 above and below.
 const LABEL_MARGIN: f32 = 2.0;
-/// The corner of a row: the card's 20 less the inset.
-const ROW_CORNER: f32 = 16.0;
 
 /// The height of the label's line.
 fn label_height() -> f32 {
@@ -101,7 +99,7 @@ fn content(face: &Face, actions: &SharedActions) -> Element {
             .align_left()
             .fill_width()
             .selected(face.content == Some(panel))
-            .corner(ROW_CORNER)
+            .inset_corner(INSET)
             .height(ROW);
         column = column.child(row);
     }

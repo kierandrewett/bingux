@@ -229,10 +229,10 @@ impl DeskButton {
         self
     }
 
-    /// A corner of `radius` px instead of the button's own (8): a row in a card that insets it takes the card's radius less the
-    /// inset (`contentRadius`).
-    pub fn corner(mut self, radius: f32) -> Self {
-        self.radius = Some(radius);
+    /// The corner of a row in a card that insets its content by `inset` px: the card's radius less the inset (`contentRadius`),
+    /// not the button's own 8.
+    pub fn inset_corner(mut self, inset: f32) -> Self {
+        self.radius = Some(inset);
         self
     }
 
@@ -416,7 +416,13 @@ impl Component for DeskButton {
                     })
             })
             .maybe(self.radius.is_some(), |button| {
-                button.corner_radius(self.radius.unwrap_or_default())
+                button.tw(
+                    &tokens,
+                    &[rounded_by(
+                        Radius::Overlay,
+                        -self.radius.unwrap_or_default(),
+                    )],
+                )
             })
             .maybe(self.wide, |button| button.tw(&tokens, &[w_full()]))
             .child(content)

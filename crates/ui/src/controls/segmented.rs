@@ -455,6 +455,9 @@ impl Component for Segment {
             .a11y_focusable(enabled && self.selected)
             .a11y_enabled(enabled)
             .a11y_role(AccessibilityRole::RadioButton)
+            .maybe(self.icon.is_some(), |segment| {
+                segment.a11y_alt(self.text.clone())
+            })
             .a11y_builder(|builder| builder.set_toggled(accesskit::Toggled::from(self.selected)))
             .tw(
                 &tokens,
