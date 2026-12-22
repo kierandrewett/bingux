@@ -77,10 +77,7 @@ pub fn start(wake: &LateWaker) -> Handle {
 }
 
 fn run(action: Action, targets: &[Target]) -> String {
-    let binary = std::env::var("BINGUX_HELPER_BIN")
-        .ok()
-        .filter(|path| !path.is_empty())
-        .unwrap_or_else(|| "bingux-helper".to_owned());
+    let binary = bingux_shell_host::install::program("BINGUX_HELPER_BIN", "bingux-helper");
     let child = Command::new(binary)
         .args(["process-action", "--batch", action.word()])
         .stdin(Stdio::piped())

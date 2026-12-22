@@ -74,10 +74,7 @@ impl Env {
         Self {
             continuing: flag("BINGUX_CONTINUING"),
             reduced_motion: flag("BINGUX_REDUCED_MOTION"),
-            settings: std::env::var("BINGUX_SETTINGS_BIN")
-                .ok()
-                .filter(|program| !program.is_empty())
-                .unwrap_or_else(|| "bingux-settings".to_owned()),
+            settings: bingux_shell_host::install::program("BINGUX_SETTINGS_BIN", "bingux-settings"),
         }
     }
 }
@@ -284,6 +281,7 @@ pub(crate) fn decoded(ticket: Ticket, result: Result<Arc<Decoded>, String>, now:
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    bingux_shell_host::install::init(g);
     let host = g.host();
     let env = Env::from_process();
     let workers = match worker::Workers::start(host.poster()) {

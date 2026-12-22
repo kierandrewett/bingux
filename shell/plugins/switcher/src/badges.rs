@@ -226,12 +226,10 @@ impl Badges {
     }
 }
 
-/// The meter's program: `BINGUX_AUDIO_METER`, else `bingux-audio-meter` on the path.
+/// The meter's program: `BINGUX_AUDIO_METER` (an override), else the copy installed beside the plugin, else `bingux-audio-meter`
+/// on the path.
 fn meter_program() -> String {
-    std::env::var("BINGUX_AUDIO_METER")
-        .ok()
-        .filter(|program| !program.is_empty())
-        .unwrap_or_else(|| "bingux-audio-meter".to_owned())
+    bingux_shell_host::install::program("BINGUX_AUDIO_METER", "bingux-audio-meter")
 }
 
 /// One run of the meter: its lists go to `update` until it ends or `stop` is set (the child is killed then, which ends the read).

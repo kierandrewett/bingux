@@ -40,10 +40,17 @@ shortcuts {
 // A plugin that merges later gets its block in the same change: the block holds the `path` the installer writes for it
 // (scripts/install-shell.py, SHELL_PLUGINS) and its settings with their defaults, and the bundled Gnoblin plugin it replaces
 // is switched off in the section below.
+//
+// `prefix` is the folder the shell is installed under (`/usr` for a package; the installer writes this install's own). A plugin runs
+// inside the compositor, which a login starts with no BINGUX_* variable and no command-link folder on PATH, and the compositor
+// does not tell a plugin where its library is installed (the `path` of a block is the host's key, not in the plugin's view), so the
+// plugins that start a Bingux program find it as `<prefix>/bin/NAME` or `<prefix>/libexec/bingux/shell`: Settings, the sound meter,
+// the process helper and the preview worker. A BINGUX_* variable that names the program still wins, for tests and development.
 
 // The wallpaper and the desktop menu (right-click on the empty desktop). The picture is the `desktop.wallpaper` preference.
 wallpaper {
     path "/usr/lib/bingux/plugins/libbingux_shell_wallpaper.so"
+    prefix "/usr"
 }
 
 // The notification toasts, the history the bell opens, and the `org.freedesktop.Notifications` server role. The block is not
@@ -56,6 +63,7 @@ bingux-notifications {
 // optional status icons: any of "vpn", "dnd", "night-light" and "power".
 top-bar {
     path "/usr/lib/bingux/plugins/libbingux_shell_top_bar.so"
+    prefix "/usr"
     clock-seconds false
     metrics true
     controls "vpn" "dnd"
@@ -71,16 +79,19 @@ osd {
 // Alt+Tab and Super+Tab. Its two preferences (`enabled`, `showDelay`) are in `bingux/switcher.json` of the config directory.
 switcher {
     path "/usr/lib/bingux/plugins/libbingux_shell_switcher.so"
+    prefix "/usr"
 }
 
 // The window menu, the move and resize hint, the not-responding dialog, the display labels and the first-login card.
 window-tools {
     path "/usr/lib/bingux/plugins/libbingux_shell_window_tools.so"
+    prefix "/usr"
 }
 
 // Search, opened by a tap on Super. `bar-height` and `dock-clearance` are the room in logical pixels the top bar and the dock take.
 search {
     path "/usr/lib/bingux/plugins/libbingux_shell_search.so"
+    prefix "/usr"
     bar-height 32
     dock-clearance 104
 }

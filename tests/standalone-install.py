@@ -99,6 +99,16 @@ class InstallTest(unittest.TestCase):
             sorted(name for name, body in blocks.items() if "    path " in body),
             sorted(block_name(name) for name in SHELL_PLUGINS),
         )
+        # The plugins that start a Bingux program say the prefix they are installed under (the plugin cannot learn it itself).
+        prefix = bin_dir.removesuffix("/bin")
+        starting = ("wallpaper", "top-bar", "switcher", "window-tools", "search")
+        self.assertEqual(
+            sorted(name for name, body in blocks.items() if "    prefix " in body),
+            sorted(starting),
+            "which blocks name a prefix",
+        )
+        for name in starting:
+            self.assertIn(f'    prefix "{prefix}"\n', blocks[name])
         openers = re.findall(r"^([a-z][a-z0-9-]*) \{$", kdl, re.M)
         self.assertEqual(len(openers), len(set(openers)), "a block is written twice")
         # The bundled plugins a Bingux surface replaces are off, each with the reason beside it.
