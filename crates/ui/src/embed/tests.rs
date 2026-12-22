@@ -2310,3 +2310,20 @@ fn a_graph_keeps_its_last_picture_up_until_the_next_lands() {
         }
     }
 }
+
+/// A plugin that measures text in its own turn (a list that cuts each path to the room it has) does it outside any root. It measures
+/// with the engine its roots draw with, which the warm-up has made ready, and remembers the widths: with the system's own collection,
+/// cold, and nothing remembered, each turn that rebuilt the list measured every string again (45 ms of a search turn). The style is
+/// one whose size does not depend on the window's size class, as the search list's captions are: such a size needs no root to read.
+#[test]
+fn text_measured_outside_a_root_uses_the_roots_engine_and_is_remembered() {
+    let _root = EmbedRoot::new(|| rect().into_element(), (10.0, 10.0), 1.0, appearance());
+    let text = "/home/user/a path no other test has measured 0123456789";
+    assert!(!crate::controls::path_label::remembered(text, DESK_CAPTION));
+    let width = crate::controls::text_width(text, DESK_CAPTION);
+    assert!(width > 100.0, "the text has a width: {width}");
+    assert!(
+        crate::controls::path_label::remembered(text, DESK_CAPTION),
+        "the width is remembered, so the next turn that measures it costs a lookup"
+    );
+}

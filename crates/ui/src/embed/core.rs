@@ -370,7 +370,9 @@ fn complete_shared_fonts() -> bool {
         .take()
         .map_or_else(SharedFonts::new, |made| made.0);
     SHARED_FONTS.with_borrow_mut(|slot| {
-        slot.get_or_insert(made);
+        let shared = slot.get_or_insert(made);
+        // What a plugin measures in its own turns, outside any root, is measured in the engine the roots draw with.
+        crate::controls::path_label::measure_with(shared.collection.clone());
     });
     true
 }

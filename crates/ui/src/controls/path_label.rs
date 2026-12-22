@@ -99,12 +99,22 @@ const MEMORY: usize = 8192;
 
 thread_local! {
     static MEASURED: RefCell<HashMap<StyleKey, Measured>> = RefCell::new(HashMap::new());
+    /// The text engine of the embedded roots of this thread (`embed`), once it exists: what measuring outside a root uses, so a
+    /// plugin that measures in its own turn (a list that cuts its paths to the room they have) lays text out in the fonts and with
+    /// the warmed caches the roots draw with, and remembers what it measured.
+    static THREAD_FONTS: RefCell<Option<FontCollection>> = const { RefCell::new(None) };
     /// The system fonts, for measuring outside a running app.
     static SYSTEM_FONTS: FontCollection = {
         let mut fonts = FontCollection::new();
         fonts.set_default_font_manager(FontMgr::default(), None);
         fonts
     };
+}
+
+/// Makes measuring outside a root use `fonts`, the text engine of this thread's roots.
+#[cfg(feature = "embed")]
+pub(crate) fn measure_with(fonts: FontCollection) {
+    THREAD_FONTS.with_borrow_mut(|slot| *slot = Some(fonts));
 }
 
 /// The families a label asks for: what the app registers as the default, after the monospace family for a monospace label
@@ -165,8 +175,9 @@ pub(crate) fn measure_text_scaled(text: &str, style: TextStyle, scale: f32) -> f
     }) {
         return width;
     }
-    let app_fonts =
-        CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>()).flatten();
+    let app_fonts = CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>())
+        .flatten()
+        .or_else(|| THREAD_FONTS.with_borrow(Clone::clone));
     let remember = app_fonts.is_some();
     let fonts = app_fonts.unwrap_or_else(|| SYSTEM_FONTS.with(Clone::clone));
     MEASURED.with_borrow_mut(|all| {
@@ -547,4 +558,14 @@ mod tests {
         assert_eq!(FAMILIES[1][0], mono_family());
         assert_eq!(FAMILIES[1][1..], fallback[..]);
     }
+}
+
+/// Whether the width of `text` in `style` at scale 1 is in memory.
+#[cfg(test)]
+pub(crate) fn remembered(text: &str, style: TextStyle) -> bool {
+    let key = StyleKey::of(style, scaled_size(style, 1.0));
+    MEASURED.with_borrow(|all| {
+        all.get(&key)
+            .is_some_and(|measured| measured.widths.contains_key(text))
+    })
 }
