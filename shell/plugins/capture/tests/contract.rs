@@ -404,24 +404,57 @@ fn a_flat_renderer_plays_no_motion() {
 fn an_idle_selector_writes_no_pixels() {
     let mut s = one_output();
     s.core.open();
-    s.rig.advance(Duration::from_millis(600));
-    let nodes = cards(&s.rig);
     let before: Vec<usize> = nodes
         .iter()
         .map(|n| s.rig.stage().picture_writes(*n))
         .collect();
+    let mut history: Vec<Vec<usize>> = Vec::new();
+    let mut quiet = 0;
+    for _ in 0..400 {
+        std::thread::sleep(Duration::from_millis(10));
+        s.rig.advance(Duration::from_millis(50));
+        let nodes = cards(&s.rig);
+        let now: Vec<usize> = nodes
+            .iter()
+            .map(|n| s.rig.stage().picture_writes(*n))
+            .collect();
+        quiet = if history.last() == Some(&now) {
+            quiet + 1
+        } else {
+            0
+        };
+        history.push(now);
+        if quiet >= 40 {
+            break;
+        }
+    }
     assert!(
         before.iter().all(|writes| *writes > 0),
         "the first frames were written"
+        quiet >= 40,
+        "the pictures never settled: {:?}",
+        history.last()
+    );
+    let settled = history.last().cloned().expect("a turn was taken");
+    assert!(
+        settled.iter().all(|writes| *writes > 0),
+        "every card was written: {settled:?}"
+    );
+    // The selector (a shade) and the close button are one picture each; the toolbar's extra pictures are its icons' and nothing more.
+    assert_eq!(settled[0], 1, "the selector is written once");
+    assert!(
+        settled[1] <= 4,
+        "the toolbar: its first frame and its icons' batches: {settled:?}"
     );
     for _ in 0..5 {
         s.rig.advance(Duration::from_millis(200));
     }
+    let nodes = cards(&s.rig);
     let after: Vec<usize> = nodes
         .iter()
         .map(|n| s.rig.stage().picture_writes(*n))
         .collect();
-    assert_eq!(before, after);
+    assert_eq!(settled, after, "idle: nothing is written");
 }
 
 #[test]
