@@ -48,7 +48,6 @@ CRATE_DIRS = {
     "bingux-wayland-sync": "native/wayland-sync",
     "bingux-audio-meter": "helpers/audio-meter",
     "bingux-image-clipboard": "helpers/image-clipboard",
-    "bingux-frame": "helpers/frame",
     "bingux-shell": "shell/runtime",
     "bingux-quickshell": "shell/quickshell-patches",
     "bingux-qmltermwidget": "shell/qmltermwidget",

@@ -300,6 +300,19 @@ pub fn prepare_thread() -> bool {
     true
 }
 
+/// The font collection the embedded roots of this thread lay text out with, for measuring text the way a root draws it when there is
+/// no tree to ask. `None` when no root has made it yet and `make` is false; with `make` it is built here, once.
+pub(crate) fn shared_collection(make: bool) -> Option<FontCollection> {
+    SHARED_FONTS.with_borrow_mut(|slot| {
+        if slot.is_none() && make {
+            *slot = Some(SharedFonts::new());
+        }
+        let shared = slot.as_mut()?;
+        shared.catch_up();
+        Some(shared.collection.clone())
+    })
+}
+
 /// Builds, once for the process, what the first root would otherwise build inside its turn and what any thread may build:
 ///
 /// - the interface font's files and the names of the interface and monospace families, which each run `fc-list` or `fc-match`

@@ -29,14 +29,14 @@ all: native shell shell-plugins daemons
 # The shell's surfaces that are Gnoblin plugins: one library each (libbingux_shell_<name>.so), loaded by the compositor and linked
 # against Gnoblin's own libraries, which GNOBLIN_PREFIX names (the prefix that holds bin/gnoblin and lib/libgnoblin-core.so.1;
 # GNOBLIN_LIB_DIR when they are somewhere else, such as lib64). The names are SHELL_PLUGINS in scripts/install-shell.py.
-SHELL_PLUGIN_CRATES ?= notifications osd search switcher top-bar wallpaper window-tools
+SHELL_PLUGIN_CRATES ?= notifications osd search switcher top-bar wallpaper window-frames window-tools
 GNOBLIN_LIB_DIR ?= $(if $(GNOBLIN_PREFIX),$(GNOBLIN_PREFIX)/lib)
 shell-plugins:
 	@test -n '$(GNOBLIN_LIB_DIR)' || { echo 'make shell-plugins: set GNOBLIN_PREFIX to the Gnoblin install the plugins are built for (GNOBLIN_LIB_DIR if its libraries are not in PREFIX/lib)' >&2; exit 1; }
 	GNOBLIN_CORE_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_STD_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_SERVICES_LIB_DIR='$(GNOBLIN_LIB_DIR)' \
 		$(CARGO) build --locked --release -j $(JOBS) --manifest-path shell/Cargo.toml $(addprefix -p bingux-shell-,$(SHELL_PLUGIN_CRATES)) --target-dir $(CARGO_TARGET)
 
-native: $(BUILD_DIR)/bingux-image-clipboard $(BUILD_DIR)/bingux-frame
+native: $(BUILD_DIR)/bingux-image-clipboard
 	mkdir -p $(BUILD_DIR)/text $(BUILD_DIR)/effects $(BUILD_DIR)/wayland-sync
 	cd $(BUILD_DIR)/text && $(QMAKE) $(ROOT)/native/text-layout/text-layout.pro && $(MAKE)
 	cd $(BUILD_DIR)/effects && $(QMAKE) $(ROOT)/native/effects/effects.pro && $(MAKE)
@@ -57,9 +57,6 @@ $(BUILD_DIR)/bingux-image-clipboard: helpers/image-clipboard/main.c helpers/imag
 	wayland-scanner client-header helpers/image-clipboard/ext-data-control-v1.xml $(BUILD_DIR)/ext-data-control-v1-client-protocol.h
 	wayland-scanner private-code helpers/image-clipboard/ext-data-control-v1.xml $(BUILD_DIR)/ext-data-control-v1-protocol.c
 	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror helpers/image-clipboard/main.c $(BUILD_DIR)/ext-data-control-v1-protocol.c -I$(BUILD_DIR) $(CFLAGS) $(LDFLAGS) -o $@ $$($(PKG_CONFIG) --cflags --libs wayland-client)
-
-$(BUILD_DIR)/bingux-frame: helpers/frame/paint-gtk.c helpers/frame/build.sh helpers/frame/vendor/client.c helpers/frame/vendor/paint.h helpers/frame/vendor/gnoblin-window-frame-v1.xml
-	bash helpers/frame/build.sh $(BUILD_DIR)
 
 # The Rust programs. Each crate has its own Cargo.lock, so each is built on its own.
 # bingux-settings, bingux-files, bingux-weather, bingux-media, bingux-preview, bingux-calendar and

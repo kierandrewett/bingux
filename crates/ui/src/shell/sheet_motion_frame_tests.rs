@@ -351,7 +351,10 @@ fn print_the_sheet_motion_tables() {
 /// The sheet's travel: from where it rests to where it is hidden, off the
 /// window (the first frame, before it moves).
 fn travel(m: &Measured) -> f32 {
-    assert!(m.open.y[0] >= PHONE.1, "the sheet's first frame is off the window");
+    assert!(
+        m.open.y[0] >= PHONE.1,
+        "the sheet's first frame is off the window"
+    );
     m.open.y[0] - m.rest
 }
 
@@ -389,28 +392,48 @@ fn a_sheet_opens_hidden_then_eases_in_and_out_to_rest_without_a_flash() {
     let peak = steps.iter().copied().fold(0.0_f32, f32::max);
     let at_peak = steps.iter().position(|&s| s == peak).unwrap();
     let average = travel / (crate::nav::gesture::SLIDE_MS / STEP_MS) as f32;
-    assert!(peak <= 2.6 * average, "peak {peak} against an average of {average}");
-    assert!(peak >= 1.5 * average, "peak {peak} against an average of {average}");
+    assert!(
+        peak <= 2.6 * average,
+        "peak {peak} against an average of {average}"
+    );
+    assert!(
+        peak >= 1.5 * average,
+        "peak {peak} against an average of {average}"
+    );
     assert!(
         (steps.len() / 3..=2 * steps.len() / 3).contains(&at_peak),
         "the peak is in the middle third: frame {at_peak} of {}",
         steps.len()
     );
     assert!(
-        steps[..at_peak].windows(2).all(|pair| pair[1] >= pair[0] - 0.01),
+        steps[..at_peak]
+            .windows(2)
+            .all(|pair| pair[1] >= pair[0] - 0.01),
         "the pace only builds up to the peak: {steps:?}"
     );
     assert!(
-        steps[at_peak..].windows(2).all(|pair| pair[1] <= pair[0] + 0.01),
+        steps[at_peak..]
+            .windows(2)
+            .all(|pair| pair[1] <= pair[0] + 0.01),
         "and only falls after it: {steps:?}"
     );
-    assert!(steps[0] < 0.5 * peak, "starts gently: {} of {peak}", steps[0]);
+    assert!(
+        steps[0] < 0.5 * peak,
+        "starts gently: {} of {peak}",
+        steps[0]
+    );
     let last_move = steps.iter().rev().copied().find(|&s| s > 0.01).unwrap();
-    assert!(last_move < 0.5 * peak, "settles gently: {last_move} of {peak}");
+    assert!(
+        last_move < 0.5 * peak,
+        "settles gently: {last_move} of {peak}"
+    );
     // And it is as far on as a symmetric ease says before the end: more than
     // 90 % of the way with a quarter of the time left.
     let late = open[(0.75 * (crate::nav::gesture::SLIDE_MS / STEP_MS) as f32) as usize + 1];
-    assert!(late < 0.12 * travel, "{late} of {travel} still to go with a quarter of the time left");
+    assert!(
+        late < 0.12 * travel,
+        "{late} of {travel} still to go with a quarter of the time left"
+    );
 }
 
 #[test]
@@ -557,7 +580,10 @@ fn a_release_short_of_the_threshold_springs_back_to_rest() {
     );
     // It comes back (the spring may dip a hair below rest) and ends at rest.
     assert!(path.iter().all(|&d| d.is_finite() && d > -3.0), "{path:?}");
-    assert!(path.last().unwrap().abs() < 0.01, "it ends at rest: {path:?}");
+    assert!(
+        path.last().unwrap().abs() < 0.01,
+        "it ends at rest: {path:?}"
+    );
     let moved = path.iter().position(|&d| d < held - 0.5).expect("it moves");
     let settled = path
         .iter()
@@ -571,7 +597,10 @@ fn a_release_short_of_the_threshold_springs_back_to_rest() {
     );
     // And it is over, the dip under rest included, within its spring's time.
     let over = run.over_on() as u64 * STEP_MS;
-    assert!(over <= crate::nav::gesture::SPRING_MS + 3 * STEP_MS, "it is over after {over} ms");
+    assert!(
+        over <= crate::nav::gesture::SPRING_MS + 3 * STEP_MS,
+        "it is over after {over} ms"
+    );
     // Eased, not linear: it leaves rest gently, goes fastest after a while,
     // and ends slowly.
     let steps: Vec<f32> = path[moved - 1..=settled]

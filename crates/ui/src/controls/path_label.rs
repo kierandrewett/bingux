@@ -152,12 +152,21 @@ pub fn path_label_trace(path: &str, style: TextStyle, width: f32) -> (String, El
 /// [`measure_text`] for text drawn with `TextStyle::label_scaled(.., scale)`:
 /// the font size is scaled and rounded to a quarter pixel, as the label does.
 pub(crate) fn measure_text_scaled(text: &str, style: TextStyle, scale: f32) -> f32 {
+    measure_text_at(text, style, scaled_size(style, scale), false)
+}
+
+/// The width in px of `text` on one line in `style` at the font size `size`, which the caller chose: a host that has no tree
+/// (the window frames' plugin) measures at the regular class, where the size class is not there to ask.
+pub fn text_width_at(text: &str, style: TextStyle, size: f32) -> f32 {
+    measure_text_at(text, style, size, true)
+}
+
+fn measure_text_at(text: &str, style: TextStyle, size: f32, host_fonts: bool) -> f32 {
     // Measured as drawn, so a pseudo-localised label measures its longer form.
     let text = &*crate::stress::localise(text);
     if text.is_empty() {
         return 0.0;
     }
-    let size = scaled_size(style, scale);
     let key = StyleKey::of(style, size);
     if let Some(width) = MEASURED.with_borrow(|all| {
         all.get(&key)
@@ -165,8 +174,11 @@ pub(crate) fn measure_text_scaled(text: &str, style: TextStyle, scale: f32) -> f
     }) {
         return width;
     }
-    let app_fonts =
-        CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>()).flatten();
+    // The fonts the pixels are drawn with: the app's, or the embedded roots' of this thread (the interface font is registered in
+    // them and not in the system's, so the system's would measure another face). `host_fonts` makes them when no root has.
+    let app_fonts = CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>())
+        .flatten()
+        .or_else(|| crate::embed::shared_collection(host_fonts));
     let remember = app_fonts.is_some();
     let fonts = app_fonts.unwrap_or_else(|| SYSTEM_FONTS.with(Clone::clone));
     MEASURED.with_borrow_mut(|all| {

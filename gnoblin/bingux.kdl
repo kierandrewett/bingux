@@ -88,6 +88,13 @@ window-tools {
     prefix "/usr"
 }
 
+// The titlebar and resize handles of every window the compositor frames, drawn with bingux-ui like a bingux-ui window's own
+// header. `resize-reach` is how far, in logical pixels outside each edge and corner, the handles reach (1 to 64).
+bingux-window-frames {
+    path "/usr/lib/bingux/plugins/libbingux_shell_window_frames.so"
+    resize-reach 20
+}
+
 // Search, opened by a tap on Super. `bar-height` and `dock-clearance` are the room in logical pixels the top bar and the dock take.
 search {
     path "/usr/lib/bingux/plugins/libbingux_shell_search.so"
@@ -98,6 +105,7 @@ search {
 
 // Gnoblin's bundled plugins that a Bingux surface replaces. Two of them would answer the same key or serve the same bus name.
 window-switcher false // the switcher plugin
+window-frames false // the bingux-window-frames plugin draws the titlebar: two would draw two bars
 window-menu false // the window menu of window-tools
 alerts false // the not-responding dialog of window-tools
 notification-toasts false // the notifications plugin serves `org.freedesktop.Notifications` and draws the toasts
