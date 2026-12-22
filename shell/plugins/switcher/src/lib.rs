@@ -32,10 +32,10 @@ use std::rc::{Rc, Weak};
 
 use gnoblin::{Gnoblin, LogLevel, Val};
 
-use bingux_shell_host::Worker;
+use bingux_shell_host::sound::Sound;
 
 use crate::apps::{AppInfo, Apps};
-use crate::badges::{Badges, Stream};
+use crate::badges::{Badges, Sender, Stream};
 use crate::chords::Chords;
 use crate::desktop::gnoblin_desktop::Live;
 use crate::switcher::{Switcher, Wiring};
@@ -43,8 +43,8 @@ use crate::switcher::{Switcher, Wiring};
 thread_local! {
     /// The switcher of this plugin: every native plugin shares one thread, but each library has its own thread-locals, so what the lookup thread answers to is a thread-local.
     static ACTIVE: RefCell<Option<Rc<Switcher>>> = const { RefCell::new(None) };
-    /// The audio meter's thread: dropped (so the meter is killed and the thread joined) when the generation retires.
-    static METER: RefCell<Option<Worker>> = const { RefCell::new(None) };
+    /// The sound: dropped when the generation retires, which kills the audio meter and joins its thread if this plugin owns it.
+    static SOUND: RefCell<Option<Sound>> = const { RefCell::new(None) };
     /// The chords and the key filter, which the switcher tells when it ends.
     static CHORDS: RefCell<Option<Rc<Chords>>> = const { RefCell::new(None) };
 }
@@ -70,6 +70,13 @@ fn app_found(app_id: String, info: AppInfo) {
 fn streams_found(streams: Vec<Stream>) {
     if let Some(switcher) = active() {
         switcher.streams_changed(streams);
+    }
+}
+
+/// The notifications plugin told its senders. Runs on the plugin's thread.
+fn notifications_found(senders: Vec<Sender>) {
+    if let Some(switcher) = active() {
+        switcher.notifications_changed(senders);
     }
 }
 
@@ -125,10 +132,11 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let g = g.clone();
     let setup = g.clone();
     bingux_shell_host::on_shutdown(|| {
-        // The chords stop taking keys, the meter is killed and the lookup thread ends with the switcher that owns it.
+        // The chords stop taking keys, the meter is killed (if this plugin runs it) and the lookup thread ends with the switcher that
+        // owns it.
         CHORDS.with(|chords| chords.borrow_mut().take());
         ACTIVE.with(|active| active.borrow_mut().take());
-        METER.with(|meter| meter.borrow_mut().take());
+        SOUND.with(|sound| sound.borrow_mut().take());
     });
     bingux_shell_host::start(&setup, move |shell| {
         let handle = shell.handle();
@@ -139,15 +147,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             },
             app_found,
         ));
-        let badges = Rc::new(Badges::new(badges::history_path()));
-        let meter_poster = poster;
-        let meter = badges::start_meter(
-            move |run| {
-                let _ = meter_poster.post(move |_| run());
-            },
-            streams_found,
-        );
-        METER.with(|slot| *slot.borrow_mut() = meter);
+        let badges = Rc::new(Badges::new());
         let desktop: Rc<dyn desktop::Desktop> = Rc::new(Live::new(&g));
         let wiring = Wiring {
             desktop,
@@ -175,6 +175,12 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         );
         *picked.borrow_mut() = Rc::downgrade(&switcher);
         ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&switcher)));
+        // The sound of the cards' badges: from the plugin that owns the audio meter, else from a meter this plugin starts.
+        SOUND.with(|slot| *slot.borrow_mut() = Some(Sound::start(g.host(), streams_found)));
+        // The notification counts of the badges: the notifications plugin's export, asked for now and after each change it tells.
+        bingux_shell_host::notifications::follow(g.host(), "switcher", |text| {
+            notifications_found(badges::parse_senders(text));
+        });
         match Chords::install(&g, &switcher, active) {
             Ok(installed) => {
                 installed.set_enabled(switcher.prefs().enabled);

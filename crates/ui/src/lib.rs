@@ -82,6 +82,8 @@ pub mod saved;
 pub mod search;
 pub mod search_highlight;
 pub mod selection;
+#[cfg(feature = "session-lock")]
+pub mod session_lock;
 pub mod shell;
 #[cfg(feature = "testing")]
 pub mod snapshot;

@@ -13,9 +13,9 @@ use std::time::Duration;
 use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
 
+use super::framed_dialog;
 use super::menu::{menu_button, menu_item};
 use super::overlays::{OverlayHost, use_overlays};
-use super::framed_dialog;
 use crate::snapshot::Snapshot;
 use crate::theme::provide_tokens;
 use crate::window::WindowHost;
@@ -51,7 +51,18 @@ impl Component for Page {
                     .child(
                         rect().width(Size::px(160.0)).child(menu_button(
                             "Zoom",
-                            ["Fit width", "Fit page", "50%", "75%", "100%", "125%", "150%", "200%"].map(|label| menu_item(label, |_| {})).to_vec(),
+                            [
+                                "Fit width",
+                                "Fit page",
+                                "50%",
+                                "75%",
+                                "100%",
+                                "125%",
+                                "150%",
+                                "200%",
+                            ]
+                            .map(|label| menu_item(label, |_| {}))
+                            .to_vec(),
                         )),
                     ),
                 480.0,
@@ -74,13 +85,19 @@ impl Frame {
     fn of(shot: &mut Snapshot) -> Self {
         let png = shot.runner().render();
         let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
-        let mut surface = raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
+        let mut surface =
+            raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
         surface.canvas().draw_image(&image, (0, 0), None);
         let info = surface.canvas().image_info();
         let row = info.min_row_bytes();
         let mut bytes = vec![0u8; info.compute_byte_size(row)];
         assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
-        Self { bytes, row, width: image.width() as usize, height: image.height() as usize }
+        Self {
+            bytes,
+            row,
+            width: image.width() as usize,
+            height: image.height() as usize,
+        }
     }
 
     fn rgb(&self, x: f32, y: f32) -> (u8, u8, u8) {
@@ -101,14 +118,27 @@ fn is_card(pixel: (u8, u8, u8)) -> bool {
 fn a_menu_opened_inside_a_dialog_is_drawn_over_the_dialog() {
     let mut shot = Snapshot::new(|| Root.into_element(), SIZE);
     shot.settle(Duration::from_millis(600));
-    assert!(shot.click_component("MenuButton"), "the menu button is in the dialog");
+    assert!(
+        shot.click_component("MenuButton"),
+        "the menu button is in the dialog"
+    );
     shot.settle(Duration::from_millis(600));
 
     // The rows of the menu: where the last label sits is well inside the card.
     let rows: Vec<(String, f32, f32, f32, f32)> = shot.runner().find_many(|node, element| {
         let label = Label::try_downcast(element)?;
         let area = node.layout().area;
-        ["Fit page", "50%", "100%", "200%"].contains(&&*label.text).then(|| (label.text.to_string(), area.min_x(), area.min_y(), area.width(), area.height()))
+        ["Fit page", "50%", "100%", "200%"]
+            .contains(&&*label.text)
+            .then(|| {
+                (
+                    label.text.to_string(),
+                    area.min_x(),
+                    area.min_y(),
+                    area.width(),
+                    area.height(),
+                )
+            })
     });
     assert_eq!(rows.len(), 4, "the menu's rows are on screen: {rows:?}");
 
@@ -116,8 +146,14 @@ fn a_menu_opened_inside_a_dialog_is_drawn_over_the_dialog() {
     for (text, x, y, _, height) in &rows {
         // A pixel just left of the text, at the row's middle: panel padding.
         let pixel = frame.rgb(x - 6.0, y + height / 2.0);
-        assert!(!is_card(pixel), "the menu row {text:?} is under the card: the pixel beside it is the card's red {pixel:?}");
+        assert!(
+            !is_card(pixel),
+            "the menu row {text:?} is under the card: the pixel beside it is the card's red {pixel:?}"
+        );
     }
     // Sanity: the card itself is red where no menu is.
-    assert!(is_card(frame.rgb(SIZE.0 / 2.0 + 150.0, SIZE.1 / 2.0 + 120.0)), "the card is drawn");
+    assert!(
+        is_card(frame.rgb(SIZE.0 / 2.0 + 150.0, SIZE.1 / 2.0 + 120.0)),
+        "the card is drawn"
+    );
 }

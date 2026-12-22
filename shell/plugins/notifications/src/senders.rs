@@ -1,8 +1,9 @@
-//! What the dock reads of the history: how many notifications each sender has in it, and the newest few.
+//! What the dock reads of the history: how many notifications each sender has in it, and the newest few with what a card of
+//! the dock's menu shows.
 //!
 //! The plugin exports [`EXPORT`] and emits [`CHANGED`] after every change of what the export would answer; the contract is in
-//! `design/shell.md`, "Notifications". The answer is built here from the model alone, so it is the same text whoever asks and
-//! whenever.
+//! `design/shell.md`, "Notifications". The answer is built here from the model and from whether a click on a card does
+//! something, so it is the same text whoever asks and whenever.
 
 use std::cmp::Reverse;
 
@@ -14,6 +15,10 @@ use crate::model::Entry;
 pub const EXPORT: &str = "bingux.notifications.apps";
 /// The event emitted whenever the answer of [`EXPORT`] has changed. It carries no argument: the reader asks again.
 pub const CHANGED: &str = "bingux.notifications.changed";
+/// The export that dismisses a card of the answer, as its close button does: its id.
+pub const DISMISS: &str = "bingux.notifications.dismiss";
+/// The export that clicks a card of the answer or presses one of its buttons: its id and the button's key, or `default`.
+pub const INVOKE: &str = "bingux.notifications.invoke";
 /// The answer's `version`. A key is only ever added under the same version; removing or retyping one raises it.
 pub const VERSION: u32 = 1;
 /// The most cards of one sender an answer lists.
@@ -40,12 +45,30 @@ struct Card<'a> {
     body: &'a str,
     icon: &'a str,
     time_ms: i64,
+    /// What the card's header says: the application's name, else its desktop entry.
+    app_name: &'a str,
+    /// `HH:mm` and the longer form a screen reader reads.
+    time: String,
+    time_spoken: String,
+    /// The picture's file, and whether the card draws it wide.
+    image: Option<String>,
+    large_image: bool,
+    /// The sender's buttons, without its default action.
+    actions: Vec<Action<'a>>,
+    /// A click on the card does something (`bingux.notifications.invoke` with `default`).
+    clickable: bool,
+}
+
+#[derive(Serialize)]
+struct Action<'a> {
+    key: &'a str,
+    label: &'a str,
 }
 
 /// The number a card is named by: the notification service's id while it holds the notification (a `u32`), and for a card
 /// restored from an earlier session a number of at least 2^32 made from the card's key, so it never meets a service id. It is
 /// the same for the card's whole life, across restarts too.
-fn card_id(entry: &Entry) -> i64 {
+pub fn card_id(entry: &Entry) -> i64 {
     match entry.id {
         Some(id) => i64::from(id),
         None => {
@@ -62,8 +85,8 @@ fn card_id(entry: &Entry) -> i64 {
 
 /// The answer of [`EXPORT`] for the history `entries`: one group for each distinct (desktop entry, application name) pair, the
 /// strings exactly as the senders gave them, ordered by their newest entry, each with the number of its entries and at most
-/// [`LATEST`] of them, newest first.
-pub fn answer(entries: &[Entry]) -> String {
+/// [`LATEST`] of them, newest first. `clickable` says whether a click on an entry's card does something.
+pub fn answer(entries: &[Entry], clickable: &dyn Fn(&Entry) -> bool) -> String {
     // Newest first by time; entries of one millisecond keep the history's own order.
     let mut newest_first: Vec<&Entry> = entries.iter().collect();
     newest_first.sort_by_key(|entry| Reverse(entry.received_ms));
@@ -93,6 +116,31 @@ pub fn answer(entries: &[Entry]) -> String {
                 body: &entry.body,
                 icon: &entry.app_icon,
                 time_ms: entry.received_ms,
+                app_name: if entry.app_name.is_empty() {
+                    &entry.desktop_entry
+                } else {
+                    &entry.app_name
+                },
+                time: crate::clock::hours_minutes(entry.received_ms),
+                time_spoken: crate::clock::spoken(entry.received_ms),
+                image: entry
+                    .image
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
+                large_image: crate::model::large_image(
+                    &entry.app_name,
+                    &entry.summary,
+                    &entry.desktop_entry,
+                ),
+                actions: entry
+                    .actions
+                    .iter()
+                    .map(|action| Action {
+                        key: &action.key,
+                        label: &action.label,
+                    })
+                    .collect(),
+                clickable: clickable(entry),
             });
         }
     }
@@ -136,12 +184,57 @@ mod tests {
     }
 
     fn parsed(entries: &[Entry]) -> serde_json::Value {
-        serde_json::from_str(&answer(entries)).expect("the answer is JSON")
+        serde_json::from_str(&answer(entries, &|_| false)).expect("the answer is JSON")
     }
 
     #[test]
     fn an_empty_history_answers_no_groups() {
-        assert_eq!(answer(&[]), r#"{"version":1,"groups":[]}"#);
+        assert_eq!(answer(&[], &|_| false), r#"{"version":1,"groups":[]}"#);
+    }
+
+    #[test]
+    fn a_card_carries_what_the_docks_menu_draws_of_it() {
+        let mut with_buttons = entry("s:1", Some(1), "org.example.Mail", "", 1_700_000_000_000);
+        with_buttons.actions = vec![
+            crate::model::Action {
+                key: "reply".to_owned(),
+                label: "Reply".to_owned(),
+            },
+            crate::model::Action {
+                key: "archive".to_owned(),
+                label: "Archive".to_owned(),
+            },
+        ];
+        with_buttons.image = Some(PathBuf::from("/tmp/picture.png"));
+        let plain = entry("s:2", Some(2), "", "Chat", 1_699_999_000_000);
+        let text = answer(&[with_buttons, plain], &|entry| entry.key == "s:1");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        let card = &value["groups"][0]["latest"][0];
+        assert_eq!(
+            card["app_name"], "org.example.Mail",
+            "the header falls back to the desktop entry"
+        );
+        assert_eq!(card["actions"][0]["key"], "reply");
+        assert_eq!(card["actions"][1]["label"], "Archive");
+        assert_eq!(card["image"], "/tmp/picture.png");
+        assert_eq!(card["large_image"], false);
+        assert_eq!(card["clickable"], true);
+        let time = card["time"].as_str().expect("a time");
+        assert!(
+            time.len() == 5 && time.as_bytes()[2] == b':',
+            "HH:mm: {time}"
+        );
+        assert!(
+            card["time_spoken"]
+                .as_str()
+                .is_some_and(|spoken| spoken.contains(time)),
+            "{card}"
+        );
+        let other = &value["groups"][1]["latest"][0];
+        assert_eq!(other["app_name"], "Chat");
+        assert_eq!(other["image"], serde_json::Value::Null);
+        assert_eq!(other["actions"], serde_json::json!([]));
+        assert_eq!(other["clickable"], false);
     }
 
     #[test]

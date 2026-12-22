@@ -91,6 +91,46 @@ pub fn over(top: Color, bottom: Color) -> Color {
     ))
 }
 
+/// The colour `amount` (0 to 1) of the way from `from` to `to`, channel by channel, alpha included.
+pub fn mix(from: Color, to: Color, amount: f32) -> Color {
+    let channel =
+        |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * amount).round() as u8;
+    Color::from((
+        channel(from.r(), to.r()),
+        channel(from.g(), to.g()),
+        channel(from.b(), to.b()),
+        channel(from.a(), to.a()),
+    ))
+}
+
+/// Dark ink on a light fill and light ink on a dark one: whichever has more contrast (`IconAccent.qml:10-12`).
+pub fn ink_on(fill: Color) -> Color {
+    let dark = Color::from_rgb(0x10, 0x10, 0x10);
+    let light = Color::from_rgb(0xfa, 0xfa, 0xfa);
+    if contrast(fill, dark) >= contrast(fill, light) {
+        dark
+    } else {
+        light
+    }
+}
+
+fn luminance(colour: Color) -> f32 {
+    let linear = |channel: u8| {
+        let value = f32::from(channel) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(colour.r()) + 0.7152 * linear(colour.g()) + 0.0722 * linear(colour.b())
+}
+
+fn contrast(a: Color, b: Color) -> f32 {
+    let (first, second) = (luminance(a), luminance(b));
+    (first.max(second) + 0.05) / (first.min(second) + 0.05)
+}
+
 /// The colour of an interactive surface: `base`, then the selection layer
 /// when selected, then the press layer when pressed or the hover layer when
 /// hovered. Each layer is an alpha overlay composed over what is beneath it,

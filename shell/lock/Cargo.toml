@@ -1,0 +1,53 @@
+[package]
+name = "bingux-lock"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+description = "The Bingux lock screen: an ext-session-lock-v1 client drawn with bingux-ui, with the PAM conversation in its own process."
+publish = false
+
+[lib]
+name = "bingux_lock"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bingux-lock"
+path = "src/main.rs"
+
+[features]
+# Reads the PAM services from the directory named by `BINGUX_LOCK_TEST_PAM_DIR`. The program that people run is built without
+# it: a directory taken from the environment would let whoever sets it choose the stack that decides who may unlock.
+test-pam-dir = []
+
+[dependencies]
+bingux-ui = { path = "../../crates/ui", default-features = false, features = ["session-lock"] }
+bingux-pam = { path = "../../crates/pam" }
+serde_json = "1"
+
+[dev-dependencies]
+bingux-ui = { path = "../../crates/ui", default-features = false, features = ["session-lock", "testing"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+# The same patches as `crates/ui/Cargo.toml`: Freya's desktop scroll feel and the embed root's components.
+[patch.crates-io]
+freya-winit = { path = "../../vendor/freya-winit" }
+freya-core = { path = "../../vendor/freya-core" }
+freya-animation = { path = "../../vendor/freya-animation" }
+freya-components = { path = "../../vendor/freya-components" }
+torin = { path = "../../vendor/torin" }
+winit = { path = "../../vendor/winit" }
+vivarium = { path = "../../../vivarium/bindings/rust/vivarium" }
+vivarium-sys = { path = "../../../vivarium/bindings/rust/vivarium-sys" }
+
+# A panic in a frame must unwind to the guards and not end the program that holds the lock (CONTRIBUTING.md, "Panics are never fatal").
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"

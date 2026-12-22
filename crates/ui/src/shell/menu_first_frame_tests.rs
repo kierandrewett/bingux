@@ -81,10 +81,7 @@ fn frame_of_menu(shot: &mut Snapshot) -> Option<((f32, f32), f32)> {
 
 #[test]
 fn a_context_menu_is_never_visible_away_from_where_it_settles() {
-    let mut shot = Snapshot::new(
-        || Root.into_element(),
-        (800.0, 600.0),
-    );
+    let mut shot = Snapshot::new(|| Root.into_element(), (800.0, 600.0));
     shot.settle(Duration::from_millis(300));
     assert!(
         frame_of_menu(&mut shot).is_none(),
@@ -102,7 +99,11 @@ fn a_context_menu_is_never_visible_away_from_where_it_settles() {
         .copied()
         .flatten()
         .expect("the menu is open once it has settled");
-    assert!(settled.1 > 0.99, "the settled menu is fully opaque, not {}", settled.1);
+    assert!(
+        settled.1 > 0.99,
+        "the settled menu is fully opaque, not {}",
+        settled.1
+    );
     assert!(
         (settled.0.0 - 300.0).abs() < 200.0 && (settled.0.1 - 200.0).abs() < 200.0,
         "the menu settles by the pointer, not at {:?}",

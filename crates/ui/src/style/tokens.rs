@@ -279,6 +279,10 @@ pub enum TextSize {
     Metric,
     /// A number set large on a card of its own (`Theme.fontDisplay`, the display label's number): 96 px.
     Banner,
+    /// The lock screen's time (`AuthClock.qml:350`): 120 px.
+    Clock,
+    /// The lock screen's AM or PM beside a 12 hour time (`AuthClock.qml:364`): 32 px.
+    ClockPeriod,
 }
 
 impl TextSize {
@@ -313,6 +317,8 @@ impl TextSize {
             TextSize::Metric => (26.0, 26.0),
             TextSize::Answer => (23.0, 23.0),
             TextSize::Banner => (96.0, 96.0),
+            TextSize::Clock => (120.0, 120.0),
+            TextSize::ClockPeriod => (32.0, 32.0),
         }
     }
 }
@@ -492,12 +498,14 @@ pub enum Dim {
     /// More square boxes by Tailwind step, for the desktop's fixed sizes: 24 (the OSD glyph,
     /// a dock badge), 32 (the bar, a bar control, a notification's glyph and header), 48
     /// (the OSD's glyph tile, a dismiss swipe), 56 (a dock icon), 72 (a dock tile) and
-    /// 88 px (the dock).
+    /// 88 px (the dock), and 40 and 64 (a player card's transport button and its album art).
     Box1,
     Box6,
     Box8,
+    Box10,
     Box12,
     Box14,
+    Box16,
     Box18,
     Box22,
     /// More square boxes by Tailwind step: 8 (a spacer, a gap the width of `S2`), 12 (a gap between a row's picture and its
@@ -813,8 +821,10 @@ impl Dim {
             | Dim::Box1
             | Dim::Box6
             | Dim::Box8
+            | Dim::Box10
             | Dim::Box12
             | Dim::Box14
+            | Dim::Box16
             | Dim::Box18
             | Dim::Box22
             | Dim::Box2
@@ -955,8 +965,10 @@ impl Dim {
             Dim::Box1 => same(4.0),
             Dim::Box6 => same(24.0),
             Dim::Box8 => same(32.0),
+            Dim::Box10 => same(40.0),
             Dim::Box12 => same(48.0),
             Dim::Box14 => same(56.0),
+            Dim::Box16 => same(64.0),
             Dim::Box18 => same(72.0),
             Dim::Box22 => same(88.0),
             Dim::Box2 => same(8.0),

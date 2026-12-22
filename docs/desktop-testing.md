@@ -146,7 +146,10 @@ Every native plugin's callbacks run on one thread. The host times each turn and 
 CPU time, picture writes apart, passes 5 ms, and `shell: slow write` for a write over 6 ms of CPU time for each million pixels
 plus 1 ms (`design/shell.md`, "Native plugins"). `shell-session.sh` runs every session suite, then `shell-budget.py` over the sessions' logs: it counts those lines and, with
 `BINGUX_BUDGET_GATE=1` (an idle machine), fails the run on any; on a busy machine the counts are a report. `BINGUX_SHELL_TIMING=1` logs every turn that painted (`shell-turn`) and each
-node's first picture (`shell-first-paint`), and `BINGUX_SHELL_TURN_BUDGET_MS` changes the budget for an experiment.
+node's first picture (`shell-first-paint`), and `BINGUX_SHELL_TURN_BUDGET_MS` changes the budget for an experiment. A plugin's
+entry (the callback Gnoblin makes when it loads the plugin) is a turn of the same thread, so a plugin may time it with
+`bingux_shell_host::timed_entry`: over the budget it logs `shell: slow turn ...: entry of <plugin>`, and with `BINGUX_SHELL_TIMING=1`
+every entry logs `shell-entry plugin=<plugin> cpu_us=<n>`. The dock does.
 
 - `tests/desktop/shell-turns.py` starts the wallpaper, OSD, notifications, switcher and window tools in one session and drives each
   surface through phases, then reports for each phase and plugin the CPU time of a turn (median, 90th percentile, worst), the
@@ -502,7 +505,7 @@ that can be done with this framework; "hardware" can only be verified on a real 
 | Files, Taxonomy               | Same probes as Settings                                                        | `--snapshot` binaries               | Not yet            | Covered only by `make check` through `scripts/`                                                                                                                                                                        |
 | Notifications                 | D-Bus `Notify`, OCR of the toast                                               | `desktop`                           | Partly             | `session/test_notifications.py`: server identity, toast drawn and closed. History, gestures, do-not-disturb, actions, images not yet (legacy `notification-*`)                                                         |
 | OSD (volume, brightness)      | Screenshots after a call of the plugin's `osd::show` export                    | `plugins`                           | Partly             | `session/test_osd.py`: appears, size at scales 1.25 to 2, bar fill, timing, click through; the audio service itself needs PipeWire                                                                                     |
-| Audio                         | —                                                                              | needs PipeWire                      | Hardware           | No PipeWire in the sandbox. `audio-meter*`, `audio-osd-feedback` are legacy                                                                                                                                            |
+| Audio                         | —                                                                              | needs PipeWire                      | Hardware           | No PipeWire in the sandbox. `audio-meter*`, `audio-osd-feedback` are legacy. The one meter the dock and the switcher share is counted by `session/test_sound.py` with a stand-in meter                                 |
 | Network, Bluetooth, battery   | —                                                                              | needs NetworkManager, BlueZ, UPower | Hardware           | Settings pages run on fakes (headless and in the desktop); real daemons are not reachable by design                                                                                                                    |
 | Capture (screenshot, record)  | —                                                                              | needs PipeWire and portals          | Not yet / hardware | The capture UI could be driven; recording needs PipeWire. Legacy `capture-*`                                                                                                                                           |
 | Window management             | `gnoblinctl window`, geometry, focus                                           | `desktop`, `launch`                 | Partly             | `session/test_input.py`: click focus between two windows, `window move/resize/close`. Snapping, edge tiling, switcher, menus not yet                                                                                   |
@@ -555,3 +558,46 @@ Gnoblin, no patched Quickshell, and on Ubuntu 24.04 block the unprivileged user 
 What has been run: the commands of `lint` (with `--from-ref origin/main --to-ref HEAD`) and `static`, locally, and
 the workflow file through `actionlint`. What has not: any job on a GitHub runner, the `snapshot` job's package list,
 and the `desktop` job. `act` is not installed on the machine that wrote this.
+
+## The lock screen test
+
+`shell/lock` is the lock program (design/shell.md, "Decisions"). Its session test starts a headless Gnoblin with its own lock
+screen off (`lock-screen false`), so that the program is the one that draws, and drives it with the virtual keyboard:
+
+```sh
+GNOBLIN_PREFIX=PREFIX tests/desktop/lock-session.sh [--renderer gles]
+```
+
+The script builds `bingux-lock` with `--features test-pam-dir`, which makes the program read its PAM services from the
+directory named by `BINGUX_LOCK_TEST_PAM_DIR`, and compiles `tests/desktop/lock/pam_bxtest.c`, a scripted PAM module with no
+PAM headers: it knows a test credential made for the run, can ask for a one-time code with the answer shown, says messages,
+counts refusals to `PAM_MAXTRIES`, and stands in for a finger with a file. No account of the machine and no real password
+takes part. The program people run is built without that feature, so the environment cannot choose the stack that decides
+who may unlock.
+
+Every scenario runs in a Gnoblin session of its own (`start_lock` in `tests/desktop/conftest.py`). A lock outlives the test that
+took it: the compositor keeps a session locked when its locker dies, and only the locker's password check unlocks it, so a test
+that failed halfway would hand the next one a locked session. Ending the session is the one teardown that does not depend on
+what the test did, and the fixture asserts that a scenario starts unlocked. The script also builds `bingux-test-output` (the
+way the other session suites plug a second output into a headless Gnoblin; `gnoblinctl` has no verb for it) and `bingux-statusd`
+(the answerer of Gnoblin's lock requests), which the tests find in the Cargo target.
+
+`session/test_lock.py` starts the program, which takes the lock itself as any `ext-session-lock-v1` locker does (the desktop's
+`bingux-statusd` starts it when the compositor asks for a lock; `gnoblinctl lock` alone covers the outputs with the blank cover
+and then refuses a locker), types with `wtype` and reads the compositor's `lock_state` (`gnoblinctl --json status`) and the
+program's frames. It proves that the lock covers the output; that a wrong password shows "Authentication failed" in the danger
+colour and the right one unlocks and ends the program; that keys typed while locked reach no window behind and the first keys
+after the unlock do; that every output is covered and has its field; that killing the program leaves the session locked; that a
+one-time code, the stack's limit of tries and a finger work; and that the typed passwords are in no log. The tests that check
+state, keys and the process (unlocking, keys, killing, the finger, the logs) do not read a pixel beyond waiting for the first
+frame.
+
+### How the lock screen is seen
+
+The compositor refuses every screen capture while the session is locked and never draws a lock surface into one, so `grim`
+shows nothing of the lock screen. The test build of `bingux-lock` (`test-pam-dir`) therefore writes its own frames: with
+`BINGUX_LOCK_TEST_FRAME_DIR` set it writes the pixels of each buffer it attaches (the bytes it hands the compositor, not a second
+render) to that directory as `OUTPUT-SEQUENCE.ppm`, and removes the file of the commit before. The tests read the newest file of
+an output (`Screen.capture` in `test_lock.py`). The installed program has no such path: `scripts/check-lock-binary.py` fails a
+binary that holds the variable's name. `BINGUX_LOCK_PARITY_DIR` makes `test_the_states_of_the_parity_pairs_are_captured_at_1920_by_1080`
+write the screens of one visit to the lock as PNG files for the parity pairs.

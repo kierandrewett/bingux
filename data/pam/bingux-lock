@@ -4,3 +4,6 @@
 # Fedora's system-auth keeps this aligned with the administrator's password,
 # fprintd, smart-card, faillock and policy configuration.
 auth include system-auth
+# The program checks the account after the password (`pam_acct_mgmt`: expired, locked or denied accounts do not unlock), so the
+# service needs an account stack: without one PAM refuses every account.
+account include system-auth

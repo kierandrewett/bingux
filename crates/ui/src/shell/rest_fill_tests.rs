@@ -35,12 +35,17 @@ struct Header;
 impl Component for Header {
     fn render(&self) -> impl IntoElement {
         let tokens = provide_tokens();
-        rect().tw(&tokens, &[w_full(), h_full(), bg(Paint::Bg)]).child(OverlayHost::new(
-            HeaderBar::new("Window")
-                .leading(icon_button(Icon::ListAdd, |_| {}).tooltip("New tab"))
-                .trailing(menu_button("Main menu", vec![menu_item("About", |_| {})]).icon(Icon::OpenMenu))
-                .trailing(icon_button(Icon::Refresh, |_| {}).tooltip("Reload")),
-        ))
+        rect()
+            .tw(&tokens, &[w_full(), h_full(), bg(Paint::Bg)])
+            .child(OverlayHost::new(
+                HeaderBar::new("Window")
+                    .leading(icon_button(Icon::ListAdd, |_| {}).tooltip("New tab"))
+                    .trailing(
+                        menu_button("Main menu", vec![menu_item("About", |_| {})])
+                            .icon(Icon::OpenMenu),
+                    )
+                    .trailing(icon_button(Icon::Refresh, |_| {}).tooltip("Reload")),
+            ))
     }
 }
 
@@ -53,15 +58,23 @@ impl Component for FilesWindow {
     fn render(&self) -> impl IntoElement {
         let tokens = provide_tokens();
         let memory = use_hook(|| TabMemory::new(Where::Folder(PathBuf::from("/var/tmp"))));
-        rect().tw(&tokens, &[w_full(), h_full(), flex_col(), bg(Paint::Bg)]).child(OverlayHost::new(
-            rect()
-                .tw(&tokens, &[w_full(), h_full(), flex_col()])
-                .child(
-                    HeaderBar::new("Files")
-                        .trailing(menu_button("Main menu", vec![menu_item("About", |_| {})]).icon(Icon::OpenMenu)),
-                )
-                .child(rect().tw(&tokens, &[w_full(), h_flex(), flex_col()]).child(browse(Browse::new(memory)))),
-        ))
+        rect()
+            .tw(&tokens, &[w_full(), h_full(), flex_col(), bg(Paint::Bg)])
+            .child(OverlayHost::new(
+                rect()
+                    .tw(&tokens, &[w_full(), h_full(), flex_col()])
+                    .child(
+                        HeaderBar::new("Files").trailing(
+                            menu_button("Main menu", vec![menu_item("About", |_| {})])
+                                .icon(Icon::OpenMenu),
+                        ),
+                    )
+                    .child(
+                        rect()
+                            .tw(&tokens, &[w_full(), h_flex(), flex_col()])
+                            .child(browse(Browse::new(memory))),
+                    ),
+            ))
     }
 }
 
@@ -99,8 +112,15 @@ fn menu_of(buttons: &[IconButtonLook]) -> &IconButtonLook {
 fn no_icon_button_of_a_header_has_a_fill_at_rest() {
     let mut shot = settled(header);
     let buttons = shot.icon_buttons();
-    assert!(buttons.len() >= 3, "the header's three icon buttons are on screen: {buttons:?}");
-    assert_eq!(filled(&buttons), Vec::<String>::new(), "icon buttons that fill at rest");
+    assert!(
+        buttons.len() >= 3,
+        "the header's three icon buttons are on screen: {buttons:?}"
+    );
+    assert_eq!(
+        filled(&buttons),
+        Vec::<String>::new(),
+        "icon buttons that fill at rest"
+    );
 }
 
 #[test]
@@ -109,26 +129,45 @@ fn no_icon_button_of_the_files_toolbar_has_a_fill_at_rest() {
     let buttons = shot.icon_buttons();
     // The redesigned Files header: the main menu, Back, Forward, Search and New folder. Up is
     // Alt+Up and Reload is F5 (see `browser_header`), so neither is a button here.
-    assert!(buttons.len() >= 5, "the main menu and the header's buttons are on screen: {buttons:?}");
-    assert_eq!(filled(&buttons), Vec::<String>::new(), "icon buttons that fill at rest");
+    assert!(
+        buttons.len() >= 5,
+        "the main menu and the header's buttons are on screen: {buttons:?}"
+    );
+    assert_eq!(
+        filled(&buttons),
+        Vec::<String>::new(),
+        "icon buttons that fill at rest"
+    );
 }
 
 #[test]
 fn hovering_fills_the_menu_button_and_leaving_takes_the_fill_away() {
     let mut shot = settled(header);
     let area = menu_of(&shot.icon_buttons()).area;
-    let (x, y) = (area.min_x() + area.width() / 2.0, area.min_y() + area.height() / 2.0);
+    let (x, y) = (
+        area.min_x() + area.width() / 2.0,
+        area.min_y() + area.height() / 2.0,
+    );
     shot.hover(x, y).settle(Duration::from_millis(300));
-    assert!(menu_of(&shot.icon_buttons()).fill.is_some(), "a hovered menu button shows its state layer");
-    shot.hover(10.0, SIZE.1 - 10.0).settle(Duration::from_millis(300));
-    assert_eq!(filled(&shot.icon_buttons()), Vec::<String>::new(), "the fill stayed after the pointer left");
+    assert!(
+        menu_of(&shot.icon_buttons()).fill.is_some(),
+        "a hovered menu button shows its state layer"
+    );
+    shot.hover(10.0, SIZE.1 - 10.0)
+        .settle(Duration::from_millis(300));
+    assert_eq!(
+        filled(&shot.icon_buttons()),
+        Vec::<String>::new(),
+        "the fill stayed after the pointer left"
+    );
 }
 
 #[test]
 fn keyboard_focus_draws_a_ring_and_no_fill() {
     let mut shot = settled(files_window);
     for press in 1..=3 {
-        shot.key(Key::Named(NamedKey::Tab)).settle(Duration::from_millis(300));
+        shot.key(Key::Named(NamedKey::Tab))
+            .settle(Duration::from_millis(300));
         assert_eq!(
             filled(&shot.icon_buttons()),
             Vec::<String>::new(),

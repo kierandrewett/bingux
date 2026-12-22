@@ -231,7 +231,7 @@ impl Hub {
                 scroll: 0.0,
                 clip: None,
                 clearing_until: None,
-                senders_told: crate::senders::answer(&[]),
+                senders_told: crate::senders::answer(&[], &|_| false),
                 me: me.clone(),
             }),
         })
@@ -276,7 +276,55 @@ impl Hub {
 
     /// What the history holds, by sender: the answer of the per-app export (`senders`).
     pub fn senders(&self) -> String {
-        crate::senders::answer(&self.core.borrow().model.entries)
+        let core = self.core.borrow();
+        crate::senders::answer(&core.model.entries, &|entry| {
+            core.clickable.get(&entry.key).copied().unwrap_or(false)
+        })
+    }
+
+    /// The history's entry that the card named `id` in the answer of [`Hub::senders`] is.
+    fn key_of_card(&self, id: i64) -> Option<String> {
+        self.core
+            .borrow()
+            .model
+            .entries
+            .iter()
+            .find(|entry| crate::senders::card_id(entry) == id)
+            .map(|entry| entry.key.clone())
+    }
+
+    /// `bingux.notifications.dismiss`: the card named `id` goes, as its close button makes it go. `false` when the history holds
+    /// no such card.
+    pub fn dismiss_card(&self, id: i64, now: Instant) -> bool {
+        let Some(key) = self.key_of_card(id) else {
+            return false;
+        };
+        self.wake();
+        self.command(Cmd::Dismiss(key), false, now);
+        true
+    }
+
+    /// `bingux.notifications.invoke`: the card named `id` is clicked (`default`: its application's window is raised, or the
+    /// application started, and the sender told) or its button `action` is pressed. `false` when the history holds no such card,
+    /// or the sender no longer holds the notification, so a button does nothing.
+    pub fn invoke_card(&self, id: i64, action: &str, now: Instant) -> bool {
+        let Some(key) = self.key_of_card(id) else {
+            return false;
+        };
+        self.wake();
+        if action == "default" {
+            return self.activate(&key, now);
+        }
+        let open = self
+            .core
+            .borrow()
+            .model
+            .get(&key)
+            .is_some_and(|entry| entry.id.is_some() && entry.open);
+        if open {
+            self.command(Cmd::Action(key, action.to_owned()), false, now);
+        }
+        open
     }
 
     /// Tells the rest of the shell when [`Hub::senders`] answers something other than it did the last time it was told.
@@ -908,7 +956,9 @@ impl Hub {
                 }
                 self.schedule(now);
             }
-            Cmd::Activate(key) => self.activate(&key, now),
+            Cmd::Activate(key) => {
+                self.activate(&key, now);
+            }
             Cmd::Action(key, action) => {
                 let target = self
                     .core
@@ -944,10 +994,10 @@ impl Hub {
 
     /// A click on a card (`NotificationState.activate`): with a default action the application's window is raised and the
     /// sender told; without one a window of the application is raised, or the application started, and the toast goes to
-    /// the history. The history centre closes.
-    fn activate(&self, key: &str, now: Instant) {
+    /// the history. The history centre closes. Whether the click did anything.
+    fn activate(&self, key: &str, now: Instant) -> bool {
         let Some(entry) = self.core.borrow().model.get(key).cloned() else {
-            return;
+            return false;
         };
         let backend = self.core.borrow().backend.clone();
         let done = if entry.default_action
@@ -966,6 +1016,7 @@ impl Hub {
         if done {
             self.close_history(now);
         }
+        done
     }
 
     fn remove(&self, key: &str, now: Instant) {

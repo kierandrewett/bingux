@@ -200,6 +200,12 @@ RULE_UNMAPPED = {
 # that matches nothing is reported, so the list cannot rot.
 ALLOWED: list[dict] = [
     {
+        "rule": "outside-parent",
+        "capture": r"^taxonomy:containers_desktop-surfaces",
+        "where": r"SessionClock Label #\d+",
+        "why": "The lock clock's time box is Qt's: `lineHeight: 0.85` shortens the box to 0.85 of the line and the 120 px glyphs hang 22 px below it, with nothing under (AuthClock.qml:350-354); the label keeps the natural line so the digits sit where Qt puts them.",
+    },
+    {
         "rule": "off-scale-spacing",
         "capture": r"^taxonomy:containers_desktop-surfaces",
         "where": r"(PopupCard|column) #\d+",

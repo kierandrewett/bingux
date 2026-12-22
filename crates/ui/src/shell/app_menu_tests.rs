@@ -133,7 +133,10 @@ fn check(width: f32) {
         assert_eq!(first, last, "a row moved when its icon arrived");
     }
     for row in &after {
-        assert!((row.slot.width() - size).abs() < 0.5, "an icon is {size} px wide");
+        assert!(
+            (row.slot.width() - size).abs() < 0.5,
+            "an icon is {size} px wide"
+        );
         assert!(
             (row.slot.min_x() - after[0].slot.min_x()).abs() < 0.5
                 && (row.label.min_x() - after[0].label.min_x()).abs() < 0.5,

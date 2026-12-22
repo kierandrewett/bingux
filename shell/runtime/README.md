@@ -21,9 +21,10 @@ not ordered correctly by the Makefile generator). The Makefile sets
 ## Behaviour
 
 - `bingux-shell MODE [--source DIR | --archive FILE] [quickshell options]`
-  starts one shell: `desktop`, `lock`, `greeter`, `popouts`, `wallpaper`,
-  `search`, `switcher`, `emoji` or `capture`.
-- Invoked as `bingux`, `bingux-lock`, `bingux-greeter`, ... (the installed
+  starts one shell: `desktop`, `greeter`, `popouts`, `wallpaper`,
+  `search`, `switcher`, `emoji` or `capture`. The lock screen is not one: `bingux-lock`
+  is the program of `shell/lock`, installed beside it.
+- Invoked as `bingux`, `bingux-greeter`, ... (the installed
   symlinks) the binary reads argv[0] and picks the matching mode.
 - `bingux-shell -p FILE.qml ...` is plain Quickshell with the Bingux
   environment applied; tests and `binguxctl ... ipc` use it.

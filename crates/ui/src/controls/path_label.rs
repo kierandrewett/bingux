@@ -79,10 +79,21 @@ impl StyleKey {
 /// The font size of `style` at `scale`: what `TextStyle::label_scaled` draws,
 /// a quarter pixel step. At scale 1 it is the style's own size.
 fn scaled_size(style: TextStyle, scale: f32) -> f32 {
+    let size = size_of(style);
     if scale == 1.0 {
+        size
+    } else {
+        (size * scale * 4.0).round() / 4.0
+    }
+}
+
+/// The font size of `style`: at the window's size class while a component renders, at the regular class outside one (a menu
+/// asks for the height of its rows before they exist).
+fn size_of(style: TextStyle) -> f32 {
+    if CurrentContext::try_with(|_| ()).is_some() {
         style.size.px()
     } else {
-        (style.size.px() * scale * 4.0).round() / 4.0
+        style.size.px_in(crate::style::SizeClass::Regular)
     }
 }
 
@@ -142,6 +153,32 @@ pub fn text_width(text: &str, style: TextStyle) -> f32 {
     measure_text(text, style)
 }
 
+/// How many lines `text` takes in `style` laid out `width` px wide, at most `most`: what a wrapping label of that width
+/// draws, for a layout of your own that has to know the height before the label exists (a menu sizes its card from its rows).
+/// Text that is empty takes no lines.
+pub fn text_lines(text: &str, style: TextStyle, width: f32, most: usize) -> usize {
+    let text = &*crate::stress::localise(text);
+    if text.is_empty() {
+        return 0;
+    }
+    let size = scaled_size(style, 1.0);
+    let key = StyleKey::of(style, size);
+    let app_fonts =
+        CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>()).flatten();
+    let fonts = app_fonts.unwrap_or_else(|| SYSTEM_FONTS.with(Clone::clone));
+    MEASURED.with_borrow_mut(|all| {
+        let measured = all
+            .entry(key)
+            .or_insert_with(|| measured_style(style, size));
+        let mut builder = ParagraphBuilder::new(&measured.paragraph, fonts);
+        builder.push_style(&measured.text);
+        builder.add_text(text);
+        let mut paragraph = builder.build();
+        paragraph.layout(width.max(1.0));
+        paragraph.line_number().clamp(1, most.max(1))
+    })
+}
+
 /// What a [`path_label`] in `style` draws for `path` in `width` px, and
 /// which form of the ladder it is ([`ElideStep`]). For the taxonomy's
 /// width slider and for tests of a layout that shows paths.
@@ -152,12 +189,21 @@ pub fn path_label_trace(path: &str, style: TextStyle, width: f32) -> (String, El
 /// [`measure_text`] for text drawn with `TextStyle::label_scaled(.., scale)`:
 /// the font size is scaled and rounded to a quarter pixel, as the label does.
 pub(crate) fn measure_text_scaled(text: &str, style: TextStyle, scale: f32) -> f32 {
+    measure_text_at(text, style, scaled_size(style, scale), false)
+}
+
+/// The width in px of `text` on one line in `style` at the font size `size`, which the caller chose: a host that has no tree
+/// (the window frames' plugin) measures at the regular class, where the size class is not there to ask.
+pub fn text_width_at(text: &str, style: TextStyle, size: f32) -> f32 {
+    measure_text_at(text, style, size, true)
+}
+
+fn measure_text_at(text: &str, style: TextStyle, size: f32, host_fonts: bool) -> f32 {
     // Measured as drawn, so a pseudo-localised label measures its longer form.
     let text = &*crate::stress::localise(text);
     if text.is_empty() {
         return 0.0;
     }
-    let size = scaled_size(style, scale);
     let key = StyleKey::of(style, size);
     if let Some(width) = MEASURED.with_borrow(|all| {
         all.get(&key)
@@ -165,8 +211,11 @@ pub(crate) fn measure_text_scaled(text: &str, style: TextStyle, scale: f32) -> f
     }) {
         return width;
     }
-    let app_fonts =
-        CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>()).flatten();
+    // The fonts the pixels are drawn with: the app's, or the embedded roots' of this thread (the interface font is registered in
+    // them and not in the system's, so the system's would measure another face). `host_fonts` makes them when no root has.
+    let app_fonts = CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>())
+        .flatten()
+        .or_else(|| crate::embed::shared_collection(host_fonts));
     let remember = app_fonts.is_some();
     let fonts = app_fonts.unwrap_or_else(|| SYSTEM_FONTS.with(Clone::clone));
     MEASURED.with_borrow_mut(|all| {

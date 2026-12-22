@@ -35,16 +35,12 @@ impl Component for Scene {
         let tokens = crate::theme::provide_tokens();
         match self.place {
             Place::Inline => {
-                let mut banner = Banner::new(self.text)
-                    .kind(self.kind)
-                    .dismissible(|_| {});
+                let mut banner = Banner::new(self.text).kind(self.kind).dismissible(|_| {});
                 if self.action {
                     banner = banner.action("Undo", |_| {});
                 }
                 Element::from(crate::window::WindowHost::new(
-                    rect()
-                        .tw(&tokens, &[w_full(), p(S4)])
-                        .child(banner),
+                    rect().tw(&tokens, &[w_full(), p(S4)]).child(banner),
                 ))
             }
             Place::Toast => Element::from(OverlayHost::new(ShowToast {
@@ -100,8 +96,25 @@ fn named(shot: &mut Snapshot, name: &'static str) -> Vec<Box4> {
     })
 }
 
-fn scene(place: Place, text: &'static str, action: bool, kind: BannerKind, size: (f32, f32)) -> Snapshot {
-    let mut shot = Snapshot::new(move || Scene { place, text, action, kind }.into(), size);
+fn scene(
+    place: Place,
+    text: &'static str,
+    action: bool,
+    kind: BannerKind,
+    size: (f32, f32),
+) -> Snapshot {
+    let mut shot = Snapshot::new(
+        move || {
+            Scene {
+                place,
+                text,
+                action,
+                kind,
+            }
+            .into()
+        },
+        size,
+    );
     shot.settle(Duration::from_millis(700));
     shot
 }
@@ -129,24 +142,24 @@ fn buttons_fill_the_notice_with_an_equal_inset_in_a_banner_and_a_toast() {
                     (BannerKind::Neutral, LONG, false),
                 ]);
             for (kind, text, action) in cases {
-                    // An inline banner wraps its whole message: only a toast
-                    // keeps it to two lines, so only a toast's long message
-                    // keeps the buttons the same inset.
-                    if place == Place::Inline && text == LONG {
-                        continue;
-                    }
-                    let mut shot = scene(place, text, action, kind, size);
-                    let all = boxes(&mut shot);
-                    let button = NOTICE_BUTTON.px_in(class);
-                    let pad = NOTICE_PAD.px_in(class);
-                    let label = format!("{name} {kind:?} {} {action}", text.len());
-                    let dismiss = all
-                        .iter()
-                        .copied()
-                        .filter(|b| near(b[1] - b[0], button) && near(b[3] - b[2], button))
-                        .max_by(|a, b| a[1].total_cmp(&b[1]))
-                        .unwrap_or_else(|| panic!("{label}: no dismiss button in {all:?}"));
-                    let pill = all
+                // An inline banner wraps its whole message: only a toast
+                // keeps it to two lines, so only a toast's long message
+                // keeps the buttons the same inset.
+                if place == Place::Inline && text == LONG {
+                    continue;
+                }
+                let mut shot = scene(place, text, action, kind, size);
+                let all = boxes(&mut shot);
+                let button = NOTICE_BUTTON.px_in(class);
+                let pad = NOTICE_PAD.px_in(class);
+                let label = format!("{name} {kind:?} {} {action}", text.len());
+                let dismiss = all
+                    .iter()
+                    .copied()
+                    .filter(|b| near(b[1] - b[0], button) && near(b[3] - b[2], button))
+                    .max_by(|a, b| a[1].total_cmp(&b[1]))
+                    .unwrap_or_else(|| panic!("{label}: no dismiss button in {all:?}"));
+                let pill = all
                         .iter()
                         .copied()
                         .find(|b| {
@@ -157,19 +170,24 @@ fn buttons_fill_the_notice_with_an_equal_inset_in_a_banner_and_a_toast() {
                         .unwrap_or_else(|| {
                             panic!("{label}: the dismiss button is not {pad} px from the notice's top, bottom and right: {all:?}")
                         });
-                    if action {
-                        let undo = all
-                            .iter()
-                            .copied()
-                            .filter(|b| {
-                                near(b[3] - b[2], button) && b[1] - b[0] > button && b[1] <= dismiss[0] + 0.51
-                            })
-                            .max_by(|a, b| a[1].total_cmp(&b[1]))
-                            .unwrap_or_else(|| panic!("{label}: no action button"));
-                        assert!(near(undo[2], dismiss[2]) && near(undo[3], dismiss[3]), "{label}");
-                    }
-                    assert!(pill[3] - pill[2] >= button + 2.0 * pad - 0.51, "{label}");
+                if action {
+                    let undo = all
+                        .iter()
+                        .copied()
+                        .filter(|b| {
+                            near(b[3] - b[2], button)
+                                && b[1] - b[0] > button
+                                && b[1] <= dismiss[0] + 0.51
+                        })
+                        .max_by(|a, b| a[1].total_cmp(&b[1]))
+                        .unwrap_or_else(|| panic!("{label}: no action button"));
+                    assert!(
+                        near(undo[2], dismiss[2]) && near(undo[3], dismiss[3]),
+                        "{label}"
+                    );
                 }
+                assert!(pill[3] - pill[2] >= button + 2.0 * pad - 0.51, "{label}");
+            }
         }
     }
 }
@@ -190,12 +208,27 @@ fn the_action_and_the_dismiss_cross_sit_flush() {
                 let group = named(&mut shot, "NoticeButtons")[0];
                 let action = named(&mut shot, "NoticeAction")[0];
                 let dismiss = named(&mut shot, "IconButton")[0];
-                assert!(near(action[1], dismiss[0]), "{label}: gap between action and dismiss: {action:?} {dismiss:?}");
-                assert!(near(action[2], dismiss[2]) && near(action[3], dismiss[3]), "{label}: equal heights");
-                assert!(near(group[0], action[0]) && near(group[1], dismiss[1]), "{label}: the group is just the buttons");
+                assert!(
+                    near(action[1], dismiss[0]),
+                    "{label}: gap between action and dismiss: {action:?} {dismiss:?}"
+                );
+                assert!(
+                    near(action[2], dismiss[2]) && near(action[3], dismiss[3]),
+                    "{label}: equal heights"
+                );
+                assert!(
+                    near(group[0], action[0]) && near(group[1], dismiss[1]),
+                    "{label}: the group is just the buttons"
+                );
                 assert!(near(bar[1] - dismiss[1], pad), "{label}: right inset {pad}");
-                assert!(near(dismiss[2] - bar[2], pad), "{label}: top inset equals right inset");
-                assert!(action[0] - bar[0] > pad, "{label}: the message stays spaced from the group");
+                assert!(
+                    near(dismiss[2] - bar[2], pad),
+                    "{label}: top inset equals right inset"
+                );
+                assert!(
+                    action[0] - bar[0] > pad,
+                    "{label}: the message stays spaced from the group"
+                );
             }
         }
     }
@@ -205,7 +238,10 @@ fn the_action_and_the_dismiss_cross_sit_flush() {
     let mut actions = named(&mut shot, "NoticeAction");
     actions.sort_by(|a, b| a[0].total_cmp(&b[0]));
     let dismiss = named(&mut shot, "IconButton")[0];
-    assert!(near(actions[0][1], actions[1][0]) && near(actions[1][1], dismiss[0]), "two actions and the cross abut");
+    assert!(
+        near(actions[0][1], actions[1][0]) && near(actions[1][1], dismiss[0]),
+        "two actions and the cross abut"
+    );
 }
 
 /// A one-line notice is a pill and its buttons are concentric with it: the
@@ -216,14 +252,20 @@ fn a_one_line_notice_and_its_buttons_have_nested_radii() {
         for place in [Place::Inline, Place::Toast] {
             let mut shot = scene(place, "Saved", true, BannerKind::Info, size);
             let bars = named(&mut shot, "Banner");
-            let bar = bars.first().copied().unwrap_or_else(|| panic!("{name}: no banner"));
+            let bar = bars
+                .first()
+                .copied()
+                .unwrap_or_else(|| panic!("{name}: no banner"));
             let button = NOTICE_BUTTON.px_in(class);
             let pad = NOTICE_PAD.px_in(class);
             assert!(
                 near(bar[3] - bar[2], button + 2.0 * pad),
                 "{name}: a one-line notice is the button plus its padding tall"
             );
-            assert!(near((bar[3] - bar[2]) / 2.0 - pad, button / 2.0), "{name}: nested pill radii");
+            assert!(
+                near((bar[3] - bar[2]) / 2.0 - pad, button / 2.0),
+                "{name}: nested pill radii"
+            );
         }
     }
     // The tall form: the buttons take the container's radius less the padding.
@@ -238,21 +280,36 @@ fn a_one_line_notice_and_its_buttons_have_nested_radii() {
 /// shell is named `Toast`, and an inline banner has no shell.
 #[test]
 fn a_toast_renders_a_banner() {
-    let mut toast = scene(Place::Toast, "Saved", true, BannerKind::Success, (900.0, 400.0));
+    let mut toast = scene(
+        Place::Toast,
+        "Saved",
+        true,
+        BannerKind::Success,
+        (900.0, 400.0),
+    );
     let shells = named(&mut toast, "Toast");
     let banners = named(&mut toast, "Banner");
     assert_eq!(shells.len(), 1, "one floating shell");
     assert_eq!(banners.len(), 1, "one banner in it");
     let (shell, bar) = (shells[0], banners[0]);
     assert!(
-        bar[0] >= shell[0] - 0.5 && bar[1] <= shell[1] + 0.5 && bar[2] >= shell[2] - 0.5 && bar[3] <= shell[3] + 0.5,
+        bar[0] >= shell[0] - 0.5
+            && bar[1] <= shell[1] + 0.5
+            && bar[2] >= shell[2] - 0.5
+            && bar[3] <= shell[3] + 0.5,
         "the banner sits inside the shell"
     );
     // Bottom centre of the window.
     assert!(near((bar[0] + bar[1]) / 2.0, 450.0), "centred: {bar:?}");
     assert!(bar[3] > 400.0 - 80.0, "near the bottom: {bar:?}");
 
-    let mut inline = scene(Place::Inline, "Saved", true, BannerKind::Success, (900.0, 400.0));
+    let mut inline = scene(
+        Place::Inline,
+        "Saved",
+        true,
+        BannerKind::Success,
+        (900.0, 400.0),
+    );
     assert_eq!(named(&mut inline, "Banner").len(), 1);
     assert!(named(&mut inline, "Toast").is_empty());
 }
@@ -317,7 +374,10 @@ const HELD_DELAY: Duration = Duration::from_secs(6);
 /// goes on until the toast has stopped sliding in. The clock is left slow; `run_at` sets the speed the
 /// rest of the test runs at.
 fn held(timeout: Duration, queued: bool) -> Snapshot {
-    let mut shot = Snapshot::new(move || HeldWindow { timeout, queued }.into(), (900.0, 400.0));
+    let mut shot = Snapshot::new(
+        move || HeldWindow { timeout, queued }.into(),
+        (900.0, 400.0),
+    );
     shot.runner().animation_clock().set_speed(SETUP_SPEED);
     let mut last: Option<Box4> = None;
     for _ in 0..400 {
@@ -398,7 +458,11 @@ fn leaving_a_toast_restarts_the_full_delay() {
     shot.hover(x, y);
     run_at(&mut shot, 1.0);
     shot.settle(Duration::from_millis(2500));
-    assert_eq!(named(&mut shot, "Banner").len(), 1, "held for longer than its delay");
+    assert_eq!(
+        named(&mut shot, "Banner").len(),
+        1,
+        "held for longer than its delay"
+    );
     shot.hover(20.0, 20.0);
     shot.settle(Duration::from_millis(600));
     assert_eq!(
@@ -414,7 +478,10 @@ fn leaving_a_toast_restarts_the_full_delay() {
     shot.settle(Duration::from_millis(600));
     assert_eq!(named(&mut shot, "Banner").len(), 1, "restarted again");
     shot.settle(Duration::from_millis(1100));
-    assert!(named(&mut shot, "Banner").is_empty(), "gone a full delay after the last leave");
+    assert!(
+        named(&mut shot, "Banner").is_empty(),
+        "gone a full delay after the last leave"
+    );
 }
 
 /// A toast queued while another is hovered waits behind it: the hovered one
@@ -423,14 +490,26 @@ fn leaving_a_toast_restarts_the_full_delay() {
 fn a_toast_queued_while_one_is_hovered_waits_behind_it() {
     let mut shot = held(HELD_DELAY, true);
     let bar = named(&mut shot, "Banner")[0];
-    assert_eq!(named(&mut shot, "NoticeAction").len(), 1, "the first toast is up");
+    assert_eq!(
+        named(&mut shot, "NoticeAction").len(),
+        1,
+        "the first toast is up"
+    );
     let (x, y) = centre(bar);
     shot.hover(x, y);
     run_at(&mut shot, FAST);
     // Longer than the 6 s delay takes at five times the speed.
     shot.settle(Duration::from_millis(2000));
-    assert_eq!(named(&mut shot, "Banner").len(), 1, "only the hovered toast");
-    assert_eq!(named(&mut shot, "NoticeAction").len(), 1, "still the first, with its action");
+    assert_eq!(
+        named(&mut shot, "Banner").len(),
+        1,
+        "only the hovered toast"
+    );
+    assert_eq!(
+        named(&mut shot, "NoticeAction").len(),
+        1,
+        "still the first, with its action"
+    );
     // At the clock's own speed the second toast stays 6 s once it is up, which
     // is long enough to look at it.
     run_at(&mut shot, 1.0);
@@ -443,7 +522,10 @@ fn a_toast_queued_while_one_is_hovered_waits_behind_it() {
         named(shot, "Banner").len() == 1
     });
     assert!(queued, "the queued toast took its place");
-    assert!(named(&mut shot, "NoticeAction").is_empty(), "the second toast has no action");
+    assert!(
+        named(&mut shot, "NoticeAction").is_empty(),
+        "the second toast has no action"
+    );
 }
 
 /// The fill each node of component `name` paints now, in tree order, `None`
@@ -471,9 +553,16 @@ fn the_action_button_is_quiet_and_matches_the_dismiss_cross() {
         let mut shot = scene(Place::Toast, "Saved", true, kind, (900.0, 400.0));
         let action = named(&mut shot, "NoticeAction")[0];
         let dismiss = named(&mut shot, "IconButton")[0];
-        assert!(near(action[3] - action[2], dismiss[3] - dismiss[2]), "{kind:?}: same height");
+        assert!(
+            near(action[3] - action[2], dismiss[3] - dismiss[2]),
+            "{kind:?}: same height"
+        );
         assert!(near(action[2], dismiss[2]), "{kind:?}: same top inset");
-        assert_eq!(fills(&mut shot, "NoticeAction"), [None], "{kind:?}: no fill at rest");
+        assert_eq!(
+            fills(&mut shot, "NoticeAction"),
+            [None],
+            "{kind:?}: no fill at rest"
+        );
         let (x, y) = centre(action);
         shot.hover(x, y);
         shot.settle(Duration::from_millis(100));
@@ -481,7 +570,11 @@ fn the_action_button_is_quiet_and_matches_the_dismiss_cross() {
         assert!(hovered[0].is_some(), "{kind:?}: the hover layer shows");
         shot.hover(20.0, 20.0);
         shot.settle(Duration::from_millis(100));
-        assert_eq!(fills(&mut shot, "NoticeAction"), [None], "{kind:?}: gone when the pointer leaves");
+        assert_eq!(
+            fills(&mut shot, "NoticeAction"),
+            [None],
+            "{kind:?}: gone when the pointer leaves"
+        );
     }
 }
 
@@ -525,20 +618,34 @@ fn several_actions_stack_under_the_message_on_a_phone() {
         let mut actions: Vec<Box4> = all
             .iter()
             .copied()
-            .filter(|b| near(b[3] - b[2], button) && b[1] - b[0] > button && b[1] <= dismiss[1] + 0.5)
+            .filter(|b| {
+                near(b[3] - b[2], button) && b[1] - b[0] > button && b[1] <= dismiss[1] + 0.5
+            })
             .collect();
         actions.sort_by(|a, b| a[0].total_cmp(&b[0]));
         assert!(actions.len() >= 2, "{name}: two action buttons in {all:?}");
         let (later, install) = (actions[actions.len() - 2], actions[actions.len() - 1]);
-        assert!(near(later[2], install[2]), "{name}: the actions share a row");
+        assert!(
+            near(later[2], install[2]),
+            "{name}: the actions share a row"
+        );
         if stacked {
-            assert!(later[2] >= dismiss[3] - 0.5, "{name}: the actions sit under the dismiss row");
-            assert!(near(install[1], dismiss[1]), "{name}: the last action ends at the trailing inset");
+            assert!(
+                later[2] >= dismiss[3] - 0.5,
+                "{name}: the actions sit under the dismiss row"
+            );
+            assert!(
+                near(install[1], dismiss[1]),
+                "{name}: the last action ends at the trailing inset"
+            );
         } else {
             assert!(near(later[2], dismiss[2]), "{name}: one row on a desktop");
         }
         let bar = named(&mut shot, "Banner")[0];
-        assert!(near(dismiss[1] + pad, bar[1]), "{name}: the dismiss cross is {pad} px from the end");
+        assert!(
+            near(dismiss[1] + pad, bar[1]),
+            "{name}: the dismiss cross is {pad} px from the end"
+        );
         assert!(
             near(bar[3], install[3] + pad) || !stacked,
             "{name}: the banner ends {pad} px under the action row (bar {bar:?}, install {install:?})"
@@ -568,15 +675,27 @@ fn every_kind_reads_in_both_schemes_and_every_accent() {
                 // The edge is a faint hairline, never a coloured outline; the
                 // saturated hue is the leading icon, at 3:1 on the fill.
                 let edge = ratio(colours.edge, colours.fill);
-                assert!(edge > 1.02 && edge < 1.6, "{name}: the edge is faint, got {edge:.2}");
-                assert!(Oklch::from_colour(colours.edge).c <= 0.05, "{name}: the edge is not a saturated outline");
+                assert!(
+                    edge > 1.02 && edge < 1.6,
+                    "{name}: the edge is faint, got {edge:.2}"
+                );
+                assert!(
+                    Oklch::from_colour(colours.edge).c <= 0.05,
+                    "{name}: the edge is not a saturated outline"
+                );
                 if kind != BannerKind::Neutral {
-                    assert!(ratio(colours.glyph, colours.fill) >= 3.0 - 0.05, "{name}: the icon reaches 3:1");
+                    assert!(
+                        ratio(colours.glyph, colours.fill) >= 3.0 - 0.05,
+                        "{name}: the icon reaches 3:1"
+                    );
                 }
                 if kind == BannerKind::Neutral {
                     continue;
                 }
-                assert!(text >= AAA_TEXT - 0.05, "{name}: tinted ink reaches AAA, got {text:.2}");
+                assert!(
+                    text >= AAA_TEXT - 0.05,
+                    "{name}: tinted ink reaches AAA, got {text:.2}"
+                );
                 let hue_of = match kind {
                     BannerKind::Info => Paint::Accent,
                     BannerKind::Success => Paint::Success,

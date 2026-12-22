@@ -37,6 +37,12 @@ pub const SETTLE: Duration = Duration::from_millis(30);
 /// How long past its motion a closing popup waits for the compositor's `track_ended` before it is removed anyway.
 const CLOSE_GRACE: Duration = Duration::from_millis(250);
 
+/// How much later than the turn's instant a content's frame may be due and still be painted in that turn. A content that is
+/// animating answers [`Content::next_frame_due`] with "now", read when the shell asks, which is after the turn began: against the
+/// turn's own instant that frame is never due, and the content waited for some other event to turn (a badge that fades in stayed at
+/// 0 until the pointer moved). A frame 2 ms early is not seen; a frame that never comes is.
+const DUE_SLACK: Duration = Duration::from_millis(2);
+
 /// The most damage rectangles one write carries (`BUFFER_MAX_DAMAGE`).
 const MOST_DAMAGE: usize = 64;
 
@@ -367,6 +373,14 @@ enum Request {
         surface: SurfaceId,
         zone: Option<u32>,
     },
+    SetSurface {
+        surface: SurfaceId,
+        size: Option<Size>,
+        margin: Option<Margin>,
+    },
+    GrabPointer(Nid),
+    GrabPopupPointer(PopupId),
+    ReleasePointer,
     Repaint(Nid),
     Set {
         node: Nid,
@@ -549,6 +563,37 @@ impl Handle {
         self.push(Request::SetZone { surface, zone });
     }
 
+    /// Gives a surface a new size and margin, on every output it is on: a dock whose width follows its tiles, or one aligned
+    /// to the other side. `None` leaves that part as it is. The node moves and resizes, its picture is made again for the new
+    /// size, and the room it reserves follows.
+    pub fn set_surface(&self, surface: SurfaceId, size: Option<Size>, margin: Option<Margin>) {
+        self.push(Request::SetSurface {
+            surface,
+            size,
+            margin,
+        });
+    }
+
+    /// Takes the pointer for `node`'s content until [`release_pointer`](Self::release_pointer): while a button is held on a
+    /// surface and the pointer leaves it (a tile dragged out of its dock), the content goes on hearing the pointer's motion and
+    /// the release, in the node's own coordinates, which then lie outside it. Without it the content stops hearing the pointer
+    /// at the edge of its node. One grab at a time on the seat; a request made while the seat's pointer is taken is logged and
+    /// dropped.
+    pub fn grab_pointer(&self, node: Nid) {
+        self.push(Request::GrabPointer(node));
+    }
+
+    /// As [`grab_pointer`](Self::grab_pointer), for the content of a popup: an app dragged out of a card goes on being heard
+    /// where the card ends. Nothing happens when the popup is not open.
+    pub fn grab_popup_pointer(&self, id: PopupId) {
+        self.push(Request::GrabPopupPointer(id));
+    }
+
+    /// Gives the pointer back (see [`grab_pointer`](Self::grab_pointer)). Nothing happens when it is not held.
+    pub fn release_pointer(&self) {
+        self.push(Request::ReleasePointer);
+    }
+
     /// Asks for a paint of the content on `node` in the host's next turn, as if input had arrived.
     pub fn repaint(&self, node: Nid) {
         self.push(Request::Repaint(node));
@@ -665,6 +710,8 @@ struct Slot {
     rect: Rect,
     /// The output's own scale, last seen.
     output_scale: f64,
+    /// The output as the content last heard of it ([`Content::output_changed`]).
+    output: OutputInfo,
 }
 
 struct SurfaceState {
@@ -746,6 +793,8 @@ enum Answer {
 struct Focus {
     keyboard: Keyboard,
     grab: Option<(GrabId, Nid)>,
+    /// The pointer a content asked to keep ([`Handle::grab_pointer`]).
+    pointer: Option<(GrabId, Nid)>,
     /// The token of the next [`Stage::when_answered`].
     next_token: u64,
 }
@@ -814,6 +863,7 @@ impl<S: Stage> Shell<S> {
             focus: Focus {
                 keyboard: Keyboard::Free,
                 grab: None,
+                pointer: None,
                 next_token: 0,
             },
             deadlines: Vec::new(),
@@ -1440,6 +1490,7 @@ impl<S: Stage> Shell<S> {
             let node = slot.node;
             let moved = slot.rect != rect;
             let rescaled = (slot.output_scale - output.scale).abs() > f64::EPSILON;
+            let changed = slot.output != *output;
             if moved {
                 self.place_node(node, rect);
             }
@@ -1447,11 +1498,16 @@ impl<S: Stage> Shell<S> {
             if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
                 slot.rect = rect;
                 slot.output_scale = output.scale;
+                slot.output.clone_from(output);
             }
-            if let Some(pane) = self.panes.get_mut(&node)
-                && (moved || rescaled || (pane.requested - scale).abs() > 1e-9)
-            {
-                configure(pane, (rect.width, rect.height), scale, &self.caps);
+            if let Some(pane) = self.panes.get_mut(&node) {
+                if moved || rescaled || (pane.requested - scale).abs() > 1e-9 {
+                    configure(pane, (rect.width, rect.height), scale, &self.caps);
+                }
+                if changed {
+                    pane.content.output_changed(output);
+                    pane.ask();
+                }
             }
             return;
         }
@@ -1530,6 +1586,7 @@ impl<S: Stage> Shell<S> {
                 tiles: Vec::new(),
                 rect,
                 output_scale: output.scale,
+                output: output.clone(),
             },
         );
     }
@@ -1557,6 +1614,9 @@ impl<S: Stage> Shell<S> {
     }
 
     fn drop_pane(&mut self, node: Nid) {
+        if self.focus.pointer.is_some_and(|(_, held)| held == node) {
+            self.release_pointer();
+        }
         self.panes.remove(&node);
         self.input.forget_node(node);
         if self.hover == Some(node) {
@@ -1599,6 +1659,7 @@ impl<S: Stage> Shell<S> {
                     .all(|(tile, rect)| tile.rect == *rect);
             if same {
                 let (frame, layer, moved) = (slot.node, slot.layer, slot.rect != rect);
+                let changed = slot.output != *output;
                 let nodes: Vec<Nid> = slot.tiles.iter().map(|tile| tile.node).collect();
                 if moved {
                     self.place_node(frame, rect);
@@ -1615,10 +1676,15 @@ impl<S: Stage> Shell<S> {
                     if (pane.requested - scale).abs() > 1e-9 {
                         configure(pane, (width, height), scale, &self.caps);
                     }
+                    if changed {
+                        pane.content.output_changed(output);
+                        pane.ask();
+                    }
                 }
                 if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
                     slot.rect = rect;
                     slot.output_scale = output.scale;
+                    slot.output.clone_from(output);
                 }
                 return;
             }
@@ -1741,6 +1807,7 @@ impl<S: Stage> Shell<S> {
                 tiles,
                 rect,
                 output_scale: output.scale,
+                output: output.clone(),
             },
         );
     }
@@ -1825,6 +1892,23 @@ impl<S: Stage> Shell<S> {
                         self.outputs.iter().filter(|o| o.enabled).cloned().collect();
                     self.reserve(&live);
                 }
+                Request::SetSurface {
+                    surface,
+                    size,
+                    margin,
+                } => self.set_surface(surface, size, margin),
+                Request::GrabPointer(node) => self.grab_pointer(node),
+                Request::GrabPopupPointer(id) => {
+                    if let Some(node) = self
+                        .popups
+                        .iter()
+                        .find(|popup| popup.id == id && popup.is_open())
+                        .map(|popup| popup.node)
+                    {
+                        self.grab_pointer(node);
+                    }
+                }
+                Request::ReleasePointer => self.release_pointer(),
                 Request::Repaint(node) => {
                     if let Some(pane) = self.panes.get_mut(&node) {
                         pane.ask();
@@ -1911,6 +1995,57 @@ impl<S: Stage> Shell<S> {
             }
         }
         any
+    }
+
+    /// Changes a surface's size or margin and puts its nodes where that says.
+    fn set_surface(&mut self, surface: SurfaceId, size: Option<Size>, margin: Option<Margin>) {
+        let Some(index) = self.surfaces.iter().position(|s| s.id == surface) else {
+            return;
+        };
+        {
+            let spec = &mut self.surfaces[index].spec;
+            if let Some(size) = size {
+                spec.size = size;
+            }
+            if let Some(margin) = margin {
+                spec.margin = margin;
+            }
+        }
+        let live: Vec<OutputInfo> = self
+            .outputs
+            .iter()
+            .filter(|o| o.enabled && o.width > 0.0 && o.height > 0.0)
+            .cloned()
+            .collect();
+        let on: Vec<Nid> = self.surfaces[index].slots.keys().copied().collect();
+        for output in live.iter().filter(|output| on.contains(&output.id)) {
+            self.ensure_slot(index, output);
+        }
+        self.reserve(&live);
+    }
+
+    /// Takes the seat's pointer for `node`.
+    fn grab_pointer(&mut self, node: Nid) {
+        if self.focus.pointer.is_some_and(|(_, held)| held == node) {
+            return;
+        }
+        self.release_pointer();
+        if !self.panes.contains_key(&node) {
+            return;
+        }
+        match self.stage.grab(node, GrabScope::Pointer) {
+            Ok(grab) => self.focus.pointer = Some((grab, node)),
+            Err(error) => self.log(
+                Level::Warn,
+                &format!("shell: the pointer could not be taken: {error}"),
+            ),
+        }
+    }
+
+    fn release_pointer(&mut self) {
+        if let Some((grab, _)) = self.focus.pointer.take() {
+            self.stage.release(grab);
+        }
     }
 
     /// Whether `node` is one the shell has made and not taken away: a request that names another (a surface that was made again
@@ -2265,6 +2400,8 @@ impl<S: Stage> Shell<S> {
         let made = self
             .stage
             .set(group, "band", Val::from(Band::Overlay.name()))
+            // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
+            // tests its children, which is what lets the pointer reach what is under and beside a card.
             .and_then(|()| self.stage.set(group, "clip", Val::Bool(true)))
             // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
             // tests its children, which is what lets the pointer reach what is under and beside a card.
@@ -2777,7 +2914,11 @@ impl<S: Stage> Shell<S> {
             .iter()
             .filter(|(_, pane)| {
                 pane.owed != Owed::Nothing
-                    || (scheduled && pane.content.next_frame_due().is_some_and(|due| due <= now))
+                    || (scheduled
+                        && pane
+                            .content
+                            .next_frame_due()
+                            .is_some_and(|due| due <= now + DUE_SLACK))
             })
             .map(|(node, _)| *node)
             .collect();
