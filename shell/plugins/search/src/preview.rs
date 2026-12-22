@@ -42,7 +42,8 @@ pub struct Worker {
     _thread: Option<bingux_shell_host::Worker>,
 }
 
-/// The command that starts the worker: `$BINGUX_PREVIEW_HELPER serve`, else the Python helper in `$BINGUX_HELPER_DIR`.
+/// The command that starts the worker: `$BINGUX_PREVIEW_HELPER serve`, else the Python helper in the folder `dir` names, else
+/// `$BINGUX_HELPER_DIR` (an override), else the one installed beside the plugin (`bingux_shell_host::install`).
 pub fn helper_command(dir: Option<&str>) -> Option<Vec<String>> {
     if let Some(helper) = std::env::var("BINGUX_PREVIEW_HELPER")
         .ok()
@@ -52,7 +53,7 @@ pub fn helper_command(dir: Option<&str>) -> Option<Vec<String>> {
     }
     let dir = dir
         .map(str::to_owned)
-        .or_else(|| std::env::var("BINGUX_HELPER_DIR").ok())
+        .or_else(bingux_shell_host::install::helper_dir)
         .filter(|dir| !dir.is_empty())?;
     let python = std::env::var("BINGUX_PYTHON")
         .ok()

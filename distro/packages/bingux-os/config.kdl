@@ -1,0 +1,7 @@
+// Bingux OS: a user session is Gnoblin with the Bingux shell. Gnoblin reads this file and nothing else.
+//
+// The first line is the session's own settings, installed with the `bingux` package: the shell's plugins, the bundled plugins
+// they replace switched off, and the helper programs. The second is the account's own drop-ins (`conf.d/*.kdl` beside this file),
+// the include `scripts/install-shell.py` writes for a user install. A line of your own below them wins.
+include "/usr/share/gnoblin/conf.d/*.kdl"
+include "conf.d/*.kdl"

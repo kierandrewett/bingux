@@ -40,10 +40,17 @@ shortcuts {
 // A plugin that merges later gets its block in the same change: the block holds the `path` the installer writes for it
 // (scripts/install-shell.py, SHELL_PLUGINS) and its settings with their defaults, and the bundled Gnoblin plugin it replaces
 // is switched off in the section below.
+//
+// `prefix` is the folder the shell is installed under (`/usr` for a package; the installer writes this install's own). A plugin runs
+// inside the compositor, which a login starts with no BINGUX_* variable and no command-link folder on PATH, and the compositor
+// does not tell a plugin where its library is installed (the `path` of a block is the host's key, not in the plugin's view), so the
+// plugins that start a Bingux program find it as `<prefix>/bin/NAME` or `<prefix>/libexec/bingux/shell`: Settings, the sound meter,
+// the process helper and the preview worker. A BINGUX_* variable that names the program still wins, for tests and development.
 
 // The wallpaper and the desktop menu (right-click on the empty desktop). The picture is the `desktop.wallpaper` preference.
 wallpaper {
     path "/usr/lib/bingux/plugins/libbingux_shell_wallpaper.so"
+    prefix "/usr"
 }
 
 // The notification toasts, the history the bell opens, and the `org.freedesktop.Notifications` server role. The block is not
@@ -56,6 +63,7 @@ bingux-notifications {
 // optional status icons: any of "vpn", "dnd", "night-light" and "power".
 top-bar {
     path "/usr/lib/bingux/plugins/libbingux_shell_top_bar.so"
+    prefix "/usr"
     clock-seconds false
     metrics true
     controls "vpn" "dnd"
@@ -71,16 +79,19 @@ osd {
 // Alt+Tab and Super+Tab. Its two preferences (`enabled`, `showDelay`) are in `bingux/switcher.json` of the config directory.
 switcher {
     path "/usr/lib/bingux/plugins/libbingux_shell_switcher.so"
+    prefix "/usr"
 }
 
 // The window menu, the move and resize hint, the not-responding dialog, the display labels and the first-login card.
 window-tools {
     path "/usr/lib/bingux/plugins/libbingux_shell_window_tools.so"
+    prefix "/usr"
 }
 
 // Search, opened by a tap on Super. `bar-height` and `dock-clearance` are the room in logical pixels the top bar and the dock take.
 search {
     path "/usr/lib/bingux/plugins/libbingux_shell_search.so"
+    prefix "/usr"
     bar-height 32
     dock-clearance 104
 }
@@ -105,6 +116,51 @@ window-state {
     // Drag a window to a screen edge to tile it, as in GNOME.
     edge-tiling true
 }
+
+// The window look of the reference session (the shell's Quickshell session on Gnoblin): rounded corners, soft shadows and a thin
+// dark ring on every window. The rule below is the reference's dark scheme where `config.kdl` can say it. What it cannot say is
+// listed here with the reference's numbers, so a Gnoblin change has them to hand; the session does without meanwhile.
+//
+// Corners: radius 12, smoothing 0.5 (a superellipse blend of the corner). Gap: a rule has `corner-radius` only, so the corners are
+// plain circular arcs of 12 px.
+//
+// Shadows, as `x y blur spread opacity` of black, for an unfocused window and for the focused one:
+//
+//                 unfocused                       focused
+//   dark scheme   0 10 40 0 0.16 + 0 3 12 0 0.10  0 18 56 0 0.28 + 0 6 18 0 0.16
+//   light scheme  0 10 40 0 0.10 + 0 3 12 0 0.06  0 18 56 0 0.20 + 0 6 18 0 0.12
+//
+//   Gaps: a rule takes one `shadow` (so the second layer of each pair is missing), its `match` has no `focused` test (so the
+//   focused values are missing and every window has the unfocused first layer), and no test on the colour scheme (so the dark
+//   first layer stays in the light scheme). Only a plugin's style query selects on `scheme`.
+//
+// Edge ring: 1 px of black drawn outside the window's edge, 0.50 opaque (#00000080) in the dark scheme and 0.22 (#00000038) in the
+// light one. Gaps: a rule's `border` is a stroke of the frame, drawn over the window's own edge pixels, not outside them, and it
+// cannot follow the scheme.
+//
+// Layer rules for the shell are not needed: its surfaces are buffer nodes of the plugins, which set their own blur, shadow and
+// opacity as node effects, so there is no layer-shell surface of the shell to give a rule to.
+window-rules {
+    rule "bingux-windows" {
+        corner-radius 12
+        shadow x=0 y=10 blur=40 spread=0 colour="#00000029"
+        border width=1 colour="#00000080"
+    }
+}
+
+// Window open, close, minimise, restore, workspace switch and resize motion. The reference's own curves (open: scale 0.9 to 1 and
+// a fade over 280 ms, ease-out-expo; close: scale 1 to 0.94 and a fade over 180 ms) cannot be written in `config.kdl`: animations
+// are defined by a plugin, and the bundled `window-fades` and `workspace-slide` have fixed times. They stay on, so a window fades
+// in and out over 200 ms and a workspace switch slides over 250 ms.
+//
+// The portal preference (Screenshot served by `bingux` first, then `gnoblin`) is not a `config.kdl` setting either:
+// xdg-desktop-portal reads it from `portals.conf`. Until the installer writes one, a user who wants the Bingux screenshot backend
+// adds `org.freedesktop.impl.portal.Screenshot=bingux;gnoblin;*` under `[preferred]` in
+// `~/.config/xdg-desktop-portal/portals.conf`; with none, Gnoblin's own backend answers.
+//
+// The volume, microphone and media keys are the bundled `media-keys` plugin's (`wpctl` and `playerctl`), which is on by default:
+// the volume keys change the PipeWire volume and the `osd` plugin shows the card when the default sink's level moves. The
+// reference's media keys asked its Control Centre for the player that is playing; `playerctl` takes the first player on the bus.
 
 // The programs of the session that are not plugins (design/shell.md, "What stays a program"). Gnoblin starts each once with the
 // session, as a process of its own. The installed systemd user units of the same names start them when `bingux.target` is

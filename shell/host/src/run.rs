@@ -237,6 +237,7 @@ pub fn start<F>(g: &Gnoblin, build: F) -> gnoblin::Result<()>
 where
     F: FnOnce(&mut Shell<GnoblinStage>),
 {
+    crate::install::init(g);
     let host = g.host().clone();
     let _ = host.on_shutdown(|_| shutdown())?;
     let stage = GnoblinStage::new(g, Rc::new(turn))?;
