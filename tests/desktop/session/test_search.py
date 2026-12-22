@@ -504,10 +504,11 @@ def helpers(session: Session) -> list[int]:
     found = []
     for pid in processes_in_namespace(session.namespaces["pid"]):
         try:
-            line = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            arguments = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
         except OSError:
             continue
-        if "preview-helper" in line:
+        # The script runs as `python3 /tmp/bin/preview-helper serve`; the sandbox's own command line names the script too.
+        if arguments[-3:-1] == ["/tmp/bin/preview-helper", "serve"]:
             found.append(pid)
     return found
 

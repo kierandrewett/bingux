@@ -424,10 +424,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bingux-search-wire"
-version = "0.1.0"
-
-[[package]]
 name = "bingux-shell-hello"
 version = "0.1.0"
 dependencies = [
@@ -483,7 +479,6 @@ dependencies = [
  "base64",
  "bingux-config",
  "bingux-files",
- "bingux-search-wire",
  "bingux-shell-host",
  "bingux-ui",
  "gnoblin",
