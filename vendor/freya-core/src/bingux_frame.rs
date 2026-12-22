@@ -70,3 +70,17 @@ pub fn take() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
         std::mem::take(&mut samples.present),
     )
 }
+
+thread_local! {
+    static COMPONENTS: std::cell::RefCell<Vec<(&'static str, Duration)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records how long a component's own render took (Bingux patch: the first pump of a root, taken apart by component).
+pub fn component(name: &'static str, took: Duration) {
+    COMPONENTS.with(|list| list.borrow_mut().push((name, took)));
+}
+
+/// The component render times of this thread since the last call.
+pub fn take_components() -> Vec<(&'static str, Duration)> {
+    COMPONENTS.with(|list| std::mem::take(&mut *list.borrow_mut()))
+}

@@ -80,7 +80,7 @@ pub use crate::popup_windows::place::{
 };
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
-pub use core::prepare_thread;
+pub use core::{prepare_thread, warm_process_caches};
 pub use shared::Shared;
 
 /// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per
@@ -125,6 +125,25 @@ pub fn take_pump_stages() -> PumpStages {
         fonts_ms,
         measure_ms,
     }
+}
+
+/// How long each component's own render took on this thread since the last call, in milliseconds, longest first, with the
+/// components of one type added up: where a first pump goes (a name is the component's type). Recorded while
+/// [`time_frame_stages`] is on.
+pub fn take_component_times() -> Vec<(String, f64, usize)> {
+    let mut sums: std::collections::BTreeMap<&'static str, (f64, usize)> =
+        std::collections::BTreeMap::new();
+    for (name, took) in freya_core::bingux_frame::take_components() {
+        let entry = sums.entry(name).or_default();
+        entry.0 += took.as_secs_f64() * 1000.0;
+        entry.1 += 1;
+    }
+    let mut list: Vec<(String, f64, usize)> = sums
+        .into_iter()
+        .map(|(name, (ms, count))| (name.to_owned(), ms, count))
+        .collect();
+    list.sort_by(|a, b| b.1.total_cmp(&a.1));
+    list
 }
 
 /// Starts timing the stages of every frame of the process (a few clock reads a frame); see [`take_frame_stages`].

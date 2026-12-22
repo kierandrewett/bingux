@@ -40,6 +40,8 @@ struct Running {
     host: Host,
     timer: Option<Timer>,
     prepared: Prepared,
+    /// Warms the process's font manager and localiser off the plugin thread (`embed` builds); dropped, and joined, with the generation.
+    _fonts: Option<crate::worker::Worker>,
 }
 
 thread_local! {
@@ -141,6 +143,23 @@ fn arm(running: &mut Running) {
     }
 }
 
+/// Starts the thread that initialises fontconfig and the localiser for the process, so no turn does (`embed` builds).
+fn warm_fonts() -> Option<crate::worker::Worker> {
+    #[cfg(feature = "embed")]
+    {
+        crate::worker::Worker::spawn(
+            "bingux-fonts",
+            || {},
+            |_| bingux_ui::embed::warm_process_caches(),
+        )
+        .ok()
+    }
+    #[cfg(not(feature = "embed"))]
+    {
+        None
+    }
+}
+
 /// Starts the shell of a native plugin: `build` adds the surfaces, then they appear on every output and the loop runs
 /// until the generation retires, when everything the shell and the plugin hold is dropped ([`on_shutdown`]).
 ///
@@ -168,6 +187,7 @@ where
             host,
             timer: None,
             prepared: Prepared::After(1),
+            _fonts: warm_fonts(),
         })
     });
     RUNNING.with(|running| {
