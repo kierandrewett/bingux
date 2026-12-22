@@ -201,7 +201,7 @@ def test_each_surface_shows_and_answers_real_input(session, installed):
 
     # The OSD: the card the plugin draws on request, at the bottom of the output.
     bottom = region(session, 0.3, 0.6, 0.7, 0.95)
-    session.gnoblinctl("plugin", "call", "osd::show", "audio-volume-high", "Volume", "40", "100")
+    session.gnoblinctl("plugin", "call", "osd::show", "audio-volume-high", "Volume", "0.4", "1.0")
     session.wait_until(lambda: session.settled().changed_fraction(quiet, bottom) > 0.005, 10, "the OSD card to show")
     session.screenshot("installed-osd")
     session.wait_until(lambda: session.settled().changed_fraction(quiet, bottom) < 0.002, 10, "the OSD card to go")
