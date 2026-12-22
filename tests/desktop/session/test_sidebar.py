@@ -9,7 +9,6 @@ strip and a drag inward past 6 px starts a drag, and a release of 150 px or more
 
 Differences from the QML shell that remain, each with its reason:
 
-* The terminal and notes panes are empty until their components exist in bingux-ui.
 * There is no pop-out window: a plugin cannot make one (design/surfaces/sidebar.md, "Pop-out").
 * The dock is not a plugin in this tree yet, so the bar and the OSD stand for the surfaces that keep to the desktop area.
 """
@@ -18,6 +17,7 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 
 import pytest
 from bxdesktop import Session
@@ -283,3 +283,88 @@ def test_a_task_is_added_checked_and_kept_in_the_file(start):
     # The first row is 48 px high below the field's row and the divider and gap: a click on its text checks it.
     session.click(left + 16 + 120, 40 + 44 + 8 + 1 + 8 + 24)
     session.wait_until(lambda: '\\"done\\":true' in tasks_file(session), 10, "the task to be checked")
+
+
+PANEL_LEFT = WIDTH - 576
+# The viewport: 8 px under the 32 px header, 16 px from the panel's sides.
+VIEW = (PANEL_LEFT + 16, BAR_HEIGHT + 8, WIDTH - 16, HEIGHT - 8)
+
+
+def show(session: Session, panel: str) -> None:
+    call(session, "open")
+    wait_open(session, True, "the sidebar to open")
+    call(session, "select", panel)
+    session.wait_until(lambda: status(session)["contentType"] == panel, 5, f"the {panel} panel")
+    settle(session)
+    time.sleep(0.8)
+
+
+def home_file(session: Session, name: str) -> Path:
+    return session.root / "home" / name
+
+
+def test_the_terminal_runs_the_shell_and_keeps_it_while_hidden(start):
+    session = start()
+    show(session, "terminal")
+    # A click in the terminal focuses it, as in the QML; what is typed goes to the shell.
+    session.click(PANEL_LEFT + 200, 200)
+    session.type("touch $HOME/typed-in-the-terminal\n")
+    session.wait_until(lambda: home_file(session, "typed-in-the-terminal").exists(), 20, "the shell to run the command")
+    # The shell keeps running while another panel shows and while the sidebar is closed.
+    session.type("sleep 3; touch $HOME/ran-while-hidden\n")
+    time.sleep(0.5)
+    call(session, "select", "tasks")
+    call(session, "hide")
+    wait_open(session, False, "the sidebar to close")
+    session.wait_until(lambda: home_file(session, "ran-while-hidden").exists(), 20, "the hidden shell to finish")
+
+
+def test_the_note_is_typed_and_kept_in_the_file(start):
+    session = start()
+    show(session, "notes")
+    session.click(PANEL_LEFT + 200, 200)
+    session.type("a note typed into the sidebar")
+    path = session.root / "home" / ".config" / "bingux" / "sidebar-notes.ini"
+    session.wait_until(
+        lambda: path.exists() and "a note typed into the sidebar" in path.read_text(),
+        10,
+        "the note to be written",
+    )
+
+
+def region_ink(session: Session, box=VIEW):
+    return session.capture().content_box(box, pad=0)
+
+
+def test_the_system_panel_shows_its_tabs_and_changes_page(start):
+    session = start()
+    show(session, "monitor")
+    assert region_ink(session) is not None, "the System panel draws something"
+    before = session.capture().region(VIEW).copy()
+    # The three tabs share the viewport's width, 32 px high at its top: the second is Processes.
+    third = (VIEW[2] - VIEW[0]) / 3
+    session.click(int(VIEW[0] + third * 1.5), VIEW[1] + 16)
+    time.sleep(1.0)
+    after = session.capture().region(VIEW)
+    assert (before != after).any(), "the page changed"
+
+
+def test_the_calendar_panel_shows_the_month_and_pages_it(start):
+    session = start()
+    show(session, "calendar")
+    assert region_ink(session) is not None, "the Calendar panel draws something"
+    before = session.capture().region(VIEW).copy()
+    # The heading's button opens the calendar application; the month card's next arrow is on its title row.
+    session.click(VIEW[2] - 8 - 24, VIEW[1] + 8 + 49 + 12 + 12 + 16)
+    time.sleep(1.0)
+    after = session.capture().region(VIEW)
+    assert (before != after).any(), "the month changed"
+
+
+def test_the_media_panel_with_no_player_says_so(start):
+    session = start()
+    show(session, "media")
+    box = region_ink(session)
+    assert box is not None, "the Media panel draws its message"
+    middle = (VIEW[0] + VIEW[2]) / 2
+    assert abs((box[0] + box[2]) / 2 - middle) <= 8, f"the message is centred in the panel: {box}"

@@ -158,6 +158,9 @@ pub struct Plan {
 pub trait Notify {
     /// The insets the sidebar leaves the other surfaces changed (`bingux.sidebar.inset`).
     fn insets(&self, connector: &str, insets: Insets, corner: u32);
+    /// A panel was shown for the first time while the sidebar was open, so its body is made from now on: the place to start what
+    /// the panel reads.
+    fn loaded(&self, _panel: Panel) {}
 }
 
 /// What the sidebar asks of the cards that hang from it.
@@ -497,6 +500,7 @@ impl Core {
             let mut face = self.face.get();
             face.loaded.push(panel);
             self.write_face(face);
+            self.notify.loaded(panel);
         }
     }
 

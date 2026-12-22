@@ -26,9 +26,14 @@ const VIEW_EDGE: f32 = GAP as f32;
 
 /// What each panel shows: its body, or nothing while it has none.
 pub trait Bodies {
-    /// The body of `panel`, made when it is first shown. `None`: the slot stays empty (the terminal and the notes wait for
-    /// their components).
-    fn body(&self, panel: Panel, actions: &SharedActions) -> Option<Element>;
+    /// The body of `panel`, made when it is first shown. `None`: the slot stays empty.
+    fn body(&self, panel: Panel, actions: &SharedActions, face: &Face) -> Option<Element>;
+
+    /// `panel` was shown for the first time: what its body reads starts now.
+    fn loaded(&self, _panel: Panel) {}
+
+    /// Takes what the workers of the bodies made: called by the host at the start of a turn a worker asked for.
+    fn drain(&self) {}
 }
 
 /// What the panel's tree is made from.
@@ -183,7 +188,7 @@ fn viewport(ctx: &Ctx, face: &Face) -> Element {
         if !face.loaded.contains(&panel) {
             continue;
         }
-        let Some(body) = ctx.inner.bodies.body(panel, &ctx.inner.actions) else {
+        let Some(body) = ctx.inner.bodies.body(panel, &ctx.inner.actions, face) else {
             continue;
         };
         let shown = face.content == Some(panel);

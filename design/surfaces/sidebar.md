@@ -86,12 +86,31 @@ docked. Options for the owner:
 
 ## Panels
 
-The terminal and notes panes need components that bingux-ui does not have yet (another change builds them): their slots exist and show
-nothing until the components land. The Tasks panel is wired (`tasks.rs`): the list is `sidebar-tasks.ini`'s `items` (a JSON array of `{text, done}`; an entry that is not one
-is dropped on load), written off the plugin's thread; a row is 48 px or more with the 18 px check, the text and a delete button while
-the pointer is over it; the footer says "All done" or "N remaining"; an empty list shows "No tasks". The monitor, calendar and media
-panes are not wired yet: the monitor and calendar bodies live only in the top-bar plugin and must first move to a shared place, and the
-media pane needs a player feed.
+Every panel is drawn through bingux-ui and made by `bodies.rs` the first time it is shown while the sidebar is open.
+
+| Panel    | Made from                                                                                                                                     | Keeps                                                                                                                                                                                         |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terminal | `bingux_ui::terminal` (the `terminal` feature is on for this plugin only): `$SHELL` in the home directory, accessible name "Sidebar terminal" | the shell runs while the panel is hidden or the sidebar is closed                                                                                                                             |
+| Notes    | `bingux_ui::rich_editor`: placeholder "Write a note… Type / for commands"                                                                     | `sidebar-notes.ini` `note` (Markdown), the newest text written off the plugin's thread                                                                                                        |
+| System   | the metrics popup's performance page (`bingux-shell-panes`, shared with the top bar), filling the panel                                       | `sidebar-system.ini` `range` (`1m` or `5m`)                                                                                                                                                   |
+| Calendar | the calendar popup's body (`bingux-shell-panes`) in a scrolling box, 8 px from the viewport's sides                                           | nothing                                                                                                                                                                                       |
+| Media    | `media.rs`: one card for each player of Gnoblin's `media` service (art, title, artist, seek bar, transport), or "Nothing is playing"          | nothing                                                                                                                                                                                       |
+| Tasks    | `tasks.rs`: `sidebar-tasks.ini`'s `items` (a JSON array of `{text, done}`; an entry that is not one is dropped on load)                       | the list; a row is 48 px or more with the 18 px check, the text and a delete button while the pointer is over it; the footer says "All done" or "N remaining"; an empty list shows "No tasks" |
+
+The terminal and the note take the keyboard when the sidebar opens with them on show and when they are chosen (`focusContent`);
+a click in either focuses it as well.
+
+**Shared monitor and calendar.** The views, the model they read and the workers that feed them (the metrics feed, the calendar
+service, the service lister, the process helper) are one crate, `shell/panes`; the top bar's popups and this plugin each make a
+`Desk` of their own and answer the views' `Actions` with the surfaces they have (a popup to resize there, nothing to resize
+here). The sidebar's desk starts when the System or Calendar panel is first shown, so a sidebar that never shows them reads
+nothing. The QML shared one metrics feed between the bar and the sidebar; two plugins cannot share a process-local feed, so each
+reads the same socket. What differs from the QML: the sidebar shows no tooltip card, so a table row's tooltip is not shown, and the
+monitor is the popup's page rather than a `compact` flavour of it.
+
+**Media.** The service is read every second, which is also what moves the seek bar. A cover is drawn when the player names a
+`file://` path; any other cover (an address) shows the fallback glyph. The art does not expand or cross-fade, and the skip buttons
+seek ten seconds for a track longer than ten minutes (the QML's other tests for a video player are not ported).
 
 Each panel's content is made the first time it is shown while the sidebar is open and then kept: closing, switching and
 popping out keep the note being typed, the task draft and the running shell (`docs/sidebar-loading.md`, `:140-161`).

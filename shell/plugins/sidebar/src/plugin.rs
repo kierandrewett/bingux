@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, menu_look, menu_tokens};
 use bingux_shell_host::{
-    Anchor, Attach, Band, Blur, Content, Handle, Hooks, Insets as HostInsets, Look, Margin,
-    Outputs, PopupId, PopupMotion, PopupSpec, Rect, Shell, Size, Stage, SurfaceSpec,
+    Anchor, Attach, Band, Blur, Content, Handle, Hooks, Insets as HostInsets, LateWaker, Look,
+    Margin, Outputs, PopupId, PopupMotion, PopupSpec, Rect, Shell, Size, Stage, SurfaceSpec,
 };
 use bingux_ui::desktop::AnchorRect;
 use bingux_ui::embed::view::IntoElement;
@@ -19,6 +19,7 @@ use bingux_ui::embed::{Appearance, Shared};
 use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::art::ArtContent;
+use crate::bodies::PaneBodies;
 use crate::content::{PanelContent, PointerContent, output_rect};
 use crate::core::{Cards, Core, Notify, Part, Setup};
 use crate::face::{Actions, Face, SharedActions};
@@ -122,9 +123,17 @@ impl Actions for UiActions {
 /// The insets and corner join go out as `bingux.sidebar.inset`.
 struct Events {
     g: Gnoblin,
+    /// What the panels show, once it is made (it needs the controller's task list, which needs these events).
+    bodies: RefCell<Option<Rc<dyn Bodies>>>,
 }
 
 impl Notify for Events {
+    fn loaded(&self, panel: Panel) {
+        if let Some(bodies) = self.bodies.borrow().as_ref() {
+            bodies.loaded(panel);
+        }
+    }
+
     fn insets(&self, connector: &str, insets: Insets, corner: u32) {
         let args = bingux_shell_host::inset::args(connector, host_insets(insets, corner));
         if let Err(error) = self.g.emit_event(bingux_shell_host::inset::EVENT, &args) {
@@ -215,6 +224,7 @@ impl Cards for MenuCards {
         let (core_close, open_close) = (self.core.clone(), Rc::clone(&self.open));
         spec.hooks = Hooks {
             on_open: None,
+            on_keyboard: None,
             on_dismiss: Some(Rc::new(move || Self::forgotten(&core, &open))),
             on_close: Some(Rc::new(move || Self::forgotten(&core_close, &open_close))),
         };
@@ -549,10 +559,7 @@ fn reduced_motion() -> bool {
 /// # Errors
 ///
 /// A subscription to the compositor was refused.
-pub fn run(
-    g: &Gnoblin,
-    bodies: impl FnOnce(bingux_ui::embed::Shared<crate::tasks::Tasks>) -> Rc<dyn Bodies>,
-) -> gnoblin::Result<()> {
+pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let prefs = Prefs::load().unwrap_or_default();
     let mut saved = Saved::load(&saved::file());
     // The window the QML popped the sidebar out into does not exist here: it is docked.
@@ -567,16 +574,21 @@ pub fn run(
             return Ok(());
         }
     };
+    let events = Rc::new(Events {
+        g: g.clone(),
+        bodies: RefCell::new(None),
+    });
+    let wake = LateWaker::new();
     let core = Rc::new(RefCell::new(Core::new(Setup {
         prefs,
         saved,
         reduced: reduced_motion(),
-        store,
+        store: Rc::clone(&store),
         tasks: {
             let base = crate::ini::Ini::load(&crate::tasks::file());
             (crate::tasks::Tasks::from_ini(&base), base)
         },
-        notify: Rc::new(Events { g: g.clone() }),
+        notify: events.clone(),
         now: Instant::now(),
     })));
     let sidebar = Rc::new(Sidebar {
@@ -585,9 +597,22 @@ pub fn run(
     bingux_shell_host::on_shutdown(|| {
         ACTIVE.with(|active| active.borrow_mut().take());
     });
-    let bodies = bodies(core.borrow().tasks.clone());
+    let bodies: Rc<dyn Bodies> = Rc::new(PaneBodies::new(
+        g,
+        wake.clone(),
+        store,
+        core.borrow().tasks.clone(),
+    ));
+    *events.bodies.borrow_mut() = Some(Rc::clone(&bodies));
     let installing = Rc::clone(&core);
-    bingux_shell_host::start(g, move |shell| install(shell, &installing, bodies))?;
+    bingux_shell_host::start(g, move |shell| {
+        shell.bind(&wake);
+        let drained = Rc::clone(&bodies);
+        shell.on_wake(move || drained.drain());
+        install(shell, &installing, bodies);
+        // Whatever the workers made before the shell existed.
+        wake.wake();
+    })?;
     ACTIVE.with(|active| *active.borrow_mut() = Some(sidebar));
     export(g)?;
     subscribe(g)
