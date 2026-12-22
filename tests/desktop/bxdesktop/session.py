@@ -11,7 +11,7 @@ What starts, in order, inside one bubblewrap sandbox (`sandbox.py`):
 2. `gnoblin --config config.kdl` on its headless backend (`GNOBLIN_BACKEND=headless`): virtual outputs with no window and
    no hardware, whose pictures `grim` reads through `wlr-screencopy`. The compositor draws with the software renderer
    unless the config names another (`SessionConfig.renderer`). `config.kdl` is written by `kdl.py` from what the test
-   asks for: the plugins that run, a program plugin's file, and nothing else. There is no `init.lua` and no Mutter.
+   asks for: the plugins that run, a plugin library's file, and nothing else. There is no `init.lua` and no Mutter.
 3. what the config starts: for `desktop="quickshell"` the autostart entries the QML shell needs (the wallpaper, the shell
    and the popouts from `shell/bingux`); for `desktop="plugins"` the Gnoblin plugins of the test, which are the shell;
 4. `bingux-statusd` (CPU/RAM, network, notifications), when it is built and the QML shell runs;

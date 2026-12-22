@@ -1,6 +1,6 @@
 [package]
 name = "bingux-shell-notifications"
-description = "The notification toasts, the history centre and the notification server role of the Bingux shell, as a Gnoblin program plugin."
+description = "The notification toasts, the history centre and the notification server role of the Bingux shell, as a native Gnoblin plugin."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,10 +10,7 @@ publish = false
 [lib]
 name = "bingux_shell_notifications"
 path = "src/lib.rs"
-
-[[bin]]
-name = "bingux-shell-notifications"
-path = "src/main.rs"
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bingux-shell-host = { path = "../../host", features = ["embed"] }

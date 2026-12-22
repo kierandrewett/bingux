@@ -92,6 +92,41 @@ pub struct FrameStages {
     pub compare_ms: Vec<f64>,
 }
 
+/// How long the passes of a pump took since the last [`take_pump_stages`], in milliseconds, on this thread: running the components and
+/// diffing the tree (`build`), applying what changed to the layout tree (`apply`), catching up with fonts that arrived (`fonts`), and
+/// laying out and measuring (`measure`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PumpStages {
+    pub build_ms: f64,
+    pub apply_ms: f64,
+    pub fonts_ms: f64,
+    pub measure_ms: f64,
+}
+
+thread_local! {
+    static PUMP: std::cell::Cell<[f64; 4]> = const { std::cell::Cell::new([0.0; 4]) };
+}
+
+/// Adds the time since `began` to pass `index` of the pump.
+pub(crate) fn pump_stage(index: usize, began: Instant) {
+    PUMP.with(|stages| {
+        let mut now = stages.get();
+        now[index] += began.elapsed().as_secs_f64() * 1000.0;
+        stages.set(now);
+    });
+}
+
+/// The pump pass times of this thread since the last call.
+pub fn take_pump_stages() -> PumpStages {
+    let [build_ms, apply_ms, fonts_ms, measure_ms] = PUMP.with(|stages| stages.replace([0.0; 4]));
+    PumpStages {
+        build_ms,
+        apply_ms,
+        fonts_ms,
+        measure_ms,
+    }
+}
+
 /// Starts timing the stages of every frame of the process (a few clock reads a frame); see [`take_frame_stages`].
 pub fn time_frame_stages() {
     freya_core::bingux_frame::enable();

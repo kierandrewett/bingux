@@ -1,6 +1,6 @@
 //! The switcher: a session over the windows and the strip that shows it.
 //!
-//! The key plugin says what the keys did ([`bingux_switcher_wire`]); this file turns that into a [`Session`] and, once the strip
+//! The keys ([`crate::chords`]) say what they did; this file turns that into a [`Session`] and, once the strip
 //! is due, a card of the host (a popup) over an outside-click catcher, with a live picture of each window in it
 //! ([`bingux_shell_host::WindowView`]). Everything the compositor is asked goes through [`Desktop`], so the contract tests run
 //! the same code against a fake.

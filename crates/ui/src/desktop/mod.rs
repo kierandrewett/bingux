@@ -46,6 +46,7 @@ mod search_input;
 mod search_preview;
 mod search_row;
 mod slider;
+mod spinner;
 mod state_message;
 mod status;
 mod switcher;
@@ -97,6 +98,7 @@ pub use search_row::{
     CARD_INSET, EDGE_INSET, PREVIEW_RESERVE, RowIcon, RowKind, RowPreview, SearchRow, search_row,
 };
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
+pub use spinner::{DeskSpinner, desk_spinner};
 pub use state_message::{STATE_MESSAGE_INSET, StateMessage, StateTone, state_message};
 pub use status::{
     ActivityIndicator, NotificationBadge, StatusIndicator, activity_indicator,

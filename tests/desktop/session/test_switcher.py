@@ -1,6 +1,6 @@
 """The window switcher in a real Gnoblin session (design/surfaces/switcher.md).
 
-Each test starts its own headless Gnoblin with the switcher's two plugins (the native key plugin and the program plugin) and
+Each test starts its own headless Gnoblin with the switcher plugin (a native plugin: its input filter owns the chords) and
 three terminals that fill their windows with one colour each, so a picture of a window in the strip is told from the others by
 its colour alone. Gnoblin's bundled `window-switcher`, `window-menu` and `alerts` are switched off in `config.kdl`: two of each
 would answer one chord. Input is real: a virtual keyboard that holds Alt between commands (`tests/lib/virtual-keyboard.c`) and
@@ -23,7 +23,7 @@ import time
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -48,21 +48,20 @@ done
 
 @pytest.fixture
 def binaries(plugin_stack):
-    program = plugin_stack.shell_binary("bingux-shell-switcher")
-    keys = plugin_stack.shell_library("bingux_switcher_keys")
-    if program is None or keys is None:
+    plugin = plugin_stack.shell_plugin("bingux-shell-switcher")
+    if plugin is None:
         pytest.skip(
-            "the switcher is not built: `cargo build --manifest-path shell/Cargo.toml -p bingux-shell-switcher` and"
-            " `cargo build --manifest-path shell/native/switcher-keys/Cargo.toml` with one CARGO_TARGET_DIR, then BINGUX_SHELL_TARGET"
+            "the switcher is not built: `cargo build --manifest-path shell/Cargo.toml -p bingux-shell-switcher` with a"
+            " CARGO_TARGET_DIR, then BINGUX_SHELL_TARGET"
         )
-    return program, keys
+    return plugin
 
 
 @pytest.fixture
 def start(request, plugin_stack, artifact_root, binaries):
     """A function that starts a session with the switcher and the given terminals; every session it made is stopped afterwards."""
     sessions: list[Session] = []
-    program, keys = binaries
+    plugin = binaries
 
     def start(
         windows: tuple[str, ...] = ("red", "green", "blue"),
@@ -76,8 +75,7 @@ def start(request, plugin_stack, artifact_root, binaries):
                 Block("window-switcher", switch=False),
                 Block("window-menu", switch=False),
                 Block("alerts", switch=False),
-                program_plugin("switcher-keys", keys),
-                program_plugin("switcher", program),
+                native_plugin("switcher", plugin),
             ),
         )
         label = f"switcher-{request.node.name}{name}"
@@ -95,9 +93,9 @@ def start(request, plugin_stack, artifact_root, binaries):
         sessions.append(session)
         session.start()
         session.wait_until(
-            lambda: all(plugin_state(session, plugin) == "running" for plugin in ("switcher", "switcher-keys")),
+            lambda: plugin_state(session, "switcher") == "running",
             30,
-            "the switcher's plugins to run",
+            "the switcher plugin to run",
         )
         loop = session.root / "tmp" / "bin" / "colour-loop"
         loop.write_text(COLOUR_LOOP)
@@ -141,7 +139,7 @@ def focused(session: Session) -> str | None:
 
 
 def status(session: Session) -> dict:
-    """`switcher::status` of the program plugin: JSON with `active`, `shown`, `selected` and `windows`."""
+    """`switcher::status` of the plugin: JSON with `active`, `shown`, `selected` and `windows`."""
     answer = session.gnoblinctl("--json", "plugin", "call", "switcher::status").strip()
 
     def find(value):
@@ -325,8 +323,8 @@ def open_strip(session: Session, name: str, backwards: bool = False):
 # ---- the two risky paths ----------------------------------------------------------------------------------------------------
 
 
-def test_the_key_plugins_events_reach_the_program_plugin(start):
-    """Alt+Tab, through the native plugin's input filter and its plugin events, opens a session in the program plugin."""
+def test_alt_tab_through_the_input_filter_opens_a_session(start):
+    """Alt+Tab, bound by the plugin and followed by its input filter, opens a session."""
     session = start()
     assert focused(session) == "blue"
     assert status(session)["active"] is False

@@ -103,6 +103,12 @@ pub fn start(waker: Waker) {
     RUNNING.with(|running| *running.borrow_mut() = Some(follow));
 }
 
+/// Ends the plugin thread's follower: its listeners and its reader thread go with it.
+pub fn stop() {
+    RUNNING.with(|running| running.borrow_mut().take());
+    MAILBOX.with(|slot| slot.borrow_mut().take());
+}
+
 /// [`start`] over `source`.
 pub fn start_with(waker: Waker, source: Source) -> Follow {
     let mailbox = Arc::new(Mailbox::default());

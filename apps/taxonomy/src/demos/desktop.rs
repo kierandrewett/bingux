@@ -875,6 +875,17 @@ pub const STATUS_INDICATOR: &[Spec] = &[Spec::live("Shown and hidden", || {
     ]))
 })];
 
+pub const DESK_SPINNER: &[Spec] = &[Spec::live("Sizes and inks", || {
+    on_stage(card(vec![
+        hstack(S4)
+            .tw(&use_tokens(), &[items(Align::Center)])
+            .child(desk_spinner().size(16.0))
+            .child(desk_spinner())
+            .child(desk_spinner().size(40.0).ink(DeskPaint::Text))
+            .into_element(),
+    ]))
+})];
+
 pub const NOTIFICATION_BADGE: &[Spec] = &[Spec::live("Counts and the archive pulse", || {
     let mut count = use_state(|| 4_i64);
     let mut pulse = use_state(|| 0_u64);

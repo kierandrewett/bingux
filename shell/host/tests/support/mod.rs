@@ -700,8 +700,13 @@ impl Rig {
         let stage = Fake::new(outputs, kinds);
         let comp = stage.comp.clone();
         let logs = Rc::clone(&stage.logs);
+        let mut shell = Shell::new(stage);
+        // The fake compositor and the test contents are slower than a plugin's own, and the tests run on busy machines: the
+        // budgets are for the tests of the budget (`a_turn_that_spends_more_cpu_than_its_budget...`), which set their own.
+        shell.set_turn_budget(Duration::from_secs(60));
+        shell.set_write_budget(1.0e6);
         Self {
-            shell: Shell::new(stage),
+            shell,
             comp,
             logs,
             now: Instant::now(),

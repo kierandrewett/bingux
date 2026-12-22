@@ -18,13 +18,13 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import SessionConfig, program_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 
 def start(stack, out: Path, renderer: str, pictures: dict[str, Path], scale: float, name: str) -> Session:
-    binary = stack.shell_binary("bingux-shell-wallpaper")
-    config = SessionConfig(renderer=renderer, plugins=(program_plugin("wallpaper", binary),))
+    binary = stack.shell_plugin("bingux-shell-wallpaper")
+    config = SessionConfig(renderer=renderer, plugins=(native_plugin("wallpaper", binary),))
     files = {f"Pictures/{key}": path.read_bytes() for key, path in pictures.items()}
     session = Session(
         stack, out / f"session-{name}", name=name, desktop="plugins", config=config, services=(), home_files=files

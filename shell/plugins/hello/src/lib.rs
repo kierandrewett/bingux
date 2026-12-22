@@ -1,4 +1,4 @@
-//! `hello`: a program plugin that exists to test `bingux-shell-host` in real sessions.
+//! `hello`: a native plugin that exists to test `bingux-shell-host` in real sessions.
 //!
 //! It shows a bar along the top of every output with one menu button and a small swatch in the accent colour, drawn by
 //! bingux-ui. Both follow the desktop's colour scheme and accent as they change. Clicking the button opens its
@@ -7,7 +7,7 @@
 //!
 //! ```kdl
 //! hello {
-//!     path "/path/to/bingux-shell-hello"
+//!     path "/path/to/libbingux_shell_hello.so"
 //!     bar-height 32      // logical pixels, default 32
 //!     menu-items 8       // rows in the menu, default 8
 //!     menu-wide true     // long labels, so the card is wide (for measuring big popups)
@@ -20,6 +20,9 @@
 //! with `frame_events`) logs how long after the last write it was told, as `hello-probe: shown ...`. The second number
 //! is the time to the first frame the compositor presented after the write, which is the picture's if the write was the
 //! only change.
+//!
+//! Two exports exist for the tests of panic containment: `hello::panic` panics in a callback, and `hello::panic-in-render` makes
+//! the next render of a surface panic in the middle of a turn of the shell.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,7 +34,7 @@ use bingux_shell_host::{
     Look, PopupMotion, Rgba, Shadow, Size, SurfaceSpec, Waker,
 };
 use bingux_ui::embed::Appearance;
-use gnoblin::{Gnoblin, LogLevel, Poster};
+use gnoblin::{Gnoblin, LogLevel, Poster, Val};
 
 /// The bar's height in logical pixels.
 const BAR_HEIGHT: u32 = 32;
@@ -93,6 +96,8 @@ struct Written {
 thread_local! {
     static WRITTEN: RefCell<Option<Written>> = const { RefCell::new(None) };
     static PROBE: Cell<bool> = const { Cell::new(false) };
+    /// Set by `hello::panic-in-render`: the next render of the bar or a popup panics, once.
+    static PANIC_NEXT: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A content that times its inner content's renders when `probe` is on, and passes everything else through.
@@ -121,6 +126,10 @@ impl Content for Probed {
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
+        assert!(
+            !PANIC_NEXT.replace(false),
+            "hello: a panic in a render, asked for by hello::panic-in-render"
+        );
         let started = Instant::now();
         let damage = self.inner.render(frame);
         let took = started.elapsed();
@@ -235,6 +244,15 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
     if probe {
         bingux_ui::embed::time_frame_stages();
     }
+    // What the tests of containment use: a panic in a plugin callback and a panic in the middle of a turn of the shell.
+    g.host()
+        .export("hello::panic", |_| -> gnoblin::Result<Val> {
+            panic!("hello: a panic in a callback, asked for by hello::panic")
+        })?;
+    g.host().export("hello::panic-in-render", |_| {
+        PANIC_NEXT.set(true);
+        Ok(Val::Bool(true))
+    })?;
     let poster = g.host().poster();
     if probe {
         for output in g.host().outputs()? {

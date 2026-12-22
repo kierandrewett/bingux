@@ -2,7 +2,7 @@
 //!
 //! ```kdl
 //! osd {
-//!     path "/path/to/bingux-shell-osd"
+//!     path "/path/to/libbingux_shell_osd.so"
 //!     dock-clearance 104   // logical pixels from the bottom edge to the top of the dock, default 104
 //! }
 //! ```
@@ -200,4 +200,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         ),
     }
     Ok(())
+}
+
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+#[gnoblin::main]
+fn entry(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
+    run(g)
 }

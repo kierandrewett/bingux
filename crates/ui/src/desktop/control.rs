@@ -113,6 +113,7 @@ pub struct DeskButton {
     auto_focus: bool,
     compact: bool,
     height: Option<f32>,
+    short: bool,
     padding: Space,
     wrap_to: Option<f32>,
     on_press: EventHandler<()>,
@@ -131,6 +132,7 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         auto_focus: false,
         compact: false,
         height: None,
+        short: false,
         padding: space::PAD,
         wrap_to: None,
         on_press: on_press.into(),
@@ -189,6 +191,12 @@ impl DeskButton {
     /// pane's "Previous" and "Next" set 28).
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
+        self
+    }
+
+    /// 32 px high, not 36, with the radius of any button (`implicitHeight: 32`, as the calendar's header sets on its two buttons).
+    pub fn short(mut self) -> Self {
+        self.short = true;
         self
     }
 
@@ -318,6 +326,8 @@ impl Component for DeskButton {
                     &tokens,
                     &[h(if self.compact {
                         Dim::Box7
+                    } else if self.short {
+                        Dim::Box8
                     } else {
                         Dim::Control
                     })],

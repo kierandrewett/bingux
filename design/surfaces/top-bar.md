@@ -148,7 +148,6 @@ Not done: parity, QML removal. The calendar, the metrics popup, the keyboard lay
   Tailscale draws the QML's built-in glyph (a stem, a bar and three dots in the accent).
   The agenda's states (loading, could not load, no calendar connected, no events) are the compact `StateMessage` the popup
   uses (`emptyAgenda`): a 16 px glyph, or a spinner while loading, left of left-aligned text, the whole block centred in the
-  144 px card with 12 px kept to its edge. A neutral title is muted and a danger one is the text ink. The spinner is bingux-ui's
-  (a comet in the muted ink, one turn in a second); the QML's is a ring with a half arc that turns in 850 ms. The stacked,
+  144 px card with 12 px kept to its edge. A neutral title is muted and a danger one is the text ink. The spinner is bingux-ui's `desk_spinner` (`PreviewSpinner.qml`: a 2 px ring at 20 % of the muted ink with a half arc in the full ink, turning once in 850 ms, 16 px here). The stacked,
   centred treatment is the sidebar's and is not drawn here.
 - **Free cards** (tooltips) sit in a layer that takes no pointer, so the bar keeps its hover while a tooltip is up.

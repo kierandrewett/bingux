@@ -33,9 +33,6 @@ use crate::stage::{Nid, OutputInfo, Rgba};
 /// How many units of the compositor's scroll value are one wheel notch (libinput's 15 per click).
 const SCROLL_PER_NOTCH: f64 = 15.0;
 
-/// How long a new root is given to get its icons and fonts into frame one.
-const SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
-
 /// How long a popup root is kept after its menu closed, for the next time the menu opens.
 const KEEP: Duration = Duration::from_secs(60);
 
@@ -159,8 +156,9 @@ pub struct EmbedContent {
 }
 
 impl EmbedContent {
-    /// A root of `app` at `size` logical pixels and `scale`. Reads the interface font the first time in a process, and waits
-    /// a moment for what a first frame needs: call it at start-up, not in a frame.
+    /// A root of `app` at `size` logical pixels and `scale`. Reads the interface font the first time in a process. It returns
+    /// at once: every native plugin shares one thread, so nothing here may sleep. What a first frame waits for (icons rasterised
+    /// on a worker, a font load) arrives later and wakes the shell through the content's waker, which paints the next frame.
     pub fn new<E: bingux_ui::embed::view::IntoElement>(
         app: impl Fn() -> E + 'static,
         size: (f32, f32),
@@ -169,8 +167,7 @@ impl EmbedContent {
     ) -> Self {
         let seen = follow::generation();
         let appearance = follow::overlay(appearance);
-        let mut root = EmbedRoot::new(app, size, scale, appearance.clone());
-        root.settle(SETTLE);
+        let root = EmbedRoot::new(app, size, scale, appearance.clone());
         let mut content = Self::from_root(root);
         content.appearance = Some(appearance);
         content.seen = seen;
@@ -822,6 +819,35 @@ mod tests {
         };
         let request = menu_at((1000.0, 300.0), SAFE_ROOM, slide);
         assert_eq!(card(&request), (796.0, 301.0));
+    }
+
+    /// A root whose tree never goes quiet (a spinner turns for ever) is made without sleeping: every native plugin shares one
+    /// thread, so a plugin that waited for its first frame to settle would hold up the turns of all the others. It used to wait
+    /// 200 ms.
+    #[test]
+    fn making_a_root_that_never_goes_quiet_does_not_sleep_the_plugin_thread() {
+        use bingux_ui::embed::view::{ChildrenExt, rect};
+        use bingux_ui::prelude::{SpinnerSize, spinner};
+        // The first root of a process reads the interface font: that is a cold cost, not the wait this test is about.
+        drop(EmbedContent::new(
+            rect,
+            (10.0, 10.0),
+            1.0,
+            Appearance::default(),
+        ));
+        let started = std::time::Instant::now();
+        let content = EmbedContent::new(
+            || rect().child(spinner(SpinnerSize::Large)),
+            (200.0, 100.0),
+            1.0,
+            Appearance::default(),
+        );
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(100),
+            "a root was made in {took:?}: it must not wait for a first frame to settle"
+        );
+        drop(content);
     }
 
     /// The buttons a root heard, by the name freya gives them.

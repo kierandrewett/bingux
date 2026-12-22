@@ -1,7 +1,7 @@
 """A surface that appears under a pointer that is already there takes input.
 
 A session starts with no shell plugin and the pointer is put where the `hello` plugin's menu button will be. The plugin is
-then switched on, as it is when a shell plugin starts at login or starts again after a crash, and its bar is drawn under
+then switched on, as it is when a shell plugin starts at login or starts again after a reload, and its bar is drawn under
 the pointer. The pointer moves a little and clicks, and the menu opens: the node hears the motion, the press and the
 release. What it does not hear is an enter: Gnoblin does not send one to a node that appeared under a still pointer, so
 nothing may wait for one.
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -28,13 +28,13 @@ def drawn(session: Session) -> bool:
 
 
 def test_a_bar_that_appears_under_the_pointer_takes_the_click(request, plugin_stack, artifact_root):
-    hello = plugin_stack.shell_binary("bingux-shell-hello")
+    hello = plugin_stack.shell_plugin("bingux-shell-hello")
     if hello is None:
         pytest.skip("bingux-shell-hello is not built: `cargo build --manifest-path shell/Cargo.toml`")
     renderer = request.config.getoption("--renderer")
     without = SessionConfig(renderer=renderer, plugins=(Block("safe-areas", switch=True),))
     with_bar = SessionConfig(
-        renderer=renderer, plugins=(Block("safe-areas", switch=True), program_plugin("hello", hello))
+        renderer=renderer, plugins=(Block("safe-areas", switch=True), native_plugin("hello", hello))
     )
     session = Session(
         plugin_stack,
