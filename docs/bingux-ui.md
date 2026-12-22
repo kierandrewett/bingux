@@ -4675,10 +4675,12 @@ Four rules hold for all of them:
   outside stroke, the three shadow layers, whether the compositor blurs under it, the padding and
   the open and close times as plain numbers, for a host that draws corners, strokes and shadows as
   node effects and lets the tree paint a square fill (`ChromeDraw::Host`). A tree that draws it all
-  uses `ChromeDraw::Tree`. The shadow layers are the QML's numbers (`PopupShadow.qml`); the compositor's node shadow draws the same
-  numbers stronger and wider than Qt's `RectangularShadow`, so a host turns each layer into node parameters with
-  `bingux_shell_host::embed::token_shadow` (opacity x 0.55, blur x 0.6, measured against the reference session's shadow), which
-  `chrome_look` uses. A surface takes its shadow from the token through `chrome_look`, never by copying the layers.
+  uses `ChromeDraw::Tree`. The shadow layers are the QML's numbers (`PopupShadow.qml`); Qt's `RectangularShadow` and the compositor's
+  node shadow draw the same numbers differently (Qt casts from a rectangle shrunk by 0.8 x blur and falls off as a squared
+  smoothstep over 2.1 x blur; the node shadow from the rectangle grown by the spread, as a plain smoothstep), so a host turns each
+  layer into node parameters with `bingux_shell_host::embed::token_shadow` (opacity x 0.83, blur x 1.36, spread lowered by
+  0.59 x blur, fitted to Qt's profile and held by a test), which `chrome_look` uses. A surface takes its shadow from the token
+  through `chrome_look`, never by copying the layers.
 
 ### What the components match
 
