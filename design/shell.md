@@ -200,11 +200,18 @@ the numbers do not show. The rules instead:
       font's typefaces, which the plugin thread decoded itself in `prepare_thread` (60 ms). Measurement now uses the labels' own
       families, the typefaces are made on the warm-up thread and only registered by the plugin thread, and a turn that has used
       its 3 ms slice by the time a pane has ticked leaves that pane's first frame to the next turn.
-    - The plugin thread never waits for the warm-up thread. Everything the warm-up makes (the font files and family names, the
-      typefaces) is a `Computed` (`crates/ui/src/computed.rs`): a thread that finds it unmade makes it itself and the first to finish
-      publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took on a loaded
-      machine (the plugin host cut such a post off at its 2 s budget). `prepare_thread` does nothing until the warm-up has
-      ended (Skia's font manager and the FreeType lock are held in it), and a root built before that makes its fonts itself.
+    - The plugin thread never waits for the warm-up thread, and never does its work. Everything the warm-up makes (the font files and
+      family names, the typefaces, fontconfig, the localiser) takes a child process (`fc-list`, `fc-match`) and disk reads, which on a
+      loaded machine with a cold page cache are seconds of waiting (measured: the warm-up thread takes 6 to 9 s of wall time and 0.16 s
+      of CPU there). The host announces the warm-up before it starts it (`bingux_ui::embed::expect_warm_up`), and a root mounted
+      before it ends has built nothing: it draws nothing, asks for no frame, keeps the input it is given, and the end of the warm-up
+      wakes it (`Core::fonts_ready`), when it takes its text engine, builds its tree and replays the input. Where a root used to make
+      the fonts itself on the plugin thread, the compositor struck the callback (`post ran past its 2s budget`: 2.6 to 13.6 s in 12 of
+      12 runs with a cold cache, a loaded disk and four busy loops, none in 12 runs after). `prepare_thread` completes the thread's text
+      engine once the warm-up has ended. A host that never announces a warm-up (an application, a test) has roots that make the fonts
+      themselves. The host logs `shell: the font warm-up took ...` (info) when it took 100 ms of wall time or more, and `shell: slow
+callback` (warn) for any plugin callback that held the thread that long, split into CPU time, time runnable in the run queue
+      (`runnable_wait_us`, the machine's load) and time asleep (`asleep_us`, a wait): only the last is a defect of the code.
     - The wallpaper's whole-picture write (30 ms at 4K) is covered by the tiles and the pacing above, and has its own budget.
       **Reload and shutdown.** Gnoblin never unmaps a retired plugin library (`gnoblin-plugin-host`, `native.rs`, `retire.rs`:
       `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go

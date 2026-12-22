@@ -155,6 +155,9 @@ impl Drop for Muted {
     }
 }
 
+/// How many input events a root that is waiting for the fonts keeps.
+const HELD_EVENTS: usize = 256;
+
 /// How many times a turn runs what its last look at the runner's channel found before it leaves the rest to the
 /// next turn.
 const PARK_ROUNDS: usize = 4;
@@ -176,6 +179,45 @@ static INTERFACE_FACES: crate::computed::Computed<Vec<SharedFace>> =
 
 /// Set when [`warm_process_caches`] has finished: from then on nothing it held can make a thread wait.
 static WARMED: AtomicBool = AtomicBool::new(false);
+
+/// Set by [`expect_warm_up`]: a host has started, or is about to start, [`warm_process_caches`] on a thread of its own.
+static EXPECTED: AtomicBool = AtomicBool::new(false);
+
+/// The wake-ups of the roots that are waiting for the warm-up to end ([`Core::pending`]).
+static WAITING: Mutex<Vec<std::sync::Weak<WakeHook>>> = Mutex::new(Vec::new());
+
+/// Whether the interface fonts are still being made by the warm-up thread: a root mounted now leaves its text engine, and so its
+/// first frame, until the warm-up has ended rather than make the fonts itself.
+fn warm_up_in_flight() -> bool {
+    EXPECTED.load(Ordering::Acquire) && !WARMED.load(Ordering::Acquire)
+}
+
+/// Says that the calling host starts [`warm_process_caches`] on another thread, before it starts it. Until that thread has finished
+/// (or [`abandon_warm_up`] says it will not), a root mounted in this process waits for the fonts instead of making them itself: the
+/// plugin thread serves every plugin of the compositor, and finding the interface font (`fc-list`, reading its files, starting
+/// fontconfig) takes seconds on a loaded machine with a cold cache, all of it a wait for a child process or the disk. The root
+/// mounts at once and draws its first frame in the turn the warm-up ends, which wakes it. A host that never calls this (an
+/// application, a test) has roots that make the fonts themselves, as they always did.
+pub fn expect_warm_up() {
+    EXPECTED.store(true, Ordering::Release);
+}
+
+/// Says that the warm-up [`expect_warm_up`] announced will not run (its thread could not start): roots stop waiting for it.
+pub fn abandon_warm_up() {
+    EXPECTED.store(false, Ordering::Release);
+    wake_waiting();
+}
+
+fn wake_waiting() {
+    let waiting = std::mem::take(
+        &mut *WAITING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for hook in waiting.iter().filter_map(std::sync::Weak::upgrade) {
+        hook.wake_by_ref();
+    }
+}
 
 /// The interface font's typefaces, made once for the whole process from its files. A thread that finds them unmade makes them
 /// itself rather than wait for the warm-up thread (see [`crate::computed`]); [`interface_faces_ready`] says whether it would.
@@ -213,6 +255,8 @@ struct SharedFonts {
     default: Vec<Cow<'static, str>>,
     /// How many of `LOADED_FONTS` the provider has.
     loaded: usize,
+    /// Whether [`SharedFonts::complete`] has run.
+    complete: bool,
 }
 
 thread_local! {
@@ -220,27 +264,47 @@ thread_local! {
 }
 
 impl SharedFonts {
-    fn new() -> Self {
+    /// The collection with nothing in it yet: handles that every core of the thread takes a copy of, and that [`complete`](Self::complete)
+    /// fills in place, so that a root can be mounted before the fonts exist. Costs no fontconfig, no file and no process.
+    fn empty() -> Self {
         let provider = TypefaceFontProvider::new();
         let manager: FontMgr = provider.clone().into();
         let mut collection = FontCollection::new();
-        collection.set_default_font_manager(FontMgr::default(), None);
         collection.set_dynamic_font_manager(manager.clone());
         collection.paragraph_cache_mut().turn_on(true);
-        let mut shared = Self {
+        Self {
             provider,
             manager,
             collection,
-            default: crate::theme::fallback_families(),
+            default: Vec::new(),
             loaded: 0,
-        };
+            complete: false,
+        }
+    }
+
+    /// The fonts as they were made before roots could wait for them: all of it, here, now. A host that runs the warm-up thread
+    /// calls this only once the thread is done, when every part of it is made.
+    fn new() -> Self {
+        let mut shared = Self::empty();
+        shared.complete();
+        shared
+    }
+
+    /// Puts the system font manager, the interface font's typefaces and the label families into the collection.
+    fn complete(&mut self) {
+        if self.complete {
+            return;
+        }
+        self.complete = true;
+        self.collection
+            .set_default_font_manager(FontMgr::default(), None);
+        self.default = crate::theme::fallback_families();
         // The interface font from its files, so every weight is a real instance (see `theme::with_font`); without files Freya
         // looks the family up by name.
         let family = crate::theme::font_family();
         for face in interface_faces() {
-            register_font_typeface(&mut shared.provider, family, face.0.clone());
+            register_font_typeface(&mut self.provider, family, face.0.clone());
         }
-        shared
     }
 
     /// Registers the fonts tasks loaded since the last call.
@@ -274,6 +338,8 @@ struct Fonts {
     default: Vec<Cow<'static, str>>,
     /// How many of `LOADED_FONTS` this core has taken into account.
     loaded: usize,
+    /// Whether the collection was complete when this core took its copy.
+    complete: bool,
 }
 
 /// Makes this thread's shared interface fonts and text engine, if they are not made yet, and says whether they exist now.
@@ -285,7 +351,7 @@ struct Fonts {
 /// has not finished them this does nothing and answers `false`, and a later call finds them (it would otherwise hold the
 /// thread for as long as the decoding takes). Needs no root, and does nothing when the fonts exist.
 pub fn prepare_thread() -> bool {
-    if SHARED_FONTS.with_borrow(Option::is_some) {
+    if SHARED_FONTS.with_borrow(|slot| slot.as_ref().is_some_and(|shared| shared.complete)) {
         return true;
     }
     // While the warm-up thread runs it may hold what building the fonts needs (Skia's font manager starts fontconfig, the first
@@ -294,8 +360,17 @@ pub fn prepare_thread() -> bool {
     if !WARMED.load(Ordering::Acquire) || !interface_faces_ready() {
         return false;
     }
+    complete_shared_fonts()
+}
+
+/// Fills this thread's shared collection, once the process's warm-up is over. False while it is not: the caller leaves what it
+/// was going to do with the fonts to a later turn.
+fn complete_shared_fonts() -> bool {
+    if warm_up_in_flight() {
+        return false;
+    }
     SHARED_FONTS.with_borrow_mut(|slot| {
-        slot.get_or_insert_with(SharedFonts::new);
+        slot.get_or_insert_with(SharedFonts::empty).complete();
     });
     true
 }
@@ -310,6 +385,15 @@ pub fn prepare_thread() -> bool {
 ///
 /// The shell calls it from a thread of its own as soon as a plugin starts; a root made before it ends waits for what it needs.
 pub fn warm_process_caches() {
+    /// Ends the warm-up for the roots that wait for it, even when it unwinds: they then make what is missing themselves.
+    struct Finish;
+    impl Drop for Finish {
+        fn drop(&mut self) {
+            WARMED.store(true, Ordering::Release);
+            wake_waiting();
+        }
+    }
+    let _finish = Finish;
     let _warming = crate::computed::warming();
     // The interface and the monospace families and the interface font's files: each asks fontconfig by running `fc-list` or
     // `fc-match` and waiting for it, the first time in the process, which is whichever thread builds the first root.
@@ -327,7 +411,6 @@ pub fn warm_process_caches() {
     // The messages of the interface language: parsing the catalogue takes milliseconds the first text of a root would wait for.
     crate::i18n::warm();
     warm_text_layout();
-    WARMED.store(true, Ordering::Release);
 }
 
 /// Lays out a paragraph with a font collection of this thread's own and drops it: the first layout of the process loads the
@@ -360,10 +443,15 @@ fn warm_text_layout() {
 }
 
 impl Fonts {
+    /// The thread's text engine: complete when the process's warm-up is over or none runs, and the collection that
+    /// [`Core::fonts_ready`] fills in place when it ends.
     fn new() -> Self {
+        let complete = complete_shared_fonts();
         let (manager, collection, default) = SHARED_FONTS.with_borrow_mut(|slot| {
-            let shared = slot.get_or_insert_with(SharedFonts::new);
-            shared.catch_up();
+            let shared = slot.get_or_insert_with(SharedFonts::empty);
+            if complete {
+                shared.catch_up();
+            }
             (
                 shared.manager.clone(),
                 shared.collection.clone(),
@@ -375,7 +463,19 @@ impl Fonts {
             manager,
             default,
             loaded: LOADED_FONTS.with_borrow(Vec::len),
+            complete,
         }
+    }
+
+    /// Takes the families the shared collection was completed with, after a root was made while it was empty.
+    fn catch_up_complete(&mut self) {
+        SHARED_FONTS.with_borrow_mut(|slot| {
+            if let Some(shared) = slot {
+                shared.catch_up();
+                self.default = shared.default.clone();
+            }
+        });
+        self.loaded = LOADED_FONTS.with_borrow(Vec::len);
     }
 
     /// Takes in the fonts tasks loaded since the last call. True when there were some.
@@ -411,6 +511,11 @@ pub(crate) struct Core {
     platform: PlatformWindow,
     ticker: RenderingTickerSender,
     fonts: Fonts,
+    /// The text engine was empty when the root was mounted, because the process's warm-up was still running: the root has built
+    /// nothing and draws nothing until [`Core::fonts_ready`] finds the warm-up over, which wakes the host.
+    pending: bool,
+    /// The input that arrived while the root was pending, in order: its tree did not exist to take it, and it is sent when it does.
+    held: Vec<PlatformEvent>,
     wake: Arc<WakeHook>,
     /// Logical size and scale. The layout and the buffer are in physical pixels.
     size: (f32, f32),
@@ -462,8 +567,10 @@ impl Core {
     ) -> Self {
         // Not marked yet: the first root of a process reads the configuration, the fonts and the icon directories while it
         // mounts, which is what a start-up is for. The thread is the UI thread from the end of this function on.
+        let began = Instant::now();
         crate::resilience::install();
         ensure_globals();
+        super::pump_stage(7, began);
 
         let id = ID_BASE + NEXT_ID.with(|next| next.replace(next.get() + 1));
         let link = Rc::new(Link::default());
@@ -518,7 +625,10 @@ impl Core {
         runner.provide_root_context(|| tree.borrow().accessibility_generator.clone());
         setup(&mut runner);
 
+        let began = Instant::now();
         let fonts = Fonts::new();
+        let pending = !fonts.complete;
+        super::pump_stage(8, began);
         runner.provide_root_context(|| fonts.collection.clone());
 
         let mut core = Self {
@@ -533,6 +643,8 @@ impl Core {
             platform,
             ticker,
             fonts,
+            pending,
+            held: Vec::new(),
             wake: Arc::new(WakeHook::default()),
             size,
             scale,
@@ -552,7 +664,15 @@ impl Core {
             reads: None,
         };
         core.tree.borrow_mut().set_scale_factor(scale as f32);
+        if core.pending {
+            WAITING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(Arc::downgrade(&core.wake));
+        }
+        let began = Instant::now();
         core.pump();
+        super::pump_stage(9, began);
         crate::runtime::mark_ui_thread();
         core
     }
@@ -688,6 +808,26 @@ impl Core {
     /// click (a button is pressed when it is released over a node that was pressed).
     pub(crate) fn send(&mut self, event: PlatformEvent) {
         if self.orphaned() {
+            return;
+        }
+        if self.pending {
+            // A move that follows a move replaces it: only where the pointer is now matters, and a pointer crossing the surface
+            // would otherwise fill the list.
+            let moved = |event: &PlatformEvent| {
+                matches!(
+                    event,
+                    PlatformEvent::Mouse {
+                        name: MouseEventName::MouseMove,
+                        ..
+                    }
+                )
+            };
+            if moved(&event) && self.held.last().is_some_and(moved) {
+                self.held.pop();
+            }
+            if self.held.len() < HELD_EVENTS {
+                self.held.push(event);
+            }
             return;
         }
         if self.process_chunks() {
@@ -843,14 +983,28 @@ impl Core {
     /// Polls tasks and events, applies what changed to the tree and lays it out. Returns whether
     /// there was anything to do.
     pub(crate) fn pump(&mut self) -> bool {
-        if self.orphaned() {
+        if self.orphaned() || !self.fonts_ready() {
             return false;
         }
+        let mut activity = self.pump_once();
+        if !self.held.is_empty() {
+            // The tree exists now: what was typed or pressed while it did not goes to it, with the focus it has taken.
+            for event in std::mem::take(&mut self.held) {
+                self.send(event);
+            }
+            activity |= self.pump_once();
+        }
+        activity
+    }
+
+    fn pump_once(&mut self) -> bool {
         {
             // The host is turning: what this turn does to the runner's channel needs no wake.
             let _quiet = Muted::new(&self.wake);
             // A ready task or dirty scope ends the wait at once, which is what `sync_and_update` is for.
+            let began = std::time::Instant::now();
             let _ = self.poll_wait();
+            super::pump_stage(4, began);
             self.settle_passes();
             if std::mem::take(&mut self.refresh_hover)
                 && let Some(cursor) = self.pointer
@@ -874,6 +1028,25 @@ impl Core {
         std::mem::take(&mut self.activity)
     }
 
+    /// Whether the text engine this core draws with is complete. A root mounted while the process's warm-up was still running has
+    /// built nothing; the first look after the warm-up ends takes its fonts and asks for its first frame.
+    fn fonts_ready(&mut self) -> bool {
+        if !self.pending {
+            return true;
+        }
+        let began = Instant::now();
+        if !complete_shared_fonts() {
+            return false;
+        }
+        self.fonts.catch_up_complete();
+        super::pump_stage(8, began);
+        self.pending = false;
+        self.render_needed = true;
+        self.input_pending = true;
+        self.activity = true;
+        true
+    }
+
     /// Polls the runner's wait once, with a waker that calls the host's wake-up. Pending means the runner has nothing
     /// queued and keeps that waker: the next message its channel receives (a task that became ready on any thread, a
     /// state written by another root) calls it, once. Ready means there is something to run.
@@ -892,7 +1065,10 @@ impl Core {
     /// host that sleeps until it is woken with no reason to turn again: a motion that started in it stops after a frame.
     fn park(&mut self) {
         for _ in 0..PARK_ROUNDS {
-            if self.poll_wait().is_pending() {
+            let began = std::time::Instant::now();
+            let pending = self.poll_wait().is_pending();
+            super::pump_stage(4, began);
+            if pending {
                 self.work_pending = false;
                 return;
             }
@@ -907,8 +1083,12 @@ impl Core {
     fn settle_passes(&mut self) {
         for _ in 0..6 {
             let mut busy = self.process_focus();
+            let began = std::time::Instant::now();
             busy |= self.process_chunks();
+            super::pump_stage(5, began);
+            let began = std::time::Instant::now();
             self.runner.handle_events_immediately();
+            super::pump_stage(4, began);
             let began = std::time::Instant::now();
             let mutations = self.runner.sync_and_update();
             super::pump_stage(0, began);
@@ -938,7 +1118,9 @@ impl Core {
             let began = std::time::Instant::now();
             self.measure();
             super::pump_stage(3, began);
+            let began = std::time::Instant::now();
             self.commit_accessibility();
+            super::pump_stage(6, began);
             if empty && !busy && !result.needs_render {
                 break;
             }
@@ -1026,7 +1208,7 @@ impl Core {
 
     /// A frame has something to show, or input is waiting to be processed.
     pub(crate) fn frame_wanted(&self) -> bool {
-        self.render_needed || self.input_pending || self.link.redraw.get()
+        !self.pending && (self.render_needed || self.input_pending || self.link.redraw.get())
     }
 
     /// When the next turn of the host is due without a wake: now, or the end of the frame interval since the last frame,
@@ -1034,7 +1216,7 @@ impl Core {
     /// [`pump`](Core::pump) has not run (the animations the last frame let step). `None` while nothing is: then only a
     /// wake brings the next turn.
     pub(crate) fn next_frame_due(&self) -> Option<Instant> {
-        if self.orphaned() {
+        if self.orphaned() || self.pending {
             return None;
         }
         if self.frame_wanted() {
@@ -1053,7 +1235,7 @@ impl Core {
     /// the rectangles that differ from the last frame. Nothing is painted, and `pixels` is not
     /// touched, while nothing changed.
     pub(crate) fn render(&mut self, pixels: &mut [u8]) -> Vec<[u32; 4]> {
-        if self.orphaned() {
+        if self.orphaned() || !self.fonts_ready() {
             return Vec::new();
         }
         // Input or a resize the host has not ticked yet is in this frame.

@@ -87,7 +87,7 @@ pub use crate::popup_windows::place::{
 };
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
-pub use core::{prepare_thread, warm_process_caches};
+pub use core::{abandon_warm_up, expect_warm_up, prepare_thread, warm_process_caches};
 pub use shared::Shared;
 
 /// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per
@@ -100,18 +100,26 @@ pub struct FrameStages {
 }
 
 /// How long the passes of a pump took since the last [`take_pump_stages`], in milliseconds, on this thread: running the components and
-/// diffing the tree (`build`), applying what changed to the layout tree (`apply`), catching up with fonts that arrived (`fonts`), and
-/// laying out and measuring (`measure`).
+/// diffing the tree (`build`), applying what changed to the layout tree (`apply`), catching up with fonts that arrived (`fonts`),
+/// laying out and measuring (`measure`), running the tasks and timers that were ready (`tasks`), handing the queued input to the
+/// components (`events`) and updating the accessibility tree (`access`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PumpStages {
     pub build_ms: f64,
     pub apply_ms: f64,
     pub fonts_ms: f64,
     pub measure_ms: f64,
+    pub tasks_ms: f64,
+    pub events_ms: f64,
+    pub access_ms: f64,
+    /// Making a root: the process's globals, its fonts and text engine, and the first pump of its tree.
+    pub root_globals_ms: f64,
+    pub root_fonts_ms: f64,
+    pub root_pump_ms: f64,
 }
 
 thread_local! {
-    static PUMP: std::cell::Cell<[f64; 4]> = const { std::cell::Cell::new([0.0; 4]) };
+    static PUMP: std::cell::Cell<[f64; 10]> = const { std::cell::Cell::new([0.0; 10]) };
 }
 
 /// Adds the time since `began` to pass `index` of the pump.
@@ -125,12 +133,29 @@ pub(crate) fn pump_stage(index: usize, began: Instant) {
 
 /// The pump pass times of this thread since the last call.
 pub fn take_pump_stages() -> PumpStages {
-    let [build_ms, apply_ms, fonts_ms, measure_ms] = PUMP.with(|stages| stages.replace([0.0; 4]));
+    let [
+        build_ms,
+        apply_ms,
+        fonts_ms,
+        measure_ms,
+        tasks_ms,
+        events_ms,
+        access_ms,
+        root_globals_ms,
+        root_fonts_ms,
+        root_pump_ms,
+    ] = PUMP.with(|stages| stages.replace([0.0; 10]));
     PumpStages {
         build_ms,
         apply_ms,
         fonts_ms,
         measure_ms,
+        tasks_ms,
+        events_ms,
+        access_ms,
+        root_globals_ms,
+        root_fonts_ms,
+        root_pump_ms,
     }
 }
 
