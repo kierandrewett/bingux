@@ -8,7 +8,9 @@
 
 use freya::prelude::*;
 
-use crate::typography::mono_family;
+use crate::style::*;
+use crate::theme::Tokens;
+use crate::typography::{bold_span, document_paragraph, document_span, mono_family};
 
 /// A run of text with one style.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -395,11 +397,13 @@ fn heading_scale(level: u8) -> f32 {
 }
 
 fn span_of(run: &RichSpan, size: f32, ink: Color, link: Color) -> Span<'static> {
-    let mut span = Span::new(run.text.clone())
-        .color(if run.link { link } else { ink })
-        .font_size(if run.small { size * 0.8 } else { size });
+    let mut span = document_span(
+        run.text.clone(),
+        if run.small { size * 0.8 } else { size },
+        if run.link { link } else { ink },
+    );
     if run.bold {
-        span = span.font_weight(FontWeight::BOLD);
+        span = bold_span(span);
     }
     if run.italic {
         span = span.font_slant(FontSlant::Italic);
@@ -416,37 +420,50 @@ fn span_of(run: &RichSpan, size: f32, ink: Color, link: Color) -> Span<'static> 
 }
 
 fn paragraph_of(spans: &[RichSpan], size: f32, ink: Color, link: Color) -> Paragraph {
-    paragraph()
+    document_paragraph(size, ink)
         .width(Size::fill())
-        .color(ink)
-        .font_size(size)
         .spans_iter(spans.iter().map(|run| span_of(run, size, ink, link)))
 }
 
 /// A block indented by `indent` lists and quotes (20 px each), with a 2 px bar at its left when it is quoted.
-fn quoted(content: Element, indent: u8, quote: bool, top: f32, rule: Color) -> Element {
-    let row = rect()
-        .width(Size::fill())
-        .direction(Direction::Horizontal)
-        .padding(Gaps::new(top, 0.0, 0.0, f32::from(indent) * 20.0));
+fn quoted(
+    tokens: &Tokens,
+    content: Element,
+    indent: u8,
+    quote: bool,
+    top: f32,
+    rule: Color,
+) -> Element {
+    let left = f32::from(indent) * 20.0;
+    let row = rect().tw(
+        tokens,
+        &[
+            w_full(),
+            flex_row(),
+            pt(Space::new(top, top)),
+            pl(Space::new(left, left)),
+        ],
+    );
     if quote {
         return row
-            .child(
-                rect()
-                    .width(Size::px(2.0))
-                    .height(Size::fill())
-                    .background(rule),
-            )
-            .child(rect().width(Size::px(8.0)))
-            .child(rect().width(Size::flex(1.0)).child(content))
+            .tw(tokens, &[gap(S2)])
+            .child(rect().tw(tokens, &[w(Dim::Indicator), h_full(), fill(rule)]))
+            .child(rect().tw(tokens, &[w_flex()]).child(content))
             .into_element();
     }
-    row.child(rect().width(Size::flex(1.0)).child(content))
+    row.child(rect().tw(tokens, &[w_flex()]).child(content))
         .into_element()
 }
 
 /// What the preview shows for the worker's HTML: blocks one under the other, `size` px text in `ink`, links in `link`.
-pub fn rich_text(html: &str, size: f32, ink: Color, link: Color, rule: Color) -> Element {
+pub fn rich_text(
+    tokens: &Tokens,
+    html: &str,
+    size: f32,
+    ink: Color,
+    link: Color,
+    rule: Color,
+) -> Element {
     let blocks = parse(html);
     let element = |block: &Block| -> Element {
         match block {
@@ -463,6 +480,7 @@ pub fn rich_text(html: &str, size: f32, ink: Color, link: Color, rule: Color) ->
                 };
                 let top = if *heading > 0 { 6.0 } else { 0.0 };
                 quoted(
+                    tokens,
                     paragraph_of(spans, size * scale, ink, link).into_element(),
                     *indent,
                     *quote,
@@ -475,10 +493,9 @@ pub fn rich_text(html: &str, size: f32, ink: Color, link: Color, rule: Color) ->
                 indent,
                 quote,
             } => quoted(
-                paragraph()
+                tokens,
+                document_paragraph(size * 0.92, ink)
                     .width(Size::fill())
-                    .color(ink)
-                    .font_size(size * 0.92)
                     .font_family(mono_family())
                     .span(text.clone())
                     .into_element(),
@@ -488,22 +505,16 @@ pub fn rich_text(html: &str, size: f32, ink: Color, link: Color, rule: Color) ->
                 rule,
             ),
             Block::Rule => rect()
-                .width(Size::fill())
-                .height(Size::px(1.0))
-                .background(rule)
+                .tw(tokens, &[w_full(), h(Dim::Hairline), fill(rule)])
                 .into_element(),
             Block::Table(rows) => rect()
-                .width(Size::fill())
-                .direction(Direction::Vertical)
-                .spacing(8.0)
+                .tw(tokens, &[w_full(), flex_col(), gap(S2)])
                 .children(rows.iter().map(|cells| {
                     rect()
-                        .width(Size::fill())
-                        .direction(Direction::Horizontal)
-                        .spacing(8.0)
+                        .tw(tokens, &[w_full(), flex_row(), gap(S2)])
                         .children(cells.iter().map(|cell| {
                             rect()
-                                .width(Size::flex(1.0))
+                                .tw(tokens, &[w_flex()])
                                 .child(paragraph_of(&cell.spans, size, ink, link))
                                 .into_element()
                         }))
@@ -513,9 +524,7 @@ pub fn rich_text(html: &str, size: f32, ink: Color, link: Color, rule: Color) ->
         }
     };
     rect()
-        .width(Size::fill())
-        .direction(Direction::Vertical)
-        .spacing(8.0)
+        .tw(tokens, &[w_full(), flex_col(), gap(S2)])
         .children(blocks.iter().map(element))
         .into_element()
 }
