@@ -32,6 +32,15 @@ impl PanelContent {
     }
 }
 
+/// The accent a root with `appearance` draws in, as the shell shows it.
+fn accent_of(appearance: &bingux_ui::embed::Appearance) -> [u8; 3] {
+    let name = bingux_ui::theme::accent_named(&appearance.accent).unwrap_or("blue");
+    let tokens =
+        bingux_ui::theme::Tokens::new(name, appearance.scheme, appearance.reduced_motion).desktop();
+    let colour = bingux_ui::style::DeskPaint::Accent.color(&tokens);
+    [colour.r(), colour.g(), colour.b()]
+}
+
 /// Whether `input` is Ctrl+Shift+F12, the key that closes the panel while it has the keyboard (`:900-904`).
 fn closes(input: &Input) -> bool {
     matches!(
@@ -73,10 +82,15 @@ impl Content for PanelContent {
     }
 
     fn tick(&mut self, now: Instant) {
+        // The panel's tree follows the desktop's accent by itself; the pill and the joins are painted here, so they are told.
+        self.inner.tick(now);
+        let accent = self.inner.appearance().map(accent_of);
         if let Ok(mut core) = self.core.try_borrow_mut() {
+            if let Some(accent) = accent {
+                core.set_accent(accent);
+            }
             core.advance(now);
         }
-        self.inner.tick(now);
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -114,6 +128,10 @@ impl Content for PanelContent {
             );
         }
         self.inner.output_changed(output);
+    }
+
+    fn attached(&mut self, attach: &bingux_shell_host::Attach) {
+        self.inner.attached(attach);
     }
 
     fn motion_ended(&mut self, property: &str, completed: bool) {

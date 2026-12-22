@@ -8,10 +8,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
+use bingux_shell_host::embed::{EmbedContent, menu_look, menu_tokens};
 use bingux_shell_host::{
     Anchor, Attach, Band, Blur, Content, Handle, Hooks, Insets as HostInsets, Look, Margin,
-    Outputs, PopupId, PopupSpec, Rect, Shell, Size, Stage, SurfaceSpec,
+    Outputs, PopupId, PopupMotion, PopupSpec, Rect, Shell, Size, Stage, SurfaceSpec,
 };
 use bingux_ui::desktop::AnchorRect;
 use bingux_ui::embed::view::IntoElement;
@@ -177,13 +177,8 @@ impl Cards for MenuCards {
             .min(bottom)
             .max(output.y + 40.0);
         let caps = self.handle.caps();
-        let (look, motion, appearance) = menu_look(&Appearance::default(), &caps);
-        let mut spec = PopupSpec::new("bingux-sidebar-menu", anchor, (width, height));
-        spec.rect = Some(Rect::new(x.round(), y.round(), width, height));
-        spec.look = look;
-        spec.motion = motion;
         let (face, actions) = (self.face.clone(), Rc::clone(&self.actions));
-        let content = EmbedContent::new(
+        let mut content = EmbedContent::new(
             move || {
                 MenuRoot {
                     face: face.clone(),
@@ -193,8 +188,14 @@ impl Cards for MenuCards {
             },
             (width as f32, height as f32),
             1.0,
-            appearance,
+            Appearance::default(),
         );
+        // The card's look follows the desktop's scheme and accent while it is up.
+        content.follow_look(menu_look);
+        let mut spec = PopupSpec::new("bingux-sidebar-menu", anchor, (width, height));
+        spec.rect = Some(Rect::new(x.round(), y.round(), width, height));
+        spec.look = content.look(&caps);
+        spec.motion = menu_motion(&Appearance::default(), &caps);
         let (core, open) = (self.core.clone(), Rc::clone(&self.open));
         let (core_close, open_close) = (self.core.clone(), Rc::clone(&self.open));
         spec.hooks = Hooks {
@@ -217,6 +218,28 @@ impl Cards for MenuCards {
             Self::forgotten(&self.core, &self.open);
         }
     }
+}
+
+/// The panel's node look: the blur behind the bar's glass, where the renderer draws one.
+fn panel_look(_appearance: &Appearance, caps: &bingux_shell_host::Caps) -> Look {
+    Look {
+        blur: caps.program.then(Blur::default),
+        ..Look::default()
+    }
+}
+
+/// How the content menu moves: it fades in over 160 ms and out over 120 ms, and not at all when motion is off.
+fn menu_motion(appearance: &Appearance, caps: &bingux_shell_host::Caps) -> Option<PopupMotion> {
+    let chrome = bingux_ui::desktop::PopupChrome::of(&menu_tokens(appearance, caps));
+    (chrome.open_ms > 0 || chrome.close_ms > 0).then(|| PopupMotion {
+        seconds: chrome.open_ms as f64 / 1000.0,
+        curve: bingux_shell_host::Curve::OutCubic,
+        slide: 0.0,
+        close: Some((
+            chrome.close_ms as f64 / 1000.0,
+            bingux_shell_host::Curve::OutCubic,
+        )),
+    })
 }
 
 /// The room a surface of the sidebar starts in, before the controller places it.
@@ -269,21 +292,20 @@ pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, bodies:
 
     // The panel: the bar's glass over a blur, clipped to its output (below the bar for the top edge).
     let panel_core = Rc::clone(core);
-    let mut panel = spec(
-        "bingux-sidebar",
-        Anchor {
-            top: true,
-            bottom: true,
-            right: true,
-            left: false,
-        },
-        384,
-        0,
-    );
-    panel.clip = Some(Margin::default());
-    panel.look = Look {
-        blur: Some(Blur::default()),
-        ..Look::default()
+    let panel = {
+        let mut panel = spec(
+            "bingux-sidebar",
+            Anchor {
+                top: true,
+                bottom: true,
+                right: true,
+                left: false,
+            },
+            384,
+            0,
+        );
+        panel.clip = Some(Margin::default());
+        panel
     };
     let ctx = Ctx::new(face.clone(), Rc::clone(&actions), bodies);
     add(
@@ -301,17 +323,15 @@ pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, bodies:
             }
             let reader = ctx.clone();
             let shared = face.clone();
-            let (look, motion, appearance) = menu_look(&Appearance::default(), &caps);
             let mut inner = EmbedContent::new(
                 move || ui::scoped(&shared, &reader),
                 (attach.tile.width as f32, attach.tile.height as f32),
                 attach.output.scale,
-                appearance,
+                Appearance::default(),
             );
-            let popups = EmbedPopups::new(attach.handle.clone(), look, motion);
-            popups.bind(inner.id(), attach);
-            inner.root_mut().set_popup_backend(Rc::new(popups.clone()));
-            inner.tidy(&popups);
+            // The bar's glass: a blur behind it where the renderer draws one, kept in step with the desktop's appearance.
+            inner.follow_look(panel_look);
+            inner.attached(attach);
             Box::new(PanelContent::new(inner, Rc::clone(&panel_core)))
         }),
     );

@@ -655,6 +655,8 @@ impl Core {
             "headerHeight": BAR_HEIGHT,
             "contentPadding": geometry::GAP,
             "cornerSize": self.applied.map_or(0, |plan| plan.corner),
+            // What the pill and the joins are painted in: the desktop's accent as the panel's root follows it.
+            "accent": format!("#{:02x}{:02x}{:02x}", self.accent[0], self.accent[1], self.accent[2]),
         })
     }
 

@@ -244,3 +244,17 @@ def test_the_picker_menu_opens_and_chooses_a_panel(start):
     session.wait_until(lambda: not status(session)["menuOpen"], 5, "the second press to close it")
     call(session, "select", "calendar")
     session.wait_until(lambda: status(session)["contentType"] == "calendar", 5, "the panel to change")
+
+
+def test_the_cards_follow_an_accent_change(start):
+    """The pill and the corner joins are painted by the plugin: when the desktop's accent changes they take the new one, with no
+    restart (shell host, `follow`)."""
+    session = start()
+    before = status(session)["accent"]
+    session.run(["gsettings", "set", "org.gnome.desktop.interface", "accent-color", "'red'"])
+    session.wait_until(lambda: status(session)["accent"] != before, 15, "the accent to change")
+    red = status(session)["accent"]
+    channels = [int(red[index : index + 2], 16) for index in (1, 3, 5)]
+    assert channels[0] > channels[2], f"{red} is not a red"
+    session.run(["gsettings", "set", "org.gnome.desktop.interface", "accent-color", "'blue'"])
+    session.wait_until(lambda: status(session)["accent"] == before, 15, "the accent to change back")
