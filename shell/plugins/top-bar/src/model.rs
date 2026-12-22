@@ -9,7 +9,6 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 use bingux_shell_host::LateWaker;
-use bingux_shell_panes::ui::Tip;
 use bingux_ui::desktop::AnchorRect;
 use bingux_ui::embed::view::State;
 
@@ -291,19 +290,11 @@ pub struct BarMenus {
     pub open: Option<BarMenu>,
 }
 
-/// The tooltip on show: what it says, and whether the bubble is up or fading out.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TipView {
-    pub tip: Tip,
-    pub shown: bool,
-}
-
 /// Every state the bar and its popups read: the bar's own, and the monitor's and the calendar's it shares with the sidebar.
 #[derive(Clone, Copy)]
 pub struct Model {
     /// What the metrics and calendar popups read (the shared panes' states), reachable as fields of the model.
     pub panes: bingux_shell_panes::model::Model,
-    pub tip: State<TipView>,
     pub clock: State<Clock>,
     pub indicators: State<Indicators>,
     pub privacy: State<Privacy>,
@@ -333,7 +324,6 @@ impl Model {
     pub fn new(config: &Config) -> Self {
         Self {
             panes: bingux_shell_panes::model::Model::new(config.monitors.clone()),
-            tip: State::create_global(TipView::default()),
             clock: State::create_global(Clock::default()),
             indicators: State::create_global(Indicators::default()),
             privacy: State::create_global(Privacy::default()),

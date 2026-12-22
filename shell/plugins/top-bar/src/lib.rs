@@ -20,8 +20,6 @@ pub mod plugin;
 pub mod popups;
 pub mod sources;
 pub mod system;
-pub mod tips;
-pub mod tooltip;
 pub mod tray;
 pub mod ui;
 pub mod words;

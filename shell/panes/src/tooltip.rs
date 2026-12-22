@@ -1,7 +1,8 @@
 //! The tooltip card: the bubble [`Tips`] asks for, shown as a free card that takes no pointer.
 //!
-//! The bar is 32 px tall, so a bubble cannot live in its buffer. It is a card of its own on the overlay band, as tight to the
-//! bubble as the bubble's own measure says, 8 px under its control and kept 8 px inside the output.
+//! A surface is not tall enough for a bubble to live in its buffer (the bar is 32 px tall), and a panel's edge would cut it. It is a
+//! card of its own on the overlay band, as tight to the bubble as the bubble's own measure says, 8 px under its control and kept
+//! 8 px inside the output. The top bar and the sidebar each drive one with the names they give their controls.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::{
-    Caps, Content, Cursor, Damage, Frame, Input, Look, PopupId, PopupSpec, Rect, Waker,
+    Caps, Content, Cursor, Damage, Frame, Handle, Input, Look, PopupId, PopupSpec, Rect, Waker,
 };
 use bingux_ui::desktop::{AnchorRect, desktop_scope, tooltip_bubble};
 use bingux_ui::embed::Appearance;
@@ -17,19 +18,44 @@ use bingux_ui::embed::view::WritableUtils;
 use bingux_ui::embed::view::*;
 use gnoblin::{Host, LogLevel};
 
-use crate::model::{Model, TipView};
-use crate::popups::Place;
 use crate::tips::{Change, Tips};
-use crate::ui::Slot;
-use bingux_shell_panes::ui::Tip;
+use crate::ui::Tip;
 
 /// How long the bubble takes to fade out before its card is taken away (`Theme.tooltipMotion`).
 const FADE_OUT: Duration = Duration::from_millis(160);
 /// What the card is before the bubble has said how big it is.
 const FIRST_SIZE: (f64, f64) = (320.0, 96.0);
 
-struct State {
-    tips: Tips,
+/// The tooltip on show: what it says, and whether the bubble is up or fading out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TipView {
+    pub tip: Tip,
+    pub shown: bool,
+}
+
+/// Where the surface a tooltip hangs from is, for placing its card.
+#[derive(Clone)]
+pub struct Place {
+    pub handle: Handle,
+    /// The output's connector.
+    pub connector: String,
+    /// The output's rectangle in global logical pixels when the surface was made.
+    pub output: Rect,
+}
+
+impl Place {
+    /// The output's rectangle now: a mode or scale change moves the edges the cards keep inside.
+    pub fn output_rect(&self) -> Rect {
+        self.handle
+            .output(&self.connector)
+            .map_or(self.output, |output| {
+                Rect::new(output.x, output.y, output.width, output.height)
+            })
+    }
+}
+
+struct Inner<Source> {
+    tips: Tips<Source>,
     place: Option<Place>,
     card: Option<PopupId>,
     /// Where the bubble hangs from, in the output's coordinates.
@@ -44,20 +70,35 @@ struct State {
     armed: Option<Instant>,
 }
 
-/// Drives the tooltip card from hover events.
-#[derive(Clone)]
-pub struct Tooltips {
+/// Drives the tooltip card from hover events. `Source` names a control.
+pub struct Tooltips<Source> {
     host: Host,
-    model: Model,
-    inner: Rc<RefCell<State>>,
+    /// The plugin's name, for its log lines.
+    owner: &'static str,
+    /// What the bubble reads.
+    view: State<TipView>,
+    inner: Rc<RefCell<Inner<Source>>>,
 }
 
-impl Tooltips {
-    pub fn new(host: Host, model: Model) -> Self {
+impl<Source> Clone for Tooltips<Source> {
+    fn clone(&self) -> Self {
+        Self {
+            host: self.host.clone(),
+            owner: self.owner,
+            view: self.view,
+            inner: Rc::clone(&self.inner),
+        }
+    }
+}
+
+impl<Source: Clone + PartialEq + 'static> Tooltips<Source> {
+    /// A card driver for the plugin `owner`.
+    pub fn new(host: Host, owner: &'static str) -> Self {
         Self {
             host,
-            model,
-            inner: Rc::new(RefCell::new(State {
+            owner,
+            view: State::create_global(TipView::default()),
+            inner: Rc::new(RefCell::new(Inner {
                 tips: Tips::new(),
                 place: None,
                 card: None,
@@ -70,24 +111,24 @@ impl Tooltips {
         }
     }
 
-    /// Says where the bar is (each time its surface is made).
+    /// Says where the surface is (each time it is made).
     pub fn place(&self, place: Place) {
         self.inner.borrow_mut().place = Some(place);
     }
 
-    /// The pointer came to `slot`'s control at `anchor`, or its words changed.
-    pub fn request(&self, slot: Slot, anchor: AnchorRect, tip: Tip) {
+    /// The pointer came to `source`'s control at `anchor`, or its words changed.
+    pub fn request(&self, source: Source, anchor: AnchorRect, tip: Tip) {
         let changes = self
             .inner
             .borrow_mut()
             .tips
-            .request(slot, anchor, tip, Instant::now());
+            .request(source, anchor, tip, Instant::now());
         self.apply(changes);
     }
 
-    /// The pointer left `slot`'s control.
-    pub fn release(&self, slot: Slot) {
-        let changes = self.inner.borrow_mut().tips.release(slot, Instant::now());
+    /// The pointer left `source`'s control.
+    pub fn release(&self, source: Source) {
+        let changes = self.inner.borrow_mut().tips.release(source, Instant::now());
         self.apply(changes);
     }
 
@@ -98,7 +139,7 @@ impl Tooltips {
     }
 
     /// The control whose tooltip is on show or waiting.
-    pub fn watching(&self) -> Option<Slot> {
+    pub fn watching(&self) -> Option<Source> {
         self.inner.borrow().tips.wanted_source()
     }
 
@@ -148,14 +189,17 @@ impl Tooltips {
         ) {
             self.host.log_at(
                 LogLevel::Warn,
-                &format!("top-bar: the tooltip timer could not be armed: {error}"),
+                &format!(
+                    "{}: the tooltip timer could not be armed: {error}",
+                    self.owner
+                ),
             );
         }
     }
 
     fn show(&self, anchor: AnchorRect, tip: Tip) {
         let above = tip.above;
-        let mut shown = self.model.tip;
+        let mut shown = self.view;
         shown.set(TipView { tip, shown: true });
         let mut state = self.inner.borrow_mut();
         state.generation += 1;
@@ -189,7 +233,7 @@ impl Tooltips {
         spec.look = Look::default();
         let measured = Rc::new(Cell::new((0.0f32, 0.0f32)));
         let content = Measured {
-            inner: bubble_content(self.model, Rc::clone(&measured)),
+            inner: bubble_content(self.view, Rc::clone(&measured)),
             measured,
             reported: (0.0, 0.0),
             on_size: Box::new({
@@ -202,7 +246,7 @@ impl Tooltips {
 
     fn update(&self, anchor: AnchorRect, tip: Tip) {
         let above = tip.above;
-        let mut shown = self.model.tip;
+        let mut shown = self.view;
         shown.set(TipView { tip, shown: true });
         let mut state = self.inner.borrow_mut();
         state.anchor = anchor;
@@ -212,7 +256,7 @@ impl Tooltips {
     }
 
     fn hide(&self) {
-        let mut shown = self.model.tip;
+        let mut shown = self.view;
         let mut view = shown.peek().clone();
         view.shown = false;
         shown.set(view);
@@ -275,10 +319,10 @@ pub fn position(output: &Rect, anchor: AnchorRect, bubble: (f32, f32), above: bo
 }
 
 /// The bubble's own root, reporting the size its tree turned out.
-fn bubble_content(model: Model, measured: Rc<Cell<(f32, f32)>>) -> EmbedContent {
+fn bubble_content(view: State<TipView>, measured: Rc<Cell<(f32, f32)>>) -> EmbedContent {
     EmbedContent::new(
         move || {
-            let view = model.tip.read().clone();
+            let view = view.read().clone();
             let measured = Rc::clone(&measured);
             desktop_scope(
                 rect()

@@ -15,5 +15,7 @@ pub mod process_action;
 pub mod readout;
 pub mod records;
 pub mod services;
+pub mod tips;
+pub mod tooltip;
 pub mod ui;
 pub mod wire;

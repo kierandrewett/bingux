@@ -1,4 +1,5 @@
-//! When a tooltip shows (`BarTooltip.qml`, `Theme.tooltipDelay`): a state machine with no clock of its own.
+//! When a tooltip shows (`BarTooltip.qml`, `Theme.tooltipDelay`): a state machine with no clock of its own. The top bar and the
+//! sidebar share it; a source is whatever a surface calls the control a tooltip hangs from.
 //!
 //! A tooltip is asked for when the pointer comes to a control and withdrawn when it leaves. It shows after 500 ms of rest, or at
 //! once when the shell is warm: a tooltip is up, or one went less than a second ago. A control that is asked for while another's
@@ -8,8 +9,7 @@ use std::time::{Duration, Instant};
 
 use bingux_ui::desktop::AnchorRect;
 
-use crate::ui::Slot as Source;
-use bingux_shell_panes::ui::Tip;
+use crate::ui::Tip;
 
 /// How long the pointer rests before a tooltip shows when none is warm (`Theme.tooltipDelay`).
 pub const DELAY: Duration = Duration::from_millis(500);
@@ -28,18 +28,18 @@ pub enum Change {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Wanted {
+struct Wanted<Source> {
     source: Source,
     anchor: AnchorRect,
     tip: Tip,
 }
 
 /// The tooltip's life.
-#[derive(Debug, Default)]
-pub struct Tips {
-    wanted: Option<Wanted>,
+#[derive(Debug)]
+pub struct Tips<Source> {
+    wanted: Option<Wanted<Source>>,
     /// What is on show, if anything.
-    shown: Option<Wanted>,
+    shown: Option<Wanted<Source>>,
     /// When the wanted tooltip is due.
     due: Option<Instant>,
     /// When the last tooltip went.
@@ -48,7 +48,19 @@ pub struct Tips {
     expires: Option<Instant>,
 }
 
-impl Tips {
+impl<Source> Default for Tips<Source> {
+    fn default() -> Self {
+        Self {
+            wanted: None,
+            shown: None,
+            due: None,
+            hidden_at: None,
+            expires: None,
+        }
+    }
+}
+
+impl<Source: Clone + PartialEq> Tips<Source> {
     pub fn new() -> Self {
         Self::default()
     }
@@ -176,6 +188,15 @@ impl Tips {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sources the tests name the controls by.
+    #[derive(Clone, Debug, PartialEq)]
+    enum Source {
+        Bell,
+        Keyboard,
+        Metrics,
+        Row(String),
+    }
 
     fn anchor(x: f32) -> AnchorRect {
         AnchorRect {

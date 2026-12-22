@@ -15,6 +15,7 @@ use bingux_shell_host::{
 };
 use bingux_shell_panes::calendar_state::View;
 use bingux_shell_panes::desk::{self, Desk};
+use bingux_shell_panes::tooltip::{Place, Tooltips};
 use bingux_shell_panes::ui::{
     Actions as PaneActions, CalendarCommand, MetricsCommand, ServicesCommand, Tip,
 };
@@ -29,8 +30,7 @@ use crate::config::Config;
 use crate::events::{self, Action};
 use crate::layout;
 use crate::model::{BarMenu, Hub, Model, Panel};
-use crate::popups::{self, Card, Notify, Place, Popups};
-use crate::tooltip::Tooltips;
+use crate::popups::{self, Card, Notify, Popups};
 use crate::ui::bar::{Bar, Join};
 use crate::ui::menus::MenuKind;
 use crate::ui::{Actions, Ctx, Slot, TrayClick};
@@ -48,7 +48,7 @@ pub struct Plugin {
     output: RefCell<String>,
     /// The bar's top left in global logical pixels.
     origin: std::cell::Cell<(f64, f64)>,
-    tooltips: Tooltips,
+    tooltips: Tooltips<Slot>,
     popups: Rc<Popups>,
     /// The monitor's and the calendar's workers and commands, shared with the sidebar.
     desk: Desk,
@@ -83,7 +83,7 @@ impl Plugin {
         monitors_file: Option<std::path::PathBuf>,
         wake: &LateWaker,
     ) -> Rc<Self> {
-        let tooltips = Tooltips::new(host.clone(), hub.model);
+        let tooltips = Tooltips::new(host.clone(), "top-bar");
         let (host_for_notify, hub_model) = (host.clone(), hub.model);
         let desk = Desk::start(hub.panes.clone(), monitors_file, wake);
         Rc::new_cyclic(|me| Self {
