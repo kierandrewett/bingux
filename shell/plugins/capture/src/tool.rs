@@ -1,0 +1,809 @@
+//! The selector's session: which output is active, the region, the window under the pointer, and what a press, a drag, a key and a
+//! shortcut do to them (`CaptureTool.qml:24-66,165-219,657-1002,1042-1059`).
+//!
+//! It holds no screen. The outputs and the windows are given to it as plain rectangles in global logical pixels, and every result
+//! is a change of its own fields, which the surface reads and draws. That is what the tests of this file run on.
+
+use crate::options::{Kind, Options, Target};
+use crate::region::{Extent, Handle, Hit, Region};
+use crate::state::{Escape, Press, State, escape, shortcut};
+
+/// An output, in global logical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    /// The connector's name.
+    pub name: String,
+    /// Left edge.
+    pub x: f64,
+    /// Top edge.
+    pub y: f64,
+    /// Width.
+    pub width: f64,
+    /// Height.
+    pub height: f64,
+}
+
+impl Screen {
+    /// The output's size, for the region's rules.
+    pub fn extent(&self) -> Extent {
+        Extent {
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
+/// A window the window target can choose, in global logical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    /// Its node in the compositor's tree.
+    pub id: u64,
+    /// Left edge.
+    pub x: f64,
+    /// Top edge.
+    pub y: f64,
+    /// Width.
+    pub width: f64,
+    /// Height.
+    pub height: f64,
+    /// Its title, possibly empty.
+    pub title: String,
+    /// Its application's id, possibly empty.
+    pub app_id: String,
+}
+
+/// What the compositor and the system can do for a capture (`capabilities`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Whether a screenshot or a recording can be made at all: the recorder is there (`ready`).
+    pub ready: bool,
+    /// Whether the window target can be captured.
+    pub window: bool,
+    /// Whether the windows can be listed and chosen with the pointer (`windowPicker`).
+    pub window_picker: bool,
+    /// Whether sound can be recorded.
+    pub audio: bool,
+}
+
+/// What a capture is asked to take (`capture` command of the worker: `kind`, `target`, `screen`, `region`, `windowId` and the settings).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TakeRequest {
+    /// The preferences the capture follows.
+    pub options: Options,
+    /// The output it is on.
+    pub screen: String,
+    /// The region, in global logical pixels: the selection, or the whole output for the screen target.
+    pub region: Option<Region>,
+    /// The window, for the window target.
+    pub window: Option<u64>,
+}
+
+/// What a press that is held does until it is released.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drag {
+    None,
+    /// Drawing a new region from this corner.
+    Draw((f64, f64)),
+    /// Moving the region, grabbed at this point.
+    Move((f64, f64), Region),
+    /// Resizing by a handle, grabbed at this point.
+    Resize(usize, (f64, f64), Region),
+}
+
+/// What the pointer looks like over the selector (`cursorShape`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointer {
+    /// The arrow.
+    Arrow,
+    /// The cross: a press draws a region.
+    Crosshair,
+    /// The open hand: a press moves the region.
+    Grab,
+    /// The closed hand: the region is being moved.
+    Grabbing,
+    /// A handle's resize arrow, by the handle's index in [`Handle::ALL`].
+    Resize(usize),
+}
+
+/// Which page of the selector is up (`opened` and `optionsOpen`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Panel {
+    /// Nothing is shown.
+    Closed,
+    /// The selector and the compact toolbar.
+    Toolbar,
+    /// The selector and the settings page.
+    Settings,
+}
+
+/// The tool.
+#[derive(Clone, Debug)]
+pub struct Tool {
+    /// The preferences.
+    pub options: Options,
+    /// What the system can do.
+    pub capabilities: Capabilities,
+    state: State,
+    panel: Panel,
+    advanced: bool,
+    screens: Vec<Screen>,
+    /// The index in `screens` of the output the toolbar is on (`activeScreen`).
+    active: usize,
+    region: Option<Region>,
+    drag: Drag,
+    hover: Option<usize>,
+    message: String,
+    windows: Vec<Window>,
+    selected: Option<u64>,
+    /// Whether a button of the toolbar holds the keyboard, which stops the arrows from moving the region (the QML's arrows reach the
+    /// region only while the toolbar's root item has the focus).
+    button_focus: bool,
+}
+
+impl Tool {
+    /// A tool with `options`, closed, that can do nothing yet.
+    pub fn new(options: Options) -> Self {
+        Self {
+            options,
+            capabilities: Capabilities::default(),
+            state: State::Idle,
+            panel: Panel::Closed,
+            advanced: false,
+            screens: Vec::new(),
+            active: 0,
+            region: None,
+            drag: Drag::None,
+            hover: None,
+            message: String::new(),
+            windows: Vec::new(),
+            selected: None,
+            button_focus: false,
+        }
+    }
+
+    /// `opened`.
+    pub fn opened(&self) -> bool {
+        self.panel != Panel::Closed
+    }
+
+    /// `state`.
+    pub fn state(&self) -> State {
+        self.state
+    }
+
+    /// `optionsOpen`: the settings page is up.
+    pub fn options_open(&self) -> bool {
+        self.panel == Panel::Settings
+    }
+
+    /// Whether the Advanced row of the settings page is open.
+    pub fn advanced(&self) -> bool {
+        self.advanced
+    }
+
+    /// Opens or closes the Advanced row.
+    pub fn toggle_advanced(&mut self) {
+        self.advanced = !self.advanced;
+    }
+
+    /// `message`: the line at the top of the selector.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Sets the line at the top.
+    pub fn set_message(&mut self, message: impl Into<String>) {
+        self.message = message.into();
+    }
+
+    /// `regionDragging`: a press is held on the region.
+    pub fn dragging(&self) -> bool {
+        !matches!(self.drag, Drag::None)
+    }
+
+    /// The handle the pointer is on or holds, in [`Handle::ALL`]'s order.
+    pub fn hover_handle(&self) -> Option<usize> {
+        match self.drag {
+            Drag::Resize(index, ..) => Some(index),
+            _ => self.hover,
+        }
+    }
+
+    /// The outputs, in the order the compositor lists them. The active one stays active while it is there.
+    pub fn set_screens(&mut self, screens: Vec<Screen>) {
+        let name = self.screens.get(self.active).map(|s| s.name.clone());
+        self.screens = screens;
+        self.active = name
+            .and_then(|name| self.screens.iter().position(|s| s.name == name))
+            .unwrap_or(0);
+        if let (Some(region), Some(screen)) = (self.region, self.screens.get(self.active))
+            && !region.valid_in(screen.extent())
+        {
+            self.region = Some(Region::initial(screen.extent()));
+        }
+    }
+
+    /// The outputs.
+    pub fn screens(&self) -> &[Screen] {
+        &self.screens
+    }
+
+    /// The index of the active output.
+    pub fn active(&self) -> usize {
+        self.active
+    }
+
+    /// The target as the tool treats it: a request that asks for a picture takes a region for a window, which a request has no use
+    /// for. Always the preference here: the tool has no request mode (`design/surfaces/capture.md`).
+    pub fn target(&self) -> Target {
+        self.options.target
+    }
+
+    /// The region, in the active output's own pixels.
+    pub fn region(&self) -> Option<Region> {
+        self.region
+    }
+
+    /// Puts the region back to its first place on the active output (`resetRegion`).
+    pub fn reset_region(&mut self) {
+        if let Some(screen) = self.screens.get(self.active) {
+            self.region = Some(Region::initial(screen.extent()));
+        }
+    }
+
+    /// Replaces the region when it fits the active output (`configure`'s region). Returns whether it did.
+    pub fn set_region(&mut self, region: Region) -> bool {
+        let fits = self
+            .screens
+            .get(self.active)
+            .is_some_and(|screen| region.valid_in(screen.extent()));
+        if fits {
+            self.region = Some(region);
+        }
+        fits
+    }
+
+    /// The windows the window target lists, in the order the compositor gave them.
+    pub fn set_windows(&mut self, windows: Vec<Window>) {
+        if let Some(id) = self.selected
+            && !windows.iter().any(|w| w.id == id)
+        {
+            self.selected = None;
+        }
+        self.windows = windows;
+    }
+
+    /// The listed windows.
+    pub fn windows(&self) -> &[Window] {
+        &self.windows
+    }
+
+    /// The window the pointer is over or Tab chose.
+    pub fn selected_window(&self) -> Option<&Window> {
+        self.selected
+            .and_then(|id| self.windows.iter().find(|w| w.id == id))
+    }
+
+    /// `directWindowPicker`: windows are chosen on the selector with the pointer.
+    pub fn direct_window_picker(&self) -> bool {
+        self.capabilities.window_picker && self.options.backend == crate::options::Backend::Auto
+    }
+
+    /// Whether the window target can be chosen on the toolbar: the QML disables it only when the recorder is up and cannot capture
+    /// windows.
+    pub fn window_enabled(&self) -> bool {
+        !self.capabilities.ready || self.capabilities.window
+    }
+
+    /// Whether the shutter can be pressed (`CaptureTool.qml:1281`).
+    pub fn shutter_enabled(&self) -> bool {
+        self.capabilities.ready
+            && !self.state.busy()
+            && (self.options.target != Target::Window
+                || (self.capabilities.window
+                    && (!self.direct_window_picker() || self.selected.is_some())))
+    }
+
+    /// What the shortcut does now.
+    pub fn shortcut(&self) -> Press {
+        shortcut(self.state, self.opened())
+    }
+
+    /// Opens the selector on the first output (`open`, past the part that stops, cancels or closes): the window list and the choice
+    /// of a window are cleared, and the region goes back to its first place when it was never set.
+    pub fn open(&mut self) {
+        self.message.clear();
+        self.selected = None;
+        self.windows.clear();
+        self.drag = Drag::None;
+        self.hover = None;
+        self.button_focus = false;
+        self.active = 0;
+        if self.region.is_none() {
+            self.reset_region();
+        }
+        self.state = State::Selecting;
+        self.panel = Panel::Toolbar;
+    }
+
+    /// Closes the selector (`close`). A recording or a countdown goes on.
+    pub fn close(&mut self) {
+        self.panel = Panel::Closed;
+        self.drag = Drag::None;
+        self.hover = None;
+        if self.state == State::Selecting || self.state == State::Preparing {
+            self.state = State::Idle;
+        }
+    }
+
+    /// Escape (`backOrClose`): the settings page goes back, the toolbar closes.
+    pub fn escape(&mut self) -> Escape {
+        let what = escape(self.options_open());
+        match what {
+            Escape::BackToToolbar => self.panel = Panel::Toolbar,
+            Escape::Close => self.close(),
+        }
+        what
+    }
+
+    /// The settings toggle, and the page's back button.
+    pub fn set_options_open(&mut self, open: bool) {
+        if self.opened() {
+            self.panel = if open {
+                Panel::Settings
+            } else {
+                Panel::Toolbar
+            };
+        }
+    }
+
+    /// The shutter or Return (`take`): what to capture, when a capture can be made now. It is `None` while the recorder is not ready
+    /// (which is always, until Gnoblin has a way to read an output's pixels), a capture is under way, the settings page is up or a
+    /// press is held on the region.
+    pub fn take(&mut self) -> Option<TakeRequest> {
+        if !(self.shutter_enabled() && self.panel == Panel::Toolbar && !self.dragging()) {
+            return None;
+        }
+        let screen = self.screens.get(self.active)?;
+        let region = match self.options.target {
+            Target::Region => self
+                .region
+                .map(|r| Region::new(screen.x + r.x, screen.y + r.y, r.width, r.height)),
+            Target::Screen => Some(Region::new(screen.x, screen.y, screen.width, screen.height)),
+            Target::Window => None,
+        };
+        let request = TakeRequest {
+            options: self.options.clone(),
+            screen: screen.name.clone(),
+            region,
+            window: self.selected,
+        };
+        self.panel = Panel::Closed;
+        self.state = State::Starting;
+        Some(request)
+    }
+
+    /// Records that a toolbar button holds the keyboard (or no longer does).
+    pub fn set_button_focus(&mut self, focused: bool) {
+        self.button_focus = focused;
+    }
+
+    /// An arrow key (`Keys.onPressed`): the region moves by 1 px, or 10 with Shift, when the target is a region and the toolbar's root
+    /// item has the keyboard. Returns whether it moved.
+    pub fn nudge(&mut self, dx: f64, dy: f64) -> bool {
+        if self.options.target != Target::Region || self.button_focus || !self.opened() {
+            return false;
+        }
+        let (Some(region), Some(screen)) = (self.region, self.screens.get(self.active)) else {
+            return false;
+        };
+        self.region = Some(region.nudged(screen.extent(), dx, dy));
+        true
+    }
+
+    /// A press on the selector of output `screen` at `(x, y)` of that output (`selectionDrag` and the handles).
+    pub fn press(&mut self, screen: usize, x: f64, y: f64) {
+        if screen >= self.screens.len() {
+            return;
+        }
+        self.button_focus = false;
+        // A press on any output makes it the active one, and the toolbar follows.
+        let was = self.active;
+        self.active = screen;
+        match self.options.target {
+            Target::Region => {
+                let extent = self.screens[screen].extent();
+                let current = (screen == was).then_some(self.region).flatten();
+                match current.map_or(Hit::Outside, |region| region.hit(x, y)) {
+                    Hit::Handle(index) => {
+                        let region = current.unwrap_or_default();
+                        self.drag = Drag::Resize(index, (x, y), region);
+                    }
+                    Hit::Body => {
+                        let region = current.unwrap_or_default();
+                        self.drag = Drag::Move((x, y), region);
+                    }
+                    Hit::Outside => {
+                        let (region, origin) = Region::press(extent, x, y);
+                        self.region = Some(region);
+                        self.drag = Drag::Draw(origin);
+                    }
+                }
+            }
+            Target::Window => {
+                self.hover_window(screen, x, y);
+            }
+            Target::Screen => {}
+        }
+    }
+
+    /// The pointer moved on the selector of output `screen` (`onPositionChanged`).
+    pub fn moved(&mut self, screen: usize, x: f64, y: f64) {
+        if screen >= self.screens.len() {
+            return;
+        }
+        let extent = self.screens[screen].extent();
+        match self.drag {
+            Drag::Draw(origin) if screen == self.active => {
+                self.region = Some(Region::draw(extent, origin, x, y));
+            }
+            Drag::Move(origin, initial) if screen == self.active => {
+                self.region = Some(initial.moved(extent, origin, (x, y)));
+            }
+            Drag::Resize(index, origin, initial) if screen == self.active => {
+                self.region = Some(initial.resized(extent, Handle::ALL[index], origin, (x, y)));
+            }
+            Drag::None => {
+                if self.options.target == Target::Region && screen == self.active {
+                    self.hover = self.region.and_then(|region| match region.hit(x, y) {
+                        Hit::Handle(index) => Some(index),
+                        _ => None,
+                    });
+                } else {
+                    self.hover = None;
+                }
+                self.hover_window(screen, x, y);
+            }
+            _ => {}
+        }
+    }
+
+    /// The pointer's shape at `(x, y)` of output `screen`.
+    pub fn pointer(&self, screen: usize, x: f64, y: f64) -> Pointer {
+        match self.drag {
+            Drag::Move(..) => return Pointer::Grabbing,
+            Drag::Resize(index, ..) => return Pointer::Resize(index),
+            Drag::Draw(..) => return Pointer::Crosshair,
+            Drag::None => {}
+        }
+        if self.options.target != Target::Region {
+            return Pointer::Arrow;
+        }
+        match self
+            .region
+            .filter(|_| screen == self.active)
+            .map_or(Hit::Outside, |region| region.hit(x, y))
+        {
+            Hit::Handle(index) => Pointer::Resize(index),
+            Hit::Body => Pointer::Grab,
+            Hit::Outside => Pointer::Crosshair,
+        }
+    }
+
+    /// The press ended or was taken back.
+    pub fn release(&mut self) {
+        self.drag = Drag::None;
+    }
+
+    /// The pointer left the selector of an output.
+    pub fn left(&mut self) {
+        if self.drag == Drag::None {
+            self.hover = None;
+        }
+    }
+
+    /// `hoverWindow`: with the window target and the direct picker, the window under the pointer is the chosen one.
+    pub fn hover_window(&mut self, screen: usize, x: f64, y: f64) {
+        if self.options.target != Target::Window || !self.direct_window_picker() {
+            return;
+        }
+        let Some(output) = self.screens.get(screen) else {
+            return;
+        };
+        let (gx, gy) = (output.x + x, output.y + y);
+        self.active = screen;
+        self.selected = self
+            .windows
+            .iter()
+            .find(|w| gx >= w.x && gy >= w.y && gx < w.x + w.width && gy < w.y + w.height)
+            .map(|w| w.id);
+    }
+
+    /// `cycleWindow`: Tab and Shift+Tab choose the next or the previous window, wrapping, and move the active output to the one the
+    /// window is on.
+    pub fn cycle_window(&mut self, direction: i64) {
+        if self.windows.is_empty() {
+            return;
+        }
+        let count = self.windows.len() as i64;
+        let index = self
+            .selected
+            .and_then(|id| self.windows.iter().position(|w| w.id == id))
+            .map_or(-1, |index| index as i64);
+        let next = (index + direction).rem_euclid(count) as usize;
+        let window = self.windows[next].clone();
+        self.selected = Some(window.id);
+        if let Some(screen) = self.screens.iter().position(|s| {
+            window.x < s.x + s.width
+                && window.x + window.width > s.x
+                && window.y < s.y + s.height
+                && window.y + window.height > s.y
+        }) {
+            self.active = screen;
+        }
+    }
+
+    /// Tab and Shift+Tab are the tool's while the window target with the direct picker is up and the settings are not.
+    pub fn tab_cycles_windows(&self) -> bool {
+        self.panel == Panel::Toolbar
+            && self.options.target == Target::Window
+            && self.direct_window_picker()
+    }
+
+    /// Whether the kind of capture is a recording.
+    pub fn recording(&self) -> bool {
+        self.options.kind == Kind::Recording
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screens() -> Vec<Screen> {
+        vec![
+            Screen {
+                name: "A".to_owned(),
+                x: 0.0,
+                y: 0.0,
+                width: 1920.0,
+                height: 1080.0,
+            },
+            Screen {
+                name: "B".to_owned(),
+                x: 1920.0,
+                y: 0.0,
+                width: 1280.0,
+                height: 720.0,
+            },
+        ]
+    }
+
+    fn window(id: u64, x: f64, y: f64, width: f64, height: f64) -> Window {
+        Window {
+            id,
+            x,
+            y,
+            width,
+            height,
+            title: format!("w{id}"),
+            app_id: String::new(),
+        }
+    }
+
+    fn tool() -> Tool {
+        let mut tool = Tool::new(Options::default());
+        tool.set_screens(screens());
+        tool.open();
+        tool
+    }
+
+    #[test]
+    fn opening_puts_the_default_region_on_the_first_output_and_keeps_it_after() {
+        let mut tool = tool();
+        assert_eq!(
+            tool.region(),
+            Some(Region::new(384.0, 216.0, 1152.0, 540.0))
+        );
+        assert_eq!(tool.state(), State::Selecting);
+        tool.press(0, 10.0, 10.0);
+        tool.moved(0, 100.0, 100.0);
+        tool.release();
+        let drawn = tool.region();
+        tool.close();
+        tool.open();
+        assert_eq!(tool.region(), drawn, "the region is remembered");
+    }
+
+    #[test]
+    fn a_press_outside_draws_inside_moves_and_on_a_handle_resizes() {
+        let mut tool = tool();
+        tool.press(0, 100.0, 100.0);
+        assert!(tool.dragging());
+        tool.moved(0, 300.0, 250.0);
+        assert_eq!(tool.region(), Some(Region::new(100.0, 100.0, 200.0, 150.0)));
+        tool.release();
+        assert!(!tool.dragging());
+        tool.press(0, 200.0, 170.0);
+        tool.moved(0, 230.0, 190.0);
+        assert_eq!(tool.region(), Some(Region::new(130.0, 120.0, 200.0, 150.0)));
+        tool.release();
+        // the bottom right corner
+        tool.press(0, 330.0, 270.0);
+        tool.moved(0, 400.0, 300.0);
+        assert_eq!(tool.region(), Some(Region::new(130.0, 120.0, 270.0, 180.0)));
+        assert_eq!(tool.hover_handle(), Some(3));
+        tool.release();
+    }
+
+    #[test]
+    fn the_pointer_is_a_cross_outside_a_hand_inside_and_an_arrow_on_a_handle() {
+        let mut tool = tool();
+        let region = tool.region().unwrap();
+        assert_eq!(tool.pointer(0, 10.0, 10.0), Pointer::Crosshair);
+        assert_eq!(
+            tool.pointer(0, region.x + 100.0, region.y + 100.0),
+            Pointer::Grab
+        );
+        assert_eq!(tool.pointer(0, region.x, region.y), Pointer::Resize(0));
+        assert_eq!(
+            tool.pointer(1, 100.0, 100.0),
+            Pointer::Crosshair,
+            "another output has no region yet"
+        );
+        tool.press(0, region.x + 100.0, region.y + 100.0);
+        assert_eq!(tool.pointer(0, 0.0, 0.0), Pointer::Grabbing);
+        tool.release();
+        tool.options.target = Target::Screen;
+        assert_eq!(tool.pointer(0, 10.0, 10.0), Pointer::Arrow);
+    }
+
+    #[test]
+    fn the_pointer_on_a_handle_lights_it_until_it_leaves() {
+        let mut tool = tool();
+        let region = tool.region().unwrap();
+        tool.moved(0, region.x, region.y);
+        assert_eq!(tool.hover_handle(), Some(0));
+        tool.moved(0, region.x + 200.0, region.y + 100.0);
+        assert_eq!(tool.hover_handle(), None);
+        tool.moved(0, region.x + region.width / 2.0, region.y);
+        assert_eq!(tool.hover_handle(), Some(4));
+        tool.left();
+        assert_eq!(tool.hover_handle(), None);
+    }
+
+    #[test]
+    fn a_press_on_another_output_makes_it_active_with_a_new_region() {
+        let mut tool = tool();
+        tool.press(1, 40.0, 50.0);
+        assert_eq!(tool.active(), 1);
+        assert_eq!(tool.region(), Some(Region::new(40.0, 50.0, 2.0, 2.0)));
+        tool.moved(1, 140.0, 150.0);
+        assert_eq!(tool.region(), Some(Region::new(40.0, 50.0, 100.0, 100.0)));
+    }
+
+    #[test]
+    fn the_arrows_nudge_a_region_until_a_button_has_the_keyboard() {
+        let mut tool = tool();
+        assert!(tool.nudge(10.0, 0.0));
+        assert_eq!(tool.region().unwrap().x, 394.0);
+        tool.set_button_focus(true);
+        assert!(!tool.nudge(10.0, 0.0));
+        tool.set_button_focus(false);
+        tool.options.target = Target::Screen;
+        assert!(!tool.nudge(10.0, 0.0), "only a region moves");
+    }
+
+    #[test]
+    fn escape_leaves_the_settings_and_then_closes() {
+        let mut tool = tool();
+        tool.set_options_open(true);
+        assert_eq!(tool.escape(), Escape::BackToToolbar);
+        assert!(tool.opened());
+        assert_eq!(tool.escape(), Escape::Close);
+        assert!(!tool.opened());
+        assert_eq!(tool.state(), State::Idle);
+    }
+
+    #[test]
+    fn the_window_under_the_pointer_is_chosen_with_the_direct_picker() {
+        let mut tool = tool();
+        tool.options.target = Target::Window;
+        tool.capabilities.window_picker = true;
+        tool.set_windows(vec![
+            window(1, 100.0, 100.0, 400.0, 300.0),
+            window(2, 2000.0, 50.0, 500.0, 400.0),
+        ]);
+        tool.moved(0, 150.0, 150.0);
+        assert_eq!(tool.selected_window().map(|w| w.id), Some(1));
+        tool.moved(1, 100.0, 100.0);
+        assert_eq!(
+            tool.selected_window().map(|w| w.id),
+            Some(2),
+            "output B starts at 1920"
+        );
+        assert_eq!(tool.active(), 1);
+        tool.moved(1, 900.0, 600.0);
+        assert_eq!(tool.selected_window(), None);
+    }
+
+    #[test]
+    fn tab_cycles_the_windows_round_and_moves_to_the_output_of_the_chosen_one() {
+        let mut tool = tool();
+        tool.options.target = Target::Window;
+        tool.capabilities.window_picker = true;
+        assert!(tool.tab_cycles_windows());
+        tool.set_windows(vec![
+            window(1, 100.0, 100.0, 400.0, 300.0),
+            window(2, 2000.0, 50.0, 500.0, 400.0),
+        ]);
+        tool.cycle_window(1);
+        assert_eq!(tool.selected_window().map(|w| w.id), Some(1));
+        tool.cycle_window(1);
+        assert_eq!(tool.selected_window().map(|w| w.id), Some(2));
+        assert_eq!(tool.active(), 1);
+        tool.cycle_window(1);
+        assert_eq!(tool.selected_window().map(|w| w.id), Some(1), "wraps");
+        tool.cycle_window(-1);
+        assert_eq!(tool.selected_window().map(|w| w.id), Some(2));
+        tool.set_options_open(true);
+        assert!(!tool.tab_cycles_windows());
+    }
+
+    #[test]
+    fn nothing_can_be_taken_while_gnoblin_has_no_way_to_capture() {
+        let mut tool = tool();
+        assert!(!tool.shutter_enabled());
+        assert!(
+            tool.window_enabled(),
+            "the window target can be chosen until the recorder says it cannot"
+        );
+        assert_eq!(tool.take(), None);
+        tool.capabilities.ready = true;
+        assert!(tool.shutter_enabled());
+        tool.options.target = Target::Window;
+        assert!(
+            !tool.shutter_enabled(),
+            "a window needs the window capability"
+        );
+        tool.capabilities.window = true;
+        assert!(tool.shutter_enabled());
+        tool.capabilities.window_picker = true;
+        assert!(
+            !tool.shutter_enabled(),
+            "and a chosen window with the direct picker"
+        );
+    }
+
+    #[test]
+    fn a_take_names_the_region_in_global_pixels_and_closes_the_selector() {
+        let mut tool = tool();
+        tool.capabilities.ready = true;
+        tool.press(1, 100.0, 100.0);
+        tool.moved(1, 300.0, 250.0);
+        assert_eq!(tool.take(), None, "not while the press is held");
+        tool.release();
+        let request = tool.take().expect("a region on a ready recorder");
+        assert_eq!(request.screen, "B");
+        assert_eq!(
+            request.region,
+            Some(Region::new(2020.0, 100.0, 200.0, 150.0))
+        );
+        assert!(!tool.opened());
+        assert_eq!(tool.state(), State::Starting);
+        assert_eq!(tool.take(), None, "nothing is taken twice");
+    }
+
+    #[test]
+    fn a_region_that_does_not_fit_a_changed_output_goes_back_to_the_start() {
+        let mut tool = tool();
+        tool.press(0, 1800.0, 1000.0);
+        tool.moved(0, 1900.0, 1070.0);
+        tool.release();
+        let mut smaller = screens();
+        smaller[0].width = 1280.0;
+        smaller[0].height = 720.0;
+        tool.set_screens(smaller);
+        assert_eq!(tool.region(), Some(Region::new(256.0, 144.0, 768.0, 360.0)));
+    }
+}

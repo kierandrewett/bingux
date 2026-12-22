@@ -26,8 +26,9 @@ def library_name(plugin):
 
 def block_name(plugin):
     """The name of a plugin's block in config.kdl, which is the plugin's name to Gnoblin. `notifications` is Gnoblin's own section
-    for its notification service, so the plugin of that name is `bingux-notifications`."""
-    return "bingux-notifications" if plugin == "notifications" else plugin
+    for its notification service and `capture` its section for how captures treat secure layers, so the plugins of those names are
+    `bingux-notifications` and `bingux-capture`."""
+    return "bingux-" + plugin if plugin in ("notifications", "capture") else plugin
 
 
 # Every build output the installer copies, as placeholder files.

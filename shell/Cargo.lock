@@ -424,6 +424,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-capture"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde_json",
+]
+
+[[package]]
+name = "bingux-shell-emoji"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde_json",
+]
+
+[[package]]
 name = "bingux-shell-hello"
 version = "0.1.0"
 dependencies = [

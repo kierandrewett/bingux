@@ -82,6 +82,19 @@ switcher {
     prefix "/usr"
 }
 
+// The capture tool (Alt+S): the selector over every output, its toolbar and the settings page. It takes no setting. It cannot take a
+// picture or record: Gnoblin has no call that gives a plugin the pixels of an output (design/surfaces/capture.md). `capture` is
+// Gnoblin's own section for how a capture treats secure layers, so the plugin's block is `bingux-capture`.
+bingux-capture {
+    path "/usr/lib/bingux/plugins/libbingux_shell_capture.so"
+}
+
+// The emoji picker (Super+period). It takes no setting. It keeps the chosen emoji in its recents and does not type it into the focused
+// field: Gnoblin has no call for that yet (design/surfaces/emoji.md).
+emoji {
+    path "/usr/lib/bingux/plugins/libbingux_shell_emoji.so"
+}
+
 // The window menu, the move and resize hint, the not-responding dialog, the display labels and the first-login card.
 window-tools {
     path "/usr/lib/bingux/plugins/libbingux_shell_window_tools.so"

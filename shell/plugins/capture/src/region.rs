@@ -93,6 +93,20 @@ pub fn edge_coordinate(value: f64, extent: f64) -> f64 {
     }
 }
 
+/// What a point of the selector is on, for a region target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    /// A handle, by its index in [`Handle::ALL`].
+    Handle(usize),
+    /// The inside of the border: a press moves the region.
+    Body,
+    /// Anywhere else on the output: a press starts a new region.
+    Outside,
+}
+
+/// The size of a handle's hit area (`CaptureTool.qml:910-918`).
+pub const HANDLE_HIT: f64 = 32.0;
+
 impl Region {
     /// A region of `x`, `y` and the size.
     pub const fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
@@ -112,6 +126,45 @@ impl Region {
             (output.width * 0.6).round(),
             (output.height * 0.5).round(),
         )
+    }
+
+    /// What `(x, y)` is on. A handle's hit area is centred on its place of the border: 32 by 32 at a corner, and along the whole
+    /// edge, less 32, for an edge handle; the corners are above the edges, and the handles above the inside.
+    pub fn hit(&self, x: f64, y: f64) -> Hit {
+        let within = |handle: Handle| {
+            let at = |side: Side, from: f64, extent: f64| match side {
+                Side::Low => from,
+                Side::Mid => from + extent / 2.0,
+                Side::High => from + extent,
+            };
+            let (cx, cy) = (
+                at(handle.x, self.x, self.width),
+                at(handle.y, self.y, self.height),
+            );
+            let width = if handle.horizontal_edge() {
+                (self.width - HANDLE_HIT).max(0.0)
+            } else {
+                HANDLE_HIT
+            };
+            let height = if handle.vertical_edge() {
+                (self.height - HANDLE_HIT).max(0.0)
+            } else {
+                HANDLE_HIT
+            };
+            (x - cx).abs() <= width / 2.0 && (y - cy).abs() <= height / 2.0
+        };
+        let corners = Handle::ALL.iter().enumerate().filter(|(_, h)| h.corner());
+        let edges = Handle::ALL.iter().enumerate().filter(|(_, h)| !h.corner());
+        for (index, handle) in corners.chain(edges) {
+            if within(*handle) {
+                return Hit::Handle(index);
+            }
+        }
+        if x >= self.x && x <= self.right() && y >= self.y && y <= self.bottom() {
+            Hit::Body
+        } else {
+            Hit::Outside
+        }
     }
 
     /// The right edge.
@@ -370,6 +423,47 @@ mod tests {
         assert!(!Region::new(0.0, 0.0, 1921.0, 1080.0).valid_in(HD));
         assert!(!Region::new(0.5, 0.0, 10.0, 10.0).valid_in(HD));
         assert!(!Region::new(0.0, 0.0, 1.0, 10.0).valid_in(HD));
+    }
+
+    #[test]
+    fn a_handle_is_hit_over_32_px_and_an_edge_along_its_whole_line() {
+        let region = Region::new(100.0, 100.0, 300.0, 200.0);
+        assert_eq!(
+            region.hit(100.0, 100.0),
+            Hit::Handle(0),
+            "the top left corner"
+        );
+        assert_eq!(
+            region.hit(115.0, 115.0),
+            Hit::Handle(0),
+            "16 px each way is still the corner"
+        );
+        assert_eq!(region.hit(400.0, 300.0), Hit::Handle(3));
+        assert_eq!(
+            region.hit(250.0, 100.0),
+            Hit::Handle(4),
+            "the top edge, in its middle"
+        );
+        assert_eq!(
+            region.hit(150.0, 105.0),
+            Hit::Handle(4),
+            "and along its line, past the marker"
+        );
+        assert_eq!(region.hit(100.0, 200.0), Hit::Handle(6), "the left edge");
+        assert_eq!(region.hit(400.0, 250.0), Hit::Handle(7));
+        assert_eq!(region.hit(250.0, 300.0), Hit::Handle(5));
+        assert_eq!(region.hit(250.0, 200.0), Hit::Body);
+        assert_eq!(region.hit(50.0, 50.0), Hit::Outside);
+        assert_eq!(
+            region.hit(250.0, 83.0),
+            Hit::Outside,
+            "past the edge's 16 px"
+        );
+        assert_eq!(
+            region.hit(250.0, 120.0),
+            Hit::Body,
+            "20 px in is the inside"
+        );
     }
 
     #[test]
