@@ -9,11 +9,10 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::{
-    Content, Curve, Handle, Hooks, Look, Motion, OutputInfo, PopupId, PopupMotion, PopupSpec, Rect,
-    Waker,
+    Content, Curve, Handle, Hooks, Motion, OutputInfo, PopupId, PopupMotion, PopupSpec, Rect, Waker,
 };
 use bingux_ui::desktop::{FieldAction, RowIcon, burst_edge};
-use bingux_ui::embed::{Appearance, Shared};
+use bingux_ui::embed::Shared;
 use gnoblin::Val;
 
 use crate::browser::Focus;
@@ -22,7 +21,6 @@ use crate::daemon::{Daemon, Event};
 use crate::events;
 use crate::feedback::Feedback;
 use crate::layout::{self, Area};
-use crate::look;
 use crate::model::{Key, Launched, Model, Out};
 use crate::preview_card::{Controller, PaneData};
 use crate::protocol::SearchResult;
@@ -322,17 +320,10 @@ impl Core {
         )
     }
 
-    /// The look of the card and of the preview beside it (`SearchOverlay.qml:984-1000`): the buffers are tight to the card, so the
-    /// radius, outlines, shadow and blur are the node's effects, and a renderer without the blur gets the flat palette's.
-    fn card_look(&self) -> Look {
-        look::card(&Appearance::default(), !self.handle.caps().program)
-    }
-
     /// The popup was asked for with this spec.
     pub fn spec(&self, rect: Rect) -> PopupSpec {
         let mut spec = PopupSpec::new("bingux-search", rect, (rect.width, rect.height));
         spec.rect = Some(rect);
-        spec.look = self.card_look();
         spec.close_on_escape = false;
         spec.keyboard = true;
         spec.motion = Some(PopupMotion {
@@ -723,7 +714,6 @@ impl Core {
         let start = Rect::new(rect.x - slide, rect.y, rect.width, rect.height);
         let mut spec = PopupSpec::new("bingux-search-preview", start, (rect.width, rect.height));
         spec.rect = Some(start);
-        spec.look = self.card_look();
         spec.keyboard = false;
         spec.close_on_escape = false;
         spec.parent = Some(parent);
@@ -735,9 +725,12 @@ impl Core {
         });
         // The core is borrowed already, by the call that came here: its own fields, not `me`.
         let (data, bus, flat) = (self.pane.clone(), self.pane_bus.clone(), self.flat.clone());
+        let caps = self.handle.caps();
         let id = self.handle.open_popup_with(move || {
-            let content =
+            let mut content =
                 PaneContent::new(me, data, bus, flat, (rect.width, rect.height), output.scale);
+            let mut spec = spec;
+            spec.look = content.look(&caps);
             Some((spec, Box::new(content) as Box<dyn Content>))
         });
         if slide > 0.0 {

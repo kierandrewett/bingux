@@ -1,52 +1,35 @@
-//! How a card looks on the renderer the compositor has: its node effects, and the appearance the roots are made with.
+//! How a card is drawn on the renderer the compositor has: the appearance the roots are made with, and the tokens a free card's chrome comes from.
 
-use bingux_shell_host::embed::chrome_look;
-use bingux_shell_host::{Caps, Look};
-use bingux_ui::access::Access;
-use bingux_ui::desktop::PopupChrome;
+use bingux_shell_host::Caps;
 use bingux_ui::embed::Appearance;
-use bingux_ui::theme::{Scheme, Tokens, accent_named};
+use bingux_ui::theme::{Tokens, accent_named};
 
-/// What the renderer decided.
+/// What the renderer decided that does not follow the desktop's appearance.
 pub struct Style {
-    /// A popup card's node effects: its corners, the 1 px outline inside the edge, the 1 px black stroke outside it and the blur
-    /// behind (`ShellPopup.qml`, `PanelOutline.qml`). No shadow: the QML's menus set no `windowShadow`.
-    pub look: Look,
     /// The renderer draws no `program` effects, so no blur: cards take the flat palette (opaque, `Theme.flatSurfaces`) and every
     /// motion is off, as the QML does under software rendering.
     pub flat: bool,
-    /// The appearance the roots are made with: the one asked for, with motion off when the compositor, the environment or a flat
-    /// renderer says so.
+    /// The appearance the roots are made with (`EmbedContent::new` gives them the scheme and accent the desktop has): with
+    /// motion off when the compositor, the environment or a flat renderer says so.
     pub appearance: Appearance,
 }
 
-/// The style of a popup card on a renderer with `caps`, for `appearance`.
-pub fn card_style(appearance: &Appearance, caps: &Caps) -> Style {
+/// The style of a popup card on a renderer with `caps`.
+pub fn card_style(caps: &Caps) -> Style {
     let flat = !caps.program;
-    let mut appearance = appearance.clone();
+    let mut appearance = Appearance::default();
     appearance.reduced_motion |= caps.reduced_motion || flat;
-    let access = Access::current();
-    let tokens = Tokens::with_access(
-        accent_named(&appearance.accent).unwrap_or("blue"),
-        appearance.scheme,
-        Access {
-            reduced_motion: appearance.reduced_motion,
-            reduce_transparency: flat || access.reduce_transparency,
-            ..access
-        },
-    );
-    let mut look = chrome_look(&PopupChrome::of(&tokens));
-    look.shadows.clear();
-    Style {
-        look,
-        flat,
-        appearance,
-    }
+    Style { flat, appearance }
 }
 
-/// The tokens a free card (a dialog, a label, a hint) is drawn with: the dark ones, or the flat ones on a renderer with no blur.
-pub fn card_tokens(caps: &Caps) -> Tokens {
-    let tokens = Tokens::new("blue", Scheme::PreferDark, false);
+/// The tokens a free card (a dialog, a label, a hint) takes its chrome from: the desktop's scheme and accent, or the flat ones on a
+/// renderer with no blur.
+pub fn card_tokens(appearance: &Appearance, caps: &Caps) -> Tokens {
+    let tokens = Tokens::new(
+        accent_named(&appearance.accent).unwrap_or("blue"),
+        appearance.scheme,
+        false,
+    );
     if caps.program {
         tokens
     } else {

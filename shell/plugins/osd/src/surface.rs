@@ -200,11 +200,16 @@ impl Hub {
     }
 }
 
-/// The corner radius and the two outlines of the card as node effects, in the palette the renderer allows.
-pub fn look(appearance: &Appearance, flat: bool) -> Look {
+/// The corner radius and the two outlines of the card as node effects, in the scheme and accent of `appearance` and the palette the
+/// renderer allows. The content keeps the node in it as the appearance changes ([`EmbedContent::follow_look`]).
+pub fn look(appearance: &Appearance, caps: &Caps) -> Look {
     let accent = bingux_ui::theme::accent_named(&appearance.accent).unwrap_or("blue");
     let tokens = Tokens::new(accent, appearance.scheme, appearance.reduced_motion);
-    let tokens = if flat { tokens.flat_desktop() } else { tokens };
+    let tokens = if caps.program {
+        tokens
+    } else {
+        tokens.flat_desktop()
+    };
     let chrome = PopupChrome::of(&tokens);
     let colour = |bytes: [u8; 4]| Rgba::new(bytes[0], bytes[1], bytes[2], bytes[3]);
     Look {
@@ -238,7 +243,8 @@ pub struct OsdContent {
     inner: EmbedContent,
     face: Shared<Face>,
     life: Life,
-    appearance: Appearance,
+    /// Whether the user or the environment asked for reduced motion (a flat renderer reduces it too).
+    asked_reduced: bool,
     /// Whether the renderer is the flat one, known at the first size.
     flat: Option<bool>,
     seen: u64,
@@ -247,14 +253,13 @@ pub struct OsdContent {
 impl OsdContent {
     /// The card of the output `attach` describes.
     pub fn new(hub: Rc<Hub>, attach: &Attach) -> Self {
-        let appearance = Appearance::default();
         let face = Shared::new(Face {
             reading: None,
             slide: false,
             flat: false,
         });
         let reader = face.clone();
-        let inner = EmbedContent::new(
+        let mut inner = EmbedContent::new(
             move || {
                 let face = reader.use_value();
                 match face.reading {
@@ -276,9 +281,13 @@ impl OsdContent {
                 Desk::OSD_HEIGHT,
             ),
             attach.output.scale,
-            appearance.clone(),
+            Appearance::default(),
         );
-        let reduced = appearance.reduced_motion;
+        let reduced = inner
+            .appearance()
+            .is_some_and(|appearance| appearance.reduced_motion);
+        inner.follow_look(look);
+        inner.attached(attach);
         // Fully transparent until a record shows.
         attach.handle.set_number(attach.node, "opacity", 0.0);
         Self {
@@ -289,7 +298,7 @@ impl OsdContent {
             inner,
             face,
             life: Life::new(reduced),
-            appearance,
+            asked_reduced: reduced,
             flat: None,
             seen: 0,
         }
@@ -339,21 +348,16 @@ impl OsdContent {
 impl Content for OsdContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
         let flat = !caps.program;
-        let reduced = self.appearance.reduced_motion || caps.reduced_motion || flat;
+        let reduced = self.asked_reduced || caps.reduced_motion || flat;
         self.life.set_reduced(reduced);
         if self.flat != Some(flat) {
             self.flat = Some(flat);
             let mut face = self.face.get();
             face.flat = flat;
             self.face.set(face);
-            self.handle
-                .set_look(self.node, look(&self.appearance, flat));
         }
-        if reduced && !self.appearance.reduced_motion {
-            let mut appearance = self.appearance.clone();
-            appearance.reduced_motion = true;
-            self.inner.root_mut().set_appearance(appearance);
-        }
+        // The root keeps the scheme and accent it follows; only its motion changes.
+        self.inner.set_reduced_motion(reduced);
         self.inner.resize(width, height, scale, caps);
     }
 
@@ -422,6 +426,38 @@ impl Content for OsdContent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GPU: Caps = Caps {
+        shadow: true,
+        inset_shadow: true,
+        border: true,
+        background: true,
+        program: true,
+        reduced_motion: false,
+    };
+
+    #[test]
+    fn the_look_is_the_two_outlines_in_the_palette_the_renderer_allows() {
+        let appearance = Appearance::default();
+        let gpu = look(&appearance, &GPU);
+        let software = look(
+            &appearance,
+            &Caps {
+                program: false,
+                ..GPU
+            },
+        );
+        assert_eq!(gpu.radius, f64::from(Desk::SHELL_RADIUS));
+        assert_eq!(gpu.borders.len(), 2);
+        assert!(
+            gpu.shadows.is_empty() && gpu.blur.is_none(),
+            "the card has neither"
+        );
+        assert_ne!(
+            gpu.borders, software.borders,
+            "the flat outer stroke is opaque"
+        );
+    }
 
     #[test]
     fn a_card_that_appears_fades_and_scales_in_and_sets_its_bar() {

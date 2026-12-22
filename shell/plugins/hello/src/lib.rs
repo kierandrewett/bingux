@@ -171,6 +171,10 @@ impl Content for Probed {
         self.inner.motion_ended(property, completed);
     }
 
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
+    }
+
     fn set_waker(&mut self, waker: Waker) {
         self.inner.set_waker(waker);
     }
@@ -289,7 +293,7 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
         let factory = Box::new(move |attach: &Attach| -> Box<dyn Content> {
             let popups = EmbedPopups::new(
                 attach.handle.clone(),
-                popup_look(),
+                |_, _| popup_look(),
                 Some(PopupMotion {
                     seconds: 0.18,
                     curve: Curve::OutCubic,

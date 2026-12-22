@@ -68,7 +68,7 @@ fn a_popup_asked_for_after_the_output_changed_its_mode_stays_inside_the_new_size
     rig.shell.add_surface(
         bar_spec(),
         Box::new(|attach: &Attach| {
-            let popups = EmbedPopups::new(attach.handle.clone(), Look::default(), None);
+            let popups = EmbedPopups::new(attach.handle.clone(), |_, _| Look::default(), None);
             let mut content = EmbedContent::new(
                 || Page.into_element(),
                 (attach.output.width as f32, 32.0),
