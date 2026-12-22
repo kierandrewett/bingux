@@ -10,11 +10,12 @@ use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
 use bingux_shell_host::{
-    Attach, Button, Caps, Content, Cursor, Damage, Frame, Input, Modifiers, Waker,
+    Attach, Button, Caps, Content, Cursor, Damage, Frame, Input, Look, Modifiers, Waker,
 };
 use bingux_ui::embed::Appearance;
 
 use crate::core::Core;
+use crate::look;
 use crate::model::Key;
 use crate::preview_card::PaneData;
 use crate::ui::{self, Bus, Msg};
@@ -78,11 +79,13 @@ impl Popups {
         let Some(attach) = &self.attach else {
             return;
         };
-        let (look, motion, appearance) =
-            bingux_shell_host::embed::menu_look(&Appearance::default(), caps);
+        let motion = look::menu_motion(&Appearance::default(), caps);
         opaque_when_flat(caps);
-        let _ = appearance;
-        let popups = EmbedPopups::new(attach.handle.clone(), look, motion);
+        let popups = EmbedPopups::new(
+            attach.handle.clone(),
+            bingux_shell_host::embed::menu_look,
+            motion,
+        );
         popups.bind(inner.id(), attach);
         inner.root_mut().set_popup_backend(Rc::new(popups.clone()));
         self.backend = Some(popups);
@@ -131,7 +134,7 @@ impl CardContent {
             )
         };
         let width = size.0 as f32;
-        let inner = EmbedContent::new(
+        let mut inner = EmbedContent::new(
             move || {
                 ui::root(
                     view.clone(),
@@ -146,6 +149,7 @@ impl CardContent {
             scale,
             Appearance::default(),
         );
+        inner.follow_look(look::card);
         Self {
             inner,
             core,
@@ -153,6 +157,13 @@ impl CardContent {
             ctrl: false,
             popups: Popups::default(),
         }
+    }
+}
+
+impl CardContent {
+    /// The look of the card's node now, for its popup's spec. The content keeps the node in it afterwards.
+    pub fn look(&mut self, caps: &Caps) -> Look {
+        self.inner.look(caps)
     }
 }
 
@@ -167,6 +178,7 @@ impl Content for CardContent {
 
     fn attached(&mut self, attach: &Attach) {
         self.popups.attached(attach);
+        self.inner.attached(attach);
     }
 
     fn input(&mut self, input: &Input) {
@@ -353,12 +365,13 @@ impl PaneContent {
     ) -> Self {
         let tree_bus = bus.clone();
         let tree_size = (size.0 as f32, size.1 as f32);
-        let inner = EmbedContent::new(
+        let mut inner = EmbedContent::new(
             move || ui::pane_root(data.clone(), tree_bus.clone(), flat.clone(), tree_size),
             tree_size,
             scale,
             Appearance::default(),
         );
+        inner.follow_look(look::card);
         Self {
             inner,
             core,
@@ -366,6 +379,13 @@ impl PaneContent {
             ctrl: false,
             popups: Popups::default(),
         }
+    }
+}
+
+impl PaneContent {
+    /// The look of the preview's node now, for its popup's spec. The content keeps the node in it afterwards.
+    pub fn look(&mut self, caps: &Caps) -> Look {
+        self.inner.look(caps)
     }
 }
 
@@ -377,6 +397,7 @@ impl Content for PaneContent {
 
     fn attached(&mut self, attach: &Attach) {
         self.popups.attached(attach);
+        self.inner.attached(attach);
     }
 
     fn input(&mut self, input: &Input) {

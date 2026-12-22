@@ -15,14 +15,15 @@ use std::rc::Rc;
 
 use bingux_shell_host::embed::{EmbedContent, chrome_look};
 use bingux_shell_host::{
-    Content, Curve, Handle, Hooks, Nid, PopupId, PopupMotion, PopupSpec, Rect, Waker, WindowView,
+    Content, Curve, Handle, Hooks, Look, Nid, PopupId, PopupMotion, PopupSpec, Rect, Waker,
+    WindowView,
 };
 use bingux_ui::desktop::{
     PopupChrome, SwitcherCard, desktop_scope, flat_desktop_scope, switcher_layout, window_switcher,
 };
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::{IntoElement, State, WritableUtils};
-use bingux_ui::theme::{Scheme, Tokens};
+use bingux_ui::theme::Tokens;
 
 use crate::apps::{Apps, GENERIC_ICON};
 use crate::badges::{Badges, identities};
@@ -117,6 +118,10 @@ impl Content for Shared {
         self.0.borrow_mut().render(frame)
     }
 
+    fn attached(&mut self, attach: &bingux_shell_host::Attach) {
+        self.0.borrow_mut().attached(attach);
+    }
+
     fn set_waker(&mut self, waker: Waker) {
         self.0.borrow_mut().set_waker(waker);
     }
@@ -126,12 +131,35 @@ impl Content for Shared {
     }
 }
 
+impl Drop for Shared {
+    /// The strip's node goes with its popup: the root stays for the next one, and has no node to keep a look on until then.
+    fn drop(&mut self) {
+        self.0.borrow_mut().detach();
+    }
+}
+
+/// The strip's node effects in the scheme and accent of `appearance`, in the palette the renderer allows: the overlay chrome of the
+/// QML's switcher (`WindowSwitcher.qml:523-541`).
+fn strip_look(appearance: &Appearance, caps: &bingux_shell_host::Caps) -> Look {
+    let tokens = Tokens::new(
+        bingux_ui::theme::accent_named(&appearance.accent).unwrap_or("blue"),
+        appearance.scheme,
+        false,
+    );
+    let tokens = if caps.program {
+        tokens
+    } else {
+        tokens.flat_desktop()
+    };
+    chrome_look(&PopupChrome::overlay(&tokens))
+}
+
 impl Switcher {
     /// A switcher that draws with `wiring`. Makes the strip's root now, which waits a moment for the fonts.
     pub fn new(wiring: Wiring, pick: Rc<dyn Fn(usize)>) -> Rc<Self> {
         let view = State::create_global(StripView::default());
         let app_view = view;
-        let content = EmbedContent::new(
+        let mut content = EmbedContent::new(
             move || {
                 let view = app_view.read().clone();
                 let strip = window_switcher(view.cards, view.layout, view.selected)
@@ -150,6 +178,7 @@ impl Switcher {
             1.0,
             Appearance::default(),
         );
+        content.follow_look(strip_look);
         Rc::new(Self {
             wiring,
             view,
@@ -324,24 +353,19 @@ impl Switcher {
 
     /// Makes the strip appear.
     fn show(self: &Rc<Self>) {
-        let (view, views, rect, flat, reduced) = {
+        let (view, views, rect, reduced) = {
             let state = self.state.borrow();
             let Some(open) = state.as_ref() else {
                 return;
             };
             let (view, views, rect) = self.strip(open);
-            let flat = view.flat;
             let reduced = !view.animated;
-            (view, views, rect, flat, reduced)
+            (view, views, rect, reduced)
         };
         self.put(view);
-        let tokens = {
-            let tokens = Tokens::new("blue", Scheme::PreferDark, false);
-            if flat { tokens.flat_desktop() } else { tokens }
-        };
         let mut spec = PopupSpec::new("bingux-switcher", rect, (rect.width, rect.height));
         spec.rect = Some(rect);
-        spec.look = chrome_look(&PopupChrome::overlay(&tokens));
+        spec.look = self.content.borrow_mut().look(&self.wiring.handle.caps());
         // The strip is whole the moment it shows and fades out over 100 ms; the keys come from the key plugin, not the seat.
         spec.motion = Some(PopupMotion {
             seconds: 0.0,

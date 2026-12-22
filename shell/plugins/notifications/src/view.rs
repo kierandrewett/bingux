@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bingux_shell_host::embed::EmbedContent;
-use bingux_shell_host::{Caps, Content, Cursor, Damage, Frame, Input, Waker};
+use bingux_shell_host::{Attach, Caps, Content, Cursor, Damage, Frame, Input, Waker};
 use bingux_ui::desktop::{
     CardAction, CardData, ChromeDraw, HistoryGroup, Swipe, desktop_scope, flat_desktop_scope,
     notification_card, notification_history,
@@ -266,6 +266,10 @@ impl Content for Measured {
 
     fn motion_ended(&mut self, property: &str, completed: bool) {
         self.inner.motion_ended(property, completed);
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
     }
 
     fn set_waker(&mut self, waker: Waker) {
