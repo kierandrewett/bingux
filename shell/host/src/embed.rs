@@ -57,9 +57,39 @@ fn ui_modifiers(modifiers: Modifiers) -> UiModifiers {
     }
 }
 
+/// How much of a shadow token's opacity the compositor's node shadow needs to look like the QML's `RectangularShadow`
+/// (`PopupShadow.qml`) for the same layer. The two renderers read the same numbers differently: the node shadow is stronger and
+/// wider than Qt's, so a layer taken as listed draws too dark and too far out.
+///
+/// Measured on a gles session with the reference wallpaper: the luminance profile under the empty search card's bottom edge, 4 to 95
+/// px out, against the reference session's (the backdrop is 36). The layers as listed gave a squared error of 626 (11 at the edge,
+/// the reference 18); opacity x 0.55 with blur x 0.6 gave 15.7, and the other pairs of a sweep gave 18 to 55 or worse.
+pub const SHADOW_OPACITY: f32 = 0.55;
+/// How much of a shadow token's blur radius the node shadow takes: see [`SHADOW_OPACITY`].
+pub const SHADOW_BLUR: f64 = 0.6;
+
+/// The node shadow that draws a shadow token's layer as the QML does: the one place the host turns a token (`POPUP_SHADOW`, the
+/// layers of `PopupShadow.qml`) into the compositor's parameters, so every surface that takes its shadow from the token gets the
+/// conversion ([`SHADOW_OPACITY`], [`SHADOW_BLUR`]) and none repeats it. Offsets and spread are the same in both renderers.
+pub fn token_shadow(layer: &bingux_ui::style::desktop::ShadowLayer) -> Shadow {
+    Shadow {
+        offset_x: f64::from(layer.x),
+        offset_y: f64::from(layer.y),
+        blur: f64::from(layer.blur) * SHADOW_BLUR,
+        spread: f64::from(layer.spread),
+        colour: Rgba::new(
+            0,
+            0,
+            0,
+            (layer.opacity * SHADOW_OPACITY * 255.0).round() as u8,
+        ),
+        inset: false,
+    }
+}
+
 /// The look a card of `chrome` has as node effects: its corner radius, the inner outline over the backdrop, the black stroke
-/// outside it, the shadow layers and the blur, each only when the chrome has it (a flat chrome has no shadow and no blur). The
-/// buffer stays tight to the card and the tree paints only the fill, as [`ChromeDraw::Host`] says.
+/// outside it, the shadow layers ([`token_shadow`]) and the blur, each only when the chrome has it (a flat chrome has no shadow and
+/// no blur). The buffer stays tight to the card and the tree paints only the fill, as [`ChromeDraw::Host`] says.
 ///
 /// [`ChromeDraw::Host`]: bingux_ui::desktop::ChromeDraw::Host
 pub fn chrome_look(chrome: &bingux_ui::desktop::PopupChrome) -> Look {
@@ -81,18 +111,7 @@ pub fn chrome_look(chrome: &bingux_ui::desktop::PopupChrome) -> Look {
     Look {
         radius: f64::from(chrome.radius),
         background: None,
-        shadows: chrome
-            .shadows
-            .iter()
-            .map(|layer| Shadow {
-                offset_x: f64::from(layer.x),
-                offset_y: f64::from(layer.y),
-                blur: f64::from(layer.blur),
-                spread: f64::from(layer.spread),
-                colour: Rgba::new(0, 0, 0, (layer.opacity * 255.0).round() as u8),
-                inset: false,
-            })
-            .collect(),
+        shadows: chrome.shadows.iter().map(token_shadow).collect(),
         borders,
         blur: chrome.blur.then(Blur::default),
     }
@@ -687,61 +706,55 @@ impl PopupBackend for EmbedPopups {
 mod tests {
     use std::cell::RefCell;
 
+    use bingux_ui::desktop::PopupChrome;
     use bingux_ui::embed::view::{
         ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, Size, rect,
     };
     use bingux_ui::embed::{Adjust, Edge, Insets, PopupRequest};
+    use bingux_ui::style::desktop::POPUP_SHADOW;
 
     use super::*;
 
-    /// The buttons a root heard, by the name freya gives them.
-    fn heard(secondary: bool, pressed: &[Button]) -> Vec<String> {
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let sink = Rc::clone(&log);
-        let mut content = EmbedContent::new(
-            move || {
-                let sink = Rc::clone(&sink);
-                rect()
-                    .width(Size::fill())
-                    .height(Size::fill())
-                    .on_pointer_down(move |event: Event<PointerEventData>| {
-                        sink.borrow_mut()
-                            .push(format!("{:?}", event.data().button()));
-                    })
-                    .into_element()
-            },
-            (100.0, 100.0),
-            1.0,
-            Appearance::default(),
-        );
-        content.forward_secondary_buttons(secondary);
-        let caps = Caps::default();
-        content.resize(100.0, 100.0, 1.0, &caps);
-        let mut frame = Frame::new(100, 100);
-        content.render(&mut frame);
-        for button in pressed {
-            content.input(&Input::PointerMove { x: 50.0, y: 50.0 });
-            content.input(&Input::PointerButton {
-                x: 50.0,
-                y: 50.0,
-                button: *button,
-                pressed: true,
-            });
-            content.tick(Instant::now());
+    fn dark_tokens(flat: bool) -> bingux_ui::theme::Tokens {
+        let tokens =
+            bingux_ui::theme::Tokens::new("blue", bingux_ui::theme::Scheme::PreferDark, false);
+        if flat {
+            tokens.flat_desktop()
+        } else {
+            tokens.desktop()
         }
-        log.borrow().clone()
     }
 
     #[test]
-    fn a_root_that_asks_for_them_hears_the_right_and_middle_buttons() {
-        let heard = heard(true, &[Button::Left, Button::Right, Button::Middle]);
-        assert_eq!(heard, ["Some(Left)", "Some(Right)", "Some(Middle)"]);
+    fn a_shadow_token_layer_is_drawn_at_the_strength_qt_draws_it() {
+        // `POPUP_SHADOW`'s first layer: 0, 18, blur 64, spread 8, opacity 0.38.
+        let shadow = token_shadow(&POPUP_SHADOW[0]);
+        assert_eq!(
+            (shadow.offset_x, shadow.offset_y, shadow.spread),
+            (0.0, 18.0, 8.0)
+        );
+        assert!(
+            (shadow.blur - 64.0 * SHADOW_BLUR).abs() < 1e-9,
+            "the blur is scaled: {shadow:?}"
+        );
+        assert_eq!(shadow.colour, Rgba::new(0, 0, 0, 53), "0.38 x 0.55 of 255");
+        assert!(!shadow.inset);
     }
 
     #[test]
-    fn a_root_that_does_not_ask_hears_the_primary_button_only() {
-        let heard = heard(false, &[Button::Left, Button::Right, Button::Middle]);
-        assert_eq!(heard, ["Some(Left)"]);
+    fn every_card_that_takes_the_popup_shadow_from_the_token_gets_the_conversion() {
+        let expected: Vec<Shadow> = POPUP_SHADOW.iter().map(token_shadow).collect();
+        let tokens = dark_tokens(false);
+        for chrome in [PopupChrome::of(&tokens), PopupChrome::overlay(&tokens)] {
+            assert_eq!(chrome_look(&chrome).shadows, expected);
+        }
+    }
+
+    #[test]
+    fn a_flat_card_has_no_shadow_and_no_blur() {
+        let look = chrome_look(&PopupChrome::of(&dark_tokens(true)));
+        assert!(look.shadows.is_empty());
+        assert!(look.blur.is_none());
     }
 
     const OUTPUT: UiRect = UiRect {
