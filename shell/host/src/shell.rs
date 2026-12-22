@@ -388,6 +388,10 @@ enum Request {
         id: PopupId,
         rect: Rect,
     },
+    PopupZoom {
+        id: PopupId,
+        zoom: Zoom,
+    },
 }
 
 /// The flag a queued request sets and the call that asks the plugin thread for a turn.
@@ -571,6 +575,12 @@ impl Handle {
     /// Plays a [`Motion`] on a popup's node. `x` and `y` are in global logical pixels, as [`PopupSpec::rect`] is.
     pub fn animate_popup(&self, id: PopupId, motion: Motion) {
         self.push(Request::PopupAnimate { id, motion });
+    }
+
+    /// Plays a [`Zoom`] on a popup's node: its scale about the middle of the card, along the curve (a card that opens from
+    /// 0.9, as `ShellPopup.qml` has it). Does nothing for a popup that is gone.
+    pub fn zoom_popup(&self, id: PopupId, zoom: Zoom) {
+        self.push(Request::PopupZoom { id, zoom });
     }
 
     /// Moves and resizes the clip of a free card (see [`PopupSpec::clip`]). When only its size changes the card does not
@@ -1779,6 +1789,16 @@ impl<S: Stage> Shell<S> {
                     value,
                 } => self.popup_number(id, property, value),
                 Request::PopupClip { id, rect } => self.popup_clip(id, rect),
+                Request::PopupZoom { id, zoom } => {
+                    let node = self
+                        .popups
+                        .iter()
+                        .find(|p| p.id == id && p.is_open())
+                        .map(|p| p.node);
+                    if let Some(node) = node {
+                        self.zoom(node, &zoom);
+                    }
+                }
                 Request::PopupAnimate { id, mut motion } => {
                     let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open())
                     else {
