@@ -392,7 +392,7 @@ HANDLES = ["top", "bottom", "left", "right", "top-left", "top-right", "bottom-le
 @pytest.mark.parametrize("which", range(8), ids=HANDLES)
 def test_a_press_on_each_handle_resizes_the_window_from_that_side_or_corner(start, which):
     session = start()
-    client = open_terminal(session, f"handle-{HANDLES[which]}", at=(600, 400))
+    client = open_terminal(session, f"handle-{HANDLES[which]}", at=(300, 250))
     window = window_now(session, client)
     frame = frame_of(session, client)
     handle = frame["handles"][which]
@@ -413,14 +413,14 @@ def test_a_press_on_each_handle_resizes_the_window_from_that_side_or_corner(star
         f"a drag from the {name} handle to resize to {size}",
     )
     x, y, _, _ = rect(grown)
-    assert (x, y) == (600 - 60 if dx < 0 else 600, 400 - 50 if dy < 0 else 400), (
+    assert (x, y) == (300 - 60 if dx < 0 else 300, 250 - 50 if dy < 0 else 250), (
         f"the {name} handle moves the edge it is on: {rect(grown)}"
     )
 
 
 def test_the_pointer_shows_the_resize_cursor_of_the_handle_it_is_over(start):
     session = start()
-    client = open_terminal(session, "cursor", at=(600, 400))
+    client = open_terminal(session, "cursor", at=(300, 250))
     window = window_now(session, client)
     frame = frame_of(session, client)
     handle = frame["handles"][3]
@@ -559,7 +559,7 @@ def test_a_close_the_client_refuses_fades_the_window_out_and_brings_it_back(star
 
 def test_resize_reach_sets_how_far_the_handles_reach_and_a_saved_change_moves_them(start):
     session = start()
-    client = open_terminal(session, "reach", at=(600, 400))
+    client = open_terminal(session, "reach", at=(300, 250))
     window = window_now(session, client)
     assert frame_of(session, client)["handles"][3]["width"] == REACH
     out = (int(window["x"] + window["width"]) + 15, int(window["y"]) + 100)
