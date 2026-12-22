@@ -114,18 +114,22 @@ fn decode(png: Data, width: i32, height: i32) -> Vec<u8> {
 
 #[test]
 fn a_root_draws_the_pixels_a_window_draws() {
+    // A window narrower than `NARROW_BELOW` is a phone's and draws the fingertip sizes, where every root is the desktop's: the
+    // window is as wide as a desktop one, so both draw the same density.
+    let (width, height) = (crate::theme::NARROW_BELOW + 20.0, 160.0);
+    let (columns, rows) = (width as usize, height as usize);
     // The snapshot first: it makes the thread's platform, which the root then shares.
-    let mut shot = Snapshot::with_scale(|| WindowRoot(Swatch).into_element(), (240.0, 160.0), 1.0);
+    let mut shot = Snapshot::with_scale(|| WindowRoot(Swatch).into_element(), (width, height), 1.0);
     shot.settle(Duration::from_millis(400));
-    let expected = decode(shot.runner().render(), 240, 160);
+    let expected = decode(shot.runner().render(), width as i32, height as i32);
 
-    let mut root = EmbedRoot::new(|| Swatch.into_element(), (240.0, 160.0), 1.0, appearance());
+    let mut root = EmbedRoot::new(|| Swatch.into_element(), (width, height), 1.0, appearance());
     // An opaque capture clears to white; the page paints over all of it.
     root.set_clear_color([255, 255, 255, 255]);
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
-    assert_eq!(root.pixel_size(), (240, 160));
-    assert_eq!(pixels.len(), 240 * 160 * 4);
+    assert_eq!(root.pixel_size(), (columns as u32, rows as u32));
+    assert_eq!(pixels.len(), columns * rows * 4);
     let differing: Vec<usize> = (0..pixels.len() / 4)
         .filter(|&at| {
             // The window's surface and the buffer's differ by a level in the blend of an
@@ -140,8 +144,8 @@ fn a_root_draws_the_pixels_a_window_draws() {
         differing.is_empty(),
         "{} pixels differ from the window's frame by more than 2 levels, the first at ({}, {}): root {:?}, window {:?}",
         differing.len(),
-        differing.first().map_or(0, |at| at % 240),
-        differing.first().map_or(0, |at| at / 240),
+        differing.first().map_or(0, |at| at % columns),
+        differing.first().map_or(0, |at| at / columns),
         differing.first().map(|at| &pixels[at * 4..at * 4 + 4]),
         differing.first().map(|at| &expected[at * 4..at * 4 + 4]),
     );
@@ -1413,6 +1417,36 @@ mod desk_menu {
                 vec![("Change Background…".to_string(), 14)],
                 "at {scale}x"
             );
+        }
+    }
+
+    /// The body text of a component of the app: it renders below the window host, which keeps a density of its window and
+    /// derives the class from the width of the buffer and the latest pointer, so what the pin holds is read there.
+    #[derive(PartialEq, Clone)]
+    struct Note;
+
+    impl Component for Note {
+        fn render(&self) -> impl IntoElement {
+            let tokens = crate::surface::use_tokens();
+            crate::style::desktop::DESK_TEXT.label(&tokens, "Change Background…")
+        }
+    }
+
+    /// A component under the window host reads the host's pin too, in a root as narrow as a card and after a finger touched it:
+    /// 14 px body text, not the phone's 15 px.
+    #[test]
+    fn a_component_of_a_narrow_root_reads_the_regular_density_at_1x_and_2x_and_after_a_touch() {
+        for scale in [1.0, 2.0] {
+            let mut root =
+                EmbedRoot::new(|| Note.into_element(), (220.0, 60.0), scale, appearance());
+            let mut pixels = Vec::new();
+            settle(&mut root, &mut pixels);
+            let note = vec![("Change Background…".to_string(), 14)];
+            assert_eq!(root.core.text_sizes(), note, "at {scale}x");
+            root.touch_down(1, 10.0, 10.0);
+            root.touch_up(1, 10.0, 10.0);
+            settle(&mut root, &mut pixels);
+            assert_eq!(root.core.text_sizes(), note, "after a touch at {scale}x");
         }
     }
 

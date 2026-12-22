@@ -874,16 +874,27 @@ impl PartialEq for EmbedShell {
 
 impl Component for EmbedShell {
     fn render(&self) -> impl IntoElement {
-        // Every root a host makes is a desktop root: a surface, a card, a menu. Their sizes are
+        // Every root a host makes is a desktop root: a surface, a card, a menu, a titlebar. Their sizes are
         // fixed by the design and not by the width of the buffer, which is the card's and may be
-        // narrower than a phone, so the host pins the regular density and a mouse here, once. A
-        // popup root takes it from its opener's contexts, so a menu card reads it too.
-        use_provide_context(|| {
-            crate::style::WindowDensity::new(
-                crate::style::SizeClass::Regular,
-                crate::style::PointerKind::Mouse,
-            )
+        // narrower than a phone, so the host pins the regular density and a mouse for the window
+        // here, once. The pin is a forced density of the root's window (`force_density`, the
+        // mechanism of a device preview): the window host below this component keeps its window's
+        // density in a context of its own, so a context given here alone would reach only what this
+        // component builds, and every component of the app, a `Screen` and its header among them,
+        // would read the class the host derives from the width of the buffer. A popup root takes it
+        // from its opener's contexts, so a menu card reads it too.
+        let density = use_hook(|| {
+            let window = Platform::get().current_window();
+            crate::style::force_density(
+                window.id,
+                Some((
+                    crate::style::SizeClass::Regular,
+                    crate::style::PointerKind::Mouse,
+                )),
+            );
+            crate::style::window_density(window.id)
         });
+        use_provide_context(move || density);
         let shared = use_consume::<SharedTokens>();
         let _ = crate::theme::bridge_tokens(shared);
         rect()

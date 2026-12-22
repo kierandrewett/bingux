@@ -6403,7 +6403,9 @@ the host forwards its input to it.
 Every root is a desktop root at the desktop's regular density and a mouse, whatever its width: a card or
 a menu's popup is narrower than a phone, and its width never makes it read as one (its 14 px text stays 14 px).
 `EmbedRoot` provides that once for the root and the popups that grow from it, so a plugin does not have to wrap its tree in
-`desktop_scope` to get it (it still does, for the palette).
+`desktop_scope` to get it (it still does, for the palette). The pin is the root's window held at a forced density (`force_density`,
+as a device preview holds one), so the window host under it, and every component the app builds, read the regular class and a
+mouse: a `Screen` and its `HeaderBar` in a 420 px root are 48 px tall (a slim bar 32 px), not the 56 px (44 px) of a phone.
 
 State the host owns reaches the tree through `embed::Shared<T>`: the host keeps one and `set`s it, the root's `app`
 closure holds a clone and reads it with `use_value()` (a hook, called on every render), and the next `tick` renders the root
