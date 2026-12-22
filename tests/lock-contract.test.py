@@ -15,52 +15,27 @@ class LockContractTest(unittest.TestCase):
         self.assertIn('Quickshell.execDetached(["bingux-lock"])', control_centre)
         self.assertNotIn('loginctl", "lock-session', control_centre)
 
-    def test_uses_session_lock_and_keeps_authority_in_the_compositor(self):
-        shell = (ROOT / "shell/bingux/LockShell.qml").read_text()
-        self.assertIn("WlSessionLock", shell)
-        self.assertIn("WlSessionLockSurface", shell)
-        self.assertIn("if (secure)", shell)
-        self.assertIn("secureSeen", shell)
-        self.assertIn("lockAuthentication.unlockRequested", shell)
-        self.assertIn("import Bingux.Wayland", shell)
-        self.assertIn("onUnlockSubmitted: unlockRoundtrip.synchronize()", shell)
-        self.assertIn("onCompleted:", shell)
-        self.assertNotIn("ReportPresented", shell)
-        self.assertNotIn("ReportEnded", shell)
-        self.assertNotIn("PanelWindow", shell)
+    def test_the_lock_is_the_rust_program_that_keeps_authority_in_the_compositor(self):
+        """The lock is `shell/lock`: a client of `ext-session-lock-v1` whose PAM conversation runs in its own process.
 
-    def test_uses_a_dedicated_pam_service_without_a_broker_token(self):
-        authentication = (ROOT / "shell/bingux/LockAuthentication.qml").read_text()
-        self.assertIn('config: "bingux-lock"', authentication)
-        self.assertIn("PamResult.Success", authentication)
-        self.assertIn("responseRequired", authentication)
-        self.assertIn("responseVisible", authentication)
-        self.assertIn("!sessionLock.secure || pam.active", authentication)
-        self.assertIn("PamResult.Success && root.sessionLock.secure", authentication)
-        # The unlock request is only sent from finish(), after the screen's
-        # exit, and never more than once.
-        self.assertIn("if (!unlockRequested || finished)", authentication)
-        self.assertIn("sessionLock.locked = false;\n        unlockSubmitted();", authentication)
-        self.assertIn("ready: lock.secure", (ROOT / "shell/bingux/LockShell.qml").read_text())
-        self.assertFalse((ROOT / "shell/bingux/LockBroker.qml").exists())
-        self.assertFalse((ROOT / "shell/bingux/lock-broker.py").exists())
-        self.assertFalse((ROOT / "shell/bingux/lock-start-gate.py").exists())
+        The behaviour is proved by `tests/desktop/session/test_lock.py` against a real compositor; this keeps the files that
+        define it (and the absence of the old broker) explicit.
+        """
+        main = (ROOT / "shell/lock/src/main.rs").read_text()
+        self.assertIn("run_following", main)
+        self.assertIn("bingux_ui::session_lock", main)
+        client = (ROOT / "crates/ui/src/session_lock.rs").read_text()
+        self.assertIn("unlock_and_destroy", client)
+        self.assertIn("wl_display.sync", client)
+        pam = (ROOT / "shell/lock/src/app.rs").read_text()
+        self.assertIn("bingux-lock", pam)
+        for name in ("LockBroker.qml", "lock-broker.py", "lock-start-gate.py", "LockTheme.qml"):
+            self.assertFalse((ROOT / "shell/bingux" / name).exists(), name)
         self.assertFalse((ROOT / "tests/lock-start-gate.test.py").exists())
-
-    def test_unlock_completion_syncs_the_qt_wayland_connection(self):
-        plugin = (ROOT / "native/wayland-sync/plugin.cpp").read_text()
-        self.assertIn("wl_display_sync(display)", plugin)
-        self.assertIn("wl_display_flush(display)", plugin)
-        self.assertIn("including unlock_and_destroy", plugin)
-        self.assertIn("emit self->completed()", plugin)
-        self.assertIn("EAGAIN", plugin)
-
-    def test_screen_only_reads_local_wallpaper_and_calls_finish_after_the_exit(self):
-        screen = (ROOT / "shell/bingux/SessionScreen.qml").read_text()
-        self.assertIn("SystemClock", (ROOT / "shell/bingux/auth/AuthClock.qml").read_text())
-        self.assertIn("root.authentication.finish()", screen)
-        self.assertNotIn("lock-theme.json", screen)
-        self.assertFalse((ROOT / "shell/bingux/LockTheme.qml").exists())
+        for name in ("LockShell.qml", "LockAuthentication.qml", "SessionScreen.qml", "SessionOsd.qml"):
+            self.assertFalse(
+                (ROOT / "shell/bingux" / name).exists(), f"{name} is the QML lock, which the Rust program replaced"
+            )
 
     def test_hypridle_example_is_explicitly_opt_in(self):
         example = (ROOT / "docs/hypridle-bingux.conf.example").read_text()

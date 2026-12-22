@@ -20,7 +20,7 @@ TEST_VARIABLES = (b"BINGUX_LOCK_TEST_PAM_DIR", b"BINGUX_LOCK_TEST_FRAME_DIR")
 # The protocol's interface name is in every client that binds it: the generated code names the interface it speaks.
 PROTOCOL = b"ext_session_lock_manager_v1"
 # What the Quickshell runtime that started the QML lock carries and the lock program does not.
-RUNTIME_MARKERS = (b"QML_IMPORT_PATH", b"LockShell.qml")
+RUNTIME_MARKERS = (b"QML_IMPORT_PATH",)
 
 
 def problems(path):

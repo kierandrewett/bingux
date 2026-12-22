@@ -8,7 +8,7 @@ no greeter account.
 Bingux OS ships its own login screen, `bingux-greeter`. It is a greetd greeter:
 greetd owns the PAM conversation and the privileged session start, Gnoblin in
 greeter mode (`gnoblin --greeter`) is the compositor it runs on, and the greeter
-is a Quickshell client built on the same `SessionScreen` as the lock screen.
+is a Quickshell client (`GreeterShell.qml`).
 
 ```mermaid
 sequenceDiagram
@@ -196,14 +196,14 @@ would start the user desktop helpers for it. The search, status, portal and
 wallpaper-export units carry `ConditionUser=!greeter` and `ConditionUser=!greetd`
 so they start only for real users. The greeter's Gnoblin autostart already runs
 the status service. The greeter's shell does not start the gsettings readers in
-`Theme.qml`: they run only in the desktop and lock shells. `bingux-os` ships
+`Theme.qml`: they run only in the desktop shell. `bingux-os` ships
 `greetd.service.d/plymouth.conf`, which orders greetd after
 `plymouth-quit-wait.service`, so the greeter takes the display once the splash
 releases it. The GRUB menu waits 5 seconds (`distro/profile/grub`).
 
 ## Testing
 
-`make check-session` runs both screens in headless Sway:
+`make check-session` runs the login screens in headless Sway:
 
 - `tests/greeter-ui.py` speaks greetd's IPC from a fake server, rejects one
   password, accepts the next and checks the `start_session` command and
@@ -213,8 +213,6 @@ releases it. The GRUB menu waits 5 seconds (`distro/profile/grub`).
   failure state;
   `BINGUX_GREETER_WALLPAPER=/path.jpg` uses a real wallpaper;
   `BINGUX_SOFTWARE_RENDERING=0` renders blur and shadows.
-- `tests/lock-ui.py` does the same for the lock screen through
-  `ext-session-lock-v1`.
 
 `tests/session-context.test.py` keeps the widget contexts and the capability
 gate explicit.

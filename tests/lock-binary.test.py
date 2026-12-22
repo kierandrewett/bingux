@@ -41,7 +41,7 @@ class CheckLockBinaryTest(unittest.TestCase):
 
     def test_the_quickshell_runtime_is_refused(self):
         self.assertTrue(self.check(os.fsencode("bingux-shell"), link="bingux-shell"))
-        runtime = ELF + b"QML_IMPORT_PATH\0LockShell.qml\0"
+        runtime = ELF + b"QML_IMPORT_PATH\0"
         found = self.check(runtime)
         self.assertTrue(any("not the lock program" in sentence for sentence in found), found)
 
