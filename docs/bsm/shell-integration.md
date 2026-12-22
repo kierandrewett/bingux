@@ -3,7 +3,7 @@
 How the Bingux desktop shell behaves when bsm (the Bingux Session Manager,
 see [architecture](architecture.md)) hosts its session, and what stays the same
 when it does not. Source: `shell/bingux/Bsm*.qml`, `Bsm*.js`,
-`SessionPower.qml`, `gnoblin/bingux.lua`, and for the wallpaper plugin
+`SessionPower.qml`, `gnoblin/bingux.kdl`, and for the wallpaper plugin
 `shell/host/src/ready.rs`.
 
 ## Modes
@@ -44,7 +44,7 @@ Dispatch, all through `bsmctl` when integrated:
 | --------------------------------------- | -------------------------------------------------------- |
 | Power options page (`SessionPower.qml`) | `suspend`, `logout`, `reboot`, `poweroff`, `switch-user` |
 | Control Centre lock button              | `lock`                                                   |
-| Super+L (`bingux.lua`)                  | `lock`                                                   |
+| Super+L (`bingux.kdl`)                  | `lock`                                                   |
 
 `switch-user` is offered only in integrated mode.
 
@@ -88,9 +88,8 @@ The outcome rules, enforced and unit tested in `BsmSession.js`:
 
 ### Super+L
 
-`bingux.lua` declares the shortcut `bingux-lock` on `<Super>l`. Gnoblin's Lua
-has no `os` or `io` library, so the file cannot test the environment at load
-time; the shortcut runs
+`bingux.kdl` declares the shortcut `bingux-lock` on `Super+l`. `config.kdl` is
+data and cannot test the environment at load time; the shortcut runs
 
 ```sh
 if [ -n "$BSM_SESSION_ID" ]; then exec bsmctl lock; fi; exec bingux-lock
@@ -245,7 +244,6 @@ unchanged.
 | `tests/bsm-fake-ready.py`                                         | Stand-in `ready.sock` server; validates every line and the ordering rules. Usable as a command.                                                               |
 | `tests/bsm-shell-integration.py`                                  | The production QML in headless Sway against the fake socket and fake `bsmctl`/`gnoblinctl`: six scenarios, see the file header. Needs `sway`, `grim`, Pillow. |
 | `tests/bsm-lock-binding.py`                                       | The Super+L command with and without `BSM_SESSION_ID`.                                                                                                        |
-| `tests/gnoblin-config-loader.py`                                  | `bingux.lua` through Gnoblin's real Lua loader; the `bingux-lock` shortcut loads exactly once.                                                                |
 
 The integration test replaces the shell's own bar, dock, theme and
 preferences with small stand-ins: the stand-in bar and dock are real

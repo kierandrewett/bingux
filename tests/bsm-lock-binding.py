@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Run the Super+L command from gnoblin/bingux.lua with and without bsm.
+"""Run the Super+L command from gnoblin/bingux.kdl with and without bsm.
 
-Gnoblin's Lua has no os or io library, so the choice between `bsmctl lock` and
+`config.kdl` is data and cannot test the environment, so the choice between `bsmctl lock` and
 the standalone `bingux-lock` is made by the shell command the shortcut runs.
 This takes that command out of the packaged file and runs it with fake
 binaries on PATH: with BSM_SESSION_ID set it must call bsmctl only, without it
-bingux-lock only. The real Lua loader checks the same entry in
-tests/gnoblin-config-loader.py.
+bingux-lock only.
 """
 
 import json
@@ -22,12 +21,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def packaged_command():
-    text = (ROOT / "gnoblin/bingux.lua").read_text()
+    text = (ROOT / "gnoblin/bingux.kdl").read_text()
     match = re.search(
-        r'\["bingux-lock"\] = \{\s*binding = "<Super>l",\s*command = \{\s*"sh",\s*"-c",\s*\'([^\']+)\',', text
+        r'bingux-lock \{\s*binding "Super\+l"\s*command "sh" "-c" "((?:[^"\\]|\\.)*)"',
+        text,
     )
-    assert match, "the Super+L shortcut is missing from bingux.lua"
-    return ["sh", "-c", match.group(1)]
+    assert match, "the Super+L shortcut is missing from bingux.kdl"
+    # A KDL string escapes the quote and the backslash.
+    return ["sh", "-c", re.sub(r"\\(.)", r"\1", match.group(1))]
 
 
 def run(command, directory, environment):

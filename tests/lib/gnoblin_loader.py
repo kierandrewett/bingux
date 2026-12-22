@@ -6,7 +6,7 @@ the session does, dispatches one `test.settings` event after each load, and
 prints each committed settings document as one JSON line. A load error goes to
 stderr with exit status 1.
 
-Users: tests/gnoblin-config-loader.py, tests/installer-gnoblin-config.py.
+Users: tests/installer-gnoblin-config.py.
 """
 
 import os
