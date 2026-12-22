@@ -347,7 +347,9 @@ the window it grew from, focus swallowed between a window and its popups), `exte
   as in a window. `freya-winit/src/bingux_scroll.rs` re-exports the wheel functions;
   `freya-winit/src/modifiers.rs` is gone (its caller, the renderer, sets the state in `freya-core`).
 - `freya-core/src/bingux_frame.rs` (moved from `freya-winit`): the frame timing for
-  `BINGUX_FRAME_STATS`, which the embed host records into too.
+  `BINGUX_FRAME_STATS`, which the embed host records into too. With the stats on, it also keeps the
+  time of each named component's own render (`component`, `take_components`), and `guard.rs`
+  `render` records it, so a host can report which component made a first frame slow.
 - `freya-core/src/lib.rs`: `integration` also exports `ragnarok`'s `EventsMeasurerRunner` and
   `EventsExecutorRunner`, the traits a host needs to run `EventsMeasurerAdapter` and
   `EventsExecutorAdapter` (`freya-testing` takes ragnarok directly).
