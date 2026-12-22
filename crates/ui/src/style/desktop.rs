@@ -409,6 +409,8 @@ pub enum DeskPaint {
     SearchRowSeparator,
     /// `ThemeQml.searchSelectionOutline` (rgba 126 159 200 at 22 %).
     SearchSelectionOutline,
+    /// The rule beside a quotation in a note: the muted colour at 55 %.
+    NoteQuote,
     /// The viewport of the launcher's file preview on its light background (`SearchPreview.qml:256`, #f4f4f4).
     PreviewLight,
     /// The viewport on its dark background (#222222), and the ink drawn on the light one.
@@ -493,6 +495,7 @@ impl DeskPaint {
             DeskPaint::SearchRowSeparator => {
                 glass(DeskPaint::Text.color(tokens).with_af32(0.08), overlay)
             }
+            DeskPaint::NoteQuote => DeskPaint::Muted.color(tokens).with_a(140),
             DeskPaint::SearchSelectionOutline => glass(Color::from_argb(56, 126, 159, 200), popup),
             DeskPaint::CaptureWindowShade => glass(Color::from_argb(153, 0, 0, 0), grey(0.20)),
             DeskPaint::CaptureRegionShade => glass(Color::from_argb(136, 0, 0, 0), grey(0.20)),

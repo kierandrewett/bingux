@@ -3213,9 +3213,23 @@ fn a_selected_result_row_is_50_px_with_the_selection_fill_and_an_outline() {
         let fill = over(DeskPaint::Selection.color(&tokens), stage);
         assert_close("the selection fill", shot.at(M + 300.0, M + 25.0), fill);
         assert_close("under the row", shot.at(M + 300.0, M + 52.0), stage);
+        // Qt fills only inside a border, so the 1 px ring blends over what is behind the row and not over the fill. (`at` rounds
+        // to the nearest pixel, so a quarter of a pixel in is the ring's own row and column.)
+        let outline = DeskPaint::SearchSelectionOutline.color(&tokens);
+        assert_close(
+            "the 1 px outline on the top edge, over the stage",
+            shot.at(M + 300.0, M + 0.3),
+            over(outline, stage),
+        );
+        assert_close(
+            "the 1 px outline on the left edge, over the stage",
+            shot.at(M + 0.3, M + 25.0),
+            over(outline, stage),
+        );
+        // (The flat palette's ring is opaque, so it reads the same over anything.)
         assert!(
-            !close(shot.at(M + 300.0, M + 0.5), stage, 2),
-            "the 1 px outline is drawn on the top edge"
+            flat || !close(shot.at(M + 300.0, M + 0.3), over(outline, fill), 2),
+            "the outline is not drawn over the fill"
         );
         assert_close(
             "the corner is rounded away",
@@ -3988,6 +4002,40 @@ fn a_dialog_is_420_wide_with_a_secondary_button_and_a_tinted_danger_primary() {
             "it is 12 px from the 420 px card's right edge: {primary:?}"
         );
         shot.show("danger");
+    }
+}
+
+/// `ShellDialogCard.focusDefault` gives the default button active focus when the card opens (a danger dialog focuses the
+/// secondary one), and `ActionButton.qml:37` draws its 2 px ring for active focus whatever caused it: the ring is on the
+/// first frame, with no key pressed.
+#[test]
+fn a_dialogs_default_button_shows_its_focus_ring_on_the_first_frame() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2], LOOKS[4]] {
+        let mut shot = render(
+            "dialog-focus",
+            a_dialog,
+            (520.0, 260.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let rings = shot.shot.focus_rings();
+        assert_eq!(rings.len(), 1, "one ring, on the default button: {rings:?}");
+        assert!(
+            rings[0].progress > 0.99,
+            "the ring has settled in: {rings:?}"
+        );
+        let tokens = shot.tokens();
+        let ring = Paint::FocusRing.color(&tokens);
+        let card = (M, M, M + 420.0, 260.0);
+        let found = shot
+            .bounds(ring, 6, card)
+            .expect("the Wait button has the focus ring colour round it");
+        assert!(
+            (found.3 - found.1 - 36.0).abs() <= 1.0,
+            "the ring runs the whole 36 px height of the button: {found:?}"
+        );
+        shot.show("default-focus");
     }
 }
 

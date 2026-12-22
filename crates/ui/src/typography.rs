@@ -143,6 +143,24 @@ impl TextStyle {
         self.label(tokens, text).font_size(size)
     }
 
+    /// A span in this style with the font size scaled by `scale`, rounded to the nearest quarter pixel as
+    /// [`Self::label_scaled`] does: the runs of a view that zooms its text.
+    pub fn span_scaled(
+        self,
+        tokens: &Tokens,
+        text: impl Into<String>,
+        scale: f32,
+    ) -> Span<'static> {
+        let size = (self.size.px() * scale * 4.0).round() / 4.0;
+        self.span(tokens, text).font_size(size)
+    }
+
+    /// A paragraph in this style at `scale` with no text, for a view that adds the runs itself
+    /// ([`Self::span_scaled`]) and hangs its own handlers and highlights on the paragraph.
+    pub fn bare_paragraph(self, tokens: &Tokens, scale: f32) -> Paragraph {
+        self.scale_paragraph(self.paragraph_base(tokens), scale)
+    }
+
     /// A paragraph of this style with the font size scaled by `scale`,
     /// rounded to the nearest quarter pixel, as [`Self::label_scaled`] does.
     pub fn scale_paragraph(self, paragraph: Paragraph, scale: f32) -> Paragraph {
@@ -464,6 +482,13 @@ pub const CODE: TextStyle = TextStyle {
     tabular: false,
     mono: true,
 };
+
+/// The terminal's face: DejaVu Sans Mono, which the sidebar terminal has always been set in. Its cells are measured in this
+/// face, so a terminal keeps its columns whatever the shell's own monospace face is; [`mono_family`] stays the face of
+/// everything else.
+pub fn terminal_family() -> &'static str {
+    "DejaVu Sans Mono"
+}
 
 /// The monospace family name, for [`TextStyle::mono`] text: Adwaita Mono, the shell's own, or the fontconfig monospace default when
 /// Adwaita Mono is not installed.
