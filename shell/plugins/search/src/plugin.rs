@@ -1,10 +1,12 @@
-//! The plugin: the core, the events it hears and the exports that open it.
+//! The plugin: the core, the events it hears, the exports that open it and the input filter that reads the bare Super tap.
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use bingux_shell_host::{Content, Handle, LateWaker, Nid, OutputInfo, Shell, Stage};
 use gnoblin::config::Block;
+use gnoblin::hooks::{InputKind, Verdict};
 use gnoblin::{Gnoblin, Host, LogLevel, Val};
 
 use crate::browser::{self, Focus};
@@ -14,7 +16,19 @@ use crate::daemon::Daemon;
 use crate::events;
 use crate::feedback::Feedback;
 use crate::preview_card::Controller;
+use crate::tap::Tap;
 use crate::thumbs::{self, Thumbs};
+
+thread_local! {
+    /// The card of this plugin. Every native plugin shares one thread, but each library has its own thread-locals, so what the
+    /// events and the input filter's posts reach is a thread-local. Cleared when the generation retires, which ends the card's
+    /// threads with it.
+    static ACTIVE: RefCell<Option<Rc<Search>>> = const { RefCell::new(None) };
+}
+
+fn active() -> Option<Rc<Search>> {
+    ACTIVE.with(|active| active.borrow().clone())
+}
 
 /// A whole number the config block holds.
 fn whole(block: &Block, name: &str, default: u32) -> u32 {
@@ -154,8 +168,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             .get("helper-dir")
             .ok()
             .flatten()
-            .and_then(|node| node.string().ok())
-            .as_deref(),
+            .and_then(|node| node.string().ok()),
         late.clone(),
     );
     let thumbs = Thumbs::start(late.clone(), thumbs::desktop());
@@ -173,6 +186,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let search: Rc<RefCell<Option<Rc<Search>>>> = Rc::new(RefCell::new(None));
     let slot = Rc::clone(&search);
     let outputs_host = host.clone();
+    bingux_shell_host::on_shutdown(|| {
+        ACTIVE.with(|active| active.borrow_mut().take());
+        browser::retire();
+    });
     bingux_shell_host::start(g, move |shell| {
         shell.bind(&late);
         let handle = shell.handle();
@@ -194,53 +211,92 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let Some(search) = search.borrow().clone() else {
         return Ok(());
     };
-    wire(g, &search)
+    ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&search)));
+    wire(g)?;
+    install_tap(g);
+    Ok(())
 }
 
-/// Subscribes the plugin to the events it answers and exports the ways to open it.
-fn wire(g: &Gnoblin, search: &Rc<Search>) -> gnoblin::Result<()> {
-    let tapped = Rc::clone(search);
-    std::mem::forget(g.on_event(events::TAP, move |_, _| {
-        tapped.toggle(None);
-        Ok(())
-    })?);
-    let asked = Rc::clone(search);
-    std::mem::forget(g.on_event(events::REQUEST, move |_, args| {
-        if text(args, 0) == Some(events::PANEL) {
+/// Reads the bare Super tap in the compositor's input path and toggles the card for each one. Every event goes on: Super still
+/// reaches the client, and Super with another key is that key's chord. The filter runs on the compositor's thread and only
+/// posts to the plugin thread; it never touches the card. Gnoblin's bundled overview opens on the same tap: turn it off
+/// (`overview false`) in a session that runs search.
+fn install_tap(g: &Gnoblin) {
+    let host = g.host();
+    let tap = Arc::new(Tap::default());
+    let poster = host.poster();
+    let installed = host.input_filter(0, move |event, _| {
+        if matches!(
+            event.kind,
+            InputKind::Key
+                | InputKind::PointerButton
+                | InputKind::PointerAxis
+                | InputKind::PointerScroll
+        ) && tap.tapped(event)
+        {
+            // Dropped unrun when the generation retires first.
+            let _ = poster.post(move |_| {
+                if let Some(search) = active() {
+                    search.toggle(None);
+                }
+            });
+        }
+        Verdict::Pass
+    });
+    if let Err(error) = installed {
+        host.log_at(
+            LogLevel::Warn,
+            &format!("search: the Super tap cannot be read, so it opens nothing: {error}"),
+        );
+    }
+}
+
+/// Subscribes the plugin to the events it answers and exports the ways to open it. The handlers look the card up when they run,
+/// so none holds it past the generation.
+fn wire(g: &Gnoblin) -> gnoblin::Result<()> {
+    let host = g.host();
+    host.on_event(events::REQUEST, move |args| {
+        if text(args, 0) == Some(events::PANEL)
+            && let Some(search) = active()
+        {
             let hint = text(args, 6).filter(|connector| !connector.is_empty());
-            asked.requested(text(args, 1).unwrap_or("toggle"), hint);
+            search.requested(text(args, 1).unwrap_or("toggle"), hint);
         }
         Ok(())
-    })?);
-    let others = Rc::clone(search);
-    std::mem::forget(g.on_event(events::OPENED, move |_, args| {
-        if let Some(panel) = text(args, 0) {
-            others.other_opened(panel);
+    })?;
+    host.on_event(events::OPENED, move |args| {
+        if let Some(panel) = text(args, 0)
+            && let Some(search) = active()
+        {
+            search.other_opened(panel);
         }
         Ok(())
-    })?);
-    let dock = Rc::clone(search);
-    std::mem::forget(g.on_event(events::DOCK_INTERACTED, move |_, _| {
-        dock.close();
+    })?;
+    host.on_event(events::DOCK_INTERACTED, move |_| {
+        if let Some(search) = active() {
+            search.close();
+        }
         Ok(())
-    })?);
+    })?;
     for (name, action) in [
         ("search::open", "open"),
         ("search::close", "close"),
         ("search::toggle", "toggle"),
     ] {
-        let target = Rc::clone(search);
-        g.host().export(name, move |_| {
-            target.requested(action, None);
+        host.export(name, move |_| {
+            if let Some(search) = active() {
+                search.requested(action, None);
+            }
             Ok(Val::Text("ok".to_owned()))
         })?;
     }
-    let target = Rc::clone(search);
-    g.host().export("search::query", move |args| {
+    host.export("search::query", move |args| {
         let query = text(args, 0).unwrap_or_default().to_owned();
-        target.open(None);
-        if let Ok(mut core) = target.core().try_borrow_mut() {
-            core.type_text(&query);
+        if let Some(search) = active() {
+            search.open(None);
+            if let Ok(mut core) = search.core().try_borrow_mut() {
+                core.type_text(&query);
+            }
         }
         Ok(Val::Text("ok".to_owned()))
     })?;

@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image
 
 BAR = 32
@@ -109,14 +109,12 @@ class Daemon:
 def start(
     stack: Stack, out: Path, renderer: str, daemon: bool = True, wallpaper: Path | None = None
 ) -> tuple[Session, Daemon | None]:
-    program = stack.shell_binary("bingux-shell-search")
-    keys = stack.shell_library("bingux_search_keys")
+    library = stack.shell_plugin("bingux-shell-search")
     config = SessionConfig(
         renderer=renderer,
         plugins=(
-            *((program_plugin("wallpaper", stack.shell_binary("bingux-shell-wallpaper")),) if wallpaper else ()),
-            program_plugin("search-keys", keys),
-            program_plugin("search", program, bar_height=BAR, dock_clearance=DOCK),
+            *((native_plugin("wallpaper", stack.shell_plugin("bingux-shell-wallpaper")),) if wallpaper else ()),
+            native_plugin("search", library, bar_height=BAR, dock_clearance=DOCK),
         ),
         blocks=(Block("overview", switch=False),),
     )

@@ -10,9 +10,6 @@ pub const REQUEST: &str = "bingux.panel.request";
 pub const OPENED: &str = "bingux.panel.opened";
 pub const CLOSED: &str = "bingux.panel.closed";
 
-/// The bare Super tap of `search-keys`.
-pub const TAP: &str = bingux_search_wire::TAP;
-
 /// An application is being started from search: the dock shows a pill under its tile until it ends. Arguments: the desktop id
 /// and the name; for the end, the id.
 pub const DOCK_START: &str = "bingux.dock.launch-start";

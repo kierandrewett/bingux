@@ -1,7 +1,7 @@
 //! Giving the keyboard to the browser a web result opened (`BrowserFocus.qml`, `BrowserWindow.js`).
 //!
 //! A page opened from a background service has no activation token of the search card, so the shell raises the browser itself: it
-//! asks which program handles `https`, looks for one of that program's windows every 100 ms (30 times at most), and activates the
+//! asks which program handles `https` (on a thread of its own, so the plugin's shared thread never waits for `xdg-mime`), looks for one of that program's windows every 100 ms (30 times at most), and activates the
 //! one whose title has the search words in it, or, from the fifth try on, its focused window, or its first.
 
 use std::cell::{Cell, RefCell};
@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
+use bingux_shell_host::Worker;
 use gnoblin::stdlib::ShowOptions;
 use gnoblin::stdlib::prelude::*;
 use gnoblin::{Client, Gnoblin, LogLevel};
@@ -182,24 +183,83 @@ pub fn none() -> Focus {
     Rc::new(|_| {})
 }
 
+/// What the answer of the lookup thread needs on the plugin thread, which a posted closure cannot carry (it must be `Send`).
+struct Looking {
+    g: Gnoblin,
+    /// A newer request replaces the one that is still looking.
+    serial: Rc<Cell<u64>>,
+    /// The thread that asks `xdg-mime`, joined when the plugin's generation retires or the next request replaces it.
+    _lookup: Option<Worker>,
+}
+
+thread_local! {
+    /// The focus of this plugin. Every native plugin shares one thread, but each library has its own thread-locals.
+    static LOOKING: RefCell<Option<Looking>> = const { RefCell::new(None) };
+}
+
+/// The generation retires: no window is looked for any more, and the lookup thread is joined.
+pub fn retire() {
+    LOOKING.with(|looking| looking.borrow_mut().take());
+}
+
+/// The browser is known: look for its window.
+fn found(mine: u64, search: Search) {
+    let Some((g, serial)) = LOOKING.with(|looking| {
+        looking
+            .borrow()
+            .as_ref()
+            .map(|looking| (looking.g.clone(), Rc::clone(&looking.serial)))
+    }) else {
+        return;
+    };
+    if serial.get() == mine {
+        look(g, Rc::new(RefCell::new(search)), mine, serial);
+    }
+}
+
 /// The focus of a Gnoblin session.
 pub fn live(g: &Gnoblin) -> Focus {
-    let g = g.clone();
-    // A newer request replaces the one that is still looking.
-    let serial = Rc::new(Cell::new(0u64));
+    let host = g.host();
+    LOOKING.with(|looking| {
+        *looking.borrow_mut() = Some(Looking {
+            g: g.clone(),
+            serial: Rc::new(Cell::new(0)),
+            _lookup: None,
+        });
+    });
+    let poster = host.poster();
     Rc::new(move |title: &str| {
-        let Some(desktop_id) = default_browser() else {
-            return;
-        };
-        serial.set(serial.get() + 1);
-        let class = startup_class(&desktop_id);
-        let search = Rc::new(RefCell::new(Search {
-            attempt: 0,
-            title: title.to_owned(),
-            desktop_id,
-            class,
-        }));
-        look(g.clone(), search, serial.get(), Rc::clone(&serial));
+        let title = title.to_owned();
+        LOOKING.with(|looking| {
+            let mut looking = looking.borrow_mut();
+            let Some(looking) = looking.as_mut() else {
+                return;
+            };
+            let mine = looking.serial.get() + 1;
+            looking.serial.set(mine);
+            looking._lookup = Worker::spawn(
+                "search-browser",
+                || {},
+                move |_| {
+                    let Some(desktop_id) = default_browser() else {
+                        return;
+                    };
+                    let class = startup_class(&desktop_id);
+                    let _ = poster.post(move |_| {
+                        found(
+                            mine,
+                            Search {
+                                attempt: 0,
+                                title,
+                                desktop_id,
+                                class,
+                            },
+                        );
+                    });
+                },
+            )
+            .ok();
+        });
     })
 }
 

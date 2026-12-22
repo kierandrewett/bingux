@@ -1,8 +1,8 @@
 # Surface: search
 
 The Spotlight-style launcher: one input above the middle of the screen, a result list that grows under it and a side pane that
-previews a file. It is the Gnoblin plugin `shell/plugins/search` (with a small native plugin, `shell/native/search-keys`, for the
-bare Super tap); it replaces `SearchOverlay.qml`, `SearchHost.qml`, `SearchShell.qml`, `SearchResult.qml`, `SearchPreview.qml`,
+previews a file. It is the native Gnoblin plugin `shell/plugins/search` (a library the compositor loads; the bare Super tap is read by an input
+filter in the same plugin, as the switcher reads its chords); it replaces `SearchOverlay.qml`, `SearchHost.qml`, `SearchShell.qml`, `SearchResult.qml`, `SearchPreview.qml`,
 `SearchSocket.qml`, `SearchLaunchEffect.qml`, `SearchGroups.js`, `PreviewService.qml`, `PreviewMedia.qml`, `PreviewDatabase.qml`,
 `PreviewSpinner.qml` and `DocumentPreviewRequest.qml` of the Quickshell shell. File and line numbers below are from `shell/bingux`
 before the removal.
@@ -17,7 +17,12 @@ The data is not the plugin's. Two helpers stay separate processes, each for a re
   untrusted files (documents, archives, pictures, databases) with third-party libraries, which can crash, hang or allocate without
   bound; in the compositor's process any of those takes the desktop down. The plugin restarts it 500 ms after it exits.
 
-Everything else of the surface (the card, the pane, the menu, the launch effect) lives in the plugin.
+Everything else of the surface (the card, the pane, the menu, the launch effect) lives in the plugin, which is a native plugin: a
+library in the compositor's process, on its shared plugin thread (`design/shell.md`, "Native plugins"). So the plugin's own threads
+(the daemon's reader, the launch-feedback calls, the thumbnailers, the preview worker's pipe, the browser lookup) are
+`bingux_shell_host::Worker`s, stopped and joined when the generation retires; the preview worker's process is killed first so a
+thread waiting on its pipe ends at once. Nothing on the plugin thread waits for a process: `xdg-mime`, which names the browser to
+focus after a web result, runs on a worker whose answer is posted back.
 
 ## Corrections to the design table
 
@@ -33,16 +38,16 @@ Everything else of the surface (the card, the pane, the menu, the launch effect)
 
 ## What opens and closes it
 
-| Trigger                                                         | Path                                                                                                                                                                              | QML                               |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| Bare Super tap                                                  | the native plugin `search-keys` reads the tap in the compositor's input path, passes every key on (Super still reaches clients) and emits `bingux.search.tap`; the plugin toggles | `SearchHost.qml:7-19`             |
-| The bar's search button                                         | `bingux.panel.request` with panel `search` (`design/shell.md`, "Decisions"): `toggle`, `open` or `close`, with the control's rectangle and its output                             | `shell.qml:246-249`, `:1140-1148` |
-| Plugin export `search::open`, `search::close`, `search::toggle` | the way a `call` shortcut or `gnoblinctl plugin call` reaches it; `search::query TEXT` opens it with text                                                                         | `SearchOverlay.qml:740-780`       |
-| Escape                                                          | clears the input in command mode (a `>` first), otherwise closes; with the app menu open it closes the menu only                                                                  | `:464-470`, `:1612-1620`          |
-| Press outside the card                                          | closes                                                                                                                                                                            | `:926-936`                        |
-| Super again                                                     | closes                                                                                                                                                                            | `:356-361`                        |
-| A successful activation                                         | closes (the launch effect keeps playing)                                                                                                                                          | `:867-873`                        |
-| Another panel opens                                             | `bingux.panel.opened` for another panel closes it                                                                                                                                 | `shell.qml:127`                   |
+| Trigger                                                         | Path                                                                                                                                                                                                      | QML                               |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Bare Super tap                                                  | the plugin's own input filter (`shell/plugins/search/src/tap.rs`) reads the tap in the compositor's input path, passes every key on (Super still reaches clients) and posts a toggle to the plugin thread | `SearchHost.qml:7-19`             |
+| The bar's search button                                         | `bingux.panel.request` with panel `search` (`design/shell.md`, "Decisions"): `toggle`, `open` or `close`, with the control's rectangle and its output                                                     | `shell.qml:246-249`, `:1140-1148` |
+| Plugin export `search::open`, `search::close`, `search::toggle` | the way a `call` shortcut or `gnoblinctl plugin call` reaches it; `search::query TEXT` opens it with text                                                                                                 | `SearchOverlay.qml:740-780`       |
+| Escape                                                          | clears the input in command mode (a `>` first), otherwise closes; with the app menu open it closes the menu only                                                                                          | `:464-470`, `:1612-1620`          |
+| Press outside the card                                          | closes                                                                                                                                                                                                    | `:926-936`                        |
+| Super again                                                     | closes                                                                                                                                                                                                    | `:356-361`                        |
+| A successful activation                                         | closes (the launch effect keeps playing)                                                                                                                                                                  | `:867-873`                        |
+| Another panel opens                                             | `bingux.panel.opened` for another panel closes it                                                                                                                                                         | `shell.qml:127`                   |
 
 Opening resets the text, the results, the selection and any error (`:363-388`), emits `bingux.panel.opened` with `search` and takes
 the keyboard. Closing emits `bingux.panel.closed`, cancels the daemon requests, and gives the keyboard back. Opening while a close
@@ -269,7 +274,6 @@ Behaviour: opened only by the user, follows the selection, closes with the card;
 
 | Name                                                               | Direction                          | Arguments                                  |
 | ------------------------------------------------------------------ | ---------------------------------- | ------------------------------------------ |
-| `bingux.search.tap`                                                | `search-keys` to `search`          | none                                       |
 | `bingux.panel.request`                                             | the bar to `search`                | panel, action, x, y, width, height, output |
 | `bingux.panel.opened`, `bingux.panel.closed`                       | `search` to every plugin, and back | panel                                      |
 | `search::open`, `search::close`, `search::toggle`, `search::query` | exports                            | none, none, none, text                     |
@@ -278,12 +282,9 @@ Behaviour: opened only by the user, follows the selection, closes with the card;
 
 ```kdl
 search {
-    path "/path/to/bingux-shell-search"
+    path "/path/to/libbingux_shell_search.so"
     bar-height 32          // logical pixels the bar reserves, default 32
     dock-clearance 104     // logical pixels the dock reserves, default 104 (used twice, as the QML does)
-}
-search-keys {
-    path "/path/to/libbingux_search_keys.so"
 }
 overview false         // the bundled overview opens on the same bare Super tap
 ```

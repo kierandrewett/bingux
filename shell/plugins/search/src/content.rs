@@ -236,10 +236,10 @@ impl Content for CardContent {
                     .is_ok_and(|core| core.over_list((*x, *y)));
                 if over_list {
                     let secondary = matches!(button, Button::Right);
-                    if matches!(button, Button::Left | Button::Right) {
-                        if let Ok(mut core) = self.core.try_borrow_mut() {
-                            core.clicked((*x, *y), secondary, now);
-                        }
+                    if matches!(button, Button::Left | Button::Right)
+                        && let Ok(mut core) = self.core.try_borrow_mut()
+                    {
+                        core.clicked((*x, *y), secondary, now);
                     }
                     return;
                 }

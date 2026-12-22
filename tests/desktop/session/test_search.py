@@ -1,7 +1,7 @@
 """The search plugin in a real Gnoblin session (design/surfaces/search.md).
 
-Each test starts its own headless Gnoblin with the two halves of search (the native Super-tap plugin and the program plugin) and
-a stand-in for `bingux-searchd` that speaks the real protocol on the socket the plugin looks for. Input is real: a virtual
+Each test starts its own headless Gnoblin with the search plugin (a native plugin: it reads the Super tap in the compositor's
+input path itself) and a stand-in for `bingux-searchd` that speaks the real protocol on the socket the plugin looks for. Input is real: a virtual
 keyboard (`wtype`) and the virtual pointer. What is checked is read from screenshots and from what the stand-in heard.
 
 The preview worker is a stand-in too (`BINGUX_PREVIEW_HELPER`): it answers `info` for a text file with the lines of the
@@ -22,7 +22,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.session import processes_in_namespace
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -179,29 +180,23 @@ class Daemon:
 
 
 @pytest.fixture
-def binaries(plugin_stack):
-    program = plugin_stack.shell_binary("bingux-shell-search")
-    keys = plugin_stack.shell_library("bingux_search_keys")
-    if program is None or keys is None:
+def library(plugin_stack):
+    found = plugin_stack.shell_plugin("bingux-shell-search")
+    if found is None:
         pytest.skip(
-            "search is not built: `cargo build --manifest-path shell/Cargo.toml -p bingux-shell-search` and"
-            " `cargo build --manifest-path shell/native/search-keys/Cargo.toml` with one CARGO_TARGET_DIR, then BINGUX_SHELL_TARGET"
+            "search is not built: `cargo build --manifest-path shell/Cargo.toml -p bingux-shell-search`, then BINGUX_SHELL_TARGET"
         )
-    return program, keys
+    return found
 
 
 @pytest.fixture
-def start(request, plugin_stack, artifact_root, binaries):
+def start(request, plugin_stack, artifact_root, library):
     sessions: list[tuple[Session, Daemon]] = []
-    program, keys = binaries
 
     def start(env: dict[str, str] | None = None, name: str = "", daemon: bool = True) -> tuple[Session, Daemon | None]:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(
-                program_plugin("search-keys", keys),
-                program_plugin("search", program, bar_height=BAR, dock_clearance=DOCK),
-            ),
+            plugins=(native_plugin("search", library, bar_height=BAR, dock_clearance=DOCK),),
             # The bundled overview opens on the same bare Super tap: search is what answers it here.
             blocks=(Block("overview", switch=False),),
         )
@@ -231,7 +226,6 @@ def start(request, plugin_stack, artifact_root, binaries):
             stand_in = Daemon(session.root / "run" / "bingux" / "search-v1.sock", session.home)
         sessions.append((session, stand_in))
         session.wait_until(lambda: plugin_state(session, "search") == "running", 30, "the search plugin to run")
-        session.wait_until(lambda: plugin_state(session, "search-keys") == "running", 30, "the key plugin to run")
         # A desktop's size: the card and the preview beside it (500 px, 12 px off the card) need more than the harness's 1024 px.
         output = session._objects("output")[0]["id"]
         session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
@@ -503,3 +497,39 @@ def test_a_database_previews_its_table_and_the_chooser_picks_another(start):
     assert ["table", f"{session.home}/Documents/data.sqlite", "orders", "0"] in asked, asked
     time.sleep(0.8)
     session.screenshot("database-orders")
+
+
+def helpers(session: Session) -> list[int]:
+    """The preview worker processes of the session (the stand-in script of `PREVIEW_HELPER`)."""
+    found = []
+    for pid in processes_in_namespace(session.namespaces["pid"]):
+        try:
+            line = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        if "preview-helper" in line:
+            found.append(pid)
+    return found
+
+
+def test_a_reload_of_the_plugin_ends_its_preview_worker_and_the_new_generation_opens_the_card(start):
+    """The plugin's threads and the process one of them owns end with its generation (design/shell.md, "Native plugins"): after a
+    reload exactly one preview worker runs, and it is not the old one."""
+    session, _ = start()
+    blank = session.settled().pixels.copy()
+    session.wait_until(lambda: len(helpers(session)) == 1, 30, "the preview worker to start")
+    before = helpers(session)
+    config = session.root / "home" / ".config" / "gnoblin" / "config.kdl"
+    config.write_text(config.read_text().replace("search {", "search {\n    generation-marker 2", 1))
+    session.gnoblinctl("config", "reload")
+    session.wait_until(
+        lambda: len(helpers(session)) == 1 and not set(helpers(session)) & set(before),
+        60,
+        "the old preview worker to end and a new one to start",
+        interval=0.5,
+    )
+    session.wait_until(lambda: plugin_state(session, "search") == "running", 60, "the search plugin to run again")
+    session.key("Super_L")
+    wait_for_card(session, blank)
+    assert "panicked" not in session.tail("gnoblin.log", 100000)
+    session.log_report().assert_clean()

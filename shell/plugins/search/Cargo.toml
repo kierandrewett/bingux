@@ -1,6 +1,6 @@
 [package]
 name = "bingux-shell-search"
-description = "The search overlay of the Bingux shell (applications, files, calculations, the web and file previews), as a Gnoblin program plugin."
+description = "The search overlay of the Bingux shell (applications, files, calculations, the web and file previews), as a native Gnoblin plugin."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,17 +10,13 @@ publish = false
 [lib]
 name = "bingux_shell_search"
 path = "src/lib.rs"
-
-[[bin]]
-name = "bingux-shell-search"
-path = "src/main.rs"
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bingux-shell-host = { path = "../../host", features = ["embed"] }
 bingux-ui.workspace = true
 # The thumbnails of file rows: the desktop cache and the installed thumbnailers.
 bingux-files = { path = "../../../crates/files" }
-bingux-search-wire = { path = "../search-wire" }
 # `previews.enabled`, `previews.prewarm` and `previews.max_megabytes`, read as `bingux-config dump` gives them to the helper.
 bingux-config = { path = "../../../crates/config" }
 gnoblin.workspace = true

@@ -3,17 +3,15 @@
 //!
 //! ```kdl
 //! search {
-//!     path "/path/to/bingux-shell-search"
+//!     path "/path/to/libbingux_shell_search.so"
 //!     bar-height 32        // logical pixels the top bar reserves, default 32
 //!     dock-clearance 104   // logical pixels the dock reserves, default 104 (also kept clear under the card, as the QML did)
 //! }
-//! search-keys {
-//!     path "/path/to/libbingux_search_keys.so"   // the bare Super tap; it needs the compositor's input path
-//! }
+//! overview false           // Gnoblin's bundled overview opens on the same Super tap
 //! ```
 //!
 //! The card is a popup of the shell host, tight to the card: its corners, outlines, shadows and the blur behind it are node
-//! effects. It is opened by a bare Super tap (`search-keys` sends [`events::TAP`]), by the top bar's search button
+//! effects. It is opened by a bare Super tap (the plugin's own input filter, [`tap`]), by the top bar's search button
 //! (`bingux.panel.request`) and by the exports `search::open`, `search::close`, `search::toggle` and `search::query`; it closes on
 //! Escape, a press outside it, another panel opening and a successful activation.
 
@@ -33,6 +31,7 @@ pub mod plugin;
 pub mod preview;
 pub mod preview_card;
 pub mod protocol;
+pub mod tap;
 pub mod thumbs;
 pub mod tip;
 pub mod ui;
@@ -40,3 +39,9 @@ pub mod view;
 pub mod words;
 
 pub use plugin::run;
+
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+#[gnoblin::main]
+fn entry(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
+    run(g)
+}

@@ -11,12 +11,11 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bingux_shell_host::LateWaker;
+use bingux_shell_host::{LateWaker, Stop, Worker};
 
 use crate::protocol::{
     self, MAX_RECORD_BYTES, Record, activate_record, cancel_record, is_valid_query,
@@ -61,13 +60,14 @@ struct Shared {
     writer: Mutex<Option<UnixStream>>,
     events: Mutex<Vec<Event>>,
     sequence: AtomicU32,
-    stop: AtomicBool,
 }
 
 /// The daemon's socket.
 pub struct Daemon {
     shared: Arc<Shared>,
     state: State,
+    /// The reader thread, stopped and joined when the daemon is dropped, which is when the plugin's generation retires.
+    _reader: Option<Worker>,
 }
 
 /// The socket the daemon listens on, or `None` without a runtime directory.
@@ -98,21 +98,28 @@ impl Daemon {
             writer: Mutex::new(None),
             events: Mutex::new(Vec::new()),
             sequence: AtomicU32::new(0),
-            stop: AtomicBool::new(false),
         });
         let state = if socket.is_some() {
             State::Connecting
         } else {
             State::Unavailable
         };
-        if let Some(path) = socket {
-            let shared = Arc::clone(&shared);
-            thread::Builder::new()
-                .name("search-daemon".to_owned())
-                .spawn(move || run(&path, &shared, &waker))
-                .ok();
+        let reader = socket.and_then(|path| {
+            let seen = Arc::clone(&shared);
+            let closing = Arc::clone(&shared);
+            Worker::spawn(
+                "search-daemon",
+                // A reader blocked in a read ends when the socket is shut down under it.
+                move || close(&closing),
+                move |stop| run(&path, &seen, &waker, stop),
+            )
+            .ok()
+        });
+        Self {
+            shared,
+            state,
+            _reader: reader,
         }
-        Self { shared, state }
     }
 
     /// The state as of the last events taken.
@@ -179,18 +186,15 @@ impl Wire for Daemon {
     }
 }
 
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Release);
-        if let Some(stream) = self
-            .shared
-            .writer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-        }
+/// Shuts the connection down, which ends a read that waits on it.
+fn close(shared: &Shared) {
+    if let Some(stream) = shared
+        .writer
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    {
+        let _ = stream.shutdown(std::net::Shutdown::Both);
     }
 }
 
@@ -204,16 +208,20 @@ fn publish(shared: &Shared, waker: &LateWaker, event: Event) {
 }
 
 /// The reader thread: connect, read until the connection ends, wait, again.
-fn run(path: &Path, shared: &Shared, waker: &LateWaker) {
+fn run(path: &Path, shared: &Shared, waker: &LateWaker, stop: &Stop) {
     let mut delay = FIRST_DELAY;
-    while !shared.stop.load(Ordering::Acquire) {
+    while !stop.is_set() {
         match UnixStream::connect(path) {
             Ok(stream) => {
                 let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
                 if let Ok(writer) = stream.try_clone() {
                     *shared.writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer);
                     publish(shared, waker, Event::State(State::Ready));
-                    let rejected = read_records(stream, shared, waker, &mut delay);
+                    if stop.is_set() {
+                        // Stopped between the last look and the connection: nothing else would end the read.
+                        close(shared);
+                    }
+                    let rejected = read_records(stream, shared, waker, stop, &mut delay);
                     shared
                         .writer
                         .lock()
@@ -229,7 +237,9 @@ fn run(path: &Path, shared: &Shared, waker: &LateWaker) {
             }
             Err(_) => publish(shared, waker, Event::State(State::Connecting)),
         }
-        thread::sleep(delay);
+        if stop.sleep(delay) {
+            return;
+        }
         delay = (delay * 2).min(LONGEST_DELAY);
     }
 }
@@ -239,6 +249,7 @@ fn read_records(
     stream: UnixStream,
     shared: &Shared,
     waker: &LateWaker,
+    stop: &Stop,
     delay: &mut Duration,
 ) -> bool {
     let mut reader = BufReader::new(stream);
@@ -251,7 +262,7 @@ fn read_records(
             Ok(0) | Err(_) => return false,
             Ok(_) => {}
         }
-        if shared.stop.load(Ordering::Acquire) {
+        if stop.is_set() {
             return false;
         }
         if line.last() == Some(&b'\n') {

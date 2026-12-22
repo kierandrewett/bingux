@@ -8,9 +8,8 @@
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
-use bingux_shell_host::LateWaker;
+use bingux_shell_host::{LateWaker, Worker};
 
 use crate::model::LAUNCH_TIMEOUT;
 
@@ -22,9 +21,13 @@ enum Job {
 
 /// The thread of calls.
 pub struct Feedback {
+    // The sender is dropped first (fields drop in order), which ends the thread's loop before `thread` waits for it.
     jobs: Sender<Job>,
     done: Arc<Mutex<Vec<String>>>,
     enabled: bool,
+    /// The thread, joined when the feedback is dropped, which is when the plugin's generation retires. A `gdbus` call in
+    /// progress is given the join wait (its own timeout is 2 s) and then left to finish alone.
+    _thread: Option<Worker>,
 }
 
 fn call(method: &str, arguments: &[&str]) {
@@ -56,9 +59,10 @@ impl Feedback {
         let (jobs, receiver): (Sender<Job>, Receiver<Job>) = channel();
         let done = Arc::new(Mutex::new(Vec::new()));
         let finished = Arc::clone(&done);
-        thread::Builder::new()
-            .name("search-feedback".to_owned())
-            .spawn(move || {
+        let thread = Worker::spawn(
+            "search-feedback",
+            || {},
+            move |_| {
                 for job in receiver {
                     match job {
                         Job::Begin { token, name } => {
@@ -79,12 +83,14 @@ impl Feedback {
                         }
                     }
                 }
-            })
-            .ok();
+            },
+        )
+        .ok();
         Self {
             jobs,
             done,
             enabled,
+            _thread: thread,
         }
     }
 

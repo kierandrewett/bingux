@@ -8,10 +8,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread;
 
 use bingux_files::thumbnailer::{TIMEOUT, Thumbnailers};
-use bingux_shell_host::LateWaker;
+use bingux_shell_host::{LateWaker, Worker};
 
 /// Thumbnailers that run at once.
 pub const WORKERS: usize = 2;
@@ -52,6 +51,9 @@ impl Shared {
 /// The picture finder: its threads and what they have settled.
 pub struct Thumbs {
     shared: Arc<Shared>,
+    /// The threads, stopped and joined when the finder is dropped, which is when the plugin's generation retires. A thumbnailer
+    /// that is still running is given the join wait and then left to finish alone (its own timeout is [`TIMEOUT`]).
+    _threads: Vec<Worker>,
     /// What the threads settled and the card has taken: the picture of a file, or `None` for a file that has none.
     known: HashMap<PathBuf, Option<PathBuf>>,
 }
@@ -63,16 +65,26 @@ impl Thumbs {
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
         });
-        for number in 0..WORKERS {
-            let shared = Arc::clone(&shared);
-            let waker = waker.clone();
-            let resolver = Arc::clone(&resolver);
-            let _ = thread::Builder::new()
-                .name(format!("search-thumbs-{number}"))
-                .spawn(move || work(&shared, &waker, &resolver));
-        }
+        let threads = (0..WORKERS)
+            .filter_map(|number| {
+                let work_shared = Arc::clone(&shared);
+                let wake_shared = Arc::clone(&shared);
+                let waker = waker.clone();
+                let resolver = Arc::clone(&resolver);
+                Worker::spawn(
+                    &format!("search-thumbs-{number}"),
+                    move || {
+                        wake_shared.lock().stopped = true;
+                        wake_shared.wake.notify_all();
+                    },
+                    move |_| work(&work_shared, &waker, &resolver),
+                )
+                .ok()
+            })
+            .collect();
         Self {
             shared,
+            _threads: threads,
             known: HashMap::new(),
         }
     }
@@ -117,13 +129,6 @@ impl Thumbs {
     }
 }
 
-impl Drop for Thumbs {
-    fn drop(&mut self) {
-        self.shared.lock().stopped = true;
-        self.shared.wake.notify_all();
-    }
-}
-
 fn work(shared: &Shared, waker: &LateWaker, resolver: &Resolver) {
     loop {
         let path = {
@@ -155,6 +160,8 @@ fn work(shared: &Shared, waker: &LateWaker, resolver: &Resolver) {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};

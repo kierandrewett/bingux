@@ -7,14 +7,13 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
 use base64::Engine;
-use bingux_shell_host::LateWaker;
+use bingux_shell_host::{LateWaker, Stop};
 use serde_json::{Value, json};
 
 /// What a request that was left behind says when the worker stops.
@@ -31,12 +30,16 @@ struct Shared {
     ready: AtomicBool,
     preload: Mutex<Vec<String>>,
     serial: AtomicU64,
-    stop: AtomicBool,
+    /// The process, so the retiring plugin can end it while the thread waits on its pipe.
+    child: Mutex<Option<Child>>,
 }
 
 /// The worker.
 pub struct Worker {
     shared: Arc<Shared>,
+    /// The thread that owns the process, stopped and joined when the worker is dropped, which is when the plugin's generation
+    /// retires; the process is killed first so a thread that waits on its pipe ends at once.
+    _thread: Option<bingux_shell_host::Worker>,
 }
 
 /// The command that starts the worker: `$BINGUX_PREVIEW_HELPER serve`, else the Python helper in `$BINGUX_HELPER_DIR`.
@@ -73,16 +76,36 @@ impl Worker {
             ready: AtomicBool::new(false),
             preload: Mutex::new(Vec::new()),
             serial: AtomicU64::new(0),
-            stop: AtomicBool::new(false),
+            child: Mutex::new(None),
         });
-        if let Some(command) = command {
-            let shared = Arc::clone(&shared);
-            thread::Builder::new()
-                .name("search-preview".to_owned())
-                .spawn(move || run(&command, &shared, &waker))
-                .ok();
+        let thread = command.and_then(|command| {
+            let seen = Arc::clone(&shared);
+            let closing = Arc::clone(&shared);
+            bingux_shell_host::Worker::spawn(
+                "search-preview",
+                move || {
+                    closing
+                        .writer
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take();
+                    if let Some(child) = closing
+                        .child
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_mut()
+                    {
+                        let _ = child.kill();
+                    }
+                },
+                move |stop| run(&command, &seen, &waker, stop),
+            )
+            .ok()
+        });
+        Self {
+            shared,
+            _thread: thread,
         }
-        Self { shared }
     }
 
     fn send(&self, message: &Value) {
@@ -141,17 +164,6 @@ impl Worker {
     }
 }
 
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Release);
-        self.shared
-            .writer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-    }
-}
-
 fn answer(shared: &Shared, waker: &LateWaker, id: u64, data: Value) {
     shared
         .events
@@ -161,8 +173,8 @@ fn answer(shared: &Shared, waker: &LateWaker, id: u64, data: Value) {
     waker.wake();
 }
 
-fn run(command: &[String], shared: &Shared, waker: &LateWaker) {
-    while !shared.stop.load(Ordering::Acquire) {
+fn run(command: &[String], shared: &Shared, waker: &LateWaker, stop: &Stop) {
+    while !stop.is_set() {
         let Some((program, arguments)) = command.split_first() else {
             return;
         };
@@ -173,9 +185,12 @@ fn run(command: &[String], shared: &Shared, waker: &LateWaker) {
             .stderr(Stdio::null())
             .spawn();
         if let Ok(mut child) = child {
-            serve(&mut child, shared, waker);
-            let _ = child.kill();
-            let _ = child.wait();
+            let pipes = (child.stdin.take(), child.stdout.take());
+            *shared.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+            if !stop.is_set() {
+                serve(pipes, shared, waker);
+            }
+            end(shared);
         }
         shared.ready.store(false, Ordering::Release);
         shared
@@ -190,12 +205,27 @@ fn run(command: &[String], shared: &Shared, waker: &LateWaker) {
         for id in left {
             answer(shared, waker, id, json!({"error": STOPPED}));
         }
-        thread::sleep(RESTART);
+        if stop.sleep(RESTART) {
+            return;
+        }
     }
 }
 
-fn serve(child: &mut Child, shared: &Shared, waker: &LateWaker) {
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+/// Ends the process and collects it.
+fn end(shared: &Shared) {
+    let child = shared
+        .child
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(mut child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn serve(pipes: (Option<ChildStdin>, Option<ChildStdout>), shared: &Shared, waker: &LateWaker) {
+    let (Some(stdin), Some(stdout)) = pipes else {
         return;
     };
     *shared.writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(stdin);
