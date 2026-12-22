@@ -1,7 +1,6 @@
 //! The tray: a host of StatusNotifierItems.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 
 use bingux_system::{Bus, Result, SignalRule, Watch};
 
@@ -21,9 +20,9 @@ pub enum Orientation {
 /// A StatusNotifierHost.
 pub struct Tray {
     bus: Bus,
-    /// Kept alive while this tray is: the watcher's list, when this process
-    /// serves the watcher.
-    _watcher: Option<Arc<Mutex<watcher::State>>>,
+    /// The watcher, when this process serves it. Kept alive while this tray
+    /// is.
+    _watcher: Option<watcher::Watcher>,
 }
 
 impl Tray {

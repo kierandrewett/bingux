@@ -128,6 +128,11 @@ here:
 (`org.kde.StatusNotifierHost-<pid>-<n>`). When another watcher owns the name it is a plain host of that one. A watcher
 this process serves drops an item whose bus name vanishes.
 
+The watcher has a connection of its own, made by `Bus::serve`: the connection answers method calls before it requests
+the name, so an application that registers its item as soon as the watcher name appears is answered. An object added
+with `object_server().at` on a connection that is already up has no such promise: zbus starts that dispatcher without
+waiting for it, and a call that arrives first is dropped and its caller waits for the method timeout (zbus issue 1109).
+
 - `items()`: every registered `Item` read fresh: `key`, `id`, `title`, `category`, `status` (`Passive`, `Active`,
   `NeedsAttention`), `icon_name`, `icon_theme_path`, `icon_pixmaps` (ARGB32, `to_rgba()`), attention and overlay icons,
   `tooltip`, `item_is_menu`, `menu`.
