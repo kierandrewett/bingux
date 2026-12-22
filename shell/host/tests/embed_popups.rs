@@ -154,7 +154,7 @@ impl Content for Stirred {
 
 /// The popups of a surface of a plugin: with the lever on every card.
 fn popups_of(attach: &Attach, motion: Option<PopupMotion>, stir: &Stir) -> EmbedPopups {
-    let popups = EmbedPopups::new(attach.handle.clone(), Look::default(), motion);
+    let popups = EmbedPopups::new(attach.handle.clone(), |_, _| Look::default(), motion);
     let stir = Rc::clone(stir);
     popups.set_wrap(move |inner| {
         Box::new(Stirred {
