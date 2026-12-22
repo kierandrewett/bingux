@@ -646,6 +646,18 @@ class InstallTest(unittest.TestCase):
         kdl = (ROOT / "gnoblin/bingux.kdl").read_text()
         self.check_session_file(kdl, "/usr/lib/bingux/plugins", "/usr/bin", "/usr/libexec/bingux")
 
+    def test_the_bingux_os_skeleton_is_kdl_and_includes_the_session_file_and_the_accounts_drop_ins(self):
+        package = ROOT / "distro/packages/bingux-os"
+        self.assertEqual(sorted(path.name for path in package.glob("*.lua")), [], "the skeleton ships no Lua")
+        skeleton = [line for line in (package / "config.kdl").read_text().splitlines() if not line.startswith("//")]
+        self.assertEqual(skeleton, ['include "/usr/share/gnoblin/conf.d/*.kdl"', install_shell.GNOBLIN_INCLUDE])
+        pkgbuild = (package / "PKGBUILD").read_text()
+        self.assertIn('install -Dm644 config.kdl "$pkgdir/etc/skel/.config/gnoblin/config.kdl"', pkgbuild)
+        self.assertNotIn(".lua", pkgbuild)
+        seeding = (package / "bingux-os.install").read_text()
+        self.assertIn("skel=/etc/skel/.config/gnoblin/config.kdl", seeding)
+        self.assertNotIn(".lua", seeding.replace("init.lua gnoblin.toml", ""))
+
     def test_user_install_does_not_take_over_unmanaged_directory(self):
         with tempfile.TemporaryDirectory() as name:
             base = Path(name)

@@ -12,14 +12,14 @@ on every boot ("installer/gnoblin.lua:12: attempt to index a nil value
 
 The files are laid out as on the live image: the packaged greeter config, the
 installer config with its greeter path pointed at that copy (the installer
-packaging rewrites the path the same way for other prefixes), and a home
-directory with the bingux-os skel drop-in. The checks:
+packaging rewrites the path the same way for other prefixes), and an empty
+home directory. The checks:
 
 - the config loads, with no ignored item;
 - bingux-installer-ui is the only autostart entry. bingux-greeter is off, and
   so is bingux-statusd: the live account's user manager already runs it, and a
   second copy exits on the busy socket, which Gnoblin shows as an error panel;
-- the compositor background comes from the account's drop-in, so the first
+- the compositor background is the installer config's own picture, so the first
   frame is the wallpaper and not black.
 """
 
@@ -39,7 +39,6 @@ import gnoblin_loader  # noqa: E402
 REPO = HERE.parent
 INSTALLER_LUA = REPO / "distro/installer/gnoblin/installer.lua"
 GREETER_LUA = REPO / "gnoblin/greeter.lua"
-BACKGROUND_DROPIN = REPO / "distro/packages/bingux-os/bingux-background.lua"
 GREETER_PATH = "/usr/share/bingux/greeter/gnoblin.lua"
 
 
@@ -51,7 +50,7 @@ def main():
     if GREETER_PATH not in installer:
         print(f"FAIL: {INSTALLER_LUA.name} no longer loads {GREETER_PATH}")
         return 1
-    background = re.search(r'image = "([^"]+)"', BACKGROUND_DROPIN.read_text()).group(1)
+    background = re.search(r'image = "([^"]+)"', installer).group(1)
     with tempfile.TemporaryDirectory(prefix="bingux-installer-config-") as directory:
         root = Path(directory)
         probe = gnoblin_loader.build_probe(args, root)
@@ -62,9 +61,7 @@ def main():
         config.parent.mkdir(parents=True)
         config.write_text(installer.replace(GREETER_PATH, str(greeter)))
         home = root / "home"
-        dropin = home / ".config/gnoblin/conf.d/bingux-background.lua"
-        dropin.parent.mkdir(parents=True)
-        dropin.write_text(BACKGROUND_DROPIN.read_text())
+        home.mkdir()
         env = {name: value for name, value in os.environ.items() if not name.startswith("XDG_")}
         env.update(HOME=str(home), XDG_STATE_HOME=str(root / "state"), GNOBLIN_PREFIX=str(args.gnoblin_prefix))
         result = subprocess.run([str(probe), str(config)], env=env, text=True, capture_output=True)
@@ -80,13 +77,13 @@ def main():
             failures.append(f"autostart is {autostart}, want only bingux-installer-ui")
         image = document.get("compositor", {}).get("background", {}).get("image")
         if image != background:
-            failures.append(f"compositor background is {image!r}, want the account drop-in's {background!r}")
+            failures.append(f"compositor background is {image!r}, want the installer config's {background!r}")
     if failures:
         print("installer config: FAIL")
         for failure in failures:
             print(f"  - {failure}")
         return 1
-    print("installer config: ok (real loader, installer UI only, wallpaper drop-in)")
+    print("installer config: ok (real loader, installer UI only, background picture)")
     return 0
 
 
