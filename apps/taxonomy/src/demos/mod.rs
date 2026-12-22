@@ -22,6 +22,7 @@ pub mod localisation;
 pub mod media;
 pub mod navigation;
 pub mod platform;
+pub mod rich_editor;
 pub mod table;
 pub mod terminal;
 pub mod text;

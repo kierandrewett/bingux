@@ -3348,6 +3348,87 @@ reads `BackendInput::Bytes` (typing, and the terminal's answers to the program's
 The terminal adds two crates, behind the `terminal` feature: `rio-vt` (the VT parser and grid) and `portable-pty` (the
 pseudo-terminal), both MIT. Their dependencies are listed by `scripts/cargo-licenses.py`.
 
+## Rich text editor
+
+`bingux_ui::rich_editor` is the editor for notes: proportional text with a caret, a selection and undo, over a document of
+blocks that is read from and written to Markdown. `text_editor` is the other editor, a grid of monospace cells for code;
+this one wraps text at the box's width in the proportions of its face.
+
+```rust
+use bingux_ui::rich_editor::{rich_editor, use_rich_editor};
+
+let note = use_rich_editor(|| saved_markdown.clone());
+rich_editor(note.clone())
+    .placeholder("Write a note… Type / for commands")
+    .label("Notes")
+    .on_change(move |markdown| save_after_a_moment(markdown))
+```
+
+### The view
+
+| Call                                       | What it does                                                                            |
+| ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `use_rich_editor(f)`                       | One note, shared by the views that show it. `f` gives its Markdown.                     |
+| `rich_editor(handle)`                      | The editing surface. It fills its box and scrolls by itself, keeping the caret in view. |
+| `.placeholder(text)`                       | What the empty note says, in the muted colour                                           |
+| `.label(text)`                             | The name for a screen reader. The accessible value is the note's text.                  |
+| `.read_only(bool)`                         | Selecting and copying only                                                              |
+| `.on_change(f(markdown))`                  | Called with the note after every edit                                                   |
+| `.on_link(f(address))`                     | Called with a link's address when it is pressed with Ctrl held                          |
+| `.on_focus_change(f(bool))`                | Told when the editor gains or loses the keyboard                                        |
+| `handle.markdown()`, `.set_markdown(text)` | The note, and a new one (the history starts again)                                      |
+
+### Blocks and styles
+
+| Block                             | Typed as                                                   | Drawn as                                                     |
+| --------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------ |
+| Heading                           | `# ` to `###### `                                          | 2, 1.5, 1.17, 1, 0.83 and 0.67 times the text, bold          |
+| Bulleted, numbered and task items | `- `, `+ `, `* `, `1. `, then `[ ] ` or `[x] ` in a bullet | Marker, then the text, nested by Tab at the start of an item |
+| Quote                             | `> `                                                       | A bar at the leading edge                                    |
+| Code                              | ` ``` ` and a space                                        | A box in the monospace face; Return adds a line to it        |
+| Rule                              | `/divider`                                                 | A hairline                                                   |
+| Table                             | `/table`                                                   | A grid; Tab moves by cell and adds a row after the last      |
+
+Inline: `**bold**` and `__bold__`, `*italic*` and `_italic_`, `~~strike~~`, `` `code` `` and `[text](address)` become the style
+when the closing character is typed, and what is typed next is not part of the span. Ctrl+B and Ctrl+I style the selection, or
+what is typed next. The note is the text of 16 px in the interface face.
+
+### Keys and pointer
+
+| Input                               | Result                                                                                                          |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Return                              | A new block of the same kind; in a heading, a paragraph after it; Shift+Return is a line break inside the block |
+| Backspace at the start of an item   | Takes it out of the list; at the start of any other block it joins the one before                               |
+| Arrows, Home, End, Page Up and Down | Move by character and line; with Ctrl by word and document; with Shift extend the selection                     |
+| Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z      | Undo and redo; typing is grouped until the caret moves                                                          |
+| Ctrl+A, C, X, V                     | Select all, copy, cut and paste (as plain text)                                                                 |
+| Press and drag                      | Selects; a double click selects a word and a triple click a block                                               |
+| Return in `[text](address)`         | Makes it a link                                                                                                 |
+| Menu key, Shift+F10, right click    | The context menu                                                                                                |
+
+### Menus
+
+**Slash menu.** Typing `/` at the start of a block or after a blank opens a menu under the caret (above it when there is no
+room). The text after the slash filters it: every word must be in a command's title or aliases. Up and Down choose, wrapping;
+Return or Tab inserts; Escape closes it and leaves the text. Choosing a command removes the slash text and applies it as one
+step of the history: a block command starts a block (after a break when text came before), an inline command inserts a
+selected span, Link and Image insert Markdown to finish, Date inserts today's date, Duplicate and Delete act on the block.
+
+**Context menu.** Fifteen rows in four groups (Undo and Redo; Cut, Copy, Paste and Select all; Bold, Italic and Strikethrough;
+Heading, the lists, Quote, Code block and Plain text). Heading opens the list of levels in place of the menu, with a Back row.
+A row that cannot act is dimmed. The menu is drawn in the editor's root, at the pointer, kept inside the root.
+
+### Model and Markdown
+
+`Editor` is the engine: a `Document` of `Block`s (a `Kind` and runs of `Style`d text), a `Selection` of `Pos`itions (a block
+and a character offset), a history, and an operation for every key and menu row. It has no layout in it, so it is tested
+without a window. `from_markdown` reads with the same CommonMark parser as the Markdown preview (tables, strike-through and
+task lists included); `to_markdown` writes `-` for bullets, `1.` for numbers, fences for code, and escapes only text that would
+be markup. A zero-width space that an earlier note kept in an empty block is dropped on reading.
+
+Known limits: an image is shown as its description in the link colour; a list item holds one paragraph; the history is a
+list of copies of the document, which is the right size for a note.
+
 ## Direction
 
 A window reads left to right or right to left, and the engine does the mirroring, as a

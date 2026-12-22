@@ -74,6 +74,7 @@ pub(crate) mod popup_windows;
 pub mod preview;
 pub mod reorder;
 pub mod resilience;
+pub mod rich_editor;
 pub mod rows;
 pub mod runtime;
 pub mod saved;
