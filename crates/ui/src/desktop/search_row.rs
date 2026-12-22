@@ -28,7 +28,7 @@ use crate::app_icon::app_icon;
 use crate::controls::text_width;
 use crate::files::{FileIcon, FileKind, cached_picture, file_icon_view};
 use crate::motion::{use_tween_curve, use_tween_with};
-use crate::style::desktop::{DESK_CAPTION, DESK_TEXT, DESK_TEXT_MEDIUM};
+use crate::style::desktop::{DESK_CAPTION, DESK_TEXT, DESK_TEXT_MEDIUM, space};
 use crate::style::*;
 use crate::surface::use_tokens;
 use crate::typography::{Ink, TextStyle};
@@ -260,18 +260,30 @@ impl Component for SearchRow {
             DeskMotion::PreviewFade.curve(),
         );
 
+        // The selected row is a 1 px ring of `searchSelectionOutline` with the selection fill inside it
+        // (`SearchResult.qml:266-274`). A Qt `Rectangle` with a border fills only inside the border, so the ring is
+        // composited over what is behind the row and not over the fill: the ring is a frame that paints no fill and the
+        // fill sits in a box 1 px in, as `card_frame` does for a popup card.
         let surface = {
             let row = rect()
                 .width(Size::fill())
                 .height(Size::px(height))
                 .tw(&tokens, &[rounded(Radius::Control)])
                 .maybe(self.selected, |row| {
-                    row.tw(&tokens, &[bg(paint(DeskPaint::Selection))]).border(
-                        Border::new()
-                            .fill(DeskPaint::SearchSelectionOutline.color(&tokens))
-                            .width(1.0)
-                            .alignment(BorderAlignment::Inner),
-                    )
+                    row.tw(&tokens, &[p(space::EDGE)])
+                        .border(
+                            Border::new()
+                                .fill(DeskPaint::SearchSelectionOutline.color(&tokens))
+                                .width(1.0)
+                                .alignment(BorderAlignment::Inner),
+                        )
+                        .child(rect().width(Size::fill()).height(Size::fill()).tw(
+                            &tokens,
+                            &[
+                                bg(paint(DeskPaint::Selection)),
+                                rounded_by(Radius::Control, -space::EDGE.fixed_px()),
+                            ],
+                        ))
                 });
             row
         };

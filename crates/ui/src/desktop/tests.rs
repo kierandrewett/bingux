@@ -3212,9 +3212,22 @@ fn a_selected_result_row_is_50_px_with_the_selection_fill_and_an_outline() {
         let fill = over(DeskPaint::Selection.color(&tokens), stage);
         assert_close("the selection fill", shot.at(M + 300.0, M + 25.0), fill);
         assert_close("under the row", shot.at(M + 300.0, M + 52.0), stage);
+        // Qt fills only inside a border, so the 1 px ring blends over what is behind the row and not over the fill. (`at` rounds
+        // to the nearest pixel, so a quarter of a pixel in is the ring's own row and column.)
+        let outline = DeskPaint::SearchSelectionOutline.color(&tokens);
+        assert_close(
+            "the 1 px outline on the top edge, over the stage",
+            shot.at(M + 300.0, M + 0.3),
+            over(outline, stage),
+        );
+        assert_close(
+            "the 1 px outline on the left edge, over the stage",
+            shot.at(M + 0.3, M + 25.0),
+            over(outline, stage),
+        );
         assert!(
-            !close(shot.at(M + 300.0, M + 0.5), stage, 2),
-            "the 1 px outline is drawn on the top edge"
+            !close(shot.at(M + 300.0, M + 0.3), over(outline, fill), 2),
+            "the outline is not drawn over the fill"
         );
         assert_close(
             "the corner is rounded away",
