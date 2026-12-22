@@ -31,14 +31,12 @@ work belongs in Git history and does not stay here as a second changelog.
       (`tests/distro-boot.py`), with Gnoblin `a05f29ae`, `2317ff42` and
       `4f33ee52` (frame callbacks, lock surface paint, commits after the lock
       surface is gone). Not tried on real hardware.
-- [ ] Lock on idle timeout, before sleep and on logind `Lock` reaches no locker:
-      `bingux-statusd` subscribes to `gnoblin.session.lock-requested` on
-      `$XDG_RUNTIME_DIR/gnoblin/compositor-v1.sock`, and neither that socket nor
-      that event exists in Gnoblin. The request is the session object's
-      `lock_requested` signal. Subscribe to it (or answer it in a native plugin
-      that starts `bingux-lock`), and add a session scenario in which a
-      logind-style request (`relay_lock`) brings up the lock screen; the two
-      statusd scenarios in `tests/desktop/session/test_lock.py` fail until then.
+- [x] `bingux-statusd` answers logind's lock request (`lock_requested`) and the sleep that logind announces (`before_sleep`) by
+      following `gnoblinctl --json session watch` (the event name it waited for before did not exist).
+- [ ] `gnoblinctl lock`, `org.freedesktop.ScreenSaver.Lock` and the `idle` plugin's `lock-after` cover the outputs inside the
+      compositor and send the session no signal, so nothing starts `bingux-lock` for them. Find out whether Gnoblin can hand
+      those requests to a locker (the two statusd scenarios in `tests/desktop/session/test_lock.py` show what happens).
+      Before sleep, statusd starts the program but does not hold the sleep until the lock is up (`delay_sleep` is a plugin call).
 - [ ] Adopt `StatusBar` in the desktop top bar, greeter, lock and kiosk; the component exists and `tests/status-bar-parity.py` matches the desktop top bar.
 - [ ] Let the locked `StatusBar` show the user's own extensions once an extension
       capability contract exists; today `contexts` is recorded only.

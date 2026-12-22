@@ -25,14 +25,12 @@ ends a lock it did not grant or no longer holds, ends the client at once. A
 lock-client crash while locked leaves the compositor locked and blanked.
 
 The packaged `bingux-lock.service` has no `[Install]` section and is not a
-dependency of `bingux.target`. `bingux-statusd`, which already holds the
-Gnoblin compositor socket, subscribes to `gnoblin.session.lock-requested` and
-answers it with `systemctl --user start --no-block bingux-lock.service`. That
-makes `gnoblinctl session lock`, `org.freedesktop.ScreenSaver.Lock` and
-`loginctl lock-session` show the lock screen. Starting a running unit does
-nothing, so repeated requests do not stack lock clients. Without `bingux.target`
-running there is no subscriber, and `gnoblinctl session lock` fails with
-`no session-lock client is subscribed to lock requests`.
+dependency of `bingux.target`. `bingux-statusd` follows `gnoblinctl --json session watch` and, on the `session` object's
+`lock_requested` signal (logind's `Lock`: `loginctl lock-session`) and its `before_sleep` signal (logind's `PrepareForSleep`),
+answers with `systemctl --user start --no-block bingux-lock.service`. Starting a running unit does nothing, so repeated
+requests do not stack lock clients, and the watch is followed again when the compositor restarts. Gnoblin sends no signal for a
+lock asked by `gnoblinctl lock`, `org.freedesktop.ScreenSaver.Lock` or the `idle` plugin's `lock-after`: those cover the outputs
+inside the compositor, so nothing starts the lock client for them yet (`TODO.md`).
 
 ## Authentication
 

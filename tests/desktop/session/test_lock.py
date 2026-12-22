@@ -640,15 +640,22 @@ def test_the_idle_plugins_lock_after_a_time_starts_the_lock_program_through_stat
     unlocked_by_password(rig)
 
 
-def test_a_lock_request_of_the_session_starts_the_lock_program_through_statusd(start_lock):
-    """`gnoblinctl lock` is the request every other source (the lock key of another locker, `loginctl lock-session`, the sleep
-    that logind announces) makes: the same Gnoblin event reaches `bingux-statusd`, which starts `bingux-lock.service`."""
+def test_a_logind_lock_request_starts_the_lock_program_through_statusd(start_lock):
+    """logind's `Lock` (`loginctl lock-session`) reaches the session object as its `lock_requested` signal, which
+    `bingux-statusd` answers by starting `bingux-lock.service`. The services role relays it with `relay_lock`; the test makes the
+    same call, since a session without logind has no other way to ask."""
     rig = statusd_rig(start_lock)
-    # statusd subscribes on start; the request is refused while no client is subscribed to lock requests.
-    rig.session.wait_until(
-        lambda: rig.session.run(["gnoblinctl", "lock"], check=False).returncode == 0, 30, "a client to be subscribed to lock requests"
+    session = rig.session
+    # The signal is not kept for a watcher that comes late: wait for statusd's watch to be up.
+    session.wait_until(
+        lambda: session.run(["pgrep", "-f", "gnoblinctl --json session watch"], check=False).returncode == 0,
+        30,
+        "statusd to watch the session's signals",
     )
-    rig.session.wait_until(lambda: rig.state() == "locked", 30, "the lock request to lock the session")
+    time.sleep(1.0)
+    identity = str(session._objects("session")[0]["id"])
+    session.gnoblinctl("session", "call", identity, "relay_lock", "locking=true")
+    session.wait_until(lambda: rig.state() == "locked", 30, "the lock request to lock the session")
     log = rig.dir / "systemctl.log"
     assert log.exists() and "--user start --no-block bingux-lock.service" in log.read_text(), "statusd started the unit"
     unlocked_by_password(rig)

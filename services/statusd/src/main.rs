@@ -150,6 +150,7 @@ fn run() -> io::Result<()> {
         Event::PadHelpClient,
     );
     gnoblin::start_state_subscriber(sender.clone());
+    gnoblin::start_lock_subscriber();
     let audio_sender = sender.clone();
     bingux_statusd::audio::start(move |feedback| audio_sender.send(Event::Audio(feedback)).is_ok());
     bingux_statusd::microphone::start(move |snapshot| {
