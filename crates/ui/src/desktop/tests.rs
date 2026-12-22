@@ -2060,11 +2060,14 @@ fn osd_has(
     colour: Color,
     tolerance: u8,
 ) -> bool {
+    // One render for the whole scan: `Shot::at` renders and decodes the frame on every call, so a scan over thousands of pixels
+    // that read the shot pixel by pixel took minutes (the lock card's status line, 30 000 pixels, 13 minutes in all).
+    let bitmap = shot.bitmap();
     let mut x = from.0;
     while x <= to.0 {
         let mut y = from.1;
         while y <= to.1 {
-            if close(shot.at(M + x, M + y), colour, tolerance) {
+            if close(bitmap.at(M + x, M + y), colour, tolerance) {
                 return true;
             }
             y += 1.0;
