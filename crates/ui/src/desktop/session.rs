@@ -27,6 +27,7 @@ use super::tooltip::{AnchorRect, tooltip_bubble};
 use crate::component::ComponentName;
 use crate::controls::path_label::text_width;
 use crate::controls::press::use_press;
+use crate::layers;
 use crate::motion::{use_cycle, use_tween_eased, use_tween_with};
 use crate::shell::overlays::use_overlays;
 use crate::style::desktop::{
@@ -459,12 +460,6 @@ impl Component for SessionLink {
 const FIELD_BLUR: f32 = 19.0;
 /// The saturation the effect adds (`SessionGlass.qml:61`).
 const FIELD_SATURATION: f32 = 0.15;
-/// How far behind its siblings a picture is painted. Freya paints a node by its depth in the tree before the order of the source,
-/// and an image sits in nested boxes, so without this it would be drawn over the scrim or the glass that follow it.
-const PICTURE_LAYER: i16 = -6;
-/// The tint behind a wallpaper, further back than the picture.
-const TINT_LAYER: i16 = -12;
-
 const FIELD_TEXT: TextStyle = TextStyle {
     size: TextSize::Sm,
     ..DESK_TEXT
@@ -618,10 +613,7 @@ impl Component for SessionField {
             .filter(|_| !tokens.reduce_transparency)
             .map(|backdrop| {
                 let (x, y) = at();
-                // A node is painted by its depth in the tree first, so the picture, which sits in nested boxes, would be drawn
-                // over the glass and the text that come after it; a layer behind its siblings keeps the order of the source.
                 rect()
-                    .layer(Layer::Relative(PICTURE_LAYER))
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(FIELD_WIDTH))
                     .height(Size::px(FIELD_HEIGHT))
@@ -652,10 +644,12 @@ impl Component for SessionField {
                 at.set_if_modified((event.area.min_x(), event.area.min_y()));
             })
             .maybe_child(backdrop)
-            .child(surface)
-            .child(text_layer)
-            .maybe_child(caret_shown.then_some(caret))
-            .maybe_child(arrow)
+            // Freya paints a node by its depth in the tree before the order of the source, and the picture sits in nested
+            // boxes, so what goes over it is lifted past its depth.
+            .child(surface.layer(Layer::Relative(layers::FIELD_FRONT)))
+            .child(text_layer.layer(Layer::Relative(layers::FIELD_FRONT)))
+            .maybe_child(caret_shown.then(|| caret.layer(Layer::Relative(layers::FIELD_FRONT))))
+            .maybe_child(arrow.map(|arrow| arrow.layer(Layer::Relative(layers::FIELD_FRONT))))
     }
 }
 
@@ -987,10 +981,7 @@ impl Component for SessionScreen {
             .height(Size::px(height))
             .tw(&tokens, &[clip()])
             .child(gradient_fill(
-                rect()
-                    .layer(Layer::Relative(TINT_LAYER))
-                    .width(Size::fill())
-                    .height(Size::fill()),
+                rect().width(Size::fill()).height(Size::fill()),
                 LinearGradient::new()
                     .angle(0.0)
                     .stop(GradientStop::new(tint_top, 0.0))
@@ -998,7 +989,6 @@ impl Component for SessionScreen {
             ))
             .maybe_child(self.view.wallpaper.as_ref().map(|path| {
                 rect()
-                    .layer(Layer::Relative(PICTURE_LAYER))
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(width))
                     .height(Size::px(height))
@@ -1013,6 +1003,7 @@ impl Component for SessionScreen {
             }))
             .maybe_child(self.view.wallpaper.as_ref().map(|_| {
                 rect()
+                    .layer(Layer::Relative(layers::LOCK_SCRIM))
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(width))
                     .height(Size::px(height))
@@ -1022,6 +1013,7 @@ impl Component for SessionScreen {
 
         let clock_top = (height * 0.08).round();
         let clock = rect()
+            .layer(Layer::Relative(layers::LOCK_CONTENT))
             .position(Position::new_absolute().top(clock_top).left(0.0))
             .width(Size::px(width))
             .tw(&tokens, &[flex_col(), items(Align::Center)])
@@ -1036,6 +1028,7 @@ impl Component for SessionScreen {
         });
         let card_width = (width - 40.0).min(SESSION_CARD_WIDTH);
         let card = rect()
+            .layer(Layer::Relative(layers::LOCK_CONTENT))
             .position(
                 Position::new_absolute()
                     .bottom((height * 0.10).round())
@@ -1062,6 +1055,7 @@ impl Component for SessionScreen {
             .child(card)
             .maybe_child(self.top.clone().map(|bar| {
                 rect()
+                    .layer(Layer::Relative(layers::LOCK_BAR))
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(width))
                     .opacity(fade)
@@ -1069,6 +1063,7 @@ impl Component for SessionScreen {
             }))
             .maybe_child(self.overlay.clone().map(|overlay| {
                 rect()
+                    .layer(Layer::Relative(layers::LOCK_OVERLAY))
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(width))
                     .height(Size::px(height))

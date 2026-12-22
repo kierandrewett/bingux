@@ -110,9 +110,7 @@ mod tests {
     use freya::prelude::*;
 
     use super::*;
-    use crate::desktop::{
-        CardView, ClockFace, FieldText, FieldView, ScreenView, session_screen,
-    };
+    use crate::desktop::{CardView, ClockFace, FieldText, FieldView, ScreenView, session_screen};
     use crate::embed::{EmbedRoot, Scheme};
     use crate::style::desktop::SessionPalette;
     use crate::theme::Tokens;
@@ -218,6 +216,10 @@ mod tests {
     }
 
     fn lock_screen() -> Element {
+        lock_screen_over(None)
+    }
+
+    fn lock_screen_over(wallpaper: Option<std::path::PathBuf>) -> Element {
         session_screen(
             ScreenView {
                 card: CardView {
@@ -241,13 +243,37 @@ mod tests {
                     time: "17:44".to_owned(),
                     period: None,
                 },
-                wallpaper: None,
+                wallpaper,
                 leaving: false,
             },
             |()| {},
             |()| {},
         )
         .into_element()
+    }
+
+    /// A 16 by 9 picture of one colour, as a 24-bit BMP in the temporary directory.
+    fn solid_picture(name: &str, [red, green, blue]: [u8; 3]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(name);
+        let (width, height) = (16_u32, 9_u32);
+        let row = width * 3;
+        let size = 54 + row * height;
+        let mut bytes = Vec::with_capacity(size as usize);
+        bytes.extend_from_slice(b"BM");
+        bytes.extend_from_slice(&size.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&54_u32.to_le_bytes());
+        bytes.extend_from_slice(&40_u32.to_le_bytes());
+        bytes.extend_from_slice(&width.to_le_bytes());
+        bytes.extend_from_slice(&height.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&24_u16.to_le_bytes());
+        bytes.extend_from_slice(&[0; 24]);
+        for _ in 0..width * height {
+            bytes.extend_from_slice(&[blue, green, red]);
+        }
+        std::fs::write(&path, bytes).expect("the picture is written");
+        path
     }
 
     /// The pixel at `(x, y)` of a frame of `width` pixels, as `[r, g, b]`.
@@ -288,7 +314,8 @@ mod tests {
             let tokens = Tokens::new(accent, appearance.scheme, true);
             let (top, bottom) = SessionPalette::tint(&tokens);
             let t = y as f32 / size.1;
-            let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+            let mix =
+                |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
             [
                 mix(top.r(), bottom.r()),
                 mix(top.g(), bottom.g()),
@@ -317,6 +344,52 @@ mod tests {
         assert!(
             !close(pixel(&pixels, width, 4, 4), tint_at(&start, 4)),
             "and no longer the blue one"
+        );
+    }
+
+    /// The lock draws inside the host's window, whose own box is filled black and painted by its layer: a part of the screen
+    /// on a negative layer is painted before that fill, which covers it. The wallpaper, the scrim over it and the glass of the
+    /// field over its blurred copy must be seen in a root a host makes, not only in a bare one.
+    #[test]
+    fn the_lock_screen_shows_its_wallpaper_scrim_and_field_glass_in_a_host_root() {
+        let size = (640.0_f32, 480.0_f32);
+        let picture = solid_picture("bingux-ui-lock-host-root.bmp", [220, 0, 0]);
+        let mut root = EmbedRoot::new(
+            move || lock_screen_over(Some(picture.clone())),
+            size,
+            1.0,
+            appearance("blue", Scheme::PreferDark),
+        );
+        let mut pixels = Vec::new();
+        let width = root.pixel_size().0;
+        pixels.resize(root.pixel_buffer_len(), 0);
+        // The picture decodes on a worker: draw frames until it is there, and fail with what was drawn when it is not.
+        let end = Instant::now() + PATIENCE;
+        loop {
+            root.tick(Instant::now());
+            root.render(&mut pixels);
+            if pixel(&pixels, width, 40, 240)[0] > 100 || Instant::now() > end {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        settle(&mut root, &mut pixels);
+
+        let middle = pixel(&pixels, width, 40, 240);
+        assert!(
+            middle[0] > 180 && middle[1] < 12 && middle[2] < 12,
+            "the wallpaper is drawn, hardly darkened by the scrim in the middle: {middle:?}"
+        );
+        // The field is 200 by 32 above 10 % of the height: x 220 to 420, y 400 to 432; its prompt is at the left, so x 400 is bare.
+        let bottom = pixel(&pixels, width, 100, 416);
+        assert!(
+            bottom[0] < 170 && bottom[1] < 12,
+            "the scrim darkens the bottom of the picture: {bottom:?}"
+        );
+        let glass = pixel(&pixels, width, 400, 416);
+        assert!(
+            glass[1] > bottom[1] + 20,
+            "the field's glass lightens the picture it blurs: {glass:?} against {bottom:?}"
         );
     }
 }
