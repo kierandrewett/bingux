@@ -42,6 +42,8 @@ struct Seen {
     due: Option<Instant>,
     /// The next render burns this much CPU time first, as a slow paint would.
     spin: Option<Duration>,
+    /// The next tick panics.
+    panic_in_tick: bool,
 }
 
 struct Probe {
@@ -83,7 +85,12 @@ impl Content for Probe {
     }
 
     fn tick(&mut self, _now: Instant) {
-        self.seen.borrow_mut().ticks += 1;
+        let panic = {
+            let mut seen = self.seen.borrow_mut();
+            seen.ticks += 1;
+            std::mem::take(&mut seen.panic_in_tick)
+        };
+        assert!(!panic, "the probe was told to panic in its tick");
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -1448,6 +1455,46 @@ fn a_content_woken_from_another_thread_is_ticked_without_any_input() {
         ticks + 1,
         "the next turn gave the content its frame"
     );
+}
+
+#[test]
+fn a_panic_in_a_contents_turn_leaves_the_shell_able_to_ask_for_the_next_turn() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&asked);
+    rig.shell.set_notify(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    let handle = rig.shell.handle();
+
+    // A callback of a plugin asks for a repaint; the turn that serves it panics in the content, as a plugin's callback may.
+    seen.borrow_mut().panic_in_tick = true;
+    handle.repaint(bar);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "the first ask reached the plugin thread"
+    );
+    let now = rig.now;
+    let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rig.shell.pump(now)));
+    assert!(
+        turn.is_err(),
+        "the panic left the turn (the compositor's callback guard catches it)"
+    );
+
+    handle.repaint(bar);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "a request queued after the panic asks for a turn again: the turn that panicked cleared the flag of the ask"
+    );
+    rig.turn();
+    assert!(seen.borrow().renders > 0, "and the next turn runs");
 }
 
 #[test]
