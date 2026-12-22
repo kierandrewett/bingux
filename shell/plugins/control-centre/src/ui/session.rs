@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use bingux_ui::desktop::{Tone, control_row, state_message};
+use bingux_ui::desktop::control_row;
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::TextStyle;
 use bingux_ui::style::{DESK_CAPTION, DESK_HEADING};
@@ -69,11 +69,7 @@ pub fn page(session: &Session, actions: &Rc<dyn Actions>) -> Element {
         }
     }
     if !session.error.is_empty() {
-        column = column.child(
-            state_message(session.error.clone())
-                .compact()
-                .tone(Tone::Danger),
-        );
+        column = column.child(super::failure(session.error.clone()));
     }
     column.into_element()
 }

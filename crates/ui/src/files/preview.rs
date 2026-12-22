@@ -24,7 +24,10 @@ use freya::prelude::*;
 use super::actions::{self, Command};
 use super::view::{Ctx, Shared};
 use super::zoom::ViewKind;
-use crate::preview::{Mode, MIN_WINDOW, PreviewDock, PreviewHost, PreviewNav, PreviewSource, Step, card_size, neighbour, show as show_frame};
+use crate::preview::{
+    MIN_WINDOW, Mode, PreviewDock, PreviewHost, PreviewNav, PreviewSource, Step, card_size,
+    neighbour, show as show_frame,
+};
 use crate::style::is_compact;
 
 // ---------------------------------------------------------------------------
@@ -63,9 +66,13 @@ pub(super) fn space_opens(key: &Key, modifiers: Modifiers, gate: Gate) -> bool {
 /// typed.
 pub(super) fn pane_toggles(key: &Key, modifiers: Modifiers, gate: Gate) -> bool {
     let pressed = match key {
-        Key::Named(NamedKey::F3) => !modifiers.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META),
+        Key::Named(NamedKey::F3) => {
+            !modifiers.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
+        }
         Key::Character(text) => {
-            text.eq_ignore_ascii_case("p") && modifiers.contains(Modifiers::ALT) && !modifiers.intersects(Modifiers::CONTROL | Modifiers::META)
+            text.eq_ignore_ascii_case("p")
+                && modifiers.contains(Modifiers::ALT)
+                && !modifiers.intersects(Modifiers::CONTROL | Modifiers::META)
         }
         _ => false,
     };
@@ -75,7 +82,10 @@ pub(super) fn pane_toggles(key: &Key, modifiers: Modifiers, gate: Gate) -> bool 
 /// The gate of the view `ctx` for the key press `typing_ahead` says is part of
 /// a word.
 fn gate(ctx: &Ctx, typing_ahead: bool) -> Gate {
-    let focused = *Platform::get().current_window().focused_accessibility_id.peek();
+    let focused = *Platform::get()
+        .current_window()
+        .focused_accessibility_id
+        .peek();
     Gate {
         view_focused: focused == ctx.focus,
         renaming: ctx.env.ui.rename.peek().is_some(),
@@ -125,7 +135,11 @@ fn open_in(shared: &Shared, mode: Mode) {
     let ctx = shared.get();
     // A pane needs a window wide enough for a list beside it.
     let room = ctx.pane_row.peek().width() >= MIN_WINDOW;
-    let mode = if mode == Mode::Pane && !room { Mode::Popup } else { mode.available(is_compact()) };
+    let mode = if mode == Mode::Pane && !room {
+        Mode::Popup
+    } else {
+        mode.available(is_compact())
+    };
     match mode {
         Mode::Pane => {
             let mut pane = ctx.pane;
@@ -171,7 +185,12 @@ pub(super) fn subject_row(ctx: &Ctx) -> Option<usize> {
         .cursor()
         .filter(|cursor| selection.contains(cursor))
         .and_then(|cursor| ctx.rows.row_of(cursor))
-        .or_else(|| selection.paths().iter().find_map(|path| ctx.rows.row_of(path)))
+        .or_else(|| {
+            selection
+                .paths()
+                .iter()
+                .find_map(|path| ctx.rows.row_of(path))
+        })
 }
 
 /// Move the selection one step from the previewed row, over rows that cannot
@@ -254,7 +273,10 @@ fn nav(shared: &Shared, mode: Mode) -> PreviewNav {
             // keyboard focus and steps itself on the same key: the pane stepping as well
             // moved two files for one press. The pane steps only when the list does not.
             if mode == Mode::Pane {
-                let focused = *Platform::get().current_window().focused_accessibility_id.peek();
+                let focused = *Platform::get()
+                    .current_window()
+                    .focused_accessibility_id
+                    .peek();
                 if focused == shared.get().focus {
                     return;
                 }
@@ -334,21 +356,33 @@ mod tests {
         let none = Modifiers::empty();
         assert!(space_opens(&character(" "), none, READY));
         // A rename field, the address bar or a filter has the keyboard.
-        let elsewhere = Gate { view_focused: false, ..READY };
+        let elsewhere = Gate {
+            view_focused: false,
+            ..READY
+        };
         assert!(!space_opens(&character(" "), none, elsewhere));
-        let renaming = Gate { renaming: true, ..READY };
+        let renaming = Gate {
+            renaming: true,
+            ..READY
+        };
         assert!(!space_opens(&character(" "), none, renaming));
     }
 
     #[test]
     fn space_is_left_to_a_word_being_typed() {
-        let typing = Gate { typing_ahead: true, ..READY };
+        let typing = Gate {
+            typing_ahead: true,
+            ..READY
+        };
         assert!(!space_opens(&character(" "), Modifiers::empty(), typing));
     }
 
     #[test]
     fn space_needs_something_selected_and_no_command_modifier() {
-        let nothing = Gate { has_selection: false, ..READY };
+        let nothing = Gate {
+            has_selection: false,
+            ..READY
+        };
         assert!(!space_opens(&character(" "), Modifiers::empty(), nothing));
         // Ctrl+Space toggles the row; Alt and Meta are other shortcuts.
         for held in [Modifiers::CONTROL, Modifiers::ALT, Modifiers::META] {
@@ -356,22 +390,39 @@ mod tests {
         }
         assert!(space_opens(&character(" "), Modifiers::SHIFT, READY));
         assert!(!space_opens(&character("a"), Modifiers::empty(), READY));
-        assert!(!space_opens(&Key::Named(NamedKey::Enter), Modifiers::empty(), READY));
+        assert!(!space_opens(
+            &Key::Named(NamedKey::Enter),
+            Modifiers::empty(),
+            READY
+        ));
     }
 
     #[test]
     fn the_pane_has_its_own_keys_and_needs_no_selection() {
         let none = Modifiers::empty();
-        let nothing = Gate { has_selection: false, ..READY };
+        let nothing = Gate {
+            has_selection: false,
+            ..READY
+        };
         assert!(pane_toggles(&Key::Named(NamedKey::F3), none, nothing));
         assert!(pane_toggles(&character("p"), Modifiers::ALT, nothing));
-        assert!(pane_toggles(&character("P"), Modifiers::ALT | Modifiers::SHIFT, READY));
+        assert!(pane_toggles(
+            &character("P"),
+            Modifiers::ALT | Modifiers::SHIFT,
+            READY
+        ));
         // A plain P is a letter typed to jump to a file; Ctrl+P is print.
         assert!(!pane_toggles(&character("p"), none, READY));
         assert!(!pane_toggles(&character("p"), Modifiers::CONTROL, READY));
-        let elsewhere = Gate { view_focused: false, ..READY };
+        let elsewhere = Gate {
+            view_focused: false,
+            ..READY
+        };
         assert!(!pane_toggles(&Key::Named(NamedKey::F3), none, elsewhere));
-        let typing = Gate { typing_ahead: true, ..READY };
+        let typing = Gate {
+            typing_ahead: true,
+            ..READY
+        };
         assert!(!pane_toggles(&Key::Named(NamedKey::F3), none, typing));
     }
 }

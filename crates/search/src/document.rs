@@ -81,7 +81,9 @@ impl Document {
 pub fn for_each_value<'a>(fields: &'a Map, path: &str, f: &mut impl FnMut(&'a Value)) {
     let mut segments = path.split('.');
     let Some(first) = segments.next() else { return };
-    let Some(value) = fields.get(first) else { return };
+    let Some(value) = fields.get(first) else {
+        return;
+    };
     let rest: Vec<&str> = segments.collect();
     walk(value, &rest, f);
 }
@@ -113,7 +115,11 @@ pub fn leaf_text(value: &Value) -> Option<std::borrow::Cow<'_, str>> {
     match value {
         Value::String(s) => Some(std::borrow::Cow::Borrowed(s)),
         Value::Number(n) => Some(std::borrow::Cow::Owned(n.to_string())),
-        Value::Bool(b) => Some(std::borrow::Cow::Borrowed(if *b { "true" } else { "false" })),
+        Value::Bool(b) => Some(std::borrow::Cow::Borrowed(if *b {
+            "true"
+        } else {
+            "false"
+        })),
         _ => None,
     }
 }

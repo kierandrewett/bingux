@@ -95,18 +95,16 @@ impl Component for FolderView {
             .child(TITLE.label(&tokens, items))
             .child(BODY.in_ink(Ink::Muted).label(&tokens, size))
             .maybe_child(open_in_files.map(|folder| {
-                Element::from(
-                    rect().tw(&tokens, &[py(S3)]).child(primary_button(
-                        crate::tr!("ui-preview-folder-open-in-files"),
-                        move |_| {
-                            crate::files::open_in_default_application(&folder, move |_| {
-                                if let Some(overlays) = overlays {
-                                    overlays.toast(crate::tr!("ui-preview-folder-open-failed"));
-                                }
-                            })
-                        },
-                    )),
-                )
+                Element::from(rect().tw(&tokens, &[py(S3)]).child(primary_button(
+                    crate::tr!("ui-preview-folder-open-in-files"),
+                    move |_| {
+                        crate::files::open_in_default_application(&folder, move |_| {
+                            if let Some(overlays) = overlays {
+                                overlays.toast(crate::tr!("ui-preview-folder-open-failed"));
+                            }
+                        })
+                    },
+                )))
             }))
     }
 }

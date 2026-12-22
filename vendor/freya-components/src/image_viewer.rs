@@ -2,10 +2,7 @@ use std::{
     cell::Cell,
     collections::hash_map::DefaultHasher,
     fs,
-    hash::{
-        Hash,
-        Hasher,
-    },
+    hash::{Hash, Hasher},
     path::PathBuf,
     rc::Rc,
     sync::LazyLock,
@@ -14,35 +11,14 @@ use std::{
 use anyhow::Context;
 use async_lock::Semaphore;
 use bytes::Bytes;
-use freya_core::{
-    elements::image::*,
-    prelude::*,
-};
-use freya_animation::prelude::{
-    AnimNum,
-    Ease,
-    Function,
-    OnCreation,
-    use_animation,
-};
-use freya_engine::prelude::{
-    Paint,
-    SkData,
-    SkImage,
-    SkRect,
-    raster_n32_premul,
-};
-use torin::prelude::{
-    Size,
-    Size2D,
-};
+use freya_animation::prelude::{AnimNum, Ease, Function, OnCreation, use_animation};
+use freya_core::{elements::image::*, prelude::*};
+use freya_engine::prelude::{Paint, SkData, SkImage, SkRect, raster_n32_premul};
+use torin::prelude::{Size, Size2D};
 #[cfg(feature = "remote-asset")]
 use url::Url;
 
-use crate::{
-    cache::*,
-    loader::CircularLoader,
-};
+use crate::{cache::*, loader::CircularLoader};
 
 /// Supported image sources for [`ImageViewer`].
 ///
@@ -232,7 +208,11 @@ impl ImageSource {
             // the cache would otherwise hold every picture's full file for the
             // asset's age (an hour), tens of megabytes for a wallpaper folder.
             let rasterised = image.make_raster_image(None, None);
-            let kept = if rasterised.is_some() { Bytes::new() } else { bytes };
+            let kept = if rasterised.is_some() {
+                Bytes::new()
+            } else {
+                bytes
+            };
             let image = rasterised.unwrap_or(image);
             let image = decode_size
                 .and_then(|target| Self::downsample(&image, target, &sampling_mode))

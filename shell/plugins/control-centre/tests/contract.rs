@@ -6,7 +6,7 @@
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bingux_shell_control_centre::model::{Hub, Model, Page, SessionAction};
 use bingux_shell_control_centre::plugin::Plugin;
@@ -250,7 +250,9 @@ fn a_refused_session_request_brings_the_screen_back_and_says_so() {
     let mut said = String::new();
     for _ in 0..60 {
         std::thread::sleep(Duration::from_millis(50));
-        plugin.tick();
+        // No host runs the plugin's timers or posts a worker's answer here: the test does both.
+        plugin.advance_session(Instant::now());
+        plugin.deliver();
         rig.turn();
         said = hub.model.view.peek().session.error.clone();
         if !said.is_empty() {

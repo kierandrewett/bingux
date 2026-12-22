@@ -334,7 +334,11 @@ mod tests {
             Toggle::Refuse(OpenError::TooDeep)
         );
         assert_eq!(registry.open(target), Err(OpenError::TooDeep));
-        assert!(OpenError::TooDeep.message().contains(&MAX_DEPTH.to_string()));
+        assert!(
+            OpenError::TooDeep
+                .message()
+                .contains(&MAX_DEPTH.to_string())
+        );
     }
 
     #[test]

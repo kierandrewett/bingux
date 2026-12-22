@@ -35,9 +35,13 @@ fn parts(tree: &Tree, node: &Node, window: Area) -> (Vec<Area>, Vec<Area>) {
         if here.used.hidden {
             continue;
         }
-        let Some(area) = visible_box(tree, here, window).or_else(|| border(here)) else { continue };
+        let Some(area) = visible_box(tree, here, window).or_else(|| border(here)) else {
+            continue;
+        };
         match here.kind {
-            Kind::Label | Kind::Paragraph if here.text.as_deref().is_some_and(|text| !text.is_empty()) => {
+            Kind::Label | Kind::Paragraph
+                if here.text.as_deref().is_some_and(|text| !text.is_empty()) =>
+            {
                 let width = here
                     .used
                     .text
@@ -46,7 +50,11 @@ fn parts(tree: &Tree, node: &Node, window: Area) -> (Vec<Area>, Vec<Area>) {
                     .map_or(area.width(), |(width, _)| width.min(area.width()));
                 texts.push(Area::new(area.origin, Size2D::new(width, area.height())));
             }
-            Kind::Other if area.width() > 0.0 && area.width() <= GLYPH_MAX && area.height() <= GLYPH_MAX => {
+            Kind::Other
+                if area.width() > 0.0
+                    && area.width() <= GLYPH_MAX
+                    && area.height() <= GLYPH_MAX =>
+            {
                 glyphs.push(area);
             }
             _ => {}
@@ -60,15 +68,24 @@ pub(super) fn run(tree: &Tree, targets: &[Target], report: &mut Report) {
     for target in targets {
         // A phone specimen in a desktop window is compact too: the size class
         // is the control's own, read from its height (36 px, 44 for a finger).
-        let class = if target.face.height() >= 43.0 { SizeClass::Compact } else { SizeClass::Regular };
+        let class = if target.face.height() >= 43.0 {
+            SizeClass::Compact
+        } else {
+            SizeClass::Regular
+        };
         let mark = IconSize::Mark.px_in(class);
         let dropdown = target.role == "ComboBox"
-            || matches!(target.component.as_str(), "Dropdown" | "SplitButtonMenu" | "PlacesMenu");
+            || matches!(
+                target.component.as_str(),
+                "Dropdown" | "SplitButtonMenu" | "PlacesMenu"
+            );
         let field = target.role.contains("Input") || target.component == "TextField";
         if !dropdown && !field && target.component != "MenuButton" {
             continue;
         }
-        let Some(node) = tree.node(target.id) else { continue };
+        let Some(node) = tree.node(target.id) else {
+            continue;
+        };
         let (texts, glyphs) = parts(tree, node, window);
         if glyphs.is_empty() {
             continue;
@@ -94,7 +111,9 @@ pub(super) fn run(tree: &Tree, targets: &[Target], report: &mut Report) {
             }
         }
         // The trailing glyph of a dropdown is its chevron.
-        if dropdown && let Some(chevron) = glyphs.iter().max_by(|a, b| a.max_x().total_cmp(&b.max_x())) {
+        if dropdown
+            && let Some(chevron) = glyphs.iter().max_by(|a, b| a.max_x().total_cmp(&b.max_x()))
+        {
             report.measure(Rule::ChevronSize);
             // A chevron is a wide glyph in its box: the width is the size.
             if (chevron.width() - mark).abs() > 0.5 {

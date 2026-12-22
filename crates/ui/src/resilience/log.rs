@@ -48,8 +48,16 @@ impl ErrorRecord {
             "{} failed: {}\ncomponent: {}\npath: {}\n",
             self.kind.label(),
             self.message,
-            if self.component.is_empty() { "-" } else { &self.component },
-            if self.path.is_empty() { "-".to_string() } else { self.path.join(" > ") },
+            if self.component.is_empty() {
+                "-"
+            } else {
+                &self.component
+            },
+            if self.path.is_empty() {
+                "-".to_string()
+            } else {
+                self.path.join(" > ")
+            },
         );
         if let Some(location) = &self.location {
             text.push_str(&format!("at: {location}\n"));
@@ -192,7 +200,12 @@ pub fn report_text() -> String {
     }
     let mut text = format!("{} recent error(s), newest first\n", records.len());
     for record in records {
-        text.push_str(&format!("\n--- #{} at {}\n{}", record.id, record.at, record.details()));
+        text.push_str(&format!(
+            "\n--- #{} at {}\n{}",
+            record.id,
+            record.at,
+            record.details()
+        ));
     }
     text
 }

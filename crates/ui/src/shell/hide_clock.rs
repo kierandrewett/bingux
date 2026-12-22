@@ -149,7 +149,10 @@ mod tests {
         assert!(!clock.tick(Duration::from_secs(10)));
         assert!(clock.tick(SCREEN_READER_DELAY));
         let mut plain = HideClock::new(Duration::from_secs(4));
-        assert!(plain.tick(Duration::from_secs(4)), "without one the delay is the toast's own");
+        assert!(
+            plain.tick(Duration::from_secs(4)),
+            "without one the delay is the toast's own"
+        );
     }
 
     use super::*;
@@ -188,7 +191,10 @@ mod tests {
         let mut clock = HideClock::new(DELAY);
         assert!(!run(&mut clock, secs(2.0)));
         clock.set_pointer(true);
-        assert!(!run(&mut clock, Duration::from_secs(600)), "ten minutes over it");
+        assert!(
+            !run(&mut clock, Duration::from_secs(600)),
+            "ten minutes over it"
+        );
         assert_eq!(clock.remaining(), DELAY, "the clock is not running");
     }
 

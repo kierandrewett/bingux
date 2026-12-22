@@ -1,16 +1,7 @@
 use freya_core::prelude::*;
-use torin::{
-    content::Content,
-    gaps::Gaps,
-    node::Node,
-    prelude::Alignment,
-    size::Size,
-};
+use torin::{content::Content, gaps::Gaps, node::Node, prelude::Alignment, size::Size};
 
-use crate::{
-    define_theme,
-    get_theme,
-};
+use crate::{define_theme, get_theme};
 
 define_theme! {
     for = Table;

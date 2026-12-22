@@ -30,11 +30,17 @@ impl Shared {
     /// A new zeroed region of `len` bytes, mapped read-write and sealed.
     pub fn create(name: &str, len: usize) -> io::Result<Shared> {
         if len == 0 || len > MAX_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a size out of range"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a size out of range",
+            ));
         }
-        let name = std::ffi::CString::new(name).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let name = std::ffi::CString::new(name)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
         // SAFETY: a valid C string and flags.
-        let raw = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+        let raw = unsafe {
+            libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING)
+        };
         if raw < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -45,7 +51,12 @@ impl Shared {
             if libc::ftruncate(fd.as_raw_fd(), len as libc::off_t) != 0 {
                 return Err(io::Error::last_os_error());
             }
-            if libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, libc::F_SEAL_SHRINK | libc::F_SEAL_GROW) != 0 {
+            if libc::fcntl(
+                fd.as_raw_fd(),
+                libc::F_ADD_SEALS,
+                libc::F_SEAL_SHRINK | libc::F_SEAL_GROW,
+            ) != 0
+            {
                 return Err(io::Error::last_os_error());
             }
         }
@@ -56,7 +67,10 @@ impl Shared {
     /// sealed `memfd`, or holds fewer than `len` bytes.
     pub fn map(fd: OwnedFd, len: usize) -> io::Result<Shared> {
         if len == 0 || len > MAX_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a size out of range"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a size out of range",
+            ));
         }
         // SAFETY: fcntl and fstat on a descriptor we own; `stat` is plain data.
         let (seals, size) = unsafe {
@@ -69,23 +83,47 @@ impl Shared {
         };
         let needed = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW;
         if seals < 0 || seals & needed != needed {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "the memory is not sealed"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the memory is not sealed",
+            ));
         }
         if (size as usize) < len {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "the memory is smaller than promised"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the memory is smaller than promised",
+            ));
         }
         Shared::mapped(fd, len, false)
     }
 
     fn mapped(fd: OwnedFd, len: usize, writable: bool) -> io::Result<Shared> {
-        let protection = if writable { libc::PROT_READ | libc::PROT_WRITE } else { libc::PROT_READ };
+        let protection = if writable {
+            libc::PROT_READ | libc::PROT_WRITE
+        } else {
+            libc::PROT_READ
+        };
         // SAFETY: mapping `len` bytes of a descriptor that holds at least that
         // many and cannot shrink.
-        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, protection, libc::MAP_SHARED, fd.as_raw_fd(), 0) };
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                protection,
+                libc::MAP_SHARED,
+                fd.as_raw_fd(),
+                0,
+            )
+        };
         if ptr == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
         }
-        Ok(Shared { fd, ptr: ptr.cast(), len, writable })
+        Ok(Shared {
+            fd,
+            ptr: ptr.cast(),
+            len,
+            writable,
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -143,7 +181,10 @@ impl Drop for Shared {
 
 impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Shared").field("len", &self.len).field("writable", &self.writable).finish()
+        f.debug_struct("Shared")
+            .field("len", &self.len)
+            .field("writable", &self.writable)
+            .finish()
     }
 }
 
@@ -165,7 +206,12 @@ mod tests {
 
     #[test]
     fn an_unsealed_or_short_region_is_refused() {
-        let raw = unsafe { libc::memfd_create(c"bare".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+        let raw = unsafe {
+            libc::memfd_create(
+                c"bare".as_ptr(),
+                libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
+            )
+        };
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };
         unsafe { libc::ftruncate(fd.as_raw_fd(), 64) };
         assert!(Shared::map(fd, 64).is_err(), "no seals");

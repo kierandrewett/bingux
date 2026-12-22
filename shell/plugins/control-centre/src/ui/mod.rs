@@ -14,7 +14,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub use bingux_ui::desktop::MediaAction;
-use bingux_ui::desktop::{desk_icon_button, seek_slider, segment_rail, state_message};
+use bingux_ui::desktop::{
+    StateMessage, StateTone, desk_icon_button, seek_slider, segment_rail, state_message,
+};
 use bingux_ui::embed::view::*;
 use bingux_ui::focus::{keyboard_focus_label, provide_focus_hand_off};
 use bingux_ui::motion::use_tween_curve;
@@ -359,7 +361,12 @@ pub fn audio_tabs(input: bool, actions: &Rc<dyn Actions>) -> Element {
     .into_element()
 }
 
-/// A compact message inside a list.
+/// A message inside a list: no glyph, muted.
 pub fn message(title: &str) -> Element {
-    state_message(title.to_owned()).compact().into_element()
+    state_message(StateTone::Neutral, "", title).into_element()
+}
+
+/// A message inside a list that says what failed: the danger glyph and the text colour.
+pub fn failure(title: impl Into<String>) -> StateMessage {
+    state_message(StateTone::Danger, "dialog-error-symbolic", title)
 }

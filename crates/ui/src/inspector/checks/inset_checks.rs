@@ -2,8 +2,8 @@
 //! a trailing control sits from the top, bottom and end of its row (`SP-02`).
 
 use super::super::{
-    Box4, Context, Finding, Kind, Node, Rule, TOLERANCE, border_box, content_extent, is_visible, paints,
-    sized_by_parent,
+    Box4, Context, Finding, Kind, Node, Rule, TOLERANCE, border_box, content_extent, is_visible,
+    paints, sized_by_parent,
 };
 use super::{component, focusable, holds_focusable, insets, report};
 
@@ -43,11 +43,13 @@ const INK_BOXES: [&str; 3] = ["Row", "PropertyRow", "HeaderBar"];
 
 /// A box this rounded that a group paints round its rows is the group's card.
 fn is_card(cx: &Context, node: &Node) -> bool {
-    let rounded = node
-        .props
-        .as_ref()
-        .is_some_and(|props| paints(node) && props.corner_radii.iter().any(|radius| *radius >= 12.0));
-    rounded && cx.parent_of(node).is_some_and(|parent| component(parent) == "Group")
+    let rounded = node.props.as_ref().is_some_and(|props| {
+        paints(node) && props.corner_radii.iter().any(|radius| *radius >= 12.0)
+    });
+    rounded
+        && cx
+            .parent_of(node)
+            .is_some_and(|parent| component(parent) == "Group")
 }
 
 fn is_box(cx: &Context, node: &Node) -> bool {
@@ -83,7 +85,11 @@ fn union_box(a: Box4, b: Box4) -> Box4 {
 /// `trailing-inset` (its control sits 8 px in, its text 16).
 pub(super) fn inset_asymmetry(cx: &Context, out: &mut Vec<Finding>) {
     for node in &cx.snapshot.nodes {
-        if node.kind != Kind::Rect || node.children.is_empty() || !is_visible(node) || node.used.out_of_flow {
+        if node.kind != Kind::Rect
+            || node.children.is_empty()
+            || !is_visible(node)
+            || node.used.out_of_flow
+        {
             continue;
         }
         if !is_box(cx, node) || node.a11y.role == "ScrollView" {
@@ -92,10 +98,12 @@ pub(super) fn inset_asymmetry(cx: &Context, out: &mut Vec<Finding>) {
         let Some(area) = border_box(node) else {
             continue;
         };
-        let (wide, tall) = node
-            .props
-            .as_ref()
-            .map_or((false, false), |props| (sized_by_parent(&props.width), sized_by_parent(&props.height)));
+        let (wide, tall) = node.props.as_ref().map_or((false, false), |props| {
+            (
+                sized_by_parent(&props.width),
+                sized_by_parent(&props.height),
+            )
+        });
         let name = match component(node) {
             "" => "box",
             name => name,
@@ -103,7 +111,11 @@ pub(super) fn inset_asymmetry(cx: &Context, out: &mut Vec<Finding>) {
         // Above and below: the ink, so an empty line kept free for a message
         // counts as the dead space it is. A box taller than the window is a
         // virtual list: only the rows in view are built.
-        let vertical = if INK_BOXES.contains(&component(node)) { ink_extent(cx, node) } else { content_extent(cx, node) };
+        let vertical = if INK_BOXES.contains(&component(node)) {
+            ink_extent(cx, node)
+        } else {
+            content_extent(cx, node)
+        };
         if let Some(ink) = vertical
             && !tall
             && cx.window.is_none_or(|window| area[3] <= window[3])
@@ -113,7 +125,10 @@ pub(super) fn inset_asymmetry(cx: &Context, out: &mut Vec<Finding>) {
             // the title's caps sit about 2 px below its line-box centre), so a
             // row with one is allowed S1 of difference. Content that leaves
             // the box is the overflow rules' business.
-            let optical = if super::descendants(cx, node).iter().any(|below| component(below) == "Badge") {
+            let optical = if super::descendants(cx, node)
+                .iter()
+                .any(|below| component(below) == "Badge")
+            {
                 S1_PX
             } else {
                 0.0
@@ -128,7 +143,11 @@ pub(super) fn inset_asymmetry(cx: &Context, out: &mut Vec<Finding>) {
                         "The content of this {name} is {above:.0} px from the top and {below:.0} px from the bottom: {:.0} px uneven",
                         (above - below).abs()
                     ),
-                    vec![("inset-top", above), ("inset-bottom", below), ("difference", (above - below).abs())],
+                    vec![
+                        ("inset-top", above),
+                        ("inset-bottom", below),
+                        ("difference", (above - below).abs()),
+                    ],
                 );
             }
         }
@@ -153,7 +172,11 @@ pub(super) fn inset_asymmetry(cx: &Context, out: &mut Vec<Finding>) {
                     "The content of this {name} is {start:.0} px from the start and {end:.0} px from the end: {:.0} px uneven",
                     (start - end).abs()
                 ),
-                vec![("inset-start", start), ("inset-end", end), ("difference", (start - end).abs())],
+                vec![
+                    ("inset-start", start),
+                    ("inset-end", end),
+                    ("difference", (start - end).abs()),
+                ],
             );
         }
     }
@@ -227,9 +250,7 @@ pub(super) fn trailing_inset(cx: &Context, out: &mut Vec<Finding>) {
             })
             .filter_map(|below| border_box(below).map(|area| (below, area)))
             .filter(|(_, area)| area[2] <= host[2] / 2.0 && area[3] > 0.0)
-            .max_by(|a, b| {
-                (a.1[0] + a.1[2]).total_cmp(&(b.1[0] + b.1[2]))
-            });
+            .max_by(|a, b| (a.1[0] + a.1[2]).total_cmp(&(b.1[0] + b.1[2])));
         let Some((control, area)) = control else {
             continue;
         };

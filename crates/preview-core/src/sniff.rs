@@ -101,7 +101,9 @@ pub fn sniff_head(name: &str, head: &[u8]) -> Sniffed {
     };
     // A name that disagrees with the bytes is not shown as the name's type.
     let mime = match (magic, content) {
-        (Some(_), content) if category_of(content) != Some(named) && !unknown => canonical(content).unwrap_or(by_name),
+        (Some(_), content) if category_of(content) != Some(named) && !unknown => {
+            canonical(content).unwrap_or(by_name)
+        }
         (Some(_), content) if unknown => canonical(content).unwrap_or(by_name),
         _ => by_name,
     };
@@ -114,7 +116,11 @@ fn by_name_content(name: &str, by_name: Type, unknown: bool, head: &[u8]) -> Con
         Category::Folder => Content::Folder,
         Category::Image => {
             if by_name.mime == "image/svg+xml" {
-                if head_contains(head, b"<svg") || text { Content::Svg } else { Content::Binary }
+                if head_contains(head, b"<svg") || text {
+                    Content::Svg
+                } else {
+                    Content::Binary
+                }
             } else {
                 Content::Image
             }
@@ -130,7 +136,11 @@ fn by_name_content(name: &str, by_name: Type, unknown: bool, head: &[u8]) -> Con
             }
         }
         Category::Text | Category::Code => {
-            if text { Content::Text } else { Content::Binary }
+            if text {
+                Content::Text
+            } else {
+                Content::Binary
+            }
         }
         Category::Other => {
             if is_font_name(name) {
@@ -148,7 +158,11 @@ fn is_font_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     ["ttf", "otf", "ttc", "woff", "woff2"]
         .iter()
-        .any(|extension| lower.rsplit_once('.').is_some_and(|(_, found)| found == *extension))
+        .any(|extension| {
+            lower
+                .rsplit_once('.')
+                .is_some_and(|(_, found)| found == *extension)
+        })
 }
 
 fn category_of(content: Content) -> Option<Category> {
@@ -222,23 +236,41 @@ fn magic(head: &[u8]) -> Option<Magic> {
     {
         return Some(Archive);
     }
-    if starts(head, 0, b"\0\x01\0\0") || starts(head, 0, b"true") || starts(head, 0, b"OTTO") || starts(head, 0, b"ttcf") || starts(head, 0, b"wOFF") || starts(head, 0, b"wOF2") {
+    if starts(head, 0, b"\0\x01\0\0")
+        || starts(head, 0, b"true")
+        || starts(head, 0, b"OTTO")
+        || starts(head, 0, b"ttcf")
+        || starts(head, 0, b"wOFF")
+        || starts(head, 0, b"wOF2")
+    {
         return Some(Font);
     }
     if starts(head, 0, b"\x7fELF") {
         return Some(Executable);
     }
-    if starts(head, 0, b"OggS") || starts(head, 0, b"fLaC") || (starts(head, 0, b"RIFF") && starts(head, 8, b"WAVE")) || starts(head, 0, b"ID3") || (head.len() >= 2 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0 && !matches!(head[1], 0xFE | 0xFF)) {
+    if starts(head, 0, b"OggS")
+        || starts(head, 0, b"fLaC")
+        || (starts(head, 0, b"RIFF") && starts(head, 8, b"WAVE"))
+        || starts(head, 0, b"ID3")
+        || (head.len() >= 2
+            && head[0] == 0xFF
+            && head[1] & 0xE0 == 0xE0
+            && !matches!(head[1], 0xFE | 0xFF))
+    {
         return Some(Av(Content::Audio));
     }
     if starts(head, 4, b"ftyp") {
         return Some(match head.get(8..12) {
-            Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"avif" | b"avis") => Image,
+            Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"avif" | b"avis") => {
+                Image
+            }
             Some(b"M4A " | b"M4B " | b"M4P ") => Av(Content::Audio),
             _ => Av(Content::Video),
         });
     }
-    if starts(head, 0, &[0x1A, 0x45, 0xDF, 0xA3]) || (starts(head, 0, b"RIFF") && starts(head, 8, b"AVI ")) {
+    if starts(head, 0, &[0x1A, 0x45, 0xDF, 0xA3])
+        || (starts(head, 0, b"RIFF") && starts(head, 8, b"AVI "))
+    {
         return Some(Av(Content::Video));
     }
     None
@@ -251,7 +283,10 @@ fn head_contains(head: &[u8], needle: &[u8]) -> bool {
 /// Whether `head` could be the start of a text file: a byte order mark of
 /// UTF-8 or UTF-16, or no NUL and few control bytes.
 pub fn looks_like_text(head: &[u8]) -> bool {
-    if head.starts_with(&[0xEF, 0xBB, 0xBF]) || head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF]) {
+    if head.starts_with(&[0xEF, 0xBB, 0xBF])
+        || head.starts_with(&[0xFF, 0xFE])
+        || head.starts_with(&[0xFE, 0xFF])
+    {
         return true;
     }
     if head.contains(&0) {
@@ -259,7 +294,10 @@ pub fn looks_like_text(head: &[u8]) -> bool {
     }
     let controls = head
         .iter()
-        .filter(|byte| **byte < 0x20 && !matches!(**byte, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B) || **byte == 0x7F)
+        .filter(|byte| {
+            **byte < 0x20 && !matches!(**byte, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B)
+                || **byte == 0x7F
+        })
         .count();
     controls * 20 <= head.len()
 }
@@ -297,26 +335,56 @@ mod tests {
 
     #[test]
     fn unknown_names_fall_to_text_or_binary() {
-        assert_eq!(sniff_head("README", b"Read me first.\n").content, Content::Text);
-        assert_eq!(sniff_head("mystery.bin7", b"plain words").content, Content::Text);
-        assert_eq!(sniff_head("firmware.dat", b"\x01\x02\0\0\xff\xfe").content, Content::Binary);
-        assert_eq!(sniff_head("notes.txt", b"\0\0\0\0binary").content, Content::Binary);
-        assert_eq!(sniff_head("a.sh", b"#!/bin/sh\necho hi\n").content, Content::Text);
+        assert_eq!(
+            sniff_head("README", b"Read me first.\n").content,
+            Content::Text
+        );
+        assert_eq!(
+            sniff_head("mystery.bin7", b"plain words").content,
+            Content::Text
+        );
+        assert_eq!(
+            sniff_head("firmware.dat", b"\x01\x02\0\0\xff\xfe").content,
+            Content::Binary
+        );
+        assert_eq!(
+            sniff_head("notes.txt", b"\0\0\0\0binary").content,
+            Content::Binary
+        );
+        assert_eq!(
+            sniff_head("a.sh", b"#!/bin/sh\necho hi\n").content,
+            Content::Text
+        );
     }
 
     #[test]
     fn executables_are_binary_whatever_they_are_called() {
-        assert_eq!(sniff_head("run.txt", b"\x7fELF\x02\x01\x01").content, Content::Binary);
+        assert_eq!(
+            sniff_head("run.txt", b"\x7fELF\x02\x01\x01").content,
+            Content::Binary
+        );
     }
 
     #[test]
     fn pdf_svg_fonts_and_archives() {
         assert_eq!(sniff_head("a.pdf", b"%PDF-1.7\n").content, Content::Pdf);
-        assert_eq!(sniff_head("logo.svg", b"<svg xmlns=\"x\"/>").content, Content::Svg);
+        assert_eq!(
+            sniff_head("logo.svg", b"<svg xmlns=\"x\"/>").content,
+            Content::Svg
+        );
         assert_eq!(sniff_head("logo.svg", b"\0\0\0").content, Content::Binary);
-        assert_eq!(sniff_head("f.ttf", b"\0\x01\0\0\0\x0c").content, Content::Font);
-        assert_eq!(sniff_head("x.ttf", b"\0\x01\0\0").mime.category, Category::Other);
-        assert_eq!(sniff_head("a.tar.gz", &[0x1F, 0x8B, 8]).content, Content::Archive);
+        assert_eq!(
+            sniff_head("f.ttf", b"\0\x01\0\0\0\x0c").content,
+            Content::Font
+        );
+        assert_eq!(
+            sniff_head("x.ttf", b"\0\x01\0\0").mime.category,
+            Category::Other
+        );
+        assert_eq!(
+            sniff_head("a.tar.gz", &[0x1F, 0x8B, 8]).content,
+            Content::Archive
+        );
         let mut tar = vec![0u8; 512];
         tar[257..262].copy_from_slice(b"ustar");
         assert_eq!(sniff_head("a.tar", &tar).content, Content::Archive);

@@ -1,33 +1,15 @@
-use std::{
-    rc::Rc,
-    sync::LazyLock,
-};
+use std::{rc::Rc, sync::LazyLock};
 
 use anyhow::Context;
 use async_lock::Semaphore;
 use bytes::Bytes;
-use freya_core::{
-    element::EventHandlers,
-    elements::image::*,
-    prelude::*,
-};
-use freya_engine::prelude::{
-    FontMgr,
-    SkImage,
-    raster_n32_premul,
-    svg,
-};
-use torin::prelude::{
-    Size,
-    Size2D,
-};
+use freya_core::{element::EventHandlers, elements::image::*, prelude::*};
+use freya_engine::prelude::{FontMgr, SkImage, raster_n32_premul, svg};
+use torin::prelude::{Size, Size2D};
 
 use crate::{
     cache::*,
-    image_viewer::{
-        DecodeSize,
-        ImageSource,
-    },
+    image_viewer::{DecodeSize, ImageSource},
     loader::CircularLoader,
     theming::hooks::get_theme_or_default,
 };

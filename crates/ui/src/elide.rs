@@ -134,7 +134,11 @@ pub fn elide_path_traced<M: Measure + ?Sized>(
 
     // 2. Collapse directories from the middle outwards.
     let none = vec![false; count];
-    let floor = if count >= 3 { (count - 1).min(COLLAPSE_FLOOR) } else { count };
+    let floor = if count >= 3 {
+        (count - 1).min(COLLAPSE_FLOOR)
+    } else {
+        count
+    };
     if count >= 3 {
         for kept in (floor..count).rev() {
             let candidate = parts.keep(kept, &none);
@@ -152,7 +156,11 @@ pub fn elide_path_traced<M: Measure + ?Sized>(
             parts.keep(count, abbreviated)
         }
     };
-    let (head, tail) = if count >= 3 { split_kept(floor) } else { (count, 0) };
+    let (head, tail) = if count >= 3 {
+        split_kept(floor)
+    } else {
+        (count, 0)
+    };
     let present = (0..head).chain(count - tail..count);
     let mut abbreviated = none.clone();
     for index in parts.abbreviation_order(present) {
@@ -181,11 +189,18 @@ pub fn elide_path_traced<M: Measure + ?Sized>(
     let name = Name::split(last, !parts.trail.is_empty());
     let prefix = parts.prefix(&abbreviated);
     let most = name.most();
-    let low = if count == 1 { 1 } else { NAME_FLOOR.min(most).max(1) };
+    let low = if count == 1 {
+        1
+    } else {
+        NAME_FLOOR.min(most).max(1)
+    };
     if let Some(k) = widest(low, most, |k| {
         fits(&format!("{prefix}{}{}", name.cut(k), parts.trail))
     }) {
-        return (format!("{prefix}{}{}", name.cut(k), parts.trail), ElideStep::NameCut);
+        return (
+            format!("{prefix}{}{}", name.cut(k), parts.trail),
+            ElideStep::NameCut,
+        );
     }
     if count == 1 {
         // The name is all there is: the same ladder without an extension.
@@ -210,23 +225,27 @@ fn finish_plain(name: &str, suffix: &str, fits: &dyn Fn(&str) -> bool) -> (Strin
 }
 
 /// `text` cut in the middle, with the most letters that fit beside `suffix`.
-fn cut_plain(
-    text: &str,
-    suffix: &str,
-    fits: &dyn Fn(&str) -> bool,
-) -> Option<(String, ElideStep)> {
+fn cut_plain(text: &str, suffix: &str, fits: &dyn Fn(&str) -> bool) -> Option<(String, ElideStep)> {
     let plain = Name::plain(text);
-    let k = widest(1, plain.most(), |k| fits(&format!("{}{suffix}", plain.cut(k))))?;
+    let k = widest(1, plain.most(), |k| {
+        fits(&format!("{}{suffix}", plain.cut(k)))
+    })?;
     Some((format!("{}{suffix}", plain.cut(k)), ElideStep::Middle))
 }
 
 /// The name on its own: whole, then cut with its extension kept.
-fn name_only(name: &Name, suffix: &str, fits: &dyn Fn(&str) -> bool) -> Option<(String, ElideStep)> {
+fn name_only(
+    name: &Name,
+    suffix: &str,
+    fits: &dyn Fn(&str) -> bool,
+) -> Option<(String, ElideStep)> {
     let whole = format!("{}{suffix}", name.cut(name.stem.len()));
     if fits(&whole) {
         return Some((whole, ElideStep::NameOnly));
     }
-    let k = widest(1, name.most(), |k| fits(&format!("{}{suffix}", name.cut(k))))?;
+    let k = widest(1, name.most(), |k| {
+        fits(&format!("{}{suffix}", name.cut(k)))
+    })?;
     Some((format!("{}{suffix}", name.cut(k)), ElideStep::NameOnly))
 }
 
@@ -264,7 +283,9 @@ impl<'a> Parts<'a> {
                     .split(sep_char)
                     .filter(|part| !part.is_empty())
                     .collect();
-                let fixed = items.first().is_some_and(|first| first.starts_with('~') || is_drive(first));
+                let fixed = items
+                    .first()
+                    .is_some_and(|first| first.starts_with('~') || is_drive(first));
                 (&path[..lead_len], items, fixed)
             }
         };
@@ -273,7 +294,13 @@ impl<'a> Parts<'a> {
         } else {
             ""
         };
-        Self { lead, items, trail, sep, anchor_fixed }
+        Self {
+            lead,
+            items,
+            trail,
+            sep,
+            anchor_fixed,
+        }
     }
 
     /// Whether the segment at `index` may be shortened to its first letter:
@@ -310,7 +337,11 @@ impl<'a> Parts<'a> {
     /// `…` where the middle ones were, inside the lead and the trail.
     fn keep(&self, kept: usize, abbreviated: &[bool]) -> String {
         let count = self.items.len();
-        let (head, tail) = if kept >= count { (count, 0) } else { split_kept(kept) };
+        let (head, tail) = if kept >= count {
+            (count, 0)
+        } else {
+            split_kept(kept)
+        };
         let mut out = String::from(self.lead);
         let mut first = true;
         let mut push = |out: &mut String, piece: &str| {
@@ -439,7 +470,11 @@ struct Name<'a> {
 impl<'a> Name<'a> {
     /// `name` with its extension apart. `directory` names have none.
     fn split(name: &'a str, directory: bool) -> Self {
-        let at = if directory { name.len() } else { extension_start(name) };
+        let at = if directory {
+            name.len()
+        } else {
+            extension_start(name)
+        };
         Self {
             stem: name[..at].graphemes(true).collect(),
             ext: &name[at..],
@@ -448,7 +483,10 @@ impl<'a> Name<'a> {
 
     /// `name` as one run of graphemes, whatever its dots.
     fn plain(name: &'a str) -> Self {
-        Self { stem: name.graphemes(true).collect(), ext: "" }
+        Self {
+            stem: name.graphemes(true).collect(),
+            ext: "",
+        }
     }
 
     /// The most letters a cut can keep: one fewer than the stem has.
@@ -463,7 +501,11 @@ impl<'a> Name<'a> {
         if keep >= self.stem.len() {
             return format!("{}{}", self.stem.concat(), self.ext);
         }
-        let tail = if self.ext.is_empty() { keep / 2 } else { (keep / 2).min(STEM_END) };
+        let tail = if self.ext.is_empty() {
+            keep / 2
+        } else {
+            (keep / 2).min(STEM_END)
+        };
         let head = keep - tail;
         let mut out = String::new();
         out.extend(self.stem[..head].iter().copied());
@@ -559,7 +601,9 @@ pub fn distinguish(paths: &[&str]) -> Vec<Distinct> {
     // reader sees why it is not alone.
     let mut depth: Vec<usize> = (0..count)
         .map(|index| {
-            usize::from(split[index].items.len() > 1 && (0..count).any(|other| same_name(index, other)))
+            usize::from(
+                split[index].items.len() > 1 && (0..count).any(|other| same_name(index, other)),
+            )
         })
         .collect();
     // Paths that show the same thing grow together, so `app/src` is not set

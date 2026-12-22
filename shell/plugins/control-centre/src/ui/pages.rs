@@ -4,13 +4,13 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    ControlRow, capped_scroll, control_row, control_switch, list_section, state_message,
+    ControlRow, StateTone, capped_scroll, control_row, control_switch, list_section, state_message,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::{Ink, TextStyle};
 use bingux_ui::style::{DESK_CAPTION, DeskPaint, Line, Paint, Tw, bg, border};
 
-use super::{Actions, audio_tabs, level_row, message, page_header, separator, session};
+use super::{Actions, audio_tabs, failure, level_row, message, page_header, separator, session};
 use crate::model::{BtDevice, Connection, Data, Page, Public, Radio, View, Wifi};
 
 /// How tall the list of a page may grow before it scrolls: the card's most content height less what a page keeps around it.
@@ -105,12 +105,8 @@ pub fn page(page: Page, data: &Data, view: &View, actions: &Rc<dyn Actions>) -> 
         Page::Customise => customise(data, actions),
         Page::Session => Vec::new(),
     };
-    let error = (page == Page::Network && !data.net.error.is_empty()).then(|| {
-        state_message(data.net.error.clone())
-            .compact()
-            .tone(bingux_ui::desktop::Tone::Danger)
-            .into_element()
-    });
+    let error = (page == Page::Network && !data.net.error.is_empty())
+        .then(|| failure(data.net.error.clone()).into_element());
     // The details pages (`ControlCentreDetails.qml`) space their sections 12 px apart and leave 8 px under the last; the extras
     // pages (`ControlCentreExtras.qml`) space their rows 4 px apart and leave nothing.
     let details = matches!(
@@ -373,11 +369,14 @@ fn network(data: &Data, actions: &Rc<dyn Actions>) -> Vec<Element> {
         if sections.nearby.is_empty() {
             rows.push(
                 if data.net.scanning {
-                    state_message("Looking for networks\u{2026}").loading()
+                    state_message(StateTone::Neutral, "", "Looking for networks\u{2026}").loading()
                 } else {
-                    state_message("No other networks nearby").icon("network-wireless-symbolic")
+                    state_message(
+                        StateTone::Neutral,
+                        "network-wireless-symbolic",
+                        "No other networks nearby",
+                    )
                 }
-                .compact()
                 .into_element(),
             );
         }
@@ -398,18 +397,19 @@ fn network(data: &Data, actions: &Rc<dyn Actions>) -> Vec<Element> {
     }
     if data.net.loading_connections && data.net.connections.is_empty() {
         out.push(
-            state_message("Loading connections\u{2026}")
+            state_message(StateTone::Neutral, "", "Loading connections\u{2026}")
                 .loading()
-                .compact()
                 .into_element(),
         );
     }
     if !data.net.loading_connections && sections.current.is_empty() {
         out.push(
-            state_message("No active network connection")
-                .icon("network-offline-symbolic")
-                .compact()
-                .into_element(),
+            state_message(
+                StateTone::Neutral,
+                "network-offline-symbolic",
+                "No active network connection",
+            )
+            .into_element(),
         );
     }
     out
@@ -436,13 +436,15 @@ fn bluetooth(data: &Data, actions: &Rc<dyn Actions>) -> Vec<Element> {
     let bt = &data.bluetooth;
     if !bt.adapter || !bt.powered {
         return vec![
-            state_message(if bt.adapter {
-                "Bluetooth is off"
-            } else {
-                "Bluetooth is unavailable"
-            })
-            .icon("bluetooth-disabled-symbolic")
-            .compact()
+            state_message(
+                StateTone::Neutral,
+                "bluetooth-disabled-symbolic",
+                if bt.adapter {
+                    "Bluetooth is off"
+                } else {
+                    "Bluetooth is unavailable"
+                },
+            )
             .into_element(),
         ];
     }
@@ -492,11 +494,10 @@ fn bluetooth(data: &Data, actions: &Rc<dyn Actions>) -> Vec<Element> {
     if nearby.is_empty() {
         nearby_rows.push(
             if bt.discovering {
-                state_message("Searching for devices\u{2026}").loading()
+                state_message(StateTone::Neutral, "", "Searching for devices\u{2026}").loading()
             } else {
-                state_message("No nearby devices found")
+                state_message(StateTone::Neutral, "", "No nearby devices found")
             }
-            .compact()
             .into_element(),
         );
     }
@@ -527,13 +528,15 @@ fn audio(data: &Data, input: bool, actions: &Rc<dyn Actions>) -> Vec<Element> {
         .collect();
     if devices.is_empty() {
         rows.push(
-            state_message(if input {
-                "No microphones"
-            } else {
-                "No output devices"
-            })
-            .icon(icon)
-            .compact()
+            state_message(
+                StateTone::Neutral,
+                icon,
+                if input {
+                    "No microphones"
+                } else {
+                    "No output devices"
+                },
+            )
             .into_element(),
         );
     }
@@ -590,11 +593,13 @@ fn vpn(data: &Data, view: &View, actions: &Rc<dyn Actions>) -> Vec<Element> {
     }
     if data.vpns.is_empty() {
         out.push(
-            state_message("No VPN connections")
-                .detail("Add one in Network settings.")
-                .icon("network-vpn-symbolic")
-                .compact()
-                .into_element(),
+            state_message(
+                StateTone::Neutral,
+                "network-vpn-symbolic",
+                "No VPN connections",
+            )
+            .detail("Add one in Network settings.")
+            .into_element(),
         );
     }
     out
@@ -655,13 +660,11 @@ fn public_details(public: &Public) -> Element {
                 ),
             ))
             .into_element(),
-        Public::Error(error) => state_message(if error.is_empty() {
+        Public::Error(error) => failure(if error.is_empty() {
             "Could not load public connection details.".to_owned()
         } else {
             error.clone()
         })
-        .compact()
-        .tone(bingux_ui::desktop::Tone::Danger)
         .into_element(),
         Public::Idle => DESK_CAPTION
             .label(

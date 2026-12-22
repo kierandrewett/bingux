@@ -67,12 +67,14 @@ impl Component for Skeleton {
             return rect().tw(&tokens, &[w_full(), h_full()]).into_element();
         }
         let bar = |percent: f32| {
-            rect()
-                .width(Size::percent(percent))
-                .tw(
-                    &tokens,
-                    &[h(Dim::SkeletonLine), rounded(Radius::Mark), bg(Paint::Control)],
-                )
+            rect().width(Size::percent(percent)).tw(
+                &tokens,
+                &[
+                    h(Dim::SkeletonLine),
+                    rounded(Radius::Mark),
+                    bg(Paint::Control),
+                ],
+            )
         };
         let height = self.viewport.height();
         let lines = |pitch: f32| {
@@ -88,7 +90,8 @@ impl Component for Skeleton {
             .interactive(false)
             .tw(&tokens, &[flex_col(), w_full(), h_full(), clip()]);
         if kind_of(self.icon_px) == ViewKind::Grid {
-            let metrics = Metrics::new(self.viewport.width(), self.icon_px, Dim::Box7.px(), S1.px());
+            let metrics =
+                Metrics::new(self.viewport.width(), self.icon_px, Dim::Box7.px(), S1.px());
             for _ in 0..lines(metrics.line) {
                 let mut line = rect()
                     .tw(&tokens, &[flex_row(), w_full()])
@@ -102,7 +105,10 @@ impl Component for Skeleton {
                                 .height(Size::px(metrics.tile_height))
                                 .child(
                                     rect()
-                                        .tw(&tokens, &[rounded(Radius::Control), bg(Paint::Control)])
+                                        .tw(
+                                            &tokens,
+                                            &[rounded(Radius::Control), bg(Paint::Control)],
+                                        )
                                         .width(Size::px(metrics.icon))
                                         .height(Size::px(metrics.icon)),
                                 )
@@ -124,11 +130,19 @@ impl Component for Skeleton {
                 let name = [34.0, 22.0, 28.0][index % 3];
                 column = column.child(
                     rect()
-                        .tw(&tokens, &[flex_row(), items(Align::Center), w_full(), px(S3), gap(S3)])
+                        .tw(
+                            &tokens,
+                            &[flex_row(), items(Align::Center), w_full(), px(S3), gap(S3)],
+                        )
                         .height(Size::px(row))
                         .child(rect().tw(
                             &tokens,
-                            &[w(Dim::IconRow), h(Dim::IconRow), rounded(Radius::Mark), bg(Paint::Control)],
+                            &[
+                                w(Dim::IconRow),
+                                h(Dim::IconRow),
+                                rounded(Radius::Mark),
+                                bg(Paint::Control),
+                            ],
                         ))
                         .child(bar(name)),
                 );

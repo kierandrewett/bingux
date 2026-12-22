@@ -1,8 +1,8 @@
-//! `control-centre`: the quick-settings card of the desktop and the pages behind it, as a Gnoblin program plugin.
+//! `control-centre`: the quick-settings card of the desktop and the pages behind it, as a native Gnoblin plugin.
 //!
 //! ```kdl
 //! control-centre {
-//!     path "/path/to/bingux-shell-control-centre"
+//!     path "/path/to/libbingux_shell_control_centre.so"
 //! }
 //! ```
 //!
@@ -33,3 +33,9 @@ pub mod ui;
 pub mod work;
 
 pub use plugin::run;
+
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+#[gnoblin::main]
+fn entry(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
+    run(g)
+}

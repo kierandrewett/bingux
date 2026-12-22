@@ -7,12 +7,12 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    ControlRow, MediaState, RowShape, Tone, control_row, desk_button, desk_icon_button, media_card,
-    state_message,
+    ControlRow, MediaState, RowShape, control_row, desk_button, desk_icon_button, media_card,
 };
 use bingux_ui::embed::view::*;
+use bingux_ui::style::Dim;
 
-use super::{Actions, level_row, separator};
+use super::{Actions, failure, level_row, separator};
 use crate::layout::{self, Cell};
 use crate::model::{Data, Page, PowerModes};
 
@@ -33,11 +33,7 @@ pub fn overview(data: &Data, actions: &Rc<dyn Actions>) -> Element {
         .child(tiles(data, actions))
         .child(media(data, actions))
         .child(customise(actions))
-        .maybe_child((!data.error.is_empty()).then(|| {
-            state_message(data.error.clone())
-                .compact()
-                .tone(Tone::Danger)
-        }))
+        .maybe_child((!data.error.is_empty()).then(|| failure(data.error.clone())))
         .into_element()
 }
 
@@ -70,7 +66,7 @@ fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
             })
             .icon(data.battery.icon())
             .flat()
-            .height(32.0)
+            .short()
         }))
         .child(desk_icon_button(
             "preferences-system-symbolic",
@@ -289,7 +285,7 @@ fn customise(actions: &Rc<dyn Actions>) -> Element {
                 open.page(Some(Page::Customise), false)
             })
             .flat()
-            .height(28.0),
+            .height(Dim::Box7),
         )
         .into_element()
 }

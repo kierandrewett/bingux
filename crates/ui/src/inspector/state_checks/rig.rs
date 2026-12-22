@@ -47,7 +47,15 @@ impl<'a> Rig<'a> {
         let scale = crate::snapshot::scale_factor() as f32;
         let speed = shot.runner().animation_clock().speed();
         shot.runner().animation_clock().disable();
-        let mut rig = Self { shot, scale, window: Area::zero(), speed, started: Instant::now(), budget, per_kind };
+        let mut rig = Self {
+            shot,
+            scale,
+            window: Area::zero(),
+            speed,
+            started: Instant::now(),
+            budget,
+            per_kind,
+        };
         rig.window = view::window(&rig.tree());
         rig
     }
@@ -64,7 +72,10 @@ impl<'a> Rig<'a> {
     }
 
     pub fn settle(&mut self, frames: u32) {
-        let more: u32 = std::env::var("BINGUX_UI_STATE_SETTLE").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let more: u32 = std::env::var("BINGUX_UI_STATE_SETTLE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
         self.shot.runner().poll_n(STEP, frames * more);
     }
 
@@ -104,9 +115,9 @@ impl<'a> Rig<'a> {
             let window = Platform::get().current_window();
             let mut mode = window.navigation_mode;
             mode.set(NavigationMode::NotKeyboard);
-            window.send(UserEvent::FocusAccessibilityNode(AccessibilityFocusStrategy::Node(
-                ACCESSIBILITY_ROOT_ID,
-            )));
+            window.send(UserEvent::FocusAccessibilityNode(
+                AccessibilityFocusStrategy::Node(ACCESSIBILITY_ROOT_ID),
+            ));
         });
         self.settle(SETTLE);
     }
@@ -155,9 +166,12 @@ impl<'a> Rig<'a> {
 
     /// The accessibility id that has keyboard focus.
     pub fn focused(&mut self) -> AccessibilityId {
-        self.shot
-            .runner()
-            .run_in(|| *Platform::get().current_window().focused_accessibility_id.peek())
+        self.shot.runner().run_in(|| {
+            *Platform::get()
+                .current_window()
+                .focused_accessibility_id
+                .peek()
+        })
     }
 
     /// Presses a key on whatever has focus, then lets the frame settle.

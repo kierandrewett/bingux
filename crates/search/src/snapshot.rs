@@ -100,14 +100,19 @@ pub fn save(index: &Index, app: &str, app_version: &str, path: &Path) -> Result<
     let dir = path
         .parent()
         .ok_or_else(|| Error::Corrupt("snapshot path has no directory".into()))?;
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
     // One temporary file for each write: the delayed save and a save on demand
     // can run at once in this process, and two writers sharing a file would
     // truncate each other's and then rename it from under the second.
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = dir.join(format!(
         ".{}.tmp{}-{}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("snapshot"),
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("snapshot"),
         std::process::id(),
         WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
@@ -145,7 +150,10 @@ pub fn read_meta(path: &Path) -> Result<Meta> {
 fn read(path: &Path) -> Result<(Meta, Vec<Document>)> {
     let len = fs::metadata(path)?.len();
     if len > MAX_FILE_BYTES {
-        return Err(Error::Corrupt(format!("snapshot {} is too large", path.display())));
+        return Err(Error::Corrupt(format!(
+            "snapshot {} is too large",
+            path.display()
+        )));
     }
     let bytes = fs::read(path)?;
     let bad = |what: &str| Error::Corrupt(format!("snapshot {}: {what}", path.display()));

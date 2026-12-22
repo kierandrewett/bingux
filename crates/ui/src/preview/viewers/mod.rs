@@ -115,7 +115,11 @@ impl Stage {
 /// The viewer for `resolved`.
 pub(super) fn viewer(resolved: Arc<Resolved>, nav: &PreviewNav, mode: Mode) -> Element {
     let id = resolved.viewer;
-    let stage = Stage { resolved, nav: nav.clone(), mode };
+    let stage = Stage {
+        resolved,
+        nav: nav.clone(),
+        mode,
+    };
     match id {
         ViewerId::Image => image::ImageView { stage }.into(),
         ViewerId::Text => text::TextView { stage }.into(),

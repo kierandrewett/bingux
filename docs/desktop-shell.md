@@ -703,7 +703,7 @@ card and the pages behind it. Switch it on in `~/.config/gnoblin/config.kdl`:
 
 ```kdl
 control-centre {
-    path "/usr/libexec/bingux/bingux-shell-control-centre"
+    path "/path/to/libbingux_shell_control_centre.so"
 }
 ```
 
@@ -724,6 +724,9 @@ control-centre {
   opened. `BINGUX_REDUCED_MOTION=1` skips all of it, and so does the software renderer (the flat look), as in the QML.
 - Keyboard: a page opened with Enter on a control takes the keyboard on its back button, and going back from that button gives the
   keyboard to the control again. A list that scrolls fades at its edges (the glass look).
+- Threads: network, Bluetooth, VPN, power, GSettings and public-address reads and writes run on workers that end when the plugin
+  reloads, and answer through the plugin thread; nothing blocks the compositor's plugin thread. The card's card look (corners,
+  outlines, blur) follows the desktop's scheme and accent as they change.
 
 ## Developing a plugin library
 

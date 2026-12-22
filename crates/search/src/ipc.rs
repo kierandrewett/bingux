@@ -15,8 +15,8 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -206,12 +206,7 @@ impl Drop for Provider {
 }
 
 fn save_all(shared: &Shared) -> Vec<(String, Result<(), Error>)> {
-    let Some(root) = shared
-        .cfg
-        .state_root
-        .clone()
-        .or_else(snapshot::state_root)
-    else {
+    let Some(root) = shared.cfg.state_root.clone().or_else(snapshot::state_root) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -223,8 +218,8 @@ fn save_all(shared: &Shared) -> Vec<(String, Result<(), Error>)> {
             continue;
         }
         let path = snapshot::path_for(&root, &shared.cfg.app_id, &name);
-        let r = snapshot::save(&index, &shared.cfg.app_id, &shared.cfg.app_version, &path)
-            .map(|_| ());
+        let r =
+            snapshot::save(&index, &shared.cfg.app_id, &shared.cfg.app_version, &path).map(|_| ());
         out.push((name, r));
     }
     out
@@ -358,7 +353,9 @@ pub fn respond(service: &Arc<SearchService>, cfg: &ProviderConfig, request: &Val
         Some("hello") => {
             let mut indexes = Vec::new();
             for name in service.names() {
-                let Some(index) = service.index(&name) else { continue };
+                let Some(index) = service.index(&name) else {
+                    continue;
+                };
                 if !index.schema().external {
                     continue;
                 }
@@ -430,7 +427,9 @@ pub fn respond(service: &Arc<SearchService>, cfg: &ProviderConfig, request: &Val
 fn handle_connection(shared: &Shared, stream: UnixStream, stop: &AtomicBool) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let Ok(mut writer) = stream.try_clone() else { return };
+    let Ok(mut writer) = stream.try_clone() else {
+        return;
+    };
     let mut reader = BufReader::new(stream);
     loop {
         if stop.load(Ordering::Acquire) {
@@ -521,8 +520,9 @@ pub fn request(path: &Path, request: &Value, timeout: Duration) -> io::Result<Va
     stream.set_read_timeout(Some(timeout))?;
     write_record(&mut stream, request)?;
     let mut reader = BufReader::new(stream);
-    let record = read_record(&mut reader, MAX_RECORD_BYTES)?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "provider closed the socket"))?;
+    let record = read_record(&mut reader, MAX_RECORD_BYTES)?.ok_or_else(|| {
+        io::Error::new(io::ErrorKind::UnexpectedEof, "provider closed the socket")
+    })?;
     serde_json::from_slice(&record).map_err(io::Error::other)
 }
 

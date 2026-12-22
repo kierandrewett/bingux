@@ -44,7 +44,9 @@ impl AppManifest {
         let v: Value = serde_json::from_slice(bytes)
             .map_err(|e| Error::Corrupt(format!("manifest is not JSON: {e}")))?;
         if v.get("kind").and_then(Value::as_str) != Some(MANIFEST_KIND) {
-            return Err(Error::Corrupt(format!("manifest kind is not {MANIFEST_KIND}")));
+            return Err(Error::Corrupt(format!(
+                "manifest kind is not {MANIFEST_KIND}"
+            )));
         }
         let id = v
             .get("id")
@@ -59,7 +61,11 @@ impl AppManifest {
         let command: Vec<String> = v
             .get("command")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default();
         if command.first().is_none_or(|p| !Path::new(p).is_absolute())
             || command.iter().any(|a| a.is_empty() || a.contains('\0'))
@@ -76,7 +82,10 @@ impl AppManifest {
                 .unwrap_or(id)
                 .to_string(),
             command,
-            app_version: v.get("appVersion").and_then(Value::as_str).map(str::to_string),
+            app_version: v
+                .get("appVersion")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
     }
 }
@@ -94,8 +103,15 @@ pub fn manifest_dirs() -> Vec<PathBuf> {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".to_string());
-    dirs.extend(system.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
-    dirs.into_iter().map(|d| d.join("bingux/search-apps")).collect()
+    dirs.extend(
+        system
+            .split(':')
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+    );
+    dirs.into_iter()
+        .map(|d| d.join("bingux/search-apps"))
+        .collect()
 }
 
 /// Reads every `*.json` manifest in `dirs`; the first directory to name an id
@@ -103,7 +119,9 @@ pub fn manifest_dirs() -> Vec<PathBuf> {
 pub fn load_manifests(dirs: &[PathBuf]) -> Vec<AppManifest> {
     let mut out: Vec<AppManifest> = Vec::new();
     for dir in dirs {
-        let Ok(entries) = fs::read_dir(dir) else { continue };
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
         let mut files: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
@@ -111,7 +129,9 @@ pub fn load_manifests(dirs: &[PathBuf]) -> Vec<AppManifest> {
             .collect();
         files.sort();
         for path in files {
-            let Ok(meta) = fs::metadata(&path) else { continue };
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
             if meta.len() > 64 * 1024 {
                 continue;
             }
@@ -422,7 +442,10 @@ impl Aggregator {
             // An app updated after its snapshot was written has a new binary
             // that may tokenize or describe documents differently: the old
             // snapshot waits for the app to run and write a new one.
-            if let Some(bin) = m.command.first().and_then(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+            if let Some(bin) = m
+                .command
+                .first()
+                .and_then(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
                 && bin > modified
             {
                 cache.remove(&path);

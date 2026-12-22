@@ -23,10 +23,10 @@
 //! - A size is a [`Dim`]. A raw `Size::px` is allowed only for a value
 //!   computed at run time (a measured width, a drag offset, a chart).
 
-pub mod desktop;
-pub mod recipes;
 pub mod catalogue;
+pub mod desktop;
 pub mod painted;
+pub mod recipes;
 pub mod tokens;
 
 use freya::prelude::*;
@@ -34,9 +34,9 @@ use freya::prelude::*;
 use crate::theme::Tokens;
 
 pub use desktop::*;
+pub(crate) use painted::{checker, painted, painted_on_pixels};
 pub use recipes::*;
 pub use tokens::*;
-pub(crate) use painted::{checker, painted, painted_on_pixels};
 
 /// Cross-axis or main-axis alignment.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,7 +109,6 @@ const SHEET_EDGE_OPACITY: f32 = 0.5;
 const LIFT_OFFSET: f32 = 12.0;
 const LIFT_BLUR: f32 = 32.0;
 const LIFT_OPACITY: f32 = 0.35;
-
 
 /// One utility: a single fact about a box.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -364,7 +363,12 @@ impl Radii {
     /// grows by `by` (nested), each square corner stays square.
     pub fn grown(self, by: f32) -> Self {
         let grow = |r: f32| if r > 0.0 { r + by } else { 0.0 };
-        Self { tl: grow(self.tl), tr: grow(self.tr), br: grow(self.br), bl: grow(self.bl) }
+        Self {
+            tl: grow(self.tl),
+            tr: grow(self.tr),
+            br: grow(self.br),
+            bl: grow(self.bl),
+        }
     }
 
     pub fn array(self) -> [f32; 4] {
@@ -628,7 +632,11 @@ fn apply(rect: Rect, tokens: Option<&Tokens>, util: Util) -> Rect {
         Util::Border(line) => rect.border(line_border(tokens, line)),
         Util::Glow(paint, blur, spread, inset) => rect.shadow(
             Shadow::new()
-                .position(if inset { ShadowPosition::Inset } else { ShadowPosition::Normal })
+                .position(if inset {
+                    ShadowPosition::Inset
+                } else {
+                    ShadowPosition::Normal
+                })
                 .blur(blur)
                 .spread(spread)
                 .color(paint.color(tokens)),

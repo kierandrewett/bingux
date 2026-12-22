@@ -7,14 +7,14 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    TableColumn, Tone, control_row, desk_button, segment_rail, state_message, symbolic_icon,
-    table_cell, table_header, table_row,
+    TableColumn, control_row, desk_button, segment_rail, symbolic_icon, table_cell, table_header,
+    table_row,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::{Ink, TextStyle, menu_item, search_field};
 use bingux_ui::style::{DESK_CAPTION, DESK_TEXT, DeskPaint, IconSize, Line, Paint, Tw, bg, border};
 
-use super::{Actions, page_header};
+use super::{Actions, failure, page_header};
 use crate::model::{Data, Node, Vpn};
 use crate::tailscale::{self, Pending, Source, State, Tab};
 
@@ -646,10 +646,8 @@ fn settings(vpn: &Vpn, editable: bool, actions: &Rc<dyn Actions>) -> Element {
     }
     if vpn.preferences.is_empty() {
         list = list.child(
-            state_message("Could not read Tailscale preferences")
-                .detail("Check that your account may change Tailscale settings.")
-                .compact()
-                .tone(Tone::Danger),
+            failure("Could not read Tailscale preferences")
+                .detail("Check that your account may change Tailscale settings."),
         );
     }
     rect()

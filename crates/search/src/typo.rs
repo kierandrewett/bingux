@@ -107,12 +107,7 @@ pub fn distance(a: &[char], b: &[char], max: u8, scratch: &mut Scratch) -> Optio
 /// The smallest distance between `word` and any prefix of `term`, or `None`
 /// beyond `max`. This is what makes the last word of a query typo tolerant
 /// while it is still being typed.
-pub fn prefix_distance(
-    word: &[char],
-    term: &[char],
-    max: u8,
-    scratch: &mut Scratch,
-) -> Option<u8> {
+pub fn prefix_distance(word: &[char], term: &[char], max: u8, scratch: &mut Scratch) -> Option<u8> {
     let max = max as usize;
     let n = word.len();
     // The prefix of term can be at most n + max long and at least n - max.
@@ -169,16 +164,37 @@ mod tests {
 
     #[test]
     fn distance_counts_swaps_as_one() {
-        assert_eq!(distance(&c("proxy"), &c("porxy"), 1, &mut Scratch::default()), Some(1));
-        assert_eq!(distance(&c("proxy"), &c("prxy"), 1, &mut Scratch::default()), Some(1));
-        assert_eq!(distance(&c("proxy"), &c("pxorb"), 2, &mut Scratch::default()), None);
-        assert_eq!(distance(&c("same"), &c("same"), 0, &mut Scratch::default()), Some(0));
+        assert_eq!(
+            distance(&c("proxy"), &c("porxy"), 1, &mut Scratch::default()),
+            Some(1)
+        );
+        assert_eq!(
+            distance(&c("proxy"), &c("prxy"), 1, &mut Scratch::default()),
+            Some(1)
+        );
+        assert_eq!(
+            distance(&c("proxy"), &c("pxorb"), 2, &mut Scratch::default()),
+            None
+        );
+        assert_eq!(
+            distance(&c("same"), &c("same"), 0, &mut Scratch::default()),
+            Some(0)
+        );
     }
 
     #[test]
     fn prefix_distance_finds_the_best_prefix() {
-        assert_eq!(prefix_distance(&c("bluet"), &c("bluetooth"), 1, &mut Scratch::default()), Some(0));
-        assert_eq!(prefix_distance(&c("blutoo"), &c("bluetooth"), 1, &mut Scratch::default()), Some(1));
-        assert_eq!(prefix_distance(&c("xyz"), &c("bluetooth"), 1, &mut Scratch::default()), None);
+        assert_eq!(
+            prefix_distance(&c("bluet"), &c("bluetooth"), 1, &mut Scratch::default()),
+            Some(0)
+        );
+        assert_eq!(
+            prefix_distance(&c("blutoo"), &c("bluetooth"), 1, &mut Scratch::default()),
+            Some(1)
+        );
+        assert_eq!(
+            prefix_distance(&c("xyz"), &c("bluetooth"), 1, &mut Scratch::default()),
+            None
+        );
     }
 }

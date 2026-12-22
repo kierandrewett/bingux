@@ -1,10 +1,11 @@
 """The control-centre plugin in a real Gnoblin session (design/surfaces/control-centre.md).
 
-Each test starts its own headless Gnoblin with the `control-centre` plugin, a small test-only plugin that emits plugin events
-(`tests/desktop/event-emitter`: the top bar will send `bingux.panel.request` itself once it ships) and the virtual keyboard and
-pointer. The card is opened the way the bar opens it, with `bingux.panel.request` and the control's rectangle; everything after
-that is real input: clicks on the chevrons, toggles and buttons, a drag on a slider, keys. What is checked is read from
-screenshots of the whole output, and each test saves the ones a person should look at (`session.screenshot`).
+Each test starts its own headless Gnoblin with the `control-centre` plugin, `panel-peer` (a stand-in for the plugin that owns another
+panel: it emits `bingux.panel.opened`) and the virtual keyboard and pointer. The card is opened the way `gnoblinctl` opens it
+(the `controls::panel` export, the same request as the bar's with no rectangle); the tests of the bar itself start the `top-bar`
+plugin too and press its Control Centre control. Everything after that is real input: clicks on the chevrons, toggles and buttons,
+a drag on a slider, keys. What is checked is read from screenshots of the whole output, and each test saves the ones a person
+should look at (`session.screenshot`).
 
 A stand-in for the session request and a fake `tailscale` are in the session's `PATH` (`/tmp/bin`, first). The plugin runs the
 program `BINGUX_GNOBLINCTL` names (the Gnoblin prefix leads the plugin's own search path, so a fake `gnoblinctl` in `/tmp/bin`
@@ -31,7 +32,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from bxdesktop import Session
-from bxdesktop.kdl import SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.metricsfeed import MetricsFeed
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -53,6 +55,8 @@ DIFFERENCES = [
 
 CARD_WIDTH = 416
 CARD_TOP = 40
+# The middle of the bar's Control Centre control, from the output's right edge (`test_top_bar.py`: `RIGHT["cluster"]`).
+BAR_CLUSTER = 78
 # Card-relative centres of the controls of the overview in a session with no network, Bluetooth, audio or player (logical px).
 HEADER_Y = 32
 ACCOUNT = (32, HEADER_Y)
@@ -97,30 +101,40 @@ esac
 
 
 @pytest.fixture
-def control_centre_binary(plugin_stack):
-    binary = plugin_stack.shell_binary("bingux-shell-control-centre")
-    if binary is None:
+def control_centre_library(plugin_stack):
+    library = plugin_stack.shell_plugin("bingux-shell-control-centre")
+    if library is None:
         pytest.skip(
             "bingux-shell-control-centre is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
         )
-    return binary
+    return library
 
 
 @pytest.fixture
-def emitter_binary(plugin_stack):
-    binary = plugin_stack.shell_binary("bingux-test-event-emitter")
-    if binary is None:
-        pytest.skip("bingux-test-event-emitter is not built: `cargo build --manifest-path shell/Cargo.toml`")
-    return binary
+def peer_library(plugin_stack):
+    library = plugin_stack.shell_plugin("bingux-test-panel-peer")
+    if library is None:
+        pytest.skip("bingux-test-panel-peer is not built: `cargo build --manifest-path shell/Cargo.toml`")
+    return library
 
 
 @pytest.fixture
-def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_binary):
+def bar_library(plugin_stack):
+    library = plugin_stack.shell_plugin("bingux-shell-top-bar")
+    if library is None:
+        pytest.skip("bingux-shell-top-bar is not built: `cargo build --manifest-path shell/Cargo.toml`")
+    return library
+
+
+@pytest.fixture
+def start(request, plugin_stack, artifact_root, control_centre_library, peer_library, bar_library):
     """A function that starts a session with the plugins; every session it made is stopped afterwards.
 
-    `tailscale=True` puts the fake `tailscale` in the PATH; `shown` is the `[desktop.control_centre]` table of `bingux.toml`.
+    `tailscale=True` puts the fake `tailscale` in the PATH; `shown` is the `[desktop.control_centre]` table of `bingux.toml`;
+    `bar=True` starts the top bar too, with what the machine would tell it (a metrics feed and a Wi-Fi link).
     """
     sessions: list[Session] = []
+    feeds: list[MetricsFeed] = []
 
     def start(
         name: str = "",
@@ -131,12 +145,14 @@ def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_b
         motion: bool = False,
         mode: str | None = None,
         session_exit: int = 0,
+        bar: bool = False,
     ) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(
-                program_plugin("event-emitter", emitter_binary),
-                program_plugin("control-centre", control_centre_binary),
+                *((Block("safe-areas", switch=True), native_plugin("top-bar", bar_library)) if bar else ()),
+                native_plugin("panel-peer", peer_library),
+                native_plugin("control-centre", control_centre_library),
             ),
         )
         label = f"control-centre-{request.node.name}{name}"
@@ -175,6 +191,15 @@ def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_b
         if audio:
             start_audio(session)
         session.wait_until(lambda: plugin_state(session) == "running", 30, "the control-centre plugin to run")
+        session.wait_until(lambda: plugin_state(session, "panel-peer") == "running", 30, "the panel peer to run")
+        if bar:
+            # What the machine would tell the bar: the status daemon's feed (CPU, memory, keyboard layouts) and a Wi-Fi link.
+            feed = MetricsFeed(session.root / "run" / "bingux" / "metrics-v1.sock")
+            feed.start()
+            feeds.append(feed)
+            session.feed = feed
+            fake_program(session, "nmcli", "echo wlan0:wifi:connected")
+            session.wait_until(lambda: plugin_state(session, "top-bar") == "running", 30, "the top-bar plugin to run")
         if mode:
             output = session._objects("output")[0]["id"]
             session.gnoblinctl("output", "call", str(output), "apply", f"mode={mode}@60.000", "scale=1")
@@ -183,6 +208,8 @@ def start(request, plugin_stack, artifact_root, control_centre_binary, emitter_b
         return session
 
     yield start
+    for feed in feeds:
+        feed.close()
     for session in sessions:
         session.stop()
         assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
@@ -241,9 +268,9 @@ def pw_props(session: Session, name: str) -> tuple[float, bool]:
     raise AssertionError(f"PipeWire has no node {name}")
 
 
-def plugin_state(session: Session) -> str | None:
+def plugin_state(session: Session, name: str = "control-centre") -> str | None:
     rows = session._gnoblin_json("plugin", "list")
-    return next((row for row in rows if row["name"] == "control-centre"), {}).get("state")
+    return next((row for row in rows if row["name"] == name), {}).get("state")
 
 
 def fake_program(session: Session, name: str, body: str) -> Path:
@@ -255,14 +282,9 @@ def fake_program(session: Session, name: str, body: str) -> Path:
     return program
 
 
-def emit(session: Session, event: str, *args: object) -> str:
-    return session.gnoblinctl("plugin", "call", "emit::event", event, *[str(arg) for arg in args])
-
-
 def request(session: Session, action: str) -> None:
-    """What the bar sends: the panel, the action and the control's rectangle (the pill at the right end of the bar)."""
-    width = session.size[2]
-    emit(session, "bingux.panel.request", "controls", action, width - 80, 0, 68, 32, "HEADLESS-1")
+    """What the bar's control sends, with no rectangle: the card then sits at the right under the bar."""
+    call(session, "controls::panel", action)
 
 
 def call(session: Session, name: str, *args: str) -> str:
@@ -340,8 +362,27 @@ def test_opening_another_panel_closes_the_card(start):
     session = start()
     empty, shown = open_card(session)
     box = card_box(session)
-    emit(session, "bingux.panel.opened", "calendar")
+    call(session, "peer::opened", "calendar")
     assert later(session, box, shown).changed_fraction(empty, box, tolerance=12) < 0.02
+
+
+def test_the_bars_control_opens_the_card_under_it_and_a_second_press_closes_it(start):
+    """The real top bar: its Control Centre control sends the panel request with its own rectangle."""
+    session = start(bar=True, mode="1920x1080")
+    # The control's right edge is 49 px in from the output's (the reference geometry of the bar).
+    session.card_right = 1871
+    box = card_box(session)
+    control = (session.size[2] - BAR_CLUSTER, 16)
+    time.sleep(2.0)
+    empty = session.settled(box)
+    session.click(*control)
+    shown = later(session, box, empty)
+    session.screenshot("from-the-bar")
+    assert shown.changed_fraction(empty, box) > 0.3, "the card is drawn under the control"
+    session.click(*control)
+    gone = later(session, box, shown)
+    assert gone.changed_fraction(empty, box, tolerance=12) < 0.02, "a second press of the control takes it away"
+    session.log_report().assert_clean()
 
 
 PAGE_CONTROLS = [
@@ -818,14 +859,14 @@ def test_full_session_captures_for_the_parity_pairs(start):
     """Full-output captures of the overview and every page, for `parity-control-centre.py`.
 
     Skipped unless `BINGUX_PARITY_DIR` names a directory. The card is placed as the QML shell's is in the reference session
-    (the right edge at x 1871, 49 px in from a 1920 px output: the pill's rectangle is sent with that edge), and each
+    (the right edge at x 1871, 49 px in from a 1920 px output: the top bar's control), and each
     capture is written to `$BINGUX_PARITY_DIR/<look>/<case>.png`, where the look is `glass` on the GLES renderer and `flat`
     on the software renderer (no `program` effects, which is the reference's `BINGUX_SOFTWARE_RENDERING=1`).
     """
     out = os.environ.get("BINGUX_PARITY_DIR")
     if not out:
         pytest.skip("BINGUX_PARITY_DIR is not set")
-    session = start(mode="1920x1080")
+    session = start(mode="1920x1080", bar=True)
     session.card_right = 1871
     folder = Path(out) / ("glass" if session.config.renderer == "gles" else "flat")
     folder.mkdir(parents=True, exist_ok=True)
@@ -837,7 +878,7 @@ def test_full_session_captures_for_the_parity_pairs(start):
         return shot
 
     empty = session.settled()
-    emit(session, "bingux.panel.request", "controls", "open", 1803, 0, 68, 32, "HEADLESS-1")
+    session.click(session.size[2] - BAR_CLUSTER, 16)
     overview = save("overview", empty)
     for name, how, target in PARITY_PAGES:
         if how == "chevron":

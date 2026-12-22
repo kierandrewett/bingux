@@ -57,7 +57,13 @@ impl Scene {
 impl Component for Scene {
     fn render(&self) -> impl IntoElement {
         let reduced = self.reduced;
-        let shared = use_hook(move || SharedTokens(State::create(Tokens::new("blue", Scheme::PreferDark, reduced))));
+        let shared = use_hook(move || {
+            SharedTokens(State::create(Tokens::new(
+                "blue",
+                Scheme::PreferDark,
+                reduced,
+            )))
+        });
         use_provide_root_context(move || shared);
         let tokens = *shared.0.read();
         let mut index = use_state(|| 0_usize);
@@ -150,7 +156,9 @@ impl Column {
 
     /// The glyph that is at rest, if one is.
     fn resting(&self) -> Option<&Seen> {
-        self.glyphs.iter().find(|seen| seen.y.abs() < 0.01 && seen.opacity > 0.999)
+        self.glyphs
+            .iter()
+            .find(|seen| seen.y.abs() < 0.01 && seen.opacity > 0.999)
     }
 }
 
@@ -170,7 +178,11 @@ fn columns(shot: &mut Snapshot) -> Vec<Column> {
             .children()
             .into_iter()
             .filter_map(|holder| {
-                let opacity = holder.element().effect().and_then(|effect| effect.opacity).unwrap_or(1.0);
+                let opacity = holder
+                    .element()
+                    .effect()
+                    .and_then(|effect| effect.opacity)
+                    .unwrap_or(1.0);
                 let (ch, label) = holder.children().into_iter().find_map(|child| {
                     let text = text_of(child.element().as_ref())?;
                     let mut chars = text.chars();
@@ -209,7 +221,10 @@ fn label_area(shot: &mut Snapshot, text: &str) -> Area {
 
 /// The text the columns show at rest.
 fn rest_text(columns: &[Column]) -> String {
-    columns.iter().filter_map(|column| column.resting().map(|seen| seen.ch)).collect()
+    columns
+        .iter()
+        .filter_map(|column| column.resting().map(|seen| seen.ch))
+        .collect()
 }
 
 /// What one frame looks like.
@@ -245,12 +260,22 @@ fn place(frame: &Frame, n: usize) -> &Column {
 
 /// The height of one line of `style`, read where the app's size class is.
 fn line(shot: &mut Snapshot, style: TextStyle) -> f32 {
-    shot.runner().run_in(|| line_height(TextStyle { tabular: true, ..style }))
+    shot.runner().run_in(|| {
+        line_height(TextStyle {
+            tabular: true,
+            ..style
+        })
+    })
 }
 
 /// The width of a digit of `style`.
 fn advance(shot: &mut Snapshot, style: TextStyle) -> f32 {
-    shot.runner().run_in(|| digit_advance(TextStyle { tabular: true, ..style }))
+    shot.runner().run_in(|| {
+        digit_advance(TextStyle {
+            tabular: true,
+            ..style
+        })
+    })
 }
 
 #[test]
@@ -262,7 +287,10 @@ fn at_rest_it_shows_its_text_in_order() {
     let frame = look(&mut shot);
     assert_eq!(rest_text(&frame.columns), "1,234.5");
     assert!(
-        frame.columns.windows(2).all(|pair| pair[0].x + pair[0].width <= pair[1].x + 0.01),
+        frame
+            .columns
+            .windows(2)
+            .all(|pair| pair[0].x + pair[0].width <= pair[1].x + 0.01),
         "columns follow each other left to right with no overlap"
     );
     for column in &frame.columns {
@@ -280,30 +308,72 @@ fn only_the_digits_that_change_move_and_they_roll_up() {
     let frames = run(&mut shot, ROLL_FRAMES + 4);
     for frame in &frames {
         let hundreds = place(frame, 2);
-        assert_eq!(hundreds.glyphs.len(), 1, "the unchanged digit is a single glyph");
+        assert_eq!(
+            hundreds.glyphs.len(),
+            1,
+            "the unchanged digit is a single glyph"
+        );
         let seen = &hundreds.glyphs[0];
-        assert_eq!((seen.ch, seen.y, seen.opacity), ('1', 0.0, 1.0), "the unchanged digit stays still");
+        assert_eq!(
+            (seen.ch, seen.y, seen.opacity),
+            ('1', 0.0, 1.0),
+            "the unchanged digit stays still"
+        );
     }
     let ones: Vec<&Column> = frames.iter().map(|frame| place(frame, 0)).collect();
     // The old nine leaves upwards, never back down.
-    let nine: Vec<f32> = ones.iter().filter_map(|column| column.glyph('9')).map(|seen| seen.y).collect();
-    assert!(nine.len() >= 3, "the old digit is seen for some frames: {nine:?}");
-    assert!(nine.windows(2).all(|pair| pair[1] <= pair[0] + 0.01), "nine only goes up: {nine:?}");
-    assert!(*nine.last().unwrap() < -height * 0.3, "and it leaves a good way up: {nine:?}");
+    let nine: Vec<f32> = ones
+        .iter()
+        .filter_map(|column| column.glyph('9'))
+        .map(|seen| seen.y)
+        .collect();
+    assert!(
+        nine.len() >= 3,
+        "the old digit is seen for some frames: {nine:?}"
+    );
+    assert!(
+        nine.windows(2).all(|pair| pair[1] <= pair[0] + 0.01),
+        "nine only goes up: {nine:?}"
+    );
+    assert!(
+        *nine.last().unwrap() < -height * 0.3,
+        "and it leaves a good way up: {nine:?}"
+    );
     // The new zero rises from below and never sinks.
-    let zero: Vec<f32> = ones.iter().filter_map(|column| column.glyph('0')).map(|seen| seen.y).collect();
-    assert!(zero.windows(2).all(|pair| pair[1] <= pair[0] + 0.01), "zero only rises: {zero:?}");
+    let zero: Vec<f32> = ones
+        .iter()
+        .filter_map(|column| column.glyph('0'))
+        .map(|seen| seen.y)
+        .collect();
+    assert!(
+        zero.windows(2).all(|pair| pair[1] <= pair[0] + 0.01),
+        "zero only rises: {zero:?}"
+    );
     assert!(zero[0] > 0.0, "it starts below its place: {zero:?}");
-    assert!(zero.iter().any(|y| *y > 0.5 && *y < height - 0.5), "and passes the places between");
+    assert!(
+        zero.iter().any(|y| *y > 0.5 && *y < height - 0.5),
+        "and passes the places between"
+    );
     // Both are in the window at once, and they cross-fade.
-    let both = ones.iter().find(|column| column.glyph('9').is_some() && column.glyph('0').is_some());
+    let both = ones
+        .iter()
+        .find(|column| column.glyph('9').is_some() && column.glyph('0').is_some());
     let both = both.expect("a frame with both digits");
     let (old, new) = (both.glyph('9').unwrap(), both.glyph('0').unwrap());
-    assert!(old.y < 0.0 && new.y > 0.0, "the old digit is above and the new one below");
-    assert!((old.opacity + new.opacity - 1.0).abs() < 0.02, "they cross-fade: {both:?}");
+    assert!(
+        old.y < 0.0 && new.y > 0.0,
+        "the old digit is above and the new one below"
+    );
+    assert!(
+        (old.opacity + new.opacity - 1.0).abs() < 0.02,
+        "they cross-fade: {both:?}"
+    );
     // The tens digit 2 becomes 3 the same way.
     let tens: Vec<&Column> = frames.iter().map(|frame| place(frame, 1)).collect();
-    assert!(tens.iter().any(|column| column.glyph('2').is_some() && column.glyph('3').is_some()));
+    assert!(
+        tens.iter()
+            .any(|column| column.glyph('2').is_some() && column.glyph('3').is_some())
+    );
     // And everything ends at rest, exactly.
     let last = frames.last().unwrap();
     assert_eq!(rest_text(&last.columns), "130");
@@ -319,12 +389,29 @@ fn going_down_rolls_the_other_way() {
     tap(&mut shot);
     let frames = run(&mut shot, ROLL_FRAMES + 2);
     let ones: Vec<&Column> = frames.iter().map(|frame| place(frame, 0)).collect();
-    let zero: Vec<f32> = ones.iter().filter_map(|column| column.glyph('0')).map(|seen| seen.y).collect();
-    assert!(zero.windows(2).all(|pair| pair[1] >= pair[0] - 0.01), "the old zero only sinks: {zero:?}");
+    let zero: Vec<f32> = ones
+        .iter()
+        .filter_map(|column| column.glyph('0'))
+        .map(|seen| seen.y)
+        .collect();
+    assert!(
+        zero.windows(2).all(|pair| pair[1] >= pair[0] - 0.01),
+        "the old zero only sinks: {zero:?}"
+    );
     assert!(*zero.last().unwrap() > 0.0);
-    let nine: Vec<f32> = ones.iter().filter_map(|column| column.glyph('9')).map(|seen| seen.y).collect();
-    assert!(nine[0] < 0.0, "the new nine starts above its place: {nine:?}");
-    assert!(nine.windows(2).all(|pair| pair[1] >= pair[0] - 0.01), "and comes down: {nine:?}");
+    let nine: Vec<f32> = ones
+        .iter()
+        .filter_map(|column| column.glyph('9'))
+        .map(|seen| seen.y)
+        .collect();
+    assert!(
+        nine[0] < 0.0,
+        "the new nine starts above its place: {nine:?}"
+    );
+    assert!(
+        nine.windows(2).all(|pair| pair[1] >= pair[0] - 0.01),
+        "and comes down: {nine:?}"
+    );
     assert_eq!(rest_text(&frames.last().unwrap().columns), "129");
 }
 
@@ -347,7 +434,15 @@ fn counting_does_not_change_the_width_or_move_the_neighbours() {
             first.after_x,
             frame.after_x
         );
-        assert_eq!(frame.columns.iter().map(|column| column.width).sum::<f32>().round(), (first.columns.iter().map(|column| column.width).sum::<f32>()).round());
+        assert_eq!(
+            frame
+                .columns
+                .iter()
+                .map(|column| column.width)
+                .sum::<f32>()
+                .round(),
+            (first.columns.iter().map(|column| column.width).sum::<f32>()).round()
+        );
     }
     assert_eq!(rest_text(&seen.last().unwrap().columns), "140");
 }
@@ -360,17 +455,35 @@ fn a_new_leading_digit_grows_the_width_smoothly() {
     tap(&mut shot);
     let frames = run(&mut shot, ROLL_FRAMES + 2);
     let xs: Vec<f32> = frames.iter().map(|frame| frame.after_x).collect();
-    assert!(xs.windows(2).all(|pair| pair[1] >= pair[0] - 0.01), "never shrinks on the way: {xs:?}");
-    assert!(xs.iter().any(|x| *x > before.after_x + 0.5 && *x < before.after_x + advance - 0.5), "{xs:?}");
-    assert!((xs.last().unwrap() - (before.after_x + advance)).abs() < 0.01, "ends one digit wider: {xs:?}");
+    assert!(
+        xs.windows(2).all(|pair| pair[1] >= pair[0] - 0.01),
+        "never shrinks on the way: {xs:?}"
+    );
+    assert!(
+        xs.iter()
+            .any(|x| *x > before.after_x + 0.5 && *x < before.after_x + advance - 0.5),
+        "{xs:?}"
+    );
+    assert!(
+        (xs.last().unwrap() - (before.after_x + advance)).abs() < 0.01,
+        "ends one digit wider: {xs:?}"
+    );
     // The hundreds digit rises in from below while it fades in.
     let hundreds: Vec<Seen> = frames
         .iter()
         .filter_map(|frame| frame.columns.iter().find_map(|column| column.glyph('1')))
         .cloned()
         .collect();
-    assert!(hundreds.windows(2).all(|pair| pair[1].y <= pair[0].y + 0.01 && pair[1].opacity >= pair[0].opacity - 0.01));
-    assert!(hundreds[0].y > 0.0 && hundreds[0].opacity < 1.0, "{:?}", hundreds[0]);
+    assert!(
+        hundreds
+            .windows(2)
+            .all(|pair| pair[1].y <= pair[0].y + 0.01 && pair[1].opacity >= pair[0].opacity - 0.01)
+    );
+    assert!(
+        hundreds[0].y > 0.0 && hundreds[0].opacity < 1.0,
+        "{:?}",
+        hundreds[0]
+    );
     assert_eq!(rest_text(&frames.last().unwrap().columns), "100");
 }
 
@@ -382,9 +495,19 @@ fn a_lost_leading_digit_shrinks_the_width_smoothly() {
     tap(&mut shot);
     let frames = run(&mut shot, ROLL_FRAMES + 2);
     let xs: Vec<f32> = frames.iter().map(|frame| frame.after_x).collect();
-    assert!(xs.windows(2).all(|pair| pair[1] <= pair[0] + 0.01), "never grows on the way: {xs:?}");
-    assert!(xs.iter().any(|x| *x < before.after_x - 0.5 && *x > before.after_x - advance + 0.5), "{xs:?}");
-    assert!((xs.last().unwrap() - (before.after_x - advance)).abs() < 0.01, "ends one digit narrower: {xs:?}");
+    assert!(
+        xs.windows(2).all(|pair| pair[1] <= pair[0] + 0.01),
+        "never grows on the way: {xs:?}"
+    );
+    assert!(
+        xs.iter()
+            .any(|x| *x < before.after_x - 0.5 && *x > before.after_x - advance + 0.5),
+        "{xs:?}"
+    );
+    assert!(
+        (xs.last().unwrap() - (before.after_x - advance)).abs() < 0.01,
+        "ends one digit narrower: {xs:?}"
+    );
     assert_eq!(rest_text(&frames.last().unwrap().columns), "99");
 }
 
@@ -443,7 +566,11 @@ fn rapid_updates_continue_from_where_the_digits_are() {
             }
         }
     }
-    assert!(worst < height * 0.6, "a digit jumped {worst} px of a {height} px line: {:#?}", series(&all));
+    assert!(
+        worst < height * 0.6,
+        "a digit jumped {worst} px of a {height} px line: {:#?}",
+        series(&all)
+    );
     // Nothing queued: one roll after the last value, and it is at rest.
     let last = tail.last().unwrap();
     assert_eq!(rest_text(&last.columns), "9");
@@ -511,14 +638,31 @@ fn signs_and_separators_cross_fade_in_place_and_only_digits_move() {
     let frames = run(&mut shot_sign, ROLL_FRAMES);
     let signs: Vec<&Seen> = frames
         .iter()
-        .filter_map(|frame| frame.columns.iter().find_map(|column| column.glyph('\u{2212}')))
+        .filter_map(|frame| {
+            frame
+                .columns
+                .iter()
+                .find_map(|column| column.glyph('\u{2212}'))
+        })
         .collect();
     assert!(!signs.is_empty());
-    assert!(signs.iter().all(|seen| seen.y == 0.0), "the sign does not travel");
-    assert!(signs.windows(2).all(|pair| pair[1].opacity <= pair[0].opacity + 0.01), "it fades out");
+    assert!(
+        signs.iter().all(|seen| seen.y == 0.0),
+        "the sign does not travel"
+    );
+    assert!(
+        signs
+            .windows(2)
+            .all(|pair| pair[1].opacity <= pair[0].opacity + 0.01),
+        "it fades out"
+    );
     for frame in &frames {
         let ones = place(frame, 0);
-        assert_eq!(ones.glyphs.len(), 1, "the five does not change, so it does not move");
+        assert_eq!(
+            ones.glyphs.len(),
+            1,
+            "the five does not change, so it does not move"
+        );
         assert_eq!(ones.glyphs[0].y, 0.0);
     }
     assert_eq!(rest_text(&frames.last().unwrap().columns), "5");
@@ -534,8 +678,16 @@ fn signs_and_separators_cross_fade_in_place_and_only_digits_move() {
         .filter_map(|frame| frame.columns.iter().find_map(|column| column.glyph(',')))
         .collect();
     assert!(!commas.is_empty());
-    assert!(commas.iter().all(|seen| seen.y == 0.0), "the comma does not travel");
-    assert!(commas.windows(2).all(|pair| pair[1].opacity >= pair[0].opacity - 0.01), "it fades in");
+    assert!(
+        commas.iter().all(|seen| seen.y == 0.0),
+        "the comma does not travel"
+    );
+    assert!(
+        commas
+            .windows(2)
+            .all(|pair| pair[1].opacity >= pair[0].opacity - 0.01),
+        "it fades in"
+    );
     assert_eq!(rest_text(&frames.last().unwrap().columns), "1,000");
 }
 
@@ -553,7 +705,12 @@ fn reduced_motion_is_an_instant_change() {
         assert_eq!(column.glyphs[0].y, 0.0);
     }
     // No frame has two digits in one column.
-    assert!(frames.iter().skip(1).all(|frame| frame.columns.iter().all(|column| column.glyphs.len() == 1)));
+    assert!(
+        frames
+            .iter()
+            .skip(1)
+            .all(|frame| frame.columns.iter().all(|column| column.glyphs.len() == 1))
+    );
 }
 
 #[test]
@@ -568,18 +725,31 @@ fn units_stay_where_they_are() {
     for _ in 0..ROLL_FRAMES {
         frame(&mut shot);
         assert_eq!(label_area(&mut shot, "$").min_x(), dollar);
-        assert!((label_area(&mut shot, "%").min_x() - percent).abs() < 0.01, "the unit does not move while digits roll");
+        assert!(
+            (label_area(&mut shot, "%").min_x() - percent).abs() < 0.01,
+            "the unit does not move while digits roll"
+        );
     }
 }
 
 #[test]
 fn it_sits_on_the_baseline_of_the_text_beside_it_at_every_size() {
     for style in [NUMERIC, HERO, CAPTION, crate::typography::PAGE_TITLE] {
-        let mut shot = shot_sized(Scene { style, ..Scene::new(&[428.0]) }, (520.0, 120.0));
+        let mut shot = shot_sized(
+            Scene {
+                style,
+                ..Scene::new(&[428.0])
+            },
+            (520.0, 120.0),
+        );
         let frame = look(&mut shot);
         let before = label_area(&mut shot, "Before");
         let digit = frame.columns[0].glyphs[0].clone();
-        assert_eq!(digit.top, before.min_y(), "the digit's box starts where the neighbour's does");
+        assert_eq!(
+            digit.top,
+            before.min_y(),
+            "the digit's box starts where the neighbour's does"
+        );
         assert!((digit.y).abs() < 1e-3);
         for column in &frame.columns {
             assert_eq!(column.top, before.min_y());
@@ -628,7 +798,11 @@ fn assistive_technology_gets_the_final_value_once_and_politely() {
     let mut shot = shot(scene);
     assert_eq!(
         status(&mut shot),
-        vec![("129%".to_owned(), Some("129%".to_owned()), Some(Live::Polite))]
+        vec![(
+            "129%".to_owned(),
+            Some("129%".to_owned()),
+            Some(Live::Polite)
+        )]
     );
     tap(&mut shot);
     let mut labels = Vec::new();
@@ -639,18 +813,28 @@ fn assistive_technology_gets_the_final_value_once_and_politely() {
         labels.push(now[0].0.clone());
     }
     labels.dedup();
-    assert_eq!(labels, vec!["130%".to_owned()], "the value is the final one from the first frame, never an in-between");
+    assert_eq!(
+        labels,
+        vec!["130%".to_owned()],
+        "the value is the final one from the first frame, never an in-between"
+    );
     // The glyphs are not read one by one.
     let hidden = shot
         .runner()
         .find_many(|_, element| element.accessibility().builder.is_hidden().then_some(()))
         .len();
-    assert!(hidden >= 4, "three columns and the unit are hidden from the tree: {hidden}");
+    assert!(
+        hidden >= 4,
+        "three columns and the unit are hidden from the tree: {hidden}"
+    );
 
     let mut quiet = Scene::new(&[129.0, 130.0]);
     quiet.silent = true;
     let mut shot = shot_sized(quiet, SIZE);
-    assert!(status(&mut shot).is_empty(), "a silent number is not a live region");
+    assert!(
+        status(&mut shot).is_empty(),
+        "a silent number is not a live region"
+    );
     let labelled: Vec<(Role, Option<Live>)> = shot.runner().find_many(|_, element| {
         let data = element.accessibility();
         (data.builder.value() == Some("129")).then(|| (data.builder.role(), data.builder.live()))
@@ -682,15 +866,32 @@ fn record(name: &str, scene: Scene, size: (f32, f32), taps: usize, gap: usize, f
 #[test]
 #[ignore = "writes frame strips when BINGUX_FRAME_DIR is set"]
 fn frame_strips() {
-    let count = |values: &[f64]| Scene { suffix: Some(" left"), ..Scene::new(values) };
+    let count = |values: &[f64]| Scene {
+        suffix: Some(" left"),
+        ..Scene::new(values)
+    };
     record("up", count(&[129.0, 130.0]), SIZE, 1, 1, 14);
     record("down", count(&[130.0, 129.0]), SIZE, 1, 1, 14);
     record("grow", count(&[99.0, 100.0]), SIZE, 1, 1, 14);
     record("shrink", count(&[100.0, 99.0]), SIZE, 1, 1, 14);
-    record("percent", Scene { suffix: Some("%"), ..Scene::new(&[87.0, 88.0, 89.0]) }, SIZE, 2, 6, 24);
+    record(
+        "percent",
+        Scene {
+            suffix: Some("%"),
+            ..Scene::new(&[87.0, 88.0, 89.0])
+        },
+        SIZE,
+        2,
+        6,
+        24,
+    );
     record(
         "speed",
-        Scene { decimals: 1, suffix: Some(" MB/s"), ..Scene::new(&[9.9, 10.1]) },
+        Scene {
+            decimals: 1,
+            suffix: Some(" MB/s"),
+            ..Scene::new(&[9.9, 10.1])
+        },
         SIZE,
         1,
         1,
@@ -699,18 +900,43 @@ fn frame_strips() {
     record("signed", Scene::new(&[-1.0, 0.0, 1.0]), SIZE, 2, 8, 24);
     record(
         "big",
-        Scene { style: HERO, grouped: true, ..Scene::new(&[1999.0, 2000.0]) },
+        Scene {
+            style: HERO,
+            grouped: true,
+            ..Scene::new(&[1999.0, 2000.0])
+        },
         (520.0, 100.0),
         1,
         1,
         14,
     );
-    record("small", Scene { style: CAPTION, ..Scene::new(&[41.0, 42.0]) }, SIZE, 1, 1, 14);
-    record("rapid", Scene::new(&(0..=9).map(f64::from).collect::<Vec<_>>()), SIZE, 9, 2, 32);
+    record(
+        "small",
+        Scene {
+            style: CAPTION,
+            ..Scene::new(&[41.0, 42.0])
+        },
+        SIZE,
+        1,
+        1,
+        14,
+    );
+    record(
+        "rapid",
+        Scene::new(&(0..=9).map(f64::from).collect::<Vec<_>>()),
+        SIZE,
+        9,
+        2,
+        32,
+    );
     record("reversal", Scene::new(&[5.0, 6.0, 5.0]), SIZE, 2, 4, 20);
     record(
         "phone",
-        Scene { style: HERO, suffix: Some("%"), ..Scene::new(&[58.0, 59.0]) },
+        Scene {
+            style: HERO,
+            suffix: Some("%"),
+            ..Scene::new(&[58.0, 59.0])
+        },
         (390.0, 100.0),
         1,
         1,

@@ -61,7 +61,9 @@ fn pool() -> Vec<Where> {
     .iter()
     .map(|path| Where::Folder(PathBuf::from(path)))
     .collect();
-    places.push(Where::Folder(PathBuf::from(OsStr::from_bytes(b"/tmp/caf\xe9-\xff"))));
+    places.push(Where::Folder(PathBuf::from(OsStr::from_bytes(
+        b"/tmp/caf\xe9-\xff",
+    ))));
     places.push(Where::Recent);
     places
 }
@@ -69,8 +71,20 @@ fn pool() -> Vec<Where> {
 /// What a person or a command line might put in the address bar that is not
 /// a place, or is one in disguise.
 const TYPED: [&str; 14] = [
-    "", "--snapshot", "-h", "rel", ".", "..", "~", "~/x", "/a/../b", "/home//me/",
-    "/home/me/./Documents/../Documents", "/../..", "//", "/tmp/x y/",
+    "",
+    "--snapshot",
+    "-h",
+    "rel",
+    ".",
+    "..",
+    "~",
+    "~/x",
+    "/a/../b",
+    "/home//me/",
+    "/home/me/./Documents/../Documents",
+    "/../..",
+    "//",
+    "/tmp/x y/",
 ];
 
 /// The cleaned path a browser history would hold for `text`, written out
@@ -111,11 +125,16 @@ struct Reference {
 
 impl Reference {
     fn new(start: Where) -> Self {
-        Self { chain: vec![start], at: 0 }
+        Self {
+            chain: vec![start],
+            at: 0,
+        }
     }
 
     fn visit(&mut self, to: &Where) {
-        let Some(to) = reference_place(to) else { return };
+        let Some(to) = reference_place(to) else {
+            return;
+        };
         if to == self.chain[self.at] {
             return;
         }
@@ -136,7 +155,9 @@ impl Reference {
     }
 
     fn up(&mut self) {
-        let Where::Folder(path) = &self.chain[self.at] else { return };
+        let Where::Folder(path) = &self.chain[self.at] else {
+            return;
+        };
         if let Some(parent) = path.parent() {
             let parent = Where::Folder(parent.to_path_buf());
             self.visit(&parent);
@@ -161,7 +182,10 @@ fn check(model: &NavModel, reference: &Reference, what: &str) {
     // `Trail::forward` is nearest first, the reference's list runs the same way.
     assert_eq!(trail.forward, wanted.forward, "forward after {what}");
 
-    assert!(model.back_entries().len() <= HISTORY_LIMIT, "the cap, after {what}");
+    assert!(
+        model.back_entries().len() <= HISTORY_LIMIT,
+        "the cap, after {what}"
+    );
     assert!(
         model.back_entries().len() + model.forward_entries().len() <= HISTORY_LIMIT,
         "back and forward together stay under the cap, after {what}"
@@ -176,13 +200,25 @@ fn check(model: &NavModel, reference: &Reference, what: &str) {
         .chain(std::iter::once(model.current()))
         .chain(model.forward_entries().iter());
     for entry in entries {
-        assert!(ids.insert(entry.id), "entry id {} is in two places, after {what}", entry.id);
+        assert!(
+            ids.insert(entry.id),
+            "entry id {} is in two places, after {what}",
+            entry.id
+        );
         match place_of(&entry.location) {
             Where::Folder(path) => {
                 assert!(path.is_absolute(), "{path:?} is not absolute, after {what}");
                 let text = path.as_os_str().as_bytes();
-                assert!(!text.is_empty() && !text.windows(2).any(|pair| pair == b"//"), "{path:?}, after {what}");
-                assert!(!text.split(|byte| *byte == b'/').any(|part| part == b"." || part == b".."), "{path:?}, after {what}");
+                assert!(
+                    !text.is_empty() && !text.windows(2).any(|pair| pair == b"//"),
+                    "{path:?}, after {what}"
+                );
+                assert!(
+                    !text
+                        .split(|byte| *byte == b'/')
+                        .any(|part| part == b"." || part == b".."),
+                    "{path:?}, after {what}"
+                );
             }
             Where::Recent => {}
         }
@@ -190,7 +226,12 @@ fn check(model: &NavModel, reference: &Reference, what: &str) {
         // so every entry is checked once, as it arrives.
         if entry.id == model.current().id {
             let again = Location::parse(&entry.location.to_string());
-            assert_eq!(again.as_ref(), Some(&entry.location), "{} reads back, after {what}", entry.location);
+            assert_eq!(
+                again.as_ref(),
+                Some(&entry.location),
+                "{} reads back, after {what}",
+                entry.location
+            );
         }
     }
 
@@ -203,25 +244,55 @@ fn check(model: &NavModel, reference: &Reference, what: &str) {
         .map(|entry| &entry.location)
         .collect();
     for pair in chain.windows(2) {
-        assert!(!pair[0].same_place(pair[1]), "{} twice in a row, after {what}", pair[0]);
+        assert!(
+            !pair[0].same_place(pair[1]),
+            "{} twice in a row, after {what}",
+            pair[0]
+        );
     }
 
     // The buttons and their menus say what the lists hold.
-    assert_eq!(model.can_go_back(), reference.at > 0, "Back enabled, after {what}");
-    assert_eq!(model.can_forward(), reference.at + 1 < reference.chain.len(), "Forward enabled, after {what}");
+    assert_eq!(
+        model.can_go_back(),
+        reference.at > 0,
+        "Back enabled, after {what}"
+    );
+    assert_eq!(
+        model.can_forward(),
+        reference.at + 1 < reference.chain.len(),
+        "Forward enabled, after {what}"
+    );
     let back = model.back_menu();
     assert_eq!(back.len(), reference.at, "back menu length, after {what}");
     for (index, row) in back.iter().enumerate() {
         assert_eq!(row.steps, index + 1, "back menu steps, after {what}");
-        assert!(!row.title.is_empty(), "a back row has a title, after {what}");
-        assert_eq!(row.location, location_of(&reference.chain[reference.at - 1 - index]), "back row {index}, after {what}");
+        assert!(
+            !row.title.is_empty(),
+            "a back row has a title, after {what}"
+        );
+        assert_eq!(
+            row.location,
+            location_of(&reference.chain[reference.at - 1 - index]),
+            "back row {index}, after {what}"
+        );
     }
     let forward = model.forward_menu();
-    assert_eq!(forward.len(), reference.chain.len() - 1 - reference.at, "forward menu length, after {what}");
+    assert_eq!(
+        forward.len(),
+        reference.chain.len() - 1 - reference.at,
+        "forward menu length, after {what}"
+    );
     for (index, row) in forward.iter().enumerate() {
         assert_eq!(row.steps, index + 1, "forward menu steps, after {what}");
-        assert!(!row.title.is_empty(), "a forward row has a title, after {what}");
-        assert_eq!(row.location, location_of(&reference.chain[reference.at + 1 + index]), "forward row {index}, after {what}");
+        assert!(
+            !row.title.is_empty(),
+            "a forward row has a title, after {what}"
+        );
+        assert_eq!(
+            row.location,
+            location_of(&reference.chain[reference.at + 1 + index]),
+            "forward row {index}, after {what}"
+        );
     }
 }
 
@@ -232,11 +303,19 @@ fn walk(table: &Arc<RouteTable>, places: &[Where], seed: u64) -> Coverage {
     let mut reference = Reference::new(start);
     check(&model, &reference, "the start");
     // Some walks run long enough to reach the cap.
-    let steps = if seed % 50 == 0 { HISTORY_LIMIT * 6 } else { STEPS };
+    let steps = if seed % 50 == 0 {
+        HISTORY_LIMIT * 6
+    } else {
+        STEPS
+    };
     let mut seen = Coverage::default();
     for step in 0..steps {
         // Long walks mostly go somewhere new, so they reach the cap.
-        let operation = if steps > STEPS && rng.below(4) != 0 { 3 + rng.below(2) } else { rng.below(12) };
+        let operation = if steps > STEPS && rng.below(4) != 0 {
+            3 + rng.below(2)
+        } else {
+            rng.below(12)
+        };
         let was_forward = model.forward_entries().len();
         let (what, outcome) = match operation {
             0..=2 => {
@@ -275,7 +354,10 @@ fn walk(table: &Arc<RouteTable>, places: &[Where], seed: u64) -> Coverage {
                 }
                 let row = &menu[rng.below(menu.len())];
                 reference.back(row.steps);
-                (format!("back menu row {}", row.steps), model.pop_to(row.entry))
+                (
+                    format!("back menu row {}", row.steps),
+                    model.pop_to(row.entry),
+                )
             }
             _ => {
                 let menu = model.forward_menu();
@@ -284,7 +366,10 @@ fn walk(table: &Arc<RouteTable>, places: &[Where], seed: u64) -> Coverage {
                 }
                 let row = &menu[rng.below(menu.len())];
                 reference.forward(row.steps);
-                (format!("forward menu row {}", row.steps), model.forward_to(row.entry))
+                (
+                    format!("forward menu row {}", row.steps),
+                    model.forward_to(row.entry),
+                )
             }
         };
         let what = format!("step {step} ({what}) of seed {seed}");
@@ -292,12 +377,19 @@ fn walk(table: &Arc<RouteTable>, places: &[Where], seed: u64) -> Coverage {
         match operation {
             0..=6 => match outcome {
                 Outcome::Changed(_) => {
-                    assert!(model.forward_entries().is_empty(), "forward is forgotten by a move, after {what}");
+                    assert!(
+                        model.forward_entries().is_empty(),
+                        "forward is forgotten by a move, after {what}"
+                    );
                     seen.moved += 1;
                     seen.forgot_forward += usize::from(was_forward > 0);
                 }
                 _ => {
-                    assert_eq!(model.forward_entries().len(), was_forward, "a move that did nothing changed forward, after {what}");
+                    assert_eq!(
+                        model.forward_entries().len(),
+                        was_forward,
+                        "a move that did nothing changed forward, after {what}"
+                    );
                     seen.ignored += 1;
                 }
             },
@@ -338,8 +430,14 @@ fn twelve_thousand_random_histories_agree_with_a_browsers() {
         "{SEQUENCES} walks: {} moves, {} ignored, forward forgotten {} times, {} menu picks, {} steps at the cap",
         total.moved, total.ignored, total.forgot_forward, total.menu_picks, total.capped
     );
-    assert!(total.moved > 100_000 && total.ignored > 50_000, "moves and refusals both happen");
-    assert!(total.forgot_forward > 10_000 && total.menu_picks > 10_000, "forward is forgotten and menus are used");
+    assert!(
+        total.moved > 100_000 && total.ignored > 50_000,
+        "moves and refusals both happen"
+    );
+    assert!(
+        total.forgot_forward > 10_000 && total.menu_picks > 10_000,
+        "forward is forgotten and menus are used"
+    );
     assert!(total.capped > 1_000, "walks reach the cap");
 }
 
@@ -348,7 +446,11 @@ fn the_start_is_never_added_twice_whatever_it_was_asked_for() {
     let table = Arc::new(folder_table());
     for place in pool() {
         let mut model = NavModel::new(table.clone(), &location_of(&place));
-        assert_eq!(history::visit(&mut model, &place), Outcome::Unchanged, "{place:?}");
+        assert_eq!(
+            history::visit(&mut model, &place),
+            Outcome::Unchanged,
+            "{place:?}"
+        );
         assert!(model.back_entries().is_empty() && model.forward_entries().is_empty());
     }
 }

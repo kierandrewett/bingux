@@ -1,12 +1,5 @@
-use freya_core::{
-    integration::ScopeId,
-    layers::Layer,
-    prelude::*,
-};
-use torin::prelude::{
-    CursorPoint,
-    Position,
-};
+use freya_core::{integration::ScopeId, layers::Layer, prelude::*};
+use torin::prelude::{CursorPoint, Position};
 
 use crate::menu::Menu;
 

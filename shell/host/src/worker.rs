@@ -101,6 +101,11 @@ impl Worker {
     pub fn stop(&self) -> &Arc<Stop> {
         &self.stop
     }
+
+    /// Whether the thread has ended: dropping the worker then joins it at once.
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
 }
 
 impl Drop for Worker {

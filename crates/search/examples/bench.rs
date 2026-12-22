@@ -24,7 +24,10 @@ impl Rng {
     }
 }
 
-const ONSETS: &[&str] = &["b", "c", "d", "f", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "w", "br", "cl", "st", "tr", "sh", "ch"];
+const ONSETS: &[&str] = &[
+    "b", "c", "d", "f", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "w", "br", "cl",
+    "st", "tr", "sh", "ch",
+];
 const VOWELS: &[&str] = &["a", "e", "i", "o", "u", "ai", "ou", "io"];
 const CODAS: &[&str] = &["", "", "n", "r", "s", "t", "l", "x", "th", "nd"];
 
@@ -100,24 +103,52 @@ fn pct(v: &mut [u64], p: f64) -> u64 {
 
 fn main() {
     let sizes: Vec<usize> = {
-        let args: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
-        if args.is_empty() { vec![1_000, 10_000, 100_000, 1_000_000] } else { args }
+        let args: Vec<usize> = std::env::args()
+            .skip(1)
+            .filter_map(|a| a.parse().ok())
+            .collect();
+        if args.is_empty() {
+            vec![1_000, 10_000, 100_000, 1_000_000]
+        } else {
+            args
+        }
     };
     println!(
         "{:>9} {:>8} {:>7} {:>7} | {:<22} {:>8} {:>8} | {:>8} {:>8} {:>8}",
-        "docs", "build s", "est MiB", "rss MiB", "query", "cpu p50", "cpu p99", "wall p50", "wall p99", "wall max"
+        "docs",
+        "build s",
+        "est MiB",
+        "rss MiB",
+        "query",
+        "cpu p50",
+        "cpu p99",
+        "wall p50",
+        "wall p99",
+        "wall max"
     );
     for &n in &sizes {
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ n as u64);
         let vocab = vocabulary((n / 2).clamp(500, 400_000), &mut rng);
         let zipf = Zipf::new(vocab.len());
-        let cats = ["Network", "Sound", "Display", "Power", "Users", "Apps", "Devices", "Keyboard", "Mouse", "Time"];
+        let cats = [
+            "Network", "Sound", "Display", "Power", "Users", "Apps", "Devices", "Keyboard",
+            "Mouse", "Time",
+        ];
         let rss0 = rss_kib();
         let schema = Schema::new()
             .searchable("title", 10.0)
             .searchable("keywords", 5.0)
             .filterable(["category"]);
-        let idx = Index::with_limits("bench", schema, Limits { max_documents: 4_000_000, max_index_bytes: 8 << 30, ..Limits::default() }).unwrap();
+        let idx = Index::with_limits(
+            "bench",
+            schema,
+            Limits {
+                max_documents: 4_000_000,
+                max_index_bytes: 8 << 30,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
         let mut words_of: Vec<Vec<usize>> = Vec::with_capacity(n.min(200_000));
         let t = Instant::now();
         let make_doc = |i: usize, rng: &mut Rng, keep: &mut Vec<Vec<usize>>| -> Document {
@@ -167,9 +198,13 @@ fn main() {
             let p99 = pct(&mut lat, 0.99);
             let c50 = pct(&mut cpu, 0.5);
             let c99 = pct(&mut cpu, 0.99);
-            println!("{n:>9} {build:>8.2} {est:>7} {rss:>7} | {label:<22} {c50:>6}µs {c99:>6}µs | {p50:>6}µs {p99:>6}µs {max:>6}µs");
+            println!(
+                "{n:>9} {build:>8.2} {est:>7} {rss:>7} | {label:<22} {c50:>6}µs {c99:>6}µs | {p50:>6}µs {p99:>6}µs {max:>6}µs"
+            );
         };
-        let pick = |rng: &mut Rng, words_of: &[Vec<usize>]| -> Vec<usize> { words_of[rng.below(words_of.len())].clone() };
+        let pick = |rng: &mut Rng, words_of: &[Vec<usize>]| -> Vec<usize> {
+            words_of[rng.below(words_of.len())].clone()
+        };
         let wo = &words_of;
         let v = &vocab;
         bench("single word", &mut |r| {
@@ -200,7 +235,11 @@ fn main() {
         });
         // Words that occur in at most ~0.1% of the documents: what a person
         // typing something specific looks for.
-        let rare: Vec<&Vec<usize>> = words_of.iter().filter(|d| d.len() >= 2 && d.iter().all(|&w| w > vocab.len() / 20)).take(5000).collect();
+        let rare: Vec<&Vec<usize>> = words_of
+            .iter()
+            .filter(|d| d.len() >= 2 && d.iter().all(|&w| w > vocab.len() / 20))
+            .take(5000)
+            .collect();
         if !rare.is_empty() {
             bench("two rare words, typed", &mut |r| {
                 let d = rare[r.below(rare.len())];
@@ -210,18 +249,27 @@ fn main() {
         }
         bench("three words, typed", &mut |r| {
             let d = pick(r, wo);
-            let (b, c) = (d.get(1).copied().unwrap_or(d[0]), d.get(2).copied().unwrap_or(d[0]));
+            let (b, c) = (
+                d.get(1).copied().unwrap_or(d[0]),
+                d.get(2).copied().unwrap_or(d[0]),
+            );
             let last: String = v[c].chars().take(2).collect();
             Search::new(&format!("{} {} {}", v[d[0]], v[b], last)).limit(8)
         });
         bench("filtered word", &mut |r| {
             let d = pick(r, wo);
-            Search::new(&format!("{} ", v[d[0]])).filter("category = Network").limit(8)
+            Search::new(&format!("{} ", v[d[0]]))
+                .filter("category = Network")
+                .limit(8)
         });
-        bench("filter only (match all)", &mut |_| Search::new("").filter("category = Sound").limit(8));
+        bench("filter only (match all)", &mut |_| {
+            Search::new("").filter("category = Sound").limit(8)
+        });
         bench("single + facet", &mut |r| {
             let d = pick(r, wo);
-            Search::new(&format!("{} ", v[d[0]])).facet("category").limit(8)
+            Search::new(&format!("{} ", v[d[0]]))
+                .facet("category")
+                .limit(8)
         });
         println!();
         drop(idx);

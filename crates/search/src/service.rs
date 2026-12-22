@@ -123,7 +123,10 @@ impl SearchService {
     /// unsubscribes.
     pub fn watch(&self) -> Receiver<Change> {
         let (tx, rx) = channel();
-        self.watchers.lock().unwrap_or_else(|e| e.into_inner()).push(tx);
+        self.watchers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(tx);
         rx
     }
 
@@ -190,14 +193,21 @@ impl SearchService {
                     }
                     all.extend(r.hits);
                     for (name, agg) in r.aggregations {
-                        merge_agg(merged.aggregations.entry(name).or_insert(Aggregation {
-                            buckets: Vec::new(),
-                            sum_other_doc_count: 0,
-                        }), agg);
+                        merge_agg(
+                            merged.aggregations.entry(name).or_insert(Aggregation {
+                                buckets: Vec::new(),
+                                sum_other_doc_count: 0,
+                            }),
+                            agg,
+                        );
                     }
                 }
                 all.sort_by(|a, b| b.score.total_cmp(&a.score));
-                merged.hits = all.into_iter().skip(search.from).take(search.size).collect();
+                merged.hits = all
+                    .into_iter()
+                    .skip(search.from)
+                    .take(search.size)
+                    .collect();
                 merged.max_score = merged.hits.first().map(|h| h.score);
                 merged.took_us = started.elapsed().as_micros() as u64;
                 Ok(merged)

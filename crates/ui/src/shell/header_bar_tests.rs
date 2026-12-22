@@ -55,7 +55,15 @@ impl Component for Host {
         if self.0.slot {
             bar = bar.title_slot(
                 rect()
-                    .tw(&tokens, &[flex_row(), items(Align::Center), justify(Align::Between), w_full()])
+                    .tw(
+                        &tokens,
+                        &[
+                            flex_row(),
+                            items(Align::Center),
+                            justify(Align::Between),
+                            w_full(),
+                        ],
+                    )
                     .child(BODY.in_ink(Ink::Text).label(&tokens, "Left").max_lines(1))
                     .child(BODY.in_ink(Ink::Text).label(&tokens, "Right").max_lines(1)),
             );
@@ -93,14 +101,20 @@ fn measure(case: Case, width: f32) -> Measured {
             .into_iter()
             .next()
     };
-    let bar = by_class(&mut shot, "HeaderBar").into_iter().next().expect("the header bar");
+    let bar = by_class(&mut shot, "HeaderBar")
+        .into_iter()
+        .next()
+        .expect("the header bar");
     // The close button is the right-most icon button.
     let close = by_class(&mut shot, "IconButton")
         .into_iter()
         .max_by(|a, b| a.max_x().total_cmp(&b.max_x()))
         .expect("the close button");
-    let first = by_text(&mut shot, if case.slot { "Left" } else { "Properties" }).expect("the title");
-    let last = case.slot.then(|| by_text(&mut shot, "Right").expect("the right label"));
+    let first =
+        by_text(&mut shot, if case.slot { "Left" } else { "Properties" }).expect("the title");
+    let last = case
+        .slot
+        .then(|| by_text(&mut shot, "Right").expect("the right label"));
     Measured {
         bar,
         close,
@@ -112,10 +126,22 @@ fn measure(case: Case, width: f32) -> Measured {
 }
 
 const CASES: [Case; 4] = [
-    Case { slot: false, leading: false },
-    Case { slot: false, leading: true },
-    Case { slot: true, leading: false },
-    Case { slot: true, leading: true },
+    Case {
+        slot: false,
+        leading: false,
+    },
+    Case {
+        slot: false,
+        leading: true,
+    },
+    Case {
+        slot: true,
+        leading: false,
+    },
+    Case {
+        slot: true,
+        leading: true,
+    },
 ];
 
 #[test]
@@ -123,7 +149,10 @@ fn the_close_button_keeps_the_right_inset_of_every_header() {
     for width in [520.0, 390.0] {
         for case in CASES {
             let m = measure(case, width);
-            let label = format!("width {width}, slot {}, leading {}", case.slot, case.leading);
+            let label = format!(
+                "width {width}, slot {}, leading {}",
+                case.slot, case.leading
+            );
             assert!(
                 (m.bar.max_x() - m.close.max_x() - m.right_inset).abs() < 0.5,
                 "{label}: the close button ends {} from the bar's right edge, not {}",
@@ -138,7 +167,13 @@ fn the_close_button_keeps_the_right_inset_of_every_header() {
 fn a_plain_title_is_centred_on_the_bar() {
     for width in [520.0, 390.0] {
         for leading in [false, true] {
-            let m = measure(Case { slot: false, leading }, width);
+            let m = measure(
+                Case {
+                    slot: false,
+                    leading,
+                },
+                width,
+            );
             let bar_centre = (m.bar.min_x() + m.bar.max_x()) / 2.0;
             let title_centre = (m.first.min_x() + m.first.max_x()) / 2.0;
             assert!(
@@ -153,7 +188,13 @@ fn a_plain_title_is_centred_on_the_bar() {
 fn a_title_slot_has_the_same_room_on_both_sides_and_clears_the_controls() {
     for width in [520.0, 390.0] {
         for leading in [false, true] {
-            let m = measure(Case { slot: true, leading }, width);
+            let m = measure(
+                Case {
+                    slot: true,
+                    leading,
+                },
+                width,
+            );
             let right = m.last.expect("the right label");
             let case = format!("width {width}, leading {leading}");
             assert!(

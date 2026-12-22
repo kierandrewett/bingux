@@ -25,15 +25,17 @@
 //! Performance tab read it.
 
 mod boundary;
-#[cfg(all(test, feature = "testing"))]
-mod tests;
 mod log;
 mod relaunch;
+#[cfg(all(test, feature = "testing"))]
+mod tests;
 
 use std::sync::Once;
 
 pub use boundary::{ErrorBoundary, Look, error_boundary, error_boundary_with};
-pub use log::{ErrorRecord, clear_errors, display_path, error_count, recent_errors, report_text, short_name};
+pub use log::{
+    ErrorRecord, clear_errors, display_path, error_count, recent_errors, report_text, short_name,
+};
 
 pub(crate) use boundary::window_boundary;
 pub(crate) use relaunch::note_location;

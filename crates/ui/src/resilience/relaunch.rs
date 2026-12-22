@@ -75,7 +75,10 @@ unsafe impl Sync for Plan {}
 static PLAN: OnceLock<Plan> = OnceLock::new();
 
 fn monotonic_secs() -> i64 {
-    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     // SAFETY: `now` is a valid timespec; `clock_gettime` is async-signal-safe.
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
     now.tv_sec
@@ -101,7 +104,9 @@ fn allowed() -> bool {
 /// handler.
 pub(crate) fn install() {
     let relaunched = std::env::var_os(RELAUNCHED).is_some();
-    let reason = std::env::var(RESTARTED).ok().filter(|reason| !reason.is_empty());
+    let reason = std::env::var(RESTARTED)
+        .ok()
+        .filter(|reason| !reason.is_empty());
     // SAFETY: called from `Application::run` before any other thread starts, so
     // nothing reads the environment concurrently.
     unsafe {
@@ -211,7 +216,10 @@ pub(crate) fn relaunch(failure: &Failure) -> bool {
         eprintln!("[bingux] not relaunching: this copy started less than a minute ago");
         return false;
     }
-    let reason = format!("the app restarted after: {}", failure.message.lines().next().unwrap_or(""));
+    let reason = format!(
+        "the app restarted after: {}",
+        failure.message.lines().next().unwrap_or("")
+    );
     eprintln!("[bingux] unrecoverable ({}); relaunching", failure.message);
     let Ok(exe) = std::env::current_exe() else {
         return false;
@@ -253,7 +261,8 @@ extern "C" fn on_abort(_signal: libc::c_int) {
         libc::sigemptyset(&mut set);
         libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
         let length = URI_LEN.load(Ordering::Acquire);
-        let mut argv: [*const c_char; 3] = [plan.argv0.as_ptr(), std::ptr::null(), std::ptr::null()];
+        let mut argv: [*const c_char; 3] =
+            [plan.argv0.as_ptr(), std::ptr::null(), std::ptr::null()];
         if length > 0 {
             argv[1] = URI_BUFFER.0.get() as *const c_char;
         }

@@ -6,8 +6,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use freya::prelude::*;
 use crate::component::ComponentName;
+use freya::prelude::*;
 
 use crate::controls::button::action_button;
 use crate::icons::{self, Icon};
@@ -53,24 +53,27 @@ fn row(tokens: &crate::theme::Tokens, record: &ErrorRecord) -> Element {
     rect()
         .component("ErrorRecord")
         .tw(tokens, &[w_full(), flex_col(), px(GUTTER), py(S3), gap(S1)])
-        .child(
-            EMPHASIS.in_ink(Ink::Danger).label(
-                tokens,
-                format!(
-                    "{} · {}{} · {}",
-                    record.kind.label(),
-                    record.component,
-                    repeats,
-                    age(record.at)
-                ),
+        .child(EMPHASIS.in_ink(Ink::Danger).label(
+            tokens,
+            format!(
+                "{} · {}{} · {}",
+                record.kind.label(),
+                record.component,
+                repeats,
+                age(record.at)
             ),
-        )
+        ))
         .child(
             BODY.in_ink(Ink::Text)
-                .paragraph(tokens, record.message.lines().next().unwrap_or("").to_string())
+                .paragraph(
+                    tokens,
+                    record.message.lines().next().unwrap_or("").to_string(),
+                )
                 .max_lines(3),
         )
-        .maybe_child((!place.is_empty()).then(|| CAPTION.in_ink(Ink::Muted).paragraph(tokens, place)))
+        .maybe_child(
+            (!place.is_empty()).then(|| CAPTION.in_ink(Ink::Muted).paragraph(tokens, place)),
+        )
         .into()
 }
 
@@ -87,7 +90,14 @@ impl Component for ErrorsCard {
         let header = rect()
             .tw(
                 &tokens,
-                &[w_full(), flex_row(), items(Align::Center), gap(S3), px(GUTTER), py(S3)],
+                &[
+                    w_full(),
+                    flex_row(),
+                    items(Align::Center),
+                    gap(S3),
+                    px(GUTTER),
+                    py(S3),
+                ],
             )
             .child(icons::icon(
                 Icon::DialogError,

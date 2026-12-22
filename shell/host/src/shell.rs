@@ -2243,11 +2243,9 @@ impl<S: Stage> Shell<S> {
         );
         if old != (clip.x, clip.y) {
             let _ = self.stage.set(frame, "x", Val::Num(rect.x - clip.x));
-            let _ = self.stage.set(
-                frame,
-                "y",
-                Val::Num(rect.y - clip.y - PIVOT_BAND / 2.0),
-            );
+            let _ = self
+                .stage
+                .set(frame, "y", Val::Num(rect.y - clip.y - PIVOT_BAND / 2.0));
         }
     }
 

@@ -34,7 +34,13 @@ struct Scene {
 impl Component for Scene {
     fn render(&self) -> impl IntoElement {
         let reduced = self.reduced;
-        let shared = use_hook(move || SharedTokens(State::create(Tokens::new("blue", Scheme::PreferDark, reduced))));
+        let shared = use_hook(move || {
+            SharedTokens(State::create(Tokens::new(
+                "blue",
+                Scheme::PreferDark,
+                reduced,
+            )))
+        });
         use_provide_root_context(move || shared);
         let tokens = *shared.0.read();
         let start = self.start_on;
@@ -88,7 +94,8 @@ impl Crop {
     fn of(shot: &mut Snapshot, area: Area) -> Crop {
         let png = shot.runner().render();
         let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
-        let mut surface = raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
+        let mut surface =
+            raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
         surface.canvas().draw_image(&image, (0, 0), None);
         let info = surface.canvas().image_info();
         let row = info.min_row_bytes();
@@ -127,7 +134,10 @@ fn strip(shot: &mut Snapshot, area: Area, frames: usize) -> Vec<Crop> {
 
 #[test]
 fn the_name_and_box_flip_with_the_state_and_the_box_never_moves() {
-    let mut shot = shot(Scene { reduced: false, start_on: false });
+    let mut shot = shot(Scene {
+        reduced: false,
+        start_on: false,
+    });
     let (rest, name) = button(&mut shot);
     assert_eq!(name, "Refresh (F5)");
     flip(&mut shot);
@@ -135,7 +145,10 @@ fn the_name_and_box_flip_with_the_state_and_the_box_never_moves() {
         frame(&mut shot);
         let (area, name) = button(&mut shot);
         assert_eq!(area, rest, "the button keeps its box through the morph");
-        assert_eq!(name, "Stop (Esc)", "the name changes with the state, not with the motion");
+        assert_eq!(
+            name, "Stop (Esc)",
+            "the name changes with the state, not with the motion"
+        );
     }
     flip(&mut shot);
     for _ in 0..FRAMES {
@@ -148,7 +161,10 @@ fn the_name_and_box_flip_with_the_state_and_the_box_never_moves() {
 
 #[test]
 fn the_icon_moves_from_reload_to_stop_one_frame_at_a_time() {
-    let mut shot = shot(Scene { reduced: false, start_on: false });
+    let mut shot = shot(Scene {
+        reduced: false,
+        start_on: false,
+    });
     let (area, _) = button(&mut shot);
     let reload = Crop::of(&mut shot, area);
     flip(&mut shot);
@@ -160,15 +176,28 @@ fn the_icon_moves_from_reload_to_stop_one_frame_at_a_time() {
     let slack = total * 0.03;
     let from_reload: Vec<f64> = frames.iter().map(|crop| crop.distance(&reload)).collect();
     let to_stop: Vec<f64> = frames.iter().map(|crop| crop.distance(&stop)).collect();
-    assert!(from_reload.windows(2).all(|pair| pair[1] >= pair[0] - slack), "away from reload: {from_reload:?}");
-    assert!(to_stop.windows(2).all(|pair| pair[1] <= pair[0] + slack), "towards stop: {to_stop:?}");
+    assert!(
+        from_reload
+            .windows(2)
+            .all(|pair| pair[1] >= pair[0] - slack),
+        "away from reload: {from_reload:?}"
+    );
+    assert!(
+        to_stop.windows(2).all(|pair| pair[1] <= pair[0] + slack),
+        "towards stop: {to_stop:?}"
+    );
     // It really is a motion: some frame is neither glyph, and it does not
     // arrive in one frame.
     assert!(
-        frames.iter().any(|crop| crop.distance(&reload) > total * 0.2 && crop.distance(&stop) > total * 0.2),
+        frames
+            .iter()
+            .any(|crop| crop.distance(&reload) > total * 0.2 && crop.distance(&stop) > total * 0.2),
         "a frame in between: {from_reload:?}"
     );
-    assert!(frames[0].distance(&stop) > total * 0.3, "the first frame is not there yet");
+    assert!(
+        frames[0].distance(&stop) > total * 0.3,
+        "the first frame is not there yet"
+    );
     // Settled: the same picture two frames later.
     frame(&mut shot);
     assert!(Crop::of(&mut shot, area).distance(&stop) < total * 0.01);
@@ -176,13 +205,22 @@ fn the_icon_moves_from_reload_to_stop_one_frame_at_a_time() {
     flip(&mut shot);
     let back = strip(&mut shot, area, FRAMES);
     let to_reload: Vec<f64> = back.iter().map(|crop| crop.distance(&reload)).collect();
-    assert!(to_reload.windows(2).all(|pair| pair[1] <= pair[0] + slack), "towards reload: {to_reload:?}");
-    assert!(*to_reload.last().unwrap() < total * 0.01, "back to the reload glyph: {to_reload:?}");
+    assert!(
+        to_reload.windows(2).all(|pair| pair[1] <= pair[0] + slack),
+        "towards reload: {to_reload:?}"
+    );
+    assert!(
+        *to_reload.last().unwrap() < total * 0.01,
+        "back to the reload glyph: {to_reload:?}"
+    );
 }
 
 #[test]
 fn a_flip_half_way_goes_back_from_where_the_icon_is() {
-    let mut shot = shot(Scene { reduced: false, start_on: false });
+    let mut shot = shot(Scene {
+        reduced: false,
+        start_on: false,
+    });
     let (area, _) = button(&mut shot);
     let reload = Crop::of(&mut shot, area);
     // Both ends, from one full trip there and back.
@@ -195,23 +233,38 @@ fn a_flip_half_way_goes_back_from_where_the_icon_is() {
     flip(&mut shot);
     let out = strip(&mut shot, area, 5);
     let turned_at = out.last().unwrap().distance(&reload);
-    assert!(turned_at > total * 0.2 && turned_at < total * 0.95, "half way: {turned_at} of {total}");
+    assert!(
+        turned_at > total * 0.2 && turned_at < total * 0.95,
+        "half way: {turned_at} of {total}"
+    );
     flip(&mut shot);
     let back = strip(&mut shot, area, FRAMES);
     // The first frame back continues from where it was: the picture moves a
     // frame's worth, it does not jump to either end.
     let step = back[0].distance(out.last().unwrap());
-    assert!(step < total * 0.45, "continuous at the turn: {step} of {total}");
-    assert!(back[0].distance(&reload) > total * 0.02, "no snap to the start");
+    assert!(
+        step < total * 0.45,
+        "continuous at the turn: {step} of {total}"
+    );
+    assert!(
+        back[0].distance(&reload) > total * 0.02,
+        "no snap to the start"
+    );
     let to_reload: Vec<f64> = back.iter().map(|crop| crop.distance(&reload)).collect();
     let slack = total * 0.03;
-    assert!(to_reload.windows(2).all(|pair| pair[1] <= pair[0] + slack), "and on to reload: {to_reload:?}");
+    assert!(
+        to_reload.windows(2).all(|pair| pair[1] <= pair[0] + slack),
+        "and on to reload: {to_reload:?}"
+    );
     assert!(*to_reload.last().unwrap() < total * 0.01);
 }
 
 #[test]
 fn reduced_motion_swaps_at_once() {
-    let mut shot = shot(Scene { reduced: true, start_on: false });
+    let mut shot = shot(Scene {
+        reduced: true,
+        start_on: false,
+    });
     let (area, _) = button(&mut shot);
     let reload = Crop::of(&mut shot, area);
     flip(&mut shot);
@@ -219,15 +272,24 @@ fn reduced_motion_swaps_at_once() {
     let total = reload.distance(frames.last().unwrap());
     assert!(total > 1500.0);
     for crop in &frames {
-        assert!(crop.distance(frames.last().unwrap()) < total * 0.01, "every frame after the flip is the stop glyph");
+        assert!(
+            crop.distance(frames.last().unwrap()) < total * 0.01,
+            "every frame after the flip is the stop glyph"
+        );
     }
 }
 
 #[test]
 fn the_hover_fill_and_the_box_hold_through_the_morph() {
-    let mut shot = shot(Scene { reduced: false, start_on: false });
+    let mut shot = shot(Scene {
+        reduced: false,
+        start_on: false,
+    });
     let (area, _) = button(&mut shot);
-    let (x, y) = (area.min_x() + area.width() / 2.0, area.min_y() + area.height() / 2.0);
+    let (x, y) = (
+        area.min_x() + area.width() / 2.0,
+        area.min_y() + area.height() / 2.0,
+    );
     shot.hover(x, y);
     frame(&mut shot);
     let before = shot.icon_buttons()[0].fill;
@@ -237,18 +299,27 @@ fn the_hover_fill_and_the_box_hold_through_the_morph() {
         frame(&mut shot);
         let look = &shot.icon_buttons()[0];
         assert_eq!(look.area, area);
-        assert_eq!(look.fill, before, "hover state is the button's, not the glyph's");
+        assert_eq!(
+            look.fill, before,
+            "hover state is the button's, not the glyph's"
+        );
     }
 }
 
 #[test]
 fn a_button_that_mounts_on_does_not_animate() {
-    let mut shot = shot(Scene { reduced: false, start_on: true });
+    let mut shot = shot(Scene {
+        reduced: false,
+        start_on: true,
+    });
     let (area, name) = button(&mut shot);
     assert_eq!(name, "Stop (Esc)");
     let first = Crop::of(&mut shot, area);
     frame(&mut shot);
-    assert!(Crop::of(&mut shot, area).distance(&first) < 50.0, "already at the stop glyph");
+    assert!(
+        Crop::of(&mut shot, area).distance(&first) < 50.0,
+        "already at the stop glyph"
+    );
 }
 
 /// Mount the scene at 6x, and save `frames` frames of 16 ms; the button is
@@ -259,7 +330,13 @@ fn record(name: &str, flips: &[usize], frames: usize, hover: bool) {
         return;
     };
     let mut shot = Snapshot::with_scale(
-        || Scene { reduced: false, start_on: false }.into(),
+        || {
+            Scene {
+                reduced: false,
+                start_on: false,
+            }
+            .into()
+        },
         SIZE,
         6.0,
     );
@@ -268,7 +345,10 @@ fn record(name: &str, flips: &[usize], frames: usize, hover: bool) {
     if hover {
         // The runner's pointer units are physical pixels at this scale.
         let (area, _) = button(&mut shot);
-        shot.hover(area.min_x() + area.width() / 2.0, area.min_y() + area.height() / 2.0);
+        shot.hover(
+            area.min_x() + area.width() / 2.0,
+            area.min_y() + area.height() / 2.0,
+        );
         frame(&mut shot);
     }
     shot.save(dir.join(format!("{name}-00.png")));

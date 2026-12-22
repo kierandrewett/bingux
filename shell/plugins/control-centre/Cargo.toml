@@ -1,6 +1,6 @@
 [package]
 name = "bingux-shell-control-centre"
-description = "The Control Centre of the Bingux shell: quick settings, media, and the network, Bluetooth, sound, VPN, power and session pages, as a Gnoblin program plugin."
+description = "The Control Centre of the Bingux shell: quick settings, media, and the network, Bluetooth, sound, VPN, power and session pages, as a native Gnoblin plugin."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,10 +10,7 @@ publish = false
 [lib]
 name = "bingux_shell_control_centre"
 path = "src/lib.rs"
-
-[[bin]]
-name = "bingux-shell-control-centre"
-path = "src/main.rs"
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bingux-shell-host = { path = "../../host", features = ["embed"] }

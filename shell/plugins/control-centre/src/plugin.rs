@@ -8,15 +8,12 @@ use std::cell::{Cell, RefCell};
 use std::process::{Child, Command, Stdio};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use bingux_shell_host::embed::EmbedContent;
+use bingux_shell_host::embed::{EmbedContent, menu_look};
 use bingux_shell_host::{
-    Attach, Band, Blur, Border, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input,
-    Look, Motion, Nid, Placeholder, PopupId, PopupMotion, PopupSpec, Rect, Rgba, Size, SurfaceSpec,
-    Waker,
+    Attach, Band, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input, Motion, Nid,
+    Placeholder, PopupId, PopupMotion, PopupSpec, Rect, Rgba, Size, Stop, SurfaceSpec, Waker,
 };
 use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::Appearance;
@@ -24,57 +21,35 @@ use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::{DeskPaint, Paint, Tw, bg, clip};
 use gnoblin::services::Val;
-use gnoblin::{Gnoblin, Host, LogLevel};
+use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
 
 use crate::events::{self, Action};
 use crate::model::{Hub, Model, Page, SessionAction};
 use crate::placement;
 use crate::prefs;
-use crate::sources::{self, Services};
+use crate::sources::{self, Services, Sources};
 use crate::ui::{Actions, Ctx, MediaAction, Root};
-use crate::work::{self, Queue};
+use crate::work::{self, Change, Tx};
 
-/// How often the plugin looks at what the workers answered and at its timers.
-const TICK_MS: u32 = 50;
 /// How often the network link is read (`SystemIndicators.qml:171`).
 const LINK_EVERY: Duration = Duration::from_secs(5);
+/// How often the card looks at its timers while it is open: the optional tiles' services (`tick`, 4 s), the network page (`Timer`,
+/// 10 s) and the media position (1 s) are read on multiples of it.
+const POLL_MS: u32 = 1000;
 /// How often the optional tiles' services are read while the card is open (`tick`, 4 s).
 const CONTROLS_EVERY: Duration = Duration::from_secs(4);
 /// How often the network page reads again while it is open (`Timer`, 10 s).
 const NETWORK_EVERY: Duration = Duration::from_secs(10);
 /// How often the media position is read while the card is open and something plays.
 const MEDIA_EVERY: Duration = Duration::from_secs(1);
+/// How often a session action looks at its clock: it fades the screen to black over 300 ms and waits 50 ms.
+const SESSION_STEP_MS: u32 = 50;
 /// The black overlay of a session action fades in over 300 ms, waits 50 ms and asks (`SessionPower.qml:93-125`).
 const FADE_OUT: Duration = Duration::from_millis(300);
 const FADE_PAUSE: Duration = Duration::from_millis(50);
 /// How long the overlay waits for the session to end before it gives up, and after a suspend.
 const RECOVER: Duration = Duration::from_secs(10);
 const RECOVER_AFTER_SUSPEND: Duration = Duration::from_millis(1500);
-
-/// The look of the card (`ShellPopup.qml`, `PanelOutline.qml`): radius 20, a 1 px outline inside the edge, a 1 px black stroke
-/// outside it, and the blur behind. There is no shadow of the card's own: the QML draws none for the Control Centre.
-pub fn card_look(flat: bool) -> Look {
-    Look {
-        radius: 20.0,
-        background: None,
-        shadows: Vec::new(),
-        borders: vec![
-            Border {
-                width: 1.0,
-                offset: 0.0,
-                colour: Rgba::new(80, 80, 80, 191),
-                inset: true,
-            },
-            Border {
-                width: 1.0,
-                offset: 0.0,
-                colour: Rgba::new(0, 0, 0, 128),
-                inset: false,
-            },
-        ],
-        blur: (!flat).then(Blur::default),
-    }
-}
 
 /// The scale the card opens from, about the middle of its top edge (`Theme.popupInitialScale`).
 pub const OPEN_SCALE: f64 = 0.9;
@@ -140,7 +115,7 @@ pub struct Plugin {
     host: Option<Host>,
     hub: Hub,
     model: Model,
-    queue: Queue,
+    tx: Tx,
     services: RefCell<Services>,
     handle: RefCell<Option<Handle>>,
     flat: Cell<bool>,
@@ -150,18 +125,20 @@ pub struct Plugin {
     state_dir: std::path::PathBuf,
     prefs_configured: Cell<bool>,
     awake: RefCell<Option<Child>>,
-    scan: RefCell<Option<Arc<AtomicBool>>>,
+    scan: RefCell<Option<Arc<Stop>>>,
     /// The black overlay of each output: the node a motion is played on and the node that sits in the band.
     fades: RefCell<Vec<(Nid, Nid)>>,
     run: RefCell<Option<Run>>,
-    outcome: (Sender<bool>, Receiver<bool>),
     last: RefCell<Timers>,
+    /// The timer that reads the open card's services again: alive while the card is open.
+    poll: RefCell<Option<Subscription>>,
+    /// What the sources keep subscribed to the compositor's services.
+    sources: RefCell<Option<Sources>>,
     ctx: RefCell<Option<Ctx>>,
 }
 
 #[derive(Default)]
 struct Timers {
-    link: Option<Instant>,
     controls: Option<Instant>,
     network: Option<Instant>,
     media: Option<Instant>,
@@ -179,11 +156,12 @@ fn due(slot: &mut Option<Instant>, every: Duration, now: Instant) -> bool {
 impl Plugin {
     pub fn new(host: Option<Host>, hub: Hub, state_dir: std::path::PathBuf) -> Rc<Self> {
         let measured = Rc::new(Cell::new(0.0_f32));
+        let tx = Tx::new(host.as_ref().map(Host::poster));
         let plugin = Rc::new(Self {
             host,
             model: hub.model,
             hub,
-            queue: Queue::new(),
+            tx,
             services: RefCell::default(),
             handle: RefCell::default(),
             flat: Cell::new(false),
@@ -196,8 +174,9 @@ impl Plugin {
             scan: RefCell::default(),
             fades: RefCell::default(),
             run: RefCell::default(),
-            outcome: channel(),
             last: RefCell::default(),
+            poll: RefCell::default(),
+            sources: RefCell::default(),
             ctx: RefCell::default(),
         });
         *plugin.me.borrow_mut() = Rc::downgrade(&plugin);
@@ -210,8 +189,9 @@ impl Plugin {
         plugin
     }
 
-    pub fn set_services(&self, services: Services) {
-        *self.services.borrow_mut() = services;
+    pub fn set_services(&self, started: Sources) {
+        *self.services.borrow_mut() = started.services.clone();
+        *self.sources.borrow_mut() = Some(started);
     }
 
     /// Reads the preferences into the model.
@@ -348,21 +328,42 @@ impl Plugin {
         let ctx = self.ctx();
         let measured = Rc::clone(&self.measured);
         measured.set(0.0);
-        let appearance = {
-            let mut appearance = Appearance::default();
-            appearance.reduced_motion |= self.flat.get();
-            appearance
-        };
         let flat = self.flat.get();
-        // `Theme.reducedMotion` is on for the preference and for the software renderer: the card then appears and goes at once.
-        let animated = !appearance.reduced_motion;
+        let caps = handle.caps();
         let me = self.me.borrow().clone();
         let build_me = me.clone();
         let id = handle.open_popup_with(move || {
             let plugin = build_me.upgrade()?;
+            let root_ctx = ctx.clone();
+            let mut inner = EmbedContent::new(
+                move || {
+                    // A renderer that cannot blur draws the flat palette (`Theme.softwareRendering`): opaque surfaces.
+                    let card = Card {
+                        ctx: root_ctx.clone(),
+                    };
+                    if flat {
+                        flat_desktop_scope(card).into_element()
+                    } else {
+                        desktop_scope(card).into_element()
+                    }
+                },
+                (rect.width as f32, rect.height as f32),
+                1.0,
+                Appearance::default(),
+            );
+            // `Theme.reducedMotion` is on for the preference and for the software renderer: the card then appears and goes at
+            // once. The root keeps the scheme and accent it follows; only its motion changes.
+            if flat {
+                inner.set_reduced_motion(true);
+            }
+            let animated = inner
+                .appearance()
+                .is_some_and(|appearance| !appearance.reduced_motion);
+            // The card's corners and outlines are a function of the appearance: the content keeps its node in them.
+            inner.follow_look(menu_look);
             let mut spec = PopupSpec::new("bingux-controls", rect, (rect.width, rect.height));
             spec.rect = Some(rect);
-            spec.look = card_look(flat);
+            spec.look = inner.look(&caps);
             if animated {
                 spec.motion = Some(card_motion());
                 spec.zoom_from = Some(OPEN_SCALE);
@@ -377,24 +378,8 @@ impl Plugin {
                         plugin.gone();
                     }
                 })),
+                ..Hooks::default()
             };
-            let root_ctx = ctx.clone();
-            let inner = EmbedContent::new(
-                move || {
-                    // A renderer that cannot blur draws the flat palette (`Theme.softwareRendering`): opaque surfaces.
-                    let card = Card {
-                        ctx: root_ctx.clone(),
-                    };
-                    if flat {
-                        flat_desktop_scope(card).into_element()
-                    } else {
-                        desktop_scope(card).into_element()
-                    }
-                },
-                (rect.width as f32, rect.height as f32),
-                1.0,
-                appearance.clone(),
-            );
             let keys = Rc::downgrade(&plugin);
             let sizes = Rc::downgrade(&plugin);
             Some((
@@ -431,19 +416,32 @@ impl Plugin {
         self.emit(events::OPENED);
     }
 
-    /// The card is up: the services behind it are read at once.
-    fn entered(&self) {
-        let tx = self.queue.sender();
+    /// The card is up: the services behind it are read at once, and again on a timer while it stays up.
+    fn entered(self: &Rc<Self>) {
+        let tx = self.tx.clone();
         work::read_controls(&tx);
         work::read_link(&tx);
         work::read_account(&tx);
         let mut last = self.last.borrow_mut();
         last.controls = Some(Instant::now());
-        last.link = Some(Instant::now());
         last.media = Some(Instant::now());
         last.network = None;
         drop(last);
         self.read_media();
+        if let Some(host) = &self.host {
+            let me = Rc::downgrade(self);
+            match host.every(POLL_MS, move |_| {
+                if let Some(plugin) = me.upgrade() {
+                    plugin.poll();
+                }
+            }) {
+                Ok(timer) => *self.poll.borrow_mut() = Some(timer),
+                Err(error) => host.log_at(
+                    LogLevel::Warn,
+                    &format!("control-centre: the card's timer could not be started: {error}"),
+                ),
+            }
+        }
     }
 
     fn read_media(&self) {
@@ -594,6 +592,9 @@ impl Plugin {
     }
 
     fn left(&self) {
+        if let Some(timer) = self.poll.borrow_mut().take() {
+            let _ = timer.unsubscribe();
+        }
         self.stop_scan();
         self.hub.view(|view| {
             let session = std::mem::take(&mut view.session);
@@ -633,8 +634,8 @@ impl Plugin {
     }
 
     fn stop_scan(&self) {
-        if let Some(flag) = self.scan.borrow_mut().take() {
-            flag.store(true, Ordering::Relaxed);
+        if let Some(stop) = self.scan.borrow_mut().take() {
+            stop.set();
         }
         self.hub.data(|data| data.bluetooth.discovering = false);
     }
@@ -647,63 +648,74 @@ impl Plugin {
         if !data.bluetooth.adapter || !data.bluetooth.powered {
             return;
         }
-        let stop = Arc::new(AtomicBool::new(false));
-        *self.scan.borrow_mut() = Some(Arc::clone(&stop));
-        self.hub.data(|data| data.bluetooth.discovering = true);
-        let tx = self.queue.sender();
-        work::spawn(&tx, move |tx| {
+        // The scan holds the adapter while its worker lives: it reads the devices every two seconds until it is stopped.
+        let stop = self.tx.start("bingux-cc-scan", |stop, tx| {
             let Ok(bluez) = bingux_system::bluetooth::Bluetooth::system() else {
                 return;
             };
             let Ok(_scan) = bluez.scan() else { return };
-            while !stop.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_secs(2));
+            while !stop.sleep(Duration::from_secs(2)) {
                 work::read_bluetooth(tx);
             }
         });
+        if stop.is_some() {
+            *self.scan.borrow_mut() = stop;
+            self.hub.data(|data| data.bluetooth.discovering = true);
+        }
     }
 
-    /// One turn of the plugin's timers: what the workers answered, the polls and the session action.
-    pub fn tick(self: &Rc<Self>) {
+    /// Runs what the workers posted, on the plugin's thread.
+    pub fn deliver(&self) {
+        for post in self.tx.take() {
+            post(self);
+        }
+    }
+
+    /// A worker's answer: the data it found is written into the model here.
+    pub fn apply(&self, change: Change) {
+        let mut data = self.model.data.peek().clone();
+        let before = data.clone();
+        change(&mut data);
+        // The scan keeps `discovering` true while it holds the adapter.
+        if self.scan.borrow().is_some() {
+            data.bluetooth.discovering = true;
+        }
+        if data != before {
+            let mut state = self.model.data;
+            state.set(data);
+            self.hub.wake();
+        }
+    }
+
+    /// Reads the network link again: the tile shows it whether the card is open or not.
+    pub fn poll_link(&self) {
+        work::read_link(&self.tx);
+    }
+
+    /// One look at the open card's timers: the optional tiles, the network page and the media position are read again when due.
+    pub fn poll(&self) {
+        if !self.is_open() {
+            return;
+        }
         let now = Instant::now();
-        let changes = self.queue.drain();
-        if !changes.is_empty() {
-            let mut data = self.model.data.peek().clone();
-            let before = data.clone();
-            for change in changes {
-                change(&mut data);
-            }
-            // The scan keeps `discovering` true while it holds the adapter.
-            if self.scan.borrow().is_some() {
-                data.bluetooth.discovering = true;
-            }
-            if data != before {
-                let mut state = self.model.data;
-                state.set(data);
-                self.hub.wake();
-            }
-        }
-        let tx = self.queue.sender();
-        {
+        let page = self.model.view.peek().page;
+        let (controls, network, media) = {
             let mut last = self.last.borrow_mut();
-            if due(&mut last.link, LINK_EVERY, now) {
-                work::read_link(&tx);
-            }
-            if self.is_open() {
-                if due(&mut last.controls, CONTROLS_EVERY, now) {
-                    work::read_controls(&tx);
-                }
-                let page = self.model.view.peek().page;
-                if page == Some(Page::Network) && due(&mut last.network, NETWORK_EVERY, now) {
-                    work::read_network(&tx);
-                }
-                if due(&mut last.media, MEDIA_EVERY, now) {
-                    drop(last);
-                    self.read_media();
-                }
-            }
+            (
+                due(&mut last.controls, CONTROLS_EVERY, now),
+                page == Some(Page::Network) && due(&mut last.network, NETWORK_EVERY, now),
+                due(&mut last.media, MEDIA_EVERY, now),
+            )
+        };
+        if controls {
+            work::read_controls(&self.tx);
         }
-        self.advance_session(now);
+        if network {
+            work::read_network(&self.tx);
+        }
+        if media {
+            self.read_media();
+        }
     }
 
     fn fade_to(&self, opacity: f64, seconds: f64, curve: Curve) {
@@ -722,37 +734,42 @@ impl Plugin {
         }
     }
 
-    fn advance_session(&self, now: Instant) {
-        while let Ok(ok) = self.outcome.1.try_recv() {
-            let mut run = self.run.borrow_mut();
-            let Some(current) = run.as_mut() else {
-                continue;
-            };
-            if ok {
-                current.deadline = Some(
-                    now + if current.action == SessionAction::Suspend {
-                        RECOVER_AFTER_SUSPEND
-                    } else {
-                        RECOVER
-                    },
-                );
-            } else {
-                *run = None;
-                drop(run);
-                self.fade_to(0.0, 0.18, Curve::OutCubic);
-                self.hub.view(|view| {
-                    view.session.busy = false;
-                    view.session.error = "Could not complete this request. Try again.".to_owned();
-                });
-            }
+    /// The command of a session action ended: a refused request brings the screen back, an accepted one waits for the session to
+    /// end.
+    fn session_done(&self, ok: bool) {
+        let now = Instant::now();
+        let mut run = self.run.borrow_mut();
+        let Some(current) = run.as_mut() else { return };
+        if ok {
+            current.deadline = Some(
+                now + if current.action == SessionAction::Suspend {
+                    RECOVER_AFTER_SUSPEND
+                } else {
+                    RECOVER
+                },
+            );
+        } else {
+            *run = None;
+            drop(run);
+            self.fade_to(0.0, 0.18, Curve::OutCubic);
+            self.hub.view(|view| {
+                view.session.busy = false;
+                view.session.error = "Could not complete this request. Try again.".to_owned();
+            });
         }
+    }
+
+    /// Looks at the clock of a session action: asks for the request once the screen is black, and gives the screen back when the
+    /// session has not ended by the deadline.
+    pub fn advance_session(&self, now: Instant) {
         let mut run = self.run.borrow_mut();
         let Some(current) = run.as_mut() else { return };
         if !current.asked && now.duration_since(current.started) >= FADE_OUT + FADE_PAUSE {
             current.asked = true;
             current.deadline = Some(now + RECOVER);
-            let (tx, action) = (self.outcome.0.clone(), current.action);
-            std::thread::spawn(move || {
+            let action = current.action;
+            // The program may take a while to answer: it runs on a worker, which posts the outcome back.
+            let started = self.tx.start("bingux-cc-session", move |_, tx| {
                 let ok = Command::new(session_program())
                     .args(["session", action.verb()])
                     .stdin(Stdio::null())
@@ -760,8 +777,18 @@ impl Plugin {
                     .stderr(Stdio::null())
                     .status()
                     .is_ok_and(|status| status.success());
-                let _ = tx.send(ok);
+                tx.post(move |plugin| plugin.session_done(ok));
             });
+            if started.is_none() {
+                *run = None;
+                drop(run);
+                self.fade_to(0.0, 0.18, Curve::OutCubic);
+                self.hub.view(|view| {
+                    view.session.busy = false;
+                    view.session.error = "Could not complete this request. Try again.".to_owned();
+                });
+                return;
+            }
         }
         if current.deadline.is_some_and(|deadline| now >= deadline) {
             *run = None;
@@ -772,6 +799,19 @@ impl Plugin {
                 view.session.pending = None;
             });
         }
+    }
+
+    /// Looks at a session action's clock again soon, for as long as there is one.
+    fn watch_session(self: &Rc<Self>) {
+        let Some(host) = &self.host else { return };
+        let me = Rc::downgrade(self);
+        let _ = host.after(SESSION_STEP_MS, move |_| {
+            let Some(plugin) = me.upgrade() else { return };
+            plugin.advance_session(Instant::now());
+            if plugin.run.borrow().is_some() {
+                plugin.watch_session();
+            }
+        });
     }
 
     fn change_data(&self, change: impl FnOnce(&mut crate::model::Data)) {
@@ -813,7 +853,7 @@ impl Actions for Plugin {
                 view.session = Default::default();
             }
         });
-        let tx = self.queue.sender();
+        let tx = self.tx.clone();
         match page {
             Some(Page::Network) => {
                 self.change_data(|data| {
@@ -913,7 +953,7 @@ impl Actions for Plugin {
             data.net.radio_busy = true;
             data.net.error.clear();
         });
-        work::set_wifi(&self.queue.sender(), on);
+        work::set_wifi(&self.tx.clone(), on);
     }
 
     fn connection(&self, uuid: &str, up: bool) {
@@ -949,7 +989,7 @@ impl Actions for Plugin {
             data.net.error.clear();
             data.net.pending = Some((uuid.clone(), up));
         });
-        work::change_connection(&self.queue.sender(), uuid, up);
+        work::change_connection(&self.tx.clone(), uuid, up);
     }
 
     fn bluetooth_power(&self, on: bool) {
@@ -961,7 +1001,7 @@ impl Actions for Plugin {
         if !on {
             self.stop_scan();
         }
-        work::bluetooth_write(&self.queue.sender(), move |bluez| bluez.set_powered(on));
+        work::bluetooth_write(&self.tx.clone(), move |bluez| bluez.set_powered(on));
         if on
             && self.model.view.peek().page == Some(Page::Bluetooth)
             && let Some(me) = self.me.borrow().upgrade()
@@ -990,7 +1030,7 @@ impl Actions for Plugin {
             }
         });
         let mac = mac.to_owned();
-        work::bluetooth_write(&self.queue.sender(), move |bluez| {
+        work::bluetooth_write(&self.tx.clone(), move |bluez| {
             if connect {
                 bluez.connect(&mac)
             } else {
@@ -1012,7 +1052,7 @@ impl Actions for Plugin {
             data.busy = true;
             data.dnd = on;
         });
-        work::set_dnd(&self.queue.sender(), on);
+        work::set_dnd(&self.tx.clone(), on);
     }
 
     fn night_light(&self, on: bool) {
@@ -1020,12 +1060,12 @@ impl Actions for Plugin {
             data.busy = true;
             data.night.enabled = on;
         });
-        work::set_night_light(&self.queue.sender(), on);
+        work::set_night_light(&self.tx.clone(), on);
     }
 
     fn power_profile(&self, name: &str) {
         self.change_data(|data| data.busy = true);
-        work::set_profile(&self.queue.sender(), name.to_owned());
+        work::set_profile(&self.tx.clone(), name.to_owned());
     }
 
     fn awake(&self) {
@@ -1063,7 +1103,7 @@ impl Actions for Plugin {
 
     fn vpn(&self, id: &str, on: bool) {
         self.change_data(|data| data.busy = true);
-        work::set_vpn(&self.queue.sender(), id.to_owned(), on);
+        work::set_vpn(&self.tx.clone(), id.to_owned(), on);
     }
 
     fn show_control(&self, name: &str, on: bool) {
@@ -1092,7 +1132,7 @@ impl Actions for Plugin {
             )
         {
             self.change_data(|data| data.public = crate::model::Public::Busy);
-            work::read_public(&self.queue.sender());
+            work::read_public(&self.tx.clone());
         }
     }
 
@@ -1101,7 +1141,7 @@ impl Actions for Plugin {
             view.tailscale = open.then(crate::tailscale::State::default);
         });
         if open {
-            work::read_controls(&self.queue.sender());
+            work::read_controls(&self.tx.clone());
         }
     }
 
@@ -1126,12 +1166,12 @@ impl Actions for Plugin {
         };
         self.change_data(|data| data.busy = true);
         self.tailscale_edit(&|state| state.pending = None);
-        work::set_tailscale_exit(&self.queue.sender(), pending.id);
+        work::set_tailscale_exit(&self.tx.clone(), pending.id);
     }
 
     fn tailscale_flag(&self, flag: &str, on: bool) {
         self.change_data(|data| data.busy = true);
-        work::set_tailscale_flag(&self.queue.sender(), flag.to_owned(), on);
+        work::set_tailscale_flag(&self.tx.clone(), flag.to_owned(), on);
     }
 
     fn tailscale_copy(&self, id: &str) {
@@ -1206,6 +1246,9 @@ impl Actions for Plugin {
             asked: false,
             deadline: None,
         });
+        if let Some(me) = self.me.borrow().upgrade() {
+            me.watch_session();
+        }
     }
 
     fn media(&self, action: MediaAction) {
@@ -1357,6 +1400,10 @@ impl Content for Keyed {
         self.inner.motion_ended(property, completed);
     }
 
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
+    }
+
     fn set_waker(&mut self, waker: Waker) {
         self.inner.set_waker(waker);
     }
@@ -1375,13 +1422,32 @@ fn session_program() -> String {
 }
 
 thread_local! {
-    /// The plugin's one instance: a program plugin has one thread.
+    /// The plugin's one instance. Every native plugin shares the compositor's plugin thread, but each library has its own
+    /// thread-locals.
     static ACTIVE: RefCell<Option<Rc<Plugin>>> = const { RefCell::new(None) };
 }
 
-/// The plugin of this process, if it started.
+/// The plugin of this library, if it started.
 pub fn active() -> Option<Rc<Plugin>> {
     ACTIVE.with(|active| active.borrow().clone())
+}
+
+impl Plugin {
+    /// The generation retires: the timer, the child that keeps the machine awake and the workers end, and what the sources hold
+    /// is let go.
+    fn retire(&self) {
+        if let Some(timer) = self.poll.borrow_mut().take() {
+            let _ = timer.unsubscribe();
+        }
+        if let Some(mut child) = self.awake.borrow_mut().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.tx.shutdown();
+        self.sources.borrow_mut().take();
+        // The context holds the plugin as its actions: a cycle that ends here.
+        self.ctx.borrow_mut().take();
+    }
 }
 
 fn rect_of(args: &[Val]) -> Option<Rect> {
@@ -1401,11 +1467,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let plugin = Plugin::new(Some(host.clone()), hub.clone(), prefs::state_dir());
     plugin.read_prefs();
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));
-    match sources::start(g, &hub) {
-        Ok(started) => {
-            plugin.set_services(started.services.clone());
-            std::mem::forget(started);
+    bingux_shell_host::on_shutdown(|| {
+        if let Some(plugin) = ACTIVE.with(|active| active.borrow_mut().take()) {
+            plugin.retire();
         }
+    });
+    match sources::start(g, &hub) {
+        Ok(started) => plugin.set_services(started),
         Err(error) => host.log_at(
             LogLevel::Warn,
             &format!("control-centre: the services could not be read: {error}"),
@@ -1413,9 +1481,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     }
     let installing = Rc::clone(&plugin);
     bingux_shell_host::start(g, move |shell| installing.install(shell))?;
+    plugin.poll_link();
     {
-        let ticking = Rc::clone(&plugin);
-        host.every(TICK_MS, move |_| ticking.tick())?;
+        let polling = Rc::clone(&plugin);
+        host.every(
+            u32::try_from(LINK_EVERY.as_millis()).unwrap_or(5000),
+            move |_| polling.poll_link(),
+        )?;
     }
     host.on_event(events::REQUEST, move |args| {
         let (Some(request), Some(plugin)) = (events::parse(args), active()) else {

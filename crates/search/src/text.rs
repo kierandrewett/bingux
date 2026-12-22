@@ -157,7 +157,6 @@ impl Layout {
         let q = (p.bm25 / 16.0 * 16383.0).clamp(0.0, 16383.0) as u64;
         (key << BITS_BM25) | q
     }
-
 }
 
 // ------------------------------------------------------------- compiled form
@@ -181,7 +180,10 @@ pub(crate) struct Exp {
 pub(crate) enum Source {
     Terms(Vec<Exp>),
     /// A multi-word synonym: the terms must be adjacent.
-    Phrase { tids: Vec<u32>, terms: Vec<Box<str>> },
+    Phrase {
+        tids: Vec<u32>,
+        terms: Vec<Box<str>>,
+    },
 }
 
 pub(crate) struct CWord {
@@ -299,8 +301,19 @@ impl Index {
             };
             // A lone word with plenty of exact or prefix matches needs no
             // typo variants: they would rank below all of them.
-            let skip_typo_at = if n_words == 1 { Some(want.max(1)) } else { None };
-            let exps = self.expand(inner, &w.text, prefix, typo_budget, want_terms, skip_typo_at);
+            let skip_typo_at = if n_words == 1 {
+                Some(want.max(1))
+            } else {
+                None
+            };
+            let exps = self.expand(
+                inner,
+                &w.text,
+                prefix,
+                typo_budget,
+                want_terms,
+                skip_typo_at,
+            );
             let mut sources = vec![Source::Terms(exps)];
             if let Some(alts) = self.schema.synonyms.get(&w.text) {
                 for alt in alts {
@@ -334,10 +347,7 @@ impl Index {
                     }
                 }
             }
-            out.push(CWord {
-                chars,
-                sources,
-            });
+            out.push(CWord { chars, sources });
         }
         Ok(Some(Compiled {
             words: out,
@@ -419,7 +429,10 @@ impl Index {
                 term: name(word),
             });
         }
-        let mut covered = out.iter().map(|e| df(&inner.postings[e.tid as usize])).sum::<usize>();
+        let mut covered = out
+            .iter()
+            .map(|e| df(&inner.postings[e.tid as usize]))
+            .sum::<usize>();
         if prefix {
             let found = self.prefix_terms(inner, word);
             for (term, tid, d) in found.iter() {
@@ -571,7 +584,11 @@ impl<'a> Runner<'a> {
         // A document that several terms of one word match is scored by the
         // first of them (exact, then prefix terms, then typos), once.
         let multi = exps.len() > 1;
-        let mut seen = if multi { Bitmap::new(n) } else { Bitmap::new(0) };
+        let mut seen = if multi {
+            Bitmap::new(n)
+        } else {
+            Bitmap::new(0)
+        };
         let mut single = [0u32; 1];
         let mut scanned = 0usize;
         let mut complete = true;
@@ -755,10 +772,7 @@ impl<'a> Runner<'a> {
                             }
                             if !self.c.all_fields {
                                 let entries = list.entries(k, &mut single);
-                                if !entries
-                                    .iter()
-                                    .any(|&e| self.c.mask >> unpack(e).0 & 1 == 1)
-                                {
+                                if !entries.iter().any(|&e| self.c.mask >> unpack(e).0 & 1 == 1) {
                                     continue;
                                 }
                             }
@@ -858,7 +872,11 @@ impl<'a> Runner<'a> {
             }
             Strategy::All | Strategy::Last => {
                 let first_tier = n_words;
-                let last_tier = if self.c.strategy == Strategy::All { n_words } else { 1 };
+                let last_tier = if self.c.strategy == Strategy::All {
+                    n_words
+                } else {
+                    1
+                };
                 for k in (last_tier..=first_tier).rev() {
                     // The first `k` words are required; probe the cheapest first.
                     cursors = self.cursors();

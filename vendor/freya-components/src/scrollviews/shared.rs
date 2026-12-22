@@ -1,8 +1,5 @@
 use freya_core::prelude::*;
-use torin::{
-    prelude::Direction,
-    size::Size,
-};
+use torin::{prelude::Direction, size::Size};
 
 /// Bingux patch: how long a scrollbar stays after the last scroll or pointer
 /// movement before it fades out.
@@ -43,17 +40,20 @@ impl IdleTimer {
 
     fn wait(&self) {
         let (mut elapsed, since, mut waiting) = (self.elapsed, self.since, self.waiting);
-        spawn_in_scope(async move {
-            loop {
-                let left = SCROLLBAR_IDLE.saturating_sub(since.peek().elapsed());
-                if left.is_zero() {
-                    elapsed.set_if_modified(true);
-                    waiting.set(false);
-                    return;
+        spawn_in_scope(
+            async move {
+                loop {
+                    let left = SCROLLBAR_IDLE.saturating_sub(since.peek().elapsed());
+                    if left.is_zero() {
+                        elapsed.set_if_modified(true);
+                        waiting.set(false);
+                        return;
+                    }
+                    timer(left).await;
                 }
-                timer(left).await;
-            }
-        }, self.scope);
+            },
+            self.scope,
+        );
     }
 }
 
@@ -268,9 +268,7 @@ pub fn handle_key_event(
 #[cfg(test)]
 mod tests {
     use crate::scrollviews::shared::{
-        SCROLLBAR_MARGIN,
-        get_scroll_position_from_cursor,
-        get_scrollbar_pos_and_size,
+        SCROLLBAR_MARGIN, get_scroll_position_from_cursor, get_scrollbar_pos_and_size,
     };
 
     #[test]

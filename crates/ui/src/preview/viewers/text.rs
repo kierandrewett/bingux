@@ -185,11 +185,17 @@ static CHOICES: Mutex<Choices> = Mutex::new(Choices {
 });
 
 fn choices() -> Choices {
-    *CHOICES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    *CHOICES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn remember(change: impl FnOnce(&mut Choices)) {
-    change(&mut CHOICES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    change(
+        &mut CHOICES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
 }
 
 /// The text sizes, as multiples of the code size.
@@ -197,12 +203,19 @@ const SIZES: [f32; 9] = [0.75, 0.875, 1.0, 1.125, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 /// The next size up from `scale`, or `scale` at the largest.
 pub(super) fn larger(scale: f32) -> f32 {
-    SIZES.into_iter().find(|size| *size > scale + 0.001).unwrap_or(scale)
+    SIZES
+        .into_iter()
+        .find(|size| *size > scale + 0.001)
+        .unwrap_or(scale)
 }
 
 /// The next size down from `scale`, or `scale` at the smallest.
 pub(super) fn smaller(scale: f32) -> f32 {
-    SIZES.into_iter().rev().find(|size| *size < scale - 0.001).unwrap_or(scale)
+    SIZES
+        .into_iter()
+        .rev()
+        .find(|size| *size < scale - 0.001)
+        .unwrap_or(scale)
 }
 
 /// The font size in px of the code at `scale`, to a quarter pixel as the
@@ -293,12 +306,10 @@ impl Component for TextView {
             Language::Plain
         };
         let scale_now = if dedicated { *scale.read() } else { 1.0 };
-        let char_width = (crate::controls::path_label::measure_text_scaled(
-            "0000000000",
-            CODE,
-            scale_now,
-        ) / 10.0)
-            .max(1.0);
+        let char_width =
+            (crate::controls::path_label::measure_text_scaled("0000000000", CODE, scale_now)
+                / 10.0)
+                .max(1.0);
         let extra: Vec<Arc<TextWindow>> = more.read().clone();
         let all: Vec<&TextWindow> = std::iter::once(first)
             .chain(extra.iter().map(|window| &**window))
@@ -436,8 +447,10 @@ impl Component for TextView {
                     menu_item(crate::tr!("ui-preview-text-wrap"), move |_| toggle_wrap())
                         .checked(*wrap.read())
                         .shortcut("W"),
-                    menu_item(crate::tr!("ui-preview-text-colour"), move |_| toggle_colour())
-                        .checked(*colour.read()),
+                    menu_item(crate::tr!("ui-preview-text-colour"), move |_| {
+                        toggle_colour()
+                    })
+                    .checked(*colour.read()),
                     menu_separator(),
                     menu_item(crate::tr!("ui-preview-text-larger"), move |_| {
                         set_scale(larger(*scale.peek()))

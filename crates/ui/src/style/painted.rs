@@ -20,17 +20,26 @@ pub(crate) fn painted(rect: Rect, draw: impl FnMut(&mut FillRenderContext) + 'st
 /// pattern. The first cell, at the top left, is `light`. Cells are drawn
 /// whole, clipped by the box's own rounded corners, so the pattern is the
 /// same at every size and a track and a swatch share one look.
-pub(crate) fn checker(light: Color, dark: Color, cell: f32) -> impl FnMut(&mut FillRenderContext) + 'static {
+pub(crate) fn checker(
+    light: Color,
+    dark: Color,
+    cell: f32,
+) -> impl FnMut(&mut FillRenderContext) + 'static {
     use freya::engine::prelude::{Paint as Pen, PaintStyle, Rect as Cell};
     move |context| {
         let (width, height) = (context.size.width, context.size.height);
         let mut pen = Pen::default();
         pen.set_style(PaintStyle::Fill);
         pen.set_color(dark);
-        context.canvas.draw_rect(Cell::from_xywh(0.0, 0.0, width, height), &pen);
+        context
+            .canvas
+            .draw_rect(Cell::from_xywh(0.0, 0.0, width, height), &pen);
         pen.set_color(light);
         let cell = cell.max(1.0);
-        let (columns, rows) = ((width / cell).ceil() as usize, (height / cell).ceil() as usize);
+        let (columns, rows) = (
+            (width / cell).ceil() as usize,
+            (height / cell).ceil() as usize,
+        );
         for row in 0..rows {
             for column in 0..columns {
                 if (row + column) % 2 != 0 {
@@ -48,6 +57,11 @@ pub(crate) fn checker(light: Color, dark: Color, cell: f32) -> impl FnMut(&mut F
 /// to the pixel grid, and so is the clip it paints inside, so a picture that
 /// is the size of the box lands on the display pixel for pixel. For a box that
 /// shows a bitmap; a shape with curves is better antialiased.
-pub(crate) fn painted_on_pixels(rect: Rect, draw: impl FnMut(&mut FillRenderContext) + 'static) -> Rect {
-    rect.background(Fill::Callback(RenderCallback::new(draw).snapped_to_pixels()))
+pub(crate) fn painted_on_pixels(
+    rect: Rect,
+    draw: impl FnMut(&mut FillRenderContext) + 'static,
+) -> Rect {
+    rect.background(Fill::Callback(
+        RenderCallback::new(draw).snapped_to_pixels(),
+    ))
 }

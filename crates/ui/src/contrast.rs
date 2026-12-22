@@ -179,7 +179,11 @@ pub fn apca(fg: Color, bg: Color) -> f32 {
     fn screen_luminance(colour: Color) -> f32 {
         let [r, g, b] = channels(colour).map(|c| c.powf(2.4));
         let y = 0.212_672_9 * r + 0.715_152_2 * g + 0.072_175 * b;
-        if y < 0.022 { y + (0.022 - y).powf(1.414) } else { y }
+        if y < 0.022 {
+            y + (0.022 - y).powf(1.414)
+        } else {
+            y
+        }
     }
     let text = screen_luminance(composite(fg, bg));
     let ground = screen_luminance(bg);
@@ -188,10 +192,18 @@ pub fn apca(fg: Color, bg: Color) -> f32 {
     }
     if ground > text {
         let sapc = (ground.powf(0.56) - text.powf(0.57)) * 1.14;
-        if sapc < 0.1 { 0.0 } else { (sapc - 0.027) * 100.0 }
+        if sapc < 0.1 {
+            0.0
+        } else {
+            (sapc - 0.027) * 100.0
+        }
     } else {
         let sapc = (ground.powf(0.65) - text.powf(0.62)) * 1.14;
-        if sapc > -0.1 { 0.0 } else { (sapc + 0.027) * 100.0 }
+        if sapc > -0.1 {
+            0.0
+        } else {
+            (sapc + 0.027) * 100.0
+        }
     }
 }
 
@@ -320,7 +332,11 @@ pub fn on_colour_over(states: &[Color]) -> Color {
     }
     let dark = shade(base, NEAR_BLACK_L);
     let light = shade(base, NEAR_WHITE_L);
-    if worst_ratio(dark, states) >= worst_ratio(light, states) { dark } else { light }
+    if worst_ratio(dark, states) >= worst_ratio(light, states) {
+        dark
+    } else {
+        light
+    }
 }
 
 /// `ink` moved along lightness, keeping hue and chroma, until it reaches
@@ -427,7 +443,10 @@ mod tests {
     fn oklch_round_trips() {
         for value in [0x3584e4, 0xe62d42, 0xc88800, 0x222226, 0xffffff, 0x000000] {
             let back = Oklch::from_colour(rgb(value)).to_colour();
-            assert!((ratio_opaque(back, rgb(value)) - 1.0).abs() < 0.01, "{value:06x}");
+            assert!(
+                (ratio_opaque(back, rgb(value)) - 1.0).abs() < 0.01,
+                "{value:06x}"
+            );
         }
     }
 
@@ -471,6 +490,9 @@ mod tests {
         assert!(ratio(fixed, white) >= AA_TEXT);
         assert!(ratio(ensure_contrast(rgb(0x000000), &[white], AA_TEXT), white) >= 21.0 - 0.1);
         // Already readable: unchanged.
-        assert_eq!(ensure_contrast(rgb(0x222222), &[white], AA_TEXT), rgb(0x222222));
+        assert_eq!(
+            ensure_contrast(rgb(0x222222), &[white], AA_TEXT),
+            rgb(0x222222)
+        );
     }
 }

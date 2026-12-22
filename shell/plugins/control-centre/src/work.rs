@@ -1,63 +1,143 @@
 //! The reads and writes that block: NetworkManager, BlueZ, the VPN programs, power profiles, GSettings and the public address.
 //!
-//! `bingux-system` calls wait for a daemon or a program, so each runs on a thread of its own and answers with a [`Change`]: a
-//! closure that writes what it found into the [`Data`]. The plugin drains the queue on a short timer on its own thread, so no
-//! write to the model ever happens anywhere else.
+//! `bingux-system` calls wait for a daemon or a program, so each runs on a [`Worker`] of its own (the plugin thread is the
+//! compositor's, and shared with every other plugin) and answers with a [`Change`]: a closure that writes what it found into the
+//! [`Data`]. The answer is posted to the plugin thread, which runs it there, so no write to the model ever happens anywhere else.
+//! The workers end with the plugin's generation ([`Tx::shutdown`]).
 
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use bingux_shell_host::{Stop, Worker};
 use bingux_system::bluetooth::Bluetooth as BlueZ;
 use bingux_system::display::{Displays, GsettingsCli, NightLight};
 use bingux_system::network::{Link as SystemLink, NetworkManager, Security};
 use bingux_system::power::Power;
 use bingux_system::vpn::{Provider, Status, Vpns};
+use gnoblin::Poster;
 
 use crate::model::{
     Bluetooth, BtDevice, Connection, Data, Link, Night, Node, PowerModes, Public, Radio, Vpn, Wifi,
 };
+use crate::plugin::Plugin;
 
 /// A write to the data, made on the plugin's thread.
 pub type Change = Box<dyn FnOnce(&mut Data) + Send>;
 
-/// The queue the workers answer on.
-pub struct Queue {
-    tx: Sender<Change>,
-    rx: Receiver<Change>,
+/// Something a worker hands to the plugin thread, which runs it there with the plugin.
+type Posted = Box<dyn FnOnce(&Plugin) + Send>;
+
+struct Shared {
+    /// What the workers answered since the plugin thread last looked.
+    mailbox: Mutex<Vec<Posted>>,
+    /// How the plugin thread is told that there is mail; `None` where nothing runs it (a test calls [`Plugin::deliver`]).
+    poster: Option<Poster>,
+    /// Whether a delivery is already on its way to the plugin thread.
+    asked: AtomicBool,
+    workers: Mutex<Vec<Worker>>,
+    closed: AtomicBool,
 }
 
-impl Queue {
-    pub fn new() -> Self {
-        let (tx, rx) = channel();
-        Self { tx, rx }
+/// The way to start a worker and the way a worker answers: one handle the plugin and its workers all hold.
+#[derive(Clone)]
+pub struct Tx {
+    shared: Arc<Shared>,
+}
+
+impl Tx {
+    /// A handle whose answers wake the plugin thread through `poster`.
+    pub fn new(poster: Option<Poster>) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                mailbox: Mutex::default(),
+                poster,
+                asked: AtomicBool::new(false),
+                workers: Mutex::default(),
+                closed: AtomicBool::new(false),
+            }),
+        }
     }
 
-    /// The end a worker holds.
-    pub fn sender(&self) -> Sender<Change> {
-        self.tx.clone()
+    /// Hands `what` to the plugin thread.
+    pub fn post(&self, what: impl FnOnce(&Plugin) + Send + 'static) {
+        self.shared
+            .mailbox
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Box::new(what));
+        if let Some(poster) = &self.shared.poster
+            && !self.shared.asked.swap(true, Ordering::AcqRel)
+        {
+            let _ = poster.post(|_| {
+                if let Some(plugin) = crate::plugin::active() {
+                    plugin.deliver();
+                }
+            });
+        }
     }
 
-    /// What the workers have answered since the last call.
-    pub fn drain(&self) -> Vec<Change> {
-        self.rx.try_iter().collect()
+    /// What was posted since the last call, in order.
+    pub fn take(&self) -> Vec<Posted> {
+        self.shared.asked.store(false, Ordering::Release);
+        std::mem::take(
+            &mut *self
+                .shared
+                .mailbox
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    /// Starts `body` on a worker named `name`; it ends with the plugin. The stop flag is the one the body looks at: setting it
+    /// asks the body to end. `None` when the plugin is ending or the thread could not be started.
+    pub fn start(
+        &self,
+        name: &str,
+        body: impl FnOnce(&Stop, &Tx) + Send + 'static,
+    ) -> Option<Arc<Stop>> {
+        if self.shared.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        let tx = self.clone();
+        let worker = Worker::spawn(name, || {}, move |stop| body(stop, &tx)).ok()?;
+        let stop = Arc::clone(worker.stop());
+        let mut workers = self
+            .shared
+            .workers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // A worker that has ended is joined (at once) and forgotten.
+        workers.retain(|worker| !worker.is_finished());
+        workers.push(worker);
+        Some(stop)
+    }
+
+    /// The plugin's generation retires: every worker is asked to stop, then joined (each for at most the host's wait).
+    pub fn shutdown(&self) {
+        self.shared.closed.store(true, Ordering::Release);
+        let workers = std::mem::take(
+            &mut *self
+                .shared
+                .workers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for worker in &workers {
+            worker.stop().set();
+        }
+        drop(workers);
     }
 }
 
-impl Default for Queue {
-    fn default() -> Self {
-        Self::new()
-    }
+/// Runs `job` on a worker of its own, giving it the way to answer.
+pub fn spawn(tx: &Tx, job: impl FnOnce(&Tx) + Send + 'static) {
+    let _ = tx.start("bingux-cc-job", move |_, tx| job(tx));
 }
 
-/// Runs `job` on a thread of its own, giving it the way to answer.
-pub fn spawn(tx: &Sender<Change>, job: impl FnOnce(&Sender<Change>) + Send + 'static) {
-    let tx = tx.clone();
-    std::thread::spawn(move || job(&tx));
-}
-
-fn send(tx: &Sender<Change>, change: impl FnOnce(&mut Data) + Send + 'static) {
-    let _ = tx.send(Box::new(change));
+fn send(tx: &Tx, change: impl FnOnce(&mut Data) + Send + 'static) {
+    tx.post(move |plugin| plugin.apply(Box::new(change)));
 }
 
 /// How long a connection change waits (`nmcli --wait 10`).
@@ -88,7 +168,7 @@ pub fn link_of(link: SystemLink) -> Link {
 }
 
 /// Reads the link every few seconds for the tile (`SystemIndicators.qml:171-197`).
-pub fn read_link(tx: &Sender<Change>) {
+pub fn read_link(tx: &Tx) {
     spawn(tx, |tx| {
         let link = NetworkManager::system()
             .and_then(|nm| nm.overview())
@@ -98,7 +178,7 @@ pub fn read_link(tx: &Sender<Change>) {
 }
 
 /// Reads the connections, the Wi-Fi radio and the networks in range (`refreshNetwork`).
-pub fn read_network(tx: &Sender<Change>) {
+pub fn read_network(tx: &Tx) {
     spawn(tx, |tx| {
         let nm = match NetworkManager::system() {
             Ok(nm) => nm,
@@ -191,7 +271,7 @@ pub fn read_network(tx: &Sender<Change>) {
 }
 
 /// Switches the Wi-Fi radio (`nmcli radio wifi on|off`).
-pub fn set_wifi(tx: &Sender<Change>, on: bool) {
+pub fn set_wifi(tx: &Tx, on: bool) {
     spawn(tx, move |tx| {
         let result = NetworkManager::system().and_then(|nm| nm.set_wifi_enabled(on));
         send(tx, move |data| {
@@ -216,7 +296,7 @@ pub fn set_wifi(tx: &Sender<Change>, on: bool) {
 }
 
 /// Brings a saved connection up or down and reads the network again.
-pub fn change_connection(tx: &Sender<Change>, uuid: String, up: bool) {
+pub fn change_connection(tx: &Tx, uuid: String, up: bool) {
     spawn(tx, move |tx| {
         let result = NetworkManager::system().and_then(|nm| {
             if up {
@@ -238,7 +318,7 @@ pub fn change_connection(tx: &Sender<Change>, uuid: String, up: bool) {
 }
 
 /// Reads Bluetooth.
-pub fn read_bluetooth(tx: &Sender<Change>) {
+pub fn read_bluetooth(tx: &Tx) {
     spawn(tx, |tx| {
         let state = BlueZ::system().and_then(|bluez| bluez.state());
         send(tx, move |data| {
@@ -274,7 +354,7 @@ pub fn read_bluetooth(tx: &Sender<Change>) {
 
 /// Runs a Bluetooth write, then reads the state again.
 pub fn bluetooth_write(
-    tx: &Sender<Change>,
+    tx: &Tx,
     job: impl FnOnce(&BlueZ) -> bingux_system::Result<()> + Send + 'static,
 ) {
     spawn(tx, move |tx| {
@@ -317,7 +397,7 @@ pub fn vpn_subtitle(row: &Provider) -> String {
 
 /// Reads the picture AccountsService keeps for the signed-in account (`ControlCentreOverview.qml:21`): a file that is a PNG or a
 /// JPEG, as the QML's `Image` is ready only for a picture it can decode.
-pub fn read_account(tx: &Sender<Change>) {
+pub fn read_account(tx: &Tx) {
     spawn(tx, |tx| {
         let picture = std::env::var("USER")
             .ok()
@@ -357,7 +437,7 @@ fn node(node: &bingux_system::vpn::Node) -> Node {
 }
 
 /// Reads the optional tiles' state: VPNs, Do Not Disturb, Night Light and the power modes (the services worker's `refresh`).
-pub fn read_controls(tx: &Sender<Change>) {
+pub fn read_controls(tx: &Tx) {
     spawn(tx, |tx| {
         let vpns: Vec<Vpn> = Vpns::new(NetworkManager::system().ok())
             .rows()
@@ -417,7 +497,7 @@ fn night_read() -> Night {
 }
 
 /// Writes the Do Not Disturb setting.
-pub fn set_dnd(tx: &Sender<Change>, on: bool) {
+pub fn set_dnd(tx: &Tx, on: bool) {
     spawn(tx, move |tx| {
         let result = GsettingsCli.set(
             NOTIFICATIONS,
@@ -429,7 +509,7 @@ pub fn set_dnd(tx: &Sender<Change>, on: bool) {
 }
 
 /// Writes the Night Light setting.
-pub fn set_night_light(tx: &Sender<Change>, on: bool) {
+pub fn set_night_light(tx: &Tx, on: bool) {
     spawn(tx, move |tx| {
         let result = NightLight::new(&GsettingsCli).set_enabled(on);
         done(tx, result.is_ok());
@@ -437,7 +517,7 @@ pub fn set_night_light(tx: &Sender<Change>, on: bool) {
 }
 
 /// Switches the power mode.
-pub fn set_profile(tx: &Sender<Change>, name: String) {
+pub fn set_profile(tx: &Tx, name: String) {
     spawn(tx, move |tx| {
         let result = Power::system().and_then(|power| power.set_profile(&name));
         done(tx, result.is_ok());
@@ -445,7 +525,7 @@ pub fn set_profile(tx: &Sender<Change>, name: String) {
 }
 
 /// Connects or disconnects a VPN row.
-pub fn set_vpn(tx: &Sender<Change>, id: String, on: bool) {
+pub fn set_vpn(tx: &Tx, id: String, on: bool) {
     spawn(tx, move |tx| {
         let result = Vpns::new(NetworkManager::system().ok()).set_connected(&id, on);
         done(tx, result.is_ok());
@@ -453,7 +533,7 @@ pub fn set_vpn(tx: &Sender<Change>, id: String, on: bool) {
 }
 
 /// Chooses Tailscale's exit node by the node's id; an empty id stops using one (`kind: "tailscale"`, `setting: "exit-node"`).
-pub fn set_tailscale_exit(tx: &Sender<Change>, id: String) {
+pub fn set_tailscale_exit(tx: &Tx, id: String) {
     spawn(tx, move |tx| {
         let result = Vpns::new(NetworkManager::system().ok()).set_tailscale_exit_node(&id);
         done_with(tx, result);
@@ -461,7 +541,7 @@ pub fn set_tailscale_exit(tx: &Sender<Change>, id: String) {
 }
 
 /// Turns one of Tailscale's flags on or off (`accept-dns`, `accept-routes`, `shields-up`, `exit-node-allow-lan-access`).
-pub fn set_tailscale_flag(tx: &Sender<Change>, flag: String, on: bool) {
+pub fn set_tailscale_flag(tx: &Tx, flag: String, on: bool) {
     spawn(tx, move |tx| {
         let result = Vpns::new(NetworkManager::system().ok()).set_tailscale_flag(&flag, on);
         done_with(tx, result);
@@ -481,7 +561,7 @@ pub fn tailscale_error(error: &bingux_system::Error) -> String {
 }
 
 /// [`done`], with the reason of a failed Tailscale change.
-fn done_with(tx: &Sender<Change>, result: bingux_system::Result<()>) {
+fn done_with(tx: &Tx, result: bingux_system::Result<()>) {
     let error = result.err().map(|error| tailscale_error(&error));
     send(tx, move |data| {
         data.busy = false;
@@ -491,7 +571,7 @@ fn done_with(tx: &Sender<Change>, result: bingux_system::Result<()>) {
 }
 
 /// An action ended: the busy flag clears, a failure is said, and the controls are read again.
-fn done(tx: &Sender<Change>, ok: bool) {
+fn done(tx: &Tx, ok: bool) {
     send(tx, move |data| {
         data.busy = false;
         data.error = if ok {
@@ -558,7 +638,7 @@ pub fn inhibit_command() -> Option<Command> {
 }
 
 /// The public address, when `privacy.public_ip_lookup` allows it (`control-centre-services.py` `public_network`).
-pub fn read_public(tx: &Sender<Change>) {
+pub fn read_public(tx: &Tx) {
     spawn(tx, |tx| {
         let allowed =
             bingux_config::load().is_ok_and(|loaded| loaded.config.privacy.public_ip_lookup);
@@ -651,17 +731,11 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_hands_back_what_a_worker_wrote_in_order() {
-        let queue = Queue::new();
-        let tx = queue.sender();
+    fn what_a_worker_posts_waits_in_the_mailbox_until_it_is_taken() {
+        let tx = Tx::new(None);
         send(&tx, |data| data.busy = true);
         send(&tx, |data| data.error = "x".to_owned());
-        let mut data = Data::default();
-        for change in queue.drain() {
-            change(&mut data);
-        }
-        assert!(data.busy);
-        assert_eq!(data.error, "x");
-        assert!(queue.drain().is_empty());
+        assert_eq!(tx.take().len(), 2);
+        assert!(tx.take().is_empty());
     }
 }

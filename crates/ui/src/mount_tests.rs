@@ -18,12 +18,17 @@ const FRAME: Duration = Duration::from_millis(16);
 
 /// The text of every label in the window.
 fn labels(shot: &mut Snapshot) -> Vec<String> {
-    shot.runner().find_many(|_, element| match Label::try_downcast(element) {
-        Some(label) => Some(label.text.to_string()),
-        None => Paragraph::try_downcast(element).map(|paragraph| {
-            paragraph.spans.iter().map(|span| span.text.to_string()).collect()
-        }),
-    })
+    shot.runner()
+        .find_many(|_, element| match Label::try_downcast(element) {
+            Some(label) => Some(label.text.to_string()),
+            None => Paragraph::try_downcast(element).map(|paragraph| {
+                paragraph
+                    .spans
+                    .iter()
+                    .map(|span| span.text.to_string())
+                    .collect()
+            }),
+        })
 }
 
 fn has(shot: &mut Snapshot, text: &str) -> bool {
@@ -38,7 +43,12 @@ fn ring_opacities(shot: &mut Snapshot) -> Vec<f32> {
             .builder
             .class_name()
             .is_some_and(|name| name.starts_with("FocusRing")))
-            .then(|| element.effect().and_then(|effect| effect.opacity).unwrap_or(1.0))
+        .then(|| {
+            element
+                .effect()
+                .and_then(|effect| effect.opacity)
+                .unwrap_or(1.0)
+        })
     })
 }
 
@@ -99,9 +109,8 @@ fn column(groups: usize, rows: usize) -> Rect {
     let column = page_column().child(Group::titled("Head").row(row("Head row")));
     (0..groups).fold(column, |column, group| {
         column.child(
-            Group::titled(&format!("Group {group}")).rows(
-                (0..rows).map(|index| row(format!("Row {group}.{index}")).into_element()),
-            ),
+            Group::titled(&format!("Group {group}"))
+                .rows((0..rows).map(|index| row(format!("Row {group}.{index}")).into_element())),
         )
     })
 }
@@ -186,11 +195,9 @@ impl Component for Hosted {
             .expanded()
             .tw(&tokens, &[p(S4)])
             .child(crate::shell::OverlayHost::new(
-                rect()
-                    .child(staged(column(self.groups, self.rows)))
-                    .child(crate::stage::after_page(
-                        Group::titled("Related").row(row("Related row")),
-                    )),
+                rect().child(staged(column(self.groups, self.rows))).child(
+                    crate::stage::after_page(Group::titled("Related").row(row("Related row"))),
+                ),
             ))
     }
 }
@@ -219,7 +226,10 @@ fn what_sits_under_a_staged_page_waits_for_the_page_to_be_whole() {
         assert!(frames < 200, "the Related group never mounted");
         shot.settle(FRAME);
     }
-    assert!(early, "the Related group mounted with the first frame of the page");
+    assert!(
+        early,
+        "the Related group mounted with the first frame of the page"
+    );
 }
 
 #[test]

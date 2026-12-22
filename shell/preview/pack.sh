@@ -10,7 +10,7 @@ target=${1:?usage: pack.sh TARGET_DIR OUT_DIR}
 out=${2:?usage: pack.sh TARGET_DIR OUT_DIR}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mkdir -p "$out/lib"
-for crate in wallpaper notifications osd switcher window_tools; do
+for crate in wallpaper notifications osd switcher window_tools control_centre; do
     install -m 0755 "$target/release/libbingux_shell_$crate.so" "$out/lib/"
 done
 install -m 0644 "$here/config.kdl.in" "$here/dconf-profile" "$out/"

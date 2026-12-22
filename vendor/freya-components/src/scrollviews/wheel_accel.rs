@@ -316,11 +316,15 @@ static TRACE: Mutex<Option<Trace>> = Mutex::new(None);
 
 /// The last [`Trace`], if a wheel event has arrived.
 pub fn last_trace() -> Option<Trace> {
-    *TRACE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    *TRACE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn record(feel: WheelFeel, line: bool, raw: (f32, f32), out: (f32, f32), delta: Option<Delta>) {
-    let mut slot = TRACE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut slot = TRACE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let seq = slot.map_or(1, |trace| trace.seq + 1);
     *slot = Some(Trace {
         seq,
@@ -376,11 +380,7 @@ pub fn apply(state: &RefCell<State>, source: WheelSource, x: f32, y: f32) -> App
             };
             let mut state = state.borrow_mut();
             state.px_per_detent = per_detent;
-            let (delta, next) = step(
-                state.clone(),
-                WheelEvent { kind, dx, dy },
-                Instant::now(),
-            );
+            let (delta, next) = step(state.clone(), WheelEvent { kind, dx, dy }, Instant::now());
             *state = next;
             (
                 Applied {
@@ -498,11 +498,23 @@ mod tests {
         let end = *times.last().unwrap();
 
         // Soon after: still raised, but released from the peak.
-        let (soon, _) = step(state.clone(), line(1.0), t0 + Duration::from_millis(end + 100));
-        assert!(soon.gain_y > 1.0 && soon.gain_y < peak, "gain {}", soon.gain_y);
+        let (soon, _) = step(
+            state.clone(),
+            line(1.0),
+            t0 + Duration::from_millis(end + 100),
+        );
+        assert!(
+            soon.gain_y > 1.0 && soon.gain_y < peak,
+            "gain {}",
+            soon.gain_y
+        );
 
         // The longer the pause, the lower.
-        let (later, _) = step(state.clone(), line(1.0), t0 + Duration::from_millis(end + 180));
+        let (later, _) = step(
+            state.clone(),
+            line(1.0),
+            t0 + Duration::from_millis(end + 180),
+        );
         assert!(later.gain_y < soon.gain_y);
 
         // After the rest: exactly 1 again, and a single detent is one step.
@@ -526,7 +538,10 @@ mod tests {
         let quick: Vec<u64> = (0..24).map(|i| i * 10).collect();
         let (deltas, _) = feed(State::new(PX), t0, 0.125, &quick);
         let total: f64 = deltas.iter().map(|delta| delta.y).sum();
-        assert!(total > 3.0 * PX && total <= 3.0 * PX * GAIN_MAX, "total {total}");
+        assert!(
+            total > 3.0 * PX && total <= 3.0 * PX * GAIN_MAX,
+            "total {total}"
+        );
         assert!(deltas.iter().all(|delta| delta.y > 0.0));
     }
 
@@ -567,11 +582,7 @@ mod tests {
         // A burst of pixel events never builds a gain.
         let mut state = state;
         for i in 0..40 {
-            let (delta, next) = step(
-                state,
-                touch,
-                t0 + Duration::from_millis(end + 20 + i * 5),
-            );
+            let (delta, next) = step(state, touch, t0 + Duration::from_millis(end + 20 + i * 5));
             assert_eq!((delta.x, delta.y), (3.5, -11.25));
             state = next;
         }

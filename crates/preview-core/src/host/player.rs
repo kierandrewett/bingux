@@ -128,7 +128,10 @@ impl Player {
 
     /// The host died or stopped answering.
     pub fn fail(&mut self, code: ErrorCode, message: &str) {
-        self.phase = Phase::Failed(Failure { code, message: message.to_owned() });
+        self.phase = Phase::Failed(Failure {
+            code,
+            message: message.to_owned(),
+        });
         self.playing = false;
         self.wants_play = false;
         self.seek = None;
@@ -137,7 +140,16 @@ impl Player {
     /// Take in what the host said.
     pub fn apply(&mut self, packet: &Packet) {
         match &packet.message {
-            Message::Opened { kind, duration_ns, video_w, video_h, has_audio, seekable, title, .. } => {
+            Message::Opened {
+                kind,
+                duration_ns,
+                video_w,
+                video_h,
+                has_audio,
+                seekable,
+                title,
+                ..
+            } => {
                 if matches!(self.phase, Phase::Opening) {
                     self.phase = Phase::Ready;
                 }
@@ -148,7 +160,11 @@ impl Player {
                 self.seekable = *seekable;
                 self.title = title.clone();
             }
-            Message::State { playing, buffering, ended } => {
+            Message::State {
+                playing,
+                buffering,
+                ended,
+            } => {
                 self.playing = *playing;
                 self.wants_play = *playing;
                 self.buffering = *buffering;
@@ -158,7 +174,10 @@ impl Player {
                     self.seek = None;
                 }
             }
-            Message::Position { position_ns, buffered_ns } => {
+            Message::Position {
+                position_ns,
+                buffered_ns,
+            } => {
                 match self.seek {
                     // A report from before the host moved says nothing about
                     // where it is now.
@@ -236,7 +255,11 @@ impl Player {
 
     /// Play, or pause when playing. At the end it starts again from the start.
     pub fn toggle(&mut self) -> Vec<Packet> {
-        if self.wants_play && !self.ended { self.pause() } else { self.play() }
+        if self.wants_play && !self.ended {
+            self.pause()
+        } else {
+            self.play()
+        }
     }
 
     pub fn play(&mut self) -> Vec<Packet> {
@@ -259,11 +282,24 @@ impl Player {
         if !self.seekable && self.duration_ns == 0 {
             return Vec::new();
         }
-        let target = if self.duration_ns > 0 { ns.min(self.duration_ns) } else { ns };
+        let target = if self.duration_ns > 0 {
+            ns.min(self.duration_ns)
+        } else {
+            ns
+        };
         let request = self.request();
-        self.seek = Some(PendingSeek { request, target_ns: target });
+        self.seek = Some(PendingSeek {
+            request,
+            target_ns: target,
+        });
         self.ended = false;
-        vec![Packet { request, message: Message::Seek { ns: target, accurate } }]
+        vec![Packet {
+            request,
+            message: Message::Seek {
+                ns: target,
+                accurate,
+            },
+        }]
     }
 
     /// Move by `delta_ms` from the shown position.
@@ -281,7 +317,9 @@ impl Player {
 
     pub fn set_volume(&mut self, permille: u32) -> Vec<Packet> {
         self.volume_permille = permille.min(VOLUME_MAX);
-        let mut out = vec![self.packet(Message::SetVolume { permille: self.volume_permille })];
+        let mut out = vec![self.packet(Message::SetVolume {
+            permille: self.volume_permille,
+        })];
         // Raising the volume of a muted player unmutes it, as every player does.
         if self.muted && self.volume_permille > 0 {
             out.extend(self.set_muted(false));
@@ -290,7 +328,8 @@ impl Player {
     }
 
     pub fn step_volume(&mut self, steps: i32) -> Vec<Packet> {
-        let next = (self.volume_permille as i32 + steps * VOLUME_STEP as i32).clamp(0, VOLUME_MAX as i32);
+        let next =
+            (self.volume_permille as i32 + steps * VOLUME_STEP as i32).clamp(0, VOLUME_MAX as i32);
         self.set_volume(next as u32)
     }
 
@@ -305,12 +344,17 @@ impl Player {
 
     pub fn set_rate(&mut self, permille: u32) -> Vec<Packet> {
         self.rate_permille = permille.clamp(250, 4000);
-        vec![self.packet(Message::SetRate { permille: self.rate_permille })]
+        vec![self.packet(Message::SetRate {
+            permille: self.rate_permille,
+        })]
     }
 
     /// The next slower (`-1`) or faster (`1`) speed of [`RATES`].
     pub fn step_rate(&mut self, direction: i32) -> Vec<Packet> {
-        let at = RATES.iter().position(|rate| *rate >= self.rate_permille).unwrap_or(RATES.len() - 1);
+        let at = RATES
+            .iter()
+            .position(|rate| *rate >= self.rate_permille)
+            .unwrap_or(RATES.len() - 1);
         let next = (at as i32 + direction).clamp(0, RATES.len() as i32 - 1) as usize;
         self.set_rate(RATES[next])
     }
@@ -318,7 +362,9 @@ impl Player {
     pub fn set_subtitle(&mut self, index: i32) -> Vec<Packet> {
         self.subtitle = index.clamp(-1, self.subtitle_tracks.len() as i32 - 1);
         self.cue = None;
-        vec![self.packet(Message::SetSubtitle { index: self.subtitle })]
+        vec![self.packet(Message::SetSubtitle {
+            index: self.subtitle,
+        })]
     }
 }
 
@@ -326,7 +372,11 @@ impl Player {
 pub fn clock(ns: u64) -> String {
     let seconds = ns / 1_000_000_000;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
 }
 
 /// The label of a speed: `1×`, `1.25×`.
@@ -365,7 +415,10 @@ mod tests {
     fn at(request: u32, position_s: u64, buffered_s: u64) -> Packet {
         Packet {
             request,
-            message: Message::Position { position_ns: position_s * 1_000_000_000, buffered_ns: buffered_s * 1_000_000_000 },
+            message: Message::Position {
+                position_ns: position_s * 1_000_000_000,
+                buffered_ns: buffered_s * 1_000_000_000,
+            },
         }
     }
 
@@ -375,7 +428,10 @@ mod tests {
         assert_eq!(player.phase, Phase::Opening);
         player.apply(&opened(120));
         assert!(player.is_ready());
-        assert_eq!((player.duration_ns, player.video_size, player.has_audio), (120_000_000_000, (640, 360), true));
+        assert_eq!(
+            (player.duration_ns, player.video_size, player.has_audio),
+            (120_000_000_000, (640, 360), true)
+        );
         assert_eq!(player.title, "Clip");
     }
 
@@ -386,7 +442,14 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].message, Message::Play);
         assert!(player.wants_play && !player.playing);
-        player.apply(&Packet { request: 0, message: Message::State { playing: true, buffering: 100, ended: false } });
+        player.apply(&Packet {
+            request: 0,
+            message: Message::State {
+                playing: true,
+                buffering: 100,
+                ended: false,
+            },
+        });
         assert!(player.playing);
         let sent = player.toggle();
         assert_eq!(sent[0].message, Message::Pause);
@@ -397,12 +460,28 @@ mod tests {
     fn the_end_of_the_stream_stops_and_play_starts_over() {
         let mut player = ready(10);
         player.apply(&at(0, 9, 10));
-        player.apply(&Packet { request: 0, message: Message::State { playing: false, buffering: 100, ended: true } });
+        player.apply(&Packet {
+            request: 0,
+            message: Message::State {
+                playing: false,
+                buffering: 100,
+                ended: true,
+            },
+        });
         assert!(player.ended && !player.playing);
         assert_eq!(player.position_ns, 10_000_000_000);
         let sent = player.toggle();
         let messages: Vec<_> = sent.iter().map(|packet| packet.message.clone()).collect();
-        assert_eq!(messages, vec![Message::Seek { ns: 0, accurate: false }, Message::Play]);
+        assert_eq!(
+            messages,
+            vec![
+                Message::Seek {
+                    ns: 0,
+                    accurate: false
+                },
+                Message::Play
+            ]
+        );
         assert!(!player.ended);
     }
 
@@ -411,14 +490,23 @@ mod tests {
         let mut player = ready(100);
         player.apply(&at(0, 10, 20));
         let sent = player.seek_by(5_000, true);
-        assert_eq!(sent[0].message, Message::Seek { ns: 15_000_000_000, accurate: true });
+        assert_eq!(
+            sent[0].message,
+            Message::Seek {
+                ns: 15_000_000_000,
+                accurate: true
+            }
+        );
         let id = sent[0].request;
         assert!(player.is_seeking());
         assert_eq!(player.shown_position(), 15_000_000_000);
         // A report that was already on its way does not move the bar back.
         player.apply(&at(0, 10, 25));
         assert_eq!(player.shown_position(), 15_000_000_000);
-        assert_eq!(player.buffered_ns, 25_000_000_000, "the buffered range still updates");
+        assert_eq!(
+            player.buffered_ns, 25_000_000_000,
+            "the buffered range still updates"
+        );
         player.apply(&at(id, 15, 25));
         assert!(!player.is_seeking());
         assert_eq!(player.shown_position(), 15_000_000_000);
@@ -429,23 +517,53 @@ mod tests {
         let mut player = ready(60);
         player.apply(&at(0, 58, 60));
         let sent = player.seek_by(30_000, false);
-        assert_eq!(sent[0].message, Message::Seek { ns: 60_000_000_000, accurate: false });
+        assert_eq!(
+            sent[0].message,
+            Message::Seek {
+                ns: 60_000_000_000,
+                accurate: false
+            }
+        );
         let sent = player.seek_by(-120_000, false);
-        assert_eq!(sent[0].message, Message::Seek { ns: 0, accurate: false });
+        assert_eq!(
+            sent[0].message,
+            Message::Seek {
+                ns: 0,
+                accurate: false
+            }
+        );
         // A second seek while one is pending is relative to the target.
         let mut player = ready(100);
         player.seek_by(5_000, false);
         let sent = player.seek_by(5_000, false);
-        assert_eq!(sent[0].message, Message::Seek { ns: 10_000_000_000, accurate: false });
+        assert_eq!(
+            sent[0].message,
+            Message::Seek {
+                ns: 10_000_000_000,
+                accurate: false
+            }
+        );
     }
 
     #[test]
     fn dragging_to_a_fraction_seeks_there() {
         let mut player = ready(200);
         let sent = player.seek_fraction(0.25, false);
-        assert_eq!(sent[0].message, Message::Seek { ns: 50_000_000_000, accurate: false });
+        assert_eq!(
+            sent[0].message,
+            Message::Seek {
+                ns: 50_000_000_000,
+                accurate: false
+            }
+        );
         assert!((player.progress() - 0.25).abs() < 1e-6);
-        assert_eq!(player.seek_fraction(7.0, false)[0].message, Message::Seek { ns: 200_000_000_000, accurate: false });
+        assert_eq!(
+            player.seek_fraction(7.0, false)[0].message,
+            Message::Seek {
+                ns: 200_000_000_000,
+                accurate: false
+            }
+        );
     }
 
     #[test]
@@ -493,7 +611,10 @@ mod tests {
         player.toggle();
         player.apply(&Packet {
             request: 0,
-            message: Message::Error { code: ErrorCode::NoDecoder, message: "No decoder for H.265.".into() },
+            message: Message::Error {
+                code: ErrorCode::NoDecoder,
+                message: "No decoder for H.265.".into(),
+            },
         });
         let failure = player.failure().expect("failed");
         assert_eq!(failure.code, ErrorCode::NoDecoder);
@@ -503,14 +624,38 @@ mod tests {
     #[test]
     fn subtitles_are_chosen_from_the_tracks_the_host_lists() {
         let mut player = ready(10);
-        player.apply(&Packet { request: 0, message: Message::Tracks { audio: vec![], subtitles: vec!["English".into(), "Deutsch".into()] } });
+        player.apply(&Packet {
+            request: 0,
+            message: Message::Tracks {
+                audio: vec![],
+                subtitles: vec!["English".into(), "Deutsch".into()],
+            },
+        });
         let sent = player.set_subtitle(1);
         assert_eq!(sent[0].message, Message::SetSubtitle { index: 1 });
-        assert_eq!(player.set_subtitle(9)[0].message, Message::SetSubtitle { index: 1 });
-        assert_eq!(player.set_subtitle(-5)[0].message, Message::SetSubtitle { index: -1 });
-        player.apply(&Packet { request: 0, message: Message::Cue { text: "Hello".into(), until_ns: 5_000_000_000 } });
+        assert_eq!(
+            player.set_subtitle(9)[0].message,
+            Message::SetSubtitle { index: 1 }
+        );
+        assert_eq!(
+            player.set_subtitle(-5)[0].message,
+            Message::SetSubtitle { index: -1 }
+        );
+        player.apply(&Packet {
+            request: 0,
+            message: Message::Cue {
+                text: "Hello".into(),
+                until_ns: 5_000_000_000,
+            },
+        });
         assert_eq!(player.cue_now(), Some("Hello"));
-        player.apply(&Packet { request: 0, message: Message::Cue { text: String::new(), until_ns: 0 } });
+        player.apply(&Packet {
+            request: 0,
+            message: Message::Cue {
+                text: String::new(),
+                until_ns: 0,
+            },
+        });
         assert_eq!(player.cue_now(), None);
     }
 

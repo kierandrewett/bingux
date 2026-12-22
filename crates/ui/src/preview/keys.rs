@@ -104,7 +104,12 @@ pub enum Command {
 /// back to the list; the host decides that, not this map). The four arrows,
 /// with or without Alt, step the file in every viewer. Shift and an arrow,
 /// and Ctrl and an arrow, are the viewer's.
-pub fn route(key: &Key, modifiers: Modifiers, grid: bool, direction: crate::controls::direction::Direction) -> Option<Command> {
+pub fn route(
+    key: &Key,
+    modifiers: Modifiers,
+    grid: bool,
+    direction: crate::controls::direction::Direction,
+) -> Option<Command> {
     let ctrl = modifiers.contains(Modifiers::CONTROL);
     let alt = modifiers.contains(Modifiers::ALT);
     let shift = modifiers.contains(Modifiers::SHIFT);
@@ -124,8 +129,12 @@ pub fn route(key: &Key, modifiers: Modifiers, grid: bool, direction: crate::cont
         Key::Named(NamedKey::F11) => Some(Command::Fullscreen),
         Key::Named(NamedKey::ArrowLeft) if steps => Some(Command::Step(Step::Previous)),
         Key::Named(NamedKey::ArrowRight) if steps => Some(Command::Step(Step::Next)),
-        Key::Named(NamedKey::ArrowUp) if steps => Some(Command::Step(if grid { Step::Up } else { Step::Previous })),
-        Key::Named(NamedKey::ArrowDown) if steps => Some(Command::Step(if grid { Step::Down } else { Step::Next })),
+        Key::Named(NamedKey::ArrowUp) if steps => {
+            Some(Command::Step(if grid { Step::Up } else { Step::Previous }))
+        }
+        Key::Named(NamedKey::ArrowDown) if steps => {
+            Some(Command::Step(if grid { Step::Down } else { Step::Next }))
+        }
         Key::Character(text) => {
             let text = text.as_str();
             match text {
@@ -146,11 +155,21 @@ mod tests {
     use super::*;
 
     fn named(key: NamedKey, modifiers: Modifiers, grid: bool) -> Option<Command> {
-        route(&Key::Named(key), modifiers, grid, crate::controls::direction::Direction::Ltr)
+        route(
+            &Key::Named(key),
+            modifiers,
+            grid,
+            crate::controls::direction::Direction::Ltr,
+        )
     }
 
     fn character(text: &str, modifiers: Modifiers) -> Option<Command> {
-        route(&Key::Character(text.to_owned().into()), modifiers, false, crate::controls::direction::Direction::Ltr)
+        route(
+            &Key::Character(text.to_owned().into()),
+            modifiers,
+            false,
+            crate::controls::direction::Direction::Ltr,
+        )
     }
 
     #[test]
@@ -160,20 +179,44 @@ mod tests {
         assert_eq!(character(" ", Modifiers::CONTROL), None);
         // Shift+Space is a document's page back.
         assert_eq!(character(" ", Modifiers::SHIFT), None);
-        assert_eq!(named(NamedKey::Escape, Modifiers::empty(), false), Some(Command::Close));
+        assert_eq!(
+            named(NamedKey::Escape, Modifiers::empty(), false),
+            Some(Command::Close)
+        );
     }
 
     #[test]
     fn the_four_arrows_step_the_file_and_a_grid_steps_lines() {
         let none = Modifiers::empty();
-        assert_eq!(named(NamedKey::ArrowRight, none, false), Some(Command::Step(Step::Next)));
-        assert_eq!(named(NamedKey::ArrowLeft, none, false), Some(Command::Step(Step::Previous)));
-        assert_eq!(named(NamedKey::ArrowDown, none, false), Some(Command::Step(Step::Next)));
-        assert_eq!(named(NamedKey::ArrowUp, none, false), Some(Command::Step(Step::Previous)));
-        assert_eq!(named(NamedKey::ArrowDown, none, true), Some(Command::Step(Step::Down)));
-        assert_eq!(named(NamedKey::ArrowUp, none, true), Some(Command::Step(Step::Up)));
+        assert_eq!(
+            named(NamedKey::ArrowRight, none, false),
+            Some(Command::Step(Step::Next))
+        );
+        assert_eq!(
+            named(NamedKey::ArrowLeft, none, false),
+            Some(Command::Step(Step::Previous))
+        );
+        assert_eq!(
+            named(NamedKey::ArrowDown, none, false),
+            Some(Command::Step(Step::Next))
+        );
+        assert_eq!(
+            named(NamedKey::ArrowUp, none, false),
+            Some(Command::Step(Step::Previous))
+        );
+        assert_eq!(
+            named(NamedKey::ArrowDown, none, true),
+            Some(Command::Step(Step::Down))
+        );
+        assert_eq!(
+            named(NamedKey::ArrowUp, none, true),
+            Some(Command::Step(Step::Up))
+        );
         // Left and Right step one file in a grid too.
-        assert_eq!(named(NamedKey::ArrowRight, none, true), Some(Command::Step(Step::Next)));
+        assert_eq!(
+            named(NamedKey::ArrowRight, none, true),
+            Some(Command::Step(Step::Next))
+        );
     }
 
     #[test]
@@ -181,9 +224,20 @@ mod tests {
         // Every viewer, whatever it shows: the same four arrows. The map has no
         // viewer parameter, so a document or a film cannot take one.
         let none = Modifiers::empty();
-        for key in [NamedKey::ArrowLeft, NamedKey::ArrowRight, NamedKey::ArrowUp, NamedKey::ArrowDown] {
-            assert!(matches!(named(key, none, false), Some(Command::Step(_))), "{key:?}");
-            assert!(matches!(named(key, Modifiers::ALT, false), Some(Command::Step(_))), "Alt+{key:?}");
+        for key in [
+            NamedKey::ArrowLeft,
+            NamedKey::ArrowRight,
+            NamedKey::ArrowUp,
+            NamedKey::ArrowDown,
+        ] {
+            assert!(
+                matches!(named(key, none, false), Some(Command::Step(_))),
+                "{key:?}"
+            );
+            assert!(
+                matches!(named(key, Modifiers::ALT, false), Some(Command::Step(_))),
+                "Alt+{key:?}"
+            );
         }
     }
 
@@ -197,17 +251,32 @@ mod tests {
 
     #[test]
     fn enter_opens_and_alt_enter_or_ctrl_i_show_properties() {
-        assert_eq!(named(NamedKey::Enter, Modifiers::empty(), false), Some(Command::Open));
-        assert_eq!(named(NamedKey::Enter, Modifiers::ALT, false), Some(Command::Properties));
-        assert_eq!(character("i", Modifiers::CONTROL), Some(Command::Properties));
+        assert_eq!(
+            named(NamedKey::Enter, Modifiers::empty(), false),
+            Some(Command::Open)
+        );
+        assert_eq!(
+            named(NamedKey::Enter, Modifiers::ALT, false),
+            Some(Command::Properties)
+        );
+        assert_eq!(
+            character("i", Modifiers::CONTROL),
+            Some(Command::Properties)
+        );
         assert_eq!(character("i", Modifiers::empty()), Some(Command::Info));
     }
 
     #[test]
     fn letters_toggle_fullscreen_and_the_dock() {
-        assert_eq!(character("f", Modifiers::empty()), Some(Command::Fullscreen));
+        assert_eq!(
+            character("f", Modifiers::empty()),
+            Some(Command::Fullscreen)
+        );
         assert_eq!(character("F", Modifiers::SHIFT), Some(Command::Fullscreen));
-        assert_eq!(named(NamedKey::F11, Modifiers::empty(), false), Some(Command::Fullscreen));
+        assert_eq!(
+            named(NamedKey::F11, Modifiers::empty(), false),
+            Some(Command::Fullscreen)
+        );
         assert_eq!(character("p", Modifiers::ALT), Some(Command::SwitchMode));
         assert_eq!(character("p", Modifiers::empty()), None);
         assert_eq!(character("x", Modifiers::empty()), None);

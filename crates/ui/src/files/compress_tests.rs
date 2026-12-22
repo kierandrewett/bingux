@@ -49,8 +49,17 @@ fn full() -> Tools {
         ffprobe: Some("/usr/bin/ffprobe".into()),
         magick: Some("/usr/bin/magick".into()),
         encoders: [
-            "libx264", "libx265", "libsvtav1", "libvpx-vp9", "aac", "libopus", "libmp3lame", "flac",
-            "libwebp", "mjpeg", "png",
+            "libx264",
+            "libx265",
+            "libsvtav1",
+            "libvpx-vp9",
+            "aac",
+            "libopus",
+            "libmp3lame",
+            "flac",
+            "libwebp",
+            "mjpeg",
+            "png",
         ]
         .map(String::from)
         .to_vec(),
@@ -80,7 +89,12 @@ impl Component for Open {
         let overlays = use_overlays();
         let preview = self.preview.0.clone();
         use_hook(move || {
-            open_form(overlays, "Compress", compress_preview((*preview).clone()), None);
+            open_form(
+                overlays,
+                "Compress",
+                compress_preview((*preview).clone()),
+                None,
+            );
         });
         rect()
     }
@@ -103,7 +117,15 @@ impl Component for Root {
 fn open(preview: CompressPreview, label: &'static str, size: (f32, f32)) -> Snapshot {
     let key = PreviewKey(std::rc::Rc::new(preview), label);
     let mut shot = Snapshot::new(
-        move || Root { child: Open { preview: key.clone() }.into() }.into_element(),
+        move || {
+            Root {
+                child: Open {
+                    preview: key.clone(),
+                }
+                .into(),
+            }
+            .into_element()
+        },
         size,
     );
     shot.settle(Duration::from_millis(900));
@@ -114,7 +136,8 @@ fn open(preview: CompressPreview, label: &'static str, size: (f32, f32)) -> Snap
 fn card(shot: &mut Snapshot) -> Option<Area> {
     shot.runner()
         .find_many(|node, element| {
-            (element.accessibility().builder.role() == AccessibilityRole::Dialog).then(|| node.layout().area)
+            (element.accessibility().builder.role() == AccessibilityRole::Dialog)
+                .then(|| node.layout().area)
         })
         .into_iter()
         .next()
@@ -135,11 +158,18 @@ fn archive(entries: Vec<Entry>) -> CompressPreview {
 }
 
 fn photos() -> Vec<Entry> {
-    vec![file("holiday-1.jpg", 4_200_000), file("holiday-2.jpg", 3_900_000), file("holiday-3.png", 7_500_000)]
+    vec![
+        file("holiday-1.jpg", 4_200_000),
+        file("holiday-2.jpg", 3_900_000),
+        file("holiday-3.png", 7_500_000),
+    ]
 }
 
 fn estimate_for(entries: &[Entry], ratio: f64) -> Estimate {
-    let per_file: Vec<Option<u64>> = entries.iter().map(|entry| Some((entry.size as f64 * ratio) as u64)).collect();
+    let per_file: Vec<Option<u64>> = entries
+        .iter()
+        .map(|entry| Some((entry.size as f64 * ratio) as u64))
+        .collect();
     Estimate {
         original: entries.iter().map(|entry| entry.size).sum(),
         estimated: per_file.iter().flatten().sum(),
@@ -153,7 +183,10 @@ fn estimate_for(entries: &[Entry], ratio: f64) -> Estimate {
 fn every_state_renders_in_a_card_of_one_size() {
     for size in [DESKTOP, PHONE] {
         let mut scenes: Vec<(&'static str, CompressPreview)> = Vec::new();
-        scenes.push(("archive-valid", archive(vec![folder("Holiday"), file("notes.txt", 1200)])));
+        scenes.push((
+            "archive-valid",
+            archive(vec![folder("Holiday"), file("notes.txt", 1200)]),
+        ));
         let mut single = archive(vec![folder("Holiday")]);
         single.name = Some("Holiday".into());
         single.taken = vec!["Holiday.zip".into()];
@@ -178,25 +211,46 @@ fn every_state_renders_in_a_card_of_one_size() {
         let mut image = CompressPreview::new(images.clone(), full());
         image.estimate = Some(estimate_for(&images, 0.28));
         scenes.push(("media-images", image));
-        let films = vec![file("clip-1.mp4", 612_000_000), file("clip-2.mkv", 230_000_000)];
+        let films = vec![
+            file("clip-1.mp4", 612_000_000),
+            file("clip-2.mkv", 230_000_000),
+        ];
         let mut film = CompressPreview::new(films.clone(), full());
         film.estimate = Some(estimate_for(&films, 0.14));
         scenes.push(("media-videos", film));
-        let songs = vec![file("track-1.flac", 31_000_000), file("track-2.wav", 52_000_000)];
+        let songs = vec![
+            file("track-1.flac", 31_000_000),
+            file("track-2.wav", 52_000_000),
+        ];
         let mut song = CompressPreview::new(songs.clone(), full());
         song.estimate = Some(estimate_for(&songs, 0.1));
         scenes.push(("media-audio", song));
-        let mixed = vec![file("a.jpg", 1000), file("b.mp4", 2000), file("c.mp3", 3000)];
+        let mixed = vec![
+            file("a.jpg", 1000),
+            file("b.mp4", 2000),
+            file("c.mp3", 3000),
+        ];
         let mut all = CompressPreview::new(mixed.clone(), full());
         all.estimate = Some(estimate_for(&mixed, 0.3));
         scenes.push(("media-mixed", all));
-        scenes.push(("media-missing", CompressPreview::new(vec![file("clip.mp4", 1_000_000), file("a.jpg", 2000)], Tools::default())));
+        scenes.push((
+            "media-missing",
+            CompressPreview::new(
+                vec![file("clip.mp4", 1_000_000), file("a.jpg", 2000)],
+                Tools::default(),
+            ),
+        ));
         let mut some = full();
-        some.encoders.retain(|encoder| encoder != "libx265" && encoder != "libopus");
+        some.encoders
+            .retain(|encoder| encoder != "libx265" && encoder != "libopus");
         some.magick = None;
         some.magick_formats.clear();
-        scenes.push(("media-partial", CompressPreview::new(vec![file("clip.mp4", 1_000_000)], some)));
-        let mut not_media = CompressPreview::new(vec![file("a.jpg", 1000), file("notes.txt", 10)], full());
+        scenes.push((
+            "media-partial",
+            CompressPreview::new(vec![file("clip.mp4", 1_000_000)], some),
+        ));
+        let mut not_media =
+            CompressPreview::new(vec![file("a.jpg", 1000), file("notes.txt", 10)], full());
         not_media.reduce = None;
         scenes.push(("mixed-selection", not_media));
 
@@ -209,8 +263,16 @@ fn every_state_renders_in_a_card_of_one_size() {
             } else {
                 (FORM_WIDTH, FORM_HEIGHT)
             };
-            assert!((found.width() - want_w).abs() < 1.5, "{label} {size:?}: width {}", found.width());
-            assert!((found.height() - want_h).abs() < 1.5, "{label} {size:?}: height {}", found.height());
+            assert!(
+                (found.width() - want_w).abs() < 1.5,
+                "{label} {size:?}: width {}",
+                found.width()
+            );
+            assert!(
+                (found.height() - want_h).abs() < 1.5,
+                "{label} {size:?}: height {}",
+                found.height()
+            );
             png(&mut shot, &format!("{index:02}-{label}"), size);
         }
     }

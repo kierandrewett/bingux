@@ -843,8 +843,17 @@ The QML shell shows this surface on one output only, the one the top bar is on (
 | Keep Awake                                                                                                                                  | a child process: `gnome-session-inhibit`, `$BINGUX_SESSION_INHIBIT` or `systemd-inhibit`, not persisted                                |
 | Tiles shown, tile order                                                                                                                     | `desktop.control_centre`, `desktop.control_order`; the state file `controls.json` while the first is unset                             |
 
-Blocking reads run on threads of their own and answer with a closure the plugin applies on its own thread (`work.rs`), so no write
-to the model happens anywhere else.
+Blocking reads run on `Worker`s of the host (`work.rs`): threads that end when the plugin's generation retires, each answering with a
+closure that is posted to the plugin thread and applied there, so no write to the model happens anywhere else and nothing that waits
+(NetworkManager, BlueZ, the VPN programs, `gsettings`, `curl`, the session request) runs on the compositor's plugin thread. The
+Bluetooth scan is a worker that holds the adapter until the page is left. The card's timers run only while it is open (one second
+apart; the session action's clock every 50 ms while one runs), and the network link is read every 5 s.
+
+## What is a separate program
+
+Nothing: the plugin is a native library of the compositor like the other surfaces. The programs it starts are the same ones the QML
+shell started (`bingux-settings`, `bingux-lock`, `wl-copy`, the inhibitor of Keep Awake, `gnoblinctl session`); none of them is a part
+of the card.
 
 ## Blocked and not done
 

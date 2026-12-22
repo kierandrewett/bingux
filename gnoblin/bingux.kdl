@@ -61,6 +61,13 @@ top-bar {
     controls "vpn" "dnd"
 }
 
+// The Control Centre: the quick-settings card and the pages behind it, opened by the top bar's Control Centre control. It takes no
+// setting here: the tiles it shows are the `desktop.control_centre` and `desktop.control_order` preferences. Written after the top
+// bar, which asks it nothing, and before the plugins that follow.
+control-centre {
+    path "/usr/lib/bingux/plugins/libbingux_shell_control_centre.so"
+}
+
 // The volume and brightness card. `dock-clearance` is the room in logical pixels from the bottom edge to the top of the dock
 // that the card stays above.
 osd {
