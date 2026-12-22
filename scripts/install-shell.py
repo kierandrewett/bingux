@@ -16,10 +16,10 @@ import time
 
 
 # Command names that start a Bingux shell surface. Each is a symlink to
-# bingux-shell, which maps the name to a mode (see shell/runtime).
+# bingux-shell, which maps the name to a mode (see shell/runtime). `bingux-lock` is not one:
+# the lock screen is a program of its own (shell/lock).
 SHELL_COMMANDS = (
     "bingux",
-    "bingux-lock",
     "bingux-popouts",
     "bingux-search-ui",
     "bingux-switcher-ui",
@@ -191,6 +191,8 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         cargo / "release/bingux-searchd": prefix / "bin/bingux-searchd",
         cargo / "release/bingux-statusd": prefix / "bin/bingux-statusd",
         cargo / "release/bingux-session": prefix / "bin/bingux-session",
+        # The lock screen: the program that draws it and checks the password (shell/lock). It is not bingux-shell.
+        cargo / "release/bingux-lock": prefix / "bin/bingux-lock",
         cargo / "release/xdg-desktop-portal-bingux": prefix / "libexec/bingux/xdg-desktop-portal-bingux",
         cargo / "release/bingux-global-shortcuts": prefix / "libexec/bingux/bingux-global-shortcuts",
         cargo / "release/bingux-settings": prefix / "bin/bingux-settings",
@@ -233,6 +235,8 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         # hit's address) and its id. See design/search.md section 8.
         source / "data/search-apps/bingux-settings.json": prefix / "share/bingux/search-apps/bingux-settings.json",
         source / "gnoblin/bingux.lua": prefix / "share/gnoblin/conf.d/bingux.lua",
+        # The session's config.kdl includes it: Gnoblin's bundled lock screen off, because bingux-lock draws it.
+        source / "gnoblin/bingux.kdl": prefix / "share/gnoblin/conf.d/bingux.kdl",
         source / "data/portal/bingux.portal": prefix / "share/xdg-desktop-portal/portals/bingux.portal",
         source / "data/portal/org.freedesktop.impl.portal.desktop.bingux.service": prefix
         / "share/dbus-1/services/org.freedesktop.impl.portal.desktop.bingux.service",
@@ -489,6 +493,7 @@ def integration_paths(prefix, managed=False):
     names = (
         "bingux-shell",
         *SHELL_COMMANDS,
+        "bingux-lock",
         "bingux-search-service",
         "binguxctl",
         "bingux-frame",
@@ -514,7 +519,10 @@ def integration_paths(prefix, managed=False):
     links = (
         [(bin_dir / name, prefix / "bin" / name) for name in names]
         + [(unit_dir / name, prefix / "lib/systemd/user" / name) for name in units]
-        + [(config_dir / "gnoblin/conf.d/bingux.lua", prefix / "share/gnoblin/conf.d/bingux.lua")]
+        + [
+            (config_dir / "gnoblin/conf.d/bingux.lua", prefix / "share/gnoblin/conf.d/bingux.lua"),
+            (config_dir / "gnoblin/conf.d/bingux.kdl", prefix / "share/gnoblin/conf.d/bingux.kdl"),
+        ]
     )
     return links
 

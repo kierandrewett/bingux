@@ -24,6 +24,7 @@ BUILD_OUTPUTS = (
     "cargo/release/bingux-searchd",
     "cargo/release/bingux-statusd",
     "cargo/release/bingux-session",
+    "cargo/release/bingux-lock",
     "cargo/release/bingux-config",
     "cargo/release/bingux-helper",
     "cargo/release/bingux-settings",
@@ -167,12 +168,17 @@ class InstallTest(unittest.TestCase):
             self.assertTrue((stage / "usr/bin/bingux-shell").stat().st_mode & 0o111)
             for name in (
                 "bingux",
-                "bingux-lock",
                 "bingux-popouts",
             ):
                 link = stage / "usr/bin" / name
                 self.assertTrue(link.is_symlink())
                 self.assertEqual(os.readlink(link), "bingux-shell")
+            # The lock screen is a program of its own (shell/lock), copied from the Cargo build: not a name of
+            # bingux-shell, which would start the Quickshell lock that no longer exists.
+            lock = stage / "usr/bin/bingux-lock"
+            self.assertFalse(lock.is_symlink())
+            self.assertTrue(lock.stat().st_mode & 0o111)
+            self.assertEqual(lock.read_bytes(), (build / "cargo/release/bingux-lock").read_bytes())
             self.assertIn(
                 '"$BINGUX_QUICKSHELL" --shell-dir',
                 (stage / "usr/bin/binguxctl").read_text(),
@@ -204,6 +210,9 @@ class InstallTest(unittest.TestCase):
             self.assertFalse((stage / "usr/share/bingux/icons").exists())
             self.assertFalse((stage / "usr/share/icons/Adwaita").exists())
             self.assertTrue((stage / "usr/share/gnoblin/conf.d/bingux.lua").is_file())
+            # Two lock screens would both draw: the session's config.kdl turns Gnoblin's own off.
+            kdl = (stage / "usr/share/gnoblin/conf.d/bingux.kdl").read_text()
+            self.assertIn("\nlock-screen false\n", kdl)
             integration = (stage / "usr/share/gnoblin/conf.d/bingux.lua").read_text()
             self.assertIn('["ext-background-effect-v1"] = true', integration)
             self.assertIn('layer = "^bingux-capture$"', integration)
