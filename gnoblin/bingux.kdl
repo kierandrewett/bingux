@@ -61,6 +61,14 @@ top-bar {
     controls "vpn" "dnd"
 }
 
+// The dock. It takes no other setting: its behaviour is the Bingux preferences `desktop.dock_*` (Settings writes them), and its pins,
+// order and folders are saved there too. It asks the notifications plugin for the per-app counts of the tiles' badges when it
+// starts, so it is written after that plugin; with no notifications plugin the tiles show no badges. Gnoblin bundles no dock, so
+// no bundled plugin is switched off for it.
+dock {
+    path "/usr/lib/bingux/plugins/libbingux_shell_dock.so"
+}
+
 // The volume and brightness card. `dock-clearance` is the room in logical pixels from the bottom edge to the top of the dock
 // that the card stays above.
 osd {

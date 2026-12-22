@@ -146,7 +146,10 @@ Every native plugin's callbacks run on one thread. The host times each turn and 
 CPU time, picture writes apart, passes 5 ms, and `shell: slow write` for a write over 6 ms of CPU time for each million pixels
 plus 1 ms (`design/shell.md`, "Native plugins"). `shell-session.sh` runs every session suite, then `shell-budget.py` over the sessions' logs: it counts those lines and, with
 `BINGUX_BUDGET_GATE=1` (an idle machine), fails the run on any; on a busy machine the counts are a report. `BINGUX_SHELL_TIMING=1` logs every turn that painted (`shell-turn`) and each
-node's first picture (`shell-first-paint`), and `BINGUX_SHELL_TURN_BUDGET_MS` changes the budget for an experiment.
+node's first picture (`shell-first-paint`), and `BINGUX_SHELL_TURN_BUDGET_MS` changes the budget for an experiment. A plugin's
+entry (the callback Gnoblin makes when it loads the plugin) is a turn of the same thread, so a plugin may time it with
+`bingux_shell_host::timed_entry`: over the budget it logs `shell: slow turn ...: entry of <plugin>`, and with `BINGUX_SHELL_TIMING=1`
+every entry logs `shell-entry plugin=<plugin> cpu_us=<n>`. The dock does.
 
 - `tests/desktop/shell-turns.py` starts the wallpaper, OSD, notifications, switcher and window tools in one session and drives each
   surface through phases, then reports for each phase and plugin the CPU time of a turn (median, 90th percentile, worst), the

@@ -41,7 +41,7 @@ OS_USER_UNITS = (
 # dashes as underscores) and installed beside the QML directory, in `lib/bingux/plugins`. A plugin runs only when gnoblin/bingux.kdl
 # has its block with its `path`: a plugin added here gets its block there in the same change (tests/standalone-install.py fails on
 # one without the other). `hello` is the host's worked example and ships nowhere.
-SHELL_PLUGINS = ("notifications", "osd", "search", "switcher", "top-bar", "wallpaper", "window-tools")
+SHELL_PLUGINS = ("dock", "notifications", "osd", "search", "switcher", "top-bar", "wallpaper", "window-tools")
 
 # The lines the user's config.kdl gets. Gnoblin reads `conf.d/*.kdl` beside the file that includes it, which is where the installer
 # links bingux.kdl and where a user's own drop-ins go. The include stands at the top of config.kdl so that a line of the user's own,
