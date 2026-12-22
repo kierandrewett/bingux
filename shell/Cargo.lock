@@ -473,6 +473,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-sidebar"
+version = "0.1.0"
+dependencies = [
+ "bingux-config",
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bingux-shell-switcher"
 version = "0.1.0"
 dependencies = [
