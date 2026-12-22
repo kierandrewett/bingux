@@ -195,8 +195,12 @@ fn viewport(ctx: &Ctx, face: &Face) -> Element {
         let slot = if shown {
             rect().width(Size::fill()).height(Size::fill())
         } else {
-            // Kept, not shown: no room, so nothing draws and nothing is hit.
-            rect().width(Size::px(0.0)).height(Size::px(0.0))
+            // Kept, not shown: no room, and clipped to none, so nothing draws and nothing is hit (a body is not told to
+            // lay itself out in no width: it would wrap into a column of one letter and draw it).
+            rect()
+                .width(Size::px(0.0))
+                .height(Size::px(0.0))
+                .overflow(Overflow::Clip)
         };
         area = area.child(slot.key(panel.id()).child(body));
     }

@@ -368,3 +368,17 @@ def test_the_media_panel_with_no_player_says_so(start):
     assert box is not None, "the Media panel draws its message"
     middle = (VIEW[0] + VIEW[2]) / 2
     assert abs((box[0] + box[2]) / 2 - middle) <= 8, f"the message is centred in the panel: {box}"
+
+
+def test_a_panel_that_is_kept_but_not_shown_draws_nothing(start):
+    session = start()
+    show(session, "tasks")
+    show(session, "monitor")
+    call(session, "select", "media")
+    session.wait_until(lambda: status(session)["contentType"] == "media", 5, "the Media panel")
+    settle(session)
+    time.sleep(0.8)
+    # The Media panel's message is in the middle; the strip along the viewport's left edge is where a hidden panel squeezed to no
+    # width would draw a column of single letters.
+    strip = (VIEW[0], VIEW[1] + 80, VIEW[0] + 14, HEIGHT - 80)
+    assert region_ink(session, strip) is None, "a hidden panel leaks into the viewport"
