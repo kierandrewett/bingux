@@ -510,6 +510,27 @@ impl Component for PixmapIcon {
     }
 }
 
+/// The CRC-32 of each byte value, as PNG chunks use it (polynomial 0xEDB88320, reflected).
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut index = 0;
+    while index < 256 {
+        let mut crc = index as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 1 == 1 {
+                0xEDB8_8320 ^ (crc >> 1)
+            } else {
+                crc >> 1
+            };
+            bit += 1;
+        }
+        table[index] = crc;
+        index += 1;
+    }
+    table
+};
+
 /// `rgba` as a PNG file of stored (uncompressed) blocks: the pixels are small and already in memory, so no compressor is needed.
 fn png_of(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
@@ -519,14 +540,7 @@ fn png_of(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
         out.extend_from_slice(data);
         let mut crc = !0u32;
         for byte in &out[start..] {
-            crc ^= u32::from(*byte);
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 {
-                    0xEDB8_8320 ^ (crc >> 1)
-                } else {
-                    crc >> 1
-                };
-            }
+            crc = CRC_TABLE[usize::from((crc as u8) ^ *byte)] ^ (crc >> 8);
         }
         out.extend_from_slice(&(!crc).to_be_bytes());
     }
@@ -544,10 +558,15 @@ fn png_of(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
         zlib.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
         zlib.extend_from_slice(block);
     }
+    // Adler-32, reduced once for each 5552 bytes: the most that cannot overflow a `u32` between two reductions.
     let (mut a, mut b) = (1u32, 0u32);
-    for byte in &raw {
-        a = (a + u32::from(*byte)) % 65_521;
-        b = (b + a) % 65_521;
+    for block in raw.chunks(5552) {
+        for byte in block {
+            a += u32::from(*byte);
+            b += a;
+        }
+        a %= 65_521;
+        b %= 65_521;
     }
     zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
     let mut header = Vec::with_capacity(13);
@@ -572,6 +591,20 @@ mod pixmap_tests {
         let png = png_of(4, 3, &pixels);
         let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the file decodes");
         assert_eq!((image.width(), image.height()), (4, 3));
+    }
+
+    /// A pixmap bigger than one Adler block and one stored block (65535 bytes): the checksums are reduced between blocks, and the
+    /// decoder, which checks both, accepts the file.
+    #[test]
+    fn a_large_pixmap_keeps_valid_checksums() {
+        use freya::engine::prelude::{SkData, SkImage};
+        let (width, height) = (200usize, 120usize);
+        let pixels: Vec<u8> = (0..width * height * 4)
+            .map(|n| (n * 31 + n / 7) as u8)
+            .collect();
+        let png = png_of(width as u32, height as u32, &pixels);
+        let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the file decodes");
+        assert_eq!((image.width(), image.height()), (200, 120));
     }
 }
 

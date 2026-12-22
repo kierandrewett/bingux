@@ -408,27 +408,25 @@ pub const CODE: TextStyle = TextStyle {
     mono: true,
 };
 
-/// The monospace family: Adwaita Mono, the shell's own, or the fontconfig
-/// monospace default when Adwaita Mono is not installed.
-static MONO_FAMILY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    if !crate::theme::font_files("Adwaita Mono", 1).is_empty() {
-        return "Adwaita Mono".to_string();
-    }
-    std::process::Command::new("fc-match")
-        .args(["-f", "%{family}", "monospace"])
-        .output()
-        .ok()
-        .and_then(|output| {
-            let text = String::from_utf8_lossy(&output.stdout).into_owned();
-            text.split(',').next().map(|name| name.trim().to_string())
-        })
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "monospace".to_string())
-});
-
-/// The monospace family name, for [`TextStyle::mono`] text.
+/// The monospace family name, for [`TextStyle::mono`] text: Adwaita Mono, the shell's own, or the fontconfig monospace default when
+/// Adwaita Mono is not installed.
 pub fn mono_family() -> &'static str {
-    MONO_FAMILY.as_str()
+    static FAMILY: crate::computed::Computed<String> = crate::computed::Computed::new();
+    FAMILY.get_or_compute(|| {
+        if !crate::theme::font_files("Adwaita Mono", 1).is_empty() {
+            return "Adwaita Mono".to_string();
+        }
+        std::process::Command::new("fc-match")
+            .args(["-f", "%{family}", "monospace"])
+            .output()
+            .ok()
+            .and_then(|output| {
+                let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                text.split(',').next().map(|name| name.trim().to_string())
+            })
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "monospace".to_string())
+    })
 }
 
 /// A single line of text in a style, for a component that has no tokens.
