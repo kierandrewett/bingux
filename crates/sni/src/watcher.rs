@@ -1,7 +1,8 @@
 //! The `org.kde.StatusNotifierWatcher` service: the list of items and hosts
 //! that applications register with.
 
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::mpsc::{Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bingux_system::{Bus, Result, SignalRule};
@@ -14,11 +15,11 @@ use crate::{WATCHER_NAME, WATCHER_PATH};
 const INTERFACE: &str = "org.kde.StatusNotifierWatcher";
 
 #[derive(Default)]
-pub(crate) struct State {
+struct State {
     /// `service/path` of every registered item.
-    pub items: Vec<String>,
+    items: Vec<String>,
     /// Bus names of the registered hosts.
-    pub hosts: Vec<String>,
+    hosts: Vec<String>,
 }
 
 struct Interface {
@@ -112,44 +113,48 @@ impl Interface {
     async fn status_notifier_host_registered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
-/// Serve the watcher if the name is free. Returns the state it serves, or
+/// The watcher this process serves. Dropping it ends the thread that prunes
+/// the list and closes the watcher's connection, which gives the name up.
+pub(crate) struct Watcher {
+    _bus: Bus,
+    _stop: Sender<()>,
+}
+
+/// Serve the watcher on a connection of its own if the name is free, or
 /// `None` when another watcher owns the name (this process is a plain host).
-pub(crate) fn serve(bus: &Bus) -> Result<Option<Arc<Mutex<State>>>> {
+pub(crate) fn serve(bus: &Bus) -> Result<Option<Watcher>> {
     let state = Arc::new(Mutex::new(State::default()));
     let interface = Interface {
         state: state.clone(),
     };
-    // Serve before owning the name, so no caller finds a name without an object.
-    bus.connection()
-        .object_server()
-        .at(WATCHER_PATH, interface)?;
-    if !bus.own_name(WATCHER_NAME)? {
-        bus.connection()
-            .object_server()
-            .remove::<Interface, _>(WATCHER_PATH)?;
+    let Some(served) = bus.serve(WATCHER_PATH, interface, WATCHER_NAME)? else {
         return Ok(None);
-    }
-    prune_when_names_vanish(bus.clone(), Arc::downgrade(&state))?;
-    Ok(Some(state))
+    };
+    let stop = prune_when_names_vanish(served.clone(), state)?;
+    Ok(Some(Watcher {
+        _bus: served,
+        _stop: stop,
+    }))
 }
 
 /// An item whose application has gone is dropped from the list, as the
-/// specification asks of a watcher.
-fn prune_when_names_vanish(bus: Bus, state: Weak<Mutex<State>>) -> Result<()> {
+/// specification asks of a watcher. The thread ends when the returned sender
+/// is dropped.
+fn prune_when_names_vanish(bus: Bus, state: Arc<Mutex<State>>) -> Result<Sender<()>> {
     let watch = bus.watch(&[SignalRule {
         sender: Some("org.freedesktop.DBus".into()),
         interface: Some("org.freedesktop.DBus".into()),
         member: Some("NameOwnerChanged".into()),
         ..SignalRule::default()
     }])?;
+    let (stop, stopped) = channel::<()>();
     std::thread::Builder::new()
         .name("bingux-sni-prune".into())
         .spawn(move || {
-            while state.strong_count() > 0 {
+            while stopped.try_recv() == Err(TryRecvError::Empty) {
                 if !watch.wait(Duration::from_millis(250)) {
                     continue;
                 }
-                let Some(state) = state.upgrade() else { return };
                 let items = state.lock().unwrap().items.clone();
                 for item in items {
                     let service = crate::item::split_key(&item).0;
@@ -184,5 +189,5 @@ fn prune_when_names_vanish(bus: Bus, state: Weak<Mutex<State>>) -> Result<()> {
             }
         })
         .map_err(bingux_system::Error::from)?;
-    Ok(())
+    Ok(stop)
 }

@@ -28,6 +28,7 @@ pub mod embed;
 pub mod follow;
 mod gnoblin_stage;
 pub mod input;
+pub mod install;
 pub mod late_waker;
 mod look;
 pub mod place;

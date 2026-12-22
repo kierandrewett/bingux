@@ -87,10 +87,7 @@ impl Tools {
             hint: RefCell::new(None),
             intro: RefCell::new(None),
             intro_paths: Paths::from_env(),
-            settings: std::env::var("BINGUX_SETTINGS_BIN")
-                .ok()
-                .filter(|program| !program.is_empty())
-                .unwrap_or_else(|| "bingux-settings".to_owned()),
+            settings: bingux_shell_host::install::program("BINGUX_SETTINGS_BIN", "bingux-settings"),
         })
     }
 

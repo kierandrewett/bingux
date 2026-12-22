@@ -667,6 +667,35 @@ they and the file disagree), its settings with their defaults, and a `false` lin
 one did not start. Surfaces that are still Quickshell programs (the dock, the Control Centre, the sidebar, capture and the emoji
 picker) have no block yet, and the session file does not start them.
 
+### Programs the plugins start
+
+A login started by a display manager or by bsm gives the compositor no `BINGUX_*` variable and no command-link folder on `PATH`.
+The installer puts the programs in `<prefix>/bin` and `<prefix>/libexec/bingux`. Nothing tells a plugin where its own library is
+installed (Gnoblin loads an unlinked copy of it, and the `path` of a block is the host's key, which `Gnoblin::config` leaves out of
+the plugin's view), so the block of each plugin that starts a program says the prefix, and the installer writes the install's own:
+
+```kdl
+top-bar {
+    path "/opt/bingux/lib/bingux/plugins/libbingux_shell_top_bar.so"
+    prefix "/opt/bingux"
+}
+```
+
+`wallpaper`, `top-bar`, `switcher`, `window-tools` and `search` have it. One function reads it for every plugin
+(`bingux_shell_host::install`, called by `start` and by a plugin's `run` before it makes anything that starts a program), for a
+system prefix, `/opt/bingux` and a user prefix alike:
+
+| Need                                              | Variable (an override), else                                 |
+| ------------------------------------------------- | ------------------------------------------------------------ |
+| Settings (the desktop menu, the first-login card) | `BINGUX_SETTINGS_BIN`, else `<prefix>/bin/bingux-settings`   |
+| The sound meter of the switcher's badges          | `BINGUX_AUDIO_METER`, else `<prefix>/bin/bingux-audio-meter` |
+| The process helper of the top bar                 | `BINGUX_HELPER_BIN`, else `<prefix>/bin/bingux-helper`       |
+| The Python helpers (the search preview's worker)  | `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell`    |
+
+A variable that is set and not empty wins; the variables are for tests and development. A block with no `prefix` (a plugin's own test
+config, a build folder) leaves the bare program name to `PATH`. `tests/desktop/session/test_installed_session.py` starts the installed
+session with all four blank and `PATH` without the prefix, and checks each program runs from the prefix.
+
 `tests/desktop/session/test_installed_session.py` starts Gnoblin on the file an install wrote and drives each plugin with real input.
 
 ## Wallpaper

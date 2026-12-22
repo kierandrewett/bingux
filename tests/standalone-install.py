@@ -99,6 +99,16 @@ class InstallTest(unittest.TestCase):
             sorted(name for name, body in blocks.items() if "    path " in body),
             sorted(block_name(name) for name in SHELL_PLUGINS),
         )
+        # The plugins that start a Bingux program say the prefix they are installed under (the plugin cannot learn it itself).
+        prefix = bin_dir.removesuffix("/bin")
+        starting = ("wallpaper", "top-bar", "switcher", "window-tools", "search")
+        self.assertEqual(
+            sorted(name for name, body in blocks.items() if "    prefix " in body),
+            sorted(starting),
+            "which blocks name a prefix",
+        )
+        for name in starting:
+            self.assertIn(f'    prefix "{prefix}"\n', blocks[name])
         openers = re.findall(r"^([a-z][a-z0-9-]*) \{$", kdl, re.M)
         self.assertEqual(len(openers), len(set(openers)), "a block is written twice")
         # The bundled plugins a Bingux surface replaces are off, each with the reason beside it.
@@ -645,6 +655,18 @@ class InstallTest(unittest.TestCase):
             self.assertIn('"plugins/' + name + '"', members)
         kdl = (ROOT / "gnoblin/bingux.kdl").read_text()
         self.check_session_file(kdl, "/usr/lib/bingux/plugins", "/usr/bin", "/usr/libexec/bingux")
+
+    def test_the_bingux_os_skeleton_is_kdl_and_includes_the_session_file_and_the_accounts_drop_ins(self):
+        package = ROOT / "distro/packages/bingux-os"
+        self.assertEqual(sorted(path.name for path in package.glob("*.lua")), [], "the skeleton ships no Lua")
+        skeleton = [line for line in (package / "config.kdl").read_text().splitlines() if not line.startswith("//")]
+        self.assertEqual(skeleton, ['include "/usr/share/gnoblin/conf.d/*.kdl"', install_shell.GNOBLIN_INCLUDE])
+        pkgbuild = (package / "PKGBUILD").read_text()
+        self.assertIn('install -Dm644 config.kdl "$pkgdir/etc/skel/.config/gnoblin/config.kdl"', pkgbuild)
+        self.assertNotIn(".lua", pkgbuild)
+        seeding = (package / "bingux-os.install").read_text()
+        self.assertIn("skel=/etc/skel/.config/gnoblin/config.kdl", seeding)
+        self.assertNotIn(".lua", seeding.replace("init.lua gnoblin.toml", ""))
 
     def test_user_install_does_not_take_over_unmanaged_directory(self):
         with tempfile.TemporaryDirectory() as name:

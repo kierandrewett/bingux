@@ -89,8 +89,8 @@ QEMU runs of the tests below):
 - The `bingux-os` package holds everything that makes this Bingux OS rather
   than Arch with two extra packages, and it is the same package the installer
   puts on disk, so the live image and an installed system do not drift apart:
-  the greetd configuration, the `init.lua` in `/etc/skel` that loads
-  `/usr/share/gnoblin/conf.d/*.lua` and the user's own `conf.d/`, the
+  the greetd configuration, the `config.kdl` in `/etc/skel` that includes
+  `/usr/share/gnoblin/conf.d/*.kdl` and the user's own `conf.d/`, the
   default wallpaper (generated at build time, so no picture is checked in)
   with a gsettings override that selects it, the repository configuration, and
   an install hook that enables greetd, NetworkManager and the global
