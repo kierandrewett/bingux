@@ -12,9 +12,17 @@
 lock-screen false
 
 // Super+L locks the session. A locker takes the lock itself (`ext-session-lock-v1`), so the key starts `bingux-lock`. A session
-// hosted by bsm (BSM_SESSION_ID set by bsm-helper) asks bsm instead, which protects the session and runs the transition. The
-// idle plugin's lock after a time and before sleep ask the compositor for a lock instead; `bingux-statusd` is the client that
-// answers such a request by starting `bingux-lock.service`.
+// hosted by bsm (BSM_SESSION_ID set by bsm-helper) asks bsm instead, which protects the session and runs the transition.
+//
+// The idle plugin would answer logind's lock request and the sleep that logind announces with a lock of the compositor's own, and
+// a lock the compositor holds for itself is one `bingux-lock` can never take over: the session would stay covered with no
+// password prompt. The plugin is told to leave both to `bingux-statusd`, which hears the same two signals of the session object
+// and starts `bingux-lock.service`. Its `lock-after` cannot be redirected: leave it unset (docs/locking.md).
+idle {
+    lock-on-request false
+    lock-before-sleep false
+}
+
 shortcuts {
     bingux-lock {
         binding "Super+l"

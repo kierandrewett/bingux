@@ -28,9 +28,11 @@ The packaged `bingux-lock.service` has no `[Install]` section and is not a
 dependency of `bingux.target`. `bingux-statusd` follows `gnoblinctl --json session watch` and, on the `session` object's
 `lock_requested` signal (logind's `Lock`: `loginctl lock-session`) and its `before_sleep` signal (logind's `PrepareForSleep`),
 answers with `systemctl --user start --no-block bingux-lock.service`. Starting a running unit does nothing, so repeated
-requests do not stack lock clients, and the watch is followed again when the compositor restarts. Gnoblin sends no signal for a
-lock asked by `gnoblinctl lock`, `org.freedesktop.ScreenSaver.Lock` or the `idle` plugin's `lock-after`: those cover the outputs
-inside the compositor, so nothing starts the lock client for them yet (`TODO.md`).
+requests do not stack lock clients, and the watch is followed again when the compositor restarts. The idle plugin answers the
+same two signals by taking a lock of the compositor's own, which no locker can take over (it refuses `bingux-lock` with
+`already-locked`), so `gnoblin/bingux.kdl` sets `lock-on-request false` and `lock-before-sleep false` on it. `gnoblinctl lock`,
+`org.freedesktop.ScreenSaver.Lock` and the plugin's `lock-after` take that lock too and send no signal, so nothing starts the lock
+client for them yet and a session locked that way shows the bare cover with no way to unlock it (`TODO.md`).
 
 ## Authentication
 
@@ -130,11 +132,8 @@ Gnoblin session (`docs/desktop-testing.md`, "The lock screen test").
 
 ## Idle timeout
 
-Bingux does not own idle policy. Gnoblin's `gnoblin-idle` service asks the
-subscribed shell client to lock (`gnoblinctl session lock`) on the configured
-idle timeout and on logind's `Lock` signal, and refuses both in greeter
-sessions. Bingux answering that request with `bingux-lock` is still open; see
-`TODO.md`. The hypridle example below is for other compositors.
+Bingux has no idle lock yet: set no `lock-after` on Gnoblin's `idle` plugin (see "Lifecycle" for why). The hypridle example
+below is for other compositors.
 
 ### Optional hypridle integration
 
