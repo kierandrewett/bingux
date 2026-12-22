@@ -110,6 +110,11 @@ pub struct SurfaceSpec {
     /// Whether it draws. A surface that does not is a click catcher: its picture is one transparent pixel stretched over the
     /// node, so it costs no memory, and its content hears the input and never renders.
     pub draws: bool,
+    /// A frame that clips the node to its output less this margin: a surface that slides in from past the edge of its place (a
+    /// sidebar) never shows beyond it. The frame is a group at that rectangle with the node in it; the node's place is written
+    /// in the frame's own pixels. [`Attach::origin`] stays in global pixels. It is chosen when the surface is made: it may
+    /// change but not appear or go (see [`Handle::set_surface_clip`]).
+    pub clip: Option<Margin>,
 }
 
 impl SurfaceSpec {
@@ -127,6 +132,7 @@ impl SurfaceSpec {
             outputs: Outputs::All,
             cover: false,
             draws: true,
+            clip: None,
         }
     }
 }
@@ -365,6 +371,26 @@ enum Request {
         size: Option<Size>,
         margin: Option<Margin>,
     },
+    SurfaceOffset {
+        surface: SurfaceId,
+        offset: (f64, f64),
+    },
+    SurfaceAnchor {
+        surface: SurfaceId,
+        anchor: Anchor,
+    },
+    SurfaceClip {
+        surface: SurfaceId,
+        clip: Margin,
+    },
+    SurfaceVisible {
+        surface: SurfaceId,
+        visible: bool,
+    },
+    SurfaceExclusive {
+        surface: SurfaceId,
+        edge: Option<Edge>,
+    },
     GrabPointer(Nid),
     ReleasePointer,
     Repaint(Nid),
@@ -547,6 +573,37 @@ impl Handle {
         });
     }
 
+    /// Moves a surface's nodes by `offset` logical pixels from the place its anchor, size and margin give, on every output it
+    /// is on, at once. Nothing is made again and no picture is drawn, so it is the way to slide a surface frame by frame. The
+    /// room it reserves is not changed: ask for that with [`set_reserved`](Self::set_reserved).
+    pub fn set_surface_offset(&self, surface: SurfaceId, offset: (f64, f64)) {
+        self.push(Request::SurfaceOffset { surface, offset });
+    }
+
+    /// Anchors a surface to other edges, on every output it is on (a sidebar that changes edge). The node moves and resizes as
+    /// [`set_surface`](Self::set_surface) says.
+    pub fn set_surface_anchor(&self, surface: SurfaceId, anchor: Anchor) {
+        self.push(Request::SurfaceAnchor { surface, anchor });
+    }
+
+    /// Changes the margin of the frame that clips a surface made with [`SurfaceSpec::clip`] (a sidebar on another edge clips
+    /// below the bar instead of at the output's edge). A surface made without a frame has none to change.
+    pub fn set_surface_clip(&self, surface: SurfaceId, clip: Margin) {
+        self.push(Request::SurfaceClip { surface, clip });
+    }
+
+    /// Shows or hides a surface on every output it is on: a hidden surface is neither drawn nor hit (the node's `visible`). The
+    /// surface keeps its content, so what it was showing is there when it comes back. A surface made while hidden starts hidden.
+    pub fn set_surface_visible(&self, surface: SurfaceId, visible: bool) {
+        self.push(Request::SurfaceVisible { surface, visible });
+    }
+
+    /// Chooses the edge a surface reserves room along (`None`: none), on every output it is on. The room is
+    /// [`set_reserved`](Self::set_reserved)'s, or what the surface's size says.
+    pub fn set_surface_exclusive(&self, surface: SurfaceId, edge: Option<Edge>) {
+        self.push(Request::SurfaceExclusive { surface, edge });
+    }
+
     /// Takes the pointer for `node`'s content until [`release_pointer`](Self::release_pointer): while a button is held on a
     /// surface and the pointer leaves it (a tile dragged out of its dock), the content goes on hearing the pointer's motion and
     /// the release, in the node's own coordinates, which then lie outside it. Without it the content stops hearing the pointer
@@ -663,6 +720,9 @@ struct Slot {
     node: Nid,
     /// A cover surface's layer, the node its motion is played on.
     layer: Option<Nid>,
+    /// The frame that clips a surface with [`SurfaceSpec::clip`], with the output rectangle it was last placed at; the node
+    /// is in it.
+    frame: Option<(Nid, Rect)>,
     /// A cover surface's buffer nodes.
     tiles: Vec<Tile>,
     rect: Rect,
@@ -678,6 +738,10 @@ struct SurfaceState {
     factory: Factory,
     slots: BTreeMap<Nid, Slot>,
     zone: Option<u32>,
+    /// How far the surface's nodes are from the place its anchor, size and margin give: a sidebar part way through its slide.
+    offset: (f64, f64),
+    /// Whether the surface is shown.
+    visible: bool,
 }
 
 /// Where a popup is in its life.
@@ -874,6 +938,8 @@ impl<S: Stage> Shell<S> {
             factory,
             slots: BTreeMap::new(),
             zone: None,
+            offset: (0.0, 0.0),
+            visible: true,
         });
         if self.started {
             self.reconcile();
@@ -1191,6 +1257,7 @@ impl<S: Stage> Shell<S> {
                 .find(|(_, slot)| {
                     slot.node == node
                         || slot.layer == Some(node)
+                        || slot.frame.is_some_and(|(frame, _)| frame == node)
                         || slot.tiles.iter().any(|tile| tile.node == node)
                 })
                 .map(|(output, _)| *output);
@@ -1326,6 +1393,25 @@ impl<S: Stage> Shell<S> {
             // A click may have focused a text field, or closed what had the keyboard.
             self.refocus();
         }
+        // A press on a surface that holds the keyboard after the user went to a window: the surface asks for it back, as a
+        // click on a toolkit window does.
+        if matches!(
+            input,
+            Input::PointerButton { pressed: true, .. }
+                | Input::Touch {
+                    phase: crate::content::TouchPhase::Down,
+                    ..
+                }
+        ) && let Keyboard::Held { before, holder } = self.focus.keyboard
+            && holder == node
+            && self.stage.focus() != Some(node)
+            && self
+                .panes
+                .get(&node)
+                .is_some_and(|pane| pane.content.wants_keyboard())
+        {
+            self.take_keyboard(node, before);
+        }
     }
 
     fn show_cursor(&mut self, wanted: Cursor) {
@@ -1418,13 +1504,28 @@ impl<S: Stage> Shell<S> {
             self.ensure_cover(index, output, rect);
             return;
         }
+        let (clip, offset) = {
+            let state = &self.surfaces[index];
+            (state.spec.clip, state.offset)
+        };
+        let whole = frame_rect(clip, output);
+        let local = shifted(rect, clip.map(|_| (whole.x, whole.y)), offset);
         if let Some(slot) = self.surfaces[index].slots.get(&output.id) {
             let node = slot.node;
+            let frame = slot.frame;
             let moved = slot.rect != rect;
             let rescaled = (slot.output_scale - output.scale).abs() > f64::EPSILON;
             let changed = slot.output != *output;
+            if let Some((frame, placed)) = frame
+                && placed != whole
+            {
+                self.place_node(frame, whole);
+                if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
+                    slot.frame = Some((frame, whole));
+                }
+            }
             if moved {
-                self.place_node(node, rect);
+                self.place_node(node, local);
             }
             let scale = self.scale_of(node, output.scale);
             if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
@@ -1462,23 +1563,55 @@ impl<S: Stage> Shell<S> {
                 return;
             }
         };
+        let frame = if clip.is_some() {
+            match self.stage.create_group(&format!("{name} frame")) {
+                Ok(frame) => Some(frame),
+                Err(error) => {
+                    self.log(
+                        Level::Warn,
+                        &format!("shell: {name} could not be made: {error}"),
+                    );
+                    let _ = self.stage.destroy(node);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let (band, accepts, look) = {
             let spec = &self.surfaces[index].spec;
             (spec.band, spec.input, spec.look.clone())
         };
-        let made = self
-            .stage
-            .set(node, "band", Val::from(band.name()))
-            .and_then(|()| self.stage.set(node, "input", Val::Bool(accepts)))
-            .and_then(|()| look.apply(&mut self.stage, node, &self.caps))
-            .map(|()| self.place_node(node, rect))
-            .and_then(|()| self.stage.insert_top(node));
+        let made = match frame {
+            // The frame holds the band and clips; the node is in it, in the frame's own pixels.
+            Some(frame) => self
+                .stage
+                .set(frame, "band", Val::from(band.name()))
+                .and_then(|()| self.stage.set(frame, "clip", Val::Bool(true)))
+                .and_then(|()| self.stage.set(frame, "input", Val::Bool(false)))
+                .map(|()| self.place_node(frame, whole))
+                .and_then(|()| self.stage.set(node, "input", Val::Bool(accepts)))
+                .and_then(|()| look.apply(&mut self.stage, node, &self.caps))
+                .map(|()| self.place_node(node, local))
+                .and_then(|()| self.stage.insert_into(node, frame))
+                .and_then(|()| self.stage.insert_top(frame)),
+            None => self
+                .stage
+                .set(node, "band", Val::from(band.name()))
+                .and_then(|()| self.stage.set(node, "input", Val::Bool(accepts)))
+                .and_then(|()| look.apply(&mut self.stage, node, &self.caps))
+                .map(|()| self.place_node(node, local))
+                .and_then(|()| self.stage.insert_top(node)),
+        };
         if let Err(error) = made {
             self.log(
                 Level::Warn,
                 &format!("shell: {name} could not be set up: {error}"),
             );
             let _ = self.stage.destroy(node);
+            if let Some(frame) = frame {
+                let _ = self.stage.destroy(frame);
+            }
             return;
         }
         let attach = Attach {
@@ -1514,12 +1647,17 @@ impl<S: Stage> Shell<S> {
             Slot {
                 node,
                 layer: None,
+                frame: frame.map(|frame| (frame, whole)),
                 tiles: Vec::new(),
                 rect,
                 output_scale: output.scale,
                 output: output.clone(),
             },
         );
+        if !self.surfaces[index].visible {
+            let target = frame.unwrap_or(node);
+            let _ = self.stage.set(target, "visible", Val::Bool(false));
+        }
     }
 
     /// The scale a node's picture is made for: the larger of what the compositor published for the node and the output's.
@@ -1560,6 +1698,11 @@ impl<S: Stage> Shell<S> {
 
     /// Takes a surface's nodes off an output: every pane of it, and its frame with everything beneath.
     fn drop_slot(&mut self, slot: Slot) {
+        if let Some((frame, _)) = slot.frame {
+            self.drop_pane(slot.node);
+            let _ = self.stage.destroy(frame);
+            return;
+        }
         if slot.tiles.is_empty() {
             self.drop_pane(slot.node);
             return;
@@ -1734,6 +1877,7 @@ impl<S: Stage> Shell<S> {
             Slot {
                 node: frame,
                 layer: Some(layer),
+                frame: None,
                 tiles,
                 rect,
                 output_scale: output.scale,
@@ -1827,6 +1971,26 @@ impl<S: Stage> Shell<S> {
                     size,
                     margin,
                 } => self.set_surface(surface, size, margin),
+                Request::SurfaceOffset { surface, offset } => self.set_offset(surface, offset),
+                Request::SurfaceAnchor { surface, anchor } => {
+                    self.set_placement(surface, Some(anchor), None);
+                }
+                Request::SurfaceClip { surface, clip } => {
+                    self.set_placement(surface, None, Some(clip));
+                }
+                Request::SurfaceVisible { surface, visible } => self.set_visible(surface, visible),
+                Request::SurfaceExclusive { surface, edge } => {
+                    if let Some(state) = self.surfaces.iter_mut().find(|s| s.id == surface) {
+                        state.spec.exclusive = edge;
+                    }
+                    let live: Vec<OutputInfo> = self
+                        .outputs
+                        .iter()
+                        .filter(|o| o.enabled && o.width > 0.0 && o.height > 0.0)
+                        .cloned()
+                        .collect();
+                    self.reserve(&live);
+                }
                 Request::GrabPointer(node) => self.grab_pointer(node),
                 Request::ReleasePointer => self.release_pointer(),
                 Request::Repaint(node) => {
@@ -1932,6 +2096,92 @@ impl<S: Stage> Shell<S> {
             self.ensure_slot(index, output);
         }
         self.reserve(&live);
+    }
+
+    /// Anchors a surface to other edges, or moves the edge of its clip, and puts its nodes where that says.
+    fn set_placement(&mut self, surface: SurfaceId, anchor: Option<Anchor>, clip: Option<Margin>) {
+        let Some(index) = self.surfaces.iter().position(|s| s.id == surface) else {
+            return;
+        };
+        if let Some(anchor) = anchor {
+            self.surfaces[index].spec.anchor = anchor;
+        }
+        if let Some(clip) = clip
+            && self.surfaces[index].spec.clip.is_some()
+        {
+            self.surfaces[index].spec.clip = Some(clip);
+        }
+        let live: Vec<OutputInfo> = self
+            .outputs
+            .iter()
+            .filter(|o| o.enabled && o.width > 0.0 && o.height > 0.0)
+            .cloned()
+            .collect();
+        let on: Vec<Nid> = self.surfaces[index].slots.keys().copied().collect();
+        for output in live.iter().filter(|output| on.contains(&output.id)) {
+            self.ensure_slot(index, output);
+        }
+        self.reserve(&live);
+    }
+
+    /// Shows or hides the nodes of a surface.
+    fn set_visible(&mut self, surface: SurfaceId, visible: bool) {
+        let Some(index) = self.surfaces.iter().position(|s| s.id == surface) else {
+            return;
+        };
+        if self.surfaces[index].visible == visible {
+            return;
+        }
+        self.surfaces[index].visible = visible;
+        let nodes: Vec<Nid> = self.surfaces[index]
+            .slots
+            .values()
+            .map(|slot| slot.frame.map_or(slot.node, |(frame, _)| frame))
+            .collect();
+        for node in nodes {
+            if let Err(error) = self.stage.set(node, "visible", Val::Bool(visible)) {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: a surface could not be shown or hidden: {error}"),
+                );
+            }
+        }
+    }
+
+    /// Moves the nodes of a surface to `offset` from where its anchor, size and margin put them, without making anything again.
+    fn set_offset(&mut self, surface: SurfaceId, offset: (f64, f64)) {
+        let Some(index) = self.surfaces.iter().position(|s| s.id == surface) else {
+            return;
+        };
+        if self.surfaces[index].offset == offset {
+            return;
+        }
+        self.surfaces[index].offset = offset;
+        let writes: Vec<(Nid, Rect)> = self.surfaces[index]
+            .slots
+            .values()
+            .filter(|slot| slot.tiles.is_empty())
+            .map(|slot| {
+                (
+                    slot.node,
+                    shifted(
+                        slot.rect,
+                        slot.frame.map(|(_, frame)| (frame.x, frame.y)),
+                        offset,
+                    ),
+                )
+            })
+            .collect();
+        for (node, rect) in writes {
+            for (property, value) in [("x", rect.x), ("y", rect.y)] {
+                if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+                    self.log(
+                        Level::Warn,
+                        &format!("shell: {property} could not be written: {error}"),
+                    );
+                }
+            }
+        }
     }
 
     /// Takes the seat's pointer for `node`.
@@ -2828,6 +3078,29 @@ fn picture_pixels(picture: &Picture<'_>) -> u64 {
             .map(|rect| u64::from(rect[2]) * u64::from(rect[3]))
             .sum()
     }
+}
+
+/// The rectangle of the frame that clips a surface on `output`: the output less the margin, or the output itself.
+fn frame_rect(clip: Option<Margin>, output: &OutputInfo) -> Rect {
+    let margin = clip.unwrap_or_default();
+    Rect::new(
+        output.x + f64::from(margin.left),
+        output.y + f64::from(margin.top),
+        (output.width - f64::from(margin.left) - f64::from(margin.right)).max(0.0),
+        (output.height - f64::from(margin.top) - f64::from(margin.bottom)).max(0.0),
+    )
+}
+
+/// Where a surface's node is written: its rectangle `rect` (global pixels) in the pixels of the frame at `origin` when it has
+/// one, moved by `offset`.
+fn shifted(rect: Rect, origin: Option<(f64, f64)>, offset: (f64, f64)) -> Rect {
+    let (ox, oy) = origin.unwrap_or((0.0, 0.0));
+    Rect::new(
+        rect.x - ox + offset.0,
+        rect.y - oy + offset.1,
+        rect.width,
+        rect.height,
+    )
 }
 
 /// Sizes a pane for `size` logical pixels at `scale`, makes its picture, and tells its content.
