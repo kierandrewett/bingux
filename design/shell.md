@@ -25,6 +25,10 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   went) is reported once as `Event::NodeGone`, and a write the compositor refuses as `no such node` is told the same way. The
   host then stops writing to it: a surface's slot is made again at the next settle, a popup is closed and its opener is told
   (`Hooks::on_close`), and nothing is retried on every frame.
+- A popup cannot outlive the root that opened it. A popup's root reads the opener's tokens and state, which go with the opener's
+  root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
+  popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
+  the host, and the events the host sends an opener about a popup stop once the opener is gone (`docs/bingux-ui.md`, "Popups").
 
 ## Crates
 
@@ -207,7 +211,8 @@ the numbers do not show. The rules instead:
 
 **Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
 `panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin
-running (`tests/desktop/session/test_host_hello.py`). Not contained: an abort or a fault in C and C++ code (Skia, FreeType,
+running (`tests/desktop/session/test_host_hello.py`). A turn that unwinds still clears the flag that records "a turn was asked
+for", so a request queued after the panic asks the plugin thread for a new turn (`shell/host/tests/contract.rs`). Not contained: an abort or a fault in C and C++ code (Skia, FreeType,
 fontconfig), a stack overflow, running out of memory, `process::exit`, and a callback that never returns (after 30 s Gnoblin lets go
 of every plugin; a locked session stays locked). Each of those ends or hangs the compositor, not only the plugin.
 
