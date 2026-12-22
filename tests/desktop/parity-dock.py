@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image, ImageDraw
 
 BUS = "org.freedesktop.Notifications"
@@ -50,6 +50,8 @@ STATES = (
     "10-app-menu-foot-five-notifications-scrolled",
 )
 CROP = (560, 380, 1360, 1080)
+# Where a state that could not be reached leaves what the screen showed (set by `main`).
+DEBUG_DIR = Path(".")
 LAUNCHER = """#!/bin/sh
 export WAYLAND_DISPLAY={display}
 while [ "$1" != "--" ]; do shift; done
@@ -85,10 +87,10 @@ Y = 1080 - 8 - (TILE + 16) // 2
 def start(stack: Stack, out: Path, renderer: str) -> Session:
     plugins = []
     for name, binary in (("dock", "bingux-shell-dock"), ("bingux-notifications", "bingux-shell-notifications")):
-        path = stack.shell_binary(binary)
+        path = stack.shell_plugin(binary)
         if path is None:
             raise SystemExit(f"{binary} is not built")
-        plugins.append(program_plugin(name, path))
+        plugins.append(native_plugin(name, path))
     config = SessionConfig(
         renderer=renderer, plugins=tuple(plugins), blocks=(Block("notification-toasts", switch=False),)
     )
@@ -212,6 +214,10 @@ def open_menu(session: Session, x: int) -> tuple[int, int, int, int]:
     session.click(x, Y, button="right", settle=2.5)
     shot = Image.fromarray(session.settled(timeout=15).pixels)
     box = menu_box(idle, shot)
+    if box is None:
+        # Keep what the screen showed before and after the click: a menu that did not open is read from these.
+        idle.save(DEBUG_DIR / "menu-not-opened-before.png")
+        shot.save(DEBUG_DIR / "menu-not-opened-after.png")
     assert box is not None, "the menu did not open"
     return box
 
@@ -225,6 +231,9 @@ def main() -> int:
     stack = Stack.discover(desktop="plugins")
     shutil.rmtree(args.out, ignore_errors=True)
     directory = args.out / ("gpu" if args.renderer != "software" else "flat")
+    global DEBUG_DIR
+    DEBUG_DIR = directory
+    directory.mkdir(parents=True, exist_ok=True)
     session = start(stack, args.out, args.renderer)
     foot = tile_x(2)
     try:

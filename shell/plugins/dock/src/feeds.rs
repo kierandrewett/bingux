@@ -6,7 +6,18 @@
 //! names) that prints one JSON array of the playing streams per change (`DockActivity.qml`); it is started again three seconds
 //! after it exits.
 
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use bingux_shell_host::{Stop, Worker};
+use gnoblin::{LogLevel, Poster};
+
 use crate::matching::{Card, Notification, Stream};
+
+/// How long the meter is left alone after it ends before it is started again.
+const RESTART: Duration = Duration::from_secs(3);
 
 /// The export of the notifications plugin that answers the per-sender counts and newest cards.
 pub const APPS_EXPORT: &str = "bingux.notifications.apps";
@@ -138,6 +149,96 @@ pub fn meter_command(env: &dyn Fn(&str) -> Option<String>) -> String {
     env("BINGUX_AUDIO_METER")
         .filter(|program| !program.is_empty())
         .unwrap_or_else(|| "bingux-audio-meter".to_owned())
+}
+
+/// One run of the meter: each list it prints goes to `update` until it ends or `stop` is set. `child` holds the running child so
+/// that the worker's wake-up can kill it, which ends the blocking read.
+fn run_meter(
+    program: &str,
+    update: &dyn Fn(Vec<Stream>),
+    child: &Mutex<Option<Child>>,
+    stop: &Stop,
+) -> std::io::Result<()> {
+    let mut started = Command::new(program)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .stdin(Stdio::null())
+        .spawn()?;
+    let output = started.stdout.take();
+    {
+        let mut slot = child.lock().unwrap_or_else(PoisonError::into_inner);
+        if stop.is_set() {
+            let _ = started.kill();
+        }
+        *slot = Some(started);
+    }
+    if let Some(output) = output {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if let Some(streams) = parse_streams(&line) {
+                update(streams);
+            }
+        }
+    }
+    let ended = child.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(mut ended) = ended {
+        let _ = ended.wait();
+    }
+    Ok(())
+}
+
+/// Starts the thread that keeps the meter running. Each list is handed to `update` on the plugin's thread, and an empty list
+/// follows the end of the meter. Dropping the [`Worker`] kills the meter and joins the thread.
+///
+/// The meter stays a child program and only its blocking read is a thread (`design/surfaces/dock.md`, "The audio meter").
+///
+/// # Errors
+///
+/// The thread could not be started.
+pub fn start_meter(poster: Poster, update: fn(Vec<Stream>)) -> std::io::Result<Worker> {
+    let child: Arc<Mutex<Option<Child>>> = Arc::default();
+    let killer = Arc::clone(&child);
+    Worker::spawn(
+        "dock-audio",
+        move || {
+            if let Some(running) = killer
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_mut()
+            {
+                let _ = running.kill();
+            }
+        },
+        move |stop| {
+            let program = meter_command(&|name| std::env::var(name).ok());
+            let mut reported = false;
+            while !stop.is_set() {
+                let each = poster.clone();
+                let result = run_meter(
+                    &program,
+                    &move |streams| {
+                        let _ = each.post(move |_| update(streams));
+                    },
+                    &child,
+                    stop,
+                );
+                if let Err(error) = result
+                    && !std::mem::replace(&mut reported, true)
+                {
+                    poster.log_at(
+                        LogLevel::Warn,
+                        &format!("dock: {program} did not start, so no tile shows sound: {error}"),
+                    );
+                }
+                if stop.is_set() {
+                    break;
+                }
+                let _ = poster.post(move |_| update(Vec::new()));
+                if stop.sleep(RESTART) {
+                    break;
+                }
+            }
+        },
+    )
 }
 
 #[cfg(test)]

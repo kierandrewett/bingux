@@ -16,7 +16,7 @@ use bingux_shell_host::ready::Ready;
 use bingux_shell_host::{
     Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Damage, Edge, Frame, Handle,
     Input, Look, Margin, OutputInfo, Outputs, Rect, Rgba, Shell, Size, SurfaceId, SurfaceSpec,
-    Waker,
+    Waker, Worker,
 };
 use bingux_ui::desktop::{DockChrome, DockStrip, desktop_scope, dock_strip};
 use bingux_ui::embed::Appearance;
@@ -96,7 +96,7 @@ pub struct Plugin {
 }
 
 thread_local! {
-    /// A program plugin has one thread, so what its workers answer to is a thread-local.
+    /// Every native plugin shares one thread but each library has its own thread-locals, so what its workers answer to is one.
     static ACTIVE: RefCell<Option<Rc<Plugin>>> = const { RefCell::new(None) };
 }
 
@@ -133,7 +133,7 @@ pub fn launch_failed(group: &str, serial: u64, message: &str) {
             .dock
             .borrow_mut()
             .launch_failed(group, serial, message, Instant::now());
-        plugin.settle(Instant::now());
+        plugin.changed(Instant::now());
     }
 }
 
@@ -513,26 +513,26 @@ impl Plugin {
     pub fn windows_changed(self: &Rc<Self>, windows: Vec<crate::windows::Window>) {
         let now = Instant::now();
         self.dock.borrow_mut().set_windows(windows, now);
-        self.settle(now);
+        self.changed(now);
     }
 
     pub fn set_prefs(self: &Rc<Self>, prefs: Prefs) {
         let now = Instant::now();
         self.dock.borrow_mut().set_prefs(prefs, now);
-        self.settle(now);
+        self.changed(now);
     }
 
     pub fn set_apps(self: &Rc<Self>, apps: Apps) {
         let now = Instant::now();
         self.dock.borrow_mut().set_apps(apps, now);
-        self.settle(now);
+        self.changed(now);
     }
 
     pub fn set_notifications(self: &Rc<Self>, notifications: Vec<crate::matching::Notification>) {
         let now = Instant::now();
         self.dock.borrow_mut().set_notifications(notifications);
         self.refresh_open_menu();
-        self.settle(now);
+        self.changed(now);
     }
 
     /// The media service told of a change: a player came or went, or its track, playback, clock or abilities changed. The
@@ -598,7 +598,7 @@ impl Plugin {
     pub fn set_streams(self: &Rc<Self>, streams: Vec<crate::matching::Stream>) {
         let now = Instant::now();
         self.dock.borrow_mut().set_streams(streams);
-        self.settle(now);
+        self.changed(now);
     }
 
     /// The first windows, preferences and applications are in: the dock appears.
@@ -608,7 +608,7 @@ impl Plugin {
         }
         let now = Instant::now();
         self.dock.borrow_mut().show(now);
-        self.settle(now);
+        self.changed(now);
     }
 
     // ---- the turn ----------------------------------------------------------------------------------------------------
@@ -639,6 +639,17 @@ impl Plugin {
     }
 
     /// Runs the model's timers, carries out what it asked for, and puts the surfaces where it now says.
+    /// Something outside the shell's own turns changed the model (a notification, a window, a preference, a sound): settle it, and
+    /// ask the shell for a turn. A change that moves nothing yet (a badge that starts to fade in is still at 0 on the instant it
+    /// starts) leaves the strip equal, so nothing else would wake the shell, and no frame would be asked for to play the rest of
+    /// it: the model has a motion due and no turn is there to arm its timer.
+    pub fn changed(self: &Rc<Self>, now: Instant) {
+        self.settle(now);
+        if let Some(waker) = self.waker.borrow().as_ref() {
+            waker.wake();
+        }
+    }
+
     pub fn settle(self: &Rc<Self>, now: Instant) {
         self.last_turn.set(now);
         let (effects, strip) = {
@@ -1193,19 +1204,26 @@ fn application_stamp(dirs: &Dirs) -> Vec<Option<std::time::SystemTime>> {
         .collect()
 }
 
-/// Starts the threads that read what the dock waits on: the preferences' changes and the installed applications.
-fn start_workers(host: &Host) {
+/// The threads the dock starts, which end with its generation.
+type Workers = Vec<Worker>;
+
+/// Starts the threads that read what the dock waits on: the preferences' changes, the installed applications and the audio
+/// meter. Each is a [`Worker`] the caller keeps until the generation retires.
+fn start_workers(host: &Host) -> Workers {
+    let mut workers = Workers::new();
     let poster = host.poster();
-    let _ = std::thread::Builder::new()
-        .name("dock-preferences".to_owned())
-        .spawn(move || {
+    let preferences_poster = poster.clone();
+    match Worker::spawn(
+        "dock-preferences",
+        || {},
+        move |stop| {
+            let poster = preferences_poster;
             let files = [
                 bingux_config::config_path(),
                 crate::state::path().unwrap_or_default(),
             ];
             let mut seen = files.clone().map(|file| stamp(&file));
-            loop {
-                std::thread::sleep(POLL);
+            while !stop.sleep(POLL) {
                 let now = files.clone().map(|file| stamp(&file));
                 if now == seen {
                     continue;
@@ -1225,10 +1243,20 @@ fn start_workers(host: &Host) {
                     ),
                 }
             }
-        });
-    let _ = std::thread::Builder::new()
-        .name("dock-applications".to_owned())
-        .spawn(move || {
+        },
+    ) {
+        Ok(worker) => workers.push(worker),
+        Err(error) => host.log_at(
+            LogLevel::Warn,
+            &format!("dock: the preferences cannot be watched: {error}"),
+        ),
+    }
+    let applications_poster = poster.clone();
+    match Worker::spawn(
+        "dock-applications",
+        || {},
+        move |stop| {
+            let poster = applications_poster;
             let dirs = Dirs::from_env();
             let mut seen: Option<Vec<Option<std::time::SystemTime>>> = None;
             loop {
@@ -1243,13 +1271,23 @@ fn start_workers(host: &Host) {
                         }
                     });
                 }
-                std::thread::sleep(POLL_APPS);
+                if stop.sleep(POLL_APPS) {
+                    break;
+                }
             }
-        });
+        },
+    ) {
+        Ok(worker) => workers.push(worker),
+        Err(error) => host.log_at(
+            LogLevel::Warn,
+            &format!("dock: the applications cannot be watched: {error}"),
+        ),
+    }
     // The notifications plugin's per-app export: asked for now and again on each change it tells. A session without that
     // plugin has no export and no badges.
     let ask = {
         let host = host.clone();
+        let poster = poster.clone();
         move || match host.call_export(crate::feeds::APPS_EXPORT, &[]) {
             Ok(text) => {
                 let notifications = crate::feeds::parse_apps(&text);
@@ -1280,40 +1318,18 @@ fn start_workers(host: &Host) {
         ),
     }
     ask();
-    // The audio meter: a program that prints the playing streams. Started again three seconds after it ends.
-    let _ = std::thread::Builder::new()
-        .name("dock-audio".to_owned())
-        .spawn(move || {
-            use std::io::{BufRead, BufReader};
-            let program = crate::feeds::meter_command(&|name| std::env::var(name).ok());
-            loop {
-                let child = std::process::Command::new(&program)
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::null())
-                    .stdin(std::process::Stdio::null())
-                    .spawn();
-                if let Ok(mut child) = child {
-                    if let Some(stdout) = child.stdout.take() {
-                        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                            if let Some(streams) = crate::feeds::parse_streams(&line) {
-                                let _ = poster.post(move |_| {
-                                    if let Some(plugin) = active() {
-                                        plugin.set_streams(streams);
-                                    }
-                                });
-                            }
-                        }
-                    }
-                    let _ = child.wait();
-                    let _ = poster.post(|_| {
-                        if let Some(plugin) = active() {
-                            plugin.set_streams(Vec::new());
-                        }
-                    });
-                }
-                std::thread::sleep(Duration::from_secs(3));
-            }
-        });
+    match crate::feeds::start_meter(poster, |streams| {
+        if let Some(plugin) = active() {
+            plugin.set_streams(streams);
+        }
+    }) {
+        Ok(worker) => workers.push(worker),
+        Err(error) => host.log_at(
+            LogLevel::Warn,
+            &format!("dock: the audio meter cannot start: {error}"),
+        ),
+    }
+    workers
 }
 
 /// Subscribes to the compositor's windows: each change reads them all again, which is cheap and cannot drift.
@@ -1365,7 +1381,7 @@ fn watch_windows(host: &Host, live: &Rc<Live>) {
     }
 }
 
-/// The plugin: reads what it needs, installs the surfaces and runs the shell until the compositor stops it.
+/// The plugin: reads what it needs, installs the surfaces and runs the shell until the generation retires.
 ///
 /// # Errors
 ///
@@ -1404,7 +1420,17 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             &format!("dock: the media players could not be watched: {error}"),
         );
     }
-    start_workers(&host);
+    let workers = start_workers(&host);
+    bingux_shell_host::on_shutdown(move || {
+        ACTIVE.with(|active| *active.borrow_mut() = None);
+        drop(workers);
+    });
     let installed = Rc::clone(&plugin);
     bingux_shell_host::start(g, move |shell| installed.install(shell))
+}
+
+/// The entry point Gnoblin calls when it loads the plugin: a native plugin, a library in the compositor's process.
+#[gnoblin::main]
+fn entry(g: &Gnoblin) -> gnoblin::Result<()> {
+    run(g)
 }

@@ -140,10 +140,34 @@ card of its own. A window with no app id that appears while a launch waits joins
 | Preferences, layout | `bingux.toml` `[desktop]` (`dock_size`, `dock_alignment`, `dock_click`, ..., `dock_apps`, `dock_folders`), read twice a second; while `dock_apps` is not saved, the pins and the order are in `gnoblin/dock.ini` of the configuration directory, in the QML's own format (`pinnedApps` and `unpinnedApps` are the additions and removals, `order`, `observedOrder`), and only `dock_folders` goes to `bingux.toml`         |
 | Notifications       | the notifications plugin's export `bingux.notifications.apps`, asked again on each `bingux.notifications.changed` (`feeds.rs`, `design/shell.md`, "Notifications")                                                                                                                                                                                                                                                         |
 | Media players       | Gnoblin's `Media` service (MPRIS), read when an app menu opens and then from the service's change events (a player coming or going, its track, playback, position and abilities: `Live::watch_media`); only the playhead of a playing card is moved by the plugin's own clock, every frame (every second under reduced motion) while its seek bar is not held, as `MediaControls.qml:139-146` does (`live.rs`, `media.rs`) |
-| Audio               | the output of `bingux-audio-meter`, started again three seconds after it exits (`feeds.rs`)                                                                                                                                                                                                                                                                                                                                |
+| Audio               | the output of `bingux-audio-meter`, started again three seconds after it exits, read on a host `Worker` thread (`feeds::start_meter`; "The audio meter" below)                                                                                                                                                                                                                                                             |
 
 Ordering (`refreshAppGroupsNow`): pinned groups first by the saved order, then running ones by when their newest window
 opened; folder members are hidden in their folder; a group that went keeps its slot until its exit is over.
+
+## Native plugin and what stays a program
+
+The dock is a native plugin: `libbingux_shell_dock.so`, loaded into the compositor (`design/shell.md`, "Native plugins"). Its
+threads are `bingux_shell_host::Worker`s, stopped and joined when its generation retires: the preferences watch, the
+applications watch and the audio meter's reader.
+
+Two things are programs, each started as a child:
+
+- **The application launcher** (`launch-application.py`, `BINGUX_APP_LAUNCHER_HELPER`): it starts the application detached with
+  `setsid`, so an application that crashes, or that outlives a reload of the dock, never reaches the compositor.
+- **`bingux-audio-meter`**: it listens to the sound server and prints the playing streams (`design/shell.md`, "What stays a
+  program"). The dock reads its output on a `Worker` thread, not in a poll on the plugin thread.
+
+### The audio meter
+
+Decision: the meter stays a child program and only its blocking read moves into the plugin, on a host `Worker`. The reasons:
+
+- The read blocks until the meter prints, which can be minutes. The plugin thread is shared by every native plugin and a turn
+  over 5 ms is a test failure, so the read cannot be there; a `Worker` is the form the host gives a blocking read.
+- The sound server's client library would load into the compositor if the dock listened itself: a fault in it ends the
+  session. The meter as a child makes that a dead child, which the worker starts again three seconds later.
+- Dropping the worker kills the child (its wake-up) and joins the thread, so a reload leaves no meter behind
+  (`feeds.rs`, `run_meter`).
 
 ## Differences from the QML shell
 

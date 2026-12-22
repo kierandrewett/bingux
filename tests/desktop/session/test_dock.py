@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, program_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -61,10 +61,10 @@ def preferences(pinned=("alpha", "beta"), order=None, extra: str = "") -> str:
 
 @pytest.fixture
 def dock_binary(plugin_stack):
-    binary = plugin_stack.shell_binary("bingux-shell-dock")
+    binary = plugin_stack.shell_plugin("bingux-shell-dock")
     if binary is None:
         pytest.skip(
-            "bingux-shell-dock is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
+            "libbingux_shell_dock.so is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
         )
     return binary
 
@@ -102,16 +102,18 @@ def start(request, plugin_stack, artifact_root, dock_binary):
         notifications_first: bool = False,
         blocks: tuple[Block, ...] = (),
     ) -> Session:
-        plugins = [program_plugin("dock", dock_binary)]
+        plugins = [native_plugin("dock", dock_binary)]
         if notifications:
-            binary = plugin_stack.shell_binary("bingux-shell-notifications")
+            binary = plugin_stack.shell_plugin("bingux-shell-notifications")
             if binary is None:
-                pytest.skip("bingux-shell-notifications is not built: `cargo build --manifest-path shell/Cargo.toml`")
+                pytest.skip(
+                    "libbingux_shell_notifications.so is not built: `cargo build --manifest-path shell/Cargo.toml`"
+                )
             # The order of the config is the order the plugins start in: the dock asks for the export before it exists, or after.
             if notifications_first:
-                plugins.insert(0, program_plugin("bingux-notifications", binary))
+                plugins.insert(0, native_plugin("bingux-notifications", binary))
             else:
-                plugins.append(program_plugin("bingux-notifications", binary))
+                plugins.append(native_plugin("bingux-notifications", binary))
             blocks = (*blocks, Block("notification-toasts", switch=False))
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins), blocks=blocks)
         files: dict[str, bytes | str] = {f".local/share/applications/{app}.desktop": desktop_entry(app) for app in apps}
@@ -1215,6 +1217,33 @@ def test_the_dock_follows_an_output_that_changes_size_after_it_attached(start):
     # A click on a tile lands on that tile: alpha has no window, so the click starts it.
     session.click(geometry.tile_x(0), geometry.y, settle=0.3)
     session.wait_until(lambda: apps_windows(session, "alpha"), 30, "alpha's window")
+
+
+def test_the_app_menu_opens_again_after_its_window_menu_was_closed_with_escape(start):
+    session = start()
+    geometry = Geometry(session, 2)
+    launch(session, "alpha")
+    session.wait_until(lambda: drawn(session, geometry, 0), 20, "the dock")
+    idle = session.settled(geometry.region)
+    x = geometry.tile_x(0)
+    box = open_menu(session, geometry, x, geometry.y, idle)
+    window_row = box[1] + 1 + 8 + 38 + 2 + 38 + 2 + 8 + 2 + 21 + 2 + 19
+    before = session.capture()
+    session.click(box[2] - 1 - 8 - 4 - 28 - 8 - 14, window_row)
+    session.wait_until(
+        lambda: changed_box(before, session.capture(), (0, 0, session.size[2], session.size[3])), 10, "the window menu"
+    )
+    session.settled()
+    # The first Escape closes the window menu, the second has no menu left to close.
+    session.key("Escape")
+    time.sleep(1.5)
+    session.key("Escape")
+    time.sleep(1.5)
+    idle = session.settled(geometry.region)
+    box = open_menu(session, geometry, x, geometry.y, idle)
+    session.screenshot("app-menu-again")
+    assert box[3] - box[1] > 100, f"the card is {box[3] - box[1]} px tall: it did not open whole"
+    session.log_report().assert_clean()
 
 
 def test_escape_closes_the_app_menu_as_the_qml_does(start):

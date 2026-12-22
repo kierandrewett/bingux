@@ -1,8 +1,8 @@
-//! `dock`: the dock of the Bingux shell, as a Gnoblin program plugin.
+//! `dock`: the dock of the Bingux shell, as a native Gnoblin plugin.
 //!
 //! ```kdl
 //! dock {
-//!     path "/path/to/bingux-shell-dock"
+//!     path "/path/to/libbingux_shell_dock.so"
 //! }
 //! ```
 //!
