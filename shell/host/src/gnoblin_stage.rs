@@ -393,11 +393,25 @@ impl Stage for GnoblinStage {
     fn insert_into(&mut self, node: Nid, parent: Nid) -> Result<()> {
         timed(|| {
             let result = self.node(node).and_then(|held| {
-                let parent = self.node(parent)?;
+                // A node of ours, or any other node of the tree (a window the compositor made).
+                let foreign;
+                let parent = match self.nodes.get(&parent) {
+                    Some((ours, _)) => ours,
+                    None => {
+                        foreign = self.host.node(NodeId(parent.0));
+                        &foreign
+                    }
+                };
                 held.insert_into(parent, None)
                     .map_err(|e| fail_on_nodes("insert", &e))
             });
-            self.checked(&[node, parent], result)
+            // Only the node being put is ours to settle: a parent that is not ours and is gone is a plain refusal.
+            let nodes = if self.nodes.contains_key(&parent) {
+                vec![node, parent]
+            } else {
+                vec![node]
+            };
+            self.checked(&nodes, result)
         })
     }
 
