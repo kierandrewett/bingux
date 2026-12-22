@@ -35,7 +35,7 @@ use gnoblin::{Gnoblin, LogLevel, Val};
 use bingux_shell_host::sound::Sound;
 
 use crate::apps::{AppInfo, Apps};
-use crate::badges::{Badges, Stream};
+use crate::badges::{Badges, Sender, Stream};
 use crate::chords::Chords;
 use crate::desktop::gnoblin_desktop::Live;
 use crate::switcher::{Switcher, Wiring};
@@ -70,6 +70,13 @@ fn app_found(app_id: String, info: AppInfo) {
 fn streams_found(streams: Vec<Stream>) {
     if let Some(switcher) = active() {
         switcher.streams_changed(streams);
+    }
+}
+
+/// The notifications plugin told its senders. Runs on the plugin's thread.
+fn notifications_found(senders: Vec<Sender>) {
+    if let Some(switcher) = active() {
+        switcher.notifications_changed(senders);
     }
 }
 
@@ -140,7 +147,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             },
             app_found,
         ));
-        let badges = Rc::new(Badges::new(badges::history_path()));
+        let badges = Rc::new(Badges::new());
         let desktop: Rc<dyn desktop::Desktop> = Rc::new(Live::new(&g));
         let wiring = Wiring {
             desktop,
@@ -170,6 +177,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&switcher)));
         // The sound of the cards' badges: from the plugin that owns the audio meter, else from a meter this plugin starts.
         SOUND.with(|slot| *slot.borrow_mut() = Some(Sound::start(g.host(), streams_found)));
+        // The notification counts of the badges: the notifications plugin's export, asked for now and after each change it tells.
+        bingux_shell_host::notifications::follow(g.host(), "switcher", |text| {
+            notifications_found(badges::parse_senders(text));
+        });
         match Chords::install(&g, &switcher, active) {
             Ok(installed) => {
                 installed.set_enabled(switcher.prefs().enabled);

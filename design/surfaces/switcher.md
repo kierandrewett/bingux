@@ -63,12 +63,14 @@ The sound badge and the notification count on a card's icon are the QML's (`AppI
   first runs the meter and tells the other (`design/shell.md`, "The audio meter"; `bingux_shell_host::sound`). With the dock
   turned off the switcher runs it. A stream belongs to the application it names by `application.id`, else by the program that
   plays it, else by its name.
-- Notifications: the count of the entries in the notification history (`$XDG_STATE_HOME/bingux/notifications/history.json`, read
-  again when the file changes) that name the application by desktop entry, or, with none, by exactly its name.
+- Notifications: the sum of `unread` of every sender in the notifications plugin's answer (`bingux.notifications.apps`, asked for
+  when the switcher starts and again on each `bingux.notifications.changed`; `design/shell.md`, "Notifications") that names the
+  application by desktop entry, or, with none, by exactly its name. The plugin owns the history: this one never reads
+  `history.json`, and with no notifications plugin the cards show no count.
 - An application is known by its window's application id, its entry's id and its entry's `StartupWMClass`.
 
-The dock shows the same two answers on its tiles. The sound comes through the shared meter; the dock reads the notifications from
-the notifications plugin's export (`design/shell.md`, "Notifications"), where this plugin still reads the history file.
+The dock shows the same two answers on its tiles, from the same two sources: the shared meter for the sound and the notifications
+plugin's export for the counts (`bingux_shell_host::notifications::follow` is the reader's half of that exchange).
 
 ## Chords
 

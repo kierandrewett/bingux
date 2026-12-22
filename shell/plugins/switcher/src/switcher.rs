@@ -522,6 +522,13 @@ impl Switcher {
         }
     }
 
+    /// The notifications plugin's senders changed: the cards' notification counts follow.
+    pub fn notifications_changed(self: &Rc<Self>, senders: Vec<crate::badges::Sender>) {
+        if self.wiring.badges.set_notifications(senders) {
+            self.refresh();
+        }
+    }
+
     /// What `switcher::status` answers: JSON with `active`, `shown`, the chosen window's title and the titles in order.
     pub fn status(&self) -> String {
         let state = self.state.borrow();

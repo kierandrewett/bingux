@@ -68,16 +68,25 @@ def start(request, plugin_stack, artifact_root, binaries):
         files: dict[str, bytes | str] | None = None,
         env: dict[str, str] | None = None,
         name: str = "",
+        notifications: bool = False,
+        notifications_first: bool = False,
     ) -> Session:
-        config = SessionConfig(
-            renderer=request.config.getoption("--renderer"),
-            plugins=(
-                Block("window-switcher", switch=False),
-                Block("window-menu", switch=False),
-                Block("alerts", switch=False),
-                native_plugin("switcher", plugin),
-            ),
-        )
+        plugins = [
+            Block("window-switcher", switch=False),
+            Block("window-menu", switch=False),
+            Block("alerts", switch=False),
+            native_plugin("switcher", plugin),
+        ]
+        if notifications:
+            toasts = plugin_stack.shell_plugin("bingux-shell-notifications")
+            if toasts is None:
+                pytest.skip(
+                    "libbingux_shell_notifications.so is not built: `cargo build --manifest-path shell/Cargo.toml`"
+                )
+            # The order of the config is the order the plugins start in: the switcher asks for the export before it exists, or after.
+            plugins.insert(0 if notifications_first else len(plugins), native_plugin("bingux-notifications", toasts))
+            plugins.append(Block("notification-toasts", switch=False))
+        config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins))
         label = f"switcher-{request.node.name}{name}"
         session = Session(
             plugin_stack,
@@ -97,6 +106,8 @@ def start(request, plugin_stack, artifact_root, binaries):
             30,
             "the switcher plugin to run",
         )
+        if notifications:
+            session.wait_until(lambda: serving_notifications(session), 30, "Gnoblin to serve the notification name")
         loop = session.root / "tmp" / "bin" / "colour-loop"
         loop.write_text(COLOUR_LOOP)
         loop.chmod(loop.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -656,3 +667,55 @@ def test_the_strip_fades_out_and_is_gone_after_the_fade(request, start):
     assert frames[-1] < 0.002, f"the strip is gone: {frames}"
     assert all(later <= earlier + 0.02 for earlier, later in zip(frames, frames[1:], strict=False)), frames
     session.screenshot("fade-after")
+
+
+# ---- the notification count on a card -------------------------------------------------------------------------------------
+
+NOTIFICATIONS = "org.freedesktop.Notifications"
+NOTIFICATIONS_OBJECT = "/org/freedesktop/Notifications"
+BADGE_RED = (229, 47, 60)  # `ThemeQml.notificationBadge` (#e52f3c)
+
+
+def serving_notifications(session: Session) -> bool:
+    done = session.run(
+        ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", NOTIFICATIONS_OBJECT,
+         "--method", f"{NOTIFICATIONS}.GetServerInformation"],
+        check=False,
+    )  # fmt: skip
+    return done.returncode == 0 and "gnoblin" in done.stdout.lower()
+
+
+def notify(session: Session, summary: str, app: str, entry: str) -> None:
+    """One notification over the session bus, as the application `app` of desktop entry `entry` sends it."""
+    hints = f"'urgency': <byte 1>, 'desktop-entry': <'{entry}'>"
+    session.run(
+        ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", NOTIFICATIONS_OBJECT,
+         "--method", f"{NOTIFICATIONS}.Notify", "--", app, "0", "", summary, "", "@as []", f"{{{hints}}}", "0"]
+    )  # fmt: skip
+
+
+def badge_pixels(shot, box) -> int:
+    """How many pixels of the strip are the notification badge's red, which no window's colour here is within 10 of."""
+    left, top, right, bottom = box
+    region = shot.pixels[top:bottom, left:right, :3].astype(np.int16)
+    return int((np.abs(region - np.array(BADGE_RED)).max(axis=2) <= 10).sum())
+
+
+@pytest.mark.parametrize("notifications_first", [False, True], ids=["switcher-first", "notifications-first"])
+def test_a_cards_notification_count_comes_from_the_notifications_plugin_and_follows_it(start, notifications_first):
+    """The count on a card is the notifications plugin's per-sender export (`bingux.notifications.apps`), asked for when the switcher
+    starts and again on each `bingux.notifications.changed`; the switcher reads no history file. The strip is up when the
+    notification arrives, so the card changes under the person's eyes, whichever plugin started first."""
+    session = start(notifications=True, notifications_first=notifications_first)
+    baseline, box, shot, _ = open_strip(session, "count-before")
+    assert badge_pixels(shot, box) <= 3, "a badge is drawn before any notification came"
+    notify(session, "Hello", app="blue", entry="blue")
+    session.wait_until(
+        lambda: badge_pixels(session.capture(), strip_box(session, baseline) or box) >= 40,
+        20,
+        "the notification badge on the blue window's card",
+    )
+    session.screenshot("count-after")
+    release_alt(session)
+    session.wait_until(lambda: status(session)["active"] is False, 10, "the session to end on the release of Alt")
+    session.log_report().assert_clean()
