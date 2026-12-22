@@ -255,8 +255,6 @@ struct SharedFonts {
     default: Vec<Cow<'static, str>>,
     /// How many of `LOADED_FONTS` the provider has.
     loaded: usize,
-    /// Whether [`SharedFonts::complete`] has run.
-    complete: bool,
 }
 
 thread_local! {
@@ -264,47 +262,30 @@ thread_local! {
 }
 
 impl SharedFonts {
-    /// The collection with nothing in it yet: handles that every core of the thread takes a copy of, and that [`complete`](Self::complete)
-    /// fills in place, so that a root can be mounted before the fonts exist. Costs no fontconfig, no file and no process.
-    fn empty() -> Self {
+    /// The collection, the interface font's typefaces registered in it and the families a label draws with. Makes all of it, here,
+    /// now: the process's warm-up thread builds one ([`warm_process_caches`]) and hands it to the first thread that asks, so that
+    /// no turn of a plugin builds fonts.
+    fn new() -> Self {
         let provider = TypefaceFontProvider::new();
         let manager: FontMgr = provider.clone().into();
         let mut collection = FontCollection::new();
+        collection.set_default_font_manager(FontMgr::default(), None);
         collection.set_dynamic_font_manager(manager.clone());
         collection.paragraph_cache_mut().turn_on(true);
-        Self {
+        let mut shared = Self {
             provider,
             manager,
             collection,
-            default: Vec::new(),
+            default: crate::theme::fallback_families(),
             loaded: 0,
-            complete: false,
-        }
-    }
-
-    /// The fonts as they were made before roots could wait for them: all of it, here, now. A host that runs the warm-up thread
-    /// calls this only once the thread is done, when every part of it is made.
-    fn new() -> Self {
-        let mut shared = Self::empty();
-        shared.complete();
-        shared
-    }
-
-    /// Puts the system font manager, the interface font's typefaces and the label families into the collection.
-    fn complete(&mut self) {
-        if self.complete {
-            return;
-        }
-        self.complete = true;
-        self.collection
-            .set_default_font_manager(FontMgr::default(), None);
-        self.default = crate::theme::fallback_families();
+        };
         // The interface font from its files, so every weight is a real instance (see `theme::with_font`); without files Freya
         // looks the family up by name.
         let family = crate::theme::font_family();
         for face in interface_faces() {
-            register_font_typeface(&mut self.provider, family, face.0.clone());
+            register_font_typeface(&mut shared.provider, family, face.0.clone());
         }
+        shared
     }
 
     /// Registers the fonts tasks loaded since the last call.
@@ -338,7 +319,7 @@ struct Fonts {
     default: Vec<Cow<'static, str>>,
     /// How many of `LOADED_FONTS` this core has taken into account.
     loaded: usize,
-    /// Whether the collection was complete when this core took its copy.
+    /// Whether these are the thread's shared fonts, and not the placeholders of a root that waits for them.
     complete: bool,
 }
 
@@ -351,7 +332,7 @@ struct Fonts {
 /// has not finished them this does nothing and answers `false`, and a later call finds them (it would otherwise hold the
 /// thread for as long as the decoding takes). Needs no root, and does nothing when the fonts exist.
 pub fn prepare_thread() -> bool {
-    if SHARED_FONTS.with_borrow(|slot| slot.as_ref().is_some_and(|shared| shared.complete)) {
+    if SHARED_FONTS.with_borrow(Option::is_some) {
         return true;
     }
     // While the warm-up thread runs it may hold what building the fonts needs (Skia's font manager starts fontconfig, the first
@@ -363,14 +344,33 @@ pub fn prepare_thread() -> bool {
     complete_shared_fonts()
 }
 
-/// Fills this thread's shared collection, once the process's warm-up is over. False while it is not: the caller leaves what it
-/// was going to do with the fonts to a later turn.
+/// A text engine made on the warm-up thread, on its way to the first thread that asks for one.
+struct Made(SharedFonts);
+
+// SAFETY: it is made on the warm-up thread, which keeps no reference to it, and then used on one thread only. Skia counts the
+// references of the collection, the provider and the typefaces atomically, so passing the last owner from one thread to the next is
+// all the sharing there is.
+unsafe impl Send for Made {}
+
+static MADE: Mutex<Option<Made>> = Mutex::new(None);
+
+/// Gives this thread its shared fonts once the process's warm-up is over: the engine the warm-up thread made (with its caches
+/// already holding the styles of the desktop) when nobody has taken it, else one made here. False while the warm-up runs: the
+/// caller leaves what it was going to do with the fonts to a later turn. Taking the engine costs a pointer, so no turn pays for fonts.
 fn complete_shared_fonts() -> bool {
+    if SHARED_FONTS.with_borrow(Option::is_some) {
+        return true;
+    }
     if warm_up_in_flight() {
         return false;
     }
+    let made = MADE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+        .map_or_else(SharedFonts::new, |made| made.0);
     SHARED_FONTS.with_borrow_mut(|slot| {
-        slot.get_or_insert_with(SharedFonts::empty).complete();
+        slot.get_or_insert(made);
     });
     true
 }
@@ -395,6 +395,9 @@ pub fn warm_process_caches() {
     }
     let _finish = Finish;
     let _warming = crate::computed::warming();
+    // The messages of the interface language first: it is the shortest of these and any text a plugin's thread asks for before the
+    // warm-up ends is built there, a catalogue read the thread has to wait for. Parsing the catalogue takes tens of milliseconds.
+    crate::i18n::warm();
     // The interface and the monospace families and the interface font's files: each asks fontconfig by running `fc-list` or
     // `fc-match` and waiting for it, the first time in the process, which is whichever thread builds the first root.
     let _ = interface_faces();
@@ -408,71 +411,96 @@ pub fn warm_process_caches() {
         &[] as &[&str],
         i32::from(b'a'),
     );
-    // The messages of the interface language: parsing the catalogue takes milliseconds the first text of a root would wait for.
-    crate::i18n::warm();
-    warm_text_layout();
+    let made = warm_text_layout();
+    *MADE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Made(made));
 }
 
-/// Lays out a paragraph with a font collection of this thread's own and drops it: the first layout of the process loads the
-/// text libraries' tables (script and line-break data, shaping, the glyph caches), which is tens of milliseconds, and nothing
-/// of it belongs to a thread or a collection. A root that laid its first label out itself would spend them in its turn.
-fn warm_text_layout() {
+/// Lays text out in the styles of the desktop with a new text engine and returns it: the first layout of the process loads the text
+/// libraries' tables (script and line-break data, shaping, the glyph caches), and the first use of each weight and size resolves its
+/// typeface and fills a glyph cache, which is tens of milliseconds for a style a label of a root draws first. The engine is the one
+/// the plugin thread then takes ([`complete_shared_fonts`]), so what a style has made stays made: a root that laid its first label out
+/// itself would spend it in its turn. The digits of a calendar are laid out too, in the two weights the calendar draws them in.
+fn warm_text_layout() -> SharedFonts {
     use freya::engine::prelude::{
         FontStyle, ParagraphBuilder, ParagraphStyle, TextStyle as SkTextStyle,
     };
     let shared = SharedFonts::new();
-    for (size, weight) in [(12.0, 400), (20.0, 600)] {
-        let mut text = SkTextStyle::new();
-        text.set_font_size(size);
-        text.set_font_families(&shared.default);
-        text.set_font_style(FontStyle::new(
+    let lay_out = |size: f32, weight: i32, text: &str| {
+        let mut style_of = SkTextStyle::new();
+        style_of.set_font_size(size);
+        style_of.set_font_families(&shared.default);
+        style_of.set_font_style(FontStyle::new(
             weight.into(),
             freya::engine::prelude::Width::NORMAL,
             freya::engine::prelude::Slant::Upright,
         ));
         let mut style = ParagraphStyle::new();
-        style.set_text_style(&text);
+        style.set_text_style(&style_of);
         let mut builder = ParagraphBuilder::new(&style, shared.collection.clone());
-        builder.push_style(&text);
-        builder.add_text(
-            "Aa Bb 0123456789% \u{2026} \u{2192} \u{65e5}\u{672c}\u{8a9e} \u{627}\u{644}",
-        );
+        builder.push_style(&style_of);
+        builder.add_text(text);
         let mut paragraph = builder.build();
         paragraph.layout(240.0);
+    };
+    lay_out(
+        12.0,
+        400,
+        "Aa Bb 0123456789% \u{2026} \u{2192} \u{65e5}\u{672c}\u{8a9e} \u{627}\u{644}",
+    );
+    // Every size and weight the desktop's styles use (`style::desktop`), once each.
+    let letters: String = ('A'..='Z').chain('a'..='z').chain('0'..='9').collect();
+    for size in WARMED_SIZES {
+        for weight in WARMED_WEIGHTS {
+            lay_out(size, weight, &letters);
+        }
     }
+    for weight in [400, 600] {
+        for day in 1..=31 {
+            lay_out(14.0, weight, &day.to_string());
+        }
+    }
+    shared
 }
 
+/// The sizes of the desktop's text styles in px (`TextSize`), and the weights they are drawn in.
+const WARMED_SIZES: [f32; 8] = [10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 26.0];
+const WARMED_WEIGHTS: [i32; 4] = [400, 500, 600, 700];
+
 impl Fonts {
-    /// The thread's text engine: complete when the process's warm-up is over or none runs, and the collection that
-    /// [`Core::fonts_ready`] fills in place when it ends.
+    /// The thread's text engine: the shared one when the process's warm-up is over or none runs, else placeholders that the root
+    /// swaps for it when it ends ([`Fonts::take_shared`]).
     fn new() -> Self {
-        let complete = complete_shared_fonts();
-        let (manager, collection, default) = SHARED_FONTS.with_borrow_mut(|slot| {
-            let shared = slot.get_or_insert_with(SharedFonts::empty);
-            if complete {
-                shared.catch_up();
-            }
-            (
-                shared.manager.clone(),
-                shared.collection.clone(),
-                shared.default.clone(),
-            )
-        });
+        if complete_shared_fonts() {
+            let mut fonts = Self::placeholder();
+            fonts.take_shared();
+            return fonts;
+        }
+        Self::placeholder()
+    }
+
+    /// What a root holds while it waits for the warm-up: nothing it could draw with.
+    fn placeholder() -> Self {
+        let provider = TypefaceFontProvider::new();
         Self {
-            collection,
-            manager,
-            default,
-            loaded: LOADED_FONTS.with_borrow(Vec::len),
-            complete,
+            collection: FontCollection::new(),
+            manager: provider.into(),
+            default: Vec::new(),
+            loaded: 0,
+            complete: false,
         }
     }
 
-    /// Takes the families the shared collection was completed with, after a root was made while it was empty.
-    fn catch_up_complete(&mut self) {
+    /// Takes the thread's shared collection, its manager and families, with the fonts tasks loaded so far.
+    fn take_shared(&mut self) {
         SHARED_FONTS.with_borrow_mut(|slot| {
             if let Some(shared) = slot {
                 shared.catch_up();
+                self.collection = shared.collection.clone();
+                self.manager = shared.manager.clone();
                 self.default = shared.default.clone();
+                self.complete = true;
             }
         });
         self.loaded = LOADED_FONTS.with_borrow(Vec::len);
@@ -629,7 +657,9 @@ impl Core {
         let fonts = Fonts::new();
         let pending = !fonts.complete;
         super::pump_stage(8, began);
-        runner.provide_root_context(|| fonts.collection.clone());
+        if fonts.complete {
+            runner.provide_root_context(|| fonts.collection.clone());
+        }
 
         let mut core = Self {
             id,
@@ -1038,7 +1068,9 @@ impl Core {
         if !complete_shared_fonts() {
             return false;
         }
-        self.fonts.catch_up_complete();
+        self.fonts.take_shared();
+        let collection = self.fonts.collection.clone();
+        self.runner.provide_root_context(move || collection);
         super::pump_stage(8, began);
         self.pending = false;
         self.render_needed = true;

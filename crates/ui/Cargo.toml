@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "embed_leak"
 required-features = ["embed"]
 
+[[test]]
+name = "warm_up"
+required-features = ["embed"]
+
 [features]
 default = ["winit"]
 # Windows: Freya's winit driver (GPU and software renderers, AccessKit), borderless window
