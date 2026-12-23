@@ -190,6 +190,8 @@ def one_scheme(stack: Stack, args, app_binary: Path, scheme: str, scale: float, 
             time.sleep(0.4)
             reference = crop(session.settled(), scale, above["x"], above["y"])
             if held:
+                # Let go away from the button, so the program is not closed (a release over the button it was pressed on is a click).
+                session.move(above["x"] + 300, above["y"] + 200, settle=0.2)
                 session.release("left", settle=0.3)
             session.click(below["x"] + 300, below["y"] + 100, settle=0.5)
             if at is not None:

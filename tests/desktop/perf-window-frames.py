@@ -44,25 +44,34 @@ def paint_cpu(line: str) -> int:
 
 
 def turns_since(log: Path, mark: int) -> tuple[list[str], list[str]]:
-    """The plugin's callback turns and the host's painting turns written to the log after byte `mark`."""
+    """The plugin's callback turns and the host's painting turns written to the log after byte `mark`. A callback over the budget is
+    logged as `shell: slow turn` and not as a `window-frames-turn` line: both are its turns."""
     text = log.read_bytes()[mark:].decode(errors="replace")
     lines = text.splitlines()
-    callbacks = [line for line in lines if "window-frames-turn" in line]
+    callbacks = [
+        line
+        for line in lines
+        if "window-frames-turn" in line or ("shell: slow turn" in line and "window-frames turn=" in line)
+    ]
     painting = [line for line in lines if "shell-turn " in line and field(line, "painted") > 0]
     return callbacks, painting
 
 
 def compositor_rss(session: Session) -> int:
-    """The resident set of the compositor in kilobytes."""
+    """The resident set of the compositor in kilobytes: the largest of the session's `gnoblin` processes (the guardian that starts
+    it is another, and small)."""
+    sizes = []
     for pid in session._namespace_pids():
         try:
             if Path(f"/proc/{pid}/comm").read_text().strip().startswith("gnoblin"):
                 for line in Path(f"/proc/{pid}/status").read_text().splitlines():
                     if line.startswith("VmRSS:"):
-                        return int(line.split()[1])
+                        sizes.append(int(line.split()[1]))
         except OSError:
             continue
-    raise SystemExit("the compositor's process was not found")
+    if not sizes:
+        raise SystemExit("the compositor's process was not found")
+    return max(sizes)
 
 
 def status(session: Session) -> dict:
