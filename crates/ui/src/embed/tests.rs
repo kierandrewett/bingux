@@ -2697,9 +2697,12 @@ fn svg_root(keep_previous: bool) -> (EmbedRoot, Shared<bool>) {
                     .show_loader(false)
                     .keep_previous(keep_previous)
                     // Given, so the picture is made once: a viewer without a colour makes it again when it has read the inherited one.
+                    // ui-lint: allow(the raster's fixed fill colour, part of the picture's key)
                     .color(Color::BLACK)
                     .asset_age(AssetAge::zero())
+                    // ui-lint: allow(a test fixture's box)
                     .width(Size::px(40.0))
+                    // ui-lint: allow(a test fixture's box)
                     .height(Size::px(40.0)),
             )
         },
