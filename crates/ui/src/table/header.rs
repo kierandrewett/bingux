@@ -15,7 +15,7 @@ use freya::prelude::*;
 
 use super::ctx::{Columns, Latest};
 use super::model::{Plan, SortDirection, SortOrder, drop_slot, line_position};
-use super::row::{CHECK_CELL, side};
+use super::row::CHECK_CELL;
 use crate::component::ComponentName;
 use crate::controls::checkbox::{CheckState, checkbox};
 use crate::controls::press::point_of;

@@ -49,11 +49,6 @@ impl Localiser {
     pub(super) fn direction(&self) -> Direction {
         self.direction
     }
-
-    /// What the bundles were built under (see [`Holder`]'s `key`).
-    pub(super) fn key(&self) -> Key {
-        self.key
-    }
 }
 
 /// What the bundles depend on: the locale's revision and the inputs' ([`super::inputs`]).

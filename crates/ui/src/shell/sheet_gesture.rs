@@ -29,6 +29,7 @@
 pub(crate) type Seconds = f64;
 
 /// A downward speed, in logical pixels per second, that counts as a fling.
+#[cfg(test)]
 pub(crate) const FLING_SPEED: f32 = 700.0;
 /// How far ahead, in seconds, a release projects the pull along its velocity.
 pub(crate) const PROJECTION: f32 = 0.12;

@@ -1363,18 +1363,6 @@ ui-files-error-not-folder-title = Not a folder
 ui-files-error-unresponsive-title = Drive not responding
 ui-files-error-open-title = Cannot open folder
 
-## Search with no results.
-
-ui-files-search-invalid-title = Cannot search
-ui-files-search-searching-title = Searching
-ui-files-search-searching-description = Nothing has matched yet.
-ui-files-search-none-title = Nothing found
-# $place (String) - the folder searched, such as "Home"
-ui-files-search-none-all-description = Nothing in { $place } fits these filters.
-# $place (String) - the folder searched, such as "Home"
-# $words (String) - what the person typed
-ui-files-search-none-words-description = No name in { $place } matches “{ $words }”.
-
 ## The status line under a folder: what is on show, selected and free.
 
 ui-files-cancel = Cancel

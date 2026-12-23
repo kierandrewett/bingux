@@ -94,11 +94,6 @@ impl Zoom {
             Zoom::Percent(_) => percent_label((scale / PX_PER_POINT * 100.0).round() as u32),
         }
     }
-
-    /// The percentage on screen at `scale`.
-    pub fn percent_at(scale: f32) -> u32 {
-        (scale / PX_PER_POINT * 100.0).round() as u32
-    }
 }
 
 /// A zoom percentage as the person's language writes it: "125%".
