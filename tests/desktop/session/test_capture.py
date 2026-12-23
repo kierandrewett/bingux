@@ -509,7 +509,9 @@ def test_a_worker_that_dies_during_a_recording_ends_it_with_an_error_and_a_notif
     opened_over_picture(session)
     session.key("Return", settle=0.5)
     wait_state(session, "recording", 60)
-    session.run(["pkill", "-KILL", "-x", "bingux-shell-client"])
+    # The process name is cut to 15 characters, so the worker is found by its command line; the bracket keeps the pattern from
+    # matching the command that carries it.
+    session.run(["pkill", "-KILL", "-f", "[b]ingux-shell-client capture"])
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline and status(session)["state"] != "error":
         time.sleep(0.25)
