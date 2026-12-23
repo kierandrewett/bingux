@@ -102,7 +102,9 @@ def start(request, plugin_stack, artifact_root, binary):
         session.start()
         # The frames plugin frames the windows that map after it runs: a terminal opened before it is up has no title bar to click.
         for name in ("bingux-window-frames", "window-tools"):
-            session.wait_until(lambda name=name: plugin_state(session, name) == "running", 30, f"the {name} plugin to run")
+            session.wait_until(
+                lambda name=name: plugin_state(session, name) == "running", 30, f"the {name} plugin to run"
+            )
         return session
 
     yield start
