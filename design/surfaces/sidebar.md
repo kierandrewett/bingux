@@ -7,14 +7,14 @@ Notes, System, Calendar, Media, Tasks). It is the Gnoblin plugin `shell/plugins/
 
 ## Open and close
 
-| Trigger              | What it does                                                                                                                                                                                                                                                   | QML                                |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Edge drag            | the pointer rests 300 ms on the middle 40% of the edge, a pill shows; press the strip or the pill and drag inward 6 px; a release of 150 px opens                                                                                                              | `TerminalSidebar.qml:319-364,1116` |
-| A click, no drag     | pulses the pill twice (scale and accent); never opens                                                                                                                                                                                                          | `:265-288`                         |
-| `sidebar::open` etc. | exports of the plugin, for shortcuts and scripts (`gnoblinctl plugin call sidebar::toggle`): `open`, `hide`, `toggle`, `select ID`, `edge NAME`, `status` (`popout` and `dock` answer that there is no pop-out, see "Pop-out")                                 | `:586-647`                         |
-| Ctrl+Shift+F12       | closes it. The plugin claims the chord from the compositor while the sidebar is open (a node's key events carry no modifiers, so a chord read from them is missed whenever the modifiers are set by the keyboard's modifier state, as a virtual keyboard does) | `:900-904`                         |
-| Start-up             | opens again when `wasOpen` was saved and `desktop.sidebar` is on                                                                                                                                                                                               | `:426-432`                         |
-| Closes               | a release under 150 px, `hide`, a fullscreen window on the output, `desktop.sidebar` off, an edge change (closes, then opens on the next turn)                                                                                                                 | `:195-203,451-458,539-564`         |
+| Trigger              | What it does                                                                                                                                                                                                                   | QML                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
+| Edge drag            | the pointer rests 300 ms on the middle 40% of the edge, a pill shows; press the strip or the pill and drag inward 6 px; a release of 150 px opens                                                                              | `TerminalSidebar.qml:319-364,1116` |
+| A click, no drag     | pulses the pill twice (scale and accent); never opens                                                                                                                                                                          | `:265-288`                         |
+| `sidebar::open` etc. | exports of the plugin, for shortcuts and scripts (`gnoblinctl plugin call sidebar::toggle`): `open`, `hide`, `toggle`, `select ID`, `edge NAME`, `status` (`popout` and `dock` answer that there is no pop-out, see "Pop-out") | `:586-647`                         |
+| Ctrl+Shift+F12       | closes it while the panel has the keyboard. The plugin claims the chord from the compositor only while the sidebar is open and no window has the keyboard, so a window that has it gets the chord (see "A gap in Gnoblin")     | `:900-904`                         |
+| Start-up             | opens again when `wasOpen` was saved and `desktop.sidebar` is on                                                                                                                                                               | `:426-432`                         |
+| Closes               | a release under 150 px, `hide`, a fullscreen window on the output, `desktop.sidebar` off, an edge change (closes, then opens on the next turn)                                                                                 | `:195-203,451-458,539-564`         |
 
 `sidebar::status` answers the JSON the QML's `status()` answered (`:612-646`), so a test reads the same keys.
 
@@ -129,3 +129,13 @@ The QML sidebar's own files have none: `TerminalSidebar.qml`, `SidebarTasks.qml`
 ## The dock
 
 The dock follows the sidebar's room the way the OSD does (`shell/plugins/osd/src/lib.rs:103,192`): its pill and its hit strip are made with `spec.inset = true`, and `bingux_shell_host::inset::follow` runs once when the surfaces are made. The event is `bingux.sidebar.inset` (connector, left, right, top, bottom, corner), and `bingux.sidebar.request` asks for the numbers again. The dock's model lays itself out in the area the sidebar leaves (`Insets::area` of the output): its icon size is worked out from that width and its strip is centred in it, as the QML dock's layer shrinks by the sidebar's inset. Its tooltip, menus and folder card keep to the whole output.
+
+## A gap in Gnoblin: modifier state
+
+The panel cannot read the modifiers of a key it hears. A chord such as Ctrl+Shift+F12 is therefore claimed from the compositor, which matches it against its own modifier state, and the claim is switched on and off to follow who has the keyboard. What a plugin is given, as of this change:
+
+- `InputEvent` (the input filter's event, `gnoblin-core` `hooks.rs`) carries `kind`, `device`, `output`, `time_us`, `code`, `state`, `x`, `y`, `pressure`, `tool`, `source`, `flags`, `steps_x`, `steps_y`, `scale`, `angle`, `name` and `keysym` (the first-level symbol of the key). It has no modifier mask.
+- The tree `key` event a node hears has `key`, `text` and `pressed` (`EventFields`). It has no modifiers.
+- The seat has no modifiers property (`seat.toml` lists `focus`, `screen`, `pointer_x`, `pointer_y` and others). The only modifier text a plugin receives is the `modifiers` string of `pointer_chord`.
+
+The host (`shell/host/src/input.rs`) keeps the modifiers by watching the modifier keys' own events. A virtual keyboard that sets its modifiers with the seat's modifier state (the `zwp_virtual_keyboard_v1` `modifiers` request, which `wtype` uses) sends no such events, so a node sees the F12 with no Control or Shift. A modifier mask on the tree `key` event would let any surface read a chord itself and the claim could go. That is new public API and the owner's decision.

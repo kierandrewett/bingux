@@ -15,6 +15,7 @@ Differences from the QML shell that remain, each with its reason:
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -22,6 +23,7 @@ import numpy as np
 import pytest
 from bxdesktop import Session
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.metricsfeed import MetricsFeed
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -310,6 +312,31 @@ def test_the_close_shortcut_hides_the_panel_while_the_terminal_has_the_keyboard(
         raise AssertionError(f"{error}; the panel last heard {status(session)['lastKey']!r}") from error
 
 
+def focused_title(session: Session) -> str | None:
+    return next((window.get("title") for window in session.windows() if window.get("focused")), None)
+
+
+def close_chord(session: Session) -> None:
+    session.key("Control_L", "Shift_L", "F12")
+
+
+def test_the_close_shortcut_is_the_panels_only_while_the_panel_has_the_keyboard(start):
+    """The chord closes the sidebar when the panel has the keyboard and leaves it alone when a window has it: the window gets it."""
+    session = start()
+    call(session, "open")
+    wait_open(session, True, "the sidebar to open")
+    session.launch(["foot", "-T", "other", "sleep", "60"], title="other")
+    session.wait_until(lambda: focused_title(session) == "other", 10, "the other window to have the keyboard")
+    close_chord(session)
+    time.sleep(1.5)
+    assert status(session)["open"] is True, "the chord closed the sidebar while a window had the keyboard"
+    # A press on the panel gives it the keyboard back, and then the chord is the panel's.
+    session.click(PANEL_LEFT + 200, 300)
+    session.wait_until(lambda: focused_title(session) != "other", 10, "the panel to take the keyboard back")
+    close_chord(session)
+    wait_open(session, False, "the chord to close the sidebar once the panel has the keyboard")
+
+
 def test_a_fullscreen_window_closes_the_sidebar(start):
     session = start()
     call(session, "open")
@@ -485,3 +512,154 @@ def test_the_content_menu_is_chosen_with_the_arrow_keys_and_return(start):
     session.key("Return")
     session.wait_until(lambda: status(session)["contentType"] == "notes", 5, "Return to choose the second row")
     session.wait_until(lambda: not status(session)["menuOpen"], 5, "the menu to close")
+
+
+# ---- every panel is whole when it is chosen -------------------------------------------------------------------------------------
+
+PANELS = ("terminal", "notes", "monitor", "calendar", "media", "tasks")
+# What a panel draws that does not change by itself: the others hold a live chart, a clock or a cursor.
+STATIC = ("notes", "media", "tasks")
+HEADER = (PANEL_LEFT, 0, WIDTH, BAR_HEIGHT + 2)
+BODY = (PANEL_LEFT, BAR_HEIGHT + 2, WIDTH, HEIGHT)
+
+
+def choose(session: Session, panel: str) -> None:
+    call(session, "select", panel)
+    session.wait_until(lambda: status(session)["contentType"] == panel, 5, f"the {panel} panel")
+    settle(session)
+    time.sleep(0.8)
+
+
+def differing(first, second, box) -> float:
+    """The fraction of the pixels of `box` that differ between two screenshots by more than a rounding."""
+    return session_difference(first.region(box), second.region(box))
+
+
+def session_difference(first, second) -> float:
+    return float((np.abs(first.astype(np.int16) - second.astype(np.int16)).max(axis=2) > 8).mean())
+
+
+def test_a_panel_chosen_after_the_others_is_drawn_as_when_it_is_the_first_to_show(start):
+    """Each panel is chosen, first when it has never been shown and again after every other one was, as the picker leads to it,
+    and compared with the same panel in a session that starts on it: it draws the same header, and (for the panels that hold
+    still) the same body, as one that was never hidden. A label drawn over the old one, a message squeezed to a few letters or a
+    body drawn in part are what this finds."""
+    cycled = start()
+    call(cycled, "open")
+    wait_open(cycled, True, "the sidebar to open")
+    seen = {}
+    # The first visit of each panel, in the order the picker's menu would be walked from the top.
+    for panel in ("media", "tasks", "notes", "monitor", "calendar", "terminal"):
+        call(cycled, "select", panel)
+        cycled.wait_until(lambda panel=panel: status(cycled)["contentType"] == panel, 5, f"the {panel} panel")
+        time.sleep(2.0)
+        seen[f"first {panel}"] = cycled.capture()
+        cycled.screenshot(f"first-{panel}")
+    for panel in PANELS:
+        # Every other panel first, so this one has been kept and hidden, then this one.
+        choose(cycled, "tasks" if panel != "tasks" else "notes")
+        choose(cycled, panel)
+        seen[f"again {panel}"] = cycled.capture()
+        cycled.screenshot(f"again-{panel}")
+    for panel in PANELS:
+        fresh = start({".config/bingux/sidebar.ini": f"[General]\ncontentType={panel}\n"})
+        call(fresh, "open")
+        wait_open(fresh, True, "the sidebar to open")
+        settle(fresh)
+        time.sleep(1.5)
+        baseline = fresh.capture()
+        fresh.screenshot(f"fresh-{panel}")
+        assert status(fresh)["contentType"] == panel
+        for visit in ("first", "again"):
+            shot = seen[f"{visit} {panel}"]
+            header = differing(shot, baseline, HEADER)
+            assert header < 0.002, (
+                f"{panel} ({visit} visit): the header differs from a fresh start by {header:.4f} of its pixels"
+            )
+            if panel in STATIC:
+                body = differing(shot, baseline, BODY)
+                assert body < 0.002, (
+                    f"{panel} ({visit} visit): the body differs from a fresh start by {body:.4f} of its pixels"
+                )
+
+
+# ---- the tooltip of a row ------------------------------------------------------------------------------------------------------
+
+
+def test_the_pointer_at_rest_on_a_row_of_the_system_panel_shows_its_tooltip(start):
+    """A process row of the System panel has a tooltip card (the command, the memory, the state), drawn above the row in a card of
+    its own, so it is not cut by the panel's edge."""
+    session = start()
+    feed = MetricsFeed(session.root / "run" / "bingux" / "metrics-v1.sock")
+    feed.start()
+    try:
+        show(session, "monitor")
+        third = (VIEW[2] - VIEW[0]) / 3
+        session.click(int(VIEW[0] + third * 1.5), VIEW[1] + 16)
+        # The process table sorts by CPU: the second row is `gnoblin`, 34 px under the first, which is 194 px from the top.
+        time.sleep(2.0)
+        session.screenshot("process-rows")
+        x, y = PANEL_LEFT + 200, 229
+        session.move(WIDTH // 2, HEIGHT - 30)
+        time.sleep(0.6)
+        above = (PANEL_LEFT - 60, max(0, y - 120), WIDTH, y - 14)
+        before = session.capture()
+        session.move(x, y)
+        try:
+            session.wait_until(
+                lambda: session.capture().changed_fraction(before, above, tolerance=10) > 0.01,
+                8,
+                "the tooltip card above the row",
+            )
+        except TimeoutError:
+            session.screenshot("no-row-tooltip")
+            raise
+        session.screenshot("row-tooltip")
+        # It goes with the pointer.
+        session.move(WIDTH // 2, HEIGHT - 30)
+        session.wait_until(
+            lambda: session.capture().changed_fraction(before, above, tolerance=10) < 0.003, 8, "the tooltip to go"
+        )
+    finally:
+        feed.close()
+
+
+def test_the_pointer_at_rest_on_a_button_of_the_media_panel_shows_its_tip(start):
+    """The transport buttons draw their own tips inside the panel (a card for the player, paused at the start of a track): the
+    pointer walked down the middle of the panel finds a button with a tip above it."""
+    session = start()
+    source = Path(__file__).resolve().parent.parent / "bxdesktop" / "mpris.py"
+    target = session.root / "tmp" / "bin" / "mpris.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(source, target)
+    (session.root / "tmp" / "mpris.log").write_text("")
+    session.spawn(["python3", "/tmp/bin/mpris.py", "tester", "tester", "A song", "240", "/tmp/mpris.log"], name="mpris")
+    session.wait_until(
+        lambda: "tester" in session.run(["busctl", "--user", "list", "--no-pager"], check=False).stdout,
+        20,
+        "the player on the bus",
+    )
+    show(session, "media")
+    # A player's card starts under the header; the message of an empty panel is in the middle.
+    try:
+        session.wait_until(
+            lambda: (box := region_ink(session)) is not None and box[1] < VIEW[1] + 60, 20, "the player's card"
+        )
+    except TimeoutError:
+        session.screenshot("no-player-card")
+        raise
+    session.screenshot("media-card")
+    session.move(WIDTH // 2, HEIGHT - 30)
+    time.sleep(0.6)
+    rest = session.capture()
+    middle = PANEL_LEFT + 288
+    found = None
+    for y in range(VIEW[1] + 100, HEIGHT - 40, 12):
+        session.move(middle, y)
+        time.sleep(1.0)
+        above = (middle - 80, y - 80, middle + 80, y - 20)
+        if session.capture().changed_fraction(rest, above, tolerance=10) > 0.05:
+            found = y
+            break
+    session.screenshot("media-tip" if found else "media-no-tip")
+    assert found is not None, "no button of the media panel showed a tip"

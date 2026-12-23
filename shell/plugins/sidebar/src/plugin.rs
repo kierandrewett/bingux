@@ -44,6 +44,7 @@ fn active() -> Option<Rc<Sidebar>> {
 /// The sidebar: its controller.
 pub struct Sidebar {
     core: Rc<RefCell<Core>>,
+    events: Rc<Events>,
 }
 
 impl Sidebar {
@@ -125,16 +126,33 @@ struct Events {
     g: Gnoblin,
     /// What the panels show, once it is made (it needs the controller's task list, which needs these events).
     bodies: RefCell<Option<Rc<dyn Bodies>>>,
-    /// The chord that closes the sidebar, claimed from the compositor while the sidebar is open. The compositor knows the
-    /// modifiers however they were pressed; a node's key events carry none.
+    /// The chord that closes the sidebar. The compositor matches it against its own modifier state (a node's key events carry
+    /// none), and takes it from the window that would get it, so it is claimed only while the sidebar is open and no window has
+    /// the keyboard: the panel holds it.
     chord: RefCell<Option<gnoblin::Binding>>,
+    /// Whether the sidebar is open.
+    open: std::cell::Cell<bool>,
+}
+
+impl Events {
+    /// Claims the chord when the sidebar is open and no window has the keyboard, and gives it back otherwise.
+    fn refresh_chord(&self) {
+        let window_has_keyboard = self
+            .g
+            .input()
+            .and_then(|input| input.primary())
+            .and_then(|seat| seat.focused_client())
+            .is_ok_and(|client| client.is_some());
+        if let Some(binding) = self.chord.borrow().as_ref() {
+            let _ = binding.set_enabled(self.open.get() && !window_has_keyboard);
+        }
+    }
 }
 
 impl Notify for Events {
     fn opened(&self, open: bool) {
-        if let Some(binding) = self.chord.borrow().as_ref() {
-            let _ = binding.set_enabled(open);
-        }
+        self.open.set(open);
+        self.refresh_chord();
     }
 
     fn loaded(&self, panel: Panel) {
@@ -540,6 +558,12 @@ fn subscribe(g: &Gnoblin) -> gnoblin::Result<()> {
     };
     let on_property = look.clone();
     host.on_window_property_changed("fullscreen", move |_, _, _| on_property())?;
+    // A window that gains or loses the keyboard decides whether the close chord is the panel's.
+    host.on_window_property_changed("focused", move |_, _, _| {
+        if let Some(sidebar) = active() {
+            sidebar.events.refresh_chord();
+        }
+    })?;
     host.on_window_property_changed("minimised", {
         let look = look.clone();
         move |_, _, _| look()
@@ -603,6 +627,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         g: g.clone(),
         bodies: RefCell::new(None),
         chord: RefCell::new(None),
+        open: std::cell::Cell::new(false),
     });
     match g.input().and_then(|input| input.primary()) {
         Ok(seat) => {
@@ -648,6 +673,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     })));
     let sidebar = Rc::new(Sidebar {
         core: Rc::clone(&core),
+        events: Rc::clone(&events),
     });
     bingux_shell_host::on_shutdown(|| {
         ACTIVE.with(|active| active.borrow_mut().take());
