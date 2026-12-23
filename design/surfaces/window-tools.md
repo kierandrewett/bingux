@@ -1,8 +1,9 @@
 # Surface: window tools
 
-The window menu, the not-responding dialog, the display labels and the first-login card. They replace `WindowMenu.qml`,
-`NotRespondingDialog.qml`, `IdentifySurface.qml`, `IdentifyState.qml`, `ShellDialog.qml`, `ShellDialogCard.qml` and
-`FirstLoginIntro.qml` of the Quickshell shell (line numbers are from `shell/bingux`).
+The window menu, the not-responding dialog, the display labels, the workspace change label and the first-login card. They replace
+`WindowMenu.qml`, `NotRespondingDialog.qml`, `IdentifySurface.qml`, `IdentifyState.qml`, `WorkspaceChangeState.qml`,
+`WorkspaceChangeSurface.qml`, `ShellDialog.qml`, `ShellDialogCard.qml` and `FirstLoginIntro.qml` of the Quickshell shell (line numbers
+are from `shell/bingux`).
 
 ## What the Gnoblin SDK cannot do yet
 
@@ -21,12 +22,13 @@ The window menu, the not-responding dialog, the display labels and the first-log
 
 ## The pieces
 
-| Piece                 | QML                                        | Component (`bingux_ui::desktop`)              | Logic (`shell/plugins/window-tools`) |
-| --------------------- | ------------------------------------------ | --------------------------------------------- | ------------------------------------ |
-| Window menu           | `WindowMenu.qml:103-217`                   | `desk_menu` with `DeskMenuAt::Point`, compact | `rows`                               |
-| Not-responding dialog | `NotRespondingDialog.qml`                  | `desk_dialog(..).danger()`                    | `unresponsive`                       |
-| Display labels        | `IdentifySurface.qml`, `IdentifyState.qml` | `display_label`                               | `identify`                           |
-| First-login card      | `FirstLoginIntro.qml`                      | `desk_dialog(..)` with `desk_dialog_row`      | `intro`                              |
+| Piece                  | QML                                                             | Component (`bingux_ui::desktop`)              | Logic (`shell/plugins/window-tools`) |
+| ---------------------- | --------------------------------------------------------------- | --------------------------------------------- | ------------------------------------ |
+| Window menu            | `WindowMenu.qml:103-217`                                        | `desk_menu` with `DeskMenuAt::Point`, compact | `rows`                               |
+| Not-responding dialog  | `NotRespondingDialog.qml`                                       | `desk_dialog(..).danger()`                    | `unresponsive`                       |
+| Display labels         | `IdentifySurface.qml`, `IdentifyState.qml`                      | `display_label`                               | `identify`                           |
+| Workspace change label | `WorkspaceChangeState.qml`, `WorkspaceChangeSurface.qml:41-108` | `workspace_change_card`                       | `workspace`                          |
+| First-login card       | `FirstLoginIntro.qml`                                           | `desk_dialog(..)` with `desk_dialog_row`      | `intro`                              |
 
 Facts of each, from the QML:
 
@@ -40,6 +42,13 @@ Facts of each, from the QML:
 - **Display labels**: a 96 px number over the connector's name on a card of radius 24, in the middle of each output the request names;
   numbers follow the request; they fade in over 160 ms and out over 180 ms and go after 5 s, on a request for a hide or when the outputs change.
   A request is a JSON array of 1 to 16 distinct connector names of letters, digits, `.`, `_` and `-`.
+- **Workspace change label**: after a completed workspace change one card, `min(360, output width - 32)` wide, centred along the bottom of
+  the output with its bottom edge `dock top + 8 + 16` px up, names the workspace: "Workspace N" (12 px, muted, tabular figures) over the
+  name (16 px, semibold), 4 px apart inside 16 px of padding, each elided; radius 24 on the popup fill with both outlines. It is on the
+  output of the focused window, else the one it last was on, else the first. Each change replaces the card and restarts a 1200 ms hold
+  (a change that names no workspace, or an older sequence, is dropped); it fades in over 160 ms and out over 180 ms along out cubic, and
+  appears and goes at once under reduced motion. The card takes no pointer input and never the keyboard, and a screen reader hears
+  "Workspace N: name" (`WorkspaceChangeState.qml:9-58`, `WorkspaceChangeSurface.qml:41-108`).
 - **First-login card**: 480 px wide, the title "Welcome to Bingux", nine shortcut rows, the buttons Open Settings and Got it, shown once.
   `intro.json` in `$XDG_STATE_HOME/bingux/first-login` records it; a person who already has Bingux files is marked done without seeing it.
 
@@ -52,16 +61,22 @@ window-menu false
 alerts false
 window-tools {
     path "/path/to/libbingux_shell_window_tools.so"
+    dock-clearance 104   // logical pixels from the bottom edge to the top of the dock, default 104
 }
 ```
 
-| Piece                | Trigger                                                                                    | Drawn as                                                                              |
-| -------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| Window menu          | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier |
-| Move and resize hint | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends           | `desk_dialog` with no buttons, a free card 20 px from the output's corner             |
-| Not responding       | a window's `unresponsive` property; Force Quit is the client's `kill`                      | `desk_dialog(..).danger()`, a free card that takes the keyboard                       |
-| Display labels       | export `window-tools::identify` (JSON array of connectors), `identify-hide`                | `display_label`, a free card in the middle of each named output                       |
-| First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`       | `desk_dialog(..).rows(..)`, 480 px wide                                               |
+`dock-clearance` is the key the OSD and the search take: the workspace change label stands 16 px above it. The dock plugin does not publish
+its top edge (it is a constant in each plugin that needs it, see `design/shell.md`, "Unported behaviours"), so the label does not follow a
+dock of another height.
+
+| Piece                | Trigger                                                                                                      | Drawn as                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Window menu          | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window                   | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier                                |
+| Move and resize hint | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends                             | `desk_dialog` with no buttons, a free card 20 px from the output's corner                                            |
+| Not responding       | a window's `unresponsive` property; Force Quit is the client's `kill`                                        | `desk_dialog(..).danger()`, a free card that takes the keyboard                                                      |
+| Display labels       | export `window-tools::identify` (JSON array of connectors), `identify-hide`                                  | `display_label`, a free card in the middle of each named output                                                      |
+| Workspace change     | a workspace's `shown` signal (Gnoblin's `Workspace::on_shown`), those there are at start and those that join | `workspace_change_card`, a free popup that takes no input, `dock-clearance` + 16 px up from the bottom of the output |
+| First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`                         | `desk_dialog(..).rows(..)`, 480 px wide                                                                              |
 
 The window menu is a panel: when a request opens it the plugin emits `bingux.panel.opened` with `window-menu` (`shell.qml:409`),
 and the menu goes when another plugin's panel opens. The carrier of each output asks the popup backend to dismiss the menu
@@ -83,7 +98,14 @@ as seen when it goes that way, since nobody answered it, and the not-responding 
 
 `tests/desktop/session/test_window_tools.py`: the menu from a title bar right click and its rows, Escape and an outside press,
 Maximize and Restore, Hide, Close, Always on Top, `Alt+space`, the move and resize hints, the dialog with Wait, Force Quit and Escape,
-the labels (valid, invalid, unknown connector, the hold), the first-login card (new person, existing person).
+the labels (valid, invalid, unknown connector, the hold), the workspace change label (none at start, place and size against the dock's
+top, the hold and the fade, a change replacing the card and restarting the hold, a click under the card reaching the window under it and
+the keyboard staying with its window), the first-login card (new person, existing person).
+
+`shell/plugins/window-tools/tests/contract.rs` runs the label against Gnoblin's test compositor: the output it opens on (the focused window's,
+the last one, the first), its width on a narrow output, that its node takes no input, that a change replaces the card and a hold that a later
+change took over does not end it, that a change that names no workspace shows nothing, and the 160 ms and 180 ms fades (none without
+program effects). The state rules (`workspace.rs`) have unit tests.
 
 What is read from the screen is read from the card alone. A card is what differs from a screenshot taken before it came up
 (`Card` and `appear` in the test file); its words are read with Tesseract from a crop of it, because Tesseract reads nothing from a

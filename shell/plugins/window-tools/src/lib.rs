@@ -12,6 +12,8 @@
 //!   JSON array of connector names and `window-tools::identify-hide` takes them away.
 //! - **The move and resize hint** says what the arrow keys do while a window is moved or resized with them (the menu's Move and
 //!   Resize, `Alt+F7` and `Alt+F8`), until the mode ends.
+//! - **The workspace change label** ([`workspace`]) names the workspace a person has just changed to, on the output of the focused
+//!   window, for 1.2 s. Like the OSD it sits `dock-clearance` (the dock's top from the bottom of the output) and 16 pixels up.
 //! - **The first-login card** ([`intro`]) shows once; `window-tools::intro` (`show`, `dismiss` or `status`) opens or closes it.
 //!
 //! Gnoblin's bundled `window-menu` and `alerts` do the same jobs and bind the same keys, so turn them off when this runs:
@@ -21,10 +23,11 @@
 //! alerts false
 //! window-tools {
 //!     path "/path/to/libbingux_shell_window_tools.so"
+//!     dock-clearance 104   // logical pixels from the bottom edge to the top of the dock, default 104
 //! }
 //! ```
 //!
-//! The block takes no key.
+//! `dock-clearance` is the same key as the OSD's and the search's: where the workspace change label stands over the dock.
 
 pub mod cards;
 pub mod carrier;
@@ -36,6 +39,7 @@ pub mod shortcuts;
 pub mod style;
 pub mod tools;
 pub mod unresponsive;
+pub mod workspace;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -60,6 +64,21 @@ const RESIZE_KEY: &str = "Alt+F8";
 /// The window menu's name in `bingux.panel.*` events.
 pub const PANEL: &str = "window-menu";
 
+/// The distance from the bottom edge to the top of the dock when the config says nothing: the dock's surface of 88 pixels, plus its
+/// padding of 8 and the 8 pixels the QML adds (`dockTopFromBottom + dockPadding`). The OSD and the search have the same default.
+pub const DOCK_CLEARANCE: u32 = 104;
+
+/// A config setting that is a whole number.
+fn whole(block: &gnoblin::config::Block, name: &str, default: u32) -> u32 {
+    block
+        .get(name)
+        .ok()
+        .flatten()
+        .and_then(|node| node.int().ok())
+        .and_then(|number| u32::try_from(number).ok())
+        .unwrap_or(default)
+}
+
 /// The size of an output's carrier surface: it draws nothing, so it is as small as a root can be.
 const CARRIER: u32 = 8;
 
@@ -73,6 +92,7 @@ fn arg_text(args: &[Val], at: usize) -> String {
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    let dock_clearance = f64::from(whole(&g.config()?, "dock-clearance", DOCK_CLEARANCE));
     let setup = g.clone();
     let g = g.clone();
     bingux_shell_host::start(&setup, move |shell| {
@@ -127,6 +147,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Rc::clone(&desktop) as Rc<dyn Desktop>,
             carriers,
             dismissals,
+            dock_clearance,
             Callbacks {
                 menu_opened: Rc::new(move || panels::opened(&opened_host, PANEL)),
                 caps: Rc::new(move || -> Caps { caps_handle.caps() }),
@@ -231,6 +252,7 @@ fn listen(g: &Gnoblin, tools: &Rc<Tools>, desktop: &dyn Desktop) -> gnoblin::Res
         )?;
     }
     let _ = desktop;
+    watch_workspaces(g, tools)?;
 
     {
         let tools = Rc::clone(tools);
@@ -273,6 +295,48 @@ fn listen(g: &Gnoblin, tools: &Rc<Tools>, desktop: &dyn Desktop) -> gnoblin::Res
             ))
         })?;
     }
+    Ok(())
+}
+
+/// Every workspace that is shown on an output makes the label name it, those there are now and those that join later.
+fn watch_workspaces(g: &Gnoblin, tools: &Rc<Tools>) -> gnoblin::Result<()> {
+    use gnoblin::stdlib::prelude::*;
+    let workspaces = g.workspaces()?;
+    for workspace in workspaces.list()? {
+        watch_workspace(&workspace, tools)?;
+    }
+    let tools = Rc::clone(tools);
+    workspaces
+        .on_added(move |g, workspace| {
+            if let Err(error) = watch_workspace(&workspace, &tools) {
+                g.host().log_at(
+                    LogLevel::Warn,
+                    &format!("window-tools: a new workspace is not followed: {error}"),
+                );
+            }
+        })?
+        .keep();
+    Ok(())
+}
+
+fn watch_workspace(
+    workspace: &gnoblin::stdlib::Workspace,
+    tools: &Rc<Tools>,
+) -> gnoblin::Result<()> {
+    let tools = Rc::clone(tools);
+    let named = workspace.clone();
+    workspace
+        .on_shown(move |_, _output| {
+            let (Ok(id), Ok(index), Ok(name)) = (named.id(), named.index(), named.name()) else {
+                return;
+            };
+            tools.workspace_changed(workspace::Workspace {
+                id,
+                number: u32::try_from(index).map_or(0, |index| index + 1),
+                name,
+            });
+        })?
+        .keep();
     Ok(())
 }
 

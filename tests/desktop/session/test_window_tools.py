@@ -70,13 +70,16 @@ def start(request, plugin_stack, artifact_root, binary):
     """A function that starts a session with the window tools; every session it made is stopped afterwards."""
     sessions: list[Session] = []
 
-    def start(files: dict[str, bytes | str] | None = None, env: dict[str, str] | None = None) -> Session:
+    def start(
+        files: dict[str, bytes | str] | None = None, env: dict[str, str] | None = None, workspaces: bool = False
+    ) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(
                 Block("window-menu", switch=False),
                 Block("alerts", switch=False),
                 Block("window-management", (("check-alive-timeout", 1500),)),
+                *((workspace_block(),) if workspaces else ()),
                 native_plugin("window-tools", binary),
             ),
         )
@@ -95,12 +98,28 @@ def start(request, plugin_stack, artifact_root, binary):
         sessions.append(session)
         session.start()
         session.wait_until(lambda: plugin_state(session) == "running", 30, "the window-tools plugin to run")
+        if workspaces:
+            session.wait_until(
+                lambda: len(session._gnoblin_json("workspace", "list").get("objects", [])) >= 3, 20, "three workspaces"
+            )
         return session
 
     yield start
     for session in sessions:
         session.stop()
         assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+def workspace_block() -> Block:
+    """Gnoblin's bundled workspace switcher with three workspaces: `Super+1` to `Super+3` show them."""
+    return Block(
+        "workspace-switcher",
+        children=(
+            Block('workspace "one"', (("name", "Main"),)),
+            Block('workspace "two"', (("name", "Mail"),)),
+            Block('workspace "three"', (("name", "Chat"),)),
+        ),
+    )
 
 
 def plugin_state(session: Session) -> str | None:
@@ -634,6 +653,102 @@ def test_a_label_goes_by_itself_after_five_seconds(start):
     card = appear(session, before, [name], middle(session, 400, 300), timeout=20)
     session.wait_until(lambda: card.gone(session), 15, "the label to go on its own")
     assert time.monotonic() - asked >= 5.0, "it stays the 5 s the QML holds it (IdentifyState.qml holdDuration)"
+
+
+# ---- the workspace change label ------------------------------------------------------------------------------------------------
+
+# The card is 360 px wide (`Theme.osdWidth`) and stands 104 px of dock, 8 px of dock padding less 8, and 2 x 8 px of gap above the
+# bottom of the output: its bottom edge is 120 px up (`WorkspaceChangeSurface.qml`, `dock-clearance` 104 + 16).
+CHANGE_WIDTH = 360
+CHANGE_BOTTOM = 120
+
+
+def change_region(session: Session) -> Box:
+    """Where the label can be: the bottom third of the output, clear of nothing else (no dock runs in these sessions)."""
+    width, height = session.size[2], session.size[3]
+    return 0, height * 2 // 3, width, height
+
+
+def switch_to(session: Session, number: int) -> float:
+    """Shows workspace `number` as a person does, and says when the key was pressed."""
+    pressed = time.monotonic()
+    session.key("Super_L", str(number), settle=0.0)
+    return pressed
+
+
+def test_changing_workspace_shows_a_label_over_the_bottom_of_the_output(start):
+    session = start(workspaces=True)
+    time.sleep(2.0)
+    assert session.capture().is_blank(), "no label comes up at the start, only when a person changes workspace"
+    before = blank(session)
+    switch_to(session, 2)
+    card = appear(session, before, ["Workspace 2", "Mail"], change_region(session), timeout=20)
+    session.screenshot("workspace-change")
+    width, height = session.size[2], session.size[3]
+    middle_x = (card.box[0] + card.box[2]) / 2
+    assert abs(middle_x - width / 2) <= 2, f"the label is centred along the bottom: {card.box}"
+    assert abs((card.box[2] - card.box[0]) - CHANGE_WIDTH) <= 4, f"the label is 360 px wide: {card.box}"
+    assert abs(card.box[3] - (height - CHANGE_BOTTOM)) <= 2, (
+        f"its bottom edge is the dock's top (104) and 16 px up: {card.box} on {height}"
+    )
+    assert 60 <= card.box[3] - card.box[1] <= 90, f"two lines and 16 px of padding: {card.box}"
+
+
+def test_the_label_goes_by_itself_after_the_hold(start):
+    session = start(workspaces=True)
+    before = blank(session)
+    pressed = switch_to(session, 2)
+    card = appear(session, before, ["Workspace 2", "Mail"], change_region(session), timeout=20)
+    seen = time.monotonic() - pressed
+    session.wait_until(lambda: card.gone(session), 15, "the label to go on its own")
+    held = time.monotonic() - pressed
+    assert held >= 1.2, f"it stays 1200 ms (`WorkspaceChangeState.qml` holdDuration): {held:.2f} s from the key"
+    assert held < seen + 1.2 + 2.0, (
+        f"and goes soon after the hold (fade 180 ms): seen after {seen:.2f} s, gone after {held:.2f} s"
+    )
+
+
+def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start):
+    session = start(workspaces=True)
+    before = blank(session)
+    first = switch_to(session, 2)
+    appear(session, before, ["Workspace 2", "Mail"], change_region(session), timeout=20)
+    time.sleep(max(0.0, 0.9 - (time.monotonic() - first)))
+    second = switch_to(session, 3)
+    # A card for the first change must not be left beside the new one: the one that is up names workspace 3.
+    card = appear(session, before, ["Workspace 3", "Chat"], change_region(session), timeout=20)
+    assert not card.has("Mail"), f"the new change replaced the words: {card.reads()!r}"
+    # The first hold would end 1.2 s after the first key; the second restarts it, so the card is still there then.
+    time.sleep(max(0.0, (first + 1.2 + 0.4) - time.monotonic()))
+    assert not card.gone(session), "the hold restarted with the second change"
+    session.wait_until(lambda: card.gone(session), 15, "the label to go")
+    assert time.monotonic() - second >= 1.2, "the second change's own hold ran out"
+
+
+def focused(session: Session, client) -> bool:
+    return bool(window_now(session, client).get("focused"))
+
+
+def test_the_label_takes_no_click_and_not_the_keyboard(start):
+    session = start(workspaces=True)
+    width, height = session.size[2], session.size[3]
+    # One window sits where the label comes up, another elsewhere and last, so that one has the keyboard.
+    session.place("under", width // 2 - 200, height - 300, 400, 260)
+    session.place("other", 20, 60, 400, 300)
+    under = open_terminal(session, "under")
+    other = open_terminal(session, "other")
+    session.wait_until(lambda: focused(session, other), 10, "the second window to hold the keyboard")
+    before = session.settled()
+    # Away and back: the label of the way back is over the first window.
+    switch_to(session, 2)
+    time.sleep(3.0)
+    switch_to(session, 1)
+    card = appear(session, before, ["Workspace 1", "Main"], change_region(session), timeout=20)
+    assert focused(session, other), "the label did not take the keyboard from the window that had it"
+    assert not focused(session, under)
+    assert (card.box[1] + card.box[3]) / 2 > window_now(session, under)["y"], "the label is over the first window"
+    session.click(*centre(card.box), settle=0.4)
+    session.wait_until(lambda: focused(session, under), 10, "the window under the label to take the click")
 
 
 # ---- the first-login card ------------------------------------------------------------------------------------------------------

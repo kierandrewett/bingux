@@ -30,6 +30,9 @@ pub enum Kind {
     Hint,
     /// A display label (`IdentifySurface.qml`): fades in over 160 ms and out over 180 ms.
     Label,
+    /// The workspace change label (`WorkspaceChangeSurface.qml`): fades in over 160 ms and out over 180 ms like a display label, but
+    /// the pointer goes through it to what is beneath and it never takes the keyboard.
+    Change,
 }
 
 /// Where a card goes on its output.
@@ -39,11 +42,28 @@ pub enum Place {
     Middle,
     /// With its top left corner this far from the output's, in logical pixels.
     Corner(f64, f64),
+    /// Centred along the bottom of the output, `bottom` logical pixels up from its edge, `width` wide.
+    Bottom { bottom: f64, width: f64 },
 }
 
+/// The height a workspace change card is guessed to have until its layout says: two lines and 32 px of padding.
+const CHANGE_GUESS_HEIGHT: f64 = 72.0;
+
 impl Place {
+    /// The size a card is given until its layout says how big it is.
+    fn guess(self) -> (f64, f64) {
+        match self {
+            Self::Bottom { width, .. } => (width, CHANGE_GUESS_HEIGHT),
+            Self::Middle | Self::Corner(..) => GUESS,
+        }
+    }
+
     fn rect(self, output: &OutputInfo, size: (f64, f64)) -> Rect {
         let (x, y) = match self {
+            Self::Bottom { bottom, .. } => (
+                output.x + ((output.width - size.0) / 2.0).max(0.0),
+                output.y + output.height - size.1 - bottom,
+            ),
             Self::Middle => (
                 output.x + ((output.width - size.0) / 2.0).max(0.0),
                 output.y + ((output.height - size.1) / 2.0).max(0.0),
@@ -138,13 +158,14 @@ pub fn open(
     let reduced = flat || caps.reduced_motion;
     let mut appearance = Appearance::default();
     appearance.reduced_motion |= reduced;
-    let guess = Place::rect(place, output, GUESS);
+    let guess = Place::rect(place, output, place.guess());
     let mut spec = PopupSpec::new(name, guess, (guess.width, guess.height));
     spec.rect = Some(guess);
     spec.free = true;
     spec.keyboard = kind == Kind::Dialog;
+    spec.input = kind != Kind::Change;
     spec.close_on_escape = false;
-    if kind == Kind::Label && !reduced {
+    if matches!(kind, Kind::Label | Kind::Change) && !reduced {
         spec.motion = Some(PopupMotion {
             seconds: 0.16,
             curve: Curve::OutCubic,
@@ -185,6 +206,7 @@ pub fn open(
         chrome_look(&match kind {
             Kind::Dialog | Kind::Hint => PopupChrome::dialog(&tokens),
             Kind::Label => PopupChrome::display_label(&tokens),
+            Kind::Change => PopupChrome::workspace_change(&tokens),
         })
     });
     spec.look = root.look(caps);

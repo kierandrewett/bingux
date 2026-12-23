@@ -4,14 +4,16 @@
 //! The rules (which rows, which window is asked about, which numbers) are the modules beside this one; this joins them with the
 //! carriers (`crate::carrier`) and the cards (`crate::cards`) and holds the state of what is on screen.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::process::{Command, Stdio};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::panels::Dismissals;
 use bingux_shell_host::{Caps, Handle, PopupId, Waker};
-use bingux_ui::desktop::{desk_dialog, desk_dialog_switch_row, display_label};
+use bingux_ui::desktop::{
+    desk_dialog, desk_dialog_switch_row, display_label, workspace_change_card,
+};
 use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::IntoElement;
 
@@ -23,9 +25,13 @@ use crate::live::Desktop;
 use crate::rows::{self, Action};
 use crate::shortcuts::Requests;
 use crate::unresponsive::{Hung, Queue};
+use crate::workspace::{self, State as ChangeState, Workspace};
 
 /// How far the move and resize hint is from its output's corner, in logical pixels.
 const HINT_AT: f64 = 20.0;
+
+/// The room between the dock's top and the workspace change card: `Theme.gap * 2`.
+const CHANGE_ABOVE_DOCK: f64 = 16.0;
 
 /// What the shortcut approval dialog says under its title.
 const SHORTCUTS_BODY: &str = "Pressing an allowed shortcut sends it to this application, even when another window has focus.";
@@ -41,6 +47,13 @@ struct Shown {
 /// The labels on screen.
 struct LabelsUp {
     popups: Vec<PopupId>,
+}
+
+/// The workspace change label on screen: its card, where it is and what it says.
+struct ChangeUp {
+    popup: PopupId,
+    connector: String,
+    said: Shared<Workspace>,
 }
 
 /// Runs a closure on the plugin's thread after a delay.
@@ -78,6 +91,11 @@ pub struct Tools {
     intro_paths: Option<Paths>,
     shortcuts: RefCell<Requests>,
     shortcut_dialog: RefCell<Option<PopupId>>,
+    change: RefCell<ChangeState>,
+    change_up: RefCell<Option<ChangeUp>>,
+    change_sequence: Cell<u64>,
+    /// Logical pixels from the bottom of an output to the top of the dock.
+    dock_clearance: f64,
     settings: String,
 }
 
@@ -89,6 +107,7 @@ impl Tools {
         desktop: Rc<dyn Desktop>,
         carriers: Carriers,
         dismissals: Dismissals,
+        dock_clearance: f64,
         callbacks: Callbacks,
     ) -> Rc<Self> {
         let Callbacks {
@@ -116,6 +135,10 @@ impl Tools {
             intro_paths: Paths::from_env(),
             shortcuts: RefCell::new(Requests::default()),
             shortcut_dialog: RefCell::new(None),
+            change: RefCell::new(ChangeState::new()),
+            change_up: RefCell::new(None),
+            change_sequence: Cell::new(0),
+            dock_clearance,
             settings: bingux_shell_host::install::program("BINGUX_SETTINGS_BIN", "bingux-settings"),
         })
     }
@@ -153,6 +176,14 @@ impl Tools {
         }
         if let Some(up) = self.labels_up.borrow_mut().as_mut() {
             up.popups.retain(|label| *label != popup);
+        }
+        let change_gone = self
+            .change_up
+            .borrow()
+            .as_ref()
+            .is_some_and(|up| up.popup == popup);
+        if change_gone {
+            *self.change_up.borrow_mut() = None;
         }
         let lost = self
             .dialog
@@ -441,6 +472,130 @@ impl Tools {
     pub fn outputs_changed(&self) {
         if self.labels.borrow().shown() {
             self.clear_labels();
+        }
+    }
+
+    // ---- the workspace change label --------------------------------------------------------------------------------------
+
+    /// The connector of the output holding the global point (`x`, `y`), if there is one.
+    fn connector_at(&self, x: f64, y: f64) -> Option<String> {
+        self.carriers
+            .borrow()
+            .values()
+            .map(|carrier| carrier.output())
+            .find(|output| {
+                x >= output.x
+                    && y >= output.y
+                    && x < output.x + output.width
+                    && y < output.y + output.height
+            })
+            .map(|output| output.connector.clone())
+    }
+
+    /// A workspace was shown: the label names it. Changes are numbered as they arrive, so none is older than one before it.
+    pub fn workspace_changed(&self, workspace: Workspace) {
+        let sequence = self.change_sequence.get();
+        self.change_sequence.set(sequence + 1);
+        let focused = self
+            .desktop
+            .focused_centre()
+            .and_then(|(x, y)| self.connector_at(x, y));
+        let first = self
+            .carriers
+            .borrow()
+            .values()
+            .next()
+            .map(|carrier| carrier.output().connector.clone());
+        let shown = self
+            .change
+            .borrow_mut()
+            .accept(
+                workspace,
+                Some(sequence),
+                focused.as_deref(),
+                first.as_deref(),
+            )
+            .cloned();
+        let Some(shown) = shown else {
+            return;
+        };
+        self.show_change(&shown.workspace, &shown.output);
+        let tools = self.me();
+        let generation = shown.generation;
+        (self.after)(
+            workspace::HOLD,
+            Box::new(move || tools.change_expired(generation)),
+        );
+    }
+
+    /// Puts the label's card on `connector`: the one that is up is told the new words if it is on that output, and goes otherwise.
+    fn show_change(&self, workspace: &Workspace, connector: &str) {
+        {
+            let up = self.change_up.borrow();
+            if let Some(up) = up.as_ref()
+                && up.connector == connector
+            {
+                up.said.set(workspace.clone());
+                self.waker.wake();
+                return;
+            }
+        }
+        self.take_change_down();
+        let Some(carrier) = self
+            .carriers
+            .borrow()
+            .values()
+            .find(|carrier| carrier.output().connector == connector)
+            .cloned()
+        else {
+            return;
+        };
+        let output = carrier.output().clone();
+        let width = (output.width - f64::from(bingux_ui::desktop::CHANGE_MARGIN) * 2.0)
+            .min(f64::from(bingux_ui::style::Dim::DeskOsd.px()))
+            .max(0.0);
+        let said = Shared::new(workspace.clone());
+        let words = said.clone();
+        let popup = cards::open(
+            &self.handle,
+            &(self.caps)(),
+            &output,
+            Card {
+                kind: Kind::Change,
+                place: Place::Bottom {
+                    bottom: self.dock_clearance + CHANGE_ABOVE_DOCK,
+                    width,
+                },
+                name: "bingux-workspace",
+            },
+            self.on_card_gone(),
+            move |size| {
+                let now = words.use_value();
+                workspace_change_card(now.number, now.name)
+                    .width(width as f32)
+                    .on_size(move |measured: (f32, f32)| size(measured))
+                    .into_element()
+            },
+        );
+        *self.change_up.borrow_mut() = Some(ChangeUp {
+            popup,
+            connector: connector.to_owned(),
+            said,
+        });
+        self.waker.wake();
+    }
+
+    /// The hold of change `generation` ran out.
+    fn change_expired(&self, generation: u64) {
+        if self.change.borrow_mut().expire(generation) {
+            self.take_change_down();
+            self.waker.wake();
+        }
+    }
+
+    fn take_change_down(&self) {
+        if let Some(up) = self.change_up.borrow_mut().take() {
+            self.handle.close_popup(up.popup);
         }
     }
 
