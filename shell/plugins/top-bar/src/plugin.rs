@@ -765,6 +765,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Ok(Val::Text(answer.to_string()))
         })?;
     }
+    {
+        let for_privacy = plugin.clone();
+        host.export("top-bar::privacy", move |_| {
+            Ok(Val::Text(
+                for_privacy.hub.model.privacy.peek().status().to_string(),
+            ))
+        })?;
+    }
     let started = bingux_shell_host::start(g, move |shell| {
         shell.bind(&wake);
         shell.on_wake(take);
