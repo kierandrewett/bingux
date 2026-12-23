@@ -242,12 +242,20 @@ class Card:
 
     def gone(self, session: Session, strict: bool = True) -> bool:
         """Whether the card is no longer drawn. Strict: the screen is as it was before the card, in the region it came up in.
-        Not strict (the screen moved on under it): the card's top edge, away from its rounded corners, is no longer there."""
+        Not strict (the screen moved on under it): the light pixels of the card's words are no longer there. The card's edge cannot
+        say it: a translucent card (the glass of a GPU renderer) is hardly different from the window it was over."""
         shot = session.capture()
         if strict:
             return shot.changed_box(self.before, self.region) is None
-        left, top, right, bottom = self.box
-        return shot.changed_fraction(self.shot, (left + 16, top, right - 16, top + 3)) > 0.5
+        return self.light(shot) < self.light(self.shot) / 4
+
+    def light(self, shot: Screenshot) -> int:
+        """How many pixels in the boxes of the card's words are light: the text's own, on a dark card and a dark screen."""
+        total = 0
+        for word in self.words:
+            left, top, right, bottom = word.box
+            total += int((shot.pixels[top:bottom, left:right, :3].max(axis=2) > 120).sum())
+        return total
 
     def buttons(self) -> list[Box]:
         """The boxes of the buttons along the card's bottom edge, left to right: each a fill that differs from the card's own. The
