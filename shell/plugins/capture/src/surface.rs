@@ -47,6 +47,14 @@ pub fn live_preview(reason: &str) -> String {
 pub const NO_PORTAL: &str =
     "The Desktop portal backend is not available: choose Automatic in the capture settings";
 
+/// What the exports refuse with while a capture is under way (`CaptureTool.qml`: `beginInteractiveRequest`, the IPC's `show`, and
+/// `configureOptions`).
+pub const BUSY: &str = "A capture is already in progress";
+/// What `configure` and `open_options` refuse with then.
+pub const NO_CHANGE: &str = "Cannot change options during capture";
+/// What `show`, `configure` and `take` refuse the window target with when the recorder cannot capture windows.
+pub const NO_WINDOW: &str = "Window capture is unavailable";
+
 /// The bar's height, which the shade leaves clear (`Theme.barHeight`).
 const BAR: f64 = 32.0;
 
@@ -337,9 +345,10 @@ impl Core {
     }
 
     /// Opens the selector over every output with the toolbar on the first, once the desktop's picture is frozen. Nothing happens when it
-    /// is up or the picture is being taken.
+    /// is up, the picture is being taken or a capture is under way: a selector that opens over a recording would end its stop control
+    /// and a second capture would leave the first with no handle to stop it.
     pub fn open(self: &Rc<Self>) {
-        if self.is_open() || self.tool.borrow().state() == State::Preparing {
+        if self.is_open() || self.tool.borrow().state() == State::Preparing || self.under_way() {
             return;
         }
         let outputs = self.outputs_in_order();
@@ -1391,7 +1400,7 @@ impl Core {
             return Self::answer(Some(error));
         }
         if self.busy() {
-            return Self::answer(Some("A capture is already in progress"));
+            return Self::answer(Some(BUSY));
         }
         *self.active_request.borrow_mut() = id.to_owned();
         self.remember_request(id, "pending", "", "");
@@ -1406,7 +1415,7 @@ impl Core {
             return Self::answer(Some(error));
         }
         if self.busy() {
-            return Self::answer(Some("A capture is already in progress"));
+            return Self::answer(Some(BUSY));
         }
         *self.active_request.borrow_mut() = id.to_owned();
         self.remember_request(id, "pending", "", "");
@@ -1489,7 +1498,7 @@ impl Core {
             return Self::answer(Some("Open the capture selector before taking a capture"));
         }
         if target_window && !window {
-            return Self::answer(Some("Window capture is unavailable"));
+            return Self::answer(Some(NO_WINDOW));
         }
         if target_window && picker && !chosen {
             return Self::answer(Some("Select a window first"));
@@ -1673,13 +1682,38 @@ impl Core {
         serde_json::Value::Object(map).to_string()
     }
 
-    /// `configure`: preferences and a region, all checked before any applies (`CaptureOptions.validate`). Returns the error text
-    /// of the first thing wrong.
+    /// Whether a countdown, a start, a recording or its writing out is under way (`busy`).
+    fn under_way(&self) -> bool {
+        self.tool.borrow().state().busy()
+    }
+
+    /// `capture::open`: opens the selector, or says why not.
+    ///
+    /// # Errors
+    ///
+    /// A capture is under way.
+    pub fn try_open(self: &Rc<Self>) -> Result<(), String> {
+        if self.under_way() {
+            return Err(BUSY.to_owned());
+        }
+        self.open();
+        Ok(())
+    }
+
+    /// `configure`: preferences and a region, all checked before any applies (`CaptureOptions.validate`).
+    ///
+    /// # Errors
+    ///
+    /// The text of the first thing wrong, in the QML's words: a capture is under way, a setting or the region is not allowed, or
+    /// the window target is asked for where windows cannot be captured.
     pub fn configure(
         self: &Rc<Self>,
         changes: &[(String, String)],
         region: Option<Region>,
     ) -> Result<(), String> {
+        if self.under_way() {
+            return Err(NO_CHANGE.to_owned());
+        }
         let (options, extent) = {
             let tool = self.tool.borrow();
             let extent = tool
@@ -1698,6 +1732,12 @@ impl Core {
             .collect();
         let next = crate::options::validate(&options, &pairs, region, extent)
             .map_err(|refused| refused.0)?;
+        let window_asked = changes
+            .iter()
+            .any(|(key, value)| key == "target" && value == "window");
+        if window_asked && self.window_unavailable() {
+            return Err(NO_WINDOW.to_owned());
+        }
         {
             let mut tool = self.tool.borrow_mut();
             tool.options = next;
@@ -1711,10 +1751,59 @@ impl Core {
         Ok(())
     }
 
+    /// Whether the recorder is up and cannot capture windows (`ready && !capabilities.window`).
+    fn window_unavailable(&self) -> bool {
+        let tool = self.tool.borrow();
+        tool.capabilities.ready && !tool.capabilities.window
+    }
+
+    /// `capture::show`: chooses the mode and the target, leaving out what is empty, and opens the selector (`IpcHandler.show`).
+    ///
+    /// # Errors
+    ///
+    /// The mode or the target is not one of the choices, a capture is under way, or the window target is asked for where windows
+    /// cannot be captured.
+    pub fn show(self: &Rc<Self>, kind: &str, target: &str) -> Result<(), String> {
+        if !kind.is_empty() && Kind::parse(kind).is_none() {
+            return Err("Unknown capture mode".to_owned());
+        }
+        if !target.is_empty() && Target::parse(target).is_none() {
+            return Err("Unknown capture target".to_owned());
+        }
+        if self.under_way() {
+            return Err(BUSY.to_owned());
+        }
+        if target == "window" && self.window_unavailable() {
+            return Err(NO_WINDOW.to_owned());
+        }
+        {
+            let mut tool = self.tool.borrow_mut();
+            for (key, value) in [("kind", kind), ("target", target)] {
+                if !value.is_empty() {
+                    // Checked above.
+                    let _ = tool.options.set(key, value);
+                }
+            }
+        }
+        self.save();
+        self.aim(self.clock());
+        self.publish();
+        self.open();
+        Ok(())
+    }
+
     /// `open` with the settings page up (`openOptions`).
-    pub fn open_options(self: &Rc<Self>) {
+    ///
+    /// # Errors
+    ///
+    /// A capture is under way: the QML's `openOptions` went through `configureOptions`, which refused then.
+    pub fn open_options(self: &Rc<Self>) -> Result<(), String> {
+        if self.under_way() {
+            return Err(NO_CHANGE.to_owned());
+        }
         self.open();
         self.set_settings(true);
+        Ok(())
     }
 
     /// Asks the shell for a turn when a face changed outside a pointer or a key.

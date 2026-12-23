@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use bingux_shell_capture::options::Options;
 use bingux_shell_capture::store::Store;
-use bingux_shell_capture::surface::{Carrier, Core, Outside};
+use bingux_shell_capture::surface::{BUSY, Carrier, Core, NO_CHANGE, NO_WINDOW, Outside};
 use bingux_shell_capture::tool::{TakeRequest, Tool, Window};
 use bingux_shell_capture::worker::{Event, Found, Frozen, Job, Worker};
 use bingux_shell_host::stage::Stage;
@@ -1125,4 +1125,102 @@ fn a_request_leaves_the_preferences_file_as_the_user_left_it() {
     assert_eq!(status["target"], "window");
     s.core.close();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nothing_opens_or_changes_over_a_recording_and_its_stop_stays() {
+    let mut s = one_output();
+    s.core.set_option("kind", "recording");
+    s.core.open();
+    s.rig.turn();
+    let toolbar = cards(&s.rig)[1];
+    tap(&s.rig, toolbar, "Return");
+    s.rig.turn();
+    let heard = s
+        .script
+        .borrow()
+        .heard
+        .clone()
+        .expect("the worker was started");
+    heard(Event::Starting);
+    heard(Event::Recording {
+        started: 1700.0,
+        target: "screen".to_owned(),
+        region: None,
+    });
+    assert_eq!(status(&s)["state"], "recording");
+    // Every way to open the selector, or to change what it holds, is refused, and nothing moves.
+    s.core.open();
+    s.rig.turn();
+    assert!(!s.core.is_open(), "the selector does not open over it");
+    assert_eq!(
+        status(&s)["state"],
+        "recording",
+        "the bar keeps its stop control"
+    );
+    assert_eq!(s.core.try_open(), Err(BUSY.to_owned()));
+    assert_eq!(s.core.open_options(), Err(NO_CHANGE.to_owned()));
+    assert_eq!(s.core.show("screenshot", "region"), Err(BUSY.to_owned()));
+    assert_eq!(
+        s.core
+            .configure(&[("copy".to_owned(), "false".to_owned())], None),
+        Err(NO_CHANGE.to_owned())
+    );
+    assert_eq!(
+        s.core.tool().options.kind.name(),
+        "recording",
+        "no preference changed"
+    );
+    assert_eq!(
+        s.script.borrow().started.len(),
+        1,
+        "no second capture was started, so the first has its handle still"
+    );
+    s.core.stop(Some(5.0));
+    assert_eq!(s.script.borrow().stops, [Some(5.0)]);
+}
+
+#[test]
+fn show_leaves_out_what_is_empty_and_refuses_what_is_not_a_choice() {
+    let mut s = one_output();
+    assert_eq!(s.core.show("", "window"), Ok(()));
+    s.rig.turn();
+    assert!(s.core.is_open());
+    let state = status(&s);
+    assert_eq!(state["target"], "window");
+    assert_eq!(state["kind"], "screenshot", "an empty mode changes nothing");
+    s.core.close();
+    assert_eq!(s.core.show("recording", ""), Ok(()));
+    let state = status(&s);
+    assert_eq!(state["kind"], "recording");
+    assert_eq!(state["target"], "window", "an empty target changes nothing");
+    s.core.close();
+    assert_eq!(
+        s.core.show("gif", ""),
+        Err("Unknown capture mode".to_owned())
+    );
+    assert_eq!(
+        s.core.show("", "pane"),
+        Err("Unknown capture target".to_owned())
+    );
+    assert_eq!(status(&s)["kind"], "recording", "a refusal changes nothing");
+    // A recorder that cannot capture windows.
+    s.script.borrow_mut().found = Found {
+        ready: true,
+        window: false,
+        ..Found::default()
+    };
+    s.core.refresh_capabilities();
+    assert_eq!(s.core.show("", "window"), Err(NO_WINDOW.to_owned()));
+    assert_eq!(
+        s.core
+            .configure(&[("target".to_owned(), "window".to_owned())], None),
+        Err(NO_WINDOW.to_owned())
+    );
+    assert_eq!(
+        s.core
+            .configure(&[("target".to_owned(), "screen".to_owned())], None),
+        Ok(())
+    );
+    assert_eq!(status(&s)["target"], "screen");
 }

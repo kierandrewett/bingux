@@ -213,34 +213,85 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
 /// The preferences to change and the region to set.
 type Changes = (Vec<(String, String)>, Option<Region>);
 
+/// What a region that is not whole numbers under exactly these four names is refused with (`CaptureOptions.validate`); one that does
+/// not fit the output is refused with the same words.
+const BAD_REGION: &str = "Region must fit inside the selected screen and be at least 2 by 2 pixels";
+
+/// A JSON number with no fraction (`Number.isInteger`).
+fn whole(value: &serde_json::Value) -> Option<i64> {
+    value.as_i64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|number| number.fract() == 0.0 && number.abs() < 1e15)
+            .map(|number| number as i64)
+    })
+}
+
+fn parse_region(value: &serde_json::Value) -> Result<Region, String> {
+    let object = value
+        .as_object()
+        .filter(|object| object.len() == 4)
+        .ok_or(BAD_REGION)?;
+    let number = |name: &str| {
+        object
+            .get(name)
+            .and_then(whole)
+            .map(|number| number as f64)
+            .ok_or(BAD_REGION)
+    };
+    Ok(Region::new(
+        number("x")?,
+        number("y")?,
+        number("width")?,
+        number("height")?,
+    ))
+}
+
+/// Reads a `configure` request as the old tool's `CaptureOptions.validate` did: an object, each value of exactly the type its key
+/// has (a text for a choice, a whole number for a rate, delay or height, a boolean for a switch, an absolute path for the folder, an
+/// object of whole numbers for the region), and no key it does not know. Whether a value is among the choices is for `Options`.
 fn parse_configure(text: &str) -> Result<Changes, String> {
     let value: serde_json::Value =
         serde_json::from_str(text).map_err(|error| format!("Invalid request: {error}"))?;
     let object = value
         .as_object()
-        .ok_or_else(|| "Invalid request".to_owned())?;
+        .ok_or_else(|| "Capture options must be an object".to_owned())?;
     let mut changes = Vec::new();
     let mut region = None;
     for (key, value) in object {
-        if key == "region" {
-            let number = |name: &str| value.get(name).and_then(serde_json::Value::as_f64);
-            let (Some(x), Some(y), Some(width), Some(height)) =
-                (number("x"), number("y"), number("width"), number("height"))
-            else {
-                return Err("Region must have x, y, width and height".to_owned());
-            };
-            region = Some(Region::new(x, y, width, height));
-            continue;
-        }
-        let text = match value {
-            serde_json::Value::String(text) => text.clone(),
-            serde_json::Value::Bool(flag) => flag.to_string(),
-            serde_json::Value::Number(number) => number.to_string(),
-            _ => return Err(format!("Invalid {key}")),
+        let text = match key.as_str() {
+            "region" => {
+                region = Some(parse_region(value)?);
+                continue;
+            }
+            "kind" | "target" | "format" | "quality" | "audio" | "backend" | "encoder" => value
+                .as_str()
+                .ok_or_else(|| format!("Invalid {key}"))?
+                .to_owned(),
+            "fps" | "maxHeight" | "delay" => whole(value)
+                .ok_or_else(|| format!("Invalid {key}"))?
+                .to_string(),
+            "cursor" | "copy" => value
+                .as_bool()
+                .ok_or_else(|| format!("{key} must be true or false"))?
+                .to_string(),
+            "directory" => value
+                .as_str()
+                .ok_or_else(|| "Output directory must be an absolute path".to_owned())?
+                .to_owned(),
+            _ => return Err(format!("Unknown capture option: {key}")),
         };
         changes.push((key.clone(), text));
     }
     Ok((changes, region))
+}
+
+/// What an export that changes something answers: the status, or `{"error"}` saying why it did not.
+fn answered(core: &Core, done: Result<(), String>) -> Val {
+    Val::Text(match done {
+        Ok(()) => core.status(),
+        Err(error) => serde_json::json!({ "error": error }).to_string(),
+    })
 }
 
 /// The plugin: installs the carrier, the chord and the exports, and runs the shell until the compositor stops the plugin.
@@ -333,15 +384,13 @@ fn listen(g: &Gnoblin, core: &Rc<Core>) -> gnoblin::Result<()> {
     {
         let core = Rc::clone(core);
         host.export("capture::open", move |_| {
-            core.open();
-            Ok(Val::Text(core.status()))
+            Ok(answered(&core, core.try_open()))
         })?;
     }
     {
         let core = Rc::clone(core);
         host.export("capture::open_options", move |_| {
-            core.open_options();
-            Ok(Val::Text(core.status()))
+            Ok(answered(&core, core.open_options()))
         })?;
     }
     {
@@ -401,30 +450,16 @@ fn listen(g: &Gnoblin, core: &Rc<Core>) -> gnoblin::Result<()> {
     {
         let core = Rc::clone(core);
         host.export("capture::configure", move |args| {
-            let answer = match parse_configure(&arg_text(args, 0))
-                .and_then(|(changes, region)| core.configure(&changes, region))
-            {
-                Ok(()) => core.status(),
-                Err(error) => serde_json::json!({ "error": error }).to_string(),
-            };
-            Ok(Val::Text(answer))
+            let done = parse_configure(&arg_text(args, 0))
+                .and_then(|(changes, region)| core.configure(&changes, region));
+            Ok(answered(&core, done))
         })?;
     }
     {
         let core = Rc::clone(core);
         host.export("capture::show", move |args| {
-            let changes = vec![
-                ("kind".to_owned(), arg_text(args, 0)),
-                ("target".to_owned(), arg_text(args, 1)),
-            ];
-            let answer = match core.configure(&changes, None) {
-                Ok(()) => {
-                    core.open();
-                    core.status()
-                }
-                Err(error) => serde_json::json!({ "error": error }).to_string(),
-            };
-            Ok(Val::Text(answer))
+            let done = core.show(&arg_text(args, 0), &arg_text(args, 1));
+            Ok(answered(&core, done))
         })?;
     }
     {
@@ -443,4 +478,81 @@ fn listen(g: &Gnoblin, core: &Rc<Core>) -> gnoblin::Result<()> {
 #[gnoblin::main]
 fn entry(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
     run(g)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs(text: &str) -> Vec<(String, String)> {
+        parse_configure(text).expect("accepted").0
+    }
+
+    #[test]
+    fn a_request_of_the_right_types_is_read_whole() {
+        let (changes, region) = parse_configure(
+            r#"{"fps":15,"copy":false,"cursor":true,"directory":"/tmp/captures","kind":"recording","delay":3.0,"region":{"x":0,"y":0,"width":1920,"height":1080}}"#,
+        )
+        .expect("accepted");
+        assert!(changes.contains(&("fps".to_owned(), "15".to_owned())));
+        assert!(changes.contains(&("copy".to_owned(), "false".to_owned())));
+        assert!(changes.contains(&("cursor".to_owned(), "true".to_owned())));
+        assert!(changes.contains(&("directory".to_owned(), "/tmp/captures".to_owned())));
+        assert!(changes.contains(&("kind".to_owned(), "recording".to_owned())));
+        assert!(
+            changes.contains(&("delay".to_owned(), "3".to_owned())),
+            "a number with no fraction is a whole number"
+        );
+        assert_eq!(region, Some(Region::new(0.0, 0.0, 1920.0, 1080.0)));
+        assert!(pairs("{}").is_empty());
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_type_is_refused_with_the_old_words() {
+        for (request, error) in [
+            (r#"{"copy":"false"}"#, "copy must be true or false"),
+            (r#"{"cursor":"true"}"#, "cursor must be true or false"),
+            (r#"{"cursor":1}"#, "cursor must be true or false"),
+            (r#"{"delay":"3"}"#, "Invalid delay"),
+            (r#"{"fps":24.5}"#, "Invalid fps"),
+            (r#"{"maxHeight":true}"#, "Invalid maxHeight"),
+            (r#"{"kind":1}"#, "Invalid kind"),
+            (r#"{"audio":null}"#, "Invalid audio"),
+            (
+                r#"{"directory":5}"#,
+                "Output directory must be an absolute path",
+            ),
+            (
+                r#"{"constructor":"bad"}"#,
+                "Unknown capture option: constructor",
+            ),
+            (r#"[]"#, "Capture options must be an object"),
+            (r#"null"#, "Capture options must be an object"),
+        ] {
+            assert_eq!(parse_configure(request).unwrap_err(), error, "{request}");
+        }
+        assert!(
+            parse_configure("{")
+                .unwrap_err()
+                .starts_with("Invalid request:")
+        );
+    }
+
+    #[test]
+    fn a_region_is_four_whole_numbers_under_their_names_and_nothing_else() {
+        for region in [
+            r#"{"x":1900,"y":0,"width":30}"#,
+            r#"{"x":0,"y":0,"width":2,"height":2,"extra":1}"#,
+            r#"{"x":0.5,"y":0,"width":4,"height":4}"#,
+            r#"{"x":"0","y":0,"width":4,"height":4}"#,
+            r#"[0,0,4,4]"#,
+            r#"null"#,
+        ] {
+            assert_eq!(
+                parse_configure(&format!(r#"{{"region":{region}}}"#)).unwrap_err(),
+                BAD_REGION,
+                "{region}"
+            );
+        }
+    }
 }
