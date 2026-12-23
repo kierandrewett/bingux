@@ -87,17 +87,26 @@ impl DwellGate {
             (Phase::Waiting { .. }, false) => Phase::Idle,
             (Phase::Waiting { since }, true) => {
                 if now.saturating_sub(since) >= self.dwell.show_after {
-                    Phase::Shown { since: now, active: true }
+                    Phase::Shown {
+                        since: now,
+                        active: true,
+                    }
                 } else {
                     Phase::Waiting { since }
                 }
             }
-            (Phase::Shown { since, .. }, true) => Phase::Shown { since, active: true },
+            (Phase::Shown { since, .. }, true) => Phase::Shown {
+                since,
+                active: true,
+            },
             (Phase::Shown { since, .. }, false) => {
                 if now.saturating_sub(since) >= self.dwell.hold {
                     Phase::Idle
                 } else {
-                    Phase::Shown { since, active: false }
+                    Phase::Shown {
+                        since,
+                        active: false,
+                    }
                 }
             }
         };
@@ -106,7 +115,10 @@ impl DwellGate {
 
     fn begin(&self, now: Duration) -> Phase {
         if self.dwell.show_after.is_zero() {
-            Phase::Shown { since: now, active: true }
+            Phase::Shown {
+                since: now,
+                active: true,
+            }
         } else {
             Phase::Waiting { since: now }
         }
@@ -123,7 +135,10 @@ impl DwellGate {
     pub fn wake_at(&self) -> Option<Duration> {
         match self.phase {
             Phase::Waiting { since } => Some(since + self.dwell.show_after),
-            Phase::Shown { since, active: false } => Some(since + self.dwell.hold),
+            Phase::Shown {
+                since,
+                active: false,
+            } => Some(since + self.dwell.hold),
             Phase::Idle | Phase::Shown { active: true, .. } => None,
         }
     }
@@ -262,7 +277,10 @@ mod tests {
 
     #[test]
     fn no_wait_shows_at_once() {
-        let mut gate = DwellGate::new(Dwell { show_after: Duration::ZERO, hold: ms(300) });
+        let mut gate = DwellGate::new(Dwell {
+            show_after: Duration::ZERO,
+            hold: ms(300),
+        });
         assert!(gate.update(true, ms(5)));
         assert!(gate.update(false, ms(6)));
         assert!(!gate.update(false, ms(305)));

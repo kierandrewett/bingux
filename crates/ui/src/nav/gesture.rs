@@ -612,7 +612,10 @@ mod tests {
         // speed: it does not stand still for the soft start of `slide`.
         assert!(speed > 2.0, "{speed}");
         let moved = gesture.value(at(now + 1 + 8)) - from;
-        assert!((moved / 0.008 - speed).abs() < speed * 0.2, "{moved} at {speed}");
+        assert!(
+            (moved / 0.008 - speed).abs() < speed * 0.2,
+            "{moved} at {speed}"
+        );
         // And it is a stop, not a drift: it ends at 1 in SLIDE_MS.
         assert!((gesture.value(at(now + 1 + SLIDE_MS)) - 1.0).abs() < 1e-6);
     }
@@ -649,7 +652,10 @@ mod tests {
         drag(&mut gesture, 0, &[40.0, 90.0]);
         // Back past where the touch began.
         assert_eq!(gesture.moved(at(100), (-10.0, 300.0)), Update::Cancelled);
-        assert!(matches!(gesture.phase(), Phase::Settling { commit: false, .. }));
+        assert!(matches!(
+            gesture.phase(),
+            Phase::Settling { commit: false, .. }
+        ));
         // The release after that is nothing more to decide.
         assert_eq!(gesture.up(at(110)), Release::Ignored);
     }
@@ -710,7 +716,10 @@ mod tests {
         // The finger grabs the edge again: no jump.
         assert!(gesture.down(at(grab_at), (3.0, 300.0), W, true));
         assert!((gesture.value(at(grab_at)) - on_screen).abs() < 1e-6);
-        assert_eq!(gesture.moved(at(grab_at + 16), (20.0, 300.0)), Update::Started);
+        assert_eq!(
+            gesture.moved(at(grab_at + 16), (20.0, 300.0)),
+            Update::Started
+        );
         let moved = gesture.value(at(grab_at + 16));
         assert!((moved - (on_screen + 17.0 / W)).abs() < 1e-5, "{moved}");
     }
@@ -795,7 +804,9 @@ mod tests {
         assert_eq!(slide(1.0), 1.0);
         assert_eq!(spring(0.0), 0.0);
         assert_eq!(spring(1.0), 1.0);
-        let peak = (0..=100).map(|i| spring(i as f32 / 100.0)).fold(0.0, f32::max);
+        let peak = (0..=100)
+            .map(|i| spring(i as f32 / 100.0))
+            .fold(0.0, f32::max);
         assert!(peak > 1.0 && peak < 1.05, "a slight overshoot: {peak}");
     }
 
@@ -829,7 +840,11 @@ mod tests {
         assert!(ms(64.0) > 0.01, "starts within 4 frames: {}", ms(64.0));
         assert!(ms(120.0) > 0.1, "{}", ms(120.0));
         assert!(ms(250.0) > 0.9, "{}", ms(250.0));
-        assert!(ms(200.0) < 0.9, "it is a slide and not a jump: {}", ms(200.0));
+        assert!(
+            ms(200.0) < 0.9,
+            "it is a slide and not a jump: {}",
+            ms(200.0)
+        );
         // At no time is it moving more than three times as fast as a
         // constant-speed slide would.
         let peak = (0..400)
@@ -852,7 +867,10 @@ mod tests {
             let mut last = 0.0;
             for i in 1..=200 {
                 let value = release_curve(i as f32 / 200.0, slope);
-                assert!(value >= last - 1e-6 && value <= 1.0 + 1e-6, "{slope} at {i}");
+                assert!(
+                    value >= last - 1e-6 && value <= 1.0 + 1e-6,
+                    "{slope} at {i}"
+                );
                 last = value;
             }
         }

@@ -44,6 +44,12 @@ switcher {
 window-tools {
     path "@DIR@/lib/libbingux_shell_window_tools.so"
 }
+// The quick-settings card and its pages. The bar's Control Centre control opens it; `gnoblinctl plugin call controls::panel toggle`
+// does the same without a bar.
+control-centre {
+    path "@DIR@/lib/libbingux_shell_control_centre.so"
+}
+
 // The titlebar and resize handles of every window the compositor frames, drawn with bingux-ui like a bingux-ui window's own.
 bingux-window-frames {
     path "@DIR@/lib/libbingux_shell_window_frames.so"

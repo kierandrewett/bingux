@@ -282,6 +282,11 @@ impl Hub {
         })
     }
 
+    /// Every card of the history, whole: the answer of `notifications::list`.
+    pub fn list(&self) -> String {
+        crate::senders::list(&self.core.borrow().model.entries)
+    }
+
     /// The history's entry that the card named `id` in the answer of [`Hub::senders`] is.
     fn key_of_card(&self, id: i64) -> Option<String> {
         self.core

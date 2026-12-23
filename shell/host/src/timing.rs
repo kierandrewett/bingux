@@ -527,13 +527,17 @@ mod tests {
         timing.set_budget(Duration::from_millis(5));
         timing.begin();
         let node = Nid(1);
-        // 12 ms of CPU in a write of one million pixels is over 7 ms: a slow write, and the turn's own CPU time is not.
+        // 12 ms of CPU in a write of one million pixels is over 7 ms: a slow write, and the turn's own CPU time is not. The
+        // write is charged what the spin really took: on a loaded virtual machine the thread's CPU clock can jump past the
+        // 12 ms in one step, and a write charged a flat 12 ms would leave the rest to the turn.
+        let before = thread_cpu();
         spin(Duration::from_millis(12));
+        let spent = thread_cpu().saturating_sub(before);
         timing.painted(
             node,
             &Painted {
-                write: Duration::from_millis(12),
-                write_cpu: Duration::from_millis(12),
+                write: spent,
+                write_cpu: spent,
                 pixels: 1_000_000,
                 picture: 1_000_000,
                 ..Painted::default()

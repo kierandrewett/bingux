@@ -20,8 +20,8 @@ use freya_core::guard::{Failure, NoticeSink, RenderSink};
 
 use super::log::{display_path, short_name};
 use crate::component::ComponentName;
-use crate::controls::direction::{Direction, window_directed};
 use crate::controls::button::{action_button, row_button};
+use crate::controls::direction::{Direction, window_directed};
 use crate::group::centered_caption;
 use crate::icons::{self, Icon};
 use crate::shell::overlays::Overlays;
@@ -64,10 +64,7 @@ impl PartialEq for Content {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Content::Built(a), Content::Built(b)) => a == b,
-            (
-                Content::Build { from: Some(a), .. },
-                Content::Build { from: Some(b), .. },
-            ) => a == b,
+            (Content::Build { from: Some(a), .. }, Content::Build { from: Some(b), .. }) => a == b,
             (Content::Build { build: a, .. }, Content::Build { build: b, .. }) => Rc::ptr_eq(a, b),
             _ => false,
         }
@@ -114,10 +111,16 @@ pub fn error_boundary_with(
 
 /// The window's boundary: `root` is the whole window's content, shown full
 /// window when it fails.
-pub(crate) fn window_boundary(name: impl Into<String>, root: Rc<dyn Fn() -> Element>) -> ErrorBoundary {
+pub(crate) fn window_boundary(
+    name: impl Into<String>,
+    root: Rc<dyn Fn() -> Element>,
+) -> ErrorBoundary {
     ErrorBoundary {
         name: name.into(),
-        content: Content::Build { build: root, from: None },
+        content: Content::Build {
+            build: root,
+            from: None,
+        },
         look: Look::Window,
         key: None,
     }
@@ -294,11 +297,9 @@ fn notify_user(failure: &Failure) {
     } else {
         crate::tr!("ui-error-toast", what = what)
     };
-    overlays.toast_with_action(
-        text,
-        crate::tr!("ui-error-copy-details"),
-        move |()| copy_details(&details, Some(overlays)),
-    );
+    overlays.toast_with_action(text, crate::tr!("ui-error-copy-details"), move |()| {
+        copy_details(&details, Some(overlays))
+    });
 }
 
 /// The palette for a card that may sit above the window's own tokens. The root
@@ -309,7 +310,11 @@ fn tokens_or_default() -> Tokens {
     let provided = try_consume_root_context::<SharedTokens>()
         .and_then(|shared| shared.0.try_read().map(|tokens| *tokens));
     provided.unwrap_or_else(|| {
-        Tokens::new(DEFAULT_ACCENT, Scheme::PreferDark, reduced_motion_from_env())
+        Tokens::new(
+            DEFAULT_ACCENT,
+            Scheme::PreferDark,
+            reduced_motion_from_env(),
+        )
     })
 }
 
@@ -354,9 +359,14 @@ impl Component for RichCard {
                         .action(crate::tr!("ui-error-retry"), self.retry.clone())
                         .child(
                             rect()
-                                .tw(&tokens, &[flex_col(), items(Align::Center), gap(S2), mt(S3), w_full()])
+                                .tw(
+                                    &tokens,
+                                    &[flex_col(), items(Align::Center), gap(S2), mt(S3), w_full()],
+                                )
                                 .child(centered_caption(place))
-                                .child(action_button(crate::tr!("ui-error-copy-details"), copy).flat()),
+                                .child(
+                                    action_button(crate::tr!("ui-error-copy-details"), copy).flat(),
+                                ),
                         ),
                 )
                 .into_element(),
@@ -370,7 +380,10 @@ impl Component for RichCard {
                         .tw(&tokens, BOX_BODY)
                         .child(
                             rect()
-                                .tw(&tokens, &[flex_row(), items(Align::Center), gap(S3), w_full()])
+                                .tw(
+                                    &tokens,
+                                    &[flex_row(), items(Align::Center), gap(S3), w_full()],
+                                )
                                 .child(icons::icon(
                                     Icon::DialogError,
                                     IconSize::Row,
@@ -383,8 +396,13 @@ impl Component for RichCard {
                         .child(
                             rect()
                                 .tw(&tokens, &[flex_row(), items(Align::Center), gap(S2)])
-                                .child(action_button(crate::tr!("ui-error-retry"), self.retry.clone()).suggested())
-                                .child(action_button(crate::tr!("ui-error-copy-details"), copy).flat()),
+                                .child(
+                                    action_button(crate::tr!("ui-error-retry"), self.retry.clone())
+                                        .suggested(),
+                                )
+                                .child(
+                                    action_button(crate::tr!("ui-error-copy-details"), copy).flat(),
+                                ),
                         ),
                 )
                 .into_element(),
@@ -400,11 +418,17 @@ impl Component for RichCard {
                 ))
                 .child(
                     BODY.in_ink(Ink::Danger)
-                        .paragraph(&tokens, crate::tr!("ui-error-title", name = self.name.as_str()))
+                        .paragraph(
+                            &tokens,
+                            crate::tr!("ui-error-title", name = self.name.as_str()),
+                        )
                         .max_lines(1)
                         .width(Size::flex(1.0)),
                 )
-                .child(row_button(&crate::tr!("ui-error-retry"), self.retry.clone()))
+                .child(row_button(
+                    &crate::tr!("ui-error-retry"),
+                    self.retry.clone(),
+                ))
                 .into_element(),
         }
     }
@@ -448,7 +472,11 @@ fn bare_button(tokens: &Tokens, text: &str, on_press: EventHandler<()>) -> Rect 
                 on_key.call(());
             }
         })
-        .child(BODY.in_ink(Ink::Text).label(tokens, text.to_string()).max_lines(1))
+        .child(
+            BODY.in_ink(Ink::Text)
+                .label(tokens, text.to_string())
+                .max_lines(1),
+        )
 }
 
 impl Component for BareCard {
@@ -482,8 +510,16 @@ impl Component for BareCard {
             .child(
                 rect()
                     .tw(&tokens, &[flex_row(), gap(S2), mt(S3)])
-                    .child(bare_button(&tokens, &crate::tr!("ui-error-retry"), self.retry.clone()))
-                    .child(bare_button(&tokens, &crate::tr!("ui-error-copy-details"), copy)),
+                    .child(bare_button(
+                        &tokens,
+                        &crate::tr!("ui-error-retry"),
+                        self.retry.clone(),
+                    ))
+                    .child(bare_button(
+                        &tokens,
+                        &crate::tr!("ui-error-copy-details"),
+                        copy,
+                    )),
             )
     }
 }

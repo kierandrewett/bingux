@@ -126,8 +126,12 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+/// What a plugin finds before it has read its block: no prefix. It is not stored, so a plugin that asks for a program before it calls
+/// [`init`] gets the bare name and the call to [`init`] that follows still reads the block.
+static NONE: Install = Install { prefix: None };
+
 fn current() -> &'static Install {
-    INSTALL.get_or_init(Install::default)
+    INSTALL.get().unwrap_or(&NONE)
 }
 
 /// The program `name` for this plugin: see [`Install::program`].

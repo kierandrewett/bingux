@@ -9,8 +9,8 @@ use freya::engine::prelude::{
 use freya::prelude::Color;
 
 use super::snapshot::Node;
-use crate::theme::Tokens;
 use crate::style;
+use crate::theme::Tokens;
 
 /// Type size of the hover card, in logical pixels.
 const TEXT: f32 = 12.0;
@@ -294,7 +294,11 @@ fn draw_value(
                     let left = x + col as f32 * half;
                     let top_cell = chip_top + row as f32 * half;
                     let tone = if (row + col) % 2 == 0 { light } else { dark };
-                    fill(canvas, rect(left, top_cell, left + half, top_cell + half), tone);
+                    fill(
+                        canvas,
+                        rect(left, top_cell, left + half, top_cell + half),
+                        tone,
+                    );
                 }
             }
             fill(canvas, chip, *color);
@@ -308,10 +312,7 @@ fn draw_value(
             tick.line_to((x + CHECK * 0.4, mid + CHECK * 0.4));
             tick.line_to((x + CHECK, mid - CHECK * 0.5));
             let tick = tick.detach();
-            canvas.draw_path(
-                &tick,
-                &stroke(style::Paint::Success.color(tokens), 1.6),
-            );
+            canvas.draw_path(&tick, &stroke(style::Paint::Success.color(tokens), 1.6));
             canvas.draw_str("Yes", (x + CHECK + GAP, base), font, &text);
         }
         Value::Check(false) => {

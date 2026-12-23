@@ -171,7 +171,12 @@ pub const BUTTON_COMPACT: Recipe = &[
     rounded(Radius::Control),
 ];
 /// An icon-only button.
-pub const ICON_BUTTON: Recipe = &[center(), w(Dim::Control), h(Dim::Control), rounded(Radius::Control)];
+pub const ICON_BUTTON: Recipe = &[
+    center(),
+    w(Dim::Control),
+    h(Dim::Control),
+    rounded(Radius::Control),
+];
 /// A small rounded count or tag after a title.
 pub const BADGE_BOX: Recipe = &[
     flex_row(),

@@ -148,10 +148,10 @@ pub fn listen(poster: Poster<Msg>) {
                         Ok(0) | Err(_) => break,
                         Ok(read) if read as u64 > MOST_RECORD_BYTES => break,
                         Ok(_) => {
-                            if let Some(record) = parse(line.trim_end()) {
-                                if !poster.post(Msg::Osd(record)) {
-                                    return;
-                                }
+                            if let Some(record) = parse(line.trim_end())
+                                && !poster.post(Msg::Osd(record))
+                            {
+                                return;
                             }
                         }
                     }

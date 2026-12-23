@@ -106,7 +106,10 @@ pub fn on_event(event: &PluginEvent<'_>) {
                         .map_or(0, |elapsed| elapsed.as_millis());
                     let cpu = thread_cpu_ns();
                     let busy = cpu.saturating_sub(log.cpu_at) as f64 / 1.0e6;
-                    let app = cpu.saturating_sub(log.cpu_at).saturating_sub(log.present_cpu) as f64 / 1.0e6;
+                    let app = cpu
+                        .saturating_sub(log.cpu_at)
+                        .saturating_sub(log.present_cpu) as f64
+                        / 1.0e6;
                     log.cpu_at = cpu;
                     log.present_cpu = 0;
                     let _ = writeln!(
@@ -174,7 +177,10 @@ fn dump_if_asked(path: &PathBuf) {
 
 /// CPU time this thread has used, in nanoseconds.
 fn thread_cpu_ns() -> u64 {
-    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     // SAFETY: `ts` is a valid out-pointer.
     unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
     ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64

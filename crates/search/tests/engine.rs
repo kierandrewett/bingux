@@ -136,7 +136,10 @@ fn typo_thresholds_follow_word_length_and_first_letter_is_exact() {
     assert!(run(&idx, Search::new("mxxse ")).hits.is_empty());
     // 8+ letters: two typos.
     assert_eq!(ids(&run(&idx, Search::new("kayboard "))), ["keyboard"]);
-    assert_eq!(ids(&run(&idx, Search::new("accesibilty "))), ["accessibility"]);
+    assert_eq!(
+        ids(&run(&idx, Search::new("accesibilty "))),
+        ["accessibility"]
+    );
     // First letter must be right.
     assert!(run(&idx, Search::new("nouse ")).hits.is_empty());
     // A swap is one typo.
@@ -187,7 +190,8 @@ fn compounds_match_joined_split_and_camel_forms() {
 #[test]
 fn diacritics_and_case_are_folded_both_ways() {
     let idx = Index::new("t", settings_schema()).unwrap();
-    idx.upsert([doc("a", "Résumé Éditeur"), doc("b", "plain resume")]).unwrap();
+    idx.upsert([doc("a", "Résumé Éditeur"), doc("b", "plain resume")])
+        .unwrap();
     let r = run(&idx, Search::new("RESUME"));
     assert_eq!(r.hits.len(), 2);
     let r = run(&idx, Search::new("éditeur"));
@@ -212,9 +216,17 @@ fn phrases_need_adjacent_words_in_one_field() {
 #[test]
 fn hard_separators_stop_phrases_across_breadcrumb_segments() {
     let idx = Index::new("t", settings_schema()).unwrap();
-    idx.upsert([Document::new("a").title("x").breadcrumb(["Network", "Proxy"])]).unwrap();
+    idx.upsert([Document::new("a")
+        .title("x")
+        .breadcrumb(["Network", "Proxy"])])
+        .unwrap();
     assert!(run(&idx, Search::new("\"network proxy\"")).hits.is_empty());
-    assert_eq!(run(&idx, Search::new("network proxy").strategy(Strategy::All)).hits.len(), 1);
+    assert_eq!(
+        run(&idx, Search::new("network proxy").strategy(Strategy::All))
+            .hits
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -234,13 +246,20 @@ fn synonyms_and_stop_words() {
     assert_eq!(ids(&run(&idx, Search::new("lan"))), ["n"]);
     // Stop words are not searched: a query of them matches everything.
     assert_eq!(run(&idx, Search::new("the of")).hits.len(), 3);
-    assert_eq!(ids(&run(&idx, Search::new("tweak desktop").strategy(Strategy::All))), ["t"]);
+    assert_eq!(
+        ids(&run(
+            &idx,
+            Search::new("tweak desktop").strategy(Strategy::All)
+        )),
+        ["t"]
+    );
 }
 
 #[test]
 fn empty_query_matches_everything_in_insertion_order() {
     let idx = Index::new("t", settings_schema()).unwrap();
-    idx.upsert([doc("b", "x"), doc("a", "y"), doc("c", "z")]).unwrap();
+    idx.upsert([doc("b", "x"), doc("a", "y"), doc("c", "z")])
+        .unwrap();
     let r = run(&idx, Search::new(""));
     assert_eq!(ids(&r), ["b", "a", "c"]);
     assert_eq!(r.total, 3);
@@ -280,7 +299,11 @@ fn filters_equality_ranges_in_and_boolean_logic() {
         v
     };
     assert_eq!(f("category = 'Network'"), ["a", "b"]);
-    assert_eq!(f("category = sound"), ["c", "d"], "string equality ignores case");
+    assert_eq!(
+        f("category = sound"),
+        ["c", "d"],
+        "string equality ignores case"
+    );
     assert_eq!(f("category != Network"), ["c", "d"]);
     assert_eq!(f("price > 5 AND price <= 10"), ["b", "c"]);
     assert_eq!(f("price 7 TO 20"), ["b", "c", "d"]);
@@ -288,7 +311,10 @@ fn filters_equality_ranges_in_and_boolean_logic() {
     assert_eq!(f("tags EXISTS"), ["a", "b", "c"]);
     assert_eq!(f("NOT tags EXISTS"), ["d"]);
     assert_eq!(f("pinned = true OR price = 20"), ["a", "c", "d"]);
-    assert_eq!(f("(category = Network OR category = Sound) AND NOT pinned = true"), ["b", "d"]);
+    assert_eq!(
+        f("(category = Network OR category = Sound) AND NOT pinned = true"),
+        ["b", "d"]
+    );
 }
 
 #[test]
@@ -319,7 +345,10 @@ fn sorting_by_a_field_numbers_and_strings_with_missing_last() {
     assert_eq!(ids(&r), ["d", "b", "c", "a", "e"]);
     let r = run(&idx, Search::new("").sort("name:desc"));
     assert_eq!(ids(&r)[..4], ["c", "d", "b", "a"]);
-    assert!(idx.search(&Search::new("").sort("category:asc"), &cancel()).is_err());
+    assert!(
+        idx.search(&Search::new("").sort("category:asc"), &cancel())
+            .is_err()
+    );
 }
 
 #[test]
@@ -337,15 +366,23 @@ fn facets_count_values_among_the_matches() {
     let tags = &r.aggregations["tags"];
     assert_eq!(tags.buckets[0].key, json!("y"));
     // Facets follow the filter.
-    let r = run(&idx, Search::new("").filter("pinned = true").facet("category"));
-    let total: usize = r.aggregations["category"].buckets.iter().map(|b| b.doc_count).sum();
+    let r = run(
+        &idx,
+        Search::new("").filter("pinned = true").facet("category"),
+    );
+    let total: usize = r.aggregations["category"]
+        .buckets
+        .iter()
+        .map(|b| b.doc_count)
+        .sum();
     assert_eq!(total, 2);
 }
 
 #[test]
 fn offset_limit_and_total() {
     let idx = Index::new("t", settings_schema()).unwrap();
-    idx.upsert((0..25).map(|i| doc(&format!("d{i:02}"), &format!("item {i}")))).unwrap();
+    idx.upsert((0..25).map(|i| doc(&format!("d{i:02}"), &format!("item {i}"))))
+        .unwrap();
     let r = run(&idx, Search::new("item").limit(10).offset(20));
     assert_eq!(r.hits.len(), 5);
     assert_eq!(r.total, 25);
@@ -360,11 +397,20 @@ fn offset_limit_and_total() {
 #[test]
 fn cursor_pagination_visits_every_document_once() {
     let idx = Index::new("t", settings_schema()).unwrap();
-    idx.upsert((0..23).map(|i| doc(&format!("d{i:02}"), if i % 2 == 0 { "item" } else { "item extra" }))).unwrap();
+    idx.upsert((0..23).map(|i| {
+        doc(
+            &format!("d{i:02}"),
+            if i % 2 == 0 { "item" } else { "item extra" },
+        )
+    }))
+    .unwrap();
     let mut seen = Vec::new();
     let mut after: Option<Vec<Value>> = None;
     loop {
-        let mut s = Search::new("item").limit(5).sort("_score:desc").sort("_id:asc");
+        let mut s = Search::new("item")
+            .limit(5)
+            .sort("_score:desc")
+            .sort("_id:asc");
         if let Some(a) = after.take() {
             s = s.search_after(a);
         }
@@ -385,7 +431,8 @@ fn cursor_pagination_visits_every_document_once() {
 #[test]
 fn highlight_ranges_are_byte_offsets_on_multibyte_text() {
     let idx = Index::new("t", settings_schema()).unwrap();
-    idx.upsert([doc("a", "Ünïcode Café résumé").body("日本語 の proxy")]).unwrap();
+    idx.upsert([doc("a", "Ünïcode Café résumé").body("日本語 の proxy")])
+        .unwrap();
     let r = run(&idx, Search::new("cafe").highlight(&["title"]));
     let h = &r.hits[0];
     let title = h.str_field("title").unwrap();
@@ -415,8 +462,14 @@ fn a_prefix_match_marks_only_the_typed_part_and_typos_mark_the_word() {
 #[test]
 fn highlight_a_compound_and_array_values() {
     let idx = Index::new("t", settings_schema()).unwrap();
-    idx.upsert([Document::new("a").title("Wi-Fi").breadcrumb(["Network", "Wi-Fi"])]).unwrap();
-    let r = run(&idx, Search::new("wifi").highlight(&["title", "breadcrumb"]));
+    idx.upsert([Document::new("a")
+        .title("Wi-Fi")
+        .breadcrumb(["Network", "Wi-Fi"])])
+        .unwrap();
+    let r = run(
+        &idx,
+        Search::new("wifi").highlight(&["title", "breadcrumb"]),
+    );
     let h = &r.hits[0];
     assert_eq!(h.highlight["title"], ["<em>Wi-Fi</em>"]);
     assert_eq!(h.ranges_at("breadcrumb", 1), vec![0..5]);
@@ -432,7 +485,10 @@ fn fragment_size_crops_around_the_match() {
     s.highlight.as_mut().unwrap().fragment_size = 30;
     let r = run(&idx, s);
     let f = &r.hits[0].highlight["body"][0];
-    assert!(f.contains("<em>kappa</em>") && f.starts_with('…') && f.ends_with('…'), "{f}");
+    assert!(
+        f.contains("<em>kappa</em>") && f.starts_with('…') && f.ends_with('…'),
+        "{f}"
+    );
     assert!(f.chars().count() < 60);
 }
 
@@ -442,9 +498,15 @@ fn fragment_size_crops_around_the_match() {
 fn displayed_and_source_includes_shape_the_hit() {
     let schema = settings_schema().displayed(["title", "uri"]);
     let idx = Index::new("t", schema).unwrap();
-    idx.upsert([doc("a", "Proxy").uri("bingux-settings://network/proxy").keywords("secret")]).unwrap();
+    idx.upsert([doc("a", "Proxy")
+        .uri("bingux-settings://network/proxy")
+        .keywords("secret")])
+        .unwrap();
     let r = run(&idx, Search::new("proxy"));
-    assert_eq!(r.hits[0].source, json!({"title": "Proxy", "uri": "bingux-settings://network/proxy"}));
+    assert_eq!(
+        r.hits[0].source,
+        json!({"title": "Proxy", "uri": "bingux-settings://network/proxy"})
+    );
     assert_eq!(r.hits[0].uri(), Some("bingux-settings://network/proxy"));
     let r = run(&idx, Search::new("proxy").source_only(&["title"]));
     assert_eq!(r.hits[0].source, json!({"title": "Proxy"}));
@@ -471,14 +533,27 @@ fn update_replaces_and_delete_removes() {
 fn compaction_keeps_results_and_filters_intact() {
     let idx = Index::new("t", settings_schema()).unwrap();
     idx.upsert((0..200).map(|i| {
-        Document::new(format!("d{i}")).title(&format!("item number{}", i % 7)).category(if i % 2 == 0 { "even" } else { "odd" }).field("price", i)
+        Document::new(format!("d{i}"))
+            .title(&format!("item number{}", i % 7))
+            .category(if i % 2 == 0 { "even" } else { "odd" })
+            .field("price", i)
     }))
     .unwrap();
     idx.delete((0..200).filter(|i| i % 3 == 0).map(|i| format!("d{i}")));
-    let before = run(&idx, Search::new("number3").filter("category = even AND price > 50").limit(1000));
+    let before = run(
+        &idx,
+        Search::new("number3")
+            .filter("category = even AND price > 50")
+            .limit(1000),
+    );
     let g = idx.generation();
     idx.compact_now();
-    let after = run(&idx, Search::new("number3").filter("category = even AND price > 50").limit(1000));
+    let after = run(
+        &idx,
+        Search::new("number3")
+            .filter("category = even AND price > 50")
+            .limit(1000),
+    );
     assert_eq!(idx.generation(), g, "compaction is not a content change");
     let mut a: Vec<_> = before.hits.iter().map(|h| h.id.clone()).collect();
     let mut b: Vec<_> = after.hits.iter().map(|h| h.id.clone()).collect();
@@ -494,10 +569,15 @@ fn limits_stop_an_upsert_without_corrupting_the_index() {
     let idx = Index::with_limits(
         "t",
         settings_schema(),
-        Limits { max_documents: 3, ..Limits::default() },
+        Limits {
+            max_documents: 3,
+            ..Limits::default()
+        },
     )
     .unwrap();
-    let e = idx.upsert((0..5).map(|i| doc(&format!("d{i}"), "x"))).unwrap_err();
+    let e = idx
+        .upsert((0..5).map(|i| doc(&format!("d{i}"), "x")))
+        .unwrap_err();
     assert!(matches!(e, Error::LimitExceeded(_)));
     assert_eq!(idx.len(), 3);
     // Replacing an existing document is still allowed at the limit.
@@ -515,13 +595,20 @@ fn limits_stop_an_upsert_without_corrupting_the_index() {
 #[test]
 fn a_cancelled_search_returns_cancelled_and_a_timeout_returns_partial() {
     let idx = Index::new("t", settings_schema()).unwrap();
-    idx.upsert((0..20_000).map(|i| doc(&format!("d{i}"), &format!("alpha beta{}", i % 50)))).unwrap();
+    idx.upsert((0..20_000).map(|i| doc(&format!("d{i}"), &format!("alpha beta{}", i % 50))))
+        .unwrap();
     let c = cancel();
     c.cancel();
-    assert!(matches!(idx.search(&Search::new("alpha"), &c), Err(Error::Cancelled)));
+    assert!(matches!(
+        idx.search(&Search::new("alpha"), &c),
+        Err(Error::Cancelled)
+    ));
     // A deadline that has already passed returns what there is, flagged.
     let r = idx
-        .search(&Search::new("alpha").timeout(std::time::Duration::ZERO), &cancel())
+        .search(
+            &Search::new("alpha").timeout(std::time::Duration::ZERO),
+            &cancel(),
+        )
         .unwrap();
     assert!(r.timed_out);
     // Cancelling from another thread while it runs ends it.
@@ -537,7 +624,11 @@ fn a_cancelled_search_returns_cancelled_and_a_timeout_returns_partial() {
 #[test]
 fn external_only_hides_private_documents_and_private_indexes() {
     let idx = Index::new("t", settings_schema().external(true)).unwrap();
-    idx.upsert([doc("pub", "Proxy"), doc("priv", "Proxy secret").external(false)]).unwrap();
+    idx.upsert([
+        doc("pub", "Proxy"),
+        doc("priv", "Proxy secret").external(false),
+    ])
+    .unwrap();
     let mut s = Search::new("proxy");
     s.external_only = true;
     let r = run(&idx, s);
@@ -550,8 +641,14 @@ fn external_only_hides_private_documents_and_private_indexes() {
     private.upsert([doc("a", "Proxy").external(true)]).unwrap();
     let mut s = Search::new("proxy");
     s.external_only = true;
-    assert!(matches!(private.search(&s, &cancel()), Err(Error::UnknownIndex(_))));
-    assert!(private.get_external("a").is_none(), "a document cannot opt in");
+    assert!(matches!(
+        private.search(&s, &cancel()),
+        Err(Error::UnknownIndex(_))
+    ));
+    assert!(
+        private.get_external("a").is_none(),
+        "a document cannot opt in"
+    );
 }
 
 // ---------------------------------------------------------------- response shape / DSL
@@ -567,7 +664,10 @@ fn response_has_the_opensearch_field_names() {
         assert!(v["hits"].get(key).is_some(), "missing hits.{key}");
     }
     assert!(v["hits"]["total"]["value"].is_u64());
-    assert!(matches!(v["hits"]["total"]["relation"].as_str(), Some("eq" | "gte")));
+    assert!(matches!(
+        v["hits"]["total"]["relation"].as_str(),
+        Some("eq" | "gte")
+    ));
     let hit = &v["hits"]["hits"][0];
     for key in ["_index", "_id", "_score", "_source", "highlight"] {
         assert!(hit.get(key).is_some(), "missing hit.{key}");
@@ -577,7 +677,10 @@ fn response_has_the_opensearch_field_names() {
     }
     let agg = &v["aggregations"]["category"];
     assert!(agg["buckets"][0]["key"].is_string() && agg["buckets"][0]["doc_count"].is_u64());
-    assert!(agg.get("doc_count_error_upper_bound").is_some() && agg.get("sum_other_doc_count").is_some());
+    assert!(
+        agg.get("doc_count_error_upper_bound").is_some()
+            && agg.get("sum_other_doc_count").is_some()
+    );
     // And it parses back.
     let back = SearchResponse::from_json(&v).unwrap();
     assert_eq!(back.hits[0].id, "a");
@@ -585,7 +688,13 @@ fn response_has_the_opensearch_field_names() {
 
 fn os(idx: &Index, body: Value) -> Vec<String> {
     let s = Search::from_json(&body).unwrap();
-    let mut v: Vec<String> = idx.search(&s, &cancel()).unwrap().hits.iter().map(|h| h.id.clone()).collect();
+    let mut v: Vec<String> = idx
+        .search(&s, &cancel())
+        .unwrap()
+        .hits
+        .iter()
+        .map(|h| h.id.clone())
+        .collect();
     v.sort();
     v
 }
@@ -593,32 +702,86 @@ fn os(idx: &Index, body: Value) -> Vec<String> {
 #[test]
 fn opensearch_query_subset() {
     let idx = catalog();
-    assert_eq!(os(&idx, json!({"query": {"match_all": {}}})), ["a", "b", "c", "d"]);
-    assert_eq!(os(&idx, json!({"query": {"match": {"title": "alpha"}}})), ["a"]);
-    assert_eq!(os(&idx, json!({"query": {"match": {"title": {"query": "alpha beta", "operator": "or"}}}})), ["a", "b"]);
-    assert!(os(&idx, json!({"query": {"match": {"title": {"query": "alpha beta", "operator": "and"}}}})).is_empty());
-    assert_eq!(os(&idx, json!({"query": {"multi_match": {"query": "gamma", "fields": ["title^3", "keywords"]}}})), ["c"]);
-    assert_eq!(os(&idx, json!({"query": {"match_phrase": {"title": "delta"}}})), ["d"]);
-    assert_eq!(os(&idx, json!({"query": {"prefix": {"title": "gam"}}})), ["c"]);
-    assert_eq!(os(&idx, json!({"query": {"term": {"category": "network"}}})), ["a", "b"]);
-    assert_eq!(os(&idx, json!({"query": {"terms": {"tags": ["x", "z"]}}})), ["a", "c"]);
-    assert_eq!(os(&idx, json!({"query": {"range": {"price": {"gte": 7, "lt": 20}}}})), ["b", "c"]);
-    assert_eq!(os(&idx, json!({"query": {"exists": {"field": "tags"}}})), ["a", "b", "c"]);
     assert_eq!(
-        os(&idx, json!({"query": {"bool": {
+        os(&idx, json!({"query": {"match_all": {}}})),
+        ["a", "b", "c", "d"]
+    );
+    assert_eq!(
+        os(&idx, json!({"query": {"match": {"title": "alpha"}}})),
+        ["a"]
+    );
+    assert_eq!(
+        os(
+            &idx,
+            json!({"query": {"match": {"title": {"query": "alpha beta", "operator": "or"}}}})
+        ),
+        ["a", "b"]
+    );
+    assert!(
+        os(
+            &idx,
+            json!({"query": {"match": {"title": {"query": "alpha beta", "operator": "and"}}}})
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        os(
+            &idx,
+            json!({"query": {"multi_match": {"query": "gamma", "fields": ["title^3", "keywords"]}}})
+        ),
+        ["c"]
+    );
+    assert_eq!(
+        os(&idx, json!({"query": {"match_phrase": {"title": "delta"}}})),
+        ["d"]
+    );
+    assert_eq!(
+        os(&idx, json!({"query": {"prefix": {"title": "gam"}}})),
+        ["c"]
+    );
+    assert_eq!(
+        os(&idx, json!({"query": {"term": {"category": "network"}}})),
+        ["a", "b"]
+    );
+    assert_eq!(
+        os(&idx, json!({"query": {"terms": {"tags": ["x", "z"]}}})),
+        ["a", "c"]
+    );
+    assert_eq!(
+        os(
+            &idx,
+            json!({"query": {"range": {"price": {"gte": 7, "lt": 20}}}})
+        ),
+        ["b", "c"]
+    );
+    assert_eq!(
+        os(&idx, json!({"query": {"exists": {"field": "tags"}}})),
+        ["a", "b", "c"]
+    );
+    assert_eq!(
+        os(
+            &idx,
+            json!({"query": {"bool": {
             "must": [{"match": {"title": "alpha beta gamma delta"}}],
             "filter": [{"term": {"category": "network"}}],
-            "must_not": [{"term": {"pinned": true}}]}}})),
+            "must_not": [{"term": {"pinned": true}}]}}})
+        ),
         ["b"]
     );
     assert_eq!(
-        os(&idx, json!({"query": {"bool": {"should": [{"match": {"title": "alpha"}}, {"match": {"title": "delta"}}]}}})),
+        os(
+            &idx,
+            json!({"query": {"bool": {"should": [{"match": {"title": "alpha"}}, {"match": {"title": "delta"}}]}}})
+        ),
         ["a", "d"]
     );
     assert_eq!(
-        os(&idx, json!({"query": {"bool": {
+        os(
+            &idx,
+            json!({"query": {"bool": {
             "should": [{"match": {"title": "alpha"}}, {"match": {"title": "delta"}}],
-            "must": [{"match": {"title": "alpha delta"}}], "minimum_should_match": 1}}})),
+            "must": [{"match": {"title": "alpha delta"}}], "minimum_should_match": 1}}})
+        ),
         ["a", "d"]
     );
 }
@@ -631,18 +794,23 @@ fn opensearch_paging_sorting_source_highlight_aggs() {
         "sort": [{"price": "desc"}], "_source": ["title"],
         "aggs": {"by_cat": {"terms": {"field": "category", "size": 1}}},
         "track_total_hits": true
-    })).unwrap();
+    }))
+    .unwrap();
     let r = idx.search(&s, &cancel()).unwrap();
     assert_eq!(ids(&r), ["b", "c"]);
     assert_eq!(r.hits[0].source, json!({"title": "Beta"}));
     assert_eq!(r.hits[0].sort.as_ref().unwrap(), &vec![json!(10.0)]);
     assert_eq!(r.aggregations["by_cat"].buckets.len(), 1);
-    assert!(r.aggregations["by_cat"].sum_other_doc_count > 0 || r.aggregations["by_cat"].buckets[0].doc_count == 4);
+    assert!(
+        r.aggregations["by_cat"].sum_other_doc_count > 0
+            || r.aggregations["by_cat"].buckets[0].doc_count == 4
+    );
 
     let s = Search::from_json(&json!({
         "query": {"match": {"title": "alpha"}},
         "highlight": {"fields": {"title": {}}, "pre_tags": ["["], "post_tags": ["]"]}
-    })).unwrap();
+    }))
+    .unwrap();
     let r = idx.search(&s, &cancel()).unwrap();
     assert_eq!(r.hits[0].highlight["title"], ["[Alpha]"]);
 }
@@ -655,7 +823,10 @@ fn unsupported_opensearch_features_are_rejected_naming_the_key() {
         (json!({"script_fields": {}}), "script_fields"),
         (json!({"aggs": {"x": {"avg": {"field": "price"}}}}), "avg"),
         (json!({"query": {"bool": {"weird": []}}}), "weird"),
-        (json!({"query": {"match_all": {}, "term": {}}}), "exactly one"),
+        (
+            json!({"query": {"match_all": {}, "term": {}}}),
+            "exactly one",
+        ),
     ] {
         let e = Search::from_json(&body).unwrap_err();
         assert_eq!(e.kind(), "parsing_exception", "{body}");
@@ -673,7 +844,8 @@ fn meilisearch_shorthand() {
         "q": "a", "filter": ["category = Network", ["price > 1", "price < 3"]],
         "facets": ["category"], "limit": 3, "attributesToHighlight": ["title"],
         "matchingStrategy": "all"
-    })).unwrap();
+    }))
+    .unwrap();
     // The filter array ANDs its strings; the nested array ORs.
     let r = idx.search(&s, &cancel()).unwrap();
     assert_eq!(r.hits.len(), 1);
@@ -685,7 +857,9 @@ fn meilisearch_shorthand() {
 #[test]
 fn filter_parse_errors_report_a_reason() {
     let idx = catalog();
-    let e = idx.search(&Search::new("").filter("price >"), &cancel()).unwrap_err();
+    let e = idx
+        .search(&Search::new("").filter("price >"), &cancel())
+        .unwrap_err();
     assert_eq!(e.to_json()["status"], 400);
 }
 
@@ -704,8 +878,14 @@ fn service_merges_indexes_and_reports_changes() {
     assert_eq!(rx.recv().unwrap().index, "b");
     let r = svc.search(&Search::new("proxy"), &cancel()).unwrap();
     assert_eq!(r.total, 2);
-    assert_eq!(r.hits[0].index.as_ref(), "b", "the better match comes first across indexes");
-    let r = svc.search(&Search::new("proxy").index("a"), &cancel()).unwrap();
+    assert_eq!(
+        r.hits[0].index.as_ref(),
+        "b",
+        "the better match comes first across indexes"
+    );
+    let r = svc
+        .search(&Search::new("proxy").index("a"), &cancel())
+        .unwrap();
     assert_eq!(r.hits.len(), 1);
     assert!(matches!(
         svc.search(&Search::new("x").index("nope"), &cancel()),

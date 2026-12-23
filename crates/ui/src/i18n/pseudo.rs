@@ -152,6 +152,10 @@ mod tests {
         for pseudo in [Pseudo::Accented, Pseudo::Rtl] {
             assert_eq!(Pseudo::from_name(pseudo.name()), Some(pseudo));
         }
-        assert_eq!(Pseudo::from_name("expand"), None, "the overflow stress value is not ours");
+        assert_eq!(
+            Pseudo::from_name("expand"),
+            None,
+            "the overflow stress value is not ours"
+        );
     }
 }

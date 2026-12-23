@@ -7,13 +7,14 @@ use std::sync::Arc;
 use bingux_shell_host::panels;
 use bingux_shell_host::{Content, Handle, LateWaker, Nid, OutputInfo, Shell, Stage};
 use gnoblin::config::Block;
-use gnoblin::hooks::{InputKind, Verdict};
+use gnoblin::hooks::InputKind;
 use gnoblin::{Gnoblin, Host, LogLevel, Val};
 
 use crate::browser::{self, Focus};
 use crate::content::CardContent;
 use crate::core::{Config, Core, Emit, PreviewPrefs, Workers};
 use crate::daemon::Daemon;
+use crate::early::Early;
 use crate::events;
 use crate::feedback::Feedback;
 use crate::preview_card::Controller;
@@ -165,6 +166,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         config.previews = PreviewPrefs::of(&loaded.config.previews);
     }
     let late = LateWaker::new();
+    let early = Early::new(late.clone());
     let daemon = Daemon::connect(config.socket.clone(), late.clone());
     let feedback = Feedback::start(late.clone(), true);
     let preview = Controller::new(
@@ -189,6 +191,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let focus: Focus = browser::live(g);
     let search: Rc<RefCell<Option<Rc<Search>>>> = Rc::new(RefCell::new(None));
     let slot = Rc::clone(&search);
+    let held = Arc::clone(&early);
     let outputs_host = host.clone();
     bingux_shell_host::on_shutdown(|| {
         ACTIVE.with(|active| active.borrow_mut().take());
@@ -209,6 +212,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Box::new(move || read_outputs(&outputs_host)),
             emit,
             focus,
+            held,
         );
         *slot.borrow_mut() = Some(Rc::new(Search::new(core, handle)));
     })?;
@@ -217,27 +221,29 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     };
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&search)));
     wire(g)?;
-    install_tap(g);
+    install_tap(g, early);
     Ok(())
 }
 
-/// Reads the bare Super tap in the compositor's input path and toggles the card for each one. Every event goes on: Super still
-/// reaches the client, and Super with another key is that key's chord. The filter runs on the compositor's thread and only
-/// posts to the plugin thread; it never touches the card. Gnoblin's bundled overview opens on the same tap: turn it off
-/// (`overview false`) in a session that runs search.
-fn install_tap(g: &Gnoblin) {
+/// Reads the bare Super tap in the compositor's input path and toggles the card for each one, and holds the keys typed from the
+/// tap until the card has the keyboard ([`crate::early`]). Every other event goes on: Super still reaches the client, and Super
+/// with another key is that key's chord. The filter runs on the compositor's thread and only posts to the plugin thread; it never
+/// touches the card. Gnoblin's bundled overview opens on the same tap: turn it off (`overview false`) in a session that runs
+/// search.
+fn install_tap(g: &Gnoblin, early: Arc<Early>) {
     let host = g.host();
     let tap = Arc::new(Tap::default());
     let poster = host.poster();
     let installed = host.input_filter(0, move |event, _| {
-        if matches!(
+        let tapped = matches!(
             event.kind,
             InputKind::Key
                 | InputKind::PointerButton
                 | InputKind::PointerAxis
                 | InputKind::PointerScroll
-        ) && tap.tapped(event)
-        {
+        ) && tap.tapped(event);
+        let verdict = early.read(event, tapped);
+        if tapped {
             // Dropped unrun when the generation retires first.
             let _ = poster.post(move |_| {
                 if let Some(search) = active() {
@@ -245,7 +251,7 @@ fn install_tap(g: &Gnoblin) {
                 }
             });
         }
-        Verdict::Pass
+        verdict
     });
     if let Err(error) = installed {
         host.log_at(
@@ -297,7 +303,7 @@ fn wire(g: &Gnoblin) -> gnoblin::Result<()> {
         })?;
     }
     host.export("search::query", move |args| {
-        let query = text(args, 0).unwrap_or_default().to_owned();
+        let query = bingux_shell_host::args::text_or_empty(args, 0);
         if let Some(search) = active() {
             search.open(None);
             if let Ok(mut core) = search.core().try_borrow_mut() {
@@ -305,6 +311,17 @@ fn wire(g: &Gnoblin) -> gnoblin::Result<()> {
             }
         }
         Ok(Val::Text("ok".to_owned()))
+    })?;
+    host.export("search::status", move |_| {
+        let answer = match active() {
+            Some(search) => search.core().try_borrow().map_or_else(
+                // The core is held by a turn of the card at this moment: a card that is in a turn is open.
+                |_| serde_json::json!({ "open": true }),
+                |core| serde_json::json!({ "open": core.is_open(), "query": core.query() }),
+            ),
+            None => serde_json::json!({ "open": false }),
+        };
+        Ok(Val::Text(answer.to_string()))
     })?;
     Ok(())
 }
@@ -335,6 +352,7 @@ pub fn install<S: Stage>(
         outputs,
         emit,
         browser::none(),
+        Early::new(late.clone()),
     );
     Search::new(core, handle)
 }

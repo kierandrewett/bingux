@@ -29,6 +29,7 @@
 
 mod accent;
 mod bar;
+mod capped_scroll;
 mod capture;
 mod cards;
 mod control;
@@ -38,9 +39,11 @@ mod dock;
 mod emoji;
 mod folder;
 mod graph;
+mod greeter;
 mod icon_burst;
 mod label;
 mod marquee;
+mod media_card;
 pub(crate) mod menu;
 mod notification;
 mod notification_history;
@@ -48,6 +51,7 @@ mod notification_list;
 mod osd;
 mod popup;
 mod rich_text;
+mod row;
 mod scope;
 mod search_input;
 mod search_preview;
@@ -61,6 +65,7 @@ mod switcher;
 mod symbolic;
 mod symbolic_set;
 mod table;
+mod table_parts;
 mod tabs;
 mod tooltip;
 
@@ -71,6 +76,7 @@ pub use accent::{IconAccent, icon_accent, prefetch_icon_accent};
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
+pub use capped_scroll::{CappedScroll, capped_scroll};
 pub use capture::{
     CAPTURE_COMPACT_HEIGHT, CAPTURE_COMPACT_WIDTH, CAPTURE_EXPANDED_WIDTH, CAPTURE_HANDLE_HIT,
     CaptureCloseButton, CaptureDrag, CaptureGuide, CaptureGuideView, CaptureKind,
@@ -106,9 +112,17 @@ pub use graph::{
     GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
     metric_graph, rate_maximum,
 };
+pub use greeter::{
+    AccountRow, AccountSheet, CornerLead, GreeterEvent, GreeterScreen, GreeterView, NetworkState,
+    PowerAction, PowerEvent, PowerPanel, PowerView, ProgressAction, ProgressView, SHEET_CLOSE_DRAG,
+    SWIPE_OPEN, SessionButton, SessionGesture, SessionNetworkPill, SessionProgress, SheetEvent,
+    SheetView, account_sheet, greeter_screen, power_panel, pulse_level, session_button,
+    session_gesture, session_network_pill, session_progress,
+};
 pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
+pub use media_card::{CompactMediaAction, CompactMediaCard, CompactMediaState, compact_media_card};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
@@ -124,6 +138,7 @@ pub use notification_list::{
 };
 pub use osd::{OsdCard, OsdIdle, OsdReading, osd_card, osd_idle};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
+pub use row::{ControlRow, ListSection, RowShape, control_row, list_section};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use search_input::{
     FieldAction, FieldReading, INPUT_TEXT, SearchInput, TEXT_LEFT, input_height, search_input,
@@ -138,10 +153,11 @@ pub use session::{
     AVATAR_SIZE, BarView, CLOCK_TIME, CardView, ClockFace, FIELD_HEIGHT, FIELD_WIDTH,
     FieldBackdrop, FieldText, FieldView, LayoutChoice, LayoutView, SESSION_CARD_WIDTH, ScreenView,
     SessionAvatar, SessionBackground, SessionBar, SessionCard, SessionClock, SessionField,
-    SessionLayoutPill, SessionLink, SessionOsd, SessionScreen, SessionScrim, initials,
-    monogram_colours, monogram_hue, pulse_opacity, session_avatar, session_background, session_bar,
-    session_card, session_clock, session_field, session_layout_pill, session_link, session_osd,
-    session_screen, session_scrim, shake_offset,
+    SessionLayoutPill, SessionLink, SessionLookScope, SessionOsd, SessionScreen, SessionScrim,
+    SessionSpinner, initials, monogram_colours, monogram_hue, pulse_opacity, session_avatar,
+    session_background, session_bar, session_card, session_clock, session_field,
+    session_layout_pill, session_link, session_look, session_osd, session_screen, session_scrim,
+    session_spinner, shake_offset,
 };
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use spinner::{DeskSpinner, desk_spinner};
@@ -158,6 +174,9 @@ pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use table::{
     DeskColumn, DeskHeading, DeskTable, HEADING_HEIGHT, column_widths, desk_table, table_step,
     table_text, table_text_end,
+};
+pub use table_parts::{
+    TableCell, TableColumn, TableHeader, TableRow, table_cell, table_header, table_row,
 };
 pub use tabs::{PageTabs, page_tabs};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};

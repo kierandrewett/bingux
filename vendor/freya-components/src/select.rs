@@ -3,12 +3,8 @@ use freya_core::prelude::*;
 use torin::prelude::*;
 
 use crate::{
-    define_theme,
-    get_theme,
-    icons::{
-        IconThemePartialExt,
-        arrow::ArrowIcon,
-    },
+    define_theme, get_theme,
+    icons::{IconThemePartialExt, arrow::ArrowIcon},
     menu::MenuGroup,
 };
 

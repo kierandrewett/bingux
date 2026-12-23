@@ -1,16 +1,9 @@
 use freya_core::prelude::*;
-use torin::{
-    gaps::Gaps,
-    size::Size,
-};
+use torin::{gaps::Gaps, size::Size};
 
 use crate::{
-    define_theme,
-    get_theme,
-    icons::{
-        IconThemePartialExt,
-        tick::TickIcon,
-    },
+    define_theme, get_theme,
+    icons::{IconThemePartialExt, tick::TickIcon},
 };
 
 define_theme! {

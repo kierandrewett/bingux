@@ -2,20 +2,13 @@ use std::time::Duration;
 
 use freya_animation::prelude::*;
 use freya_core::prelude::*;
-use torin::{
-    position::Position,
-    size::Size,
-};
+use torin::{position::Position, size::Size};
 
 use crate::{
-    define_theme,
-    get_theme,
+    define_theme, get_theme,
     theming::{
         component_themes::ColorsSheet,
-        macros::{
-            Preference,
-            ResolvablePreference,
-        },
+        macros::{Preference, ResolvablePreference},
     },
 };
 

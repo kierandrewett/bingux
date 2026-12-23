@@ -2761,3 +2761,36 @@ ui-session-layout-hint = Super + Space to switch
 ui-session-bar-notifications = Notifications
 # Spoken name of the search button in the lock screen's bar, which is disabled while the session is locked.
 ui-session-bar-search = Search
+
+## The login screen
+
+# Spoken name of the network mark in the login screen's corner when a wired connection is up.
+ui-greeter-network-wired = Network: wired, connected
+# Spoken name of the network mark when a Wi-Fi connection is up and there is no wired one.
+ui-greeter-network-wifi = Network: Wi-Fi, connected
+# Spoken name of the network mark when there is no connection.
+ui-greeter-network-offline = Network: not connected
+# The button that opens the list of accounts, and the label of the handle on the locked screen.
+ui-greeter-switch-user = Switch user
+# The button that returns to the account that owns the locked session. $owner (Text) - that account's name.
+ui-greeter-back-to = Back to { $owner }
+# The button that tries a failed launch again.
+ui-greeter-retry = Retry
+# The button that leaves a failed launch for the list of accounts.
+ui-greeter-back-to-accounts = Back to accounts
+# Spoken name of the power button, and of the rows' panel it opens.
+ui-greeter-power-options = Power options
+# Spoken name of the list of accounts.
+ui-greeter-accounts = Accounts
+# A row of the power panel that puts the computer to sleep.
+ui-greeter-power-suspend = Suspend
+# A row of the power panel that restarts the computer.
+ui-greeter-power-restart = Restart
+# A row of the power panel that turns the computer off.
+ui-greeter-power-shut-down = Shut down
+# The question over the confirming row of the power panel. $action (Text) - the row's name, such as "Restart".
+ui-greeter-power-ask = { $action }?
+# What the power panel adds under that question.
+ui-greeter-power-warning = Everyone who is signed in will be signed out.
+# The button that withdraws a power request, and the row that leaves the question.
+ui-greeter-cancel = Cancel

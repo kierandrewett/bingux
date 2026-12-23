@@ -21,6 +21,9 @@ use crate::surface::{over, use_tokens};
 use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
 use crate::typography::TextStyle;
 
+#[path = "greeter_tests.rs"]
+mod greeter_tests;
+
 /// The room a specimen has round it on the stage: `stage`'s default margin, `S4`.
 const M: f32 = 16.0;
 
@@ -1711,6 +1714,64 @@ fn both_desktop_scopes_hold_the_shell_text_at_14_px_in_a_window_as_narrow_as_a_p
     );
 }
 
+fn long_list() -> Element {
+    let tokens = tokens(Scheme::PreferDark, false);
+    let rows = (0..20).map(|row| {
+        rect()
+            .key(row)
+            .width(Size::fill())
+            .height(Size::px(40.0))
+            .background(tokens.accent)
+            .into_element()
+    });
+    rect()
+        .width(Size::px(200.0))
+        .child(capped_scroll(rect().width(Size::fill()).children(rows), 300.0).tail(8.0))
+        .into_element()
+}
+
+/// `ControlCentreDetails.qml:307-329, 409-419`: a list that scrolls fades out at its bottom edge, over 20 px, while more of it is
+/// below, and not at the top while it has not scrolled; the flat look draws no fade.
+#[test]
+fn a_list_that_scrolls_fades_at_the_edge_with_more_beyond_it() {
+    // The rows are drawn with the dark scheme's accent, so the dark looks are the ones it reads back.
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1]] {
+        let mut shot = render("faded-list", long_list, (232.0, 332.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        assert_close(
+            "top row of a list at the top",
+            shot.at(M + 20.0, M + 1.0),
+            tokens.accent,
+        );
+        assert_close(
+            "middle of the list",
+            shot.at(M + 20.0, M + 150.0),
+            tokens.accent,
+        );
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert!(
+            !close(shot.at(M + 20.0, M + 299.0), tokens.accent, 40),
+            "the last row of the viewport is faded out"
+        );
+        assert_close("and gone at the edge", shot.at(M + 20.0, M + 299.0), stage);
+        let half = shot.at(M + 20.0, M + 290.0);
+        assert!(
+            !close(half, tokens.accent, 20) && !close(half, stage, 20),
+            "half way along the fade it is part of each: {}",
+            colour_to_hex(half)
+        );
+        shot.show("faded");
+    }
+    let (scheme, flat, scale) = LOOKS[4];
+    let mut shot = render("faded-list", long_list, (232.0, 332.0), scale, scheme, flat);
+    let tokens = shot.tokens();
+    assert_close(
+        "the flat look keeps the last row",
+        shot.at(M + 20.0, M + 299.0),
+        tokens.accent,
+    );
+}
+
 fn count_specimen() -> Element {
     animated_count(7).into_element()
 }
@@ -1742,6 +1803,97 @@ fn a_count_shows_its_number_in_a_box_16_px_tall() {
     }
     assert!(ink, "the count draws its digit");
     shot.show("seven");
+}
+
+fn row_line() -> Element {
+    control_row("Speakers")
+        .subtitle("Built in")
+        .icon("audio-speakers-symbolic")
+        .into_element()
+}
+fn tile_quick() -> Element {
+    control_row("Bluetooth")
+        .subtitle("On")
+        .icon("bluetooth-active-symbolic")
+        .shape(RowShape::Tile)
+        .passive()
+        .toggle(true, |_: bool| {})
+        .into_element()
+}
+fn tile_compact() -> Element {
+    control_row("Do Not Disturb")
+        .icon("notifications-disabled-symbolic")
+        .shape(RowShape::CompactTile)
+        .passive()
+        .toggle(false, |_: bool| {})
+        .into_element()
+}
+
+/// `ControlRow.qml`: a tile is the elevated surface, 12 px round, 104 px high (84 compact); a row with a subtitle is 56 px and
+/// clear until hovered, when it takes the hover layer.
+#[test]
+fn a_tile_is_104_px_on_the_elevated_surface_and_a_compact_one_84() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("row-tile", tile_quick, (200.0, 140.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let elevated = on_stage(&tokens, DeskPaint::Elevated);
+        assert_close("tile face", shot.at(M + 100.0, M + 100.0), elevated);
+        assert_close(
+            "under the tile",
+            shot.at(M + 100.0, M + 105.5),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("quick");
+        let mut shot = render(
+            "row-compact",
+            tile_compact,
+            (200.0, 140.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        assert_close(
+            "compact face",
+            shot.at(M + 100.0, M + 80.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        assert_close(
+            "under the compact tile",
+            shot.at(M + 100.0, M + 85.5),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("compact");
+    }
+}
+
+#[test]
+fn a_row_with_a_subtitle_is_56_px_and_lights_under_the_pointer() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("row-line", row_line, (240.0, 100.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        assert_close(
+            "at rest",
+            shot.at(M + 120.0, M + 28.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.hover(M + 120.0, M + 28.0);
+        let hover = state_fill(
+            &tokens,
+            DeskPaint::Stage.color(&tokens),
+            ControlState {
+                hovered: true,
+                ..ControlState::default()
+            },
+        );
+        assert_close("hovered", shot.at(M + 120.0, M + 28.0), hover);
+        assert_close(
+            "below the row",
+            shot.at(M + 120.0, M + 57.5),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("hover");
+    }
 }
 
 // ---- notifications --------------------------------------------------------------------------------

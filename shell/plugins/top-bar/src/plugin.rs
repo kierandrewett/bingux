@@ -233,6 +233,57 @@ impl Plugin {
             .refresh_services(self.popups.is_open(Panel::Metrics));
     }
 
+    /// Whether the bar's panel `name` is up: a card of its own, or the keyboard's menu.
+    fn panel_open(&self, name: &str) -> bool {
+        match name {
+            "calendar" => self.popups.is_open(Panel::Calendar),
+            "metrics" => self.popups.is_open(Panel::Metrics),
+            _ => self
+                .hub
+                .model
+                .menus
+                .peek()
+                .open
+                .as_ref()
+                .is_some_and(|menu| menu.panel == Panel::Keyboard),
+        }
+    }
+
+    /// `top-bar::panel NAME ACTION`: opens, closes or toggles a panel of the bar as a press on its control does, and answers whether
+    /// it is up now.
+    ///
+    /// # Errors
+    ///
+    /// The panel is not one the bar owns, the action is unknown, or the panel did not come up (its control is not on the bar, or
+    /// the keyboard has no sources to choose from).
+    pub fn panel_call(&self, name: &str, action: &str) -> Result<bool, String> {
+        if !events::OWN_PANELS.contains(&name) {
+            return Err(format!("Unknown panel: {name}"));
+        }
+        let open = self.panel_open(name);
+        let Some(want) = events::wanted(action, open)? else {
+            return Ok(open);
+        };
+        if want != open {
+            if want {
+                match name {
+                    "calendar" => Actions::press(self, Slot::Clock),
+                    "metrics" => Actions::metrics_page(self, false),
+                    _ => Actions::press(self, Slot::Keyboard),
+                }
+            } else {
+                self.popups.close();
+                self.close_menu();
+            }
+        }
+        let now = self.panel_open(name);
+        if now == want {
+            Ok(now)
+        } else {
+            Err(format!("The {name} panel could not be opened here"))
+        }
+    }
+
     /// The two second tick that moves the chart's end.
     pub fn tick_desk(&self) {
         self.desk.tick(now_ms());
@@ -705,6 +756,30 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 open.set(Vec::new());
             }
             Ok(())
+        })?;
+    }
+    {
+        let for_export = plugin.clone();
+        host.export("top-bar::panel", move |args| {
+            let text = |at: usize| match args.get(at) {
+                Some(Val::Text(text)) => text.clone(),
+                _ => String::new(),
+            };
+            let (name, action) = (text(0), text(1));
+            let answer = match for_export.panel_call(&name, &action) {
+                Ok(open) if action == "status" => serde_json::json!({ "open": open }),
+                Ok(open) => serde_json::json!({ "ok": true, "open": open }),
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            };
+            Ok(Val::Text(answer.to_string()))
+        })?;
+    }
+    {
+        let for_privacy = plugin.clone();
+        host.export("top-bar::privacy", move |_| {
+            Ok(Val::Text(
+                for_privacy.hub.model.privacy.peek().status().to_string(),
+            ))
         })?;
     }
     let started = bingux_shell_host::start(g, move |shell| {

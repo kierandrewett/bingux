@@ -549,12 +549,18 @@ fn parse_sort(v: &Value) -> Result<Vec<SortSpec>> {
                     Some("asc") => false,
                     None => name == "_score",
                     Some(other) => {
-                        return Err(Error::parsing(format!("sort order [{other}] is not asc or desc")));
+                        return Err(Error::parsing(format!(
+                            "sort order [{other}] is not asc or desc"
+                        )));
                     }
                 };
                 (name.clone(), desc)
             }
-            _ => return Err(Error::parsing("a sort entry is a field name or {field: order}")),
+            _ => {
+                return Err(Error::parsing(
+                    "a sort entry is a field name or {field: order}",
+                ));
+            }
         };
         out.push(SortSpec {
             key: match name.as_str() {
@@ -635,7 +641,9 @@ fn parse_highlight(v: &Value) -> Result<HighlightSpec> {
             "fragment_size" => h.fragment_size = val.as_u64().unwrap_or(0) as usize,
             "number_of_fragments" | "type" | "encoder" | "order" | "require_field_match" => {}
             other => {
-                return Err(Error::parsing(format!("unsupported highlight key [{other}]")));
+                return Err(Error::parsing(format!(
+                    "unsupported highlight key [{other}]"
+                )));
             }
         }
     }
@@ -649,7 +657,9 @@ fn parse_aggs(v: &Value) -> Result<Vec<AggSpec>> {
     let mut out = Vec::new();
     for (name, spec) in m {
         let Some(o) = spec.as_object() else {
-            return Err(Error::parsing(format!("aggregation [{name}] must be an object")));
+            return Err(Error::parsing(format!(
+                "aggregation [{name}] must be an object"
+            )));
         };
         let Some(terms) = o.get("terms") else {
             let kind = o.keys().next().cloned().unwrap_or_default();
@@ -658,7 +668,9 @@ fn parse_aggs(v: &Value) -> Result<Vec<AggSpec>> {
             )));
         };
         let Some(field) = terms.get("field").and_then(Value::as_str) else {
-            return Err(Error::parsing(format!("aggregation [{name}] needs a field")));
+            return Err(Error::parsing(format!(
+                "aggregation [{name}] needs a field"
+            )));
         };
         let size = terms.get("size").and_then(Value::as_u64).unwrap_or(10) as usize;
         out.push(AggSpec {
@@ -842,9 +854,9 @@ pub fn parse_query(v: &Value) -> Result<Query> {
             };
             let mut parts = Vec::new();
             for (k, v) in o {
-                let n = v
-                    .as_f64()
-                    .ok_or_else(|| Error::parsing(format!("[range] bound [{k}] must be a number")))?;
+                let n = v.as_f64().ok_or_else(|| {
+                    Error::parsing(format!("[range] bound [{k}] must be a number"))
+                })?;
                 parts.push(match k.as_str() {
                     "gt" => Filter::Gt(field.clone(), n),
                     "gte" => Filter::Ge(field.clone(), n),

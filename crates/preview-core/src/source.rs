@@ -43,9 +43,10 @@ impl PreviewSource {
     /// The name a person sees: the file name, or the attachment's.
     pub fn name(&self) -> String {
         match self {
-            PreviewSource::Path(path) => path
-                .file_name()
-                .map_or_else(|| path.to_string_lossy().into_owned(), |name| name.to_string_lossy().into_owned()),
+            PreviewSource::Path(path) => path.file_name().map_or_else(
+                || path.to_string_lossy().into_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
             PreviewSource::Bytes { name, .. } => name.clone(),
         }
     }
@@ -69,7 +70,10 @@ impl PreviewSource {
     /// The length of the content in bytes, when it has one.
     pub fn len(&self) -> Option<u64> {
         match self {
-            PreviewSource::Path(path) => std::fs::metadata(path).ok().filter(|meta| meta.is_file()).map(|meta| meta.len()),
+            PreviewSource::Path(path) => std::fs::metadata(path)
+                .ok()
+                .filter(|meta| meta.is_file())
+                .map(|meta| meta.len()),
             PreviewSource::Bytes { data, .. } => Some(data.len() as u64),
         }
     }
@@ -110,7 +114,10 @@ mod tests {
             PreviewSource::uri("file:///tmp/a%20b.txt"),
             Ok(PreviewSource::Path(PathBuf::from("/tmp/a b.txt")))
         );
-        assert_eq!(PreviewSource::uri("https://example.org/a.png"), Err(SourceError::Scheme("https".into())));
+        assert_eq!(
+            PreviewSource::uri("https://example.org/a.png"),
+            Err(SourceError::Scheme("https".into()))
+        );
     }
 
     #[test]

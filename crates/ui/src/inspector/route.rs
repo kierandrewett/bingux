@@ -11,7 +11,7 @@ use freya::winit::window::WindowId;
 
 use crate::controls::property_row;
 use crate::group::Group;
-use crate::nav::{EntryInfo, Mode, ModalKind, Snapshot};
+use crate::nav::{EntryInfo, ModalKind, Mode, Snapshot};
 use crate::style::*;
 use crate::theme::Tokens;
 use crate::typography::CODE;
@@ -20,7 +20,11 @@ use crate::typography::CODE;
 /// window that is not an `Application` window, or an inspector's own).
 pub(super) fn section(tokens: &Tokens, window: WindowId) -> Option<Element> {
     let snapshot = super::navigation(window)?;
-    Some(Group::titled("Navigation").rows(rows(tokens, &snapshot)).into())
+    Some(
+        Group::titled("Navigation")
+            .rows(rows(tokens, &snapshot))
+            .into(),
+    )
 }
 
 fn value(tokens: &Tokens, text: String) -> Element {

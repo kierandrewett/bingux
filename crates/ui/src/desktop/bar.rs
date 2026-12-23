@@ -14,11 +14,15 @@ use super::control::{ControlState, control_surface};
 use super::symbolic::symbolic_icon;
 use super::tooltip::AnchorRect;
 use crate::controls::press::use_press;
+use crate::focus::use_takes_hand_off;
 use crate::motion::Focusable;
 use crate::motion::use_tween_curve;
 use crate::style::desktop::space;
 use crate::style::*;
 use crate::surface::{is_activation_key, use_enabled, use_tokens};
+
+/// The side of a person's picture in a control: the glyph's box (`IconButton.qml:62-77`), 24 px.
+const PICTURE_SIDE: f32 = 24.0;
 
 /// What a bar control's face shows (`BarControlSurface.qml:4-7`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -451,6 +455,7 @@ pub fn desk_icon_button(
         highlighted: false,
         enabled: true,
         on_hover: None,
+        picture: None,
         refocus: None,
         quiet: false,
     }
@@ -466,11 +471,19 @@ pub struct DeskIconButton {
     highlighted: bool,
     enabled: bool,
     on_hover: Option<EventHandler<Option<AnchorRect>>>,
+    picture: Option<std::path::PathBuf>,
     refocus: Option<AccessibilityId>,
     quiet: bool,
 }
 
 impl DeskIconButton {
+    /// A picture in place of the glyph, 24 px round and cropped to fill (`IconButton.imageSource`): the account's. The glyph shows
+    /// until the picture has loaded and when it cannot be read.
+    pub fn picture(mut self, path: Option<std::path::PathBuf>) -> Self {
+        self.picture = path;
+        self
+    }
+
     /// Use a bar control's face (`barStyle`).
     pub fn bar(mut self) -> Self {
         self.bar = true;
@@ -521,6 +534,7 @@ impl Component for DeskIconButton {
         let focus = use_focus(a11y_id);
         let press = use_press();
         let enabled = use_enabled(self.enabled);
+        let takes_focus = use_takes_hand_off(&self.label);
         let focused = focus() == Focus::Keyboard;
         let down = enabled && pressing();
         let on_press = self.on_press.clone();
@@ -548,11 +562,36 @@ impl Component for DeskIconButton {
         } else {
             DeskPaint::Muted
         };
-        let glyph = rect().scale(scale).child(
-            symbolic_icon(self.icon.clone())
-                .size(IconSize::Control)
-                .paint(Paint::Desk(ink)),
-        );
+        let icon = symbolic_icon(self.icon.clone())
+            .size(IconSize::Control)
+            .paint(Paint::Desk(ink));
+        let glyph = match &self.picture {
+            Some(path) => {
+                // `IconButton.qml:62-77`: 24 px, round, `PreserveAspectCrop`; the glyph is what shows until it is `Ready`.
+                let placeholder: Element = rect()
+                    .tw(&tokens, &[w(Dim::Box6), h(Dim::Box6), center()])
+                    .child(icon)
+                    .into_element();
+                let error = placeholder.clone();
+                rect().scale(scale).child(
+                    rect()
+                        .tw(
+                            &tokens,
+                            &[w(Dim::Box6), h(Dim::Box6), rounded(Radius::Control), clip()],
+                        )
+                        .child(
+                            ImageViewer::new(path.clone())
+                                .width(Size::px(PICTURE_SIDE))
+                                .height(Size::px(PICTURE_SIDE))
+                                .aspect_ratio(AspectRatio::Max)
+                                .image_cover(ImageCover::Center)
+                                .loading_placeholder(placeholder)
+                                .error_renderer(move |_: String| error.clone()),
+                        ),
+                )
+            }
+            None => rect().scale(scale).child(icon),
+        };
         let face: Element = if self.bar {
             bar_control_surface(
                 BarState {
@@ -589,6 +628,7 @@ impl Component for DeskIconButton {
             .a11y_id(a11y_id)
             .a11y_focusable(enabled)
             .a11y_enabled(enabled)
+            .a11y_auto_focus(takes_focus && enabled)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.label.clone())
             .tw(&tokens, &[w(Dim::Box8), h(Dim::Box8)])

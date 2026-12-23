@@ -305,6 +305,61 @@ def test_a_tap_of_super_opens_the_card_above_the_middle_and_a_second_closes_it(s
     session.log_report().assert_clean()
 
 
+def search_status(session: Session) -> dict:
+    """What `search::status` says: `{"open": BOOL, "query": TEXT}`."""
+    text = session.gnoblinctl("plugin", "call", "search::status")
+    start = text.index("{")
+    return json.loads(text[start : text.rindex("}") + 1])
+
+
+def test_keys_typed_at_once_after_the_tap_are_the_cards_and_never_the_windows(start):
+    """A person taps Super and types ("fir" for Firefox) with no pause. Taking the keyboard is a write the compositor answers some
+    frames later, so the keys of that gap would go to the window that had it (`design/surfaces/search.md`, "Keys typed before the
+    card has the keyboard"): the plugin's input filter holds them and the card types them when it has the keyboard. The focused
+    client, a terminal that writes every byte it is sent, hears none of them; the card's field holds all three, in order."""
+    session, daemon = start()
+    client = session.launch(["foot", "sh", "-c", "stty raw -echo; cat > /tmp/typed.txt"], title="foot")
+    session.wait_focused(client)
+    blank = session.settled().pixels.copy()
+    # The harness's virtual keyboard answers each key when the compositor has taken it: the keys follow one another as fast as a
+    # person's fingers can make them.
+    session.key_tap("Super_L", settle=0)
+    for letter in "fir":
+        session.key_tap(letter, settle=0)
+    wait_for_card(session, blank)
+    time.sleep(1.5)
+    session.screenshot("early-keys")
+    heard = session.run(["cat", "/tmp/typed.txt"], check=False).stdout
+    assert (search_status(session)["query"], heard) == ("fir", ""), (
+        f"the field holds {search_status(session)['query']!r} and the focused client was sent {heard!r}"
+    )
+    session.wait_until(
+        lambda: any(m["query"] == "fir" for m in daemon.of("query")), 10, "the query to reach the daemon"
+    )
+    session.log_report().assert_clean()
+
+
+def test_a_capital_typed_at_once_after_the_tap_reaches_the_field_as_a_capital(start):
+    """Shift is a modifier: it goes on to the window as always, and the filter reads it, so a letter typed with it down is held as
+    the capital the keymap makes of it."""
+    session, _ = start()
+    client = session.launch(["foot", "sh", "-c", "stty raw -echo; cat > /tmp/typed.txt"], title="foot")
+    session.wait_focused(client)
+    blank = session.settled().pixels.copy()
+    session.key_tap("Super_L", settle=0)
+    session.key_down("Shift_L", settle=0)
+    session.key_tap("f", settle=0)
+    session.key_up("Shift_L", settle=0)
+    for letter in "ir":
+        session.key_tap(letter, settle=0)
+    wait_for_card(session, blank)
+    time.sleep(1.5)
+    heard = session.run(["cat", "/tmp/typed.txt"], check=False).stdout
+    assert (search_status(session)["query"], heard) == ("Fir", ""), (
+        f"the field holds {search_status(session)['query']!r} and the focused client was sent {heard!r}"
+    )
+
+
 def test_typing_lists_what_the_daemon_found_and_the_card_grows(start):
     session, daemon = start()
     blank = session.settled().pixels.copy()

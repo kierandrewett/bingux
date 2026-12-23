@@ -1,60 +1,32 @@
 use std::{
     borrow::Cow,
     hash::Hash,
-    ops::{
-        Deref,
-        DerefMut,
-    },
+    ops::{Deref, DerefMut},
     rc::Rc,
 };
 
 use cursor_icon::CursorIcon;
-use torin::{
-    prelude::Area,
-    torin::Torin,
-};
+use torin::{prelude::Area, torin::Torin};
 
 use crate::{
     accessibility::{
         dirty_nodes::AccessibilityDirtyNodes,
         focusable::Focusable,
         groups::AccessibilityGroups,
-        id::{
-            AccessibilityGenerator,
-            AccessibilityId,
-        },
+        id::{AccessibilityGenerator, AccessibilityId},
         tree::ACCESSIBILITY_ROOT_ID,
     },
     element::ElementExt,
-    layers::{
-        Layer,
-        Layers,
-    },
+    layers::{Layer, Layers},
     node_id::NodeId,
-    prelude::{
-        AccessibilityFocusStrategy,
-        CursorStyle,
-    },
+    prelude::{AccessibilityFocusStrategy, CursorStyle},
     style::{
-        border::Border,
-        color::Color,
-        corner_radius::CornerRadius,
-        fill::Fill,
-        font_feature::FontFeature,
-        font_size::FontSize,
-        font_slant::FontSlant,
-        font_weight::FontWeight,
-        font_width::FontWidth,
-        letter_spacing::LetterSpacing,
-        scale::Scale,
-        shadow::Shadow,
-        text_align::TextAlign,
-        text_direction::TextDirection,
-        text_decoration::TextDecoration,
-        text_height::TextHeightBehavior,
-        text_overflow::TextOverflow,
-        text_shadow::TextShadow,
-        transform_origin::TransformOrigin,
+        border::Border, color::Color, corner_radius::CornerRadius, fill::Fill,
+        font_feature::FontFeature, font_size::FontSize, font_slant::FontSlant,
+        font_weight::FontWeight, font_width::FontWidth, letter_spacing::LetterSpacing,
+        scale::Scale, shadow::Shadow, text_align::TextAlign, text_decoration::TextDecoration,
+        text_direction::TextDirection, text_height::TextHeightBehavior,
+        text_overflow::TextOverflow, text_shadow::TextShadow, transform_origin::TransformOrigin,
     },
 };
 
@@ -93,8 +65,25 @@ pub struct EffectData {
     pub transform_origin: TransformOrigin,
     pub opacity: Option<f32>,
     pub blur: Option<f32>,
+    pub edge_fade: Option<EdgeFade>,
     pub scrollable: bool,
     pub interactive: Interactive,
+}
+
+/// A soft fade of everything inside an element at its top and bottom edges: the part of what is drawn there that shows goes from
+/// nothing at the edge to all of it, along a smoothstep, over `top` and `bottom` logical pixels. A strength under 1 leaves that
+/// part of the edge showing at the edge (`1 - strength` of it), as the QML shell's list fade does while a list is scrolled only
+/// a little. It is a mask over the content of the element, as a layer's mask is, so what the card behind it shows is not faded.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct EdgeFade {
+    /// How far down from the top edge the fade reaches, in logical pixels.
+    pub top: f32,
+    /// How much of the top edge is faded, from `0.0` (none) to `1.0` (all of it at the edge itself).
+    pub top_strength: f32,
+    /// How far up from the bottom edge the fade reaches, in logical pixels.
+    pub bottom: f32,
+    /// How much of the bottom edge is faded, from `0.0` to `1.0`.
+    pub bottom_strength: f32,
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -345,6 +334,8 @@ pub struct EffectState {
 
     pub opacities: Rc<[f32]>,
 
+    pub fades: Rc<[NodeId]>,
+
     pub blur: Option<f32>,
 
     pub scrollables: Rc<[NodeId]>,
@@ -373,6 +364,7 @@ impl EffectState {
         match layer {
             Layer::Overlay | Layer::OverlayLevel(_) => {
                 self.clips = Rc::default();
+                self.fades = Rc::default();
             }
             Layer::Relative(_) if parent_effect_state.overflow == Overflow::Clip => {
                 let mut clips = parent_effect_state.clips.to_vec();
@@ -405,6 +397,12 @@ impl EffectState {
                 if self.scales.as_ref() != scales {
                     self.scales = Rc::from(scales);
                 }
+            }
+
+            if effect_data.edge_fade.is_some() {
+                let mut fades = self.fades.to_vec();
+                fades.push(node_id);
+                self.fades = Rc::from(fades);
             }
 
             if let Some(opacity) = effect_data.opacity {

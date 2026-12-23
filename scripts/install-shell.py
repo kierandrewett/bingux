@@ -41,6 +41,7 @@ OS_USER_UNITS = (
 # one without the other). `hello` is the host's worked example and ships nowhere.
 SHELL_PLUGINS = (
     "capture",
+    "control-centre",
     "dock",
     "emoji",
     "notifications",
@@ -276,6 +277,8 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             {
                 source / "scripts/bingux-greeter-session": prefix / "bin/bingux-greeter-session",
                 source / "scripts/bingux-bsm-greeter": prefix / "bin/bingux-bsm-greeter",
+                # The program the wrapper starts: a layer-shell client that draws with bingux-ui (shell/greeter).
+                cargo / "release/bingux-bsm-greeter": prefix / "libexec/bingux/bingux-bsm-greeter",
                 source / "gnoblin/greeter.lua": prefix / "share/bingux/greeter/gnoblin.lua",
                 source / "data/os/greetd/config.toml": prefix / "share/bingux/greeter/greetd.toml",
                 source / "data/os/polkit/50-bingux-greeter.rules": prefix
@@ -412,14 +415,9 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         installed.append(Path("bin") / name)
     common = "#!/bin/sh\nset -eu\n"
     common += "export BINGUX_PYTHON=${BINGUX_PYTHON:-" + shlex.quote(str(Path(sys.executable))) + "}\n"
-    common += "export BINGUX_QUICKSHELL=${BINGUX_QUICKSHELL:-" + shlex.quote(str(prefix / "bin/bingux-shell")) + "}\n"
     wrappers = {
-        # binguxctl addresses the running shell's IPC by its QML path, which
-        # for an archive install is the unpacked cache directory.
-        "binguxctl": 'export BINGUX_CONFIG_PATH="${BINGUX_CONFIG_PATH:-$("$BINGUX_QUICKSHELL" --shell-dir)}"\n'
-        + 'exec "$BINGUX_PYTHON" '
-        + shlex.quote(str(prefix / "libexec/bingux/binguxctl.py"))
-        + ' "$@"\n',
+        # binguxctl speaks to the running session through gnoblinctl, which finds the session by its own environment.
+        "binguxctl": 'exec "$BINGUX_PYTHON" ' + shlex.quote(str(prefix / "libexec/bingux/binguxctl.py")) + ' "$@"\n',
     }
     if managed:
         wrappers["bingux-uninstall"] = (

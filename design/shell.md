@@ -43,13 +43,13 @@ the QML for a surface is removed once its plugin passes the parity checks below.
 
 ## Crates
 
-| Crate or folder                    | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/ui` (`bingux-ui`)          | The `embed` feature: a bingux-ui root rendered into a caller-owned RGBA buffer with forwarded input, tile damage and a next-frame time, no window; the popup backend as a trait a host provides; the element and hook re-exports a plugin needs so it never names Freya. The `desktop` components the shell is built from (bar controls, pills, popup cards, notification and OSD cards, dock tiles), with taxonomy entries. `winit` becomes a default feature, so apps keep working.                                                                                     |
-| `shell/host` (`bingux-shell-host`) | A surface on Gnoblin: one `buffer` node per output in its band, reserved space, popups as their own buffer nodes over an outside-click catcher, a content mounted on a node under any node of the tree (`Handle::mount`: a window's titlebar), input from `NodeEvent`, cursor shape, node effects for corners, shadows, borders and backdrop blur, compositor-side motion, the native plugin's turn loop with its time budget, and the threads that end with the plugin's generation (`Worker`). It depends on `gnoblin` and on `bingux-ui` with `embed`, never on Freya. |
-| `crates/system` (`bingux-system`)  | System backends shared by Settings and the shell (network, VPN, Bluetooth, sound, power, display, brightness), moved out of `apps/settings` so the two cannot drift.                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `crates/sni`                       | The system tray: StatusNotifierItem host and `com.canonical.dbusmenu`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `shell/plugins/<surface>`          | One Gnoblin plugin per surface. A plugin wires services to `desktop` components and a surface; it holds no styling of its own. One Cargo workspace at `shell/Cargo.toml` holds the host and the plugins.                                                                                                                                                                                                                                                                                                                                                                  |
+| Crate or folder                    | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `crates/ui` (`bingux-ui`)          | The `embed` feature: a bingux-ui root rendered into a caller-owned RGBA buffer with forwarded input, tile damage and a next-frame time, no window; the popup backend as a trait a host provides; the element and hook re-exports a plugin needs so it never names Freya. The `desktop` components the shell is built from (bar controls, pills, popup cards, notification and OSD cards, dock tiles), with taxonomy entries. `winit` becomes a default feature, so apps keep working.                                                                                                                                                                                                      |
+| `shell/host` (`bingux-shell-host`) | A surface on Gnoblin: one `buffer` node per output in its band, reserved space, popups as their own buffer nodes, each in a frame group whose middle is the card's top edge (so one scale track grows a card about its top edge), over an outside-click catcher, a content mounted on a node under any node of the tree (`Handle::mount`: a window's titlebar), input from `NodeEvent`, cursor shape, node effects for corners, shadows, borders and backdrop blur, compositor-side motion, the native plugin's turn loop with its time budget, and the threads that end with the plugin's generation (`Worker`). It depends on `gnoblin` and on `bingux-ui` with `embed`, never on Freya. |
+| `crates/system` (`bingux-system`)  | System backends shared by Settings and the shell (network, VPN, Bluetooth, sound, power, display, brightness), moved out of `apps/settings` so the two cannot drift.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `crates/sni`                       | The system tray: StatusNotifierItem host and `com.canonical.dbusmenu`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `shell/plugins/<surface>`          | One Gnoblin plugin per surface. A plugin wires services to `desktop` components and a surface; it holds no styling of its own. One Cargo workspace at `shell/Cargo.toml` holds the host and the plugins.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## Surfaces
 
@@ -171,6 +171,11 @@ The table is the starting map; each surface's agent reads its QML in full and co
   popups that grow from it; a plugin adds no scope for it (`desktop_scope` and `flat_desktop_scope` are for the palette).
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
+- A picture's damage is what changed since the last picture the compositor _answered_, not since the last one written. The
+  compositor keeps one write of a property per transaction, the last, so two pictures of a node that leave together arrive as the
+  second alone, whole in rows and partial in damage, and the software renderer repaints only damage. The host therefore asks to be
+  told when each turn's pictures are answered (`Stage::when_answered`) and each picture names the damage of every earlier one that
+  is still waiting.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
 - The lock is a client, `shell/lock`, built on `bingux_ui::session_lock`, the general path that draws a bingux-ui root into
   the `ext-session-lock-v1` surface of each output. Gnoblin's own lock model has the plugin that draws the screen hand a typed
@@ -237,6 +242,22 @@ the numbers do not show. The rules instead:
       0.85 s of it in the first root, built inside the entry before the warm-up thread had finished the process's fonts). Its pill
       is now a `LazyDock` that makes the root on the first turn after `prepare_thread` says the fonts are ready, and shows nothing
       until then; the model, the renderer's caps and the output are known at once.
+    - The sidebar's terminal (`bingux_ui::terminal`, the only plugin that links it) resolved its four faces and measured its cell in
+      the first two turns of the panel: the view's first build took 37 to 60 ms of CPU (93 to 130 ms of wall time) and its first
+      picture 66 to 105 ms, on a busy machine, software and GLES. The warm-up thread now makes the faces and the cell metrics in the
+      engine the plugin thread takes (`terminal::warm_fonts`, called from `warm_latin` in a build that has the `terminal` feature):
+      the build is 3 ms and the first picture 4 ms of CPU on software; on GLES the two share one turn of 34 ms (60 and 66 ms in two
+      turns before). That turn's 34 ms is wall time. Measured again, one panel opened in a fresh session at a time, on a build box at
+      three to five times its cores in load: the turn that opens the sidebar on its default panel is 5.4 to 6.4 ms of CPU on software
+      (13.9 ms in one noisy run) and 5.5 to 8.8 ms on GLES, of which 1.4 to 3.4 ms (software) and 2.2 to 4.5 ms (GLES) is the picture
+      write, which the budget does not count: 2.9 to 4.5 ms against the 5 ms. `other_us` is the turn's wall time less the parts the
+      split names, so on a loaded machine it is the time the thread sat runnable in the run queue (one turn of 94 ms had 5.3 ms of CPU
+      and 89 ms of `runnable_wait_us`), not CPU; and the host's per-call split of a turn named only the picture write as a call of
+      more than 0.3 ms. What is over the budget is the first picture of a panel on a cold process, one turn each: the Calendar's is
+      7 to 28 ms of CPU without the write and the System panel's 6 to 31 ms, on both renderers, logged as `shell: slow turn` (and as
+      `shell: slow callback` when the thread also waited 100 ms for a CPU). The plugin's own work when a panel is first shown is
+      small: starting the monitor's workers (`Panes::ensure`) is 0.2 to 0.6 ms of CPU, and the drain that
+      runs when a worker wakes the shell took under 0.5 ms of CPU in each of 36 cold opens.
     - The plugin thread never waits for the warm-up thread, and never does its work. Everything the warm-up makes (the font files and
       family names, the typefaces, fontconfig, the localiser) takes a child process (`fc-list`, `fc-match`) and disk reads, which on a
       loaded machine with a cold page cache are seconds of waiting (measured: the warm-up thread takes 6 to 9 s of wall time and 0.16 s
@@ -254,8 +275,12 @@ the numbers do not show. The rules instead:
       string again at each turn (about 45 ms of a search turn). The interface language's messages are built first by the warm-up, since
       any text the plugin thread asks for before it ends is built there. What the warm-up makes (the font files and family names, the
       typefaces) is a `Computed` (`crates/ui/src/computed.rs`), not a `OnceLock`: a thread that finds it unmade makes it itself and the
-      first to finish publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took. Only a host
-      that never announces a warm-up (an application, a test) has roots that make the fonts themselves; `prepare_thread` does nothing
+      first to finish publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took. Making it
+      itself is a wait of its own when the value comes from a child process, so a root's first build must find everything made: the
+      monospace family is part of the first stage, since the families of the first text any root measures include it (with it in the
+      second stage and `fc-list` taking 1.5 s, the bar's first build was asleep for 1.5 s on the plugin thread; `slowed_programs` in
+      `tests/desktop/bxdesktop/session.py` and `test_a_slow_fontconfig_does_not_hold_the_plugin_thread` hold `fc-list` that long).
+      Only a host that never announces a warm-up (an application, a test) has roots that make the fonts themselves; `prepare_thread` does nothing
       until the warm-up has ended (Skia's font manager and the FreeType lock are held in it). With `BINGUX_SHELL_TIMING=1` the host logs `shell-warm-up ...` (info): the warm-up's wall and CPU time, how long roots waited (its first stage) and each part's time. It logs `shell: slow
 callback` (warn) for any plugin callback that held the thread that long, split into CPU time, time runnable in the run queue
       (`runnable_wait_us`, the machine's load) and time asleep (`asleep_us`, a wait): only the last is a defect of the code.
@@ -406,3 +431,82 @@ Why this and not the alternatives:
 - **Reading the owner's files**: a plugin never reads another's files; the export is the one channel.
 
 Nothing polls. A reader sleeps until an event, and the meter's thread sleeps in the kernel on its pipe.
+
+## binguxctl on the plugin session
+
+`binguxctl` (`tools/binguxctl`, documented in `docs/binguxctl.md`) is the shell's public command. Its callers (Settings' Identify
+action and the first-login reopen, the desktop portal's Screenshot request, the media keys, scripts) keep the command line and the
+JSON they parse; what it talks to is Gnoblin. It reaches a plugin only through `gnoblinctl plugin call`, never through a
+private channel, and finds the answers it needs in the exports of this page. An export that answers plain text (`ok`) is checked
+and prints nothing, as the old command did; the ones that answer JSON print it.
+
+| Command                                                         | Plugin session                                                                                     | Export it needs that is not there yet                                                     |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `status`                                                        | one call of each panel's status export below, `null` for a plugin that is not running              | none                                                                                      |
+| `reload`                                                        | `gnoblinctl config reload`                                                                         | none                                                                                      |
+| `list`                                                          | `gnoblinctl plugin list`: every export                                                             | none                                                                                      |
+| `search open\|close\|toggle\|status`, `search query TEXT`       | `search::open`, `close`, `toggle`, `status`, `query` (`status` is new)                             | none                                                                                      |
+| `calendar`, `metrics`, `keyboard` `open\|close\|toggle\|status` | `top-bar::panel NAME ACTION` (new)                                                                 | none                                                                                      |
+| `notifications open\|close\|toggle\|status`                     | `notifications::history ACTION`                                                                    | none                                                                                      |
+| `notifications list`, `clear`                                   | `notifications::list`, `notifications::clear` (new)                                                | none                                                                                      |
+| `notifications dismiss ID`, `invoke ID ACTION`                  | `bingux.notifications.dismiss`, `bingux.notifications.invoke`                                      | none                                                                                      |
+| `dnd on\|off\|toggle\|status`                                   | `notifications::dnd ACTION`                                                                        | none                                                                                      |
+| `sidebar open\|close\|toggle\|select\|edge\|status`             | `sidebar::open`, `hide`, `toggle`, `select`, `edge`, `status`                                      | none (`popout` and `dock` say the plugin has none)                                        |
+| `switcher status\|close`                                        | `switcher::status`, `switcher::close`                                                              | none                                                                                      |
+| `identify show CONNECTOR...`, `identify hide`                   | `window-tools::identify JSON`, `window-tools::identify-hide`                                       | none                                                                                      |
+| `ipc introduction show\|dismiss\|status`                        | `window-tools::intro show\|dismiss\|status`                                                        | none                                                                                      |
+| `ipc TARGET METHOD ARG...`                                      | the export `TARGET::METHOD`                                                                        | none                                                                                      |
+| `dock list\|pin\|unpin\|move\|launch\|activate`                 | `dock::list`, `pin`, `unpin`, `move`, `launch`, `activate` (new)                                   | none                                                                                      |
+| `apps list [TEXT]`                                              | the desktop files of `XDG_DATA_DIRS`, as a menu lists them                                         | none                                                                                      |
+| `apps launch ID [--new-window]`                                 | `dock::launch_app ID NEW_WINDOW` (new): the dock's launch feedback, for any installed app          | none                                                                                      |
+| `windows list`                                                  | `dock::windows` (new), else `gnoblinctl window list`                                               | none                                                                                      |
+| `windows activate\|minimize\|restore\|close ID`                 | `gnoblinctl window call ID focus\|set_minimized\|close`                                            | none                                                                                      |
+| `audio status\|volume\|up\|down\|mute\|unmute\|toggle`          | `wpctl get-volume`, `set-volume`, `set-mute` on the default sink, or source with `--input`         | none                                                                                      |
+| `audio devices`, `audio select ID`                              | `pw-dump` (sinks, sources, the default) and `wpctl set-default`                                    | none                                                                                      |
+| `media list\|status\|play\|pause\|toggle\|next\|previous\|seek` | the session bus: `org.mpris.MediaPlayer2.*` players through `busctl`                               | none                                                                                      |
+| `settings [ADDRESS]`                                            | starts `bingux-settings` detached (no IPC)                                                         | none                                                                                      |
+| `controls open\|close\|toggle\|status`                          | `controls::panel ACTION`                                                                           | none                                                                                      |
+| `controls page NAME [--input]`                                  | `controls::page NAME [--input]`                                                                    | none                                                                                      |
+| `capture open\|show\|status\|options\|configure\|stop`          | `capture::open`, `show`, `status`, `options`, `configure`, `stop`                                  | on `sp/capture-emoji`, not on `feat`                                                      |
+| `capture toggle`, `capture cancel`                              | the shortcut's rule from `capture::status`, then `capture::stop`, `close` or `open`                | on `sp/capture-emoji`, not on `feat`                                                      |
+| `capture take`                                                  | none                                                                                               | `capture::take` (capture)                                                                 |
+| `capture request\|result\|cancel-request ID`                    | `capture::request_interactive`, `request_desktop`, `request_result`, `request_cancel` (the portal) | the four `capture::request_*` (capture)                                                   |
+| `emoji open\|close\|status`                                     | `emoji::open`, `close`, `status`                                                                   | on `sp/capture-emoji`, not on `feat`                                                      |
+| `network`, `vpn`, `bluetooth`, `power`, `night-light`, `awake`  | none                                                                                               | `controls::network`, `vpn`, `bluetooth`, `power`, `night_light`, `awake` (control-centre) |
+| `controls list\|show\|hide`                                     | none                                                                                               | `controls::visibility` (control-centre)                                                   |
+| `keyboard list\|select\|next\|previous`                         | none (the bar reads the sources, but a plugin cannot select one)                                   | `top-bar::keyboard`, and Gnoblin input-source selection                                   |
+| `privacy status`                                                | `top-bar::privacy` (new)                                                                           | none                                                                                      |
+| `ipc shortcuts requestShortcuts\|requestResult\|cancelRequest`  | `window-tools::shortcuts request\|result\|cancel` (new): the approval dialog the portal asks for   | none                                                                                      |
+| `ipc extensions ...`                                            | none: QML shell extensions are not ported                                                          | none                                                                                      |
+
+The exports marked new are the plugins' own, each with a contract or scenario test in its crate and a session scenario in
+`tests/desktop/session/test_binguxctl.py`:
+
+- **`top-bar::panel NAME ACTION`** (`calendar`, `metrics` or `keyboard`; `open`, `close`, `toggle` or `status`) presses the bar's
+  control as a pointer does and answers `{"open":BOOL}` for `status`, `{"ok":true,"open":BOOL}` for an action, and
+  `{"ok":false,"error":TEXT}` when the panel could not come up (its control is not on the bar, or the keyboard has no sources).
+- **`search::status`** answers `{"open":BOOL,"query":TEXT}`.
+- **`notifications::list`** answers every card of the history, newest first, as `{"notifications":[{"id","app","summary","body",
+"actions":[{"id","text"}]}]}`; `id` is the number `bingux.notifications.dismiss` and `invoke` take. **`notifications::clear`**
+  dismisses them all and answers the history status.
+- **`dock::list`** answers `{"apps":[{"id","name","index","pinned","windows"}]}`; **`dock::pin ID`**, **`dock::unpin ID`**,
+  **`dock::move ID POSITION`**, **`dock::launch ID`** and **`dock::activate ID`** answer `{"ok":true}` or `{"ok":false,"error":TEXT}`;
+  **`dock::launch_app DESKTOP_ID NEW_WINDOW`** starts any installed application with the dock's launch feedback and answers
+  `{"ok":true,"pending":true,"id":ID}`; **`dock::windows`** answers `{"windows":[{"id","appId","title","active","minimized"}]}`
+  with the compositor's window ids.
+- **`top-bar::privacy`** answers `{"available","microphoneCaptures","cameraInUse","microphoneApps":[{"name","detail"}]}` from the
+  bar's privacy indicator. Screen sharing and recording are not in the plugin's model yet, so the old `screenSharing*`,
+  `recording` and `elapsed` keys are not answered.
+- **`window-tools::shortcuts request ID JSON`**, **`result ID`** and **`cancel ID`** are the approval of global shortcuts that
+  `services/portal` asks for. `request` opens a dialog (`Allow shortcuts for NAME`, or `Change shortcuts for NAME` for mode
+  `configure`) that lists each shortcut's keys and description, and answers `{"ok":true}` or `{"ok":false,"error":...}` (one
+  request at a time; an ID is used once). Allow approves every shortcut that has keys, Deny or Escape refuses, and a card
+  that goes without an answer is a refusal. `result` answers
+  `{"id","state":"pending|approved|denied|cancelled|unknown","approved":[{"id","accelerator"}]}`; a finished request is kept
+  120 s. `cancel` ends the pending request. The rows cannot be switched off one by one as the old dialog allowed:
+  `desk_dialog` has no switch row yet.
+
+`gnoblinctl plugin call` types a bare argument (a whole number, a decimal, `true` or `false`, else text) and reads no quotes, so
+`binguxctl` sends what it was given and an export that takes text reads any scalar as the characters it was typed with
+(`bingux_shell_host::args::text`): `search query 2024` searches for `2024`. A decimal keeps only what a float prints (`1.50` is
+`1.5`), so an export that must keep such a text takes it inside a JSON document.

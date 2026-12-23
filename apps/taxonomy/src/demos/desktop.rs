@@ -221,6 +221,8 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
         DeskMotion::PreviewClose,
         DeskMotion::SessionEnter,
         DeskMotion::SessionExit,
+        DeskMotion::SessionFade,
+        DeskMotion::SessionProgress,
         DeskMotion::Press,
         DeskMotion::SwitchTravel,
         DeskMotion::SwitchWidth,
@@ -949,6 +951,153 @@ pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", |
     ))
 })];
 
+pub const CONTROL_ROW: &[Spec] = &[
+    Spec::live("Rows", || {
+        on_stage(card(vec![
+            control_row("Output")
+                .icon("audio-speakers-symbolic")
+                .selected(true)
+                .into_element(),
+            control_row("Speakers")
+                .subtitle("Built-in audio")
+                .icon("audio-speakers-symbolic")
+                .chevron()
+                .into_element(),
+            control_row("Shut Down")
+                .icon("system-shutdown-symbolic")
+                .destructive()
+                .into_element(),
+            control_row("Pair with this device")
+                .icon("bluetooth-active-symbolic")
+                .action("Pair\u{2026}", |()| {})
+                .into_element(),
+        ]))
+    }),
+    Spec::live("Tiles", || {
+        on_stage(card(vec![
+            hstack(S2)
+                .child(
+                    control_row("Bluetooth")
+                        .subtitle("On")
+                        .icon("bluetooth-active-symbolic")
+                        .shape(RowShape::Tile)
+                        .passive()
+                        .toggle(true, |_: bool| {})
+                        .chevron(),
+                )
+                .child(
+                    control_row("Do not disturb")
+                        .icon("notifications-disabled-symbolic")
+                        .shape(RowShape::CompactTile)
+                        .passive()
+                        .toggle(false, |_: bool| {}),
+                )
+                .into_element(),
+            control_row("VPN")
+                .subtitle("Disconnected")
+                .icon("network-vpn-symbolic")
+                .surface()
+                .passive()
+                .chevron()
+                .into_element(),
+        ]))
+    }),
+];
+
+pub const LIST_SECTION: &[Spec] = &[Spec::live("A titled run of rows", || {
+    on_stage(card(vec![
+        list_section(
+            "Nearby",
+            vec![
+                control_row("Speakers")
+                    .icon("audio-speakers-symbolic")
+                    .into_element(),
+                control_row("Headphones")
+                    .subtitle("Connected")
+                    .icon("audio-headphones-symbolic")
+                    .into_element(),
+            ],
+        )
+        .into_element(),
+    ]))
+})];
+
+pub const TABLE: &[Spec] = &[Spec::live("Header, rows, a selection and a menu", || {
+    let names = [("Name", 150.0), ("State", 90.0), ("OS", 80.0)];
+    let columns = || {
+        names
+            .iter()
+            .map(|(key, width)| TableColumn::new(*key, *width))
+            .collect::<Vec<_>>()
+    };
+    let width: f32 = names.iter().map(|(_, width)| width).sum();
+    let line = |name: &str, state: &str, tone: DeskPaint, system: &str| {
+        rect()
+            .horizontal()
+            .width(Size::px(width))
+            .height(Size::fill())
+            .child(table_cell(name, 150.0, DeskPaint::Text))
+            .child(table_cell(state, 90.0, tone))
+            .child(table_cell(system, 80.0, DeskPaint::Muted))
+            .into_element()
+    };
+    on_stage(card(vec![
+        table_header(columns(), Some("Name".to_owned()), false, |_: String| {}).into_element(),
+        table_row(
+            line("laptop", "Online", DeskPaint::Success, "macOS"),
+            width,
+            34.0,
+        )
+        .selected(true)
+        .into_element(),
+        table_row(
+            line("phone", "Offline", DeskPaint::Muted, "android"),
+            width,
+            34.0,
+        )
+        .menu(vec![menu_item("Copy address", |()| {})])
+        .into_element(),
+        table_row(
+            line("server", "Online", DeskPaint::Success, "linux"),
+            width,
+            34.0,
+        )
+        .enabled(false)
+        .into_element(),
+    ]))
+})];
+
+pub const MEDIA_CARD: &[Spec] = &[
+    Spec::live("Nothing playing", || {
+        on_stage(card(vec![
+            compact_media_card(CompactMediaState::default(), |_: CompactMediaAction| {})
+                .into_element(),
+        ]))
+    }),
+    Spec::live("Playing", || {
+        on_stage(card(vec![
+            compact_media_card(
+                CompactMediaState {
+                    title: "A track".to_owned(),
+                    artist: "An artist".to_owned(),
+                    identity: "Music".to_owned(),
+                    playing: true,
+                    position: 42.0,
+                    length: Some(180.0),
+                    can_play: true,
+                    can_previous: true,
+                    can_next: true,
+                    can_seek: true,
+                    ..CompactMediaState::default()
+                },
+                |_: CompactMediaAction| {},
+            )
+            .players(2, 0)
+            .into_element(),
+        ]))
+    }),
+];
+
 // ---- Notifications --------------------------------------------------------
 
 fn sample_card(summary: &str, body: &str) -> CardData {
@@ -1197,6 +1346,188 @@ pub const SESSION: &[Spec] = &[
             lock_field(FieldText::Masked(4), true, true),
             false,
         ))
+    }),
+];
+
+// ---- The login screen -----------------------------------------------------
+
+fn greeter_rows() -> Vec<AccountRow> {
+    let row =
+        |uid: u32, name: &str, status: &str, running: bool, selectable: bool, selected: bool| {
+            AccountRow {
+                uid,
+                name: name.to_owned(),
+                picture: None,
+                status: status.to_owned(),
+                running,
+                selectable,
+                selected,
+            }
+        };
+    vec![
+        row(1000, "Alex Morgan", "Running, locked", true, true, true),
+        row(1001, "Sam Rivera", "Not signed in", false, true, false),
+        row(1003, "Dana Frost", "Unavailable", false, false, false),
+    ]
+}
+
+fn greeter_progress(
+    label: &str,
+    count: &str,
+    percent: u32,
+    failed: bool,
+    indeterminate: bool,
+) -> Element {
+    session_progress(
+        ProgressView {
+            label: label.to_owned(),
+            count: count.to_owned(),
+            percent,
+            indeterminate,
+            failed,
+            detail: None,
+            actions: true,
+        },
+        |_| {},
+    )
+    .into_element()
+}
+
+pub const GREETER: &[Spec] = &[
+    Spec::forced("The buttons and the network mark of the corners", || {
+        on_stage(
+            hstack(S2)
+                .child(session_button("Switch user", |()| {}).icon("avatar-default-symbolic"))
+                .child(session_button("Back to Alex Morgan", |()| {}).icon("go-previous-symbolic"))
+                .child(session_button("Retry", |()| {}).primary(true))
+                .child(
+                    session_button("", |()| {})
+                        .icon("system-shutdown-symbolic")
+                        .name("Power options"),
+                )
+                .child(session_button("Disabled", |()| {}).enabled(false))
+                .child(session_network_pill(NetworkState::Wired))
+                .child(session_network_pill(NetworkState::Wifi))
+                .child(session_network_pill(NetworkState::Offline)),
+        )
+    }),
+    Spec::forced("Startup progress: working, counted and failed", || {
+        let tokens = use_tokens();
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S4), w(Dim::Menu)])
+                .child(greeter_progress("Authenticating", "", 0, false, true))
+                .child(greeter_progress(
+                    "Preparing displays",
+                    "1 of 2",
+                    45,
+                    false,
+                    false,
+                ))
+                .child(greeter_progress(
+                    "The desktop did not start in time",
+                    "",
+                    40,
+                    true,
+                    false,
+                )),
+        )
+    }),
+    Spec::live("The account list", || {
+        let tokens = use_tokens();
+        let mut open = use_state(|| true);
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S2)])
+                .child(session_button(
+                    if open() {
+                        "Close the list"
+                    } else {
+                        "Open the list"
+                    },
+                    move |()| open.set(!open()),
+                ))
+                .child(
+                    rect()
+                        // ui-lint: allow(a specimen's own size: the sheet is placed against the surface it is drawn in)
+                        .width(Size::px(520.0))
+                        // ui-lint: allow(a specimen's own size: the sheet is placed against the surface it is drawn in)
+                        .height(Size::px(360.0))
+                        .child(account_sheet(
+                            SheetView {
+                                open: open(),
+                                rows: greeter_rows(),
+                            },
+                            move |event: SheetEvent| {
+                                if event == SheetEvent::Dismiss {
+                                    open.set(false);
+                                }
+                            },
+                        )),
+                ),
+        )
+    }),
+    Spec::live("The power panel", || {
+        let tokens = use_tokens();
+        let mut open = use_state(|| true);
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S2)])
+                .child(session_button("Power options", move |()| open.set(!open())))
+                .child(
+                    rect()
+                        // ui-lint: allow(a specimen's own size: the panel is placed against the surface it is drawn in)
+                        .width(Size::px(520.0))
+                        // ui-lint: allow(a specimen's own size: the panel is placed against the surface it is drawn in)
+                        .height(Size::px(300.0))
+                        .child(power_panel(
+                            PowerView { open: open() },
+                            move |event: PowerEvent| {
+                                if event == PowerEvent::Dismiss {
+                                    open.set(false);
+                                }
+                            },
+                        )),
+                ),
+        )
+    }),
+    Spec::forced("The light scheme and a flat palette", || {
+        let tokens = use_tokens();
+        let card = |scheme_light: bool| {
+            session_look(
+                SessionLook {
+                    light: scheme_light,
+                    accent: None,
+                    reduce_motion: false,
+                    wallpaper_shown: false,
+                },
+                rect()
+                    .tw(&tokens, &[flex_col(), items(Align::Center), gap(S2)])
+                    .child(session_spinner(false))
+                    .child(rect().tw(&tokens, &[w(Dim::MenuList)]).child(session_card(
+                        CardView {
+                            name: "Robin Chen".to_owned(),
+                            picture: None,
+                            status: "Enter your password to sign in".to_owned(),
+                            error: false,
+                            field: FieldView {
+                                prompt: "Password".to_owned(),
+                                text: FieldText::Masked(0),
+                                enabled: true,
+                                focused: false,
+                                submit_label: "Sign in".to_owned(),
+                                backdrop: None,
+                            },
+                            retry: false,
+                            shakes: 0,
+                        },
+                        |()| {},
+                        |()| {},
+                    ))),
+            )
+            .into_element()
+        };
+        on_flat_stage(hstack(S4).child(card(false)).child(card(true)))
     }),
 ];
 
@@ -2165,27 +2496,46 @@ pub const SEARCH_INPUT: &[Spec] = &[Spec::forced(
     },
 )];
 
-pub const STATE_MESSAGES: &[Spec] = &[Spec::forced("Neutral, warning and danger", || {
-    on_stage(
-        vstack(S1)
-            .child(
-                state_message(StateTone::Neutral, "system-search-symbolic", "No results")
-                    .detail("Try a different word, or fewer words."),
-            )
-            .child(
-                state_message(
-                    StateTone::Warning,
-                    "network-offline-symbolic",
-                    "Search is not available",
+pub const STATE_MESSAGES: &[Spec] = &[
+    Spec::forced("Neutral, warning and danger", || {
+        on_stage(
+            vstack(S1)
+                .child(
+                    state_message(StateTone::Neutral, "system-search-symbolic", "No results")
+                        .detail("Try a different word, or fewer words."),
                 )
-                .detail("Search keeps trying to reconnect."),
+                .child(
+                    state_message(
+                        StateTone::Warning,
+                        "network-offline-symbolic",
+                        "Search is not available",
+                    )
+                    .detail("Search keeps trying to reconnect."),
+                )
+                .child(
+                    state_message(StateTone::Danger, "dialog-error-symbolic", "Search failed")
+                        .action("Try again", |()| {}),
+                ),
+        )
+    }),
+    Spec::live("Loading, without a glyph and stacked", || {
+        on_stage(card(vec![
+            state_message(StateTone::Neutral, "", "No paired devices").into_element(),
+            state_message(StateTone::Neutral, "", "Looking for networks\u{2026}")
+                .loading()
+                .into_element(),
+            state_message(
+                StateTone::Danger,
+                "dialog-error-symbolic",
+                "Could not load connections",
             )
-            .child(
-                state_message(StateTone::Danger, "dialog-error-symbolic", "Search failed")
-                    .action("Try again", |()| {}),
-            ),
-    )
-})];
+            .detail("Open Network settings to manage them.")
+            .action("Try again", |()| {})
+            .stacked()
+            .into_element(),
+        ]))
+    }),
+];
 
 pub const SEARCH_PREVIEW: &[Spec] = &[Spec::forced("Loading, a message and text", || {
     on_stage(

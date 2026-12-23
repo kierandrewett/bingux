@@ -87,17 +87,30 @@ impl Frame {
             row,
             width: image.width() as usize,
             height: image.height() as usize,
-            scale: if window_width > 0.0 { image.width() as f32 / window_width } else { 1.0 },
+            scale: if window_width > 0.0 {
+                image.width() as f32 / window_width
+            } else {
+                1.0
+            },
         }
     }
 
     /// Writes the frame to `BINGUX_UI_STATE_KEEP/NAME.png` when that is set,
     /// so a finding can be read against what was drawn.
     pub fn keep(&self, name: &str) {
-        let Some(dir) = std::env::var_os("BINGUX_UI_STATE_KEEP") else { return };
-        let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(80).collect();
+        let Some(dir) = std::env::var_os("BINGUX_UI_STATE_KEEP") else {
+            return;
+        };
+        let name: String = name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .take(80)
+            .collect();
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), &self.png);
+        let _ = std::fs::write(
+            std::path::Path::new(&dir).join(format!("{name}.png")),
+            &self.png,
+        );
     }
 
     /// A frame of one flat colour, for the tests of this module.
@@ -107,7 +120,14 @@ impl Frame {
         for _ in 0..width * height {
             bytes.extend_from_slice(&[rgb[2], rgb[1], rgb[0], 255]);
         }
-        Self { png: Vec::new(), bytes, row: width * 4, width, height, scale: 1.0 }
+        Self {
+            png: Vec::new(),
+            bytes,
+            row: width * 4,
+            width,
+            height,
+            scale: 1.0,
+        }
     }
 
     /// Paints a logical box in one colour, for the tests of this module.
@@ -159,7 +179,12 @@ impl Frame {
             for x in x0..x1 {
                 change.total += 1;
                 let (a, b) = (self.rgb(x, y), other.rgb(x, y));
-                let delta = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+                let delta = a
+                    .iter()
+                    .zip(&b)
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max()
+                    .unwrap_or(0);
                 if delta >= VISIBLE_DELTA {
                     change.changed += 1;
                 }
@@ -174,7 +199,12 @@ impl Frame {
     /// have changed, had it not been this colour already.
     pub fn unchanged_near(&self, other: &Frame, area: Area, rgb: [u8; 3], tolerance: u8) -> f32 {
         let (x0, x1, y0, y1) = self.span(area);
-        let near = |pixel: [u8; 3]| pixel.iter().zip(&rgb).all(|(a, b)| a.abs_diff(*b) <= tolerance);
+        let near = |pixel: [u8; 3]| {
+            pixel
+                .iter()
+                .zip(&rgb)
+                .all(|(a, b)| a.abs_diff(*b) <= tolerance)
+        };
         let (mut same, mut total) = (0usize, 0usize);
         for y in y0..y1 {
             for x in x0..x1 {
@@ -185,7 +215,11 @@ impl Frame {
                 }
             }
         }
-        if total == 0 { 0.0 } else { same as f32 / total as f32 }
+        if total == 0 {
+            0.0
+        } else {
+            same as f32 / total as f32
+        }
     }
 }
 
@@ -247,7 +281,11 @@ pub(super) const SIDE_DRAWN: f32 = 0.5;
 fn ring_band(face: Area, side: Side, inside: bool) -> Area {
     let gap = crate::motion::FOCUS_GAP;
     let width = crate::motion::FOCUS_WIDTH;
-    if inside { strip(face, side, -width, 0.0) } else { strip(face, side, gap, gap + width) }
+    if inside {
+        strip(face, side, -width, 0.0)
+    } else {
+        strip(face, side, gap, gap + width)
+    }
 }
 
 /// The sides of `face` on which a focus ring is drawn between `rest` and
@@ -264,13 +302,23 @@ pub(super) fn ring_sides(
     inside: bool,
     ring: Option<[u8; 3]>,
 ) -> [(Side, f32); 4] {
-    let mut sides = Side::ALL.map(|side| (side, rest.change(focused, ring_band(face, side, inside)).share()));
+    let mut sides = Side::ALL.map(|side| {
+        (
+            side,
+            rest.change(focused, ring_band(face, side, inside)).share(),
+        )
+    });
     if let Some(rgb) = ring
         && sides.iter().any(|(_, share)| *share >= SIDE_DRAWN)
     {
         for (side, share) in &mut sides {
             if *share < SIDE_DRAWN {
-                *share += rest.unchanged_near(focused, ring_band(face, *side, inside), rgb, VISIBLE_DELTA * 2);
+                *share += rest.unchanged_near(
+                    focused,
+                    ring_band(face, *side, inside),
+                    rgb,
+                    VISIBLE_DELTA * 2,
+                );
             }
         }
     }
@@ -340,7 +388,12 @@ mod tests {
             ring.fill(strip(face, side, 2.0, 4.0), blue);
         }
         let plain = ring_sides(&rest, &ring, face, false, None);
-        assert!(plain.iter().any(|(side, share)| *side == Side::Left && *share < 0.1), "{plain:?}");
+        assert!(
+            plain
+                .iter()
+                .any(|(side, share)| *side == Side::Left && *share < 0.1),
+            "{plain:?}"
+        );
         let merged = ring_sides(&rest, &ring, face, false, Some(blue));
         assert!(merged.iter().all(|(_, share)| *share > 0.9), "{merged:?}");
     }

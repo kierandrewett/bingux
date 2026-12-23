@@ -26,7 +26,6 @@ ENTRY_FILES = {
     "PopoutsShell.qml",
     "SearchShell.qml",
     "SwitcherShell.qml",
-    "BsmGreeterShell.qml",
 }
 
 

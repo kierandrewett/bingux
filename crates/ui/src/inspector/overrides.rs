@@ -12,12 +12,12 @@ use std::num::NonZeroU64;
 use std::rc::Rc;
 
 use freya::prelude::{Label, Paragraph, Rect};
+use freya::torin::node::Node as LayoutNode;
 use freya::winit::window::WindowId;
-use freya_core::element::ElementExt;
 use freya_core::data::{AccessibilityData, EffectData, TextStyleData};
+use freya_core::element::ElementExt;
 use freya_core::elements::label::LabelElement;
 use freya_core::elements::paragraph::ParagraphElement;
-use freya::torin::node::Node as LayoutNode;
 use freya_core::elements::rect::RectElement;
 use freya_core::node_id::NodeId;
 use freya_core::runner::{MutationModified, Mutations};

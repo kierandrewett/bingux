@@ -37,6 +37,10 @@ winit = [
 # A lock screen client: `bingux_ui::session_lock` takes an `ext-session-lock-v1` lock, draws a root on every output with the
 # embed renderer, and hands its app the keyboard, the pointer and the unlock. No winit.
 session-lock = ["embed", "dep:sctk", "dep:wayland-backend", "sctk/xkbcommon"]
+# A layer-shell client: `bingux_ui::layer_surface` makes an overlay `zwlr_layer_shell_v1` surface on every output, draws a root
+# into each with the embed renderer, and hands its app the keyboard (exclusive on the first output), the pointer and timers. It
+# shares the per-output root, scale and input code with `session-lock`. No winit.
+layer-shell = ["embed", "dep:sctk", "dep:wayland-backend", "sctk/xkbcommon"]
 # Windowless hosting: `bingux_ui::embed` renders a bingux-ui root into a buffer its host owns,
 # takes the host's input, and asks the host for the surfaces of popups. Build with
 # `default-features = false, features = ["embed"]` to link no winit.

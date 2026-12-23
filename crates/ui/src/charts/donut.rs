@@ -252,9 +252,15 @@ mod tests {
     fn the_ring_never_outgrows_its_room_and_its_stroke_scales_with_it() {
         for width in [60.0, 120.0, 248.0, 296.0, 318.0, 1000.0] {
             let layout = DonutLayout::new(width, true, 18.0, 1.0);
-            assert!(layout.size <= width.min(DONUT_MAX) + f32::EPSILON, "{width}: {layout:?}");
+            assert!(
+                layout.size <= width.min(DONUT_MAX) + f32::EPSILON,
+                "{width}: {layout:?}"
+            );
             assert!(layout.stroke >= DONUT_STROKE_MIN && layout.stroke <= DONUT_STROKE_MAX);
-            assert!(layout.hole() > 0.0 || layout.size < 40.0, "{width}: {layout:?}");
+            assert!(
+                layout.hole() > 0.0 || layout.size < 40.0,
+                "{width}: {layout:?}"
+            );
         }
         let small = DonutLayout::new(120.0, true, 18.0, 1.0);
         let large = DonutLayout::new(200.0, true, 18.0, 1.0);
@@ -272,7 +278,12 @@ mod tests {
     #[test]
     fn short_centre_text_keeps_its_size() {
         let layout = DonutLayout::new(640.0, false, 16.0, 1.0);
-        let centre = centre_fit(layout.size, layout.hole(), fit("62%", 18.0), Some(fit("Used", 13.0)));
+        let centre = centre_fit(
+            layout.size,
+            layout.hole(),
+            fit("62%", 18.0),
+            Some(fit("Used", 13.0)),
+        );
         assert_eq!(centre.value.scale, 1.0);
         assert_eq!(centre.caption.map(|slot| slot.scale), Some(1.0));
     }
@@ -289,11 +300,17 @@ mod tests {
         assert!(centre.value.scale < 1.0, "{centre:?}");
         let value = fit("1,204.5 GiB", 19.0);
         let caption = fit("Used of two terabytes", 14.0);
-        for (slot, line) in [Some((centre.value, value)), centre.caption.map(|slot| (slot, caption))]
-            .into_iter()
-            .flatten()
+        for (slot, line) in [
+            Some((centre.value, value)),
+            centre.caption.map(|slot| (slot, caption)),
+        ]
+        .into_iter()
+        .flatten()
         {
-            assert!(slot.width <= layout.hole(), "{slot:?} is no wider than the hole");
+            assert!(
+                slot.width <= layout.hole(),
+                "{slot:?} is no wider than the hole"
+            );
             assert!(
                 text_width(line.text, line.px * slot.scale) <= slot.width,
                 "{:?} fits the {} px it is given",
@@ -317,7 +334,13 @@ mod tests {
         let size = 128.0;
         let at = |angle: f32| {
             let r = 50.0;
-            segment_at(&values, 100.0, size, 64.0 + r * angle.sin(), 64.0 - r * angle.cos())
+            segment_at(
+                &values,
+                100.0,
+                size,
+                64.0 + r * angle.sin(),
+                64.0 - r * angle.cos(),
+            )
         };
         // Clockwise from twelve o'clock: the first half, then a quarter, then
         // the last quarter (the empty segment is skipped).

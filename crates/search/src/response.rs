@@ -111,7 +111,11 @@ impl Hit {
                 text.push_str(sep);
             }
             let base = text.len();
-            ranges.extend(self.ranges_at(field, i).into_iter().map(|r| base + r.start..base + r.end));
+            ranges.extend(
+                self.ranges_at(field, i)
+                    .into_iter()
+                    .map(|r| base + r.start..base + r.end),
+            );
             text.push_str(v);
         }
         Some((text, ranges))

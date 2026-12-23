@@ -10,6 +10,7 @@
 //! nodes. What moves inside one is repainted here: the shake of a refused field, the pulse of a new status line, the outline
 //! of a field taking the keyboard, the caret. Every motion is 0 ms under reduced motion.
 
+use bytes::Bytes;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -27,15 +28,18 @@ use super::tooltip::{AnchorRect, tooltip_bubble};
 use crate::component::ComponentName;
 use crate::controls::path_label::text_width;
 use crate::controls::press::use_press;
+use crate::format::{Date, DatePart, HourCycle, Moment, Time, TimePrecision, Zone};
 use crate::layers;
-use crate::motion::{use_cycle, use_tween_eased, use_tween_with};
+use crate::motion::{use_cycle, use_cycle_while, use_tween_eased, use_tween_with};
 use crate::shell::overlays::use_overlays;
 use crate::style::desktop::{
-    CLOCK_LINE_SCALE, LINE_ASCENT, SessionPalette, avatar_lifted, mix_colour, outlined_frame,
+    CLOCK_LINE_SCALE, LINE_ASCENT, SessionLook, SessionPalette, avatar_lifted, mix_colour,
+    outlined_frame,
 };
 pub use crate::style::desktop::{CLOCK_TIME, monogram_colours, monogram_hue};
 use crate::style::*;
 use crate::surface::{is_activation_key, tokens_now, use_enabled, use_tokens};
+use crate::theme::{SharedTokens, Tokens};
 use crate::typography::TextStyle;
 
 /// The width of the response field (`AuthCard.qml:195`).
@@ -133,14 +137,14 @@ pub struct CardView {
 }
 
 /// The hash a status line pulses on.
-fn key_of(text: &str) -> u64 {
+pub(super) fn key_of(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
 }
 
 /// Progress from 0 to 1 over `ms`, starting again when `key` changes. 1 when `ms` is 0.
-fn use_run(key: u64, ms: u64) -> f32 {
+pub(super) fn use_run(key: u64, ms: u64) -> f32 {
     let animation = use_animation_with_dependencies(&(key, ms.max(1)), |conf, &(_, ms)| {
         conf.on_creation(OnCreation::Run);
         conf.on_change(OnChange::Rerun);
@@ -156,6 +160,68 @@ fn use_run(key: u64, ms: u64) -> f32 {
     }
 }
 
+/// The look the session components are drawn in, shared down the tree by [`session_look`].
+#[derive(Clone, Copy)]
+struct LookState(State<SessionLook>);
+
+/// The look of the session screen this component is in: the account's when [`session_look`] is above it, the lock's (dark
+/// ink, the shell's accent) when it is not.
+pub(super) fn use_session_look() -> SessionLook {
+    use_try_consume::<LookState>()
+        .map(|state| state.0.read().clone())
+        .unwrap_or_default()
+}
+
+/// The palette of [`use_session_look`].
+pub(super) fn use_session_palette(tokens: &Tokens) -> SessionPalette {
+    SessionPalette::look(tokens, &use_session_look())
+}
+
+/// The tint behind the screen for the look in use.
+pub(super) fn use_session_tint(tokens: &Tokens) -> (Color, Color) {
+    SessionPalette::tint_for(tokens, &use_session_look())
+}
+
+/// Draws `child` in the look of an account's login screen: its colour scheme (dark ink over no picture in the light one), its
+/// accent for the tint behind the screen, and reduced motion when it, the shell or the policy asks. Put it inside
+/// [`desktop_scope`](super::desktop_scope) or [`flat_desktop_scope`](super::flat_desktop_scope), which it reads the tokens
+/// of. Without it a session component has the lock's look.
+pub fn session_look(look: SessionLook, child: impl Into<Element>) -> SessionLookScope {
+    SessionLookScope {
+        look,
+        child: child.into(),
+    }
+}
+
+/// See [`session_look`].
+#[derive(PartialEq)]
+pub struct SessionLookScope {
+    look: SessionLook,
+    child: Element,
+}
+
+impl Component for SessionLookScope {
+    fn render(&self) -> impl IntoElement {
+        let window = use_consume::<SharedTokens>();
+        let own_look = use_hook(|| State::create(self.look.clone()));
+        use_provide_context(|| LookState(own_look));
+        let motion = move |look: &SessionLook| {
+            let mut tokens = *window.0.peek();
+            tokens.reduced_motion |= look.reduce_motion;
+            tokens
+        };
+        let own_tokens = use_hook(|| State::create(motion(&self.look)));
+        use_provide_context(|| SharedTokens(own_tokens));
+        use_side_effect_with_deps(&self.look, move |look: &SessionLook| {
+            let mut own_look = own_look;
+            let mut own_tokens = own_tokens;
+            own_look.set_if_modified(look.clone());
+            own_tokens.set_if_modified(motion(look));
+        });
+        rect().child(self.child.clone())
+    }
+}
+
 // ---- The clock ---------------------------------------------------------------------------------------------------------
 
 /// What the clock says.
@@ -167,6 +233,61 @@ pub struct ClockFace {
     pub time: String,
     /// "AM" or "PM" on a 12 hour clock.
     pub period: Option<String>,
+}
+
+impl ClockFace {
+    /// Whether the locale writes times on a 12 hour clock: whether 13:05 comes out without a 13 in it (`AuthTheme.qml:28`).
+    pub fn locale_is_twelve_hour() -> bool {
+        !Time::of_day(13, 5, 0)
+            .precision(TimePrecision::Minutes)
+            .hour_cycle(HourCycle::Locale)
+            .format()
+            .contains("13")
+    }
+
+    /// The face at `moment` on the system's clock: the date as `ddd d MMM`, the time as `HH:mm`, or on a 12 hour clock the hour
+    /// without a leading zero and the period beside it (`AuthClock.qml:13-21`).
+    pub fn at(moment: Moment, twelve_hour: bool) -> Self {
+        let civil = Zone::Local.civil(moment);
+        let date = Date::new(moment)
+            .part(DatePart::DayMonth)
+            .weekday()
+            .medium()
+            .format();
+        if !twelve_hour {
+            return Self {
+                date,
+                time: format!("{:02}:{:02}", civil.hour, civil.minute),
+                period: None,
+            };
+        }
+        let hour = match civil.hour % 12 {
+            0 => 12,
+            hour => hour,
+        };
+        // The period is what the locale writes around the digits of a 12 hour time: "PM", "pm", or a word in another language.
+        let written = Time::of_day(civil.hour, civil.minute, 0)
+            .precision(TimePrecision::Minutes)
+            .hour_cycle(HourCycle::Hours12)
+            .format();
+        let period: String = written
+            .chars()
+            .filter(|character| !character.is_ascii_digit() && *character != ':')
+            .collect::<String>()
+            .trim()
+            .to_owned();
+        Self {
+            date,
+            time: format!("{hour}:{:02}", civil.minute),
+            period: (!period.is_empty()).then_some(period),
+        }
+    }
+
+    /// How long until the clock's minute changes: the next time the face needs drawing.
+    pub fn until_next_minute(moment: Moment) -> Duration {
+        let into = moment.unix_seconds().rem_euclid(60) as u64;
+        Duration::from_secs(60 - into)
+    }
 }
 
 /// The date's style (`AuthClock.qml:341-345`): 20 px semibold.
@@ -197,7 +318,7 @@ pub struct SessionClock {
 impl Component for SessionClock {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let palette = SessionPalette::lock(&tokens);
+        let palette = use_session_palette(&tokens);
         let face = &self.face;
         let shadowed = !tokens.reduce_transparency;
         let date = CLOCK_DATE
@@ -295,7 +416,7 @@ impl SessionAvatar {
 impl Component for SessionAvatar {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let palette = SessionPalette::lock(&tokens);
+        let palette = use_session_palette(&tokens);
         let size = self.size;
         let letters = initials(&self.name);
         let (top, bottom) = monogram_colours(&self.name);
@@ -384,7 +505,7 @@ pub struct SessionLink {
 impl Component for SessionLink {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let palette = SessionPalette::lock(&tokens);
+        let palette = use_session_palette(&tokens);
         let mut hovering = use_state(|| false);
         let mut pressing = use_state(|| false);
         let a11y_id = use_a11y();
@@ -457,9 +578,9 @@ impl Component for SessionLink {
 /// The field's text style: 13 px (`Theme.fontSmall + 1`, `AuthCard.qml:205`).
 /// The blur of the wallpaper behind the field: `MultiEffect` with `blur: 1`, `blurMax: 48` and `blurMultiplier: 1.2`
 /// (`SessionGlass.qml:53-61`) is a Gaussian of about a third of 48 x 1.2 px.
-const FIELD_BLUR: f32 = 19.0;
+pub(super) const FIELD_BLUR: f32 = 19.0;
 /// The saturation the effect adds (`SessionGlass.qml:61`).
-const FIELD_SATURATION: f32 = 0.15;
+pub(super) const FIELD_SATURATION: f32 = 0.15;
 const FIELD_TEXT: TextStyle = TextStyle {
     size: TextSize::Sm,
     ..DESK_TEXT
@@ -471,7 +592,15 @@ pub fn session_field(view: FieldView, on_submit: impl Into<EventHandler<()>>) ->
     SessionField {
         view,
         on_submit: on_submit.into(),
+        focus: None,
     }
+}
+
+/// How a field that takes part in the keyboard focus is asked and heard.
+#[derive(PartialEq)]
+struct FieldFocus {
+    request: u32,
+    on_focus: EventHandler<bool>,
 }
 
 /// See [`session_field`].
@@ -479,12 +608,26 @@ pub fn session_field(view: FieldView, on_submit: impl Into<EventHandler<()>>) ->
 pub struct SessionField {
     view: FieldView,
     on_submit: EventHandler<()>,
+    focus: Option<FieldFocus>,
+}
+
+impl SessionField {
+    /// Makes the field a stop of the keyboard focus (Tab reaches it, and so does a press on it), as the login screen's is. Each
+    /// new `request` takes the focus to it, and `on_focus` hears when it gains or loses it. The lock's field is not one: the
+    /// lock's program keeps every key itself.
+    pub fn focusable(mut self, request: u32, on_focus: impl Into<EventHandler<bool>>) -> Self {
+        self.focus = Some(FieldFocus {
+            request,
+            on_focus: on_focus.into(),
+        });
+        self
+    }
 }
 
 impl Component for SessionField {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let palette = SessionPalette::lock(&tokens);
+        let palette = use_session_palette(&tokens);
         let view = &self.view;
         // A field that cannot take an answer is drawn at 0.55 (`AuthCard.qml:198-199`): every colour of it, so that what lies behind
         // it shows through as it does through a group at that opacity.
@@ -498,9 +641,38 @@ impl Component for SessionField {
         let mut pressing = use_state(|| false);
         let mut at = use_state(|| (0.0_f32, 0.0_f32));
         let press = use_press();
+        let a11y_id = use_a11y();
+        let held = use_focus(a11y_id);
+        let arrow_id = use_a11y();
+        let arrow_focus = use_focus(arrow_id);
+        let focusable = self.focus.is_some();
+        let request = self.focus.as_ref().map_or(0, |focus| focus.request);
+        use_side_effect_with_deps(
+            &(request, focusable),
+            move |&(_, focusable): &(u32, bool)| {
+                if focusable {
+                    a11y_id.request_focus();
+                }
+            },
+        );
+        let on_focus = self.focus.as_ref().map(|focus| focus.on_focus.clone());
+        use_side_effect_with_deps(
+            &(held().is_focused(), focusable),
+            move |&(held, focusable): &(bool, bool)| {
+                if focusable && let Some(on_focus) = &on_focus {
+                    on_focus.call(held);
+                }
+            },
+        );
+        // A field that takes part in the focus shows it only while the keyboard is on this output and the field has it.
+        let focused = if focusable {
+            view.focused && held().is_focused()
+        } else {
+            view.focused
+        };
 
         let motion = DeskMotion::Quick.duration(&tokens);
-        let focus_now = if view.focused { 1.0 } else { 0.0 };
+        let focus_now = if focused { 1.0 } else { 0.0 };
         let focus = use_tween_with(focus_now, focus_now, motion, Function::Linear);
         let outline = dim(mix_colour(
             palette.glass_outline,
@@ -511,7 +683,7 @@ impl Component for SessionField {
         // The caret blinks while the field has the keyboard and can take an answer. Under reduced motion it stands still.
         let phase = use_cycle(CARET_PERIOD_MS);
         let blink_on = tokens.reduced_motion || phase < 0.5;
-        let caret_shown = view.focused && view.enabled && blink_on;
+        let caret_shown = focused && view.enabled && blink_on;
 
         let shown = view.text.shown();
         let room = FIELD_WIDTH - FIELD_LEFT - FIELD_RIGHT;
@@ -546,11 +718,16 @@ impl Component for SessionField {
 
         let arrow = (!empty).then(|| {
             let on_submit = self.on_submit.clone();
+            let key_submit = self.on_submit.clone();
             let enabled = view.enabled;
-            rect()
+            let arrow_ring = focusable && arrow_focus() == Focus::Keyboard;
+            let disc = rect()
                 .a11y_role(AccessibilityRole::Button)
                 .a11y_alt(view.submit_label.clone())
-                .a11y_focusable(false)
+                .maybe(focusable, |arrow| {
+                    arrow.a11y_id(arrow_id).a11y_focusable(enabled)
+                })
+                .maybe(!focusable, |arrow| arrow.a11y_focusable(false))
                 .position(
                     Position::new_absolute()
                         .top((FIELD_HEIGHT - ARROW) / 2.0)
@@ -594,7 +771,18 @@ impl Component for SessionField {
                                 on_submit.call(());
                             }
                         })
-                })
+                        .on_key_down(move |event: Event<KeyboardEventData>| {
+                            if focusable && is_activation_key(&event.key) {
+                                event.stop_propagation();
+                                key_submit.call(());
+                            }
+                        })
+                });
+            if arrow_ring {
+                outlined_frame(disc, ARROW / 2.0, palette.link_ring, None)
+            } else {
+                disc
+            }
         });
 
         let surface = outlined_frame(
@@ -640,6 +828,12 @@ impl Component for SessionField {
             .component("SessionField")
             .a11y_role(AccessibilityRole::PasswordInput)
             .a11y_alt(view.prompt.clone())
+            .maybe(focusable, |field| {
+                field
+                    .a11y_id(a11y_id)
+                    .a11y_focusable(true)
+                    .on_pointer_down(move |_| a11y_id.request_focus())
+            })
             .width(Size::px(FIELD_WIDTH))
             .height(Size::px(FIELD_HEIGHT))
             .on_sized(move |event: Event<SizedEventData>| {
@@ -685,6 +879,11 @@ pub fn session_card(
         width: SESSION_CARD_WIDTH,
         on_submit: on_submit.into(),
         on_retry: on_retry.into(),
+        busy: None,
+        content: None,
+        interactive: true,
+        show_form: true,
+        field_focus: None,
     }
 }
 
@@ -695,6 +894,11 @@ pub struct SessionCard {
     width: f32,
     on_submit: EventHandler<()>,
     on_retry: EventHandler<()>,
+    busy: Option<bool>,
+    content: Option<Element>,
+    interactive: bool,
+    show_form: bool,
+    field_focus: Option<FieldFocus>,
 }
 
 impl SessionCard {
@@ -703,12 +907,48 @@ impl SessionCard {
         self.width = width.min(SESSION_CARD_WIDTH);
         self
     }
+
+    /// Shows the activity ring under the name while the program works (`AuthCard.busy`); `spinning` false keeps it still, as
+    /// a hidden screen must not draw a ring for ever (`AuthCard.spinning`).
+    pub fn busy(mut self, spinning: bool) -> Self {
+        self.busy = Some(spinning);
+        self
+    }
+
+    /// What sits under the status line: the startup progress, a button (`AuthCard.content`).
+    pub fn content(mut self, content: impl Into<Element>) -> Self {
+        self.content = Some(content.into());
+        self
+    }
+
+    /// Whether this card takes input. One that does not shows the picture, the name and what is in its content slot, with no
+    /// status line, field or link: the other outputs of a screen with several.
+    pub fn interactive(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
+        self
+    }
+
+    /// Whether the field and the link show (`AuthCard.showForm`): not while a launch shows its progress, and not before the
+    /// program has an account.
+    pub fn show_form(mut self, show_form: bool) -> Self {
+        self.show_form = show_form;
+        self
+    }
+
+    /// Makes the field a stop of the keyboard focus; see [`SessionField::focusable`].
+    pub fn field_focus(mut self, request: u32, on_focus: impl Into<EventHandler<bool>>) -> Self {
+        self.field_focus = Some(FieldFocus {
+            request,
+            on_focus: on_focus.into(),
+        });
+        self
+    }
 }
 
 impl Component for SessionCard {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let palette = SessionPalette::lock(&tokens);
+        let palette = use_session_palette(&tokens);
         let view = &self.view;
         let quick = DeskMotion::Quick.duration(&tokens);
 
@@ -755,25 +995,100 @@ impl Component for SessionCard {
                     .a11y_role(AccessibilityRole::Heading)
                     .child(name),
             )
-            .child(
+            .maybe_child(self.busy.map(session_spinner))
+            .maybe_child(self.interactive.then(|| {
                 rect()
                     .width(Size::fill())
                     .tw(&tokens, &[mt(STATUS_PULL)])
                     .opacity(pulse)
                     .a11y_role(AccessibilityRole::Label)
                     .a11y_alt(view.status.clone())
-                    .child(status),
-            )
-            .child(
-                rect()
-                    .tw(&tokens, &[mt(S1)])
-                    .offset_x(shake)
-                    .child(session_field(view.field.clone(), self.on_submit.clone())),
-            )
+                    .child(status)
+            }))
             .maybe_child(
-                view.retry.then(|| {
+                self.content
+                    .clone()
+                    .map(|content| rect().width(Size::fill()).child(content)),
+            )
+            .maybe_child((self.interactive && self.show_form).then(|| {
+                let mut field = session_field(view.field.clone(), self.on_submit.clone());
+                if let Some(focus) = &self.field_focus {
+                    field = field.focusable(focus.request, focus.on_focus.clone());
+                }
+                rect().tw(&tokens, &[mt(S1)]).offset_x(shake).child(field)
+            }))
+            .maybe_child(
+                (self.interactive && self.show_form && view.retry).then(|| {
                     session_link(crate::tr!("ui-session-try-again"), self.on_retry.clone())
                 }),
+            )
+    }
+}
+
+// ---- The activity ring -------------------------------------------------------------------------------------------------
+
+/// The ring's side and stroke (`AuthCard.qml:115-148`), and how long a turn takes.
+const SPINNER_SIZE: f32 = 20.0;
+const SPINNER_STROKE: f32 = 2.0;
+const SPINNER_RADIUS: f32 = 8.0;
+const SPINNER_SWEEP: f32 = 260.0;
+const SPINNER_TURN_MS: u64 = 900;
+
+/// An arc of `SPINNER_SWEEP` degrees from `start` degrees clockwise from twelve o'clock, as an SVG of the ring's box.
+fn ring_arc_svg(start: f32, colour: Color) -> String {
+    let at = |degrees: f32| {
+        let angle = degrees.to_radians();
+        (
+            SPINNER_SIZE / 2.0 + SPINNER_RADIUS * angle.sin(),
+            SPINNER_SIZE / 2.0 - SPINNER_RADIUS * angle.cos(),
+        )
+    };
+    let (x0, y0) = at(start);
+    let (x1, y1) = at(start + SPINNER_SWEEP);
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 {size} {size}\">\
+         <path d=\"M {x0:.3} {y0:.3} A {r} {r} 0 1 1 {x1:.3} {y1:.3}\" fill=\"none\" stroke=\"rgb({red},{green},{blue})\" \
+         stroke-opacity=\"{alpha}\" stroke-width=\"{stroke}\" stroke-linecap=\"round\"/></svg>",
+        size = SPINNER_SIZE,
+        r = SPINNER_RADIUS,
+        stroke = SPINNER_STROKE,
+        red = colour.r(),
+        green = colour.g(),
+        blue = colour.b(),
+        alpha = f32::from(colour.a()) / 255.0,
+    )
+}
+
+/// The ring that says the program is working (`AuthCard.qml:115-148`): 20 px, a 260 degree arc in the screen's ink that turns once
+/// in 900 ms. It stands still when `spinning` is false or motion is reduced.
+pub fn session_spinner(spinning: bool) -> SessionSpinner {
+    SessionSpinner { spinning }
+}
+
+/// See [`session_spinner`].
+#[derive(Clone, PartialEq)]
+pub struct SessionSpinner {
+    spinning: bool,
+}
+
+impl Component for SessionSpinner {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let palette = use_session_palette(&tokens);
+        let phase = use_cycle_while(SPINNER_TURN_MS, self.spinning && !tokens.reduced_motion);
+        // Quantised to a degree, so a turn is not a new picture on every tick of a clock that is faster than the screen.
+        let degrees = (phase * 360.0).round();
+        let svg = ring_arc_svg(degrees, palette.ink);
+        rect()
+            .component("SessionSpinner")
+            .a11y_role(AccessibilityRole::ProgressIndicator)
+            .a11y_alt("Working")
+            .width(Size::px(SPINNER_SIZE))
+            .height(Size::px(SPINNER_SIZE))
+            .child(
+                SvgViewer::new((svg.clone(), Bytes::from(svg)))
+                    .width(Size::px(SPINNER_SIZE))
+                    .height(Size::px(SPINNER_SIZE)),
             )
     }
 }
@@ -797,7 +1112,7 @@ pub struct SessionBackground {
 impl Component for SessionBackground {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let (top, bottom) = SessionPalette::tint(&tokens);
+        let (top, bottom) = use_session_tint(&tokens);
         let tint = gradient_fill(
             rect().width(Size::fill()).height(Size::fill()),
             LinearGradient::new()
@@ -823,6 +1138,132 @@ impl Component for SessionBackground {
                             .aspect_ratio(AspectRatio::Max)
                             .image_cover(ImageCover::Center),
                     )
+            }))
+    }
+}
+
+/// The size of the screen this component is in, for parts that lie in an overlay whose own size is not the screen's.
+#[derive(Clone, Copy)]
+struct ScreenSize(State<(f32, f32)>);
+
+/// The size of the [`SessionScreen`] this component is in, in logical px; zero where there is none.
+pub(super) fn use_screen_size() -> (f32, f32) {
+    use_try_consume::<ScreenSize>().map_or((0.0, 0.0), |state| *state.0.read())
+}
+
+/// The picture the screen shows, for the frosted surfaces over it to blur: provided by [`SessionScreen`].
+#[derive(Clone, Copy)]
+struct BackdropState(State<Option<FieldBackdrop>>);
+
+/// The picture behind the screen this component is in, when it has one and the look is not flat.
+pub(super) fn use_backdrop() -> Option<FieldBackdrop> {
+    use_try_consume::<BackdropState>().and_then(|state| state.0.read().clone())
+}
+
+/// The tint and the picture of a screen, and the way each gives way to the next: the old picture stays under the new one while
+/// that fades in, and the tint's two colours move to the new pair (`BackgroundView.qml:44-146`). With a fade of 0 ms the new
+/// one is there at once.
+#[derive(PartialEq)]
+struct SessionWallpaper {
+    picture: Option<PathBuf>,
+    size: (f32, f32),
+    zoom: f32,
+    scrim: f32,
+    tint: (Color, Color),
+    fade_ms: u64,
+}
+
+impl Component for SessionWallpaper {
+    fn render(&self) -> impl IntoElement {
+        let (width, height) = self.size;
+        // What shows under the picture that is fading in, and the tint it is moving from: the last that was fully there.
+        let mut under = use_state(|| None::<PathBuf>);
+        let mut tint_from = use_state(|| self.tint);
+        let picture_key = key_of(&format!("{:?}", self.picture));
+        let progress = use_run(picture_key, self.fade_ms);
+        let tint_key = key_of(&format!("{:?}", self.tint));
+        let tint_progress = use_run(tint_key, self.fade_ms);
+        use_side_effect_with_deps(
+            &(self.picture.clone(), progress >= 1.0),
+            move |(picture, done): &(Option<PathBuf>, bool)| {
+                if *done {
+                    under.set_if_modified(picture.clone());
+                }
+            },
+        );
+        use_side_effect_with_deps(
+            &(self.tint, tint_progress >= 1.0),
+            move |&(tint, done): &((Color, Color), bool)| {
+                if done {
+                    tint_from.set_if_modified(tint);
+                }
+            },
+        );
+        let (from_top, from_bottom) = tint_from();
+        let top = mix_colour(from_top, self.tint.0, tint_progress);
+        let bottom = mix_colour(from_bottom, self.tint.1, tint_progress);
+        let tint = gradient_fill(
+            rect().width(Size::fill()).height(Size::fill()),
+            LinearGradient::new()
+                .angle(0.0)
+                .stop(GradientStop::new(top, 0.0))
+                .stop(GradientStop::new(bottom, 100.0)),
+        );
+        let image = |path: &PathBuf, opacity: f32| {
+            rect()
+                .position(Position::new_absolute().top(0.0).left(0.0))
+                .width(Size::px(width))
+                .height(Size::px(height))
+                .opacity(opacity)
+                .child(
+                    ImageViewer::new(path.clone())
+                        .width(Size::px(width))
+                        .height(Size::px(height))
+                        .aspect_ratio(AspectRatio::Max)
+                        .image_cover(ImageCover::Center),
+                )
+        };
+        let fading = progress < 1.0;
+        let beneath = if fading {
+            under.read().clone().map(|path| {
+                image(
+                    &path,
+                    if self.picture.is_some() {
+                        1.0
+                    } else {
+                        1.0 - progress
+                    },
+                )
+            })
+        } else {
+            None
+        };
+        let above = self
+            .picture
+            .as_ref()
+            .map(|path| image(path, if fading { progress } else { 1.0 }));
+        let shown = self.picture.is_some() || (fading && beneath.is_some());
+        rect()
+            .width(Size::fill())
+            .height(Size::fill())
+            .child(tint)
+            .child(
+                rect()
+                    .position(Position::new_absolute().top(0.0).left(0.0))
+                    .width(Size::px(width))
+                    .height(Size::px(height))
+                    .scale(self.zoom)
+                    .maybe_child(beneath)
+                    .maybe_child(above),
+            )
+            .maybe_child(shown.then(|| {
+                rect()
+                    .layer(Layer::Relative(layers::LOCK_SCRIM))
+                    .position(Position::new_absolute().top(0.0).left(0.0))
+                    .width(Size::px(width))
+                    .height(Size::px(height))
+                    .opacity(self.scrim)
+                    .child(session_scrim())
             }))
     }
 }
@@ -884,6 +1325,16 @@ pub fn session_screen(
         overlay: None,
         on_submit: on_submit.into(),
         on_retry: on_retry.into(),
+        dimmed: false,
+        crossfade: false,
+        interactive: true,
+        busy: None,
+        show_form: true,
+        content: None,
+        corner_leading: Vec::new(),
+        corner_trailing: Vec::new(),
+        gesture: None,
+        field_focus: None,
     }
 }
 
@@ -895,9 +1346,85 @@ pub struct SessionScreen {
     overlay: Option<Element>,
     on_submit: EventHandler<()>,
     on_retry: EventHandler<()>,
+    dimmed: bool,
+    crossfade: bool,
+    interactive: bool,
+    busy: Option<bool>,
+    show_form: bool,
+    content: Option<Element>,
+    corner_leading: Vec<Element>,
+    corner_trailing: Vec<Element>,
+    gesture: Option<Element>,
+    field_focus: Option<FieldFocus>,
 }
 
 impl SessionScreen {
+    /// Fades the clock and the card back (to 0.25 and 0.15) while a panel is open over them (`AuthScreen.dimmed`).
+    pub fn dimmed(mut self, dimmed: bool) -> Self {
+        self.dimmed = dimmed;
+        self
+    }
+
+    /// Cross-fades from one wallpaper, and from one tint, to the next over 320 ms (`AuthScreen.crossfade`). The lock has one
+    /// picture for its whole life and appears without a fade.
+    pub fn crossfade(mut self, crossfade: bool) -> Self {
+        self.crossfade = crossfade;
+        self
+    }
+
+    /// Whether this output takes input. One that does not shows the picture, the clock, the avatar and the name, and no
+    /// status line, field or corner (`AuthScreen.interactive`).
+    pub fn interactive(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
+        self
+    }
+
+    /// The activity ring under the name; see [`SessionCard::busy`].
+    pub fn busy(mut self, spinning: bool) -> Self {
+        self.busy = Some(spinning);
+        self
+    }
+
+    /// Whether the field and the link show; see [`SessionCard::show_form`].
+    pub fn show_form(mut self, show_form: bool) -> Self {
+        self.show_form = show_form;
+        self
+    }
+
+    /// What goes in the card under the status line (`AuthScreen.cardContent`).
+    pub fn card_content(mut self, content: impl Into<Element>) -> Self {
+        self.content = Some(content.into());
+        self
+    }
+
+    /// The row of controls in the bottom left corner, 20 px from the edges, 4 px apart (`AuthScreen.cornerLeadingContent`).
+    pub fn corner_leading(mut self, controls: Vec<Element>) -> Self {
+        self.corner_leading = controls;
+        self
+    }
+
+    /// The row of controls in the bottom right corner (`AuthScreen.cornerContent`).
+    pub fn corner_trailing(mut self, controls: Vec<Element>) -> Self {
+        self.corner_trailing = controls;
+        self
+    }
+
+    /// An area along the bottom edge that takes a gesture. It is drawn under the corner rows, so what it does not cover with
+    /// its own controls leaves a press on a corner button to the button.
+    pub fn gesture(mut self, area: impl Into<Element>) -> Self {
+        self.gesture = Some(area.into());
+        self
+    }
+
+    /// Makes the field a stop of the keyboard focus; see [`SessionField::focusable`].
+    pub fn field_focus(mut self, request: u32, on_focus: impl Into<EventHandler<bool>>) -> Self {
+        self.field_focus = Some(FieldFocus {
+            request,
+            on_focus: on_focus.into(),
+        });
+        self
+    }
+
     /// The bar across the top (z 20). It fades with the other controls.
     pub fn top(mut self, bar: impl Into<Element>) -> Self {
         self.top = Some(bar.into());
@@ -916,6 +1443,7 @@ impl Component for SessionScreen {
         let tokens = use_tokens();
         // The screen is as large as the surface it is in, whatever the compositor made it, and follows it when it changes.
         let mut size = use_state(|| (0.0_f32, 0.0_f32));
+        use_provide_context(|| ScreenSize(size));
         let (width, height) = size();
         let leaving = self.view.leaving;
         let enter = DeskMotion::SessionEnter.duration(&tokens);
@@ -934,6 +1462,27 @@ impl Component for SessionScreen {
         let fade = use_tween_with(
             0.0,
             if showing { 1.0 } else { 0.0 },
+            motion,
+            Function::Linear,
+        );
+        // The clock and the card go back behind a panel (`AuthScreen.qml:126, 166`).
+        let clock_fade = use_tween_with(
+            0.0,
+            match (showing, self.dimmed) {
+                (false, _) => 0.0,
+                (true, true) => 0.25,
+                (true, false) => 1.0,
+            },
+            motion,
+            Function::Linear,
+        );
+        let card_fade = use_tween_with(
+            0.0,
+            match (showing, self.dimmed) {
+                (false, _) => 0.0,
+                (true, true) => 0.15,
+                (true, false) => 1.0,
+            },
             motion,
             Function::Linear,
         );
@@ -976,42 +1525,40 @@ impl Component for SessionScreen {
         );
         let scrim = use_tween_with(1.0, if leaving { 0.0 } else { 1.0 }, exit, Function::Linear);
 
-        let (tint_top, tint_bottom) = SessionPalette::tint(&tokens);
+        let tint = use_session_tint(&tokens);
+        // What frosted surfaces over this screen blur: the picture, placed as the screen draws it.
+        let backdrop_now = self
+            .view
+            .wallpaper
+            .clone()
+            .filter(|_| !tokens.reduce_transparency)
+            .map(|picture| FieldBackdrop {
+                picture,
+                screen: (width, height),
+            });
+        let backdrop = use_hook(|| State::create(backdrop_now.clone()));
+        use_provide_context(|| BackdropState(backdrop));
+        use_side_effect_with_deps(&backdrop_now, move |now: &Option<FieldBackdrop>| {
+            let mut backdrop = backdrop;
+            backdrop.set_if_modified(now.clone());
+        });
         let background = rect()
             .position(Position::new_absolute().top(0.0).left(0.0))
             .width(Size::px(width))
             .height(Size::px(height))
             .tw(&tokens, &[clip()])
-            .child(gradient_fill(
-                rect().width(Size::fill()).height(Size::fill()),
-                LinearGradient::new()
-                    .angle(0.0)
-                    .stop(GradientStop::new(tint_top, 0.0))
-                    .stop(GradientStop::new(tint_bottom, 100.0)),
-            ))
-            .maybe_child(self.view.wallpaper.as_ref().map(|path| {
-                rect()
-                    .position(Position::new_absolute().top(0.0).left(0.0))
-                    .width(Size::px(width))
-                    .height(Size::px(height))
-                    .scale(zoom)
-                    .child(
-                        ImageViewer::new(path.clone())
-                            .width(Size::px(width))
-                            .height(Size::px(height))
-                            .aspect_ratio(AspectRatio::Max)
-                            .image_cover(ImageCover::Center),
-                    )
-            }))
-            .maybe_child(self.view.wallpaper.as_ref().map(|_| {
-                rect()
-                    .layer(Layer::Relative(layers::LOCK_SCRIM))
-                    .position(Position::new_absolute().top(0.0).left(0.0))
-                    .width(Size::px(width))
-                    .height(Size::px(height))
-                    .opacity(scrim)
-                    .child(session_scrim())
-            }));
+            .child(SessionWallpaper {
+                picture: self.view.wallpaper.clone(),
+                size: (width, height),
+                zoom,
+                scrim,
+                tint,
+                fade_ms: if self.crossfade {
+                    DeskMotion::SessionFade.duration(&tokens)
+                } else {
+                    0
+                },
+            });
 
         let clock_top = (height * 0.08).round();
         let clock = rect()
@@ -1019,7 +1566,7 @@ impl Component for SessionScreen {
             .position(Position::new_absolute().top(clock_top).left(0.0))
             .width(Size::px(width))
             .tw(&tokens, &[flex_col(), items(Align::Center)])
-            .opacity(fade)
+            .opacity(clock_fade)
             .offset_y(clock_shift)
             .child(session_clock(self.view.clock.clone()));
 
@@ -1036,13 +1583,43 @@ impl Component for SessionScreen {
                     .bottom((height * 0.10).round())
                     .left(((width - card_width) / 2.0).max(0.0)),
             )
-            .opacity(fade)
+            .opacity(card_fade)
             .offset_y(card_shift)
             .scale(card_scale)
-            .child(
-                session_card(card_view, self.on_submit.clone(), self.on_retry.clone())
-                    .width(card_width),
-            );
+            .child({
+                let mut card =
+                    session_card(card_view, self.on_submit.clone(), self.on_retry.clone())
+                        .width(card_width)
+                        .interactive(self.interactive)
+                        .show_form(self.show_form);
+                if let Some(spinning) = self.busy {
+                    card = card.busy(spinning);
+                }
+                if let Some(content) = &self.content {
+                    card = card.content(content.clone());
+                }
+                if let Some(focus) = &self.field_focus {
+                    card = card.field_focus(focus.request, focus.on_focus.clone());
+                }
+                card
+            });
+
+        // The rows of controls in the corners: 20 px in, 4 px apart, fading in with the other controls.
+        let corner = |controls: &Vec<Element>, trailing: bool| {
+            (self.interactive && !controls.is_empty()).then(|| {
+                let place = Position::new_absolute().bottom(20.0);
+                rect()
+                    .layer(Layer::Relative(layers::LOCK_CONTENT))
+                    .position(if trailing {
+                        place.right(20.0)
+                    } else {
+                        place.left(20.0)
+                    })
+                    .opacity(fade)
+                    .tw(&tokens, &[flex_row(), items(Align::Center), gap(S1)])
+                    .children(controls.clone())
+            })
+        };
 
         rect()
             .component("SessionScreen")
@@ -1055,6 +1632,20 @@ impl Component for SessionScreen {
             .child(background)
             .child(clock)
             .child(card)
+            .maybe_child(
+                self.gesture
+                    .clone()
+                    .filter(|_| self.interactive)
+                    .map(|area| {
+                        rect()
+                            .layer(Layer::Relative(layers::LOCK_CONTENT))
+                            .position(Position::new_absolute().bottom(0.0).left(0.0))
+                            .width(Size::px(width))
+                            .child(area)
+                    }),
+            )
+            .maybe_child(corner(&self.corner_leading, false))
+            .maybe_child(corner(&self.corner_trailing, true))
             .maybe_child(self.top.clone().map(|bar| {
                 rect()
                     .layer(Layer::Relative(layers::LOCK_BAR))

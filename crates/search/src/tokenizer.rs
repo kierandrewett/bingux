@@ -295,7 +295,9 @@ mod tests {
             .collect();
         assert_eq!(
             t,
-            ["foo", "bar", "snake", "case", "http", "server", "ipv4", "802", "1x"]
+            [
+                "foo", "bar", "snake", "case", "http", "server", "ipv4", "802", "1x"
+            ]
         );
     }
 

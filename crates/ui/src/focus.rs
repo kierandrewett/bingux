@@ -24,6 +24,8 @@
 #[cfg(all(test, feature = "testing"))]
 mod autofocus_tests;
 #[cfg(all(test, feature = "testing"))]
+mod hand_off_tests;
+#[cfg(all(test, feature = "testing"))]
 mod modality_tests;
 pub mod owner;
 #[cfg(all(test, feature = "testing"))]
@@ -249,6 +251,74 @@ pub fn text_entry_focused() -> bool {
             | accesskit::Role::MultilineTextInput
             | accesskit::Role::SearchInput
     )
+}
+
+/// The accessible name of the control the keyboard is on, or `None` when the keyboard did not put focus anywhere (nothing is
+/// focused, or the last thing the user did was click or touch): Qt's `visualFocus`. A control that is about to go (a page that is
+/// opening) reads it to hand the keyboard on.
+pub fn keyboard_focus_label() -> Option<String> {
+    let window = Platform::get().current_window();
+    if *window.navigation_mode.peek() != NavigationMode::Keyboard {
+        return None;
+    }
+    let node = window.focused_accessibility_node.peek();
+    if node.role() == accesskit::Role::Window {
+        return None;
+    }
+    node.label().map(str::to_owned)
+}
+
+/// The accessible name of the control that is to take keyboard focus when it appears: a page that opened from the keyboard hands
+/// it to its back button, and the overview hands it back to the control that opened the page (`ControlCentre.qml:89-123`).
+///
+/// A tree provides one with [`provide_focus_hand_off`] and sets it with [`FocusHandOff::to`]; a control that has an accessible
+/// name asks [`use_takes_hand_off`] when it is made and, if the name is the one waiting, takes focus with the ring. The name is
+/// used up by the first control that takes it, and one nobody takes within [`HAND_OFF_MS`] is dropped.
+#[derive(Clone, Copy)]
+pub struct FocusHandOff(State<Option<String>>);
+
+/// How long a name waits for the control that is to take it.
+pub const HAND_OFF_MS: u64 = 1000;
+
+/// Provides a [`FocusHandOff`] to the tree below.
+pub fn provide_focus_hand_off() -> FocusHandOff {
+    use_hook(|| {
+        let hand_off = FocusHandOff(State::create(None));
+        provide_context(hand_off);
+        hand_off
+    })
+}
+
+impl FocusHandOff {
+    /// The control called `label` takes keyboard focus when it is made next, within [`HAND_OFF_MS`].
+    pub fn to(mut self, label: impl Into<String>) {
+        let label = label.into();
+        self.0.set(Some(label.clone()));
+        spawn(async move {
+            timer(std::time::Duration::from_millis(HAND_OFF_MS)).await;
+            let mut waiting = self.0;
+            if waiting.peek().as_deref() == Some(label.as_str()) {
+                waiting.set(None);
+            }
+        });
+    }
+
+    fn take(mut self, label: &str) -> bool {
+        let waiting = self.0.peek().as_deref() == Some(label);
+        if waiting {
+            self.0.set(None);
+        }
+        waiting
+    }
+}
+
+/// Whether the control called `label`, being made now, is the one a [`FocusHandOff`] waits for. Call it once, in `render`, and
+/// give the result to `a11y_auto_focus`. It is true for one control at most, only when the control is made: a control that is
+/// already there never takes focus by this.
+#[track_caller]
+pub fn use_takes_hand_off(label: &str) -> bool {
+    let hand_off = try_consume_context::<FocusHandOff>();
+    use_hook(|| hand_off.is_some_and(|hand_off| hand_off.take(label)))
 }
 
 impl FocusCore {
@@ -901,7 +971,7 @@ mod tab_tests {
 
     /// The editor's focusable surface, outside the dialog's trap. A dialog's
     /// result callback focuses it, as the editor does after a file is chosen.
-    const EDITOR: AccessibilityId = AccessibilityId(0x0ED1_70);
+    const EDITOR: AccessibilityId = AccessibilityId(0x000E_D170);
 
     /// Root for the result test: it provides the tokens the window host reads.
     #[derive(PartialEq)]

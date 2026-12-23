@@ -8,7 +8,10 @@ pub enum Error {
     Schema(String),
     /// The request is malformed or asks for something unsupported.
     /// `kind` is the OpenSearch error type, `reason` a sentence.
-    Request { kind: &'static str, reason: String },
+    Request {
+        kind: &'static str,
+        reason: String,
+    },
     /// An upsert would pass a configured limit. Nothing was changed.
     LimitExceeded(String),
     /// The index named does not exist (or is not visible to the caller).

@@ -245,11 +245,19 @@ fn main_page(
     let mut links = Group::new(None::<String>);
     let mut any_link = false;
     if link::is_openable(&info.website) {
-        links = links.row(link_row(crate::tr!("ui-about-website"), &info.website, overlays));
+        links = links.row(link_row(
+            crate::tr!("ui-about-website"),
+            &info.website,
+            overlays,
+        ));
         any_link = true;
     }
     if link::is_openable(&info.issues) {
-        links = links.row(link_row(crate::tr!("ui-about-report-issue"), &info.issues, overlays));
+        links = links.row(link_row(
+            crate::tr!("ui-about-report-issue"),
+            &info.issues,
+            overlays,
+        ));
         any_link = true;
     }
     if any_link {
@@ -299,13 +307,12 @@ fn main_page(
         rect()
             .tw(tokens, &[flex_row(), justify(Align::Center), w_full()])
             .child(
-                action_button(
-                    crate::tr!("ui-error-copy-details"),
-                    move |_| match freya::clipboard::Clipboard::set(text.clone()) {
+                action_button(crate::tr!("ui-error-copy-details"), move |_| {
+                    match freya::clipboard::Clipboard::set(text.clone()) {
                         Ok(()) => overlays.toast(crate::tr!("ui-error-details-copied")),
                         Err(_) => overlays.toast(crate::tr!("ui-error-details-not-copied")),
-                    },
-                )
+                    }
+                })
                 .icon(Icon::EditCopy),
             )
             .into(),
@@ -349,7 +356,10 @@ fn licence_page(tokens: &Tokens, info: &AppInfo) -> Vec<Element> {
 fn credits_page(info: &AppInfo) -> Vec<Element> {
     let mut elements: Vec<Element> = Vec::new();
     if info.authors.is_empty() {
-        elements.push(caption(crate::tr!("ui-about-no-authors", app = info.name.as_str())));
+        elements.push(caption(crate::tr!(
+            "ui-about-no-authors",
+            app = info.name.as_str()
+        )));
     } else {
         let mut authors = Group::new(Some(crate::tr!("ui-about-written-by")));
         for author in &info.authors {
@@ -415,7 +425,10 @@ fn legal_page(tokens: &Tokens, info: &AppInfo, legal: Option<Legal>) -> Vec<Elem
         ));
     }
     if let Some(path) = legal.path {
-        elements.push(caption(crate::tr!("ui-about-licence-files", path = path.as_str())));
+        elements.push(caption(crate::tr!(
+            "ui-about-licence-files",
+            path = path.as_str()
+        )));
     }
     elements
 }

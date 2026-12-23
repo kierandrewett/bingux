@@ -84,3 +84,32 @@ def test_only_lines_after_the_cursor_are_read(tmp_path: Path):
     with log.open("a") as handle:
         handle.write(" ERROR new\n")
     assert [f.line for f in logs.scan_logs({"s.log": log}, cursor).errors] == [" ERROR new"]
+
+
+SLEEPING = (
+    "WARN   compositor/core         shell: slow callback (wall time over 100 ms; the compositor strikes one at 2000 ms): "
+    "wall_us=2084777 cpu_us=2934 runnable_wait_us=69 asleep_us={asleep} pump_us=2084775 arm_us=1 prepare_us=0  "
+    'generation=28 plugin="top-bar"'
+)
+
+
+def test_a_callback_asleep_for_over_a_tenth_of_a_second_fails():
+    finding = logs.classify(SLEEPING.format(asleep=2081773), "gnoblin.log")
+    assert finding.kind == "error"
+    assert "asleep for 2082 ms" in finding.reason
+    assert logs.classify(SLEEPING.format(asleep=100001), "gnoblin.log").kind == "error"
+
+
+def test_a_callback_that_only_waited_for_a_cpu_or_slept_briefly_does_not():
+    assert logs.classify(SLEEPING.format(asleep=100000), "gnoblin.log") is None
+    assert logs.classify(SLEEPING.format(asleep=155), "gnoblin.log") is None
+    busy = SLEEPING.replace("cpu_us=2934", "cpu_us=99861").replace("runnable_wait_us=69", "runnable_wait_us=2000000")
+    assert logs.classify(busy.format(asleep=9), "gnoblin.log") is None
+
+
+def test_a_named_callback_line_is_read_too(tmp_path: Path):
+    named = SLEEPING.replace("shell: slow callback (", "shell: slow callback emit (")
+    log = tmp_path / "gnoblin.log"
+    log.write_text(named.format(asleep=250000) + "\n")
+    with pytest.raises(AssertionError, match=r"1 error line\(s\)[\s\S]*asleep for 250 ms"):
+        logs.scan_logs({"gnoblin.log": log}).assert_clean()

@@ -26,9 +26,12 @@ fn main() {
     }
 
     // `freya = { version = "0.5.0-rc.10", ... }`
-    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("Cargo.toml");
+    let manifest =
+        PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("Cargo.toml");
     if let Ok(text) = fs::read_to_string(manifest)
-        && let Some(line) = text.lines().find(|line| line.trim_start().starts_with("freya = "))
+        && let Some(line) = text
+            .lines()
+            .find(|line| line.trim_start().starts_with("freya = "))
         && let Some(start) = line.find("version = \"")
     {
         let rest = &line[start + "version = \"".len()..];

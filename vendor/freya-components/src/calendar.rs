@@ -1,17 +1,6 @@
-use chrono::{
-    Datelike,
-    Duration,
-    Local,
-    Months,
-    NaiveDate,
-    Weekday,
-};
+use chrono::{Datelike, Duration, Local, Months, NaiveDate, Weekday};
 use freya_core::prelude::*;
-use torin::{
-    content::Content,
-    node::Node,
-    size::Size,
-};
+use torin::{content::Content, node::Node, size::Size};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeekStart {

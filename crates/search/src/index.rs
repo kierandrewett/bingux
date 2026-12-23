@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::{Mutex, RwLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
 
 use crate::bitmap::Bitmap;
 use crate::document::{Document, Map, Value, for_each_value, leaf_text};
@@ -157,7 +157,11 @@ impl Inner {
             live_count: 0,
             field_len: Vec::new(),
             field_len_sum: vec![0; schema.searchable.len()],
-            facets: schema.filterable.iter().map(|_| FacetField::default()).collect(),
+            facets: schema
+                .filterable
+                .iter()
+                .map(|_| FacetField::default())
+                .collect(),
             columns: schema.sortable.iter().map(|_| Vec::new()).collect(),
             dead: 0,
             source_bytes: 0,
@@ -180,7 +184,9 @@ impl Inner {
         for f in 0..nf {
             self.field_len_sum[f] -= u64::from(self.field_len[d * nf + f]);
         }
-        self.approx_bytes = self.approx_bytes.saturating_sub(self.docs[d].source.len() + 120);
+        self.approx_bytes = self
+            .approx_bytes
+            .saturating_sub(self.docs[d].source.len() + 120);
         self.source_bytes -= self.docs[d].source.len();
         self.docs[d].source = Box::new([]);
     }
@@ -311,7 +317,11 @@ impl Index {
     fn changed(&self) {
         self.updated.store(unix_now(), Ordering::Release);
         let g = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let hook = self.on_change.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let hook = self
+            .on_change
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if let Some(hook) = hook {
             hook(g);
         }
@@ -478,11 +488,16 @@ impl Index {
             }
             match v {
                 FacetVal::Str(folded, label) => {
-                    let list = ff.strings.entry(folded.clone().into_boxed_str()).or_default();
+                    let list = ff
+                        .strings
+                        .entry(folded.clone().into_boxed_str())
+                        .or_default();
                     if list.last() != Some(&did) {
                         list.push(did);
                     }
-                    ff.labels.entry(folded.into_boxed_str()).or_insert(label.into_boxed_str());
+                    ff.labels
+                        .entry(folded.into_boxed_str())
+                        .or_insert(label.into_boxed_str());
                 }
                 FacetVal::Num(x) => {
                     let list = ff.numbers.entry(num_key(x)).or_default();
@@ -521,7 +536,9 @@ impl Index {
                         self.name, self.limits.max_documents
                     )));
                 }
-                if inner.approx_bytes + p.source.len() + p.terms.len() * 24 > self.limits.max_index_bytes {
+                if inner.approx_bytes + p.source.len() + p.terms.len() * 24
+                    > self.limits.max_index_bytes
+                {
                     pending.clear();
                     return Err(Error::LimitExceeded(format!(
                         "index `{}` would pass {} bytes",
@@ -648,7 +665,11 @@ impl Index {
         let mut bytes = 0usize;
         bytes += inner.terms.len() * 56;
         bytes += inner.terms.keys().map(|k| k.len()).sum::<usize>();
-        bytes += inner.postings.iter().map(|p| 72 + p.heap_bytes()).sum::<usize>();
+        bytes += inner
+            .postings
+            .iter()
+            .map(|p| 72 + p.heap_bytes())
+            .sum::<usize>();
         bytes += inner.source_bytes;
         bytes += inner.docs.len() * (16 + 8 + 8 + 48);
         bytes += inner.docs.iter().map(|d| d.id.len()).sum::<usize>();
@@ -656,10 +677,22 @@ impl Index {
         bytes += inner.live.heap_bytes();
         for f in &inner.facets {
             bytes += f.exists.capacity() * 4;
-            bytes += f.strings.values().map(|v| 56 + v.capacity() * 4).sum::<usize>();
-            bytes += f.numbers.values().map(|v| 48 + v.capacity() * 4).sum::<usize>();
+            bytes += f
+                .strings
+                .values()
+                .map(|v| 56 + v.capacity() * 4)
+                .sum::<usize>();
+            bytes += f
+                .numbers
+                .values()
+                .map(|v| 48 + v.capacity() * 4)
+                .sum::<usize>();
         }
-        bytes += inner.columns.iter().map(|c| c.capacity() * 24).sum::<usize>();
+        bytes += inner
+            .columns
+            .iter()
+            .map(|c| c.capacity() * 24)
+            .sum::<usize>();
         bytes
     }
 
@@ -699,7 +732,10 @@ impl Index {
         let old_cols = std::mem::take(&mut inner.columns);
         let mut docs = Vec::with_capacity(next as usize);
         let mut field_len = Vec::with_capacity(next as usize * nf);
-        let mut cols: Vec<Vec<SortVal>> = old_cols.iter().map(|_| Vec::with_capacity(next as usize)).collect();
+        let mut cols: Vec<Vec<SortVal>> = old_cols
+            .iter()
+            .map(|_| Vec::with_capacity(next as usize))
+            .collect();
         let mut old_cols = old_cols;
         for (d, slot) in old_docs.into_iter().enumerate() {
             if remap[d] == u32::MAX {
@@ -786,7 +822,11 @@ impl Index {
         inner.ext = ext;
         inner.dead = 0;
         inner.approx_bytes = inner.source_bytes
-            + inner.postings.iter().map(|p| p.docs.len() * 24).sum::<usize>()
+            + inner
+                .postings
+                .iter()
+                .map(|p| p.docs.len() * 24)
+                .sum::<usize>()
             + inner.docs.len() * 120;
     }
 
@@ -852,7 +892,9 @@ impl Index {
             Filter::In(field, lits) => {
                 let mut out = Bitmap::new(n);
                 for lit in lits {
-                    out.or_with(&self.eval_filter_raw(inner, &Filter::Eq(field.clone(), lit.clone()))?);
+                    out.or_with(
+                        &self.eval_filter_raw(inner, &Filter::Eq(field.clone(), lit.clone()))?,
+                    );
                 }
                 out
             }

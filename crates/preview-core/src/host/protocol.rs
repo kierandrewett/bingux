@@ -102,18 +102,28 @@ pub struct Word {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     // ---- viewer to host ----
-    Hello { version: u8 },
+    Hello {
+        version: u8,
+    },
     /// Open the media on the first descriptor, and a subtitle file on the
     /// second when `subtitle_file` is set. Frames come at most `max_w` by
     /// `max_h`.
-    OpenMedia { want_video: bool, max_w: u32, max_h: u32, autoplay: bool, subtitle_file: bool },
+    OpenMedia {
+        want_video: bool,
+        max_w: u32,
+        max_h: u32,
+        autoplay: bool,
+        subtitle_file: bool,
+    },
     /// Open the document on the first descriptor.
     OpenDocument,
     /// Decode the picture on the first descriptor. `raw` says it is a camera
     /// file: the host shows the largest preview it carries. The answer is
     /// `Opened` (kind `Image`, the size in `video_w` and `video_h` after any
     /// turn the file asks for), then pixels for each `RenderPage`.
-    OpenImage { raw: bool },
+    OpenImage {
+        raw: bool,
+    },
     /// The document's outline, as `OutlineIs` messages.
     Outline,
     Play,
@@ -122,26 +132,56 @@ pub enum Message {
     /// the host snaps to the nearest keyframe (fast, for dragging a bar). The
     /// host answers with a `Position` carrying this request's id once the
     /// move is done.
-    Seek { ns: u64, accurate: bool },
+    Seek {
+        ns: u64,
+        accurate: bool,
+    },
     /// Volume in thousandths: 1000 is full.
-    SetVolume { permille: u32 },
-    SetMute { muted: bool },
+    SetVolume {
+        permille: u32,
+    },
+    SetMute {
+        muted: bool,
+    },
     /// Speed in thousandths: 1000 is normal.
-    SetRate { permille: u32 },
-    SetSize { max_w: u32, max_h: u32 },
+    SetRate {
+        permille: u32,
+    },
+    SetSize {
+        max_w: u32,
+        max_h: u32,
+    },
     /// Show subtitle track `index`, or none (`-1`).
-    SetSubtitle { index: i32 },
+    SetSubtitle {
+        index: i32,
+    },
     /// The viewer has copied the frame in `slot`; the host may write it again.
-    FrameDone { slot: u8 },
-    RenderPage { page: u32, scale_milli: u32, max_w: u32, max_h: u32 },
-    PageText { page: u32 },
-    Search { query: String },
+    FrameDone {
+        slot: u8,
+    },
+    RenderPage {
+        page: u32,
+        scale_milli: u32,
+        max_w: u32,
+        max_h: u32,
+    },
+    PageText {
+        page: u32,
+    },
+    Search {
+        query: String,
+    },
     /// Stop work for the request `target`.
-    Cancel { target: u32 },
+    Cancel {
+        target: u32,
+    },
     Close,
 
     // ---- host to viewer ----
-    Ready { version: u8, features: u32 },
+    Ready {
+        version: u8,
+        features: u32,
+    },
     Opened {
         kind: OpenedKind,
         duration_ns: u64,
@@ -154,25 +194,69 @@ pub enum Message {
     },
     /// A frame is in `slot`; the first use of a slot carries its memory
     /// (`size` bytes, RGBA, opaque) as a descriptor.
-    FrameReady { slot: u8, width: u32, height: u32, stride: u32, size: u32, pts_ns: u64 },
+    FrameReady {
+        slot: u8,
+        width: u32,
+        height: u32,
+        stride: u32,
+        size: u32,
+        pts_ns: u64,
+    },
     /// A page is rendered into the descriptor that came with this message.
-    PageReady { page: u32, width: u32, height: u32, stride: u32, size: u32 },
-    State { playing: bool, buffering: u8, ended: bool },
-    Position { position_ns: u64, buffered_ns: u64 },
-    Tracks { audio: Vec<String>, subtitles: Vec<String> },
+    PageReady {
+        page: u32,
+        width: u32,
+        height: u32,
+        stride: u32,
+        size: u32,
+    },
+    State {
+        playing: bool,
+        buffering: u8,
+        ended: bool,
+    },
+    Position {
+        position_ns: u64,
+        buffered_ns: u64,
+    },
+    Tracks {
+        audio: Vec<String>,
+        subtitles: Vec<String>,
+    },
     /// A subtitle to show until `until_ns`; empty text clears it.
-    Cue { text: String, until_ns: u64 },
+    Cue {
+        text: String,
+        until_ns: u64,
+    },
     /// Words of a page; `more` says another message follows.
-    PageTextIs { page: u32, words: Vec<Word>, more: bool },
-    SearchHit { page: u32, rects: Vec<Rect> },
+    PageTextIs {
+        page: u32,
+        words: Vec<Word>,
+        more: bool,
+    },
+    SearchHit {
+        page: u32,
+        rects: Vec<Rect>,
+    },
     /// The size of pages `first..` in thousandths of a point, sent after
     /// `Opened` until every page is listed.
-    PageSizes { first: u32, sizes: Vec<(u32, u32)> },
+    PageSizes {
+        first: u32,
+        sizes: Vec<(u32, u32)>,
+    },
     /// A search finished: `hits` words matched over all pages.
-    SearchDone { hits: u32 },
+    SearchDone {
+        hits: u32,
+    },
     /// Entries of the outline; `more` says another message follows.
-    OutlineIs { entries: Vec<OutlineEntry>, more: bool },
-    Error { code: ErrorCode, message: String },
+    OutlineIs {
+        entries: Vec<OutlineEntry>,
+        more: bool,
+    },
+    Error {
+        code: ErrorCode,
+        message: String,
+    },
 }
 
 /// Why bytes are not a message.
@@ -192,7 +276,9 @@ impl fmt::Display for ProtocolError {
             ProtocolError::TooLong => f.write_str("message too long"),
             ProtocolError::Truncated => f.write_str("message cut short"),
             ProtocolError::UnknownTag(tag) => write!(f, "unknown message {tag}"),
-            ProtocolError::UnknownVersion(version) => write!(f, "unknown protocol version {version}"),
+            ProtocolError::UnknownVersion(version) => {
+                write!(f, "unknown protocol version {version}")
+            }
             ProtocolError::BadValue => f.write_str("a value out of range"),
             ProtocolError::BadText => f.write_str("text that is not UTF-8"),
         }
@@ -304,16 +390,32 @@ impl<'a> Reader<'a> {
         }
     }
     fn u16(&mut self) -> Result<u16, ProtocolError> {
-        Ok(u16::from_le_bytes(self.take(2)?.try_into().map_err(|_| ProtocolError::Truncated)?))
+        Ok(u16::from_le_bytes(
+            self.take(2)?
+                .try_into()
+                .map_err(|_| ProtocolError::Truncated)?,
+        ))
     }
     fn u32(&mut self) -> Result<u32, ProtocolError> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().map_err(|_| ProtocolError::Truncated)?))
+        Ok(u32::from_le_bytes(
+            self.take(4)?
+                .try_into()
+                .map_err(|_| ProtocolError::Truncated)?,
+        ))
     }
     fn i32(&mut self) -> Result<i32, ProtocolError> {
-        Ok(i32::from_le_bytes(self.take(4)?.try_into().map_err(|_| ProtocolError::Truncated)?))
+        Ok(i32::from_le_bytes(
+            self.take(4)?
+                .try_into()
+                .map_err(|_| ProtocolError::Truncated)?,
+        ))
     }
     fn u64(&mut self) -> Result<u64, ProtocolError> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().map_err(|_| ProtocolError::Truncated)?))
+        Ok(u64::from_le_bytes(
+            self.take(8)?
+                .try_into()
+                .map_err(|_| ProtocolError::Truncated)?,
+        ))
     }
     fn str(&mut self) -> Result<String, ProtocolError> {
         let length = self.u16()? as usize;
@@ -329,7 +431,11 @@ impl<'a> Reader<'a> {
     }
     fn count(&mut self, limit: usize) -> Result<usize, ProtocolError> {
         let count = self.u16()? as usize;
-        if count > limit { Err(ProtocolError::BadValue) } else { Ok(count) }
+        if count > limit {
+            Err(ProtocolError::BadValue)
+        } else {
+            Ok(count)
+        }
     }
 }
 
@@ -420,7 +526,13 @@ pub fn encode(packet: &Packet) -> Vec<u8> {
     out.u32(packet.request);
     match &packet.message {
         Hello { version } => out.u8(*version),
-        OpenMedia { want_video, max_w, max_h, autoplay, subtitle_file } => {
+        OpenMedia {
+            want_video,
+            max_w,
+            max_h,
+            autoplay,
+            subtitle_file,
+        } => {
             out.bool(*want_video);
             out.u32(*max_w);
             out.u32(*max_h);
@@ -441,7 +553,12 @@ pub fn encode(packet: &Packet) -> Vec<u8> {
         }
         SetSubtitle { index } => out.i32(*index),
         FrameDone { slot } => out.u8(*slot),
-        RenderPage { page, scale_milli, max_w, max_h } => {
+        RenderPage {
+            page,
+            scale_milli,
+            max_w,
+            max_h,
+        } => {
             out.u32(*page);
             out.u32(*scale_milli);
             out.u32(*max_w);
@@ -454,7 +571,16 @@ pub fn encode(packet: &Packet) -> Vec<u8> {
             out.u8(*version);
             out.u32(*features);
         }
-        Opened { kind, duration_ns, video_w, video_h, has_audio, seekable, pages, title } => {
+        Opened {
+            kind,
+            duration_ns,
+            video_w,
+            video_h,
+            has_audio,
+            seekable,
+            pages,
+            title,
+        } => {
             out.u8(kind.to_u8());
             out.u64(*duration_ns);
             out.u32(*video_w);
@@ -464,7 +590,14 @@ pub fn encode(packet: &Packet) -> Vec<u8> {
             out.u32(*pages);
             out.str(title);
         }
-        FrameReady { slot, width, height, stride, size, pts_ns } => {
+        FrameReady {
+            slot,
+            width,
+            height,
+            stride,
+            size,
+            pts_ns,
+        } => {
             out.u8(*slot);
             out.u32(*width);
             out.u32(*height);
@@ -472,19 +605,32 @@ pub fn encode(packet: &Packet) -> Vec<u8> {
             out.u32(*size);
             out.u64(*pts_ns);
         }
-        PageReady { page, width, height, stride, size } => {
+        PageReady {
+            page,
+            width,
+            height,
+            stride,
+            size,
+        } => {
             out.u32(*page);
             out.u32(*width);
             out.u32(*height);
             out.u32(*stride);
             out.u32(*size);
         }
-        State { playing, buffering, ended } => {
+        State {
+            playing,
+            buffering,
+            ended,
+        } => {
             out.bool(*playing);
             out.u8(*buffering);
             out.bool(*ended);
         }
-        Position { position_ns, buffered_ns } => {
+        Position {
+            position_ns,
+            buffered_ns,
+        } => {
             out.u64(*position_ns);
             out.u64(*buffered_ns);
         }
@@ -599,11 +745,17 @@ pub fn decode(bytes: &[u8]) -> Result<Packet, ProtocolError> {
         tag::OUTLINE => Outline,
         tag::PLAY => Play,
         tag::PAUSE => Pause,
-        tag::SEEK => Seek { ns: r.u64()?, accurate: r.bool()? },
+        tag::SEEK => Seek {
+            ns: r.u64()?,
+            accurate: r.bool()?,
+        },
         tag::SET_VOLUME => SetVolume { permille: r.u32()? },
         tag::SET_MUTE => SetMute { muted: r.bool()? },
         tag::SET_RATE => SetRate { permille: r.u32()? },
-        tag::SET_SIZE => SetSize { max_w: r.u32()?, max_h: r.u32()? },
+        tag::SET_SIZE => SetSize {
+            max_w: r.u32()?,
+            max_h: r.u32()?,
+        },
         tag::SET_SUBTITLE => SetSubtitle { index: r.i32()? },
         tag::FRAME_DONE => FrameDone { slot: r.u8()? },
         tag::RENDER_PAGE => RenderPage {
@@ -616,7 +768,10 @@ pub fn decode(bytes: &[u8]) -> Result<Packet, ProtocolError> {
         tag::SEARCH => Search { query: r.str()? },
         tag::CANCEL => Cancel { target: r.u32()? },
         tag::CLOSE => Close,
-        tag::READY => Ready { version: r.u8()?, features: r.u32()? },
+        tag::READY => Ready {
+            version: r.u8()?,
+            features: r.u32()?,
+        },
         tag::OPENED => Opened {
             kind: OpenedKind::from_u8(r.u8()?)?,
             duration_ns: r.u64()?,
@@ -723,28 +878,55 @@ mod tests {
     use super::*;
 
     fn every_message() -> Vec<Message> {
-        let rect = Rect { x0: 1, y0: -2, x1: 3000, y1: 4000 };
+        let rect = Rect {
+            x0: 1,
+            y0: -2,
+            x1: 3000,
+            y1: 4000,
+        };
         vec![
             Message::Hello { version: 1 },
-            Message::OpenMedia { want_video: true, max_w: 1280, max_h: 720, autoplay: false, subtitle_file: true },
+            Message::OpenMedia {
+                want_video: true,
+                max_w: 1280,
+                max_h: 720,
+                autoplay: false,
+                subtitle_file: true,
+            },
             Message::OpenDocument,
             Message::OpenImage { raw: true },
             Message::Outline,
             Message::Play,
             Message::Pause,
-            Message::Seek { ns: 5_000_000_000, accurate: true },
+            Message::Seek {
+                ns: 5_000_000_000,
+                accurate: true,
+            },
             Message::SetVolume { permille: 800 },
             Message::SetMute { muted: true },
             Message::SetRate { permille: 1500 },
-            Message::SetSize { max_w: 640, max_h: 360 },
+            Message::SetSize {
+                max_w: 640,
+                max_h: 360,
+            },
             Message::SetSubtitle { index: -1 },
             Message::FrameDone { slot: 2 },
-            Message::RenderPage { page: 3, scale_milli: 1250, max_w: 900, max_h: 1200 },
+            Message::RenderPage {
+                page: 3,
+                scale_milli: 1250,
+                max_w: 900,
+                max_h: 1200,
+            },
             Message::PageText { page: 9 },
-            Message::Search { query: "inv\u{f6}ice".into() },
+            Message::Search {
+                query: "inv\u{f6}ice".into(),
+            },
             Message::Cancel { target: 7 },
             Message::Close,
-            Message::Ready { version: 1, features: feature::MEDIA | feature::DOCUMENT },
+            Message::Ready {
+                version: 1,
+                features: feature::MEDIA | feature::DOCUMENT,
+            },
             Message::Opened {
                 kind: OpenedKind::Video,
                 duration_ns: 6_000_000_000,
@@ -755,36 +937,95 @@ mod tests {
                 pages: 0,
                 title: "Film".into(),
             },
-            Message::FrameReady { slot: 1, width: 640, height: 360, stride: 2560, size: 921_600, pts_ns: 33_000_000 },
-            Message::PageReady { page: 0, width: 893, height: 1263, stride: 3572, size: 4_511_836 },
-            Message::State { playing: true, buffering: 40, ended: false },
-            Message::Position { position_ns: 1, buffered_ns: 2 },
-            Message::Tracks { audio: vec!["English".into(), "Deutsch".into()], subtitles: vec!["English".into()] },
-            Message::Cue { text: "Hello\nthere".into(), until_ns: 9 },
+            Message::FrameReady {
+                slot: 1,
+                width: 640,
+                height: 360,
+                stride: 2560,
+                size: 921_600,
+                pts_ns: 33_000_000,
+            },
+            Message::PageReady {
+                page: 0,
+                width: 893,
+                height: 1263,
+                stride: 3572,
+                size: 4_511_836,
+            },
+            Message::State {
+                playing: true,
+                buffering: 40,
+                ended: false,
+            },
+            Message::Position {
+                position_ns: 1,
+                buffered_ns: 2,
+            },
+            Message::Tracks {
+                audio: vec!["English".into(), "Deutsch".into()],
+                subtitles: vec!["English".into()],
+            },
+            Message::Cue {
+                text: "Hello\nthere".into(),
+                until_ns: 9,
+            },
             Message::PageTextIs {
                 page: 1,
-                words: vec![Word { rect, text: "word".into() }, Word { rect, text: String::new() }],
-                more: true,
-            },
-            Message::SearchHit { page: 2, rects: vec![rect, rect] },
-            Message::PageSizes { first: 3, sizes: vec![(612_000, 792_000), (595_000, 842_000)] },
-            Message::SearchDone { hits: 4 },
-            Message::OutlineIs {
-                entries: vec![
-                    OutlineEntry { depth: 0, page: 0, title: "Introduction".into() },
-                    OutlineEntry { depth: 1, page: 3, title: "Why \u{e9}vidence".into() },
-                    OutlineEntry { depth: 0, page: u32::MAX, title: String::new() },
+                words: vec![
+                    Word {
+                        rect,
+                        text: "word".into(),
+                    },
+                    Word {
+                        rect,
+                        text: String::new(),
+                    },
                 ],
                 more: true,
             },
-            Message::Error { code: ErrorCode::NoDecoder, message: "No decoder for H.265.".into() },
+            Message::SearchHit {
+                page: 2,
+                rects: vec![rect, rect],
+            },
+            Message::PageSizes {
+                first: 3,
+                sizes: vec![(612_000, 792_000), (595_000, 842_000)],
+            },
+            Message::SearchDone { hits: 4 },
+            Message::OutlineIs {
+                entries: vec![
+                    OutlineEntry {
+                        depth: 0,
+                        page: 0,
+                        title: "Introduction".into(),
+                    },
+                    OutlineEntry {
+                        depth: 1,
+                        page: 3,
+                        title: "Why \u{e9}vidence".into(),
+                    },
+                    OutlineEntry {
+                        depth: 0,
+                        page: u32::MAX,
+                        title: String::new(),
+                    },
+                ],
+                more: true,
+            },
+            Message::Error {
+                code: ErrorCode::NoDecoder,
+                message: "No decoder for H.265.".into(),
+            },
         ]
     }
 
     #[test]
     fn every_message_round_trips() {
         for (request, message) in every_message().into_iter().enumerate() {
-            let packet = Packet { request: request as u32 + 100, message };
+            let packet = Packet {
+                request: request as u32 + 100,
+                message,
+            };
             let bytes = encode(&packet);
             assert!(bytes.len() <= MAX_MESSAGE);
             assert_eq!(decode(&bytes), Ok(packet.clone()), "{packet:?}");
@@ -793,14 +1034,20 @@ mod tests {
 
     #[test]
     fn the_header_is_what_the_document_says() {
-        let bytes = encode(&Packet { request: 0x01020304, message: Message::Play });
+        let bytes = encode(&Packet {
+            request: 0x01020304,
+            message: Message::Play,
+        });
         assert_eq!(bytes, [tag::PLAY, 1, 0, 0, 4, 3, 2, 1]);
     }
 
     #[test]
     fn every_cut_of_every_message_is_an_error_not_a_panic() {
         for message in every_message() {
-            let bytes = encode(&Packet { request: 1, message });
+            let bytes = encode(&Packet {
+                request: 1,
+                message,
+            });
             for cut in 0..bytes.len() {
                 assert!(decode(&bytes[..cut]).is_err(), "cut at {cut} of {bytes:?}");
             }
@@ -813,19 +1060,43 @@ mod tests {
 
     #[test]
     fn unknown_tags_versions_and_values_are_refused() {
-        assert_eq!(decode(&[200, 1, 0, 0, 0, 0, 0, 0]), Err(ProtocolError::UnknownTag(200)));
-        assert_eq!(decode(&[tag::PLAY, 2, 0, 0, 0, 0, 0, 0]), Err(ProtocolError::UnknownVersion(2)));
-        assert_eq!(decode(&[tag::PLAY, 1, 1, 0, 0, 0, 0, 0]), Err(ProtocolError::BadValue));
-        assert_eq!(decode(&[tag::SET_MUTE, 1, 0, 0, 0, 0, 0, 0, 2]), Err(ProtocolError::BadValue));
-        let mut error = encode(&Packet { request: 0, message: Message::Error { code: ErrorCode::Internal, message: "x".into() } });
+        assert_eq!(
+            decode(&[200, 1, 0, 0, 0, 0, 0, 0]),
+            Err(ProtocolError::UnknownTag(200))
+        );
+        assert_eq!(
+            decode(&[tag::PLAY, 2, 0, 0, 0, 0, 0, 0]),
+            Err(ProtocolError::UnknownVersion(2))
+        );
+        assert_eq!(
+            decode(&[tag::PLAY, 1, 1, 0, 0, 0, 0, 0]),
+            Err(ProtocolError::BadValue)
+        );
+        assert_eq!(
+            decode(&[tag::SET_MUTE, 1, 0, 0, 0, 0, 0, 0, 2]),
+            Err(ProtocolError::BadValue)
+        );
+        let mut error = encode(&Packet {
+            request: 0,
+            message: Message::Error {
+                code: ErrorCode::Internal,
+                message: "x".into(),
+            },
+        });
         error[8] = 99;
         assert_eq!(decode(&error), Err(ProtocolError::BadValue));
-        assert_eq!(decode(&vec![0; MAX_MESSAGE + 1]), Err(ProtocolError::TooLong));
+        assert_eq!(
+            decode(&vec![0; MAX_MESSAGE + 1]),
+            Err(ProtocolError::TooLong)
+        );
     }
 
     #[test]
     fn text_that_is_not_utf8_is_refused() {
-        let mut bytes = encode(&Packet { request: 0, message: Message::Search { query: "ab".into() } });
+        let mut bytes = encode(&Packet {
+            request: 0,
+            message: Message::Search { query: "ab".into() },
+        });
         let last = bytes.len() - 1;
         bytes[last] = 0xFF;
         assert_eq!(decode(&bytes), Err(ProtocolError::BadText));
@@ -834,15 +1105,32 @@ mod tests {
     #[test]
     fn long_strings_and_lists_are_cut_on_a_character_to_fit() {
         let query = "é".repeat(1000);
-        let bytes = encode(&Packet { request: 0, message: Message::Search { query } });
-        let Packet { message: Message::Search { query }, .. } = decode(&bytes).unwrap() else {
+        let bytes = encode(&Packet {
+            request: 0,
+            message: Message::Search { query },
+        });
+        let Packet {
+            message: Message::Search { query },
+            ..
+        } = decode(&bytes).unwrap()
+        else {
             panic!("a search");
         };
         assert!(query.len() <= 512 && query.chars().all(|c| c == 'é'));
-        let tracks = Message::Tracks { audio: (0..40).map(|n| format!("track {n}")).collect(), subtitles: vec![] };
-        let bytes = encode(&Packet { request: 0, message: tracks });
+        let tracks = Message::Tracks {
+            audio: (0..40).map(|n| format!("track {n}")).collect(),
+            subtitles: vec![],
+        };
+        let bytes = encode(&Packet {
+            request: 0,
+            message: tracks,
+        });
         assert!(bytes.len() <= MAX_MESSAGE);
-        let Packet { message: Message::Tracks { audio, .. }, .. } = decode(&bytes).unwrap() else {
+        let Packet {
+            message: Message::Tracks { audio, .. },
+            ..
+        } = decode(&bytes).unwrap()
+        else {
             panic!("tracks");
         };
         assert_eq!(audio.len(), MAX_TRACKS);

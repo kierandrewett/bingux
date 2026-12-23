@@ -7,8 +7,7 @@
 //! connection; a second connection replaces the first only after the first
 //! closed. Secrets travel only in [`ClientMessage::AuthResponse`] and are never logged.
 //!
-//! Quickshell has no generic D-Bus client, so the greeter QML (`BsmAuthClient.qml`,
-//! `BsmGreeterModel.qml`) speaks this protocol through `Quickshell.Io.Socket`.
+//! The greeter (`shell/greeter`) has no D-Bus client of its own, so it speaks this protocol over the socket.
 //! The server sends a full [`ServerMessage::Snapshot`] right after `hello` and
 //! after every change of selected user, sessions, mode or appearance; smaller
 //! events (prompts, progress, operations) follow in between. A client treats a
@@ -19,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::ErrorCode;
 use crate::progress::ProgressModel;
 use crate::state::{
-    AuthIntent, Generation, OperationId, OperationPhase, PowerAction, Revision, SessionAvailability, SessionId,
-    TransitionKind,
+    AuthIntent, Generation, OperationId, OperationPhase, PowerAction, Revision,
+    SessionAvailability, SessionId, TransitionKind,
 };
 
 /// Colour scheme published for an account.
@@ -243,17 +242,26 @@ mod tests {
 
     #[test]
     fn client_messages_use_snake_case_tags() {
-        let m: ClientMessage =
-            serde_json::from_str(r#"{"type":"begin_auth","request_id":3,"uid":1000,"intent":"unlock"}"#).unwrap();
+        let m: ClientMessage = serde_json::from_str(
+            r#"{"type":"begin_auth","request_id":3,"uid":1000,"intent":"unlock"}"#,
+        )
+        .unwrap();
         assert_eq!(
             m,
-            ClientMessage::BeginAuth { request_id: 3, uid: 1000, intent: AuthIntent::Unlock }
+            ClientMessage::BeginAuth {
+                request_id: 3,
+                uid: 1000,
+                intent: AuthIntent::Unlock
+            }
         );
     }
 
     #[test]
     fn mode_round_trips() {
-        let m = GreeterMode::Unlock { session: "s0000000a".into(), uid: 1000 };
+        let m = GreeterMode::Unlock {
+            session: "s0000000a".into(),
+            uid: 1000,
+        };
         let j = serde_json::to_string(&m).unwrap();
         assert_eq!(j, r#"{"mode":"unlock","session":"s0000000a","uid":1000}"#);
         assert_eq!(serde_json::from_str::<GreeterMode>(&j).unwrap(), m);

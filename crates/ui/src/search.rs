@@ -155,7 +155,11 @@ async fn changed(seen: u64) -> u64 {
             .push(cx.waker().clone());
         // A change may have landed between the check and the push.
         let now = EPOCH.load(Ordering::Acquire);
-        if now != seen { Poll::Ready(now) } else { Poll::Pending }
+        if now != seen {
+            Poll::Ready(now)
+        } else {
+            Poll::Pending
+        }
     })
     .await
 }
@@ -359,11 +363,8 @@ pub fn serve_external_with(
     config: ExternalConfig,
     on_activate: impl Fn(&str) -> bool + Send + Sync + 'static,
 ) -> std::io::Result<std::path::PathBuf> {
-    let cfg = bingux_search::ipc::ProviderConfig::new(
-        &config.app_id,
-        &config.app_version,
-        on_activate,
-    );
+    let cfg =
+        bingux_search::ipc::ProviderConfig::new(&config.app_id, &config.app_version, on_activate);
     let provider = bingux_search::ipc::serve(service().clone(), cfg)?;
     let path = provider.socket_path().to_path_buf();
     *PROVIDER.lock().unwrap_or_else(PoisonError::into_inner) = Some(provider);
@@ -401,7 +402,11 @@ mod tests {
         let query = text.read().clone();
         let state = use_search("hook-test", &query);
         let mut column = rect()
-            .child(label().text("next").on_press(move |_| text.set("mouse".to_string())))
+            .child(
+                label()
+                    .text("next")
+                    .on_press(move |_| text.set("mouse".to_string())),
+            )
             .child(label().text(format!(
                 "state:{}:{}",
                 state.hits.len(),
@@ -420,7 +425,10 @@ mod tests {
         snap.settle(Duration::from_millis(400));
         assert!(snap.click_text("Proxy"), "a typo still finds Proxy");
         assert!(!snap.click_text("Mouse"));
-        assert!(snap.click_text("state:1:idle"), "one hit, no longer loading");
+        assert!(
+            snap.click_text("state:1:idle"),
+            "one hit, no longer loading"
+        );
         // Typing something else replaces the hits.
         assert!(snap.click_text("next"));
         snap.settle(Duration::from_millis(400));

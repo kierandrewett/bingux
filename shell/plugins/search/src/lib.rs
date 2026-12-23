@@ -13,13 +13,15 @@
 //! The card is a popup of the shell host, tight to the card: its corners, outlines, shadows and the blur behind it are node
 //! effects. It is opened by a bare Super tap (the plugin's own input filter, [`tap`]), by the top bar's search button
 //! (`bingux.panel.request`) and by the exports `search::open`, `search::close`, `search::toggle` and `search::query`; it closes on
-//! Escape, a press outside it, another panel opening and a successful activation.
+//! Escape, a press outside it, another panel opening and a successful activation. The keys typed between the tap and the moment
+//! the compositor gives the card the keyboard are held by the same filter and typed into the field ([`early`]).
 
 pub mod browser;
 pub mod content;
 pub mod core;
 pub mod daemon;
 pub mod dock;
+pub mod early;
 pub mod events;
 pub mod feedback;
 pub mod groups;

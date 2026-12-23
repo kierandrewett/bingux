@@ -72,7 +72,8 @@ fn main() {
         // Down for a hundred steps, then back up: a person flicking.
         let dy = if step < 120 { -160.0 } else { 160.0 };
         scroll.push(frame(&mut shot, |shot| {
-            shot.runner().scroll((centre.0 as f64, centre.1 as f64), (0.0, dy));
+            shot.runner()
+                .scroll((centre.0 as f64, centre.1 as f64), (0.0, dy));
         }));
     }
     report("scroll", &scroll);
