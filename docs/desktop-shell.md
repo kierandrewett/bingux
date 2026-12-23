@@ -113,7 +113,9 @@ path (facts in `design/surfaces/search.md`). It does what `SearchOverlay.qml` do
 of a file with its facts, pages, text, rich text and database tables, and the pictures of file rows, which come from the freedesktop
 thumbnail cache and the installed thumbnailers (`thumbnailers/*.thumbnailer`). Data still comes from `bingux-searchd` over its socket
 and from the preview worker; the plugin reads `previews.enabled`, `previews.prewarm` and `previews.max_megabytes` from `bingux.toml`.
-The bar's search button, `search::open`, `search::close`, `search::toggle` and `search::query TEXT` reach it. The preview of audio and
+The bar's search button, `search::open`, `search::close`, `search::toggle` and `search::query TEXT` reach it. Keys typed between the
+tap and the moment the compositor gives the card the keyboard are held by the input filter and typed into the field in order, so a
+quick "fir" is not lost to the window underneath. The preview of audio and
 video is not drawn yet (see "The media pane" in the design page). Switch it on in `~/.config/gnoblin/config.kdl`:
 
 ```kdl

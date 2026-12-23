@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
@@ -15,6 +16,7 @@ use bingux_shell_host::{
 use bingux_ui::embed::Appearance;
 
 use crate::core::Core;
+use crate::early::Early;
 use crate::look;
 use crate::model::Key;
 use crate::preview_card::PaneData;
@@ -119,11 +121,13 @@ pub struct CardContent {
     ctrl: bool,
     /// The application menu opens through these.
     popups: Popups,
+    /// The keys typed before the card had the keyboard, which it types first ([`Early`]).
+    early: Arc<Early>,
 }
 
 impl CardContent {
     pub fn new(core: Rc<RefCell<Core>>, size: (f64, f64), scale: f64) -> Self {
-        let (view, edit, menu, flat, bus) = {
+        let (view, edit, menu, flat, bus, early) = {
             let core = core.borrow();
             (
                 core.view.clone(),
@@ -131,6 +135,7 @@ impl CardContent {
                 core.menu.clone(),
                 core.flat.clone(),
                 core.bus.clone(),
+                Arc::clone(&core.early),
             )
         };
         let width = size.0 as f32;
@@ -156,32 +161,22 @@ impl CardContent {
             held: Vec::new(),
             ctrl: false,
             popups: Popups::default(),
+            early,
         }
     }
 }
 
 impl CardContent {
-    /// The look of the card's node now, for its popup's spec. The content keeps the node in it afterwards.
-    pub fn look(&mut self, caps: &Caps) -> Look {
-        self.inner.look(caps)
-    }
-}
-
-impl Content for CardContent {
-    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
-        if let Ok(core) = self.core.try_borrow() {
-            core.flat.set(!caps.program);
+    /// Types the keys that were held for the card before it had the keyboard, in the order they came. Called ahead of every
+    /// other input and turn, so a key the compositor sends once the card has the keyboard never overtakes one that was held.
+    fn replay(&mut self) {
+        for edge in self.early.take() {
+            self.handle(&edge.input());
         }
-        self.popups.install(&mut self.inner, caps);
-        self.inner.resize(width, height, scale, caps);
     }
 
-    fn attached(&mut self, attach: &Attach) {
-        self.popups.attached(attach);
-        self.inner.attached(attach);
-    }
-
-    fn input(&mut self, input: &Input) {
+    /// One input of the card, once the keys held before it have been typed.
+    fn handle(&mut self, input: &Input) {
         let now = Instant::now();
         // A key that comes before the next turn must find the menu as it is: a Menu right after the Escape that closed one.
         let up = self.popups.up();
@@ -293,7 +288,33 @@ impl Content for CardContent {
         self.inner.input(input);
     }
 
+    /// The look of the card's node now, for its popup's spec. The content keeps the node in it afterwards.
+    pub fn look(&mut self, caps: &Caps) -> Look {
+        self.inner.look(caps)
+    }
+}
+
+impl Content for CardContent {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
+        if let Ok(core) = self.core.try_borrow() {
+            core.flat.set(!caps.program);
+        }
+        self.popups.install(&mut self.inner, caps);
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        self.popups.attached(attach);
+        self.inner.attached(attach);
+    }
+
+    fn input(&mut self, input: &Input) {
+        self.replay();
+        self.handle(input);
+    }
+
     fn tick(&mut self, now: Instant) {
+        self.replay();
         let origin = self
             .core
             .try_borrow()
@@ -310,7 +331,9 @@ impl Content for CardContent {
 
     fn next_frame_due(&self) -> Option<Instant> {
         let due = self.core.try_borrow().ok().and_then(|core| core.next_due());
-        [self.inner.next_frame_due(), due]
+        // Keys that were held for the card are typed at its next turn.
+        let held = self.early.pending().then(Instant::now);
+        [self.inner.next_frame_due(), due, held]
             .into_iter()
             .flatten()
             .min()
