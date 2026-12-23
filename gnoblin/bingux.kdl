@@ -70,10 +70,12 @@ top-bar {
 }
 
 // The Control Centre: the quick-settings card and the pages behind it, opened by the top bar's Control Centre control. It takes no
-// setting here: the tiles it shows are the `desktop.control_centre` and `desktop.control_order` preferences. Written after the top
-// bar, which asks it nothing, and before the plugins that follow.
+// setting here: the tiles it shows are the `desktop.control_centre` and `desktop.control_order` preferences. Its `prefix` says where
+// Settings and the lock screen it starts are installed. Written after the top bar, which asks it nothing, and before the plugins that
+// follow.
 control-centre {
     path "/usr/lib/bingux/plugins/libbingux_shell_control_centre.so"
+    prefix "/usr"
 }
 
 // The dock. Its only setting is the `prefix` it finds the sound meter under (it is the first plugin to start the meter, and the
