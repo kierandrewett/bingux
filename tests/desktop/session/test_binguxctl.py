@@ -614,6 +614,8 @@ SWITCHED = json.dumps(
         },
     }
 )
+
+
 def card_box(session: Session, blank):
     """The dialog's box on the screen, from what came up over `blank` (a shadow or a soft edge is under the tolerance)."""
     return session.capture().changed_box(blank, tolerance=24)
