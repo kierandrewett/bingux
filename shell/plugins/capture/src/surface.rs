@@ -473,6 +473,11 @@ impl Core {
         *self.overlays.borrow_mut() = overlays;
         self.open_bar(&outputs);
         self.outside.panel(true);
+        // The settings page was asked for while the pictures were taken: the page comes in as it does when it is asked for on a
+        // selector that is up.
+        if self.tool.borrow().options_open() {
+            self.aim(now);
+        }
         self.publish();
     }
 

@@ -1267,3 +1267,49 @@ fn return_is_not_the_shutters_while_a_press_is_held_on_the_region() {
     release(&s.rig, selector, 100.0, 100.0);
     s.rig.turn();
 }
+
+#[test]
+fn the_settings_page_asked_for_while_the_picture_is_taken_is_the_page_the_selector_opens_on() {
+    let mut s = one_output();
+    let (frozen, files) = frozen("settings");
+    s.script.borrow_mut().defer_preview = true;
+    assert_eq!(s.core.open_options(), Ok(()));
+    s.rig.turn();
+    assert!(!s.core.is_open(), "the selector waits for the picture");
+    assert_eq!(status(&s)["state"], "preparing");
+    let late = s
+        .script
+        .borrow_mut()
+        .pending
+        .take()
+        .expect("a preview was asked for");
+    late(frozen);
+    for _ in 0..30 {
+        s.rig.advance(Duration::from_millis(20));
+    }
+    assert!(s.core.is_open());
+    assert_eq!(
+        status(&s)["optionsOpen"],
+        true,
+        "the page that was asked for is up"
+    );
+    let toolbar = cards(&s.rig)[1];
+    assert_eq!(
+        number(&s.rig, toolbar, "width"),
+        360.0,
+        "and the toolbar has grown to it"
+    );
+    // Closed before the picture came, the wish goes with it.
+    s.core.close();
+    s.script.borrow_mut().defer_preview = true;
+    assert_eq!(s.core.open_options(), Ok(()));
+    s.core.close();
+    s.script.borrow_mut().defer_preview = false;
+    s.core.open();
+    s.rig.turn();
+    assert_eq!(status(&s)["optionsOpen"], false);
+    s.core.close();
+    for file in files {
+        let _ = std::fs::remove_file(file);
+    }
+}

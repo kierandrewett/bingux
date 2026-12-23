@@ -146,6 +146,8 @@ pub struct Tool {
     /// Whether a request of the portal backend is being served (`requesting`): the tool then shows a screenshot of a region or a
     /// screen whatever the preferences say, and does not change them.
     requesting: bool,
+    /// Whether the settings page was asked for while the pictures were being taken: the selector then opens on it.
+    settings_wanted: bool,
 }
 
 impl Tool {
@@ -167,6 +169,7 @@ impl Tool {
             selected: None,
             button_focus: false,
             requesting: false,
+            settings_wanted: false,
         }
     }
 
@@ -351,6 +354,7 @@ impl Tool {
         self.message.clear();
         self.selected = None;
         self.windows.clear();
+        self.settings_wanted = false;
         self.state = State::Preparing;
     }
 
@@ -373,12 +377,17 @@ impl Tool {
             self.reset_region();
         }
         self.state = State::Selecting;
-        self.panel = Panel::Toolbar;
+        self.panel = if std::mem::take(&mut self.settings_wanted) {
+            Panel::Settings
+        } else {
+            Panel::Toolbar
+        };
     }
 
     /// Closes the selector (`close`). A recording or a countdown goes on.
     pub fn close(&mut self) {
         self.panel = Panel::Closed;
+        self.settings_wanted = false;
         self.drag = Drag::None;
         self.hover = None;
         if self.state == State::Selecting || self.state == State::Preparing {
@@ -396,7 +405,8 @@ impl Tool {
         what
     }
 
-    /// The settings toggle, and the page's back button.
+    /// The settings toggle, and the page's back button. While the pictures are being taken nothing is up to show a page on, so the
+    /// wish is kept for the selector that comes up then (`openOptions` while `preparing`).
     pub fn set_options_open(&mut self, open: bool) {
         if self.opened() {
             self.panel = if open {
@@ -404,6 +414,8 @@ impl Tool {
             } else {
                 Panel::Toolbar
             };
+        } else if self.state == State::Preparing {
+            self.settings_wanted = open;
         }
     }
 
