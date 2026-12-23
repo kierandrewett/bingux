@@ -55,6 +55,13 @@ pub struct Window {
     pub toplevel_id: String,
 }
 
+impl Window {
+    /// Whether a capture can be asked for this window: it has an identifier on the toplevel list to name it by.
+    pub fn pickable(&self) -> bool {
+        !self.toplevel_id.is_empty()
+    }
+}
+
 /// What the compositor and the system can do for a capture (`capabilities`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
@@ -585,7 +592,9 @@ impl Tool {
         }
     }
 
-    /// `hoverWindow`: with the window target and the direct picker, the window under the pointer is the chosen one.
+    /// `hoverWindow`: with the window target and the direct picker, the window under the pointer is the chosen one. A window that has
+    /// no identifier yet is under the pointer all the same, so it hides the windows beneath it; it just cannot be chosen, and nothing is
+    /// until the pointer leaves it.
     pub fn hover_window(&mut self, screen: usize, x: f64, y: f64) {
         if self.target() != Target::Window || !self.direct_window_picker() {
             return;
@@ -599,22 +608,24 @@ impl Tool {
             .windows
             .iter()
             .find(|w| gx >= w.x && gy >= w.y && gx < w.x + w.width && gy < w.y + w.height)
+            .filter(|w| w.pickable())
             .map(|w| w.id);
     }
 
     /// `cycleWindow`: Tab and Shift+Tab choose the next or the previous window, wrapping, and move the active output to the one the
-    /// window is on.
+    /// window is on. A window with no identifier yet is passed over.
     pub fn cycle_window(&mut self, direction: i64) {
-        if self.windows.is_empty() {
+        let pickable: Vec<&Window> = self.windows.iter().filter(|w| w.pickable()).collect();
+        if pickable.is_empty() {
             return;
         }
-        let count = self.windows.len() as i64;
+        let count = pickable.len() as i64;
         let index = self
             .selected
-            .and_then(|id| self.windows.iter().position(|w| w.id == id))
+            .and_then(|id| pickable.iter().position(|w| w.id == id))
             .map_or(-1, |index| index as i64);
         let next = (index + direction).rem_euclid(count) as usize;
-        let window = self.windows[next].clone();
+        let window = pickable[next].clone();
         self.selected = Some(window.id);
         if let Some(screen) = self.screens.iter().position(|s| {
             window.x < s.x + s.width
@@ -831,6 +842,33 @@ mod tests {
         assert!(
             !tool.click(0, 150.0, 150.0),
             "and only with the direct picker"
+        );
+    }
+
+    #[test]
+    fn a_window_with_no_identifier_hides_what_is_under_it_and_cannot_be_chosen() {
+        let mut tool = tool();
+        tool.options.target = Target::Window;
+        tool.capabilities.window_picker = true;
+        let mut top = window(2, 100.0, 100.0, 200.0, 200.0);
+        top.toplevel_id = String::new();
+        // The stacking order puts the topmost first.
+        tool.set_windows(vec![top, window(1, 50.0, 50.0, 600.0, 500.0)]);
+        assert!(
+            !tool.click(0, 150.0, 150.0),
+            "the window on top has no name yet: the pointer is over it, not over the one beneath"
+        );
+        assert_eq!(tool.selected_window(), None);
+        assert!(
+            tool.click(0, 400.0, 400.0),
+            "beside it the window beneath is chosen"
+        );
+        assert_eq!(tool.selected_window().map(|w| w.id), Some(1));
+        tool.cycle_window(1);
+        assert_eq!(
+            tool.selected_window().map(|w| w.id),
+            Some(1),
+            "Tab passes it over"
         );
     }
 

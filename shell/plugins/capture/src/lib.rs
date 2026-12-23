@@ -129,7 +129,8 @@ impl Outside for Events {
 
 /// The windows the window target lists, the one with the keyboard first, then the ones before it, then those that never had it: the
 /// order of the focus history, which is the nearest thing to stacking order Gnoblin gives a plugin (the tree has no stacking), and
-/// the order the hover pick walks to find the window under the pointer. A window with no identifier on the toplevel list is left out.
+/// the order the hover pick walks to find the window under the pointer. A window with no identifier on the toplevel list yet is listed
+/// all the same, with an empty one: it hides the windows under it from the pick, and it cannot be chosen (`Window::pickable`).
 fn windows(g: &Gnoblin) -> Vec<Window> {
     use gnoblin::stdlib::prelude::*;
 
@@ -173,34 +174,26 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
         })
         .unwrap_or_default();
     match listed() {
-        Ok(clients) => clients
-            .iter()
-            .filter(|client| {
-                client.alive().unwrap_or(false)
-                    && client.visible().unwrap_or(false)
-                    && !client.minimised().unwrap_or(false)
-            })
-            .filter_map(|client| {
-                let width = client.width().ok()?;
-                let height = client.height().ok()?;
-                if width <= 0.0 || height <= 0.0 {
-                    return None;
-                }
-                let id: u64 = client.id().ok()?.parse().ok()?;
-                // A window the compositor has not given an identifier on its toplevel list cannot be named to a capture.
-                let toplevel_id = toplevels.get(&id).filter(|name| !name.is_empty())?.clone();
-                Some(Window {
-                    id,
-                    toplevel_id,
-                    x: client.x().unwrap_or(0.0),
-                    y: client.y().unwrap_or(0.0),
-                    width,
-                    height,
-                    title: client.title().unwrap_or_default(),
-                    app_id: client.app_id().unwrap_or_default(),
+        Ok(clients) => listed_windows(
+            clients
+                .iter()
+                .filter_map(|client| {
+                    Some(Seen {
+                        id: client.id().ok()?.parse().ok()?,
+                        alive: client.alive().unwrap_or(false),
+                        visible: client.visible().unwrap_or(false),
+                        minimised: client.minimised().unwrap_or(false),
+                        x: client.x().unwrap_or(0.0),
+                        y: client.y().unwrap_or(0.0),
+                        width: client.width().ok()?,
+                        height: client.height().ok()?,
+                        title: client.title().unwrap_or_default(),
+                        app_id: client.app_id().unwrap_or_default(),
+                    })
                 })
-            })
-            .collect(),
+                .collect(),
+            &toplevels,
+        ),
         Err(error) => {
             g.host().log_at(
                 LogLevel::Warn,
@@ -209,6 +202,47 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
             Vec::new()
         }
     }
+}
+
+/// What the compositor says of one window, before the window target lists it.
+struct Seen {
+    id: u64,
+    alive: bool,
+    visible: bool,
+    minimised: bool,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    title: String,
+    app_id: String,
+}
+
+/// The windows of `seen`, in its order, that a person could see: alive, shown, not minimised and with an area. `toplevels` maps a
+/// window's node to the identifier a capture names it by; a window the list does not have yet is kept with an empty one.
+fn listed_windows(
+    seen: Vec<Seen>,
+    toplevels: &std::collections::HashMap<u64, String>,
+) -> Vec<Window> {
+    seen.into_iter()
+        .filter(|window| {
+            window.alive
+                && window.visible
+                && !window.minimised
+                && window.width > 0.0
+                && window.height > 0.0
+        })
+        .map(|window| Window {
+            id: window.id,
+            toplevel_id: toplevels.get(&window.id).cloned().unwrap_or_default(),
+            x: window.x,
+            y: window.y,
+            width: window.width,
+            height: window.height,
+            title: window.title,
+            app_id: window.app_id,
+        })
+        .collect()
 }
 
 /// What `capture::configure` takes: a JSON object of preferences, with `region` an object of `x`, `y`, `width` and `height`.
@@ -310,11 +344,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
 
         let dir = crate::client::Client::default_dir();
         if let Some(dir) = dir.clone() {
-            // What a plugin that crashed or was reloaded left: the files of jobs that are over. A worker that is still running keeps
-            // its own, which a reload must not take from it.
+            // What a plugin that crashed or was reloaded left: pictures nobody can still be reading. A worker that is still running
+            // keeps its state files, which it removes itself when it ends.
             chores.run(move || {
-                let live = crate::client::running_states(std::path::Path::new("/proc"));
-                crate::client::sweep(&dir, &live);
+                crate::client::sweep(&dir, std::time::SystemTime::now());
                 Ok(())
             });
         }
@@ -555,5 +588,53 @@ mod tests {
                 "{region}"
             );
         }
+    }
+
+    fn seen(id: u64) -> Seen {
+        Seen {
+            id,
+            alive: true,
+            visible: true,
+            minimised: false,
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 80.0,
+            title: format!("w{id}"),
+            app_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_window_list_keeps_what_can_be_seen_and_a_window_not_yet_named() {
+        let mut gone = seen(1);
+        gone.alive = false;
+        let mut hidden = seen(2);
+        hidden.visible = false;
+        let mut minimised = seen(3);
+        minimised.minimised = true;
+        let mut flat = seen(4);
+        flat.height = 0.0;
+        // The topmost window, mapped a moment ago: the toplevel list does not have it yet.
+        let unnamed = seen(5);
+        let named = seen(6);
+        let toplevels = std::collections::HashMap::from([
+            (1, "gnoblin-0000000000000001".to_owned()),
+            (6, "gnoblin-0000000000000006".to_owned()),
+            (7, String::new()),
+        ]);
+        let listed = listed_windows(
+            vec![gone, hidden, minimised, flat, unnamed, named],
+            &toplevels,
+        );
+        assert_eq!(
+            listed.iter().map(|w| w.id).collect::<Vec<_>>(),
+            [5, 6],
+            "what is not shown is out, and the order is the one given"
+        );
+        assert!(!listed[0].pickable(), "no name yet: it cannot be chosen");
+        assert_eq!(listed[0].toplevel_id, "");
+        assert!(listed[1].pickable());
+        assert_eq!(listed[1].toplevel_id, "gnoblin-0000000000000006");
     }
 }
