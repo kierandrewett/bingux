@@ -130,11 +130,7 @@ impl FaceLines {
             .or_else(|| manager.legacy_make_typeface(None, FontStyle::normal()))?;
         let tag = |tag: &[u8; 4]| typeface.copy_table_data(u32::from_be_bytes(*tag));
         let (head, hhea, os2) = (tag(b"head")?, tag(b"hhea"), tag(b"OS/2"));
-        Self::from_tables(
-            &head,
-            hhea.as_ref().map(|data| &**data),
-            os2.as_ref().map(|data| &**data),
-        )
+        Self::from_tables(&head, hhea.as_deref(), os2.as_deref())
     }
 
     /// One of the two values, in Qt's `QFixed` (64ths of a pixel) at `px`: `QFixed::fromReal(units * px / upem)`, which
