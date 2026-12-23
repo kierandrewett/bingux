@@ -1710,6 +1710,10 @@ fn export_control(host: &Host) -> gnoblin::Result<()> {
         Some(plugin) => Ok(Val::Text(plugin.dock().control_windows().to_string())),
         None => control(|_, _| Err("The dock is not running".to_owned())),
     })?;
+    host.export("dock::layout", |_| match active() {
+        Some(plugin) => Ok(Val::Text(plugin.dock().control_layout().to_string())),
+        None => control(|_, _| Err("The dock is not running".to_owned())),
+    })?;
     Ok(())
 }
 

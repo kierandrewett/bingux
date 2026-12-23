@@ -932,6 +932,8 @@ LEGACY_IPC = {
     ("shortcuts", "requestShortcuts"): ("window-tools::shortcuts", ["request"], True),
     ("shortcuts", "requestResult"): ("window-tools::shortcuts", ["result"], True),
     ("shortcuts", "cancelRequest"): ("window-tools::shortcuts", ["cancel"], True),
+    # The layout the session runs with, as the Quickshell shell's `shell layoutSnapshot` answered it.
+    ("shell", "layoutSnapshot"): ("controls::layout-snapshot", [], True),
 }
 
 

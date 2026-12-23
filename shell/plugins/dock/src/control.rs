@@ -66,6 +66,29 @@ impl Dock {
             .ok_or_else(|| "Dock item no longer exists".to_owned())
     }
 
+    /// `dock::layout`: the layout the dock holds, as the QML's `snapshotLayout` answered it (`Dock.qml:717-726`): the pins, the
+    /// saved order and the pinned tiles with their desktop ids. `ready` is false until the first tiles are made
+    /// (`appGroupsInitialised`), and the layout is not one a person has chosen before then.
+    pub fn control_layout(&self) -> Value {
+        let applications: Vec<Value> = self
+            .groups()
+            .iter()
+            .filter(|group| self.is_pinned(group))
+            .map(|group| {
+                json!({
+                    "id": group.id,
+                    "desktopId": group.entry.as_ref().map_or(group.id.as_str(), |entry| entry.id.as_str()),
+                })
+            })
+            .collect();
+        json!({
+            "ready": self.is_ready(),
+            "pinnedApps": self.prefs().layout.pinned,
+            "order": self.prefs().layout.order,
+            "applications": applications,
+        })
+    }
+
     /// `dock::windows`: every window the dock follows, with the compositor's id (the one `gnoblinctl window` takes), its app id,
     /// its title, whether it has the keyboard and whether it is minimised. A dialog of another window is not one.
     pub fn control_windows(&self) -> Value {

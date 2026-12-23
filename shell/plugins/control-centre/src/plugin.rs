@@ -1530,6 +1530,17 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     }
     let installing = Rc::clone(&plugin);
     bingux_shell_host::start(g, move |shell| installing.install(shell))?;
+    crate::import::start(&host, prefs::state_dir());
+    {
+        let reading = host.clone();
+        host.export("controls::layout-snapshot", move |_| {
+            let answer = match crate::import::running_snapshot(&reading, &prefs::state_dir()) {
+                Ok(snapshot) => snapshot,
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            };
+            Ok(Val::Text(answer.to_string()))
+        })?;
+    }
     plugin.poll_link();
     {
         let polling = Rc::clone(&plugin);

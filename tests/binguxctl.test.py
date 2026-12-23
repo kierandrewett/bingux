@@ -183,6 +183,12 @@ class Routing(unittest.TestCase):
         run(["ipc", "osd", "show", "audio-volume-high", "Volume", "0.5"], fake)
         self.assertEqual(fake.calls()[-1], ("osd::show", ["audio-volume-high", "Volume", "0.5"]))
 
+    def test_the_layout_snapshot_the_old_shell_answered_is_the_control_centre_export(self):
+        fake = FakeGnoblinctl({"controls::layout-snapshot": '{"version":1,"controlCentreReady":true}'})
+        status, out, _ = run(["ipc", "shell", "layoutSnapshot"], fake)
+        self.assertEqual((status, json.loads(out)["version"]), (0, 1))
+        self.assertEqual(fake.calls()[-1], ("controls::layout-snapshot", []))
+
     def test_dnd_reports_and_sets_through_the_notifications_export(self):
         fake = FakeGnoblinctl(
             {
