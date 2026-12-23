@@ -110,7 +110,9 @@ def analyse(frames: list[np.ndarray], spec: Specimen) -> dict:
     for i in range(1, len(frames)):
         if np.abs(frames[i] - frames[looks[-1]]).max() > 0:
             looks.append(i)
-    back = [round(float(progress[b] - progress[a]), 3) for a, b in zip(looks, looks[1:]) if progress[b] < progress[a] - BACK]
+    back = [
+        round(float(progress[b] - progress[a]), 3) for a, b in zip(looks, looks[1:]) if progress[b] < progress[a] - BACK
+    ]
     between = sum(1 for i in looks if 0.08 < progress[i] < 0.92)
     # Everything outside the digits' columns, on the rows the number takes and two more either side.
     band = slice(max(0, y0 - 2), min(first.shape[0], y1 + 2))
@@ -141,13 +143,21 @@ def judge(spec: Specimen, result: dict) -> list[str]:
         return [f"{spec.name}: nothing changed after the press: the walk missed its button {spec.press!r}"]
     problems = []
     if result["back"]:
-        problems.append(f"{spec.name}: the roll goes back by {max(result['back']):.0%} of the way between two frames: the digit is not stepping one way")
+        problems.append(
+            f"{spec.name}: the roll goes back by {max(result['back']):.0%} of the way between two frames: the digit is not stepping one way"
+        )
     if result["between"] < MIN_BETWEEN:
-        problems.append(f"{spec.name}: only {result['between']} frames between the first look and the last (at least {MIN_BETWEEN}): it cuts instead of rolling")
+        problems.append(
+            f"{spec.name}: only {result['between']} frames between the first look and the last (at least {MIN_BETWEEN}): it cuts instead of rolling"
+        )
     if not spec.grows and result["jitter"]:
-        problems.append(f"{spec.name}: {result['jitter']} pixels outside the digits change while it counts: the text around the number moves")
+        problems.append(
+            f"{spec.name}: {result['jitter']} pixels outside the digits change while it counts: the text around the number moves"
+        )
     if result["height"] > spec.line + 2:
-        problems.append(f"{spec.name}: what changed is {result['height']} px tall, a line is {spec.line}: the roll leaves its column")
+        problems.append(
+            f"{spec.name}: what changed is {result['height']} px tall, a line is {spec.line}: the roll leaves its column"
+        )
     return problems
 
 
@@ -194,7 +204,14 @@ def walk(binary: Path, spec: Specimen, scratch: Path, timeout: int) -> list[np.n
     env.pop("BINGUX_REDUCED_MOTION", None)
     # A capture is software rendering: it must never find the live desktop or write its dconf.
     env = isolated(env)
-    subprocess.run([str(binary), "--snapshot", str(scratch / "png"), PAGE], env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+    subprocess.run(
+        [str(binary), "--snapshot", str(scratch / "png"), PAGE],
+        env=env,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+    )
     return read_frames(next(frames_dir.iterdir()), "go")
 
 

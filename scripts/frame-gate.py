@@ -106,7 +106,11 @@ def verdict(page: str, timing: dict, budget: dict, factor: float) -> tuple[str, 
 
 def run(binary: Path, pages: list[str], size: str, rounds: int, timeout: int) -> tuple[dict[str, dict], str]:
     env = dict(os.environ, BINGUX_SETTINGS_SNAPSHOT_TIMING=str(rounds))
-    for name, value in (("BINGUX_SETTINGS_FAKE_NETWORK", "online"), ("BINGUX_SETTINGS_FAKE_MODEM", "ok"), ("BINGUX_SETTINGS_FAKE_DISPLAYS", "1")):
+    for name, value in (
+        ("BINGUX_SETTINGS_FAKE_NETWORK", "online"),
+        ("BINGUX_SETTINGS_FAKE_MODEM", "ok"),
+        ("BINGUX_SETTINGS_FAKE_DISPLAYS", "1"),
+    ):
         env.setdefault(name, value)
     env = isolated(env)  # software rendering never finds the live desktop; no write reaches the person's dconf
     if size != DESKTOP:
@@ -129,8 +133,17 @@ def run(binary: Path, pages: list[str], size: str, rounds: int, timeout: int) ->
         match = LINE.match(line)
         if match:
             name = match.group(1)
-            found[name] = {"first": float(match.group(2)), "median": float(match.group(3)), "best": float(match.group(4))}
-    return found, "ok" if proc.returncode == 0 else f"exit {proc.returncode}: {proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else ''}"
+            found[name] = {
+                "first": float(match.group(2)),
+                "median": float(match.group(3)),
+                "best": float(match.group(4)),
+            }
+    return (
+        found,
+        "ok"
+        if proc.returncode == 0
+        else f"exit {proc.returncode}: {proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else ''}",
+    )
 
 
 def fixtures() -> list[str]:
@@ -160,13 +173,19 @@ def fixtures() -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--binary", type=Path, default=TARGET / "debug" / "bingux-settings")
-    parser.add_argument("--pages", default="", help="comma-separated pages; default every page and the subpages that load data")
+    parser.add_argument(
+        "--pages", default="", help="comma-separated pages; default every page and the subpages that load data"
+    )
     parser.add_argument("--sizes", default=DESKTOP, help="comma-separated: `default` is desktop, 390x800 the phone")
     parser.add_argument("--rounds", type=int, default=12, help="mounts of each page")
-    parser.add_argument("--repeats", type=int, default=2, help="runs of the whole set; the least best time of each page is kept")
+    parser.add_argument(
+        "--repeats", type=int, default=2, help="runs of the whole set; the least best time of each page is kept"
+    )
     parser.add_argument("--timeout", type=int, default=600, help="seconds per run")
     parser.add_argument("--budget", type=Path, default=BUDGET)
-    parser.add_argument("--update-budget", action="store_true", help="rewrite the baseline and the per-page budgets from this machine")
+    parser.add_argument(
+        "--update-budget", action="store_true", help="rewrite the baseline and the per-page budgets from this machine"
+    )
     parser.add_argument("--fixtures", action="store_true", help="only check the verdicts on made-up timings")
     parser.add_argument("--json", type=Path, help="write the timings and verdicts here")
     args = parser.parse_args()
@@ -185,7 +204,9 @@ def main() -> int:
 
     here = calibrate()
     factor = min(MAX_FACTOR, max(1.0, here / float(budget["calibration_ms"])))
-    print(f"calibration: {here:.0f} ms here against {budget['calibration_ms']:.0f} ms at the baseline: budgets x{factor:.2f}")
+    print(
+        f"calibration: {here:.0f} ms here against {budget['calibration_ms']:.0f} ms at the baseline: budgets x{factor:.2f}"
+    )
     rows: list[dict] = []
     failed = 0
     warned = 0
@@ -211,7 +232,9 @@ def main() -> int:
             level, note = verdict(page, timing, budget, factor)
             warned += level == "warn"
             failed += level == "fail"
-            print(f"{page:28} {timing['first']:8.1f} {timing['median']:8.1f} {timing['best']:8.1f}  {level.upper() if level != 'ok' else 'ok'}: {note}")
+            print(
+                f"{page:28} {timing['first']:8.1f} {timing['median']:8.1f} {timing['best']:8.1f}  {level.upper() if level != 'ok' else 'ok'}: {note}"
+            )
             rows.append({"page": page, "size": size, "level": level, "note": note, **timing})
         if args.update_budget:
             budget.setdefault("pages", {})
@@ -222,7 +245,9 @@ def main() -> int:
     if args.update_budget:
         budget["calibration_ms"] = round(here, 1)
         args.budget.write_text(json.dumps(budget, indent=2) + "\n")
-        print(f"\nwrote {args.budget}: calibration {here:.0f} ms; the warn and fail levels are not changed, edit them by hand")
+        print(
+            f"\nwrote {args.budget}: calibration {here:.0f} ms; the warn and fail levels are not changed, edit them by hand"
+        )
         return 0
     if args.json:
         args.json.write_text(json.dumps(rows, indent=2))

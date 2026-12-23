@@ -127,48 +127,171 @@ class Check:
 
 
 CHECKS: list[Check] = [
-    Check("ui-lint", "source: tokens, launch, blocking calls, panics, raw presses, loops", "scripts/ui-lint.py",
-          offline_args=[], timeout=900),
-    Check("taxonomy-check", "every exported bingux-ui item has a taxonomy entry", "scripts/taxonomy-check.py",
-          offline_args=[], gate_only=True, timeout=900),
-    Check("icons-map-fork", "icon sources match labels.tsv", "scripts/icons/map-fork.py", ["--check"],
-          offline_args=["--check"], gate_only=True, timeout=900, aliases=[r"map-fork"]),
-    Check("icons-build", "icon weight policy, fit rules, output current", "scripts/icons/build.py", ["--check"],
-          run="direct", offline_args=["--check"], gate_only=True, timeout=1800, aliases=[r"build\.py"]),
-    Check("icons-colour", "colour file and folder icons", "scripts/icons/colour.py", ["--check"],
-          run="direct", offline_args=["--check"], gate_only=True, timeout=1800, aliases=[r"colour\.py"]),
-    Check("icons-golden", "every icon at every size against golden.json", "scripts/icons/golden.py",
-          run="direct", offline_args=[], timeout=1800, aliases=[r"golden(?:\.py)?"]),
-    Check("copy-lint", "forbidden copy over source strings and captured text", "scripts/copy-lint.py",
-          parser="json", json_flag=True, jobs_flag=True, build_flag=True,
-          offline_args=["--no-captures"], offline_scope="source strings only, no captures"),
-    Check("layout-lint", "17 layout rules and the padding model over every page, popup and window, parity and RTL",
-          "scripts/layout-lint.py", ["--parity", "--rtl"], parser="json", json_flag=True, jobs_flag=True, build_flag=True,
-          sources=["scripts/layout-lint.py"], rust_meta=["crates/ui/src/inspector/checks/mod.rs"]),
-    Check("overflow-check", "text rules under pseudo-locale, 200% text, long data, narrow windows",
-          "scripts/overflow-check.py", parser="json", json_flag=True, jobs_flag=True, build_flag=True),
-    Check("state-check", "hover, press, focus, selection, touch targets, Tab walk, menus, cursors",
-          "scripts/state-check.py", parser="json", json_flag=True, jobs_flag=True, build_flag=True,
-          rust_meta=["crates/ui/src/inspector/state_checks/mod.rs"]),
-    Check("focus-ring-check", "each focus ring is its face's box plus the outset",
-          "scripts/focus-ring-check.py", parser="json", json_flag=True, jobs_flag=True, build_flag=True),
-    Check("tooltip-check", "tooltip bubble width, placement and inside the window",
-          "scripts/tooltip-check.py", parser="json", json_flag=True, jobs_flag=True, build_flag=True, timeout=21600),
-    Check("pixel-check", "text contrast and popup perimeter measured on the PNGs",
-          "scripts/pixel-check.py", parser="json", json_flag=True, jobs_flag=True, build_flag=True),
-    Check("structure-stability", "first frame against the settled frame of every page",
-          "scripts/structure-stability.py", parser="json", json_flag=True, jobs_flag=True, build_flag=True,
-          aliases=[r"structure-stab(?:ility)?"]),
-    Check("scroll-continuity", "scroll offset kept through push, pop, tab switch and data landing",
-          "scripts/scroll-continuity.py", parser="json", json_flag=True, jobs_flag=True, build_flag=True,
-          aliases=[r"scroll-cont(?:inuity)?"]),
-    Check("frame-gate", "mount cost of every page against its budget",
-          "scripts/frame-gate.py", parser="frame-gate", json_flag=True),
+    Check(
+        "ui-lint",
+        "source: tokens, launch, blocking calls, panics, raw presses, loops",
+        "scripts/ui-lint.py",
+        offline_args=[],
+        timeout=900,
+    ),
+    Check(
+        "taxonomy-check",
+        "every exported bingux-ui item has a taxonomy entry",
+        "scripts/taxonomy-check.py",
+        offline_args=[],
+        gate_only=True,
+        timeout=900,
+    ),
+    Check(
+        "icons-map-fork",
+        "icon sources match labels.tsv",
+        "scripts/icons/map-fork.py",
+        ["--check"],
+        offline_args=["--check"],
+        gate_only=True,
+        timeout=900,
+        aliases=[r"map-fork"],
+    ),
+    Check(
+        "icons-build",
+        "icon weight policy, fit rules, output current",
+        "scripts/icons/build.py",
+        ["--check"],
+        run="direct",
+        offline_args=["--check"],
+        gate_only=True,
+        timeout=1800,
+        aliases=[r"build\.py"],
+    ),
+    Check(
+        "icons-colour",
+        "colour file and folder icons",
+        "scripts/icons/colour.py",
+        ["--check"],
+        run="direct",
+        offline_args=["--check"],
+        gate_only=True,
+        timeout=1800,
+        aliases=[r"colour\.py"],
+    ),
+    Check(
+        "icons-golden",
+        "every icon at every size against golden.json",
+        "scripts/icons/golden.py",
+        run="direct",
+        offline_args=[],
+        timeout=1800,
+        aliases=[r"golden(?:\.py)?"],
+    ),
+    Check(
+        "copy-lint",
+        "forbidden copy over source strings and captured text",
+        "scripts/copy-lint.py",
+        parser="json",
+        json_flag=True,
+        jobs_flag=True,
+        build_flag=True,
+        offline_args=["--no-captures"],
+        offline_scope="source strings only, no captures",
+    ),
+    Check(
+        "layout-lint",
+        "17 layout rules and the padding model over every page, popup and window, parity and RTL",
+        "scripts/layout-lint.py",
+        ["--parity", "--rtl"],
+        parser="json",
+        json_flag=True,
+        jobs_flag=True,
+        build_flag=True,
+        sources=["scripts/layout-lint.py"],
+        rust_meta=["crates/ui/src/inspector/checks/mod.rs"],
+    ),
+    Check(
+        "overflow-check",
+        "text rules under pseudo-locale, 200% text, long data, narrow windows",
+        "scripts/overflow-check.py",
+        parser="json",
+        json_flag=True,
+        jobs_flag=True,
+        build_flag=True,
+    ),
+    Check(
+        "state-check",
+        "hover, press, focus, selection, touch targets, Tab walk, menus, cursors",
+        "scripts/state-check.py",
+        parser="json",
+        json_flag=True,
+        jobs_flag=True,
+        build_flag=True,
+        rust_meta=["crates/ui/src/inspector/state_checks/mod.rs"],
+    ),
+    Check(
+        "focus-ring-check",
+        "each focus ring is its face's box plus the outset",
+        "scripts/focus-ring-check.py",
+        parser="json",
+        json_flag=True,
+        jobs_flag=True,
+        build_flag=True,
+    ),
+    Check(
+        "tooltip-check",
+        "tooltip bubble width, placement and inside the window",
+        "scripts/tooltip-check.py",
+        parser="json",
+        json_flag=True,
+        jobs_flag=True,
+        build_flag=True,
+        timeout=21600,
+    ),
+    Check(
+        "pixel-check",
+        "text contrast and popup perimeter measured on the PNGs",
+        "scripts/pixel-check.py",
+        parser="json",
+        json_flag=True,
+        jobs_flag=True,
+        build_flag=True,
+    ),
+    Check(
+        "structure-stability",
+        "first frame against the settled frame of every page",
+        "scripts/structure-stability.py",
+        parser="json",
+        json_flag=True,
+        jobs_flag=True,
+        build_flag=True,
+        aliases=[r"structure-stab(?:ility)?"],
+    ),
+    Check(
+        "scroll-continuity",
+        "scroll offset kept through push, pop, tab switch and data landing",
+        "scripts/scroll-continuity.py",
+        parser="json",
+        json_flag=True,
+        jobs_flag=True,
+        build_flag=True,
+        aliases=[r"scroll-cont(?:inuity)?"],
+    ),
+    Check(
+        "frame-gate",
+        "mount cost of every page against its budget",
+        "scripts/frame-gate.py",
+        parser="frame-gate",
+        json_flag=True,
+    ),
     Check("loop-check", "loops move and nothing else does", "scripts/loop-check.py", ["--all"]),
     Check("number-roll-check", "animated numbers roll", "scripts/number-roll-check.py", aliases=[r"number-roll"]),
     Check("nav-slide", "a subpage slides in and its close is the open mirrored", "scripts/nav-slide.py"),
-    Check("unit-tests", "cargo unit tests of bingux-ui that tests/rules-tests.json holds to rules", "tests/rules-tests.json",
-          run="cargo", kind="unit-tests", timeout=7200, aliases=[r"unit:", r"unit tests?", r"cargo test"]),
+    Check(
+        "unit-tests",
+        "cargo unit tests of bingux-ui that tests/rules-tests.json holds to rules",
+        "tests/rules-tests.json",
+        run="cargo",
+        kind="unit-tests",
+        timeout=7200,
+        aliases=[r"unit:", r"unit tests?", r"cargo test"],
+    ),
 ]
 CHECK_BY_ID = {check.id: check for check in CHECKS}
 
@@ -297,8 +420,12 @@ def derive_python(path: Path) -> Derived:
                 else:
                     out.messages.update(value)
     # A fixture drives the check on made-up input; its findings are not the tree's.
-    fixtures = {id(inner) for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in ("fixtures", "run_fixtures")
-                for inner in ast.walk(node)}
+    fixtures = {
+        id(inner)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name in ("fixtures", "run_fixtures")
+        for inner in ast.walk(node)
+    }
     for node in ast.walk(tree):
         if id(node) in fixtures:
             continue
@@ -350,9 +477,13 @@ def derive_unit_tests(path: Path) -> Derived:
     rel = rel_of(path)
     data = json.loads(path.read_text())
     for entry in data["tests"]:
-        item = {"package": entry.get("package", data.get("package", "bingux-ui")),
-                "features": entry.get("features", data.get("features", "testing")),
-                "module": entry["module"], "rules": list(entry["rules"]), "covers": entry.get("covers", "")}
+        item = {
+            "package": entry.get("package", data.get("package", "bingux-ui")),
+            "features": entry.get("features", data.get("features", "testing")),
+            "module": entry["module"],
+            "rules": list(entry["rules"]),
+            "covers": entry.get("covers", ""),
+        }
         out.tests.append(item)
         out.keys.setdefault(item["module"], set()).update(item["rules"])
         out.sources.setdefault(item["module"], rel)
@@ -397,7 +528,9 @@ def module_of_file(src: Path, file: Path) -> str:
     if directory == src.resolve():
         parent = ""
     else:
-        holder = next((c for c in (directory / "mod.rs", directory.parent / f"{directory.name}.rs") if c.is_file()), None)
+        holder = next(
+            (c for c in (directory / "mod.rs", directory.parent / f"{directory.name}.rs") if c.is_file()), None
+        )
         parent = module_of_file(src, holder) if holder else "::".join(directory.relative_to(src.resolve()).parts)
     return "::".join(part for part in (parent, name) if part)
 
@@ -467,7 +600,13 @@ class Registry:
 def build_registry(book: RuleBook, root: Path | None = None) -> Registry:
     root = root or ROOT
     derived: dict[str, Derived] = {}
-    problems: dict[str, list[str]] = {"unknown": [], "uncited": [], "documented": [], "unkeyed": [], "tests_unmatched": []}
+    problems: dict[str, list[str]] = {
+        "unknown": [],
+        "uncited": [],
+        "documented": [],
+        "unkeyed": [],
+        "tests_unmatched": [],
+    }
     for check in CHECKS:
         item = Derived()
         if check.kind == "unit-tests":
@@ -475,7 +614,8 @@ def build_registry(book: RuleBook, root: Path | None = None) -> Registry:
             for entry in item.tests:
                 if not test_files_for(entry, root):
                     problems["tests_unmatched"].append(
-                        f"{entry['module']}: no `#[test]` in {entry['package']} under that module path (tests/rules-tests.json is stale)")
+                        f"{entry['module']}: no `#[test]` in {entry['package']} under that module path (tests/rules-tests.json is stale)"
+                    )
         else:
             for rel in dict.fromkeys([check.script, *check.sources]):
                 item.merge(derive_python(root / rel))
@@ -488,9 +628,13 @@ def build_registry(book: RuleBook, root: Path | None = None) -> Registry:
                 problems["unknown"].append(f"{check.id}: cites {rule_id}, which is not in design/rules.json")
         for rule_id in sorted(item.documented):
             if rule_id in book.rules:
-                problems["documented"].append(f"{check.id}: its docstring mentions {rule_id} but no finding of it carries that ID")
+                problems["documented"].append(
+                    f"{check.id}: its docstring mentions {rule_id} but no finding of it carries that ID"
+                )
             else:
-                problems["unknown"].append(f"{check.id}: its docstring mentions {rule_id}, which is not in design/rules.json")
+                problems["unknown"].append(
+                    f"{check.id}: its docstring mentions {rule_id}, which is not in design/rules.json"
+                )
         if not item.cited:
             problems["uncited"].append(f"{check.id}: no rule ID found: declare RULE_IDS in {check.script}")
     return Registry(book, derived, problems)
@@ -513,18 +657,31 @@ def layout_keys_without_ids(registry: Registry) -> list[str]:
 
 def unmapped_keys(registry: Registry) -> list[dict]:
     """The rule keys a check finds that no rule of the book states (RULE_UNMAPPED), with the reason."""
-    return [{"check": check_id, "key": key, "reason": why}
-            for check_id, derived in registry.derived.items() for key, why in sorted(derived.unmapped.items())]
+    return [
+        {"check": check_id, "key": key, "reason": why}
+        for check_id, derived in registry.derived.items()
+        for key, why in sorted(derived.unmapped.items())
+    ]
 
 
 def stray_citations(book: RuleBook) -> list[str]:
     """IDs cited by files that are not checks (docs, Rust comments, tests) and absent from rules.json."""
     # The book, the generated report, and the tests of this script (which cite made-up IDs on purpose).
-    skip = {"design/rules.json", "design/rules.md", "design/rules-report.md", "design/rules-report.json", "tests/rules-check.test.py"}
+    skip = {
+        "design/rules.json",
+        "design/rules.md",
+        "design/rules-report.md",
+        "design/rules-report.json",
+        "tests/rules-check.test.py",
+    }
     found: list[str] = []
     for base in ("scripts", "crates/ui/src", "apps/settings/src", "docs", "design", "tests"):
         for path in sorted((ROOT / base).rglob("*")):
-            if not path.is_file() or path.suffix not in (".py", ".rs", ".md", ".json", ".qml") or "target" in path.parts:
+            if (
+                not path.is_file()
+                or path.suffix not in (".py", ".rs", ".md", ".json", ".qml")
+                or "target" in path.parts
+            ):
                 continue
             rel = path.relative_to(ROOT).as_posix()
             if rel in skip:
@@ -577,19 +734,51 @@ def python_allowlists(check: Check, registry: Registry) -> list[dict]:
             try:
                 if isinstance(value, ast.Dict):
                     for key, why in zip(value.keys, value.values):
-                        entries.append({"check": check.id, "list": target, "kind": kind, "rule": "", "where": literal(key),
-                                        "reason": literal(why), "source": where, "counted": check.parser == "json"})
+                        entries.append(
+                            {
+                                "check": check.id,
+                                "list": target,
+                                "kind": kind,
+                                "rule": "",
+                                "where": literal(key),
+                                "reason": literal(why),
+                                "source": where,
+                                "counted": check.parser == "json",
+                            }
+                        )
                 elif isinstance(value, (ast.List, ast.Tuple)):
                     for element in value.elts:
                         if isinstance(element, ast.Dict):
                             item = {literal(k): literal(v) for k, v in zip(element.keys, element.values)}
-                            entries.append({"check": check.id, "list": target, "kind": kind, "rule": item.get("rule", ""),
-                                            "where": item.get("where") or item.get("node") or item.get("step") or item.get("capture", ""),
-                                            "reason": item.get("why", ""), "source": where, "counted": check.parser == "json"})
+                            entries.append(
+                                {
+                                    "check": check.id,
+                                    "list": target,
+                                    "kind": kind,
+                                    "rule": item.get("rule", ""),
+                                    "where": item.get("where")
+                                    or item.get("node")
+                                    or item.get("step")
+                                    or item.get("capture", ""),
+                                    "reason": item.get("why", ""),
+                                    "source": where,
+                                    "counted": check.parser == "json",
+                                }
+                            )
                         elif isinstance(element, ast.Call) and len(element.args) == 3:
                             rule, loc, why = (literal(a) for a in element.args)
-                            entries.append({"check": check.id, "list": target, "kind": kind, "rule": rule, "where": loc,
-                                            "reason": why, "source": where, "counted": check.parser == "json"})
+                            entries.append(
+                                {
+                                    "check": check.id,
+                                    "list": target,
+                                    "kind": kind,
+                                    "rule": rule,
+                                    "where": loc,
+                                    "reason": why,
+                                    "source": where,
+                                    "counted": check.parser == "json",
+                                }
+                            )
             except (ValueError, SyntaxError):
                 continue
     return entries
@@ -611,18 +800,36 @@ def rust_allowlists(check: Check) -> list[dict]:
             variant, component, name, reason = match.groups()
             reason = re.sub(r"\\\n\s*", "", reason).replace('\\"', '"').replace("\\\\", "\\")
             # state_checks' ALLOW findings carry their reason into the check's JSON; checks' EXEMPT findings are never emitted.
-            entries.append({"check": check.id, "list": "Rust ALLOW" if "state_checks" in rel else "Rust EXEMPT", "kind": "allowed",
-                            "rule": variant_key.get(variant, variant), "where": f"{component}{' / ' + name if name else ''}",
-                            "reason": " ".join(reason.split()), "source": rel, "counted": "state_checks" in rel})
+            entries.append(
+                {
+                    "check": check.id,
+                    "list": "Rust ALLOW" if "state_checks" in rel else "Rust EXEMPT",
+                    "kind": "allowed",
+                    "rule": variant_key.get(variant, variant),
+                    "where": f"{component}{' / ' + name if name else ''}",
+                    "reason": " ".join(reason.split()),
+                    "source": rel,
+                    "counted": "state_checks" in rel,
+                }
+            )
     return entries
 
 
 # ---- findings --------------------------------------------------------------------------------------
 
 
-def make_finding(check: str, key: str, ids: list[str], severity: str, location: str, message: str, reason: str = "") -> dict:
-    return {"check": check, "key": key, "ids": ids, "severity": severity, "location": location,
-            "message": " ".join(message.split())[:400], "reason": reason}
+def make_finding(
+    check: str, key: str, ids: list[str], severity: str, location: str, message: str, reason: str = ""
+) -> dict:
+    return {
+        "check": check,
+        "key": key,
+        "ids": ids,
+        "severity": severity,
+        "location": location,
+        "message": " ".join(message.split())[:400],
+        "reason": reason,
+    }
 
 
 def split_ids(value) -> list[str]:
@@ -641,13 +848,19 @@ def findings_from_json(check: Check, data, registry: Registry) -> list[dict]:
         key = str(row.get("rule", ""))
         message = str(row.get("what") or row.get("detail") or row.get("note") or "")
         ids = split_ids(row.get("ids")) or group_ids(message) or registry.ids_for(check.id, key)
-        location = ": ".join(str(part) for part in (row.get("capture", ""), row.get("target") or row.get("name") or row.get("label") or "") if part)
+        location = ": ".join(
+            str(part)
+            for part in (row.get("capture", ""), row.get("target") or row.get("name") or row.get("label") or "")
+            if part
+        )
         reason = row.get("allowed") or ""
         known = row.get("known") or ""
         severity = "allowed" if reason else "known-open" if known else "fail"
         finding = make_finding(check.id, key, ids, severity, location, message, reason or known)
         if check.id == "overflow-check":
-            finding["scenario"] = str(row.get("capture", "")).split("-", 1)[0]  # baseline, pseudo, scale200, longdata, worst
+            finding["scenario"] = str(row.get("capture", "")).split("-", 1)[
+                0
+            ]  # baseline, pseudo, scale200, longdata, worst
         if key in unmapped and not ids:
             finding["unmapped"] = unmapped[key]
         out.append(finding)
@@ -658,15 +871,28 @@ def findings_from_frame_gate(check: Check, rows, registry: Registry) -> list[dic
     out = []
     for row in rows:
         if row.get("level") == "fail":
-            out.append(make_finding(check.id, "page-mount", registry.ids_for(check.id, "page-mount") or registry.ids_for(check.id, "*"),
-                                    "fail", f"{row.get('page', '')}@{row.get('size', '')}", str(row.get("note", "over the fail budget"))))
+            out.append(
+                make_finding(
+                    check.id,
+                    "page-mount",
+                    registry.ids_for(check.id, "page-mount") or registry.ids_for(check.id, "*"),
+                    "fail",
+                    f"{row.get('page', '')}@{row.get('size', '')}",
+                    str(row.get("note", "over the fail budget")),
+                )
+            )
     return out
 
 
 # `partly run: ...` is a line a check prints when it left part of its job out on purpose and says what.
-PROBLEM_LINE = re.compile(r"^(unused .*entry|no captures|CRASH|no control was swept|.*nothing was measured|.*: nothing was checked|no captures: |partly run: )", re.I)
+PROBLEM_LINE = re.compile(
+    r"^(unused .*entry|no captures|CRASH|no control was swept|.*nothing was measured|.*: nothing was checked|no captures: |partly run: )",
+    re.I,
+)
 LOCATION = re.compile(r"^(\S+?:\d+)(?::\d+)?: ")
-HYGIENE = re.compile(r"^unused ", re.I)  # an allowlist entry that matched nothing: the check is red, what it measured is sound
+HYGIENE = re.compile(
+    r"^unused ", re.I
+)  # an allowlist entry that matched nothing: the check is red, what it measured is sound
 STOPPED_EARLY = re.compile(r"(\d+) sweeps stopped early")
 
 
@@ -698,8 +924,17 @@ def findings_from_text(check: Check, text: str, registry: Registry) -> tuple[lis
             continue
         ids = list(dict.fromkeys(bracket + registry.ids_for(check.id, key))) if key else bracket
         where = LOCATION.match(line.strip())
-        findings.append(make_finding(check.id, key or "cited", ids, "known-open" if noted else "fail", where.group(1) if where else "",
-                                     line.strip(), "printed by the check as a note, which does not fail it" if noted else ""))
+        findings.append(
+            make_finding(
+                check.id,
+                key or "cited",
+                ids,
+                "known-open" if noted else "fail",
+                where.group(1) if where else "",
+                line.strip(),
+                "printed by the check as a note, which does not fail it" if noted else "",
+            )
+        )
     return findings, problems
 
 
@@ -715,7 +950,9 @@ class Context:
     reuse: Path | None
     timeout_scale: float = 1.0
     extra: dict[str, list[str]] = field(default_factory=dict)  # --arg CHECK="options": appended to that check's command
-    allow_stale: bool = False  # report a check that rendered a binary older than its sources as if it had measured the tree
+    allow_stale: bool = (
+        False  # report a check that rendered a binary older than its sources as if it had measured the tree
+    )
 
     @property
     def raw(self) -> Path:
@@ -779,7 +1016,9 @@ def binary_freshness(target: Path | None = None, root: Path | None = None) -> di
     out: dict[str, dict] = {}
     for name, package in APP_BINARIES.items():
         path = target / "debug" / name
-        sources = dep_sources(target / "debug" / f"{name}.d") or package_sources(root, (package, "bingux-ui"))  # no dep-info: the packages
+        sources = dep_sources(target / "debug" / f"{name}.d") or package_sources(
+            root, (package, "bingux-ui")
+        )  # no dep-info: the packages
         sources += [str(crate_dir(root, pkg) / "Cargo.toml") for pkg in (package, "bingux-ui")]
         newest, newest_path = 0.0, ""
         for source in sources:
@@ -791,9 +1030,12 @@ def binary_freshness(target: Path | None = None, root: Path | None = None) -> di
             except OSError:
                 continue
         built = path.stat().st_mtime if path.exists() else None
-        out[name] = {"built_epoch": built, "newest_source_epoch": newest or None,
-                     "newest_source": os.path.relpath(newest_path, root) if newest_path else "",
-                     "stale": built is None or (newest > 0 and built < newest)}
+        out[name] = {
+            "built_epoch": built,
+            "newest_source_epoch": newest or None,
+            "newest_source": os.path.relpath(newest_path, root) if newest_path else "",
+            "stale": built is None or (newest > 0 and built < newest),
+        }
     return out
 
 
@@ -802,14 +1044,19 @@ def unit_test_groups(check: Check) -> list[tuple[str, str, list[str]]]:
     data = json.loads((ROOT / check.script).read_text())
     groups: dict[tuple[str, str], list[str]] = {}
     for entry in data["tests"]:
-        key = (entry.get("package", data.get("package", "bingux-ui")), entry.get("features", data.get("features", "testing")))
+        key = (
+            entry.get("package", data.get("package", "bingux-ui")),
+            entry.get("features", data.get("features", "testing")),
+        )
         groups.setdefault(key, []).append(entry["module"] + "::")
     return [(package, features, filters) for (package, features), filters in groups.items()]
 
 
 def run_command(argv: list[str], env: dict[str, str], timeout: float) -> tuple[int, str]:
     try:
-        proc = subprocess.run(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, check=False)
+        proc = subprocess.run(
+            argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, check=False
+        )
         return proc.returncode, proc.stdout.decode(errors="replace")
     except subprocess.TimeoutExpired as error:
         return 124, (error.stdout or b"").decode(errors="replace") + f"\ntimed out after {timeout:.0f}s\n"
@@ -835,8 +1082,19 @@ def execute(check: Check, ctx: Context) -> dict:
         argv_all: list[list[str]] = []
         exit_code, output = 0, ""
         for package, features, filters in unit_test_groups(check):
-            argv = ["cargo", "test", "--manifest-path", str(crate_dir(ROOT, package) / "Cargo.toml"), "--lib", "--features", features,
-                    "--", *filters, "--test-threads", str(ctx.jobs)] + ctx.extra.get(check.id, [])
+            argv = [
+                "cargo",
+                "test",
+                "--manifest-path",
+                str(crate_dir(ROOT, package) / "Cargo.toml"),
+                "--lib",
+                "--features",
+                features,
+                "--",
+                *filters,
+                "--test-threads",
+                str(ctx.jobs),
+            ] + ctx.extra.get(check.id, [])
             argv_all.append(argv)
             code, text = run_command(argv, env, timeout)
             output += text
@@ -849,10 +1107,17 @@ def execute(check: Check, ctx: Context) -> dict:
     log.write_text(output)
     offline = ctx.offline and check.offline_args is not None
     fresh = binary_freshness() if check.needs_binaries(offline) else {}
-    meta = {"check": check.id, "argv": [os.path.relpath(a, ROOT) if a.startswith(str(ROOT)) else a for a in argv],
-            "exit": exit_code, "seconds": round(time.time() - started, 1), "scope": scope, "offline": offline,
-            "ran_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "json": json_path.exists(),
-            "stale_binaries": sorted(name for name, info in fresh.items() if info["stale"]) if fresh else None}
+    meta = {
+        "check": check.id,
+        "argv": [os.path.relpath(a, ROOT) if a.startswith(str(ROOT)) else a for a in argv],
+        "exit": exit_code,
+        "seconds": round(time.time() - started, 1),
+        "scope": scope,
+        "offline": offline,
+        "ran_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "json": json_path.exists(),
+        "stale_binaries": sorted(name for name, info in fresh.items() if info["stale"]) if fresh else None,
+    }
     meta_path.write_text(json.dumps(meta, indent=1) + "\n")
     return meta
 
@@ -881,14 +1146,33 @@ def evaluate_unit_tests(check: Check, meta: dict, raw_dir: Path, registry: Regis
         passed = sum(outcome[name] == "ok" for name in names)
         failed = [name for name in names if outcome[name] == "FAILED"]
         ignored = sum(outcome[name] == "ignored" for name in names)
-        tests.append({"module": entry["module"], "rules": entry["rules"], "covers": entry["covers"],
-                      "passed": passed, "failed": len(failed), "ignored": ignored})
+        tests.append(
+            {
+                "module": entry["module"],
+                "rules": entry["rules"],
+                "covers": entry["covers"],
+                "passed": passed,
+                "failed": len(failed),
+                "ignored": ignored,
+            }
+        )
         for name in failed:
-            findings.append(make_finding(check.id, entry["module"], entry["rules"], "fail", name, f"test {name} failed"))
+            findings.append(
+                make_finding(check.id, entry["module"], entry["rules"], "fail", name, f"test {name} failed")
+            )
         if passed + len(failed) == 0 and TEST_RESULT.search(log):
-            findings.append(make_finding(check.id, entry["module"], entry["rules"], "fail", entry["module"],
-                                         "no test of this module ran: tests/rules-tests.json names a module the tests no longer have"
-                                         if not names else "every test of this module is ignored"))
+            findings.append(
+                make_finding(
+                    check.id,
+                    entry["module"],
+                    entry["rules"],
+                    "fail",
+                    entry["module"],
+                    "no test of this module ran: tests/rules-tests.json names a module the tests no longer have"
+                    if not names
+                    else "every test of this module is ignored",
+                )
+            )
     exit_code = int(meta["exit"])
     if not TEST_RESULT.search(log):
         tail = [line.strip() for line in log.splitlines() if line.strip()][-2:]
@@ -898,11 +1182,27 @@ def evaluate_unit_tests(check: Check, meta: dict, raw_dir: Path, registry: Regis
     if exit_code != 0 and not failing and not problems:
         problems.append(f"exit {exit_code}")
     return {
-        "id": check.id, "title": check.title, "state": state, "exit": exit_code, "seconds": meta.get("seconds", 0),
-        "argv": meta.get("argv", []), "scope": meta.get("scope", ""), "ran_at": meta.get("ran_at", ""),
-        "log": str(raw_dir / f"{check.id}.log"), "reused": bool(meta.get("reused")),
-        "counts": {"fail": len(failing), "allowed": 0, "known-open": 0, "unattributed": sum(not f["ids"] for f in failing)},
-        "notes": problems[:8], "findings": findings, "complete": not problems, "tests": tests, "stale": [],
+        "id": check.id,
+        "title": check.title,
+        "state": state,
+        "exit": exit_code,
+        "seconds": meta.get("seconds", 0),
+        "argv": meta.get("argv", []),
+        "scope": meta.get("scope", ""),
+        "ran_at": meta.get("ran_at", ""),
+        "log": str(raw_dir / f"{check.id}.log"),
+        "reused": bool(meta.get("reused")),
+        "counts": {
+            "fail": len(failing),
+            "allowed": 0,
+            "known-open": 0,
+            "unattributed": sum(not f["ids"] for f in failing),
+        },
+        "notes": problems[:8],
+        "findings": findings,
+        "complete": not problems,
+        "tests": tests,
+        "stale": [],
     }
 
 
@@ -918,7 +1218,9 @@ def evaluate(check: Check, meta: dict, raw_dir: Path, registry: Registry, allow_
     if check.parser in ("json", "frame-gate") and json_path.exists():
         try:
             data = json.loads(json_path.read_text())
-            findings = (findings_from_json if check.parser == "json" else findings_from_frame_gate)(check, data, registry)
+            findings = (findings_from_json if check.parser == "json" else findings_from_frame_gate)(
+                check, data, registry
+            )
         except (json.JSONDecodeError, AttributeError, TypeError) as error:
             problems.append(f"{check.id}.json could not be read: {error}")
         _, problems_text = findings_from_text(check, log, registry)
@@ -935,7 +1237,16 @@ def evaluate(check: Check, meta: dict, raw_dir: Path, registry: Registry, allow_
     failing = [f for f in findings if f["severity"] == "fail"]
     if exit_code != 0 and not failing and check.gate_only:
         tail = [line.strip() for line in log.splitlines() if line.strip()][-3:]
-        findings.append(make_finding(check.id, "*", registry.ids_for(check.id, "*"), "fail", "", "exit {}: {}".format(exit_code, " | ".join(tail))))
+        findings.append(
+            make_finding(
+                check.id,
+                "*",
+                registry.ids_for(check.id, "*"),
+                "fail",
+                "",
+                "exit {}: {}".format(exit_code, " | ".join(tail)),
+            )
+        )
         failing = [findings[-1]]
     if failing:
         state = "red"
@@ -948,7 +1259,9 @@ def evaluate(check: Check, meta: dict, raw_dir: Path, registry: Registry, allow_
     else:
         state = "clean"
     complete = not (incomplete(problems, log) or no_verdict)
-    problems.sort(key=lambda problem: bool(HYGIENE.match(problem)))  # what stopped the check first, unused allowlist entries after
+    problems.sort(
+        key=lambda problem: bool(HYGIENE.match(problem))
+    )  # what stopped the check first, unused allowlist entries after
     # A binary older than the source it was built from measured an older tree. `stale_binaries` is what the run recorded
     # (None: an earlier run did not record it, which counts as stale for a check that renders a binary).
     stale: list[str] = []
@@ -956,27 +1269,63 @@ def evaluate(check: Check, meta: dict, raw_dir: Path, registry: Registry, allow_
         recorded = meta.get("stale_binaries")
         stale = list(APP_BINARIES) if recorded is None else list(recorded)
         if stale and not allow_stale:
-            problems.insert(0, ("binaries older than their sources: " if recorded is not None else "binary freshness was not recorded: ")
-                            + ", ".join(stale) + " (rebuild, or --allow-stale)")
+            problems.insert(
+                0,
+                (
+                    "binaries older than their sources: "
+                    if recorded is not None
+                    else "binary freshness was not recorded: "
+                )
+                + ", ".join(stale)
+                + " (rebuild, or --allow-stale)",
+            )
             complete = False
     unattributed = [f for f in failing if not f["ids"]]
     return {
-        "id": check.id, "title": check.title, "state": state, "exit": exit_code, "seconds": meta.get("seconds", 0),
-        "argv": meta.get("argv", []), "scope": meta.get("scope", ""), "ran_at": meta.get("ran_at", ""),
-        "log": str(raw_dir / f"{check.id}.log"), "reused": bool(meta.get("reused")),
-        "counts": {"fail": len(failing), "allowed": sum(f["severity"] == "allowed" for f in findings),
-                   "known-open": sum(f["severity"] == "known-open" for f in findings), "unattributed": len(unattributed)},
-        "notes": problems[:8], "findings": findings, "complete": complete, "stale": [] if allow_stale else stale,
+        "id": check.id,
+        "title": check.title,
+        "state": state,
+        "exit": exit_code,
+        "seconds": meta.get("seconds", 0),
+        "argv": meta.get("argv", []),
+        "scope": meta.get("scope", ""),
+        "ran_at": meta.get("ran_at", ""),
+        "log": str(raw_dir / f"{check.id}.log"),
+        "reused": bool(meta.get("reused")),
+        "counts": {
+            "fail": len(failing),
+            "allowed": sum(f["severity"] == "allowed" for f in findings),
+            "known-open": sum(f["severity"] == "known-open" for f in findings),
+            "unattributed": len(unattributed),
+        },
+        "notes": problems[:8],
+        "findings": findings,
+        "complete": complete,
+        "stale": [] if allow_stale else stale,
     }
 
 
 def not_run_record(check: Check, why: str) -> dict:
-    return {"id": check.id, "title": check.title, "state": "not-run", "exit": None, "seconds": 0, "argv": [], "scope": "",
-            "ran_at": "", "log": "", "reused": False, "counts": {"fail": 0, "allowed": 0, "known-open": 0, "unattributed": 0},
-            "notes": [why], "findings": []}
+    return {
+        "id": check.id,
+        "title": check.title,
+        "state": "not-run",
+        "exit": None,
+        "seconds": 0,
+        "argv": [],
+        "scope": "",
+        "ran_at": "",
+        "log": "",
+        "reused": False,
+        "counts": {"fail": 0, "allowed": 0, "known-open": 0, "unattributed": 0},
+        "notes": [why],
+        "findings": [],
+    }
 
 
-def run_checks(selected: list[Check], skipped: dict[str, str], ctx: Context, registry: Registry, say=print) -> list[dict]:
+def run_checks(
+    selected: list[Check], skipped: dict[str, str], ctx: Context, registry: Registry, say=print
+) -> list[dict]:
     runs: dict[str, dict] = {}
     for check in CHECKS:
         if check.id in skipped:
@@ -984,7 +1333,9 @@ def run_checks(selected: list[Check], skipped: dict[str, str], ctx: Context, reg
     total = len(selected)
     for index, check in enumerate(selected, 1):
         meta = load_reused(check, ctx.reuse) if ctx.reuse else None
-        if meta is not None and meta.get("scope", "") != (check.offline_scope if ctx.offline and check.offline_args is not None else ""):
+        if meta is not None and meta.get("scope", "") != (
+            check.offline_scope if ctx.offline and check.offline_args is not None else ""
+        ):
             meta = None  # the earlier run measured less (or more) than this one asks for
         if meta is not None:
             meta["reused"] = True
@@ -997,8 +1348,10 @@ def run_checks(selected: list[Check], skipped: dict[str, str], ctx: Context, reg
         record = evaluate(check, meta, raw_dir, registry, allow_stale=ctx.allow_stale)
         runs[check.id] = record
         c = record["counts"]
-        say(f"[{index}/{total}] {check.id}: {record['state']} in {record['seconds']}s, exit {record['exit']}, "
-            f"{c['fail']} failing, {c['allowed']} allowed, {c['known-open']} known open")
+        say(
+            f"[{index}/{total}] {check.id}: {record['state']} in {record['seconds']}s, exit {record['exit']}, "
+            f"{c['fail']} failing, {c['allowed']} allowed, {c['known-open']} known open"
+        )
     return [runs[check.id] for check in CHECKS]
 
 
@@ -1038,17 +1391,35 @@ def compute_statuses(book: RuleBook, registry: Registry, runs: list[dict], manua
             status = PARTLY_RUN
         else:
             status = NOT_RUN
-        first = [f for f in found if f["severity"] == "fail"][:3] or [f for f in found if f["severity"] == "known-open"][:3]
+        first = [f for f in found if f["severity"] == "fail"][:3] or [
+            f for f in found if f["severity"] == "known-open"
+        ][:3]
         tests = [t for check_id, _ in citing for t in run_by[check_id].get("tests", []) if rule_id in t["rules"]]
-        rows.append({
-            "id": rule_id, "section": rule["section"], "priority": rule["priority"], "repeats": rule["repeats"],
-            "rule": rule["rule"], "status": status,
-            "checks": [{"check": check_id, "keys": keys, "state": run_by[check_id]["state"],
-                        "scope": run_by[check_id]["scope"], "reused": run_by[check_id]["reused"]} for check_id, keys in citing],
-            "counts": counts, "first": first, "tests": tests,
-            "manual": manual.get(rule_id, ""),
-            "declared": {"status": rule["status"], "enforced_by": rule["enforced_by"]},
-        })
+        rows.append(
+            {
+                "id": rule_id,
+                "section": rule["section"],
+                "priority": rule["priority"],
+                "repeats": rule["repeats"],
+                "rule": rule["rule"],
+                "status": status,
+                "checks": [
+                    {
+                        "check": check_id,
+                        "keys": keys,
+                        "state": run_by[check_id]["state"],
+                        "scope": run_by[check_id]["scope"],
+                        "reused": run_by[check_id]["reused"],
+                    }
+                    for check_id, keys in citing
+                ],
+                "counts": counts,
+                "first": first,
+                "tests": tests,
+                "manual": manual.get(rule_id, ""),
+                "declared": {"status": rule["status"], "enforced_by": rule["enforced_by"]},
+            }
+        )
     return rows
 
 
@@ -1056,8 +1427,15 @@ def section_counts(book: RuleBook, rows: list[dict]) -> list[dict]:
     out = []
     for code, section in book.sections.items():
         counter = Counter(row["status"] for row in rows if row["section"] == code)
-        out.append({"code": code, "title": section["title"], "group": section["group"], "rules": sum(counter.values()),
-                    "status": {status: counter.get(status, 0) for status in STATUSES}})
+        out.append(
+            {
+                "code": code,
+                "title": section["title"],
+                "group": section["group"],
+                "rules": sum(counter.values()),
+                "status": {status: counter.get(status, 0) for status in STATUSES},
+            }
+        )
     return out
 
 
@@ -1066,9 +1444,15 @@ def exit_code_of(report: dict, strict: bool) -> int:
     red_unattributed = any(run["counts"]["unattributed"] for run in report["checks"])
     bad = statuses[FAILING] or statuses[ERRORED] or red_unattributed
     bad = bad or any(run["state"] in ("red", "errored") for run in report["checks"])
-    bad = bad or any(run.get("stale") for run in report["checks"])  # measured on binaries older than the source (not --allow-stale)
+    bad = bad or any(
+        run.get("stale") for run in report["checks"]
+    )  # measured on binaries older than the source (not --allow-stale)
     if strict:
-        bad = bad or statuses[KNOWN_OPEN] or any(r["status"] == UNENFORCED and r["priority"] == "P0" for r in report["rules"])
+        bad = (
+            bad
+            or statuses[KNOWN_OPEN]
+            or any(r["status"] == UNENFORCED and r["priority"] == "P0" for r in report["rules"])
+        )
         problems = report.get("problems", {})
         bad = bad or any(problems.get(key) for key in ("named_not_cited", "cited_not_named", "declared_none_but_cited"))
     return 1 if bad else 0
@@ -1092,14 +1476,24 @@ def tree_state() -> dict:
     target = Path(os.environ.get("CARGO_TARGET_DIR", DEFAULT_TARGET))
     fresh = binary_freshness(target)
     newest = max((info["newest_source_epoch"] or 0.0 for info in fresh.values()), default=0.0)
-    binaries = {name: {"built": iso(info["built_epoch"]), "newest_source": iso(info["newest_source_epoch"]),
-                       "newest_source_file": info["newest_source"],
-                       "older_than_source": info["stale"] if info["built_epoch"] is not None else None}
-                for name, info in fresh.items()}
+    binaries = {
+        name: {
+            "built": iso(info["built_epoch"]),
+            "newest_source": iso(info["newest_source_epoch"]),
+            "newest_source_file": info["newest_source"],
+            "older_than_source": info["stale"] if info["built_epoch"] is not None else None,
+        }
+        for name, info in fresh.items()
+    }
     dirty = [line for line in git("status", "--porcelain").splitlines() if line.strip()]
-    return {"commit": git("rev-parse", "--short=10", "HEAD"), "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
-            "dirty_files": len(dirty), "target_dir": str(target), "newest_source": iso(newest),
-            "binaries": binaries}
+    return {
+        "commit": git("rev-parse", "--short=10", "HEAD"),
+        "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+        "dirty_files": len(dirty),
+        "target_dir": str(target),
+        "newest_source": iso(newest),
+        "binaries": binaries,
+    }
 
 
 # ---- the report --------------------------------------------------------------------------------------
@@ -1110,15 +1504,30 @@ def registry_table(registry: Registry) -> list[dict]:
     for check_id, derived in registry.derived.items():
         check = CHECK_BY_ID.get(check_id)
         keyed = {key: sorted(ids) for key, ids in sorted(derived.keys.items())}
-        out.append({"check": check_id, "script": check.script if check else "", "title": check.title if check else "",
-                    "offline": bool(check and check.offline_args is not None),
-                    "ids": sorted(derived.cited), "keys": keyed,
-                    "sources": {key: derived.sources.get(key, "") for key in keyed}})
+        out.append(
+            {
+                "check": check_id,
+                "script": check.script if check else "",
+                "title": check.title if check else "",
+                "offline": bool(check and check.offline_args is not None),
+                "ids": sorted(derived.cited),
+                "keys": keyed,
+                "sources": {key: derived.sources.get(key, "") for key in keyed},
+            }
+        )
     return out
 
 
-def build_report(book: RuleBook, registry: Registry, runs: list[dict], manual: dict[str, str], mode: dict,
-                 tree: dict, allowlists: list[dict], now: dt.datetime | None = None) -> dict:
+def build_report(
+    book: RuleBook,
+    registry: Registry,
+    runs: list[dict],
+    manual: dict[str, str],
+    mode: dict,
+    tree: dict,
+    allowlists: list[dict],
+    now: dt.datetime | None = None,
+) -> dict:
     rows = compute_statuses(book, registry, runs, manual)
     sections = section_counts(book, rows)
     totals = Counter(row["status"] for row in rows)
@@ -1138,25 +1547,44 @@ def build_report(book: RuleBook, registry: Registry, runs: list[dict], manual: d
     entries = []
     for entry in allowlists:
         counted = entry.get("counted", True)
-        entries.append(dict(entry, counted=counted, matched=allowed_counts.get((entry["check"], " ".join(entry["reason"].split())), 0) if counted else None))
+        entries.append(
+            dict(
+                entry,
+                counted=counted,
+                matched=allowed_counts.get((entry["check"], " ".join(entry["reason"].split())), 0) if counted else None,
+            )
+        )
     runs_light = [{k: v for k, v in run.items() if k != "findings"} for run in runs]
     when = now or dt.datetime.now().astimezone()
     coverage = validate_coverage(book, registry)
     return {
-        "version": 1, "generated": when.isoformat(timespec="seconds"), "mode": mode, "tree": tree,
+        "version": 1,
+        "generated": when.isoformat(timespec="seconds"),
+        "mode": mode,
+        "tree": tree,
         "totals": {status: totals.get(status, 0) for status in STATUSES} | {"rules": len(rows)},
-        "sections": sections, "checks": runs_light, "rules": rows, "findings": findings,
-        "findings_truncated": truncated, "findings_by_kind": findings_by_kind(runs), "unmapped": unmapped_report(registry, runs),
+        "sections": sections,
+        "checks": runs_light,
+        "rules": rows,
+        "findings": findings,
+        "findings_truncated": truncated,
+        "findings_by_kind": findings_by_kind(runs),
+        "unmapped": unmapped_report(registry, runs),
         "registry": registry_table(registry),
-        "problems": {"unknown_ids": registry.problems["unknown"], "documented_only": registry.problems["documented"],
-                     "checks_without_ids": registry.problems["uncited"], "layout_keys_without_ids": layout_keys_without_ids(registry),
-                     "tests_unmatched": registry.problems.get("tests_unmatched", []),
-                     "stray_unknown_citations": stray_citations(book),
-                     "manual_but_enforced": sorted(rule_id for rule_id in manual if rule_id in registry.rule_checks()),
-                     "unknown_manual": sorted(rule_id for rule_id in manual if rule_id not in book.rules),
-                     "named_not_cited": coverage["named_not_cited"], "cited_not_named": coverage["cited_not_named"],
-                     "declared_enforced_no_check": coverage["declared_enforced_no_check"],
-                     "declared_none_but_cited": coverage["declared_none_but_cited"]},
+        "problems": {
+            "unknown_ids": registry.problems["unknown"],
+            "documented_only": registry.problems["documented"],
+            "checks_without_ids": registry.problems["uncited"],
+            "layout_keys_without_ids": layout_keys_without_ids(registry),
+            "tests_unmatched": registry.problems.get("tests_unmatched", []),
+            "stray_unknown_citations": stray_citations(book),
+            "manual_but_enforced": sorted(rule_id for rule_id in manual if rule_id in registry.rule_checks()),
+            "unknown_manual": sorted(rule_id for rule_id in manual if rule_id not in book.rules),
+            "named_not_cited": coverage["named_not_cited"],
+            "cited_not_named": coverage["cited_not_named"],
+            "declared_enforced_no_check": coverage["declared_enforced_no_check"],
+            "declared_none_but_cited": coverage["declared_none_but_cited"],
+        },
         "allowlists": entries,
     }
 
@@ -1168,10 +1596,23 @@ def findings_by_kind(runs: list[dict]) -> list[dict]:
     for run in runs:
         for finding in run["findings"]:
             key = (run["id"], finding["key"], finding.get("scenario", ""))
-            row = counted.setdefault(key, {"check": key[0], "key": key[1], "scenario": key[2], "ids": finding["ids"],
-                                           "fail": 0, "known-open": 0, "allowed": 0, "unmapped": finding.get("unmapped", "")})
+            row = counted.setdefault(
+                key,
+                {
+                    "check": key[0],
+                    "key": key[1],
+                    "scenario": key[2],
+                    "ids": finding["ids"],
+                    "fail": 0,
+                    "known-open": 0,
+                    "allowed": 0,
+                    "unmapped": finding.get("unmapped", ""),
+                },
+            )
             row[finding["severity"]] += 1
-    return sorted(counted.values(), key=lambda row: (-row["fail"], -row["known-open"], row["check"], row["key"], row["scenario"]))
+    return sorted(
+        counted.values(), key=lambda row: (-row["fail"], -row["known-open"], row["check"], row["key"], row["scenario"])
+    )
 
 
 def unmapped_report(registry: Registry, runs: list[dict]) -> list[dict]:
@@ -1180,8 +1621,14 @@ def unmapped_report(registry: Registry, runs: list[dict]) -> list[dict]:
     out = []
     for item in unmapped_keys(registry):
         found = [f for f in run_by.get(item["check"], {}).get("findings", []) if f["key"] == item["key"]]
-        out.append(dict(item, fail=sum(f["severity"] == "fail" for f in found), allowed=sum(f["severity"] == "allowed" for f in found),
-                        ran=run_by.get(item["check"], {}).get("state", "not-run") not in ("not-run",)))
+        out.append(
+            dict(
+                item,
+                fail=sum(f["severity"] == "fail" for f in found),
+                allowed=sum(f["severity"] == "allowed" for f in found),
+                ran=run_by.get(item["check"], {}).get("state", "not-run") not in ("not-run",),
+            )
+        )
     return out
 
 
@@ -1216,55 +1663,147 @@ def render_markdown(report: dict) -> str:
     book_rows = report["rules"]
     mode = report["mode"]
     tree = report["tree"]
-    lines = ["# Design rules report", "",
-             "Generated by `python3 scripts/rules-check.py`; do not edit. Rules: `design/rules.json`; how it works: "
-             "`design/rules-checks.md`.", ""]
-    lines += [f"- Run: {report['generated']}, mode **{mode['name']}**, checks selected: {mode['selected']}, jobs {mode['jobs']}"
-              + (f", reusing {mode['reuse']}" if mode.get("reuse") else "") + (", **--allow-stale**" if mode.get("allow_stale") else ""),
-              f"- Tree: commit `{tree['commit']}` on `{tree['branch']}`, {tree['dirty_files']} changed files, newest source {tree['newest_source']}",
-              "- Binaries (" + tree["target_dir"] + "/debug), built against the newest source each was built from: " + "; ".join(
-                  f"{name} built {info['built'] or 'missing'}, newest source {info.get('newest_source') or '?'} ({info.get('newest_source_file') or '?'})"
-                  + (" **STALE: older than its source**" if info["older_than_source"] else "")
-                  for name, info in tree["binaries"].items()), ""]
+    lines = [
+        "# Design rules report",
+        "",
+        "Generated by `python3 scripts/rules-check.py`; do not edit. Rules: `design/rules.json`; how it works: "
+        "`design/rules-checks.md`.",
+        "",
+    ]
+    lines += [
+        f"- Run: {report['generated']}, mode **{mode['name']}**, checks selected: {mode['selected']}, jobs {mode['jobs']}"
+        + (f", reusing {mode['reuse']}" if mode.get("reuse") else "")
+        + (", **--allow-stale**" if mode.get("allow_stale") else ""),
+        f"- Tree: commit `{tree['commit']}` on `{tree['branch']}`, {tree['dirty_files']} changed files, newest source {tree['newest_source']}",
+        "- Binaries ("
+        + tree["target_dir"]
+        + "/debug), built against the newest source each was built from: "
+        + "; ".join(
+            f"{name} built {info['built'] or 'missing'}, newest source {info.get('newest_source') or '?'} ({info.get('newest_source_file') or '?'})"
+            + (" **STALE: older than its source**" if info["older_than_source"] else "")
+            for name, info in tree["binaries"].items()
+        ),
+        "",
+    ]
     totals = report["totals"]
-    lines += ["## Counts", "",
-              table(["rules"] + [LABEL[s] for s in STATUSES], [[totals["rules"]] + [totals[s] for s in STATUSES]]), ""]
-    lines += ["A rule is `enforced+passing` only when every check that cites it ran, to the end, and found nothing; the Checks table says when "
-              "each check ran (output taken from an earlier invocation with `--reuse` is marked). `not run` means a check exists but was not "
-              "executed; `partly run` means a check did not finish its job or only some of the checks that cite the rule ran; `unenforced` "
-              "means no check cites the rule.", ""]
+    lines += [
+        "## Counts",
+        "",
+        table(["rules"] + [LABEL[s] for s in STATUSES], [[totals["rules"]] + [totals[s] for s in STATUSES]]),
+        "",
+    ]
+    lines += [
+        "A rule is `enforced+passing` only when every check that cites it ran, to the end, and found nothing; the Checks table says when "
+        "each check ran (output taken from an earlier invocation with `--reuse` is marked). `not run` means a check exists but was not "
+        "executed; `partly run` means a check did not finish its job or only some of the checks that cite the rule ran; `unenforced` "
+        "means no check cites the rule.",
+        "",
+    ]
 
     lines += ["## Checks", ""]
     rows = []
     for run in report["checks"]:
         c = run["counts"]
         notes = "; ".join(note[:120] + ("..." if len(note) > 120 else "") for note in run["notes"][:2])
-        rows.append([f"`{run['id']}`", run["state"] + ("" if run.get("complete", True) else " (incomplete)"), run["exit"] if run["exit"] is not None else "",
-                     run["seconds"], (run["ran_at"][:16].replace("T", " ") + (" (reused output)" if run["reused"] else "")) if run["ran_at"] else "",
-                     c["fail"], c["allowed"], c["known-open"], c["unattributed"], run["scope"] or "", notes])
-    lines += [table(["check", "state", "exit", "seconds", "ran", "failing", "allowed", "known open", "no rule ID", "scope", "notes"], rows), ""]
+        rows.append(
+            [
+                f"`{run['id']}`",
+                run["state"] + ("" if run.get("complete", True) else " (incomplete)"),
+                run["exit"] if run["exit"] is not None else "",
+                run["seconds"],
+                (run["ran_at"][:16].replace("T", " ") + (" (reused output)" if run["reused"] else ""))
+                if run["ran_at"]
+                else "",
+                c["fail"],
+                c["allowed"],
+                c["known-open"],
+                c["unattributed"],
+                run["scope"] or "",
+                notes,
+            ]
+        )
+    lines += [
+        table(
+            [
+                "check",
+                "state",
+                "exit",
+                "seconds",
+                "ran",
+                "failing",
+                "allowed",
+                "known open",
+                "no rule ID",
+                "scope",
+                "notes",
+            ],
+            rows,
+        ),
+        "",
+    ]
 
-    lines += ["## Findings by kind", "",
-              "Every finding counted by its rule key (and, for overflow-check, its scenario) with the rules the kind stands for. "
-              "A kind with no rule is not dropped: see the next section.", ""]
+    lines += [
+        "## Findings by kind",
+        "",
+        "Every finding counted by its rule key (and, for overflow-check, its scenario) with the rules the kind stands for. "
+        "A kind with no rule is not dropped: see the next section.",
+        "",
+    ]
     kinds = report["findings_by_kind"]
-    rows = [[f"`{k['check']}`", f"`{k['key']}`", k["scenario"], ", ".join(k["ids"]) or ("none (unmapped)" if k["unmapped"] else "none"),
-             k["fail"], k["known-open"], k["allowed"]] for k in kinds]
-    lines += [table(["check", "kind (rule key)", "scenario", "rules", "failing", "known open", "allowed"], rows) if rows else "No findings.", ""]
+    rows = [
+        [
+            f"`{k['check']}`",
+            f"`{k['key']}`",
+            k["scenario"],
+            ", ".join(k["ids"]) or ("none (unmapped)" if k["unmapped"] else "none"),
+            k["fail"],
+            k["known-open"],
+            k["allowed"],
+        ]
+        for k in kinds
+    ]
+    lines += [
+        table(["check", "kind (rule key)", "scenario", "rules", "failing", "known open", "allowed"], rows)
+        if rows
+        else "No findings.",
+        "",
+    ]
 
-    lines += ["## Findings that hold no rule of the book", "",
-              "Layout kinds the inspector finds that no rule of `design/rules.json` states (declared `RULE_UNMAPPED` in the check). "
-              "They fail the check like any finding and are counted here, not under a rule; no rule was invented for them.", ""]
-    rows = [[f"`{u['check']}`", f"`{u['key']}`", u["fail"] if u["ran"] else "not run", u["allowed"], u["reason"]] for u in report["unmapped"]]
+    lines += [
+        "## Findings that hold no rule of the book",
+        "",
+        "Layout kinds the inspector finds that no rule of `design/rules.json` states (declared `RULE_UNMAPPED` in the check). "
+        "They fail the check like any finding and are counted here, not under a rule; no rule was invented for them.",
+        "",
+    ]
+    rows = [
+        [f"`{u['check']}`", f"`{u['key']}`", u["fail"] if u["ran"] else "not run", u["allowed"], u["reason"]]
+        for u in report["unmapped"]
+    ]
     lines += [table(["check", "kind", "failing", "allowed", "why no rule"], rows) if rows else "None declared.", ""]
 
     tested = [r for r in book_rows if r["tests"]]
-    lines += ["## Rules held by unit tests", "",
-              "From `tests/rules-tests.json`: the Rust test modules run in the `unit-tests` check, by rule. A rule is only as covered as the "
-              "`covers` text says.", ""]
-    rows = [[r["id"], r["priority"], status_cell(r), "; ".join(f"{t['module']} ({t['passed']} passed, {t['failed']} failed"
-                                                          + (f", {t['ignored']} ignored" if t["ignored"] else "") + ")" for t in r["tests"])]
-            for r in tested]
+    lines += [
+        "## Rules held by unit tests",
+        "",
+        "From `tests/rules-tests.json`: the Rust test modules run in the `unit-tests` check, by rule. A rule is only as covered as the "
+        "`covers` text says.",
+        "",
+    ]
+    rows = [
+        [
+            r["id"],
+            r["priority"],
+            status_cell(r),
+            "; ".join(
+                f"{t['module']} ({t['passed']} passed, {t['failed']} failed"
+                + (f", {t['ignored']} ignored" if t["ignored"] else "")
+                + ")"
+                for t in r["tests"]
+            ),
+        ]
+        for r in tested
+    ]
     lines += [table(["rule", "pri", "status (this run)", "modules (passed, failed)"], rows) if rows else "None.", ""]
 
     lines += ["## Sections", ""]
@@ -1274,8 +1813,10 @@ def render_markdown(report: dict) -> str:
         rows.append([section["code"], section["title"], section["rules"]] + [s[x] for x in STATUSES])
     lines += [table(["", "section", "rules"] + [LABEL[s] for s in STATUSES], rows), ""]
 
-    failing = sorted([r for r in book_rows if r["status"] in (FAILING, KNOWN_OPEN)],
-                     key=lambda r: (r["status"] != FAILING, -(r["counts"]["fail"] + r["counts"]["known-open"]), r["id"]))
+    failing = sorted(
+        [r for r in book_rows if r["status"] in (FAILING, KNOWN_OPEN)],
+        key=lambda r: (r["status"] != FAILING, -(r["counts"]["fail"] + r["counts"]["known-open"]), r["id"]),
+    )
     lines += ["## Top failing rules", ""]
     if not failing:
         lines += ["None in the checks that ran.", ""]
@@ -1286,27 +1827,47 @@ def render_markdown(report: dict) -> str:
             lines.append(f"- `{finding['check']}:{finding['key']}` {finding['location']}: {finding['message']}")
         lines.append("")
 
-    ranked = sorted([r for r in book_rows if r["status"] == UNENFORCED and r["priority"] in ("P0", "P1")],
-                    key=lambda r: (-r["repeats"], r["priority"], r["id"]))
+    ranked = sorted(
+        [r for r in book_rows if r["status"] == UNENFORCED and r["priority"] in ("P0", "P1")],
+        key=lambda r: (-r["repeats"], r["priority"], r["id"]),
+    )
     lines += ["## Unenforced P0 and P1 rules, by repeats", ""]
-    lines += [table(["rule", "priority", "repeats", "rule text", "declared in rules.json (hand-written)"],
-                    [[r["id"], r["priority"], r["repeats"], r["rule"][:140], (r["declared"]["status"] + ": " + r["declared"]["enforced_by"])[:120]]
-                     for r in ranked]), ""]
+    lines += [
+        table(
+            ["rule", "priority", "repeats", "rule text", "declared in rules.json (hand-written)"],
+            [
+                [
+                    r["id"],
+                    r["priority"],
+                    r["repeats"],
+                    r["rule"][:140],
+                    (r["declared"]["status"] + ": " + r["declared"]["enforced_by"])[:120],
+                ]
+                for r in ranked
+            ],
+        ),
+        "",
+    ]
 
     problems = report["problems"]
     lines += ["## Registry integrity", ""]
-    for title, key in (("Rule IDs a check cites that are not in rules.json", "unknown_ids"),
-                       ("Rule IDs cited outside the checks that are not in rules.json", "stray_unknown_citations"),
-                       ("Checks that cite no rule ID", "checks_without_ids"),
-                       ("layout-lint rule keys that cite no rule ID", "layout_keys_without_ids"),
-                       ("tests/rules-tests.json modules with no `#[test]` in the tree", "tests_unmatched"),
-                       ("IDs a check's docstring mentions that none of its findings carry", "documented_only"),
-                       ("Rules marked manual that a check cites", "manual_but_enforced"),
-                       ("Rules in rules-manual.json that are not in rules.json", "unknown_manual"),
-                       ("Declared coverage: `enforced_by` names a check that does not cite the rule", "named_not_cited"),
-                       ("Declared coverage: a check cites the rule and `enforced_by` omits it", "cited_not_named"),
-                       ("Declared coverage: `status` enforced or partial, no check cites the rule (unit test or hand note only)", "declared_enforced_no_check"),
-                       ("Declared coverage: `status` none or design-only, a check cites the rule", "declared_none_but_cited")):
+    for title, key in (
+        ("Rule IDs a check cites that are not in rules.json", "unknown_ids"),
+        ("Rule IDs cited outside the checks that are not in rules.json", "stray_unknown_citations"),
+        ("Checks that cite no rule ID", "checks_without_ids"),
+        ("layout-lint rule keys that cite no rule ID", "layout_keys_without_ids"),
+        ("tests/rules-tests.json modules with no `#[test]` in the tree", "tests_unmatched"),
+        ("IDs a check's docstring mentions that none of its findings carry", "documented_only"),
+        ("Rules marked manual that a check cites", "manual_but_enforced"),
+        ("Rules in rules-manual.json that are not in rules.json", "unknown_manual"),
+        ("Declared coverage: `enforced_by` names a check that does not cite the rule", "named_not_cited"),
+        ("Declared coverage: a check cites the rule and `enforced_by` omits it", "cited_not_named"),
+        (
+            "Declared coverage: `status` enforced or partial, no check cites the rule (unit test or hand note only)",
+            "declared_enforced_no_check",
+        ),
+        ("Declared coverage: `status` none or design-only, a check cites the rule", "declared_none_but_cited"),
+    ):
         items = problems[key]
         lines.append(f"- {title}: " + ("none" if not items else f"{len(items)}"))
         for item in items[:40]:
@@ -1322,20 +1883,42 @@ def render_markdown(report: dict) -> str:
         for row in book_rows:
             if row["section"] != section["code"]:
                 continue
-            cell = ", ".join(f"`{c['check']}`" + (f"[{','.join(c['keys'])}]" if c["keys"] else "") for c in row["checks"]) or ""
+            cell = (
+                ", ".join(f"`{c['check']}`" + (f"[{','.join(c['keys'])}]" if c["keys"] else "") for c in row["checks"])
+                or ""
+            )
             if row["status"] == MANUAL:
                 cell = "manual: " + row["manual"][:80]
             rows.append([row["id"], row["priority"], row["repeats"], status_cell(row), cell, row["declared"]["status"]])
         lines += [table(["rule", "pri", "repeats", "status (this run)", "checks (registry)", "declared"], rows), ""]
 
-    lines += ["## Allowlist entries", "",
-              "Every entry of an ALLOWED, KNOWN or Rust ALLOW list, with its reason. `matched` is how many findings of this run it "
-              "covered (blank: applied inside the app and not counted).", ""]
-    rows = [[e["check"], e["kind"], e["rule"], e["where"], e["reason"][:260], "" if e["matched"] is None else e["matched"], e["source"]]
-            for e in report["allowlists"]]
+    lines += [
+        "## Allowlist entries",
+        "",
+        "Every entry of an ALLOWED, KNOWN or Rust ALLOW list, with its reason. `matched` is how many findings of this run it "
+        "covered (blank: applied inside the app and not counted).",
+        "",
+    ]
+    rows = [
+        [
+            e["check"],
+            e["kind"],
+            e["rule"],
+            e["where"],
+            e["reason"][:260],
+            "" if e["matched"] is None else e["matched"],
+            e["source"],
+        ]
+        for e in report["allowlists"]
+    ]
     lines += [table(["check", "kind", "rule key", "where", "reason", "matched", "source"], rows), ""]
 
-    lines += ["## Registry", "", "Which check holds which rule, read from the checks (see `design/rules-checks.md`).", ""]
+    lines += [
+        "## Registry",
+        "",
+        "Which check holds which rule, read from the checks (see `design/rules-checks.md`).",
+        "",
+    ]
     rows = [[f"`{r['check']}`", r["script"], ", ".join(r["ids"])] for r in report["registry"]]
     lines += [table(["check", "script", "rule IDs"], rows), ""]
     rows = []
@@ -1354,9 +1937,10 @@ def render_summary(report: dict) -> str:
     by_state: dict[str, list[str]] = defaultdict(list)
     for run in checks:
         by_state[run["state"]].append(run["id"])
-    lines = [f"rules-check {report['generated'][:16]}  tree {tree['commit']} ({tree['dirty_files']} changed)  mode {mode['name']}  jobs {mode['jobs']}",
-             "checks: " + ", ".join(f"{len(ids)} {state}" for state, ids in sorted(by_state.items())),
-             ]
+    lines = [
+        f"rules-check {report['generated'][:16]}  tree {tree['commit']} ({tree['dirty_files']} changed)  mode {mode['name']}  jobs {mode['jobs']}",
+        "checks: " + ", ".join(f"{len(ids)} {state}" for state, ids in sorted(by_state.items())),
+    ]
     for state in ("red", "errored"):
         if by_state.get(state):
             lines.append(f"  {state}: " + ", ".join(by_state[state]))
@@ -1366,27 +1950,53 @@ def render_summary(report: dict) -> str:
     lines.append(head)
     for section in report["sections"]:
         s = section["status"]
-        lines.append(f"{section['code']:3}{section['title'][:33]:34}{section['rules']:>5} {s[PASSING]:>5} {s[FAILING]:>5} {s[KNOWN_OPEN]:>5} "
-                     f"{s[ALLOWLISTED]:>5} {s[PARTLY_RUN]:>5} {s[NOT_RUN]:>5} {s[ERRORED]:>4} {s[UNENFORCED]:>5} {s[MANUAL]:>4}")
-    lines.append(f"{'':3}{'TOTAL':34}{totals['rules']:>5} {totals[PASSING]:>5} {totals[FAILING]:>5} {totals[KNOWN_OPEN]:>5} "
-                 f"{totals[ALLOWLISTED]:>5} {totals[PARTLY_RUN]:>5} {totals[NOT_RUN]:>5} {totals[ERRORED]:>4} {totals[UNENFORCED]:>5} {totals[MANUAL]:>4}")
+        lines.append(
+            f"{section['code']:3}{section['title'][:33]:34}{section['rules']:>5} {s[PASSING]:>5} {s[FAILING]:>5} {s[KNOWN_OPEN]:>5} "
+            f"{s[ALLOWLISTED]:>5} {s[PARTLY_RUN]:>5} {s[NOT_RUN]:>5} {s[ERRORED]:>4} {s[UNENFORCED]:>5} {s[MANUAL]:>4}"
+        )
+    lines.append(
+        f"{'':3}{'TOTAL':34}{totals['rules']:>5} {totals[PASSING]:>5} {totals[FAILING]:>5} {totals[KNOWN_OPEN]:>5} "
+        f"{totals[ALLOWLISTED]:>5} {totals[PARTLY_RUN]:>5} {totals[NOT_RUN]:>5} {totals[ERRORED]:>4} {totals[UNENFORCED]:>5} {totals[MANUAL]:>4}"
+    )
     problems = report["problems"]
-    lines.append(f"registry: {len(problems['unknown_ids'])} unknown IDs in checks, {len(problems['stray_unknown_citations'])} elsewhere, "
-                 f"{len(problems['checks_without_ids'])} checks without IDs, {len(problems['layout_keys_without_ids'])} layout keys without IDs")
-    lines.append(f"declared coverage (rules.json enforced_by): {len(problems['named_not_cited'])} name a check that does not cite the rule, "
-                 f"{len(problems['cited_not_named'])} omit a check that cites it, {len(problems['declared_enforced_no_check'])} enforced or partial with no check")
+    lines.append(
+        f"registry: {len(problems['unknown_ids'])} unknown IDs in checks, {len(problems['stray_unknown_citations'])} elsewhere, "
+        f"{len(problems['checks_without_ids'])} checks without IDs, {len(problems['layout_keys_without_ids'])} layout keys without IDs"
+    )
+    lines.append(
+        f"declared coverage (rules.json enforced_by): {len(problems['named_not_cited'])} name a check that does not cite the rule, "
+        f"{len(problems['cited_not_named'])} omit a check that cites it, {len(problems['declared_enforced_no_check'])} enforced or partial with no check"
+    )
     unenforced = [r for r in report["rules"] if r["status"] == UNENFORCED and r["priority"] == "P0"]
-    lines.append(f"unenforced P0: {len(unenforced)}" + (" (" + ", ".join(r["id"] for r in unenforced[:12]) + (" ..." if len(unenforced) > 12 else "") + ")" if unenforced else ""))
-    worst = sorted([r for r in report["rules"] if r["status"] in (FAILING, KNOWN_OPEN)], key=lambda r: -(r["counts"]["fail"] + r["counts"]["known-open"]))[:8]
+    lines.append(
+        f"unenforced P0: {len(unenforced)}"
+        + (
+            " (" + ", ".join(r["id"] for r in unenforced[:12]) + (" ..." if len(unenforced) > 12 else "") + ")"
+            if unenforced
+            else ""
+        )
+    )
+    worst = sorted(
+        [r for r in report["rules"] if r["status"] in (FAILING, KNOWN_OPEN)],
+        key=lambda r: -(r["counts"]["fail"] + r["counts"]["known-open"]),
+    )[:8]
     if worst:
-        lines.append("failing: " + ", ".join(f"{r['id']} {r['counts']['fail'] + r['counts']['known-open']}" for r in worst))
+        lines.append(
+            "failing: " + ", ".join(f"{r['id']} {r['counts']['fail'] + r['counts']['known-open']}" for r in worst)
+        )
     kinds: dict[str, int] = {}
     for kind in report["findings_by_kind"]:
         if kind["fail"]:
-            kinds[f"{kind['check']}:{kind['key']}" + (f"/{kind['scenario']}" if kind["scenario"] else "")] = kind["fail"]
+            kinds[f"{kind['check']}:{kind['key']}" + (f"/{kind['scenario']}" if kind["scenario"] else "")] = kind[
+                "fail"
+            ]
     if kinds:
         top = sorted(kinds.items(), key=lambda item: -item[1])[:8]
-        lines.append("findings by kind: " + ", ".join(f"{name} {count}" for name, count in top) + (" ..." if len(kinds) > 8 else ""))
+        lines.append(
+            "findings by kind: "
+            + ", ".join(f"{name} {count}" for name, count in top)
+            + (" ..." if len(kinds) > 8 else "")
+        )
     held = [u for u in report["unmapped"] if u["ran"]]
     if held:
         lines.append("hold no rule of the book: " + ", ".join(f"{u['check']}:{u['key']} {u['fail']}" for u in held))
@@ -1395,8 +2005,14 @@ def render_summary(report: dict) -> str:
         lines.append("STALE binaries (checks that rendered them are partly run, not passing): " + ", ".join(stale))
     tested = [r for r in report["rules"] if r["tests"]]
     if tested:
-        lines.append(f"rules held by unit tests: {len(tested)}, " + ", ".join(f"{status} {sum(r['status'] == status for r in tested)}"
-                                                                         for status in (PASSING, FAILING, PARTLY_RUN, NOT_RUN, ERRORED) if any(r['status'] == status for r in tested)))
+        lines.append(
+            f"rules held by unit tests: {len(tested)}, "
+            + ", ".join(
+                f"{status} {sum(r['status'] == status for r in tested)}"
+                for status in (PASSING, FAILING, PARTLY_RUN, NOT_RUN, ERRORED)
+                if any(r["status"] == status for r in tested)
+            )
+        )
     return "\n".join(lines)
 
 
@@ -1425,19 +2041,27 @@ def validate_coverage(book: RuleBook, registry: Registry) -> dict[str, list[str]
     """Declared coverage (status, enforced_by of rules.json) against what the checks cite."""
     cited = registry.rule_checks()
     patterns = {check_id: pattern for check_id, pattern in check_patterns().items() if check_id in registry.derived}
-    out: dict[str, list[str]] = {"named_not_cited": [], "cited_not_named": [], "declared_enforced_no_check": [],
-                                 "declared_none_but_cited": []}
+    out: dict[str, list[str]] = {
+        "named_not_cited": [],
+        "cited_not_named": [],
+        "declared_enforced_no_check": [],
+        "declared_none_but_cited": [],
+    }
     for rule_id in book.order:
         rule = book.rules[rule_id]
         text = rule.get("enforced_by", "").split(SYNC_SEPARATOR)[0]
         named = named_checks(text, patterns)
         cites = {check_id for check_id, _ in cited.get(rule_id, [])}
-        out["named_not_cited"] += [f"{rule_id}: enforced_by names {c}, which does not cite it" for c in sorted(named - cites)]
+        out["named_not_cited"] += [
+            f"{rule_id}: enforced_by names {c}, which does not cite it" for c in sorted(named - cites)
+        ]
         out["cited_not_named"] += [f"{rule_id}: {c} cites it, enforced_by omits it" for c in sorted(cites - named)]
         if rule.get("status") in ("enforced", "partial") and not cites:
             out["declared_enforced_no_check"].append(f"{rule_id} ({rule.get('status')}): {text[:100]}")
         if rule.get("status") in ("none", "design-only") and cites:
-            out["declared_none_but_cited"].append(f"{rule_id} ({rule.get('status')}): cited by {', '.join(sorted(cites))}")
+            out["declared_none_but_cited"].append(
+                f"{rule_id} ({rule.get('status')}): cited by {', '.join(sorted(cites))}"
+            )
     return out
 
 
@@ -1512,22 +2136,52 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--only", default="", help="comma-separated check ids to run")
     parser.add_argument("--skip", default="", help="comma-separated check ids to leave out")
-    parser.add_argument("--offline", action="store_true", help="run only the checks that need no app (copy-lint on its source strings)")
-    parser.add_argument("--reuse", type=Path, help="a DIR of an earlier run (its raw/ folder): use a check's output from there when it has one")
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT / "latest", help="where this run keeps its raw output and, for a partial run, the report")
+    parser.add_argument(
+        "--offline", action="store_true", help="run only the checks that need no app (copy-lint on its source strings)"
+    )
+    parser.add_argument(
+        "--reuse",
+        type=Path,
+        help="a DIR of an earlier run (its raw/ folder): use a check's output from there when it has one",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=DEFAULT_OUT / "latest",
+        help="where this run keeps its raw output and, for a partial run, the report",
+    )
     parser.add_argument("--jobs", type=int, default=2, help="captures a check renders at once")
     parser.add_argument("--build", action="store_true", help="let the checks build the binaries first")
-    parser.add_argument("--strict", action="store_true",
-                        help="also fail on known open defects, unenforced P0 rules and declared coverage that disagrees with the registry")
-    parser.add_argument("--registry", action="store_true", help="print the registry and its integrity problems, then exit")
-    parser.add_argument("--sync-coverage", action="store_true", help="append the registry's checks to `enforced_by` in design/rules.json (that field only; off by default), then exit")
-    parser.add_argument("--write-report", action="store_true", help="write design/rules-report.* even for a partial or offline run")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="also fail on known open defects, unenforced P0 rules and declared coverage that disagrees with the registry",
+    )
+    parser.add_argument(
+        "--registry", action="store_true", help="print the registry and its integrity problems, then exit"
+    )
+    parser.add_argument(
+        "--sync-coverage",
+        action="store_true",
+        help="append the registry's checks to `enforced_by` in design/rules.json (that field only; off by default), then exit",
+    )
+    parser.add_argument(
+        "--write-report", action="store_true", help="write design/rules-report.* even for a partial or offline run"
+    )
     parser.add_argument("--no-report", action="store_true", help="write no report files")
-    parser.add_argument("--allow-stale", action="store_true",
-                        help="report a check that rendered a binary older than the source it was built from as if the binary were current "
-                             "(default: its rules are `partly run`, never passing, and the exit status is 1)")
-    parser.add_argument("--arg", action="append", default=[], metavar='CHECK="OPTIONS"',
-                        help='options appended to one check\'s command, e.g. --arg state-check="--timeout 1800" (repeatable)')
+    parser.add_argument(
+        "--allow-stale",
+        action="store_true",
+        help="report a check that rendered a binary older than the source it was built from as if the binary were current "
+        "(default: its rules are `partly run`, never passing, and the exit status is 1)",
+    )
+    parser.add_argument(
+        "--arg",
+        action="append",
+        default=[],
+        metavar='CHECK="OPTIONS"',
+        help='options appended to one check\'s command, e.g. --arg state-check="--timeout 1800" (repeatable)',
+    )
     args = parser.parse_args(argv)
 
     book = RuleBook.load()
@@ -1538,12 +2192,17 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if registry.problems["unknown"] else 0
     if args.sync_coverage:
         if dump_rules(book.data) != RULES_JSON.read_text():
-            print("design/rules.json is not in the format json.dumps(indent=1) writes: refusing to rewrite it", file=sys.stderr)
+            print(
+                "design/rules.json is not in the format json.dumps(indent=1) writes: refusing to rewrite it",
+                file=sys.stderr,
+            )
             return 2
         synced, changed = sync_coverage(book.data, registry)
         if changed:
             write_atomic(RULES_JSON, dump_rules(synced))
-        print(f"design/rules.json: enforced_by of {len(changed)} rules updated from the registry; status and every other field untouched")
+        print(
+            f"design/rules.json: enforced_by of {len(changed)} rules updated from the registry; status and every other field untouched"
+        )
         return 0
 
     only = parse_names(args.only, "--only")
@@ -1556,7 +2215,11 @@ def main(argv: list[str] | None = None) -> int:
         elif check.id in skip:
             skipped[check.id] = "skipped (--skip)"
         elif args.offline and check.offline_args is None:
-            skipped[check.id] = "builds the apps or the tests (--offline)" if check.kind == "unit-tests" else "needs the apps (--offline)"
+            skipped[check.id] = (
+                "builds the apps or the tests (--offline)"
+                if check.kind == "unit-tests"
+                else "needs the apps (--offline)"
+            )
         else:
             selected.append(check)
     partial = bool(only or skip or args.offline)
@@ -1565,10 +2228,22 @@ def main(argv: list[str] | None = None) -> int:
         name, _, options = item.partition("=")
         parse_names(name, "--arg")
         extra.setdefault(name, []).extend(shlex.split(options))
-    ctx = Context(out=args.out, jobs=max(1, args.jobs), build=args.build, offline=args.offline, reuse=args.reuse, extra=extra,
-                  allow_stale=args.allow_stale)
-    mode = {"name": "offline" if args.offline else "partial" if partial else "full", "selected": len(selected), "jobs": ctx.jobs,
-            "reuse": str(args.reuse) if args.reuse else "", "allow_stale": args.allow_stale}
+    ctx = Context(
+        out=args.out,
+        jobs=max(1, args.jobs),
+        build=args.build,
+        offline=args.offline,
+        reuse=args.reuse,
+        extra=extra,
+        allow_stale=args.allow_stale,
+    )
+    mode = {
+        "name": "offline" if args.offline else "partial" if partial else "full",
+        "selected": len(selected),
+        "jobs": ctx.jobs,
+        "reuse": str(args.reuse) if args.reuse else "",
+        "allow_stale": args.allow_stale,
+    }
     runs = run_checks(selected, skipped, ctx, registry)
     allowlists = [entry for check in CHECKS for entry in python_allowlists(check, registry) + rust_allowlists(check)]
     report = build_report(book, registry, runs, manual, mode, tree_state(), allowlists)
