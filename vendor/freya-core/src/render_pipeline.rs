@@ -1,26 +1,63 @@
 use freya_engine::prelude::{
-    Canvas,
-    ClipOp,
-    FontCollection,
-    FontMgr,
-    SaveLayerRec,
-    SkMatrix,
-    SkPoint,
-    blur,
+    Canvas, ClipOp, Colors, FontCollection, FontMgr, Gradient, Interpolation, SaveLayerRec, Shader,
+    SkColor4f, SkMatrix, SkPoint, TileMode, blur, shaders,
 };
 use rustc_hash::FxHashMap;
 use torin::prelude::Area;
 
 use crate::{
-    element::{
-        ClipContext,
-        RenderContext,
-    },
+    data::EdgeFade,
+    element::{ClipContext, RenderContext},
     node_id::NodeId,
     prelude::Color,
     style::shadow::ShadowPosition,
     tree::Tree,
 };
+
+/// How many steps of the smoothstep each end of an [`EdgeFade`] is drawn in.
+const FADE_STEPS: usize = 8;
+
+/// The shader whose alpha is how much of what is drawn in `area` shows: `fade` as a vertical ramp at each end. The edge's mask is
+/// linear from `1 - strength` at the edge to `1` at the far end of the ramp, and what shows is a smoothstep of the mask
+/// (`MultiEffect` with `maskThresholdMin: 0.5` and the widest spread), so both are laid in as stops.
+fn edge_fade_shader(area: &Area, fade: EdgeFade, scale_factor: f32) -> Option<Shader> {
+    let height = area.height();
+    if height <= 0.0 || (fade.top_strength <= 0.0 && fade.bottom_strength <= 0.0) {
+        return None;
+    }
+    let smooth = |mask: f32| {
+        let x = mask.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    let top_end = (fade.top * scale_factor / height).clamp(0.0, 0.5);
+    let bottom_start = (1.0 - fade.bottom * scale_factor / height).clamp(0.5, 1.0);
+    let mut colours = Vec::with_capacity(2 * (FADE_STEPS + 1));
+    let mut offsets = Vec::with_capacity(2 * (FADE_STEPS + 1));
+    for step in 0..=FADE_STEPS {
+        let t = step as f32 / FADE_STEPS as f32;
+        let mask = (1.0 - fade.top_strength) + fade.top_strength * t;
+        colours.push(SkColor4f::new(0.0, 0.0, 0.0, smooth(mask)));
+        offsets.push(top_end * t);
+    }
+    for step in 0..=FADE_STEPS {
+        let t = step as f32 / FADE_STEPS as f32;
+        let mask = 1.0 - fade.bottom_strength * t;
+        colours.push(SkColor4f::new(0.0, 0.0, 0.0, smooth(mask)));
+        offsets.push(bottom_start + (1.0 - bottom_start) * t);
+    }
+    let gradient = Gradient::new(
+        Colors::new(&colours, Some(&offsets), TileMode::Clamp, None),
+        Interpolation::default(),
+    );
+    shaders::linear_gradient(
+        (
+            SkPoint::new(area.min_x(), area.min_y()),
+            SkPoint::new(area.min_x(), area.max_y()),
+        ),
+        &gradient,
+        None,
+    )
+}
 
 pub struct RenderPipeline<'a> {
     pub font_collection: &'a mut FontCollection,
@@ -104,12 +141,41 @@ impl RenderPipeline<'_> {
                                 canvas: self.canvas,
                                 visible_area: clip_area,
                                 scale_factor: self.scale_factor,
-                                direction: self.tree.text_style_state.get(clip_node_id).map(|state| state.direction).unwrap_or_default(),
+                                direction: self
+                                    .tree
+                                    .text_style_state
+                                    .get(clip_node_id)
+                                    .map(|state| state.direction)
+                                    .unwrap_or_default(),
                             };
 
                             clip_element.clip(clip_context);
                         }
                     });
+
+                    // What is inside an element that fades its edges is masked by it
+                    for fade_node_id in effect_state.fades.iter() {
+                        let (Some(fade_element), Some(fade_layout), Some(fade_effect)) = (
+                            self.tree.elements.get(fade_node_id),
+                            self.tree.layout.get(fade_node_id),
+                            self.tree.effect_state.get(fade_node_id),
+                        ) else {
+                            continue;
+                        };
+                        let Some(fade) = fade_element.effect().and_then(|effect| effect.edge_fade)
+                        else {
+                            continue;
+                        };
+                        let area = self.scale_transformed_area(
+                            fade_layout.visible_area(),
+                            &fade_effect.scales,
+                        );
+                        if let Some(shader) =
+                            edge_fade_shader(&area, fade, self.scale_factor as f32)
+                        {
+                            self.canvas.clip_shader(shader, ClipOp::Intersect);
+                        }
+                    }
 
                     // Pass rotate effect to children
                     for id in effect_state.rotations.iter() {
@@ -128,7 +194,11 @@ impl RenderPipeline<'_> {
                         self.canvas.concat(&matrix);
                     }
 
-                    let render_rect = element.render_rect(&visible_area, self.scale_factor as f32, text_style_state.direction);
+                    let render_rect = element.render_rect(
+                        &visible_area,
+                        self.scale_factor as f32,
+                        text_style_state.direction,
+                    );
 
                     // Apply inherited opacity effects with bounds expanded
                     // to accommodate outset shadows

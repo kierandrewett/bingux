@@ -1,17 +1,9 @@
 use freya_core::prelude::*;
-use torin::{
-    gaps::Gaps,
-    node::Node,
-    size::Size,
-};
+use torin::{gaps::Gaps, node::Node, size::Size};
 
 use crate::{
     get_theme,
-    icons::{
-        IconTheme,
-        IconThemePartial,
-        IconThemePreference,
-    },
+    icons::{IconTheme, IconThemePartial, IconThemePreference},
     svg_viewer::SvgViewer,
 };
 

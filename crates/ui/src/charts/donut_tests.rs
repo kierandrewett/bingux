@@ -20,7 +20,7 @@ use std::time::Duration;
 use freya::prelude::*;
 
 use super::donut::DonutLayout;
-use super::geometry::{DONUT_MAX, DONUT_SIZE, RING_SIZE, RING_STROKE, DONUT_HOLE_MARGIN};
+use super::geometry::{DONUT_HOLE_MARGIN, DONUT_MAX, DONUT_SIZE, RING_SIZE, RING_STROKE};
 use super::{Segment, SeriesColour, Unit, donut, ring};
 use crate::inspector::snapshot::{Kind, Node, Snapshot as Tree};
 use crate::layout::boxed;
@@ -49,7 +49,13 @@ enum Data {
     Empty,
 }
 
-const ALL: [Data; 5] = [Data::Storage, Data::Long, Data::Many, Data::Single, Data::Empty];
+const ALL: [Data; 5] = [
+    Data::Storage,
+    Data::Long,
+    Data::Many,
+    Data::Single,
+    Data::Empty,
+];
 
 fn gib(value: f64) -> f64 {
     value * 1024.0 * 1024.0 * 1024.0
@@ -74,10 +80,12 @@ fn chart(data: Data) -> super::Donut {
         .caption("Used of 2 TB")
         .label("Storage used by category"),
         Data::Many => donut(
-            ["Apps", "System", "Cache", "Photos", "Music", "Video", "Other"]
-                .into_iter()
-                .zip([210.0, 90.0, 45.0, 30.0, 22.0, 18.0, 5.0])
-                .map(|(name, value)| Segment::new(name, gib(value))),
+            [
+                "Apps", "System", "Cache", "Photos", "Music", "Video", "Other",
+            ]
+            .into_iter()
+            .zip([210.0, 90.0, 45.0, 30.0, 22.0, 18.0, 5.0])
+            .map(|(name, value)| Segment::new(name, gib(value))),
         )
         .unit(Unit::Bytes)
         .caption("Used")
@@ -101,7 +109,17 @@ impl Component for Page {
         let data = self.data;
         WindowHost::new(
             rect()
-                .tw(&tokens, &[w_full(), h_full(), flex_col(), bg(Paint::Bg), p(S4), gap(S4)])
+                .tw(
+                    &tokens,
+                    &[
+                        w_full(),
+                        h_full(),
+                        flex_col(),
+                        bg(Paint::Bg),
+                        p(S4),
+                        gap(S4),
+                    ],
+                )
                 .child(boxed(&tokens).child(chart(data)))
                 .child(
                     boxed(&tokens).child(
@@ -154,7 +172,8 @@ fn tall(rect: [f32; 4]) -> f32 {
 }
 
 fn child<'a>(tree: &'a Tree, node: &Node, index: usize) -> &'a Node {
-    tree.node(node.children[index]).expect("a child in the tree")
+    tree.node(node.children[index])
+        .expect("a child in the tree")
 }
 
 fn descendants<'a>(tree: &'a Tree, node: &Node, into: &mut Vec<&'a Node>) {
@@ -183,7 +202,10 @@ fn rings(tree: &Tree) -> Vec<Found<'_>> {
                 return false;
             };
             let drawing = tree.node(first).expect("a child in the tree");
-            let (Some(ring), Some(drawing_area)) = (node.used.border.or(node.area), drawing.used.border.or(drawing.area)) else {
+            let (Some(ring), Some(drawing_area)) = (
+                node.used.border.or(node.area),
+                drawing.used.border.or(drawing.area),
+            ) else {
                 return false;
             };
             drawing.kind == Kind::Other
@@ -193,11 +215,16 @@ fn rings(tree: &Tree) -> Vec<Found<'_>> {
         .map(|ring| {
             let mut below = Vec::new();
             descendants(tree, ring, &mut below);
-            let labels = below.into_iter().filter(|node| node.kind == Kind::Label).collect();
+            let labels = below
+                .into_iter()
+                .filter(|node| node.kind == Kind::Label)
+                .collect();
             // The donut sits in a card of its own, directly or in its own box.
             let mut card = tree.node(ring.parent.expect("a parent")).expect("a parent");
             while card.used.overflow != Some("clip") {
-                card = tree.node(card.parent.expect("a card above")).expect("a parent");
+                card = tree
+                    .node(card.parent.expect("a card above"))
+                    .expect("a parent");
             }
             Found { card, ring, labels }
         })
@@ -207,14 +234,27 @@ fn rings(tree: &Tree) -> Vec<Found<'_>> {
 /// Where a label's text is drawn: centred in its slot, `measured` wide.
 fn painted(tree: &Tree, label: &Node) -> [f32; 4] {
     let slot = rect_of(tree.node(label.parent.expect("a slot")).expect("a slot"));
-    let (width, height) = label.used.text.as_ref().and_then(|text| text.measured).expect("a measured label");
+    let (width, height) = label
+        .used
+        .text
+        .as_ref()
+        .and_then(|text| text.measured)
+        .expect("a measured label");
     let middle = (slot[0] + slot[2]) / 2.0;
     let top = rect_of(label)[1];
-    [middle - width / 2.0, top, middle + width / 2.0, top + height]
+    [
+        middle - width / 2.0,
+        top,
+        middle + width / 2.0,
+        top + height,
+    ]
 }
 
 fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
-    inner[0] >= outer[0] - EPS && inner[1] >= outer[1] - EPS && inner[2] <= outer[2] + EPS && inner[3] <= outer[3] + EPS
+    inner[0] >= outer[0] - EPS
+        && inner[1] >= outer[1] - EPS
+        && inner[2] <= outer[2] + EPS
+        && inner[3] <= outer[3] + EPS
 }
 
 fn compact_pad() -> f32 {
@@ -245,15 +285,24 @@ fn the_ring_is_a_centred_square_at_phone_widths() {
             let ring = rect_of(found.ring);
             let card = rect_of(found.card);
             let inner = wide(card) - 2.0 * compact_pad();
-            assert!((wide(ring) - tall(ring)).abs() < EPS, "{data:?} at {width}: {ring:?} is not square");
+            assert!(
+                (wide(ring) - tall(ring)).abs() < EPS,
+                "{data:?} at {width}: {ring:?} is not square"
+            );
             assert!(
                 (wide(ring) - inner.min(DONUT_MAX)).abs() < EPS,
                 "{data:?} at {width}: the ring is {} px for {inner} px of room",
                 wide(ring)
             );
             let (middle, card_middle) = ((ring[0] + ring[2]) / 2.0, (card[0] + card[2]) / 2.0);
-            assert!((middle - card_middle).abs() < EPS, "{data:?} at {width}: centred at {middle}, the card at {card_middle}");
-            assert!(inside(ring, card), "{data:?} at {width}: the ring {ring:?} is inside the card {card:?}");
+            assert!(
+                (middle - card_middle).abs() < EPS,
+                "{data:?} at {width}: centred at {middle}, the card at {card_middle}"
+            );
+            assert!(
+                inside(ring, card),
+                "{data:?} at {width}: the ring {ring:?} is inside the card {card:?}"
+            );
         }
     }
 }
@@ -268,14 +317,27 @@ fn the_centre_text_is_inside_the_hole() {
             let found = rings(&tree);
             let donut = &found[0];
             let ring = rect_of(donut.ring);
-            let layout = DonutLayout::new(wide(rect_of(donut.card)) - 2.0 * compact_pad(), true, S4.px_in(SizeClass::Compact), 1.0);
+            let layout = DonutLayout::new(
+                wide(rect_of(donut.card)) - 2.0 * compact_pad(),
+                true,
+                S4.px_in(SizeClass::Compact),
+                1.0,
+            );
             assert!((wide(ring) - layout.size).abs() < EPS);
-            assert!(!donut.labels.is_empty(), "{data:?} at {width}: the centre reads something");
+            assert!(
+                !donut.labels.is_empty(),
+                "{data:?} at {width}: the centre reads something"
+            );
             let radius = layout.hole() / 2.0;
             let centre = ((ring[0] + ring[2]) / 2.0, (ring[1] + ring[3]) / 2.0);
             for label in &donut.labels {
                 let text = painted(&tree, label);
-                for corner in [(text[0], text[1]), (text[2], text[1]), (text[0], text[3]), (text[2], text[3])] {
+                for corner in [
+                    (text[0], text[1]),
+                    (text[2], text[1]),
+                    (text[0], text[3]),
+                    (text[2], text[3]),
+                ] {
                     let distance = (corner.0 - centre.0).hypot(corner.1 - centre.1);
                     assert!(
                         distance <= radius + EPS,
@@ -283,7 +345,12 @@ fn the_centre_text_is_inside_the_hole() {
                         label.text
                     );
                 }
-                assert_eq!(label.used.text.as_ref().and_then(|text| text.lines), Some(1), "{:?} is one line", label.text);
+                assert_eq!(
+                    label.used.text.as_ref().and_then(|text| text.lines),
+                    Some(1),
+                    "{:?} is one line",
+                    label.text
+                );
             }
 
             // The gauge beside it: its text is inside its own hole.
@@ -294,7 +361,11 @@ fn the_centre_text_is_inside_the_hole() {
             for label in &gauge.labels {
                 let text = painted(&tree, label);
                 for corner in [(text[0], text[1]), (text[2], text[3])] {
-                    assert!((corner.0 - centre.0).hypot(corner.1 - centre.1) <= radius + EPS, "{:?} is in the gauge's hole", label.text);
+                    assert!(
+                        (corner.0 - centre.0).hypot(corner.1 - centre.1) <= radius + EPS,
+                        "{:?} is in the gauge's hole",
+                        label.text
+                    );
                 }
             }
         }
@@ -313,12 +384,18 @@ fn the_legend_is_inside_the_card_and_nothing_overflows() {
             let card = rect_of(found.card);
             let ring = rect_of(found.ring);
             let pad = compact_pad();
-            let outer = tree.node(found.ring.parent.expect("a parent")).expect("a parent");
+            let outer = tree
+                .node(found.ring.parent.expect("a parent"))
+                .expect("a parent");
             let legend = child(&tree, outer, 1);
             let legend_rect = rect_of(legend);
-            assert!(legend_rect[1] >= ring[3] - EPS, "{data:?} at {width}: the legend is below the ring");
             assert!(
-                (legend_rect[0] - (card[0] + pad)).abs() < EPS && (legend_rect[2] - (card[2] - pad)).abs() < EPS,
+                legend_rect[1] >= ring[3] - EPS,
+                "{data:?} at {width}: the legend is below the ring"
+            );
+            assert!(
+                (legend_rect[0] - (card[0] + pad)).abs() < EPS
+                    && (legend_rect[2] - (card[2] - pad)).abs() < EPS,
                 "{data:?} at {width}: the legend {legend_rect:?} has the card's padding {pad} in {card:?}"
             );
 
@@ -329,7 +406,11 @@ fn the_legend_is_inside_the_card_and_nothing_overflows() {
                     continue;
                 }
                 let area = rect_of(node);
-                assert!(area[2] <= width + EPS && area[0] >= -EPS, "{data:?} at {width}: {:?} {area:?} sticks out of the window", node.text);
+                assert!(
+                    area[2] <= width + EPS && area[0] >= -EPS,
+                    "{data:?} at {width}: {:?} {area:?} sticks out of the window",
+                    node.text
+                );
             }
             let mut inner = Vec::new();
             descendants(&tree, found.card, &mut inner);
@@ -346,14 +427,33 @@ fn the_legend_is_inside_the_card_and_nothing_overflows() {
             // on at most two, and the name never over the numbers.
             for &id in &legend.children {
                 let row = tree.node(id).expect("a row");
-                assert!(tall(rect_of(row)) >= TOUCH_MIN - EPS, "{data:?} at {width}: a row is {} px", tall(rect_of(row)));
+                assert!(
+                    tall(rect_of(row)) >= TOUCH_MIN - EPS,
+                    "{data:?} at {width}: a row is {} px",
+                    tall(rect_of(row))
+                );
                 let name = child(&tree, child(&tree, row, 0), 1);
                 let numbers = child(&tree, row, 1);
-                assert!(name.used.text.as_ref().and_then(|text| text.lines).is_some_and(|lines| lines <= 2));
-                assert!(rect_of(name)[2] <= rect_of(numbers)[0] + EPS, "{data:?} at {width}: {:?} reaches the numbers", name.text);
+                assert!(
+                    name.used
+                        .text
+                        .as_ref()
+                        .and_then(|text| text.lines)
+                        .is_some_and(|lines| lines <= 2)
+                );
+                assert!(
+                    rect_of(name)[2] <= rect_of(numbers)[0] + EPS,
+                    "{data:?} at {width}: {:?} reaches the numbers",
+                    name.text
+                );
                 for &id in &numbers.children {
                     let label = tree.node(id).expect("a number");
-                    assert_eq!(label.used.text.as_ref().and_then(|text| text.lines), Some(1), "{:?} is one line", label.text);
+                    assert_eq!(
+                        label.used.text.as_ref().and_then(|text| text.lines),
+                        Some(1),
+                        "{:?} is one line",
+                        label.text
+                    );
                 }
             }
         }
@@ -369,17 +469,29 @@ fn beside_the_legend_on_a_desktop_width() {
     let (card, ring) = (rect_of(found.card), rect_of(found.ring));
     let pad = S4.px_in(SizeClass::Regular);
     assert!((wide(ring) - DONUT_SIZE).abs() < EPS && (tall(ring) - DONUT_SIZE).abs() < EPS);
-    assert!((ring[0] - (card[0] + pad)).abs() < EPS, "the ring is {pad} px from the card's edge");
-    let outer = tree.node(found.ring.parent.expect("a parent")).expect("a parent");
+    assert!(
+        (ring[0] - (card[0] + pad)).abs() < EPS,
+        "the ring is {pad} px from the card's edge"
+    );
+    let outer = tree
+        .node(found.ring.parent.expect("a parent"))
+        .expect("a parent");
     let legend = rect_of(child(&tree, outer, 1));
-    assert!(legend[0] >= ring[2] + pad - EPS, "the legend is beside the ring, {pad} px away");
+    assert!(
+        legend[0] >= ring[2] + pad - EPS,
+        "the legend is beside the ring, {pad} px away"
+    );
     assert!((legend[2] - (card[2] - pad)).abs() < EPS);
 }
 
 /// What the centre of the donut reads now: its labels, top to bottom.
 fn centre(shot: &mut Snapshot) -> Vec<String> {
     let tree = tree(shot);
-    rings(&tree)[0].labels.iter().filter_map(|label| label.text.clone()).collect()
+    rings(&tree)[0]
+        .labels
+        .iter()
+        .filter_map(|label| label.text.clone())
+        .collect()
 }
 
 /// The point on the ring's band at `turn` of a full turn clockwise from twelve
@@ -390,7 +502,10 @@ fn on_the_ring(tree: &Tree, turn: f32) -> (f32, f32) {
     let layout = DonutLayout::new(size, true, S4.px_in(SizeClass::Compact), 1.0);
     let radius = size / 2.0 - layout.stroke / 2.0;
     let angle = turn * std::f32::consts::TAU;
-    (ring[0] + size / 2.0 + radius * angle.sin(), ring[1] + size / 2.0 - radius * angle.cos())
+    (
+        ring[0] + size / 2.0 + radius * angle.sin(),
+        ring[1] + size / 2.0 - radius * angle.cos(),
+    )
 }
 
 /// A finger selects a segment by tapping it, or its row, and the centre reads
@@ -406,12 +521,24 @@ fn a_tap_selects_a_segment_and_a_swipe_does_not() {
     let first = tree(&mut shot);
     let (x, y) = on_the_ring(&first, 0.3);
     shot.touch(x, y).settle(Duration::from_millis(100));
-    assert_eq!(centre(&mut shot), vec!["210 GiB".to_string(), "60.9%".to_string()], "the first segment");
+    assert_eq!(
+        centre(&mut shot),
+        vec!["210 GiB".to_string(), "60.9%".to_string()],
+        "the first segment"
+    );
     let (x, y) = on_the_ring(&first, 0.75);
     shot.touch(x, y).settle(Duration::from_millis(100));
-    assert_eq!(centre(&mut shot), vec!["90 GiB".to_string(), "26.1%".to_string()], "the second segment");
+    assert_eq!(
+        centre(&mut shot),
+        vec!["90 GiB".to_string(), "26.1%".to_string()],
+        "the second segment"
+    );
     shot.touch(x, y).settle(Duration::from_millis(100));
-    assert_eq!(centre(&mut shot), total, "a second tap gives the selection up");
+    assert_eq!(
+        centre(&mut shot),
+        total,
+        "a second tap gives the selection up"
+    );
 
     // A legend row: the whole row, a finger's height, selects its segment.
     let rows = tree(&mut shot);
@@ -421,15 +548,22 @@ fn a_tap_selects_a_segment_and_a_swipe_does_not() {
         .find(|node| node.kind == Kind::Paragraph && node.text.as_deref() == Some("Cache"))
         .expect("the Cache row");
     let at = rect_of(cache);
-    shot.touch((at[0] + at[2]) / 2.0, (at[1] + at[3]) / 2.0).settle(Duration::from_millis(100));
-    assert_eq!(centre(&mut shot), vec!["45 GiB".to_string(), "13.0%".to_string()], "the Cache row");
+    shot.touch((at[0] + at[2]) / 2.0, (at[1] + at[3]) / 2.0)
+        .settle(Duration::from_millis(100));
+    assert_eq!(
+        centre(&mut shot),
+        vec!["45 GiB".to_string(), "13.0%".to_string()],
+        "the Cache row"
+    );
     let hole = rect_of(rings(&rows)[0].ring);
-    shot.touch((hole[0] + hole[2]) / 2.0, (hole[1] + hole[3]) / 2.0).settle(Duration::from_millis(100));
+    shot.touch((hole[0] + hole[2]) / 2.0, (hole[1] + hole[3]) / 2.0)
+        .settle(Duration::from_millis(100));
     assert_eq!(centre(&mut shot), total, "a tap in the hole clears it");
 
     // A swipe over the ring, as a scroll is: nothing is selected.
     let (x, y) = on_the_ring(&first, 0.3);
-    shot.swipe((x, y), (x, y + 80.0)).settle(Duration::from_millis(100));
+    shot.swipe((x, y), (x, y + 80.0))
+        .settle(Duration::from_millis(100));
     assert_eq!(centre(&mut shot), total, "a swipe selects nothing");
 }
 
@@ -441,8 +575,12 @@ fn hovering_a_segment_or_its_row_shows_it() {
     let total = vec!["345 GiB".to_string(), "Used".to_string()];
     let (x, y) = on_the_ring(&first, 0.75);
     shot.hover(x, y).settle(Duration::from_millis(100));
-    assert_eq!(centre(&mut shot), vec!["90 GiB".to_string(), "26.1%".to_string()]);
-    shot.hover(2.0, HEIGHT - 2.0).settle(Duration::from_millis(100));
+    assert_eq!(
+        centre(&mut shot),
+        vec!["90 GiB".to_string(), "26.1%".to_string()]
+    );
+    shot.hover(2.0, HEIGHT - 2.0)
+        .settle(Duration::from_millis(100));
     assert_eq!(centre(&mut shot), total, "leaving puts the total back");
 
     let system = first
@@ -451,8 +589,13 @@ fn hovering_a_segment_or_its_row_shows_it() {
         .find(|node| node.kind == Kind::Paragraph && node.text.as_deref() == Some("System"))
         .expect("the System row");
     let at = rect_of(system);
-    shot.hover((at[0] + at[2]) / 2.0, (at[1] + at[3]) / 2.0).settle(Duration::from_millis(100));
-    assert_eq!(centre(&mut shot), vec!["90 GiB".to_string(), "26.1%".to_string()]);
-    shot.hover(2.0, HEIGHT - 2.0).settle(Duration::from_millis(100));
+    shot.hover((at[0] + at[2]) / 2.0, (at[1] + at[3]) / 2.0)
+        .settle(Duration::from_millis(100));
+    assert_eq!(
+        centre(&mut shot),
+        vec!["90 GiB".to_string(), "26.1%".to_string()]
+    );
+    shot.hover(2.0, HEIGHT - 2.0)
+        .settle(Duration::from_millis(100));
     assert_eq!(centre(&mut shot), total);
 }

@@ -1,7 +1,4 @@
-use freya_core::{
-    integration::AppComponent,
-    prelude::*,
-};
+use freya_core::{integration::AppComponent, prelude::*};
 
 #[cfg(feature = "zoom-shortcuts")]
 const ZOOM_STEP: f64 = 0.10;

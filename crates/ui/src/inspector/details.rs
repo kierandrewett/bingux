@@ -166,12 +166,7 @@ fn chip(tokens: &Tokens, text: String, paint: Paint) -> Element {
             tokens,
             &[px(S1), rounded(Radius::Mark), center(), bg(paint)],
         )
-        .child(
-            CAPTION
-                .in_ink(Ink::Muted)
-                .label(tokens, text)
-                .max_lines(1),
-        )
+        .child(CAPTION.in_ink(Ink::Muted).label(tokens, text).max_lines(1))
         .into()
 }
 

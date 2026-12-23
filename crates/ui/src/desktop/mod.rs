@@ -29,6 +29,7 @@
 
 mod accent;
 mod bar;
+mod capped_scroll;
 mod cards;
 mod control;
 mod count;
@@ -40,6 +41,7 @@ mod greeter;
 mod icon_burst;
 mod label;
 mod marquee;
+mod media_card;
 pub(crate) mod menu;
 mod notification;
 mod notification_history;
@@ -47,6 +49,7 @@ mod notification_list;
 mod osd;
 mod popup;
 mod rich_text;
+mod row;
 mod scope;
 mod search_input;
 mod search_preview;
@@ -60,6 +63,7 @@ mod switcher;
 mod symbolic;
 mod symbolic_set;
 mod table;
+mod table_parts;
 mod tabs;
 mod tooltip;
 
@@ -70,6 +74,7 @@ pub use accent::{IconAccent, icon_accent, prefetch_icon_accent};
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
+pub use capped_scroll::{CappedScroll, capped_scroll};
 pub use cards::{
     MEDIA_HEIGHT, MENU_CARD_WIDTH, MediaAction, MediaCard, MediaView, media_card, time_label,
 };
@@ -102,6 +107,7 @@ pub use greeter::{
 pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
+pub use media_card::{CompactMediaAction, CompactMediaCard, CompactMediaState, compact_media_card};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,
@@ -117,6 +123,7 @@ pub use notification_list::{
 };
 pub use osd::{OsdCard, OsdIdle, OsdReading, osd_card, osd_idle};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
+pub use row::{ControlRow, ListSection, RowShape, control_row, list_section};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use search_input::{
     FieldAction, FieldReading, INPUT_TEXT, SearchInput, TEXT_LEFT, input_height, search_input,
@@ -152,6 +159,9 @@ pub use symbolic::{SymbolicIcon, symbolic_bytes, symbolic_icon, symbolic_names};
 pub use table::{
     DeskColumn, DeskHeading, DeskTable, HEADING_HEIGHT, column_widths, desk_table, table_step,
     table_text, table_text_end,
+};
+pub use table_parts::{
+    TableCell, TableColumn, TableHeader, TableRow, table_cell, table_header, table_row,
 };
 pub use tabs::{PageTabs, page_tabs};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};

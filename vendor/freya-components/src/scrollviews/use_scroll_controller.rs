@@ -2,11 +2,7 @@ use std::time::Instant;
 
 use freya_core::prelude::*;
 use torin::{
-    geometry::{
-        Point2D,
-        Size2D,
-        Vector2D,
-    },
+    geometry::{Point2D, Size2D, Vector2D},
     prelude::Direction,
 };
 

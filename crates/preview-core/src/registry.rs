@@ -90,7 +90,9 @@ impl LoadError {
 impl From<TextError> for LoadError {
     fn from(error: TextError) -> Self {
         match error {
-            TextError::Binary => LoadError::Unsupported("This file holds binary data, not text.".to_owned()),
+            TextError::Binary => {
+                LoadError::Unsupported("This file holds binary data, not text.".to_owned())
+            }
             TextError::Cancelled => LoadError::Cancelled,
             TextError::Unreadable(message) => LoadError::Unreadable(message),
         }
@@ -104,7 +106,12 @@ pub trait Previewer: Send + Sync {
     fn claim(&self, sniffed: &Sniffed) -> Option<Priority>;
     /// What the viewer needs from `source`. Blocks on the disk, stops at its
     /// next read once `cancel` is set.
-    fn load(&self, source: &PreviewSource, sniffed: &Sniffed, cancel: &Cancel) -> Result<Loaded, LoadError>;
+    fn load(
+        &self,
+        source: &PreviewSource,
+        sniffed: &Sniffed,
+        cancel: &Cancel,
+    ) -> Result<Loaded, LoadError>;
 }
 
 /// The previewers, by priority.
@@ -140,15 +147,25 @@ impl Registry {
         let mut claimed: Vec<(Priority, &dyn Previewer)> = self
             .previewers
             .iter()
-            .filter_map(|previewer| previewer.claim(sniffed).map(|priority| (priority, previewer.as_ref())))
+            .filter_map(|previewer| {
+                previewer
+                    .claim(sniffed)
+                    .map(|priority| (priority, previewer.as_ref()))
+            })
             .collect();
         claimed.sort_by_key(|(priority, _)| std::cmp::Reverse(*priority));
-        claimed.into_iter().map(|(_, previewer)| previewer).collect()
+        claimed
+            .into_iter()
+            .map(|(_, previewer)| previewer)
+            .collect()
     }
 
     /// The previewer of `id`, if registered.
     pub fn get(&self, id: ViewerId) -> Option<&dyn Previewer> {
-        self.previewers.iter().find(|previewer| previewer.id() == id).map(|previewer| previewer.as_ref())
+        self.previewers
+            .iter()
+            .find(|previewer| previewer.id() == id)
+            .map(|previewer| previewer.as_ref())
     }
 }
 
@@ -180,7 +197,12 @@ impl Previewer for Image {
     fn claim(&self, sniffed: &Sniffed) -> Option<Priority> {
         matches!(sniffed.content, Content::Image | Content::Svg).then_some(90)
     }
-    fn load(&self, source: &PreviewSource, _: &Sniffed, cancel: &Cancel) -> Result<Loaded, LoadError> {
+    fn load(
+        &self,
+        source: &PreviewSource,
+        _: &Sniffed,
+        cancel: &Cancel,
+    ) -> Result<Loaded, LoadError> {
         if cancel.is_cancelled() {
             return Err(LoadError::Cancelled);
         }
@@ -196,11 +218,18 @@ impl Previewer for Media {
     fn claim(&self, sniffed: &Sniffed) -> Option<Priority> {
         matches!(sniffed.content, Content::Audio | Content::Video).then_some(90)
     }
-    fn load(&self, source: &PreviewSource, _: &Sniffed, cancel: &Cancel) -> Result<Loaded, LoadError> {
+    fn load(
+        &self,
+        source: &PreviewSource,
+        _: &Sniffed,
+        cancel: &Cancel,
+    ) -> Result<Loaded, LoadError> {
         if cancel.is_cancelled() {
             return Err(LoadError::Cancelled);
         }
-        Ok(Loaded::Media(source.open().ok().and_then(media::av_info_from)))
+        Ok(Loaded::Media(
+            source.open().ok().and_then(media::av_info_from),
+        ))
     }
 }
 
@@ -228,8 +257,18 @@ impl Previewer for Text {
             _ => None,
         }
     }
-    fn load(&self, source: &PreviewSource, _: &Sniffed, cancel: &Cancel) -> Result<Loaded, LoadError> {
-        Ok(Loaded::Text(text::read_window(source, 0, text::HEAD_LIMIT, cancel)?))
+    fn load(
+        &self,
+        source: &PreviewSource,
+        _: &Sniffed,
+        cancel: &Cancel,
+    ) -> Result<Loaded, LoadError> {
+        Ok(Loaded::Text(text::read_window(
+            source,
+            0,
+            text::HEAD_LIMIT,
+            cancel,
+        )?))
     }
 }
 
@@ -240,7 +279,12 @@ impl Previewer for Archive {
     fn claim(&self, sniffed: &Sniffed) -> Option<Priority> {
         (sniffed.content == Content::Archive).then_some(80)
     }
-    fn load(&self, source: &PreviewSource, _: &Sniffed, cancel: &Cancel) -> Result<Loaded, LoadError> {
+    fn load(
+        &self,
+        source: &PreviewSource,
+        _: &Sniffed,
+        cancel: &Cancel,
+    ) -> Result<Loaded, LoadError> {
         archive::list(source, cancel).map(Loaded::Archive)
     }
 }
@@ -252,7 +296,12 @@ impl Previewer for Font {
     fn claim(&self, sniffed: &Sniffed) -> Option<Priority> {
         (sniffed.content == Content::Font).then_some(80)
     }
-    fn load(&self, source: &PreviewSource, _: &Sniffed, cancel: &Cancel) -> Result<Loaded, LoadError> {
+    fn load(
+        &self,
+        source: &PreviewSource,
+        _: &Sniffed,
+        cancel: &Cancel,
+    ) -> Result<Loaded, LoadError> {
         font::read(source, cancel).map(Loaded::Font)
     }
 }
@@ -276,14 +325,22 @@ mod tests {
 
     fn chain(name: &str, head: &[u8]) -> Vec<ViewerId> {
         let sniffed = sniff_head(name, head);
-        Registry::standard().chain(&sniffed).iter().map(|previewer| previewer.id()).collect()
+        Registry::standard()
+            .chain(&sniffed)
+            .iter()
+            .map(|previewer| previewer.id())
+            .collect()
     }
 
     #[test]
     fn every_viewer_has_a_previewer() {
         let registry = Registry::standard();
         for id in ViewerId::ALL {
-            assert_eq!(registry.get(id).map(|previewer| previewer.id()), Some(id), "{id:?}");
+            assert_eq!(
+                registry.get(id).map(|previewer| previewer.id()),
+                Some(id),
+                "{id:?}"
+            );
         }
         // `ALL` lists each variant once: this match fails to compile for a variant it lacks.
         for id in ViewerId::ALL {
@@ -297,7 +354,11 @@ mod tests {
                 | ViewerId::Folder
                 | ViewerId::Card => ViewerId::ALL.iter().filter(|other| **other == id).count(),
             };
-            assert_eq!(ViewerId::ALL.iter().filter(|other| **other == id).count(), 1, "{id:?}");
+            assert_eq!(
+                ViewerId::ALL.iter().filter(|other| **other == id).count(),
+                1,
+                "{id:?}"
+            );
         }
     }
 
@@ -317,19 +378,43 @@ mod tests {
 
     #[test]
     fn the_best_viewer_comes_first() {
-        assert_eq!(chain("a.png", b"\x89PNG\r\n\x1a\n"), [ViewerId::Image, ViewerId::Card]);
-        assert_eq!(chain("a.pdf", b"%PDF-1.4"), [ViewerId::Document, ViewerId::Card]);
-        assert_eq!(chain("a.mp4", b"\0\0\0\x18ftypisom"), [ViewerId::Media, ViewerId::Card]);
-        assert_eq!(chain("a.mp3", b"ID3\x04"), [ViewerId::Media, ViewerId::Card]);
-        assert_eq!(chain("a.zip", b"PK\x03\x04"), [ViewerId::Archive, ViewerId::Card]);
+        assert_eq!(
+            chain("a.png", b"\x89PNG\r\n\x1a\n"),
+            [ViewerId::Image, ViewerId::Card]
+        );
+        assert_eq!(
+            chain("a.pdf", b"%PDF-1.4"),
+            [ViewerId::Document, ViewerId::Card]
+        );
+        assert_eq!(
+            chain("a.mp4", b"\0\0\0\x18ftypisom"),
+            [ViewerId::Media, ViewerId::Card]
+        );
+        assert_eq!(
+            chain("a.mp3", b"ID3\x04"),
+            [ViewerId::Media, ViewerId::Card]
+        );
+        assert_eq!(
+            chain("a.zip", b"PK\x03\x04"),
+            [ViewerId::Archive, ViewerId::Card]
+        );
         assert_eq!(chain("a.docx", b"PK\x03\x04"), [ViewerId::Card]);
-        assert_eq!(chain("notes.txt", b"words"), [ViewerId::Text, ViewerId::Card]);
-        assert_eq!(chain("a.ttf", b"\0\x01\0\0"), [ViewerId::Font, ViewerId::Card]);
+        assert_eq!(
+            chain("notes.txt", b"words"),
+            [ViewerId::Text, ViewerId::Card]
+        );
+        assert_eq!(
+            chain("a.ttf", b"\0\x01\0\0"),
+            [ViewerId::Font, ViewerId::Card]
+        );
     }
 
     #[test]
     fn a_vector_picture_falls_back_to_its_source() {
-        assert_eq!(chain("logo.svg", b"<svg/>"), [ViewerId::Image, ViewerId::Text, ViewerId::Card]);
+        assert_eq!(
+            chain("logo.svg", b"<svg/>"),
+            [ViewerId::Image, ViewerId::Text, ViewerId::Card]
+        );
     }
 
     #[test]
@@ -344,7 +429,11 @@ mod tests {
             mime: bingux_files::mime::DIRECTORY,
             content: Content::Folder,
         };
-        let ids: Vec<ViewerId> = Registry::standard().chain(&sniffed).iter().map(|p| p.id()).collect();
+        let ids: Vec<ViewerId> = Registry::standard()
+            .chain(&sniffed)
+            .iter()
+            .map(|p| p.id())
+            .collect();
         assert_eq!(ids, [ViewerId::Folder, ViewerId::Card]);
     }
 
@@ -358,11 +447,19 @@ mod tests {
             fn claim(&self, _: &Sniffed) -> Option<Priority> {
                 Some(self.1)
             }
-            fn load(&self, _: &PreviewSource, _: &Sniffed, _: &Cancel) -> Result<Loaded, LoadError> {
+            fn load(
+                &self,
+                _: &PreviewSource,
+                _: &Sniffed,
+                _: &Cancel,
+            ) -> Result<Loaded, LoadError> {
                 Ok(Loaded::Card)
             }
         }
-        let registry = Registry::with(vec![Box::new(Loud(ViewerId::Text, 10)), Box::new(Loud(ViewerId::Image, 50))]);
+        let registry = Registry::with(vec![
+            Box::new(Loud(ViewerId::Text, 10)),
+            Box::new(Loud(ViewerId::Image, 50)),
+        ]);
         let sniffed = sniff_head("a", b"x");
         let ids: Vec<ViewerId> = registry.chain(&sniffed).iter().map(|p| p.id()).collect();
         assert_eq!(ids, [ViewerId::Image, ViewerId::Text]);

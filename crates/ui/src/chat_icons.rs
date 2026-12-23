@@ -53,7 +53,9 @@ static GEOMETRY_JSON: &str = include_str!("../icons/chat/geometry.json");
 
 fn geometry() -> &'static Geometry {
     static GEOMETRY: OnceLock<Geometry> = OnceLock::new();
-    GEOMETRY.get_or_init(|| serde_json::from_str(GEOMETRY_JSON).expect("icons/chat/geometry.json is valid"))
+    GEOMETRY.get_or_init(|| {
+        serde_json::from_str(GEOMETRY_JSON).expect("icons/chat/geometry.json is valid")
+    })
 }
 
 impl ChatIcon {
@@ -84,7 +86,8 @@ impl ChatIcon {
     /// The SVG source of the icon at `weight` (the fork's outline on a 16 unit
     /// box), or `None` when the fork has no such weight. Built once, then kept.
     pub fn bytes(self, weight: ChatWeight) -> Option<&'static [u8]> {
-        static CACHE: OnceLock<Mutex<HashMap<(ChatIcon, ChatWeight), &'static [u8]>>> = OnceLock::new();
+        static CACHE: OnceLock<Mutex<HashMap<(ChatIcon, ChatWeight), &'static [u8]>>> =
+            OnceLock::new();
         let paths = self.paths(weight)?;
         let mut cache = CACHE.get_or_init(Default::default).lock().ok()?;
         Some(*cache.entry((self, weight)).or_insert_with(|| {
@@ -107,13 +110,25 @@ mod tests {
 
     #[test]
     fn every_fork_icon_is_an_icon() {
-        assert_eq!(ChatIcon::ALL.len(), geometry().icons.len(), "the enum and geometry.json list the same icons");
+        assert_eq!(
+            ChatIcon::ALL.len(),
+            geometry().icons.len(),
+            "the enum and geometry.json list the same icons"
+        );
         for chat in ChatIcon::ALL {
             let weights = chat.weights();
-            assert!(weights.contains(&ChatWeight::Regular), "{} has a regular weight", chat.name());
+            assert!(
+                weights.contains(&ChatWeight::Regular),
+                "{} has a regular weight",
+                chat.name()
+            );
             for weight in weights {
                 let bytes = Icon::Chat(chat, weight).bytes();
-                assert!(bytes.starts_with(b"<svg"), "{} {weight:?} is an svg", chat.name());
+                assert!(
+                    bytes.starts_with(b"<svg"),
+                    "{} {weight:?} is an svg",
+                    chat.name()
+                );
             }
         }
     }

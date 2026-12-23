@@ -76,7 +76,11 @@ impl Lattice {
             let index = (at / pitch).floor();
             let into = at - index * pitch;
             // Inside the gap after the item: the next one is the first.
-            Some(if into >= size { index as usize + 1 } else { index as usize })
+            Some(if into >= size {
+                index as usize + 1
+            } else {
+                index as usize
+            })
         };
         let last = |end: f32, pad: f32, pitch: f32| -> Option<usize> {
             let at = end - pad;
@@ -141,7 +145,13 @@ pub(super) fn anchored_offset(
 
 /// The offset that shows `line` fully, nudging the view as little as
 /// possible. `offset` is the present positive offset.
-pub(super) fn reveal_offset(line: usize, pitch: f32, offset: f32, content: f32, viewport: f32) -> f32 {
+pub(super) fn reveal_offset(
+    line: usize,
+    pitch: f32,
+    offset: f32,
+    content: f32,
+    viewport: f32,
+) -> f32 {
     let top = line as f32 * pitch;
     let furthest = (content - viewport).max(0.0);
     let want = if top < offset {
@@ -232,7 +242,11 @@ mod tests {
 
     #[test]
     fn an_empty_view_has_no_hits() {
-        assert!(list(0).hits(Span::between((0.0, 0.0), (9.0, 9.0))).is_none());
+        assert!(
+            list(0)
+                .hits(Span::between((0.0, 0.0), (9.0, 9.0)))
+                .is_none()
+        );
     }
 
     #[test]

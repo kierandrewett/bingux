@@ -502,7 +502,10 @@ mod tests {
             .with_fragment(name);
         let again = loc(&made.to_string());
         assert_eq!(again, made);
-        assert_eq!(again.segments(), [name.to_string(), "..".into(), ".".into()]);
+        assert_eq!(
+            again.segments(),
+            [name.to_string(), "..".into(), ".".into()]
+        );
         assert_eq!(again.query("q"), Some(name));
         assert_eq!(again.fragment(), Some(name));
     }
@@ -532,7 +535,10 @@ mod tests {
             assert_eq!(loc(same).to_string(), canonical.to_string());
         }
         assert_ne!(loc("bingux-settings://network/wifi?a=1"), canonical);
-        assert_ne!(loc("bingux-settings://network/wifi#x"), loc("bingux-settings://network/wifi"));
+        assert_ne!(
+            loc("bingux-settings://network/wifi#x"),
+            loc("bingux-settings://network/wifi")
+        );
     }
 
     #[test]
@@ -589,7 +595,10 @@ mod tests {
             Location::parse_in("app", "network/proxy#m").unwrap(),
             loc("app://network/proxy#m")
         );
-        assert_eq!(Location::parse_in("app", "/home/me").unwrap(), loc("app:///home/me"));
+        assert_eq!(
+            Location::parse_in("app", "/home/me").unwrap(),
+            loc("app:///home/me")
+        );
         assert_eq!(
             Location::parse_in("app", "other://x/y").unwrap(),
             loc("other://x/y")
@@ -607,28 +616,52 @@ mod tests {
 
     #[test]
     fn query_edits_keep_the_order_canonical() {
-        let place = loc("app://a").with_query("z", "1").with_query("b", "2").with_query("z", "3");
+        let place = loc("app://a")
+            .with_query("z", "1")
+            .with_query("b", "2")
+            .with_query("z", "3");
         assert_eq!(place.to_string(), "app://a?b=2&z=3");
-        assert_eq!(place.clone().without_query_key("b").to_string(), "app://a?z=3");
+        assert_eq!(
+            place.clone().without_query_key("b").to_string(),
+            "app://a?z=3"
+        );
         assert_eq!(place.without_query().to_string(), "app://a");
     }
 
     #[test]
     fn a_segment_that_is_not_utf8_keeps_its_bytes() {
-        let made = Location::rooted("file").join("etc").join_bytes(b"caf\xe9 \xff");
+        let made = Location::rooted("file")
+            .join("etc")
+            .join_bytes(b"caf\xe9 \xff");
         assert_eq!(made.to_string(), "file:///etc/caf%E9%20%FF");
         assert!(made.has_raw_segments());
         assert_eq!(made.segment_bytes(1), Some(&b"caf\xe9 \xff"[..]));
         assert_eq!(made.last_segment(), Some("caf\u{fffd} \u{fffd}"));
         let again = loc(&made.to_string());
         assert_eq!(again, made);
-        assert_eq!(again.os_path(), std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"/etc/caf\xe9 \xff")));
+        assert_eq!(
+            again.os_path(),
+            std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"/etc/caf\xe9 \xff"))
+        );
         // Not the same place as the lossy text, nor as another invalid name.
-        assert_ne!(made, Location::rooted("file").join("etc").join("caf\u{fffd} \u{fffd}"));
-        assert_ne!(made, Location::rooted("file").join("etc").join_bytes(b"caf\xe8 \xff"));
+        assert_ne!(
+            made,
+            Location::rooted("file")
+                .join("etc")
+                .join("caf\u{fffd} \u{fffd}")
+        );
+        assert_ne!(
+            made,
+            Location::rooted("file")
+                .join("etc")
+                .join_bytes(b"caf\xe8 \xff")
+        );
         assert!(made.is_below(&Location::rooted("file").join("etc")));
         assert_eq!(made.up().unwrap().to_string(), "file:///etc");
         // Valid UTF-8 given as bytes is plain text.
-        assert_eq!(Location::rooted("file").join_bytes("é".as_bytes()), Location::rooted("file").join("é"));
+        assert_eq!(
+            Location::rooted("file").join_bytes("é".as_bytes()),
+            Location::rooted("file").join("é")
+        );
     }
 }

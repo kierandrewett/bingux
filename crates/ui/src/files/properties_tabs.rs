@@ -103,7 +103,9 @@ pub(super) fn fits_filled(widest: f32, count: usize, width: f32, pad: f32, gap: 
 /// Ctrl+Shift+Tab for the previous, both wrapping round. A digit with no tab
 /// switches nothing.
 pub(super) fn shortcut(key: &Key, modifiers: Modifiers, tabs: &[Tab], current: Tab) -> Option<Tab> {
-    if !modifiers.contains(Modifiers::CONTROL) || modifiers.intersects(Modifiers::ALT | Modifiers::META) {
+    if !modifiers.contains(Modifiers::CONTROL)
+        || modifiers.intersects(Modifiers::ALT | Modifiers::META)
+    {
         return None;
     }
     let index = tabs.iter().position(|tab| *tab == current)?;
@@ -118,7 +120,11 @@ pub(super) fn shortcut(key: &Key, modifiers: Modifiers, tabs: &[Tab], current: T
             Some(tabs[next])
         }
         Key::Character(text) => {
-            let digit = text.chars().next().filter(|_| text.chars().count() == 1)?.to_digit(10)?;
+            let digit = text
+                .chars()
+                .next()
+                .filter(|_| text.chars().count() == 1)?
+                .to_digit(10)?;
             tabs.get((digit as usize).checked_sub(1)?).copied()
         }
         _ => None,
@@ -136,8 +142,15 @@ mod tests {
     #[test]
     fn a_selection_has_the_tabs_that_apply_to_it() {
         assert_eq!(available(false, false), [Tab::Basic, Tab::Permissions]);
-        assert_eq!(available(false, true), [Tab::Basic, Tab::Permissions], "several items have no Contents");
-        assert_eq!(available(true, false), [Tab::Basic, Tab::Permissions, Tab::Details]);
+        assert_eq!(
+            available(false, true),
+            [Tab::Basic, Tab::Permissions],
+            "several items have no Contents"
+        );
+        assert_eq!(
+            available(true, false),
+            [Tab::Basic, Tab::Permissions, Tab::Details]
+        );
         assert_eq!(
             available(true, true),
             [Tab::Basic, Tab::Permissions, Tab::Details, Tab::Contents]
@@ -178,12 +191,26 @@ mod tests {
     fn control_and_a_digit_pick_a_tab_by_place() {
         let tabs = available(true, true);
         let ctrl = Modifiers::CONTROL;
-        assert_eq!(shortcut(&press("1"), ctrl, &tabs, Tab::Details), Some(Tab::Basic));
-        assert_eq!(shortcut(&press("4"), ctrl, &tabs, Tab::Basic), Some(Tab::Contents));
-        assert_eq!(shortcut(&press("5"), ctrl, &tabs, Tab::Basic), None, "no fifth tab");
+        assert_eq!(
+            shortcut(&press("1"), ctrl, &tabs, Tab::Details),
+            Some(Tab::Basic)
+        );
+        assert_eq!(
+            shortcut(&press("4"), ctrl, &tabs, Tab::Basic),
+            Some(Tab::Contents)
+        );
+        assert_eq!(
+            shortcut(&press("5"), ctrl, &tabs, Tab::Basic),
+            None,
+            "no fifth tab"
+        );
         assert_eq!(shortcut(&press("0"), ctrl, &tabs, Tab::Basic), None);
         let two = available(false, false);
-        assert_eq!(shortcut(&press("3"), ctrl, &two, Tab::Basic), None, "no Details for several items");
+        assert_eq!(
+            shortcut(&press("3"), ctrl, &two, Tab::Basic),
+            None,
+            "no Details for several items"
+        );
     }
 
     #[test]
@@ -192,20 +219,54 @@ mod tests {
         let next = Modifiers::CONTROL;
         let back = Modifiers::CONTROL | Modifiers::SHIFT;
         let tab = Key::Named(NamedKey::Tab);
-        assert_eq!(shortcut(&tab, next, &tabs, Tab::Basic), Some(Tab::Permissions));
+        assert_eq!(
+            shortcut(&tab, next, &tabs, Tab::Basic),
+            Some(Tab::Permissions)
+        );
         assert_eq!(shortcut(&tab, next, &tabs, Tab::Contents), Some(Tab::Basic));
         assert_eq!(shortcut(&tab, back, &tabs, Tab::Basic), Some(Tab::Contents));
-        assert_eq!(shortcut(&tab, back, &tabs, Tab::Details), Some(Tab::Permissions));
+        assert_eq!(
+            shortcut(&tab, back, &tabs, Tab::Details),
+            Some(Tab::Permissions)
+        );
     }
 
     #[test]
     fn other_keys_switch_nothing() {
         let tabs = available(true, true);
-        assert_eq!(shortcut(&press("2"), Modifiers::empty(), &tabs, Tab::Basic), None);
-        assert_eq!(shortcut(&press("2"), Modifiers::ALT, &tabs, Tab::Basic), None);
-        assert_eq!(shortcut(&press("2"), Modifiers::CONTROL | Modifiers::ALT, &tabs, Tab::Basic), None);
-        assert_eq!(shortcut(&Key::Named(NamedKey::Tab), Modifiers::empty(), &tabs, Tab::Basic), None);
-        assert_eq!(shortcut(&press("a"), Modifiers::CONTROL, &tabs, Tab::Basic), None);
-        assert_eq!(shortcut(&press("12"), Modifiers::CONTROL, &tabs, Tab::Basic), None);
+        assert_eq!(
+            shortcut(&press("2"), Modifiers::empty(), &tabs, Tab::Basic),
+            None
+        );
+        assert_eq!(
+            shortcut(&press("2"), Modifiers::ALT, &tabs, Tab::Basic),
+            None
+        );
+        assert_eq!(
+            shortcut(
+                &press("2"),
+                Modifiers::CONTROL | Modifiers::ALT,
+                &tabs,
+                Tab::Basic
+            ),
+            None
+        );
+        assert_eq!(
+            shortcut(
+                &Key::Named(NamedKey::Tab),
+                Modifiers::empty(),
+                &tabs,
+                Tab::Basic
+            ),
+            None
+        );
+        assert_eq!(
+            shortcut(&press("a"), Modifiers::CONTROL, &tabs, Tab::Basic),
+            None
+        );
+        assert_eq!(
+            shortcut(&press("12"), Modifiers::CONTROL, &tabs, Tab::Basic),
+            None
+        );
     }
 }

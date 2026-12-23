@@ -105,7 +105,10 @@ impl Tree {
 }
 
 fn found(snapshot: &Snapshot, rule: Rule) -> Vec<Finding> {
-    check(snapshot).into_iter().filter(|finding| finding.rule == rule).collect()
+    check(snapshot)
+        .into_iter()
+        .filter(|finding| finding.rule == rule)
+        .collect()
 }
 
 fn window(tree: &mut Tree, width: f32) -> u64 {
@@ -123,7 +126,11 @@ fn card(top_gap: f32, bottom_gap: f32) -> Snapshot {
     let card = tree.rect(Some(group), (20.0, 20.0, 400.0, 100.0), "");
     tree.paint(card, 16.0);
     tree.at(card).props.as_mut().unwrap().direction = "vertical";
-    let content = tree.rect(Some(card), (20.0, 20.0 + top_gap, 400.0, 100.0 - top_gap - bottom_gap), "");
+    let content = tree.rect(
+        Some(card),
+        (20.0, 20.0 + top_gap, 400.0, 100.0 - top_gap - bottom_gap),
+        "",
+    );
     tree.paint(content, 0.0);
     tree.snapshot()
 }
@@ -199,7 +206,11 @@ fn a_button_nearer_the_end_than_the_top_is_found() {
     let [finding] = findings.as_slice() else {
         panic!("expected one finding, got {findings:?}");
     };
-    assert!(finding.what.starts_with("[SP-02, AL-09, SP-12, SZ-12]"), "{}", finding.what);
+    assert!(
+        finding.what.starts_with("[SP-02, AL-09, SP-12, SZ-12]"),
+        "{}",
+        finding.what
+    );
     assert!(finding.numbers.contains(&("inset-end", 16.0)));
     assert!(finding.numbers.contains(&("inset-top", 8.0)));
 }
@@ -238,7 +249,10 @@ fn a_field_or_slider_in_a_row_keeps_the_gutter_and_is_not_a_button() {
         let field = tree.rect(Some(row), (200.0, 10.0, 184.0, 36.0), control);
         let inner = tree.rect(Some(field), (200.0, 10.0, 184.0, 36.0), "");
         tree.focusable(inner);
-        assert!(found(&tree.snapshot(), Rule::TrailingInset).is_empty(), "{control}");
+        assert!(
+            found(&tree.snapshot(), Rule::TrailingInset).is_empty(),
+            "{control}"
+        );
     }
 }
 
@@ -293,7 +307,11 @@ fn a_row_whose_icon_is_off_its_column_is_found() {
     let [finding] = findings.as_slice() else {
         panic!("expected one finding, got {findings:?}");
     };
-    assert!(finding.what.starts_with("[AL-01, SZ-05]"), "{}", finding.what);
+    assert!(
+        finding.what.starts_with("[AL-01, SZ-05]"),
+        "{}",
+        finding.what
+    );
     assert!(finding.numbers.contains(&("icon-x", 24.0)));
 }
 
@@ -308,7 +326,11 @@ fn dropdowns(widths: [f32; 2]) -> Snapshot {
     let group = tree.rect(Some(root), (0.0, 0.0, 400.0, 120.0), "Group");
     tree.paint(group, 16.0);
     for (at, width) in widths.into_iter().enumerate() {
-        tree.rect(Some(group), (400.0 - 8.0 - width, 8.0 + at as f32 * 56.0, width, 40.0), "Dropdown");
+        tree.rect(
+            Some(group),
+            (400.0 - 8.0 - width, 8.0 + at as f32 * 56.0, width, 40.0),
+            "Dropdown",
+        );
     }
     tree.snapshot()
 }
@@ -317,7 +339,11 @@ fn dropdowns(widths: [f32; 2]) -> Snapshot {
 fn dropdowns_of_one_card_at_different_widths_are_found() {
     let findings = found(&dropdowns([180.0, 120.0]), Rule::ColumnAligned);
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert!(findings[0].what.contains("one width"), "{}", findings[0].what);
+    assert!(
+        findings[0].what.contains("one width"),
+        "{}",
+        findings[0].what
+    );
     assert!(found(&dropdowns([180.0, 180.0]), Rule::ColumnAligned).is_empty());
 }
 
@@ -329,7 +355,15 @@ fn rows_whose_icon_slots_share_a_column_are_clean_whatever_the_glyph_size() {
         let y = at as f32 * 40.0;
         let row = tree.rect(Some(root), (8.0, y, 264.0, 40.0), "SidebarRow");
         let slot = tree.rect(Some(row), (16.0, y + 8.0, 24.0, 24.0), "");
-        tree.icon(slot, (16.0 + (24.0 - glyph) / 2.0, y + 8.0 + (24.0 - glyph) / 2.0, glyph, glyph));
+        tree.icon(
+            slot,
+            (
+                16.0 + (24.0 - glyph) / 2.0,
+                y + 8.0 + (24.0 - glyph) / 2.0,
+                glyph,
+                glyph,
+            ),
+        );
         tree.text(row, "Item", (48.0, y + 11.0, 60.0, 18.0));
     }
     let snapshot = tree.snapshot();
@@ -354,7 +388,11 @@ fn a_nav_row_whose_icon_is_nearer_its_top_than_its_start_is_found() {
     let [finding] = findings.as_slice() else {
         panic!("expected one finding, got {findings:?}");
     };
-    assert!(finding.what.starts_with("[SP-09, SP-10]"), "{}", finding.what);
+    assert!(
+        finding.what.starts_with("[SP-09, SP-10]"),
+        "{}",
+        finding.what
+    );
     assert!(finding.numbers.contains(&("icon-left", 6.0)));
     assert!(finding.numbers.contains(&("icon-top", 11.0)));
 }
@@ -393,7 +431,11 @@ fn field_text_that_starts_far_after_the_slot_is_found() {
     let [finding] = findings.as_slice() else {
         panic!("expected one finding, got {findings:?}");
     };
-    assert!(finding.what.starts_with("[AL-03, SF-01]"), "{}", finding.what);
+    assert!(
+        finding.what.starts_with("[AL-03, SF-01]"),
+        "{}",
+        finding.what
+    );
     assert!(finding.numbers.contains(&("gap", 8.0)));
 }
 
@@ -424,10 +466,17 @@ fn a_header_button_that_is_not_control_tall_is_found() {
     let [finding] = findings.as_slice() else {
         panic!("expected one finding, got {findings:?}");
     };
-    assert!(finding.what.starts_with("[AL-04, SZ-02]"), "{}", finding.what);
+    assert!(
+        finding.what.starts_with("[AL-04, SZ-02]"),
+        "{}",
+        finding.what
+    );
     assert!(finding.numbers.contains(&("height", 30.0)));
     // At compact density the control is 44 tall.
-    assert_eq!(found(&header(36.0, 155.0, true), Rule::HeaderMeasure).len(), 1);
+    assert_eq!(
+        found(&header(36.0, 155.0, true), Rule::HeaderMeasure).len(),
+        1
+    );
     assert!(found(&header(44.0, 155.0, true), Rule::HeaderMeasure).is_empty());
 }
 
@@ -452,7 +501,11 @@ fn nested_button(radius: f32, inset: f32) -> Snapshot {
     let root = window(&mut tree, 1000.0);
     let card = tree.rect(Some(root), (0.0, 0.0, 400.0, 56.0), "Row");
     tree.paint(card, 16.0);
-    let button = tree.rect(Some(card), (302.0, inset, 90.0, 56.0 - 2.0 * inset), "RowButton");
+    let button = tree.rect(
+        Some(card),
+        (302.0, inset, 90.0, 56.0 - 2.0 * inset),
+        "RowButton",
+    );
     tree.paint(button, radius);
     tree.snapshot()
 }
@@ -461,7 +514,11 @@ fn nested_button(radius: f32, inset: f32) -> Snapshot {
 fn a_button_inset_8_in_a_card_of_16_with_a_control_radius_is_found() {
     let findings = found(&nested_button(12.0, 8.0), Rule::RadiusConcentric);
     assert!(!findings.is_empty());
-    assert!(findings[0].what.starts_with("[BR-01, BR-02]"), "{}", findings[0].what);
+    assert!(
+        findings[0].what.starts_with("[BR-01, BR-02]"),
+        "{}",
+        findings[0].what
+    );
     assert!(findings[0].numbers.contains(&("expected", 8.0)));
 }
 
@@ -503,9 +560,16 @@ fn an_in_between_padding_or_gap_is_found() {
     let [finding] = findings.as_slice() else {
         panic!("expected one finding, got {findings:?}");
     };
-    assert!(finding.what.starts_with("[SP-15, SP-21]"), "{}", finding.what);
+    assert!(
+        finding.what.starts_with("[SP-15, SP-21]"),
+        "{}",
+        finding.what
+    );
     assert!(finding.numbers.contains(&("padding-top", 6.0)));
-    assert_eq!(found(&padded([0.0; 4], 5.0, 1000.0), Rule::OffScale).len(), 1);
+    assert_eq!(
+        found(&padded([0.0; 4], 5.0, 1000.0), Rule::OffScale).len(),
+        1
+    );
 }
 
 #[test]
@@ -519,13 +583,28 @@ fn a_scrollbar_thumb_is_placed_by_its_margin_and_is_not_measured() {
 
 #[test]
 fn space_steps_are_clean_at_their_own_density() {
-    assert!(found(&padded([12.0, 16.0, 12.0, 16.0], 8.0, 1000.0), Rule::OffScale).is_empty());
+    assert!(
+        found(
+            &padded([12.0, 16.0, 12.0, 16.0], 8.0, 1000.0),
+            Rule::OffScale
+        )
+        .is_empty()
+    );
     // S3 is 14 at compact density: clean on a phone, and clean in a wide
     // window too, which may hold a compact specimen.
-    assert!(found(&padded([14.0, 18.0, 14.0, 18.0], 14.0, 390.0), Rule::OffScale).is_empty());
+    assert!(
+        found(
+            &padded([14.0, 18.0, 14.0, 18.0], 14.0, 390.0),
+            Rule::OffScale
+        )
+        .is_empty()
+    );
     assert!(found(&padded([14.0, 0.0, 14.0, 0.0], 0.0, 1000.0), Rule::OffScale).is_empty());
     // S5 is 20 at regular density and 22 at compact: on a phone, 20 is off.
-    assert_eq!(found(&padded([20.0, 0.0, 20.0, 0.0], 0.0, 390.0), Rule::OffScale).len(), 1);
+    assert_eq!(
+        found(&padded([20.0, 0.0, 20.0, 0.0], 0.0, 390.0), Rule::OffScale).len(),
+        1
+    );
     assert!(found(&padded([20.0, 0.0, 20.0, 0.0], 0.0, 1000.0), Rule::OffScale).is_empty());
 }
 
@@ -539,7 +618,10 @@ fn a_circle_is_a_knob_unless_it_is_a_buttons_face() {
         tree.paint(shape, 999.0);
         tree.snapshot()
     };
-    assert_eq!(found(&circle("IconButton"), Rule::RadiusConcentric).len(), 1);
+    assert_eq!(
+        found(&circle("IconButton"), Rule::RadiusConcentric).len(),
+        1
+    );
     assert!(found(&circle("LevelRow"), Rule::RadiusConcentric).is_empty());
 }
 
@@ -549,11 +631,20 @@ fn a_circle_is_a_knob_unless_it_is_a_buttons_face() {
 fn every_rule_names_its_ids_and_every_exemption_and_pill_its_reason() {
     for rule in RULES {
         let meta = meta(rule);
-        assert!(!meta.key.is_empty() && !meta.ids.is_empty() && !meta.why.is_empty() && !meta.fix.is_empty());
+        assert!(
+            !meta.key.is_empty()
+                && !meta.ids.is_empty()
+                && !meta.why.is_empty()
+                && !meta.fix.is_empty()
+        );
         assert_eq!(rule.key(), meta.key);
     }
     for entry in EXEMPT {
-        assert!(entry.reason.len() > 20, "{} needs a reason", entry.component);
+        assert!(
+            entry.reason.len() > 20,
+            "{} needs a reason",
+            entry.component
+        );
     }
     for (name, reason) in super::NOT_BUTTONS {
         assert!(reason.len() > 20, "{name} needs a reason");

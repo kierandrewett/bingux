@@ -97,7 +97,10 @@ pub(super) fn ring_check(
     // A control under an open panel (a completion list, a menu) is behind it:
     // its ring is the panel's to hide, not the control's to draw.
     if view::covered(tree, target) {
-        report.note(format!("{} is under an open panel: its ring is not measured", target.label()));
+        report.note(format!(
+            "{} is under an open panel: its ring is not measured",
+            target.label()
+        ));
         return;
     }
     // A control cut by the viewport, or half under the floating header after a
@@ -109,7 +112,9 @@ pub(super) fn ring_check(
         .iter()
         .filter(|node| node.a11y.component.as_deref() == Some("HeaderBar"))
         .filter_map(view::border)
-        .any(|header| header.intersects(&target.face.inflate(4.0, 4.0)) && !header.contains_rect(&target.face));
+        .any(|header| {
+            header.intersects(&target.face.inflate(4.0, 4.0)) && !header.contains_rect(&target.face)
+        });
     if cut || under_header {
         return;
     }
@@ -118,7 +123,11 @@ pub(super) fn ring_check(
     let inside = ring.is_some_and(|(_, inside)| inside);
     let face = ring.map_or(target.face, |(face, _)| face);
     let sides = ring_sides(rest, frame, face, inside, view::ring_colour(tree, face));
-    let drawn: Vec<Side> = sides.iter().filter(|(_, share)| *share >= SIDE_DRAWN).map(|(side, _)| *side).collect();
+    let drawn: Vec<Side> = sides
+        .iter()
+        .filter(|(_, share)| *share >= SIDE_DRAWN)
+        .map(|(side, _)| *side)
+        .collect();
     if drawn.is_empty() {
         let rings: Vec<String> = crate::focus::ring_check::probes(tree)
             .iter()
@@ -130,7 +139,9 @@ pub(super) fn ring_check(
                 rings.len()
             )
         } else if let Some(over) = view::overlying(tree, target) {
-            format!("the ring node exists but nothing is drawn around the face: {over} is painted over it")
+            format!(
+                "the ring node exists but nothing is drawn around the face: {over} is painted over it"
+            )
         } else {
             "the ring node exists but nothing is drawn around the face".to_owned()
         };
@@ -138,9 +149,18 @@ pub(super) fn ring_check(
         let tag = format!("{:.0}x{:.0}-{}", at[0], at[1], target.label());
         frame.keep(&format!("ring-{tag}"));
         rest.keep(&format!("ring-rest-{tag}"));
-        report.push(rule, target.label(), format!("no ring appears at focus: {why}"), target.rect());
+        report.push(
+            rule,
+            target.label(),
+            format!("no ring appears at focus: {why}"),
+            target.rect(),
+        );
     } else if drawn.len() < 4 {
-        let missing: Vec<&str> = Side::ALL.iter().filter(|side| !drawn.contains(side)).map(|side| side.name()).collect();
+        let missing: Vec<&str> = Side::ALL
+            .iter()
+            .filter(|side| !drawn.contains(side))
+            .map(|side| side.name())
+            .collect();
         let out = FOCUS_GAP + FOCUS_WIDTH;
         let outer = Area::new(
             Point2D::new(face.min_x() - out, face.min_y() - out),
@@ -176,11 +196,14 @@ pub(super) fn ring_check(
         report.push(
             Rule::RingClipped,
             target.label(),
-            format!("the ring is missing on the {} side{}: {culprit}", missing.join(" and "), if missing.len() > 1 { "s" } else { "" }),
+            format!(
+                "the ring is missing on the {} side{}: {culprit}",
+                missing.join(" and "),
+                if missing.len() > 1 { "s" } else { "" }
+            ),
             target.rect(),
         );
     }
-
 }
 
 pub(super) fn run(rig: &mut Rig, ids: &[u64], limit: usize, report: &mut Report) -> HashSet<u64> {
@@ -195,8 +218,13 @@ pub(super) fn run(rig: &mut Rig, ids: &[u64], limit: usize, report: &mut Report)
     // press that opens or switches something ends the sweep.
     let mut chosen: Vec<&Target> = Vec::new();
     let mut per_kind: HashMap<String, usize> = HashMap::new();
-    for target in targets.iter().filter(|target| target.control() && target.whole() && !view::covered(&tree, target)) {
-        let count = per_kind.entry(format!("{} {}", target.role, target.component)).or_default();
+    for target in targets
+        .iter()
+        .filter(|target| target.control() && target.whole() && !view::covered(&tree, target))
+    {
+        let count = per_kind
+            .entry(format!("{} {}", target.role, target.component))
+            .or_default();
         if *count < rig.per_kind && chosen.len() < limit {
             *count += 1;
             chosen.push(target);
@@ -205,7 +233,10 @@ pub(super) fn run(rig: &mut Rig, ids: &[u64], limit: usize, report: &mut Report)
     // A window control acts on the press too (it minimises, maximises or closes the window the sweep
     // is in), so it goes with them.
     chosen.sort_by_key(|target| {
-        matches!(target.role.as_str(), "Tab" | "ComboBox" | "MenuItem" | "TreeItem") || target.component == "WindowControl"
+        matches!(
+            target.role.as_str(),
+            "Tab" | "ComboBox" | "MenuItem" | "TreeItem"
+        ) || target.component == "WindowControl"
     });
     let controls = targets.iter().filter(|target| target.control()).count();
 
@@ -235,7 +266,10 @@ pub(super) fn run(rig: &mut Rig, ids: &[u64], limit: usize, report: &mut Report)
             report.push(
                 Rule::Hover,
                 target.label(),
-                format!("hovering it changes nothing you can see ({})", change.describe()),
+                format!(
+                    "hovering it changes nothing you can see ({})",
+                    change.describe()
+                ),
                 target.rect(),
             );
         }
@@ -251,7 +285,11 @@ pub(super) fn run(rig: &mut Rig, ids: &[u64], limit: usize, report: &mut Report)
                 report.push(
                     Rule::Collateral,
                     other.label(),
-                    format!("pointing at {} changes it ({})", target.label(), moved.describe()),
+                    format!(
+                        "pointing at {} changes it ({})",
+                        target.label(),
+                        moved.describe()
+                    ),
                     other.rect(),
                 );
             }
@@ -263,7 +301,10 @@ pub(super) fn run(rig: &mut Rig, ids: &[u64], limit: usize, report: &mut Report)
         }
         if !rig.restore(ids, 3) {
             if !last {
-                report.note(format!("stopped after focusing {}: the window changed", target.label()));
+                report.note(format!(
+                    "stopped after focusing {}: the window changed",
+                    target.label()
+                ));
             }
             return trialed;
         }
@@ -281,7 +322,10 @@ pub(super) fn run(rig: &mut Rig, ids: &[u64], limit: usize, report: &mut Report)
             report.push(
                 Rule::Press,
                 target.label(),
-                format!("pressing it looks the same as hovering it ({})", change.describe()),
+                format!(
+                    "pressing it looks the same as hovering it ({})",
+                    change.describe()
+                ),
                 target.rect(),
             );
         }
@@ -346,15 +390,26 @@ fn selected_distinct(tree: &Tree, targets: &[Target], rest: &Frame, report: &mut
     let mut groups: Vec<(Option<u64>, String, Vec<&Target>)> = Vec::new();
     for target in targets.iter().filter(|target| target.selected.is_some()) {
         let parent = tree.node(target.id).and_then(|node| node.parent);
-        match groups.iter_mut().find(|(p, component, _)| *p == parent && *component == target.component) {
+        match groups
+            .iter_mut()
+            .find(|(p, component, _)| *p == parent && *component == target.component)
+        {
             Some((_, _, members)) => members.push(target),
             None => groups.push((parent, target.component.clone(), vec![target])),
         }
     }
     for (_, _, members) in groups {
-        let on: Vec<&&Target> = members.iter().filter(|target| target.selected == Some(true)).collect();
-        let off: Vec<&&Target> = members.iter().filter(|target| target.selected == Some(false)).collect();
-        let (Some(on), Some(off)) = (on.first(), off.first()) else { continue };
+        let on: Vec<&&Target> = members
+            .iter()
+            .filter(|target| target.selected == Some(true))
+            .collect();
+        let off: Vec<&&Target> = members
+            .iter()
+            .filter(|target| target.selected == Some(false))
+            .collect();
+        let (Some(on), Some(off)) = (on.first(), off.first()) else {
+            continue;
+        };
         report.measure(Rule::Selected);
         let (a, b) = (mean(rest, on.visible), mean(rest, off.visible));
         let spread = (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0, f32::max);
@@ -392,15 +447,24 @@ fn fill_change(before: &Tree, after: &Tree, id: u64) -> Option<(String, String)>
         })
     };
     let twin = match node.a11y.id {
-        Some(own) => after.nodes.iter().find(|other| other.a11y.id == Some(own) && same_box(other)),
+        Some(own) => after
+            .nodes
+            .iter()
+            .find(|other| other.a11y.id == Some(own) && same_box(other)),
         None => after.nodes.iter().find(|other| {
-            other.a11y.id.is_none() && other.a11y.component == node.a11y.component && other.kind == node.kind && same_box(other)
+            other.a11y.id.is_none()
+                && other.a11y.component == node.a11y.component
+                && other.kind == node.kind
+                && same_box(other)
         }),
     }?;
     let (a, b) = (fill_of(node), fill_of(twin));
     (a != b).then(|| {
         let show = |colour: Option<freya::prelude::Color>| {
-            colour.map_or_else(|| "none".to_owned(), |c| format!("#{:02x}{:02x}{:02x}/{}", c.r(), c.g(), c.b(), c.a()))
+            colour.map_or_else(
+                || "none".to_owned(),
+                |c| format!("#{:02x}{:02x}{:02x}/{}", c.r(), c.g(), c.b(), c.a()),
+            )
         };
         (show(a), show(b))
     })
@@ -419,7 +483,9 @@ fn plain_rows(rig: &mut Rig, tree: &Tree, targets: &[Target], report: &mut Repor
         if tried >= rig.per_kind * 2 || rig.over_budget() {
             break;
         }
-        let Some(visible) = view::visible_box(tree, row, rig.window) else { continue };
+        let Some(visible) = view::visible_box(tree, row, rig.window) else {
+            continue;
+        };
         if visible.height() < 20.0 {
             continue;
         }
@@ -429,7 +495,12 @@ fn plain_rows(rig: &mut Rig, tree: &Tree, targets: &[Target], report: &mut Repor
             .iter()
             .map(|share| visible.min_x() + visible.width() * share)
             .find(|x| {
-                !targets.iter().any(|target| target.visible.inflate(2.0, 2.0).contains(Point2D::new(*x, y)))
+                !targets.iter().any(|target| {
+                    target
+                        .visible
+                        .inflate(2.0, 2.0)
+                        .contains(Point2D::new(*x, y))
+                })
             });
         let Some(x) = free else { continue };
         tried += 1;
@@ -450,7 +521,14 @@ fn plain_rows(rig: &mut Rig, tree: &Tree, targets: &[Target], report: &mut Repor
 
 /// ST-04: a control that cannot be used is dim and does not react.
 fn disabled(rig: &mut Rig, tree: &Tree, report: &mut Report) {
-    const ROLES: [&str; 6] = ["Button", "Switch", "Slider", "ComboBox", "CheckBox", "RadioButton"];
+    const ROLES: [&str; 6] = [
+        "Button",
+        "Switch",
+        "Slider",
+        "ComboBox",
+        "CheckBox",
+        "RadioButton",
+    ];
     let mut tried = 0;
     for node in &tree.nodes {
         if tried >= rig.per_kind * 2 || rig.over_budget() {
@@ -463,7 +541,9 @@ fn disabled(rig: &mut Rig, tree: &Tree, report: &mut Report) {
         {
             continue;
         }
-        let Some(visible) = view::visible_box(tree, node, rig.window) else { continue };
+        let Some(visible) = view::visible_box(tree, node, rig.window) else {
+            continue;
+        };
         let label = view::describe_node(tree, node);
         report.measure(Rule::Disabled);
         tried += 1;

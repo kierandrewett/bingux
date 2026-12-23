@@ -80,7 +80,9 @@ pub enum TextError {
 /// A file error in words for a person.
 pub fn plain(error: &std::io::Error) -> String {
     match error.kind() {
-        std::io::ErrorKind::PermissionDenied => "You do not have permission to read this file.".to_owned(),
+        std::io::ErrorKind::PermissionDenied => {
+            "You do not have permission to read this file.".to_owned()
+        }
         std::io::ErrorKind::NotFound => "This file no longer exists.".to_owned(),
         _ => "This file could not be read.".to_owned(),
     }
@@ -88,7 +90,12 @@ pub fn plain(error: &std::io::Error) -> String {
 
 /// Read up to `limit` bytes of `source` from `offset`, cut at a line break.
 /// Blocks on the disk.
-pub fn read_window(source: &PreviewSource, offset: u64, limit: usize, cancel: &Cancel) -> Result<TextWindow, TextError> {
+pub fn read_window(
+    source: &PreviewSource,
+    offset: u64,
+    limit: usize,
+    cancel: &Cancel,
+) -> Result<TextWindow, TextError> {
     if cancel.is_cancelled() {
         return Err(TextError::Cancelled);
     }
@@ -111,7 +118,11 @@ pub fn read_window(source: &PreviewSource, offset: u64, limit: usize, cancel: &C
 /// The bytes of one window, one past the limit when the file goes on, with
 /// the encoding the byte order mark names. The mark is skipped at offset 0;
 /// `skipped` counts it.
-fn read_raw(reader: &mut dyn ReadSeek, offset: u64, limit: usize) -> std::io::Result<(Vec<u8>, Option<Encoding>, usize)> {
+fn read_raw(
+    reader: &mut dyn ReadSeek,
+    offset: u64,
+    limit: usize,
+) -> std::io::Result<(Vec<u8>, Option<Encoding>, usize)> {
     let mut mark = [0u8; 3];
     reader.seek(SeekFrom::Start(0))?;
     let marked = reader.read(&mut mark)?;
@@ -129,7 +140,11 @@ fn read_raw(reader: &mut dyn ReadSeek, offset: u64, limit: usize) -> std::io::Re
 
 /// Decode a window of at most `limit` of `bytes` (a byte more says the file
 /// goes on). Returns the text, how many bytes it used and the encoding.
-fn decode_window(bytes: &[u8], mark: Option<Encoding>, limit: usize) -> Result<(String, usize, Encoding), TextError> {
+fn decode_window(
+    bytes: &[u8],
+    mark: Option<Encoding>,
+    limit: usize,
+) -> Result<(String, usize, Encoding), TextError> {
     let more = bytes.len() > limit;
     let window = &bytes[..bytes.len().min(limit)];
     match mark {
@@ -142,12 +157,21 @@ fn decode_window(bytes: &[u8], mark: Option<Encoding>, limit: usize) -> Result<(
                     u16::from_be_bytes([pair[0], pair[1]])
                 }
             });
-            Ok((char::decode_utf16(units).map(|unit| unit.unwrap_or('\u{FFFD}')).collect(), used.len(), encoding))
+            Ok((
+                char::decode_utf16(units)
+                    .map(|unit| unit.unwrap_or('\u{FFFD}'))
+                    .collect(),
+                used.len(),
+                encoding,
+            ))
         }
         _ => {
             // A window that stops short of the file ends at its last line.
             let cut = if more {
-                window.iter().rposition(|byte| *byte == b'\n').map_or(window.len(), |at| at + 1)
+                window
+                    .iter()
+                    .rposition(|byte| *byte == b'\n')
+                    .map_or(window.len(), |at| at + 1)
             } else {
                 window.len()
             };
@@ -160,9 +184,17 @@ fn decode_window(bytes: &[u8], mark: Option<Encoding>, limit: usize) -> Result<(
                 // A character cut by the window's edge is not damage.
                 Err(error) if more && error.error_len().is_none() && error.valid_up_to() > 0 => {
                     let valid = error.valid_up_to();
-                    Ok((String::from_utf8_lossy(&used[..valid]).into_owned(), valid, Encoding::Utf8))
+                    Ok((
+                        String::from_utf8_lossy(&used[..valid]).into_owned(),
+                        valid,
+                        Encoding::Utf8,
+                    ))
                 }
-                Err(_) if plausibly_latin1(used) => Ok((used.iter().map(|byte| windows_1252(*byte)).collect(), used.len(), Encoding::Windows1252)),
+                Err(_) if plausibly_latin1(used) => Ok((
+                    used.iter().map(|byte| windows_1252(*byte)).collect(),
+                    used.len(),
+                    Encoding::Windows1252,
+                )),
                 Err(_) => Err(TextError::Binary),
             }
         }
@@ -174,7 +206,10 @@ fn plausibly_latin1(bytes: &[u8]) -> bool {
     let high = bytes.iter().filter(|byte| **byte >= 0x80).count();
     let controls = bytes
         .iter()
-        .filter(|byte| **byte < 0x20 && !matches!(**byte, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B) || **byte == 0x7F)
+        .filter(|byte| {
+            **byte < 0x20 && !matches!(**byte, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B)
+                || **byte == 0x7F
+        })
         .count();
     high * 10 <= bytes.len() && controls * 20 <= bytes.len()
 }
@@ -182,8 +217,9 @@ fn plausibly_latin1(bytes: &[u8]) -> bool {
 /// A byte of Windows-1252 as a character.
 fn windows_1252(byte: u8) -> char {
     const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›',
-        'œ', '\u{9D}', 'ž', 'Ÿ',
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž',
+        '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}',
+        'ž', 'Ÿ',
     ];
     match byte {
         0x80..=0x9F => HIGH[(byte - 0x80) as usize],
@@ -196,7 +232,12 @@ mod tests {
     use super::*;
 
     fn window(bytes: &[u8], offset: u64, limit: usize) -> Result<TextWindow, TextError> {
-        read_window(&PreviewSource::bytes("t.txt", bytes.to_vec()), offset, limit, &Cancel::new())
+        read_window(
+            &PreviewSource::bytes("t.txt", bytes.to_vec()),
+            offset,
+            limit,
+            &Cancel::new(),
+        )
     }
 
     #[test]
@@ -216,8 +257,15 @@ mod tests {
         assert!(first.text.ends_with('\n'));
         assert!(first.end <= 1000);
         let second = window(text.as_bytes(), first.end, 1000).unwrap();
-        assert!(second.text.starts_with("line "), "starts on a line: {:?}", &second.text[..10]);
-        assert_eq!(format!("{}{}", first.text, second.text), text[..second.end as usize]);
+        assert!(
+            second.text.starts_with("line "),
+            "starts on a line: {:?}",
+            &second.text[..10]
+        );
+        assert_eq!(
+            format!("{}{}", first.text, second.text),
+            text[..second.end as usize]
+        );
     }
 
     #[test]
@@ -237,7 +285,10 @@ mod tests {
 
     #[test]
     fn binary_files_are_not_text() {
-        assert_eq!(window(&[0x7f, b'E', b'L', b'F', 0, 1, 2, 3], 0, 100), Err(TextError::Binary));
+        assert_eq!(
+            window(&[0x7f, b'E', b'L', b'F', 0, 1, 2, 3], 0, 100),
+            Err(TextError::Binary)
+        );
         let noise: Vec<u8> = (0..400u32).map(|n| 0x80 + (n % 0x40) as u8).collect();
         assert_eq!(window(&noise, 0, 1000), Err(TextError::Binary));
     }
@@ -271,9 +322,15 @@ mod tests {
     fn cancelled_and_missing() {
         let cancel = Cancel::new();
         cancel.cancel();
-        assert_eq!(read_window(&PreviewSource::bytes("a", vec![b'x']), 0, 10, &cancel), Err(TextError::Cancelled));
+        assert_eq!(
+            read_window(&PreviewSource::bytes("a", vec![b'x']), 0, 10, &cancel),
+            Err(TextError::Cancelled)
+        );
         let missing = PreviewSource::path("/var/tmp/PreviewKit/not-here.txt");
-        assert!(matches!(read_window(&missing, 0, 10, &Cancel::new()), Err(TextError::Unreadable(_))));
+        assert!(matches!(
+            read_window(&missing, 0, 10, &Cancel::new()),
+            Err(TextError::Unreadable(_))
+        ));
     }
 
     #[test]

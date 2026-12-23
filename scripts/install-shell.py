@@ -42,6 +42,7 @@ OS_USER_UNITS = (
 # has its block with its `path`: a plugin added here gets its block there in the same change (tests/standalone-install.py fails on
 # one without the other). `hello` is the host's worked example and ships nowhere.
 SHELL_PLUGINS = (
+    "control-centre",
     "dock",
     "notifications",
     "osd",

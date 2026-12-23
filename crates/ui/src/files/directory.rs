@@ -506,7 +506,16 @@ fn spawn_folder(
                 publish(state, &place, Load::Ready(Arc::new(listing)));
             }
             Where::Folder(path) => {
-                follow(place.clone(), path.clone(), state, reading, wants, seeded, attach).await;
+                follow(
+                    place.clone(),
+                    path.clone(),
+                    state,
+                    reading,
+                    wants,
+                    seeded,
+                    attach,
+                )
+                .await;
             }
         }
     })
@@ -528,7 +537,9 @@ async fn follow(
         let queue = queue.clone();
         let path = path.clone();
         spawn_blocking(move || {
-            loader::open(&path, LoadOptions::default(), move |event| queue.push(event))
+            loader::open(&path, LoadOptions::default(), move |event| {
+                queue.push(event)
+            })
         })
         .await
     };
@@ -602,7 +613,12 @@ async fn follow(
             }
             // Give a burst of batches a moment to collect.
             let wait = last_publish.map(|at| {
-                (if stats_only { STATS_EVERY } else { PUBLISH_EVERY }).saturating_sub(at.elapsed())
+                (if stats_only {
+                    STATS_EVERY
+                } else {
+                    PUBLISH_EVERY
+                })
+                .saturating_sub(at.elapsed())
             });
             match wait {
                 Some(wait) if !wait.is_zero() && !done => timer(wait).await,
@@ -668,12 +684,20 @@ mod tests {
             load: Load::Ready(listing("/a", 3, true)),
         };
         assert_eq!(resolve(&loaded, &folder("/a")), loaded.load);
-        assert_eq!(resolve(&loaded, &folder("/b")), Load::Loading, "nothing is known of /b yet");
+        assert_eq!(
+            resolve(&loaded, &folder("/b")),
+            Load::Loading,
+            "nothing is known of /b yet"
+        );
         let failed = Loaded {
             place: folder("/a"),
             load: Load::Failed(ListError::NotFound),
         };
-        assert_eq!(resolve(&failed, &folder("/b")), Load::Loading, "/a's failure is not /b's");
+        assert_eq!(
+            resolve(&failed, &folder("/b")),
+            Load::Loading,
+            "/a's failure is not /b's"
+        );
     }
 
     #[test]
@@ -698,7 +722,10 @@ mod tests {
     fn a_listing_that_is_still_coming_is_not_kept() {
         forget_kept();
         keep(&folder("/part"), &listing("/part", 5, false));
-        assert!(remembered(&folder("/part")).is_none(), "a batch of entries is not the folder");
+        assert!(
+            remembered(&folder("/part")).is_none(),
+            "a batch of entries is not the folder"
+        );
     }
 
     #[test]
@@ -714,21 +741,33 @@ mod tests {
     fn only_so_many_folders_and_entries_are_kept_and_the_oldest_go_first() {
         forget_kept();
         for index in 0..=KEPT_FOLDERS {
-            keep(&folder(&format!("/f{index}")), &listing(&format!("/f{index}"), 1, true));
+            keep(
+                &folder(&format!("/f{index}")),
+                &listing(&format!("/f{index}"), 1, true),
+            );
         }
-        assert!(remembered(&folder("/f0")).is_none(), "past the number of folders, the oldest goes");
+        assert!(
+            remembered(&folder("/f0")).is_none(),
+            "past the number of folders, the oldest goes"
+        );
         assert!(remembered(&folder(&format!("/f{KEPT_FOLDERS}"))).is_some());
 
         forget_kept();
         let half = KEPT_ENTRIES / 2 + 1;
         keep(&folder("/old"), &listing("/old", half, true));
         keep(&folder("/new"), &listing("/new", half, true));
-        assert!(remembered(&folder("/old")).is_none(), "past the number of entries, the oldest goes");
+        assert!(
+            remembered(&folder("/old")).is_none(),
+            "past the number of entries, the oldest goes"
+        );
         assert!(remembered(&folder("/new")).is_some());
 
         forget_kept();
         keep(&folder("/huge"), &listing("/huge", KEPT_ENTRIES + 1, true));
-        assert!(remembered(&folder("/huge")).is_none(), "a folder too big for the memory is not kept");
+        assert!(
+            remembered(&folder("/huge")).is_none(),
+            "a folder too big for the memory is not kept"
+        );
     }
 
     #[test]

@@ -3,9 +3,10 @@
 //! input loses nothing and the engine side is a field-for-field copy.
 
 use crate::frame_view::{
-    KeyInput, PointerAction, PointerInput, TextInput, TouchInput, WheelDelta, WheelInput, WheelPhase,
+    KeyInput, PointerAction, PointerInput, TextInput, TouchInput, WheelDelta, WheelInput,
+    WheelPhase,
 };
-use freya::prelude::{MouseButton, Modifiers, TouchPhase};
+use freya::prelude::{Modifiers, MouseButton, TouchPhase};
 
 /// The modifier keys and locks held, as the engine's `VV_MOD_*` bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -317,7 +318,11 @@ mod tests {
             panic!("a pointer event");
         };
         assert_eq!(event.kind, PointerKind::Down);
-        assert_eq!((event.x, event.y), (12.5, -3.0), "outside the view stays negative");
+        assert_eq!(
+            (event.x, event.y),
+            (12.5, -3.0),
+            "outside the view stays negative"
+        );
         assert_eq!(event.button, 2, "the DOM number of the right button");
         assert_eq!(event.buttons, 3);
         assert_eq!(event.modifiers, Mods(Mods::SHIFT | Mods::CTRL));
@@ -348,7 +353,10 @@ mod tests {
         let PageInput::Wheel(event) = PageInput::from_wheel(&lines) else {
             panic!("a wheel event");
         };
-        assert_eq!((event.unit, event.dy, event.precise), (WheelUnit::Line, 3.0, false));
+        assert_eq!(
+            (event.unit, event.dy, event.precise),
+            (WheelUnit::Line, 3.0, false)
+        );
         assert!(event.modifiers.has(Mods::CTRL));
         let pixels = WheelInput {
             delta: WheelDelta::Pixels { x: -2.0, y: -11.5 },
@@ -359,8 +367,15 @@ mod tests {
         let PageInput::Wheel(event) = PageInput::from_wheel(&pixels) else {
             panic!("a wheel event");
         };
-        assert_eq!((event.unit, event.dx, event.dy, event.precise), (WheelUnit::Pixel, -2.0, -11.5, true));
-        assert_eq!(event.phase, WheelPhase::Changed, "the gesture phase goes through");
+        assert_eq!(
+            (event.unit, event.dx, event.dy, event.precise),
+            (WheelUnit::Pixel, -2.0, -11.5, true)
+        );
+        assert_eq!(
+            event.phase,
+            WheelPhase::Changed,
+            "the gesture phase goes through"
+        );
     }
 
     #[test]

@@ -1,32 +1,17 @@
 use freya_core::prelude::*;
 use torin::{
-    geometry::{
-        CursorPoint,
-        Point2D,
-    },
+    geometry::{CursorPoint, Point2D},
     node::Node,
-    prelude::{
-        Direction,
-        Length,
-    },
+    prelude::{Direction, Length},
     size::Size,
 };
 
 use crate::scrollviews::{
-    ScrollBar,
+    ScrollBar, ScrollBarContext, ScrollBarThumbEvents, ScrollConfig, ScrollController,
     scroll_activity,
-    ScrollBarContext,
-    ScrollBarThumbEvents,
-    ScrollConfig,
-    ScrollController,
     shared::{
-        Axis,
-        get_container_sizes,
-        get_corrected_scroll_position,
-        get_scroll_position_from_cursor,
-        get_scroll_position_from_wheel,
-        get_scrollbar_pos_and_size,
-        handle_key_event,
+        Axis, get_container_sizes, get_corrected_scroll_position, get_scroll_position_from_cursor,
+        get_scroll_position_from_wheel, get_scrollbar_pos_and_size, handle_key_event,
         is_scrollbar_visible,
     },
     use_scroll_controller,
@@ -483,8 +468,10 @@ impl Component for ScrollView {
 
             if let Some((Axis::Y, y)) = *clicking_scrollbar {
                 let coordinates = e.element_location();
-                let cursor_y =
-                    coordinates.y - y - size.read().area.min_y() as f64 - scrollbar_inset_top as f64;
+                let cursor_y = coordinates.y
+                    - y
+                    - size.read().area.min_y() as f64
+                    - scrollbar_inset_top as f64;
 
                 let scroll_position = get_scroll_position_from_cursor(
                     cursor_y as f32,

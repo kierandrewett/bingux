@@ -126,8 +126,13 @@ impl Component for RenameField {
                     move || {
                         set(ui.rename, None);
                         if let Some(list) = list {
-                            let now = *Platform::get().current_window().focused_accessibility_id.peek();
-                            if now == id || now == freya_core::accessibility::tree::ACCESSIBILITY_ROOT_ID {
+                            let now = *Platform::get()
+                                .current_window()
+                                .focused_accessibility_id
+                                .peek();
+                            if now == id
+                                || now == freya_core::accessibility::tree::ACCESSIBILITY_ROOT_ID
+                            {
                                 list.request_focus();
                             }
                         }
@@ -224,7 +229,12 @@ impl Component for RenameField {
                     ],
                 )
                 .a11y_role(AccessibilityRole::Alert)
-                .child(CAPTION.in_ink(Ink::Danger).label(&tokens, message).max_lines(2))
+                .child(
+                    CAPTION
+                        .in_ink(Ink::Danger)
+                        .label(&tokens, message)
+                        .max_lines(2),
+                )
         });
         let mut column = rect().component("RenameField");
         column = match self.width {

@@ -1,23 +1,14 @@
 use std::{
     any::Any,
     borrow::Cow,
-    collections::{
-        HashMap,
-        hash_map::DefaultHasher,
-    },
+    collections::{HashMap, hash_map::DefaultHasher},
     fs,
-    hash::{
-        Hash,
-        Hasher,
-    },
+    hash::{Hash, Hasher},
     path::PathBuf,
     rc::Rc,
     sync::{
         Arc,
-        atomic::{
-            AtomicBool,
-            Ordering,
-        },
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -25,42 +16,20 @@ use std::{
 use anyhow::Context;
 use bytes::Bytes;
 use freya_core::{
-    elements::image::{
-        AspectRatio,
-        ImageData,
-        SamplingMode,
-    },
+    elements::image::{AspectRatio, ImageData, SamplingMode},
     integration::*,
     prelude::*,
 };
 use freya_engine::prelude::{
-    AlphaType,
-    ClipOp,
-    Color,
-    ColorType,
-    CubicResampler,
-    Data,
-    FilterMode,
-    ISize,
-    ImageInfo,
-    MipmapMode,
-    Paint,
-    Rect,
-    SamplingOptions,
-    SkImage,
-    SkRect,
-    raster_from_data,
-    raster_n32_premul,
+    AlphaType, ClipOp, Color, ColorType, CubicResampler, Data, FilterMode, ISize, ImageInfo,
+    MipmapMode, Paint, Rect, SamplingOptions, SkImage, SkRect, raster_from_data, raster_n32_premul,
 };
 use gif::DisposalMethod;
 use torin::prelude::Size2D;
 #[cfg(feature = "remote-asset")]
 use url::Url;
 
-use crate::{
-    cache::*,
-    loader::CircularLoader,
-};
+use crate::{cache::*, loader::CircularLoader};
 
 /// ### URI
 ///

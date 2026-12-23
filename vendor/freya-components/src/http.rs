@@ -50,18 +50,10 @@ pub async fn fetch(url: Url) -> anyhow::Result<Bytes> {
 /// Browser CORS rules apply. Returns an error if the request fails.
 #[cfg(target_os = "emscripten")]
 pub async fn fetch(url: Url) -> anyhow::Result<Bytes> {
-    use std::ffi::{
-        CString,
-        c_char,
-        c_int,
-        c_void,
-    };
+    use std::ffi::{CString, c_char, c_int, c_void};
 
     use anyhow::Context;
-    use futures_channel::oneshot::{
-        Sender,
-        channel,
-    };
+    use futures_channel::oneshot::{Sender, channel};
 
     unsafe extern "C" {
         fn emscripten_async_wget_data(

@@ -947,6 +947,153 @@ pub const SCOPE: &[Spec] = &[Spec::forced("A stage under the shell's density", |
     ))
 })];
 
+pub const CONTROL_ROW: &[Spec] = &[
+    Spec::live("Rows", || {
+        on_stage(card(vec![
+            control_row("Output")
+                .icon("audio-speakers-symbolic")
+                .selected(true)
+                .into_element(),
+            control_row("Speakers")
+                .subtitle("Built-in audio")
+                .icon("audio-speakers-symbolic")
+                .chevron()
+                .into_element(),
+            control_row("Shut Down")
+                .icon("system-shutdown-symbolic")
+                .destructive()
+                .into_element(),
+            control_row("Pair with this device")
+                .icon("bluetooth-active-symbolic")
+                .action("Pair\u{2026}", |()| {})
+                .into_element(),
+        ]))
+    }),
+    Spec::live("Tiles", || {
+        on_stage(card(vec![
+            hstack(S2)
+                .child(
+                    control_row("Bluetooth")
+                        .subtitle("On")
+                        .icon("bluetooth-active-symbolic")
+                        .shape(RowShape::Tile)
+                        .passive()
+                        .toggle(true, |_: bool| {})
+                        .chevron(),
+                )
+                .child(
+                    control_row("Do not disturb")
+                        .icon("notifications-disabled-symbolic")
+                        .shape(RowShape::CompactTile)
+                        .passive()
+                        .toggle(false, |_: bool| {}),
+                )
+                .into_element(),
+            control_row("VPN")
+                .subtitle("Disconnected")
+                .icon("network-vpn-symbolic")
+                .surface()
+                .passive()
+                .chevron()
+                .into_element(),
+        ]))
+    }),
+];
+
+pub const LIST_SECTION: &[Spec] = &[Spec::live("A titled run of rows", || {
+    on_stage(card(vec![
+        list_section(
+            "Nearby",
+            vec![
+                control_row("Speakers")
+                    .icon("audio-speakers-symbolic")
+                    .into_element(),
+                control_row("Headphones")
+                    .subtitle("Connected")
+                    .icon("audio-headphones-symbolic")
+                    .into_element(),
+            ],
+        )
+        .into_element(),
+    ]))
+})];
+
+pub const TABLE: &[Spec] = &[Spec::live("Header, rows, a selection and a menu", || {
+    let names = [("Name", 150.0), ("State", 90.0), ("OS", 80.0)];
+    let columns = || {
+        names
+            .iter()
+            .map(|(key, width)| TableColumn::new(*key, *width))
+            .collect::<Vec<_>>()
+    };
+    let width: f32 = names.iter().map(|(_, width)| width).sum();
+    let line = |name: &str, state: &str, tone: DeskPaint, system: &str| {
+        rect()
+            .horizontal()
+            .width(Size::px(width))
+            .height(Size::fill())
+            .child(table_cell(name, 150.0, DeskPaint::Text))
+            .child(table_cell(state, 90.0, tone))
+            .child(table_cell(system, 80.0, DeskPaint::Muted))
+            .into_element()
+    };
+    on_stage(card(vec![
+        table_header(columns(), Some("Name".to_owned()), false, |_: String| {}).into_element(),
+        table_row(
+            line("laptop", "Online", DeskPaint::Success, "macOS"),
+            width,
+            34.0,
+        )
+        .selected(true)
+        .into_element(),
+        table_row(
+            line("phone", "Offline", DeskPaint::Muted, "android"),
+            width,
+            34.0,
+        )
+        .menu(vec![menu_item("Copy address", |()| {})])
+        .into_element(),
+        table_row(
+            line("server", "Online", DeskPaint::Success, "linux"),
+            width,
+            34.0,
+        )
+        .enabled(false)
+        .into_element(),
+    ]))
+})];
+
+pub const MEDIA_CARD: &[Spec] = &[
+    Spec::live("Nothing playing", || {
+        on_stage(card(vec![
+            compact_media_card(CompactMediaState::default(), |_: CompactMediaAction| {})
+                .into_element(),
+        ]))
+    }),
+    Spec::live("Playing", || {
+        on_stage(card(vec![
+            compact_media_card(
+                CompactMediaState {
+                    title: "A track".to_owned(),
+                    artist: "An artist".to_owned(),
+                    identity: "Music".to_owned(),
+                    playing: true,
+                    position: 42.0,
+                    length: Some(180.0),
+                    can_play: true,
+                    can_previous: true,
+                    can_next: true,
+                    can_seek: true,
+                    ..CompactMediaState::default()
+                },
+                |_: CompactMediaAction| {},
+            )
+            .players(2, 0)
+            .into_element(),
+        ]))
+    }),
+];
+
 // ---- Notifications --------------------------------------------------------
 
 fn sample_card(summary: &str, body: &str) -> CardData {
@@ -2108,27 +2255,46 @@ pub const SEARCH_INPUT: &[Spec] = &[Spec::forced(
     },
 )];
 
-pub const STATE_MESSAGES: &[Spec] = &[Spec::forced("Neutral, warning and danger", || {
-    on_stage(
-        vstack(S1)
-            .child(
-                state_message(StateTone::Neutral, "system-search-symbolic", "No results")
-                    .detail("Try a different word, or fewer words."),
-            )
-            .child(
-                state_message(
-                    StateTone::Warning,
-                    "network-offline-symbolic",
-                    "Search is not available",
+pub const STATE_MESSAGES: &[Spec] = &[
+    Spec::forced("Neutral, warning and danger", || {
+        on_stage(
+            vstack(S1)
+                .child(
+                    state_message(StateTone::Neutral, "system-search-symbolic", "No results")
+                        .detail("Try a different word, or fewer words."),
                 )
-                .detail("Search keeps trying to reconnect."),
+                .child(
+                    state_message(
+                        StateTone::Warning,
+                        "network-offline-symbolic",
+                        "Search is not available",
+                    )
+                    .detail("Search keeps trying to reconnect."),
+                )
+                .child(
+                    state_message(StateTone::Danger, "dialog-error-symbolic", "Search failed")
+                        .action("Try again", |()| {}),
+                ),
+        )
+    }),
+    Spec::live("Loading, without a glyph and stacked", || {
+        on_stage(card(vec![
+            state_message(StateTone::Neutral, "", "No paired devices").into_element(),
+            state_message(StateTone::Neutral, "", "Looking for networks\u{2026}")
+                .loading()
+                .into_element(),
+            state_message(
+                StateTone::Danger,
+                "dialog-error-symbolic",
+                "Could not load connections",
             )
-            .child(
-                state_message(StateTone::Danger, "dialog-error-symbolic", "Search failed")
-                    .action("Try again", |()| {}),
-            ),
-    )
-})];
+            .detail("Open Network settings to manage them.")
+            .action("Try again", |()| {})
+            .stacked()
+            .into_element(),
+        ]))
+    }),
+];
 
 pub const SEARCH_PREVIEW: &[Spec] = &[Spec::forced("Loading, a message and text", || {
     on_stage(

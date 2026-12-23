@@ -205,6 +205,18 @@ fn rect_of(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
     (n("x"), n("y"), n("width"), n("height"))
 }
 
+/// The group a popup's node sits in: it carries the card's place, the slide and the zoom.
+fn frame_of(rig: &Rig, node: Nid) -> Nid {
+    Nid(rig.comp.parent_of(node.0).expect("a popup's frame"))
+}
+
+/// A popup card's rectangle in its layer's coordinates: its frame's place plus its own offset inside the frame.
+fn card_of(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
+    let (fx, fy, _, _) = rect_of(rig, frame_of(rig, node));
+    let (x, y, width, height) = rect_of(rig, node);
+    (fx + x, fy + y, width, height)
+}
+
 fn picture(rig: &mut Rig, node: Nid) -> support::Written {
     rig.stage()
         .picture(node)
@@ -1505,15 +1517,26 @@ fn a_popup_is_a_node_over_an_outside_click_catcher_at_the_overlay_band() {
         .expect("the catcher"));
     assert_eq!(rig.comp.parent_of(catcher.0), Some(layer.0));
     assert_eq!(rect_of(rig, catcher), (0.0, 0.0, 1920.0, 1080.0));
+    let frame = frame_of(rig, node);
     assert_eq!(
-        rig.comp.parent_of(node.0),
+        rig.comp.parent_of(frame.0),
         Some(layer.0),
-        "the popup is a child of the layer, over the catcher"
+        "the popup's frame is a child of the layer, over the catcher"
     );
     let children = rig.comp.children(layer.0);
-    assert_eq!(children, [catcher.0, node.0], "stacked after the catcher");
+    assert_eq!(children, [catcher.0, frame.0], "stacked after the catcher");
     assert_eq!(
-        rect_of(rig, node),
+        rig.comp.children(frame.0),
+        [node.0],
+        "and the card is in its frame"
+    );
+    assert_eq!(
+        rig.comp.flag(frame.0, "input"),
+        Some(false),
+        "the frame takes no input"
+    );
+    assert_eq!(
+        card_of(rig, node),
         (100.0, 32.0, 300.0, 200.0),
         "below its anchor, 4 px away, in the layer's coordinates"
     );
@@ -1586,7 +1609,7 @@ fn the_layer_of_free_cards_takes_no_pointer_so_the_pointer_reaches_what_is_under
             "the layer takes no pointer: {:?}",
             rig.comp.value(layer, "input")
         );
-        assert_eq!(rig.comp.parent_of(node.0), Some(layer));
+        assert_eq!(rig.comp.parent_of(frame_of(rig, node).0), Some(layer));
         assert!(
             rig.comp.named("bingux-popups-catcher DP-1").is_none(),
             "no catcher: a click beside a card goes through"
@@ -1705,6 +1728,152 @@ fn focus_is_not_taken_back_from_a_window_the_user_chose_meanwhile() {
 }
 
 #[test]
+fn a_popup_that_zooms_scales_about_its_top_edge_with_one_scale_track_on_its_frame() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: None,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        zoom_from: Some(0.9),
+        ..plain_popup()
+    });
+    popups.rig.comp.clear_sent();
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    let frame = frame_of(rig, node);
+    let ops = rig.comp.ops();
+    let scale_sets = |target: Nid, timed: bool| -> Vec<(Vec<f64>, Option<f64>)> {
+        ops.iter()
+            .filter_map(|op| match op {
+                TxOp::Set {
+                    node: n,
+                    key,
+                    value: MirrorValue::List(v),
+                    seconds,
+                    ..
+                } if n == &target.0 && key == "scale" && seconds.is_some() == timed => {
+                    Some((v.clone(), *seconds))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        scale_sets(frame, false),
+        [(vec![0.9, 0.9, 1.0], None)],
+        "the frame starts at 0.9 of its size"
+    );
+    assert_eq!(
+        scale_sets(frame, true),
+        [(vec![1.0, 1.0, 1.0], Some(0.16))],
+        "and grows to full size over the motion's time: one track"
+    );
+    assert!(
+        scale_sets(node, false).is_empty() && scale_sets(node, true).is_empty(),
+        "the card itself is not scaled"
+    );
+    // Gnoblin pivots a scale about the middle of a node's rectangle: the middle of the frame is the card's top edge (y 32).
+    let (_, frame_y, _, frame_height) = rect_of(rig, frame);
+    assert_eq!(frame_y + frame_height / 2.0, 32.0, "the pivot");
+    let (_, card_y, _, _) = rect_of(rig, node);
+    assert_eq!(frame_y + card_y, 32.0, "and the card's top edge is there");
+    // No second track plays on the zoom's behalf: no lift, no slide.
+    assert!(timed_sets(rig, frame, "y").is_empty(), "no lift");
+    assert!(timed_sets(rig, node, "y").is_empty(), "no slide");
+    let moved = ops.iter().any(|op| {
+        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), .. }
+            if (n == &node.0 || n == &frame.0) && key == "y" && *v != frame_y && *v != card_y)
+    });
+    assert!(
+        !moved,
+        "the card's top edge is never written to anywhere else"
+    );
+    assert_eq!(
+        timed_sets(rig, node, "opacity").len(),
+        1,
+        "the fade is on the card"
+    );
+}
+
+#[test]
+fn a_popups_opening_starts_with_its_first_picture_not_when_it_is_made() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 8.0,
+        close: None,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        zoom_from: Some(0.9),
+        ..plain_popup()
+    });
+    popups.rig.comp.clear_sent();
+    let (_, node) = popups.open();
+    let ops = popups.rig.comp.ops();
+    let first = |wanted: &dyn Fn(&TxOp) -> bool| ops.iter().position(wanted);
+    let picture = first(
+        &|op| matches!(op, TxOp::Set { node: n, key, .. } if n == &node.0 && key == "pixels"),
+    )
+    .expect("the popup's first picture");
+    let played =
+        first(&|op| matches!(op, TxOp::Set { node: n, seconds: Some(_), .. } if n == &node.0))
+            .expect("the popup's motion");
+    assert!(
+        picture < played,
+        "the motion is played over a picture that is there: the picture at {picture}, the motion at {played}"
+    );
+    let invisible = first(&|op| {
+        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), seconds: None, .. }
+            if n == &node.0 && key == "opacity" && *v == 0.0)
+    })
+    .expect("it starts invisible");
+    assert!(invisible < picture, "and stays so until then");
+}
+
+#[test]
+fn a_popup_closed_before_its_first_picture_never_plays_its_opening() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 8.0,
+        close: None,
+    };
+    let mut popups = with_popup(plain_popup);
+    let rig = &mut popups.rig;
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut spec = plain_popup();
+    spec.motion = Some(motion);
+    spec.zoom_from = Some(0.9);
+    rig.comp.clear_sent();
+    // Opened and closed in one turn: the popup is closed before the turn paints it.
+    let id = rig
+        .shell
+        .handle()
+        .open_popup(spec, Box::new(Probe::new(&seen)));
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    let node = rig.shell.popup_node(id).expect("it is fading out");
+    assert_eq!(
+        timed_sets(rig, node, "opacity").len(),
+        1,
+        "only the fade out"
+    );
+    assert!(
+        timed_sets(rig, frame_of(rig, node), "y").is_empty(),
+        "no slide into place"
+    );
+    let frame = frame_of(rig, node).0;
+    let zoomed = rig.comp.ops().into_iter().any(|op| {
+        matches!(op, TxOp::Set { node: n, key, seconds: Some(_), .. } if n == frame && key == "scale")
+    });
+    assert!(!zoomed, "and no zoom");
+}
+
+#[test]
 fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_it_ended() {
     let motion = PopupMotion {
         seconds: 0.18,
@@ -1730,9 +1899,12 @@ fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_
     let fade = timed_sets(rig, node, "opacity");
     assert_eq!(fade.len(), 1);
     assert_eq!((fade[0].0, fade[0].1), (1.0, 0.18));
-    let slide = timed_sets(rig, node, "y");
+    let slide = timed_sets(rig, frame_of(rig, node), "y");
     assert_eq!(slide.len(), 1, "and slides into place");
-    assert_eq!(slide[0].0, 32.0);
+    assert_eq!(
+        slide[0].0, 31.0,
+        "the frame's top is half its band above the card"
+    );
 
     rig.comp.clear_sent();
     rig.shell.handle().close_popup(id);
@@ -1966,7 +2138,7 @@ fn a_popup_content_is_told_where_its_node_is_once_before_its_first_paint() {
         let (told, connector, origin, paints) = &seen.attached[0];
         assert_eq!(*told, node, "the popup's own buffer node");
         assert_eq!(connector, "DP-1");
-        let (x, y, _, _) = rect_of(&rig, node);
+        let (x, y, _, _) = card_of(&rig, node);
         assert_eq!(*origin, (x, y), "where its node's top left is");
         assert_eq!(*paints, 0, "before the first paint");
         assert!(seen.renders > 0, "and then it painted");
@@ -2351,7 +2523,7 @@ fn a_popup_made_by_its_opener_is_built_in_the_hosts_turn_and_goes_where_the_open
     let node = backed.open();
     assert_eq!(*backed.events.borrow(), ["built", "open"]);
     assert_eq!(
-        rect_of(&backed.rig, node),
+        card_of(&backed.rig, node),
         (500.0, 100.0, 200.0, 150.0),
         "exactly the rectangle the opener gave, in the layer's coordinates"
     );
@@ -2412,9 +2584,16 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
     backed.handle.resize_popup(id, (260.0, 180.0));
     backed.rig.turn();
     assert_eq!(
-        rect_of(&backed.rig, node),
+        card_of(&backed.rig, node),
         (500.0, 100.0, 260.0, 180.0),
-        "the node follows"
+        "the card follows"
+    );
+    let frame = frame_of(&backed.rig, node);
+    let (frame_x, frame_y, frame_width, frame_height) = rect_of(&backed.rig, frame);
+    assert_eq!(
+        (frame_x, frame_y + frame_height / 2.0, frame_width),
+        (500.0, 100.0, 260.0),
+        "and so does its frame: as wide as the card, its middle still the card's top edge"
     );
     let seen = backed.popup_seen.borrow();
     let last = seen.resizes.last().expect("the content was told");
@@ -2495,7 +2674,7 @@ fn a_free_card_is_moved_by_id_in_global_pixels() {
     popups.rig.shell.handle().set_popup_number(id, "x", 1600.0);
     popups.rig.turn();
     assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.x), Some(1600.0));
-    assert_eq!(popups.rig.stage().number(node, "x"), 1600.0);
+    assert_eq!(card_of(&popups.rig, node).0, 1600.0);
 }
 
 fn clipped_card() -> PopupSpec {
@@ -2523,13 +2702,13 @@ fn a_clipped_card_sits_in_a_clipping_group_and_is_still_placed_in_global_pixels(
         Some(MirrorValue::Bool(true))
     );
     assert_eq!(
-        popups.rig.stage().number(node, "x"),
+        card_of(&popups.rig, node).0,
         1500.0 - 1524.0,
         "the card's place is the group's"
     );
     popups.rig.shell.handle().set_popup_number(id, "y", 60.0);
     popups.rig.turn();
-    assert_eq!(popups.rig.stage().number(node, "y"), 60.0 - 40.0);
+    assert_eq!(card_of(&popups.rig, node).1, 60.0 - 40.0);
     assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.y), Some(60.0));
 }
 
@@ -2546,11 +2725,11 @@ fn a_clip_that_only_changes_size_leaves_the_card_and_one_that_moves_writes_it_ag
     handle.set_popup_clip(id, Rect::new(1524.0, 40.0, 396.0, 120.0));
     popups.rig.turn();
     assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 120.0));
-    assert_eq!(popups.rig.stage().number(node, "x"), -24.0);
+    assert_eq!(card_of(&popups.rig, node).0, -24.0);
     handle.set_popup_clip(id, Rect::new(1500.0, 30.0, 420.0, 120.0));
     popups.rig.turn();
-    assert_eq!(popups.rig.stage().number(node, "x"), 0.0);
-    assert_eq!(popups.rig.stage().number(node, "y"), 10.0);
+    assert_eq!(card_of(&popups.rig, node).0, 0.0);
+    assert_eq!(card_of(&popups.rig, node).1, 10.0);
 }
 
 #[test]
@@ -2577,7 +2756,7 @@ fn the_groups_of_free_cards_take_no_input_however_the_clip_and_the_place_change_
     popups.rig.turn();
     assert_eq!(rect_of(&popups.rig, group), (1524.0, 40.0, 396.0, 700.0));
     assert_eq!(
-        rect_of(&popups.rig, node),
+        card_of(&popups.rig, node),
         (-24.0, 260.0, 384.0, 148.0),
         "drawn where the opener put it, inside the clip"
     );

@@ -4,12 +4,12 @@
 
 use std::collections::HashMap;
 
-use freya::prelude::*;
 use freya::engine::prelude::SkParagraph;
+use freya::prelude::*;
 use freya::torin::prelude::{Alignment, Area, Direction, Gaps, Point2D, Size, Size2D};
+use freya_core::accessibility::focusable::Focusable;
 use freya_core::accessibility::id::AccessibilityId;
 use freya_core::data::TextStyleData;
-use freya_core::accessibility::focusable::Focusable;
 use freya_core::elements::label::LabelElement;
 use freya_core::elements::paragraph::ParagraphElement;
 use freya_core::elements::rect::RectElement;
@@ -671,7 +671,12 @@ fn visit_headless(
         .data
         .as_ref()
         .and_then(|data| data.downcast_ref::<SkParagraph>());
-    read_element(&mut node, element.as_ref() as &dyn std::any::Any, paragraph, scale);
+    read_element(
+        &mut node,
+        element.as_ref() as &dyn std::any::Any,
+        paragraph,
+        scale,
+    );
     if let Some(clip) = node.props.as_ref().map(|props| props.clip) {
         node.used.overflow = Some(if clip { "clip" } else { "visible" });
     }
@@ -758,13 +763,19 @@ fn measure_text(text: &mut UsedText, paragraph: &SkParagraph, scale: f32) {
     text.wrap.line_chars = paragraph
         .get_line_metrics()
         .iter()
-        .map(|line| line.end_excluding_whitespaces.saturating_sub(line.start_index))
+        .map(|line| {
+            line.end_excluding_whitespaces
+                .saturating_sub(line.start_index)
+        })
         .collect();
 }
 
 /// The solid fill a node paints, if any.
 fn fill_of(node: &Node) -> Option<Color> {
-    node.props.as_ref().and_then(|props| props.background).filter(|colour| colour.a() != 0)
+    node.props
+        .as_ref()
+        .and_then(|props| props.background)
+        .filter(|colour| colour.a() != 0)
 }
 
 /// Whether a node says what it is: a name, a component, a meaningful role or

@@ -61,8 +61,11 @@ const CHARACTER_LIMIT: usize = 100_000;
 
 /// Read the names of the font in `source`. Blocks on the disk.
 pub fn read(source: &PreviewSource, cancel: &Cancel) -> Result<FontFacts, LoadError> {
-    let mut reader = source.open().map_err(|error| LoadError::Unreadable(plain(&error)))?;
-    let data = read_at(&mut *reader, 0, LIMIT).map_err(|error| LoadError::Unreadable(plain(&error)))?;
+    let mut reader = source
+        .open()
+        .map_err(|error| LoadError::Unreadable(plain(&error)))?;
+    let data =
+        read_at(&mut *reader, 0, LIMIT).map_err(|error| LoadError::Unreadable(plain(&error)))?;
     if cancel.is_cancelled() {
         return Err(LoadError::Cancelled);
     }
@@ -73,13 +76,19 @@ pub fn read(source: &PreviewSource, cancel: &Cancel) -> Result<FontFacts, LoadEr
 fn characters(face: &ttf_parser::Face<'_>) -> Vec<char> {
     let mut found = BTreeSet::new();
     if let Some(cmap) = face.tables().cmap {
-        for subtable in cmap.subtables.into_iter().filter(|subtable| subtable.is_unicode()) {
+        for subtable in cmap
+            .subtables
+            .into_iter()
+            .filter(|subtable| subtable.is_unicode())
+        {
             subtable.codepoints(|codepoint| {
                 if found.len() < CHARACTER_LIMIT
                     && let Some(character) = char::from_u32(codepoint)
                     && !character.is_control()
                     && !character.is_whitespace()
-                    && subtable.glyph_index(codepoint).is_some_and(|glyph| glyph.0 != 0)
+                    && subtable
+                        .glyph_index(codepoint)
+                        .is_some_and(|glyph| glyph.0 != 0)
                 {
                     found.insert(character);
                 }
@@ -91,7 +100,8 @@ fn characters(face: &ttf_parser::Face<'_>) -> Vec<char> {
 
 fn facts(data: Vec<u8>) -> Result<FontFacts, LoadError> {
     use ttf_parser::name_id;
-    let face = ttf_parser::Face::parse(&data, 0).map_err(|_| LoadError::Unsupported("This is not a font Bingux can read.".to_owned()))?;
+    let face = ttf_parser::Face::parse(&data, 0)
+        .map_err(|_| LoadError::Unsupported("This is not a font Bingux can read.".to_owned()))?;
     let name = |id: u16| {
         face.names()
             .into_iter()
@@ -124,7 +134,9 @@ pub fn user_font_dir() -> Option<PathBuf> {
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+        })?;
     Some(data_home.join("fonts"))
 }
 
@@ -193,22 +205,39 @@ mod tests {
             "/usr/share/fonts/adwaita/AdwaitaSans-Regular.ttf",
             "/var/tmp/PreviewKit-home/media/AdwaitaSans-Regular.ttf",
         ]
-            .into_iter()
-            .find(|path| std::path::Path::new(path).exists())
-        else {
+        .into_iter()
+        .find(|path| std::path::Path::new(path).exists()) else {
             return;
         };
         let facts = read(&PreviewSource::path(path), &Cancel::new()).unwrap();
         assert!(facts.family.contains("Adwaita"), "{facts:?}");
         assert!(facts.glyphs > 100);
-        assert!(facts.characters.contains(&'A') && facts.characters.contains(&'é'), "{} characters", facts.characters.len());
-        assert!(facts.characters.windows(2).all(|pair| pair[0] < pair[1]), "in code point order, without repeats");
-        assert!(!facts.characters.iter().any(|character| character.is_whitespace() || character.is_control()));
+        assert!(
+            facts.characters.contains(&'A') && facts.characters.contains(&'é'),
+            "{} characters",
+            facts.characters.len()
+        );
+        assert!(
+            facts.characters.windows(2).all(|pair| pair[0] < pair[1]),
+            "in code point order, without repeats"
+        );
+        assert!(
+            !facts
+                .characters
+                .iter()
+                .any(|character| character.is_whitespace() || character.is_control())
+        );
     }
 
     #[test]
     fn not_a_font_is_unsupported() {
-        assert!(matches!(read(&PreviewSource::bytes("a.ttf", vec![0, 1, 0, 0, 9, 9]), &Cancel::new()), Err(LoadError::Unsupported(_))));
+        assert!(matches!(
+            read(
+                &PreviewSource::bytes("a.ttf", vec![0, 1, 0, 0, 9, 9]),
+                &Cancel::new()
+            ),
+            Err(LoadError::Unsupported(_))
+        ));
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -223,7 +252,10 @@ mod tests {
         let first = install(b"one", "Face.ttf", &dir).unwrap();
         assert_eq!(first, Installed::New(dir.join("Face.ttf")));
         assert!(is_installed(b"one", "Face.ttf", &dir));
-        assert_eq!(install(b"one", "Face.ttf", &dir).unwrap(), Installed::AlreadyThere(dir.join("Face.ttf")));
+        assert_eq!(
+            install(b"one", "Face.ttf", &dir).unwrap(),
+            Installed::AlreadyThere(dir.join("Face.ttf"))
+        );
         // Another file of the same name is kept beside the first.
         let Installed::New(other) = install(b"two", "Face.ttf", &dir).unwrap() else {
             panic!("a different file is new");

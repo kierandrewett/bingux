@@ -23,7 +23,10 @@ pub(super) fn run(rig: &mut Rig, targets: &[Target], report: &mut Report) {
     // Wheel a pixel and back so a scrollbar that hides itself when idle is
     // drawn while the geometry is read.
     let centre = rig.window.center();
-    let at = (centre.x as f64 * rig.scale as f64, centre.y as f64 * rig.scale as f64);
+    let at = (
+        centre.x as f64 * rig.scale as f64,
+        centre.y as f64 * rig.scale as f64,
+    );
     rig.shot.runner().scroll(at, (0.0, -1.0));
     rig.settle(2);
     let shown = rig.tree();
@@ -41,7 +44,9 @@ fn touch(targets: &[Target], report: &mut Report) {
             report.push(
                 Rule::Touch,
                 target.label(),
-                format!("{width:.0} x {height:.0} px; a finger needs {TOUCH_MIN:.0} x {TOUCH_MIN:.0}"),
+                format!(
+                    "{width:.0} x {height:.0} px; a finger needs {TOUCH_MIN:.0} x {TOUCH_MIN:.0}"
+                ),
                 target.rect(),
             );
         }
@@ -55,8 +60,14 @@ pub(super) fn handles(tree: &Tree) -> Vec<Area> {
     let corner = format!("{RESIZE_CORNER}");
     let band = format!("{}", RESIZE_OUTSIDE + RESIZE_INSIDE);
     let mut by_parent: std::collections::BTreeMap<u64, Vec<(bool, Area)>> = Default::default();
-    for node in tree.nodes.iter().filter(|node| node.kind == Kind::Rect && node.used.out_of_flow) {
-        let (Some(props), Some(parent), Some(area)) = (node.props.as_ref(), node.parent, border(node)) else {
+    for node in tree
+        .nodes
+        .iter()
+        .filter(|node| node.kind == Kind::Rect && node.used.out_of_flow)
+    {
+        let (Some(props), Some(parent), Some(area)) =
+            (node.props.as_ref(), node.parent, border(node))
+        else {
             continue;
         };
         let (w, h) = (props.width.as_str(), props.height.as_str());
@@ -80,17 +91,21 @@ pub(super) fn scrollbars(tree: &Tree) -> Vec<&Node> {
         .iter()
         .filter(|node| node.kind == Kind::Rect && node.used.out_of_flow)
         .filter(|node| {
-            let Some(props) = node.props.as_ref() else { return false };
+            let Some(props) = node.props.as_ref() else {
+                return false;
+            };
             let thin = |side: &str| side == "20";
             let long = |side: &str| side.parse::<f32>().is_ok_and(|px| px > 20.0);
-            (thin(&props.width) && long(&props.height)) || (thin(&props.height) && long(&props.width))
+            (thin(&props.width) && long(&props.height))
+                || (thin(&props.height) && long(&props.width))
         })
         .filter(|node| node.children.len() == 2)
         .collect()
 }
 
 fn overlap(a: Area, b: Area) -> Option<Area> {
-    a.intersection(&b).filter(|both| both.width() > TOLERANCE && both.height() > TOLERANCE)
+    a.intersection(&b)
+        .filter(|both| both.width() > TOLERANCE && both.height() > TOLERANCE)
 }
 
 /// SZ-06, SC-01, SC-02: nothing interactive and no scrollbar under a resize
@@ -99,7 +114,10 @@ fn clearance(tree: &Tree, targets: &[Target], report: &mut Report) {
     let handles = handles(tree);
     for target in targets.iter().filter(|target| target.control()) {
         report.measure(Rule::ResizeClear);
-        if let Some(both) = handles.iter().find_map(|handle| overlap(target.visible, *handle)) {
+        if let Some(both) = handles
+            .iter()
+            .find_map(|handle| overlap(target.visible, *handle))
+        {
             report.push(
                 Rule::ResizeClear,
                 target.label(),
@@ -123,7 +141,11 @@ fn clearance(tree: &Tree, targets: &[Target], report: &mut Report) {
     for bar in scrollbars(tree) {
         let Some(track) = border(bar) else { continue };
         let label = describe_node(tree, bar);
-        let name = if label.is_empty() { "scrollbar".to_owned() } else { format!("scrollbar in {label}") };
+        let name = if label.is_empty() {
+            "scrollbar".to_owned()
+        } else {
+            format!("scrollbar in {label}")
+        };
         report.measure(Rule::ScrollbarClear);
         if let Some(both) = handles.iter().find_map(|handle| overlap(track, *handle)) {
             report.push(

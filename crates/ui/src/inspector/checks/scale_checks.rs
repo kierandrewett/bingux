@@ -1,18 +1,24 @@
 //! Scales: spacing is a Space step (`SP-15`, `SP-21`) and radii are nested
 //! (`BR-01`, `BR-02`).
 
-use super::super::{Box4, Context, Finding, Kind, Node, Rule, THIN, border_box, is_visible, paints};
+use super::super::{
+    Box4, Context, Finding, Kind, Node, Rule, THIN, border_box, is_visible, paints,
+};
 use super::{component, report};
 
 /// The spacing a box may have at regular density: `S0` to `S12` of
 /// `style/tokens.rs` and the two insets that are not a step, `FIELD_ROW_INSET`
 /// (10) and `SWITCH_INSET` (18).
-const REGULAR: [f32; 14] = [0.0, 2.0, 4.0, 8.0, 10.0, 12.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0, 48.0];
+const REGULAR: [f32; 14] = [
+    0.0, 2.0, 4.0, 8.0, 10.0, 12.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0, 48.0,
+];
 
 /// The same at compact density: each step's compact value, and the held
 /// insets (`DIALOG_INSET` 12, `NAV_INSET` and `SWITCH_INSET` 16, the 8 and 12
 /// that `same()` tokens keep).
-const COMPACT: [f32; 14] = [0.0, 2.0, 4.0, 8.0, 12.0, 14.0, 16.0, 18.0, 22.0, 26.0, 32.0, 36.0, 44.0, 54.0];
+const COMPACT: [f32; 14] = [
+    0.0, 2.0, 4.0, 8.0, 12.0, 14.0, 16.0, 18.0, 22.0, 26.0, 32.0, 36.0, 44.0, 54.0,
+];
 
 /// A value above the scale's top that is a whole number is a sum of steps
 /// (a sheet's bottom plus the safe area, a page's top plus its title).
@@ -24,7 +30,11 @@ fn on_scale(value: f32, narrow: bool) -> bool {
     // A window narrower than 740 px is compact. A wider one may hold a
     // compact specimen (the taxonomy shows both densities on one page), so a
     // value of either density passes there.
-    let known = if narrow { near(&COMPACT) } else { near(&REGULAR) || near(&COMPACT) };
+    let known = if narrow {
+        near(&COMPACT)
+    } else {
+        near(&REGULAR) || near(&COMPACT)
+    };
     known || (value > SCALE_TOP && (value - value.round()).abs() < 0.05)
 }
 
@@ -33,16 +43,23 @@ fn on_scale(value: f32, narrow: bool) -> bool {
 /// catches a measured width pushed into a gap, a hand-set number inside a
 /// component, and a number from the wrong density.
 pub(super) fn off_scale(cx: &Context, out: &mut Vec<Finding>) {
-    let compact = cx.window.is_some_and(|window| window[2] < super::COMPACT_BELOW);
+    let compact = cx
+        .window
+        .is_some_and(|window| window[2] < super::COMPACT_BELOW);
     for node in &cx.snapshot.nodes {
         if !is_visible(node) {
             continue;
         }
         let mut off: Vec<(&'static str, f32)> = Vec::new();
         let padding = node.used.padding.unwrap_or([0.0; 4]);
-        for (name, value) in ["padding-top", "padding-right", "padding-bottom", "padding-left"]
-            .into_iter()
-            .zip(padding)
+        for (name, value) in [
+            "padding-top",
+            "padding-right",
+            "padding-bottom",
+            "padding-left",
+        ]
+        .into_iter()
+        .zip(padding)
         {
             if !on_scale(value, compact) {
                 off.push((name, value));
@@ -78,7 +95,11 @@ pub(super) fn off_scale(cx: &Context, out: &mut Vec<Finding>) {
             node,
             format!(
                 "{list} px is not a Space step at {} density",
-                if compact { "compact" } else { "regular or compact" }
+                if compact {
+                    "compact"
+                } else {
+                    "regular or compact"
+                }
             ),
             off,
         );
@@ -88,12 +109,27 @@ pub(super) fn off_scale(cx: &Context, out: &mut Vec<Finding>) {
 /// Components whose capsule (a pill wider than it is tall) is round by design,
 /// with why. A box inside one of them may be a pill.
 pub(super) const PILLS: &[(&str, &str)] = &[
-    ("Switch", "A switch's track is a pill: a switch is round by design."),
-    ("Banner", "A banner and a toast are a pill: the notice is its button height plus 4 either side, round by design (design/rules.md padding model, 'Banner and toast')."),
+    (
+        "Switch",
+        "A switch's track is a pill: a switch is round by design.",
+    ),
+    (
+        "Banner",
+        "A banner and a toast are a pill: the notice is its button height plus 4 either side, round by design (design/rules.md padding model, 'Banner and toast').",
+    ),
     ("Toast", "A toast is a pill by design (see Banner)."),
-    ("DockPreview", "The dock in the desktop preview is a picture of the real dock, a pill with round app slots and running dots."),
-    ("MediaControls", "The media controls float over the picture as a pill: an overlay by design."),
-    ("PreviewHost", "The preview's floating info and zoom bar is a pill over the picture: an overlay by design."),
+    (
+        "DockPreview",
+        "The dock in the desktop preview is a picture of the real dock, a pill with round app slots and running dots.",
+    ),
+    (
+        "MediaControls",
+        "The media controls float over the picture as a pill: an overlay by design.",
+    ),
+    (
+        "PreviewHost",
+        "The preview's floating info and zoom bar is a pill over the picture: an overlay by design.",
+    ),
     ("TreeView", "A tree row's count badge is a pill."),
     ("QueryPill", "A query pill is a pill, by name."),
     ("Badge", "A badge is a pill."),
@@ -154,8 +190,14 @@ fn painted_ancestor<'a>(cx: &Context<'a>, node: &'a Node) -> Option<&'a Node> {
 /// The distances of corner `corner` (top left, top right, bottom right,
 /// bottom left) of `inner` from the two sides of `outer` it meets.
 fn corner_insets(outer: Box4, inner: Box4, corner: usize) -> (f32, f32) {
-    let (left, right) = (inner[0] - outer[0], (outer[0] + outer[2]) - (inner[0] + inner[2]));
-    let (top, bottom) = (inner[1] - outer[1], (outer[1] + outer[3]) - (inner[1] + inner[3]));
+    let (left, right) = (
+        inner[0] - outer[0],
+        (outer[0] + outer[2]) - (inner[0] + inner[2]),
+    );
+    let (top, bottom) = (
+        inner[1] - outer[1],
+        (outer[1] + outer[3]) - (inner[1] + inner[3]),
+    );
     match corner {
         0 => (left, top),
         1 => (right, top),
@@ -185,7 +227,11 @@ pub(super) fn radius_concentric(cx: &Context, out: &mut Vec<Finding>) {
             // inside the components that list it.
             let circle = (area[2] - area[3]).abs() <= 1.0;
             let face = BUTTONS.contains(&component(node));
-            let wrong = if circle { face } else { !in_pill_component(cx, node) };
+            let wrong = if circle {
+                face
+            } else {
+                !in_pill_component(cx, node)
+            };
             if shorter >= SHAPE_MIN && wrong {
                 report(
                     cx,
@@ -194,7 +240,9 @@ pub(super) fn radius_concentric(cx: &Context, out: &mut Vec<Finding>) {
                     node,
                     format!(
                         "A {:.0} by {:.0} box with a pill radius ({:.0} px): a button face is never a circle and a capsule is only a switch, notice or overlay bar",
-                        area[2], area[3], own[0].min(shorter / 2.0)
+                        area[2],
+                        area[3],
+                        own[0].min(shorter / 2.0)
                     ),
                     vec![("radius", own[0]), ("width", area[2]), ("height", area[3])],
                 );
@@ -242,7 +290,12 @@ pub(super) fn radius_concentric(cx: &Context, out: &mut Vec<Finding>) {
                             name => name,
                         }
                     ),
-                    vec![("radius", have), ("outer-radius", outer_radius), ("inset", inset), ("expected", wanted)],
+                    vec![
+                        ("radius", have),
+                        ("outer-radius", outer_radius),
+                        ("inset", inset),
+                        ("expected", wanted),
+                    ],
                 );
                 break;
             }

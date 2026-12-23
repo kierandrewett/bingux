@@ -279,7 +279,13 @@ impl Recorder {
 
     /// One animation frame: reads the tap, the trace and the controller, and
     /// returns what the panels must show now.
-    fn frame(&mut self, now: Instant, feel: WheelFeel, view: &'static str, sample: Sample) -> Update {
+    fn frame(
+        &mut self,
+        now: Instant,
+        feel: WheelFeel,
+        view: &'static str,
+        sample: Sample,
+    ) -> Update {
         if feel != self.feel {
             self.switch_feel(feel);
         }
@@ -331,8 +337,11 @@ impl Recorder {
             }));
             if t - self.last_offset_at >= 0.033 {
                 self.last_offset_at = t;
-                self.offsets
-                    .push_back((t, f64::from(-sample.target.1), f64::from(-sample.rendered.1)));
+                self.offsets.push_back((
+                    t,
+                    f64::from(-sample.target.1),
+                    f64::from(-sample.rendered.1),
+                ));
                 self.charts_dirty = true;
             }
         } else {
@@ -346,7 +355,9 @@ impl Recorder {
             update.readouts = Some(readouts);
         }
 
-        if self.charts_dirty && now.saturating_duration_since(self.last_charts) >= Duration::from_millis(100) {
+        if self.charts_dirty
+            && now.saturating_duration_since(self.last_charts) >= Duration::from_millis(100)
+        {
             self.last_charts = now;
             self.charts_dirty = false;
             update.charts = Some(self.charts(t));
@@ -408,13 +419,24 @@ impl Recorder {
 
     fn charts(&mut self, t: f64) -> Charts {
         for series in [&mut self.offsets, &mut self.deltas] {
-            while series.front().is_some_and(|(at, ..)| t - at > CHART_SECONDS) {
+            while series
+                .front()
+                .is_some_and(|(at, ..)| t - at > CHART_SECONDS)
+            {
                 series.pop_front();
             }
         }
         Charts {
-            target: self.offsets.iter().map(|(t, target, _)| (*t, *target)).collect(),
-            rendered: self.offsets.iter().map(|(t, _, rendered)| (*t, *rendered)).collect(),
+            target: self
+                .offsets
+                .iter()
+                .map(|(t, target, _)| (*t, *target))
+                .collect(),
+            rendered: self
+                .offsets
+                .iter()
+                .map(|(t, _, rendered)| (*t, *rendered))
+                .collect(),
             raw_px: self.deltas.iter().map(|(t, raw, _)| (*t, *raw)).collect(),
             applied_px: self.deltas.iter().map(|(t, _, out)| (*t, *out)).collect(),
         }
@@ -564,7 +586,10 @@ impl Component for Probe {
                     window.request_redraw();
                     ticker.tick().await;
                     let (target_x, target_y): (i32, i32) = scroll.into();
-                    let rendered = scroll.animated_position(torin::prelude::Point2D::new(target_x as f32, target_y as f32));
+                    let rendered = scroll.animated_position(torin::prelude::Point2D::new(
+                        target_x as f32,
+                        target_y as f32,
+                    ));
                     let (velocity, animating) = scroll.motion();
                     let sample = Sample {
                         target: (target_x as f32, target_y as f32),
@@ -605,12 +630,26 @@ impl Component for Probe {
             scroll.scroll_to_y(0);
         };
         let toggle_view = move || {
-            let next = if *view.peek() == View::Virtual { View::Plain } else { View::Virtual };
+            let next = if *view.peek() == View::Virtual {
+                View::Plain
+            } else {
+                View::Virtual
+            };
             switch_view(next);
         };
 
         rect()
-            .tw(&tokens, &[flex_row(), grow_children(), w_full(), h_full(), bg(Paint::Bg), ink(Paint::Text)])
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    grow_children(),
+                    w_full(),
+                    h_full(),
+                    bg(Paint::Bg),
+                    ink(Paint::Text),
+                ],
+            )
             .font_family(bingux_ui::theme::font_family())
             .on_global_key_down(move |event: Event<KeyboardEventData>| {
                 if !event.modifiers.is_empty() {
@@ -670,16 +709,40 @@ impl Component for Panel {
             "t ms", "kind", "x", "y", "phase", "dt ms", "ev/s"
         );
         let mut log = vstack(S0);
-        log = log.child(typography::CODE.in_ink(typography::Ink::Muted).label(&tokens, header));
+        log = log.child(
+            typography::CODE
+                .in_ink(typography::Ink::Muted)
+                .label(&tokens, header),
+        );
         for index in 0..LOG_LINES {
             let text = lines.get(index).cloned().unwrap_or_default();
-            log = log.child(typography::CODE.label(&tokens, if text.is_empty() { " ".to_string() } else { text }));
+            log = log.child(typography::CODE.label(
+                &tokens,
+                if text.is_empty() {
+                    " ".to_string()
+                } else {
+                    text
+                },
+            ));
         }
 
         rect()
-            .tw(&tokens, &[flex_col(), w(Dim::PopupWidth), h_full(), p(S4), gap(S3), bg(Paint::Surface)])
+            .tw(
+                &tokens,
+                &[
+                    flex_col(),
+                    w(Dim::PopupWidth),
+                    h_full(),
+                    p(S4),
+                    gap(S3),
+                    bg(Paint::Surface),
+                ],
+            )
             .child(typography::HEADING.label(&tokens, "Scroll probe"))
-            .child(typography::CAPTION.label(&tokens, "Scroll in the list with the pointer over it. Keys: 1 2 3 feel, V list."))
+            .child(typography::CAPTION.label(
+                &tokens,
+                "Scroll in the list with the pointer over it. Keys: 1 2 3 feel, V list.",
+            ))
             .child(segmented(
                 vec![
                     ("current".into(), "Current".into()),
@@ -695,9 +758,18 @@ impl Component for Panel {
                     ("plain".into(), "Plain 2,000".into()),
                 ],
                 view.name(),
-                move |name: String| on_view.call(if name == "plain" { View::Plain } else { View::Virtual }),
+                move |name: String| {
+                    on_view.call(if name == "plain" {
+                        View::Plain
+                    } else {
+                        View::Virtual
+                    })
+                },
             ))
-            .child(typography::CAPTION.label(&tokens, "Raw wheel events as winit delivers them, newest first"))
+            .child(typography::CAPTION.label(
+                &tokens,
+                "Raw wheel events as winit delivers them, newest first",
+            ))
             .child(log)
     }
 }
@@ -771,7 +843,10 @@ impl Component for List {
             .item_size(row_height)
             .into(),
             View::Plain => ScrollView::new_controlled(self.scroll)
-                .children((0..PLAIN_ROWS).map(|index| rect().key(index).child(ProbeRow { index }).into_element()))
+                .children(
+                    (0..PLAIN_ROWS)
+                        .map(|index| rect().key(index).child(ProbeRow { index }).into_element()),
+                )
                 .into(),
         };
         rect().tw(&tokens, &[w_full(), h_flex()]).child(list)
@@ -786,13 +861,31 @@ struct ProbeRow {
 impl Component for ProbeRow {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let fill = if self.index % 2 == 0 { Paint::Card } else { Paint::Bg };
+        let fill = if self.index % 2 == 0 {
+            Paint::Card
+        } else {
+            Paint::Bg
+        };
         rect()
-            .tw(&tokens, &[flex_row(), items(Align::Center), gap(S4), w_full(), h(Dim::MenuItem), px(S4), bg(fill)])
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    items(Align::Center),
+                    gap(S4),
+                    w_full(),
+                    h(Dim::MenuItem),
+                    px(S4),
+                    bg(fill),
+                ],
+            )
             .child(typography::CODE.label(&tokens, format!("Row {:>6}", self.index)))
             .child(typography::CAPTION.label(
                 &tokens,
-                format!("{} px from the top", self.index * Dim::MenuItem.px() as usize),
+                format!(
+                    "{} px from the top",
+                    self.index * Dim::MenuItem.px() as usize
+                ),
             ))
     }
 }

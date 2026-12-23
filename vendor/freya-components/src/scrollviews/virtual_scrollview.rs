@@ -2,34 +2,18 @@ use std::ops::Range;
 
 use freya_core::prelude::*;
 use torin::{
-    geometry::{
-        CursorPoint,
-        Point2D,
-        Size2D,
-    },
+    geometry::{CursorPoint, Point2D, Size2D},
     node::Node,
-    prelude::{
-        Area,
-        Direction,
-    },
+    prelude::{Area, Direction},
     size::Size,
 };
 
 use crate::scrollviews::{
-    ScrollBar,
+    ScrollBar, ScrollBarContext, ScrollBarThumbEvents, ScrollConfig, ScrollController,
     scroll_activity,
-    ScrollBarContext,
-    ScrollBarThumbEvents,
-    ScrollConfig,
-    ScrollController,
     shared::{
-        Axis,
-        get_container_sizes,
-        get_corrected_scroll_position,
-        get_scroll_position_from_cursor,
-        get_scroll_position_from_wheel,
-        get_scrollbar_pos_and_size,
-        handle_key_event,
+        Axis, get_container_sizes, get_corrected_scroll_position, get_scroll_position_from_cursor,
+        get_scroll_position_from_wheel, get_scrollbar_pos_and_size, handle_key_event,
         is_scrollbar_visible,
     },
     use_scroll_controller,
@@ -657,12 +641,18 @@ impl<D: PartialEq + 'static, B: Fn(VirtualItem, &D) -> Element + 'static> Compon
             } else {
                 scroll_controller.stop();
             }
-            let accelerated = super::wheel_accel::feel() == super::wheel_accel::WheelFeel::Accelerated;
+            let accelerated =
+                super::wheel_accel::feel() == super::wheel_accel::WheelFeel::Accelerated;
             let base = |target: f32, rendered: f32, movement: f32| -> f32 {
                 if !animate {
                     rendered
                 } else if accelerated {
-                    super::wheel_accel::trail_base(target, rendered, movement, super::scrollview::MAX_WHEEL_LAG)
+                    super::wheel_accel::trail_base(
+                        target,
+                        rendered,
+                        movement,
+                        super::scrollview::MAX_WHEEL_LAG,
+                    )
                 } else {
                     target
                 }

@@ -1,20 +1,12 @@
 use freya_core::prelude::*;
 use torin::{
-    prelude::{
-        Alignment,
-        Gaps,
-    },
+    prelude::{Alignment, Gaps},
     size::Size,
 };
 
 use crate::{
     get_theme,
-    scrollviews::{
-        Axis,
-        ScrollBarThemePartial,
-        ScrollBarThemePreference,
-        ScrollBarThumbEvents,
-    },
+    scrollviews::{Axis, ScrollBarThemePartial, ScrollBarThemePreference, ScrollBarThumbEvents},
 };
 
 #[derive(PartialEq)]

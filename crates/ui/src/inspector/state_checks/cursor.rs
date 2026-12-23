@@ -21,9 +21,13 @@ fn allowed(target: &Target, cursor: CursorIcon) -> bool {
         // Selectable text shows the I-beam too (ST-10).
         CursorIcon::Text => editable || target.role == "Label",
         // A draggable list or tab strip says so with a grab hand.
-        CursorIcon::Grab | CursorIcon::Grabbing => target.path.contains("Sortable") || target.path.contains("Tab"),
+        CursorIcon::Grab | CursorIcon::Grabbing => {
+            target.path.contains("Sortable") || target.path.contains("Tab")
+        }
         // A splitter or a column edge is a resize handle: its own node.
-        CursorIcon::ColResize | CursorIcon::RowResize => target.role.is_empty() || target.path.contains("Column"),
+        CursorIcon::ColResize | CursorIcon::RowResize => {
+            target.role.is_empty() || target.path.contains("Column")
+        }
         _ => false,
     }
 }
@@ -41,8 +45,16 @@ pub(super) fn run(rig: &mut Rig, targets: &[Target], report: &mut Report) {
                     | CursorIcon::NwseResize
                     | CursorIcon::NeswResize
             );
-            let rule = if resize { Rule::ResizeClear } else { Rule::Cursor };
-            let want = if matches!(cursor, CursorIcon::Text) { "the arrow (a control is not text)" } else { "the arrow" };
+            let rule = if resize {
+                Rule::ResizeClear
+            } else {
+                Rule::Cursor
+            };
+            let want = if matches!(cursor, CursorIcon::Text) {
+                "the arrow (a control is not text)"
+            } else {
+                "the arrow"
+            };
             report.push(
                 rule,
                 target.label(),

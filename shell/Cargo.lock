@@ -424,6 +424,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-control-centre"
+version = "0.1.0"
+dependencies = [
+ "bingux-config",
+ "bingux-shell-host",
+ "bingux-system",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bingux-shell-dock"
 version = "0.1.0"
 dependencies = [

@@ -75,7 +75,10 @@ pub type Guard = Rc<dyn Fn() -> PopGuard>;
 /// An operation on the stack.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
-    Push { to: Location, title: Option<String> },
+    Push {
+        to: Location,
+        title: Option<String>,
+    },
     Pop,
     PopTo(u64),
     Up,
@@ -372,7 +375,12 @@ impl NavModel {
         Snapshot {
             back: self.back.iter().map(|entry| self.info(entry)).collect(),
             current: self.info(&self.current),
-            forward: self.forward.iter().rev().map(|entry| self.info(entry)).collect(),
+            forward: self
+                .forward
+                .iter()
+                .rev()
+                .map(|entry| self.info(entry))
+                .collect(),
             modals: self.modals.clone(),
             mode: self.table.mode,
         }
@@ -530,7 +538,11 @@ impl NavModel {
                 let Some(up) = table.up(&self.current.location) else {
                     return Outcome::Unchanged;
                 };
-                match self.back.iter().rposition(|entry| entry.location.same_path(&up)) {
+                match self
+                    .back
+                    .iter()
+                    .rposition(|entry| entry.location.same_path(&up))
+                {
                     Some(target) if target + 1 == self.back.len() => {
                         self.leave_to(&op, target, force, true)
                     }
@@ -586,7 +598,11 @@ impl NavModel {
                 self.back.extend(crossed);
                 self.current = to.clone();
                 Outcome::Changed(Change {
-                    transition: self.transition_between(&from.location, &to.location, Some(Transition::Push)),
+                    transition: self.transition_between(
+                        &from.location,
+                        &to.location,
+                        Some(Transition::Push),
+                    ),
                     from,
                     to,
                     removed: Vec::new(),
@@ -616,13 +632,14 @@ impl NavModel {
         if table.mode == Mode::Linear || from.same_path(to) {
             return Transition::None;
         }
-        if self.wide
-            && (table.kind(from) == RouteKind::Index || table.kind(to) == RouteKind::Index)
+        if self.wide && (table.kind(from) == RouteKind::Index || table.kind(to) == RouteKind::Index)
         {
             let shown = |place: &Location| {
-                table
-                    .root_of(place)
-                    .or_else(|| (table.kind(place) == RouteKind::Index).then(|| table.default_root()).flatten())
+                table.root_of(place).or_else(|| {
+                    (table.kind(place) == RouteKind::Index)
+                        .then(|| table.default_root())
+                        .flatten()
+                })
             };
             return if shown(from) == shown(to) {
                 Transition::None
@@ -661,7 +678,11 @@ impl NavModel {
         }
         self.current = to.clone();
         Outcome::Changed(Change {
-            transition: self.transition_between(&from.location, &to.location, Some(Transition::Pop)),
+            transition: self.transition_between(
+                &from.location,
+                &to.location,
+                Some(Transition::Pop),
+            ),
             from,
             to,
             removed,
@@ -784,9 +805,11 @@ impl NavModel {
         let Some(found) = self.table.resolve(new) else {
             return false;
         };
-        self.table.route_def(found.route).query.iter().any(|spec| {
-            spec.pushes && old.query(spec.key) != new.query(spec.key)
-        })
+        self.table
+            .route_def(found.route)
+            .query
+            .iter()
+            .any(|spec| spec.pushes && old.query(spec.key) != new.query(spec.key))
     }
 
     fn apply_switch_root(&mut self, op: &Op, to: Location, force: bool) -> Outcome {
@@ -885,7 +908,11 @@ impl NavModel {
         self.back = stack[..shared].to_vec();
         let last = chain.len() - 1;
         for (index, place) in chain.iter().enumerate().skip(shared) {
-            let place = if index == last { to.clone() } else { place.clone() };
+            let place = if index == last {
+                to.clone()
+            } else {
+                place.clone()
+            };
             let entry = self.make(place, None);
             if index == last {
                 self.current = entry;
@@ -1029,7 +1056,10 @@ mod tests {
         let change = changed(model.switch_root(&loc("settings://network")));
         assert_eq!(change.transition, Transition::Pop);
         assert_eq!(uris(&model), ["settings://", "settings://network"]);
-        assert_eq!(model.switch_root(&loc("settings://network")), Outcome::Unchanged);
+        assert_eq!(
+            model.switch_root(&loc("settings://network")),
+            Outcome::Unchanged
+        );
     }
 
     #[test]
@@ -1071,7 +1101,14 @@ mod tests {
         let mut model = model("settings://network/wifi/saved/Home");
         let change = changed(model.navigate(&loc("settings://network/wifi")));
         assert_eq!(change.transition, Transition::Pop);
-        assert_eq!(uris(&model), ["settings://", "settings://network", "settings://network/wifi"]);
+        assert_eq!(
+            uris(&model),
+            [
+                "settings://",
+                "settings://network",
+                "settings://network/wifi"
+            ]
+        );
     }
 
     #[test]
@@ -1080,12 +1117,28 @@ mod tests {
         let kept = model.back_entries()[1].id;
         let change = changed(model.navigate(&loc("settings://network/proxy")));
         assert_eq!(change.transition, Transition::Push);
-        assert_eq!(uris(&model), ["settings://", "settings://network", "settings://network/proxy"]);
-        assert_eq!(model.back_entries()[1].id, kept, "the shared entry keeps its state");
+        assert_eq!(
+            uris(&model),
+            [
+                "settings://",
+                "settings://network",
+                "settings://network/proxy"
+            ]
+        );
+        assert_eq!(
+            model.back_entries()[1].id,
+            kept,
+            "the shared entry keeps its state"
+        );
         let change = changed(model.navigate(&loc("settings://network/wifi/saved/Home")));
         assert_eq!(model.location(), &loc("settings://network/wifi/saved/Home"));
         assert_eq!(model.back_entries().len(), 4, "index, network, wifi, saved");
-        assert!(change.removed.iter().any(|entry| entry.location == loc("settings://network/proxy")));
+        assert!(
+            change
+                .removed
+                .iter()
+                .any(|entry| entry.location == loc("settings://network/proxy"))
+        );
     }
 
     #[test]
@@ -1095,7 +1148,11 @@ mod tests {
         assert_eq!(change.transition, Transition::Fade);
         assert_eq!(
             uris(&model),
-            ["settings://", "settings://sound", "settings://sound/applications"]
+            [
+                "settings://",
+                "settings://sound",
+                "settings://sound/applications"
+            ]
         );
     }
 
@@ -1112,7 +1169,10 @@ mod tests {
             model.navigate(&loc("settings://network/proxy#other")),
             Outcome::Anchored(Some("other".into()))
         );
-        assert_eq!(model.navigate(&loc("settings://network/proxy#other")), Outcome::Unchanged);
+        assert_eq!(
+            model.navigate(&loc("settings://network/proxy#other")),
+            Outcome::Unchanged
+        );
     }
 
     #[test]
@@ -1122,10 +1182,20 @@ mod tests {
         assert_eq!(model.table().resolve(&change.to.location), None);
         assert_eq!(model.title(&change.to), "Not found");
         // The stack under it is what exists, so Back works.
-        assert_eq!(uris(&model), ["settings://", "settings://network", "settings://network/nowhere/deep"]);
+        assert_eq!(
+            uris(&model),
+            [
+                "settings://",
+                "settings://network",
+                "settings://network/nowhere/deep"
+            ]
+        );
         assert!(matches!(model.back(), Outcome::Changed(_)));
         let mut model = self::model("settings://");
-        assert!(matches!(model.navigate(&loc("settings://zzz")), Outcome::Changed(_)));
+        assert!(matches!(
+            model.navigate(&loc("settings://zzz")),
+            Outcome::Changed(_)
+        ));
         assert_eq!(model.table().up(model.location()), Some(loc("settings://")));
     }
 
@@ -1174,8 +1244,19 @@ mod tests {
         model.push(&loc("settings://sound/applications"));
         let depth = model.back_entries().len();
         model.push(&loc("settings://sound/devices"));
-        assert_eq!(model.back_entries().len(), depth, "the ephemeral entry was replaced");
-        assert_eq!(uris(&model), ["settings://", "settings://sound", "settings://sound/devices"]);
+        assert_eq!(
+            model.back_entries().len(),
+            depth,
+            "the ephemeral entry was replaced"
+        );
+        assert_eq!(
+            uris(&model),
+            [
+                "settings://",
+                "settings://sound",
+                "settings://sound/devices"
+            ]
+        );
     }
 
     #[test]
@@ -1187,7 +1268,10 @@ mod tests {
     }
 
     fn linear(start: &str) -> NavModel {
-        let table = RouteTable::new("file").rooted().mode(Mode::Linear).root("*path");
+        let table = RouteTable::new("file")
+            .rooted()
+            .mode(Mode::Linear)
+            .root("*path");
         NavModel::new(Arc::new(table), &loc(start))
     }
 
@@ -1228,7 +1312,11 @@ mod tests {
         let change = changed(model.forward_to(far));
         assert_eq!(change.steps, 3);
         assert_eq!(model.location(), &loc("file:///d"));
-        let titles: Vec<_> = model.back_menu().into_iter().map(|item| item.title).collect();
+        let titles: Vec<_> = model
+            .back_menu()
+            .into_iter()
+            .map(|item| item.title)
+            .collect();
         assert_eq!(titles, ["c", "b", "a"]);
         assert!(!model.can_forward());
     }
@@ -1248,7 +1336,10 @@ mod tests {
         let menu = model.back_menu();
         let titles: Vec<_> = menu.iter().map(|item| item.title.as_str()).collect();
         assert_eq!(titles, ["Wi-Fi", "Network", "Settings"]);
-        assert_eq!(menu.iter().map(|item| item.steps).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(
+            menu.iter().map(|item| item.steps).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
         assert_eq!(menu[1].icon, Some(Icon::Network));
         assert_eq!(model.title(model.current()), "Home (5 GHz)");
         // Choosing the second row is one pop of two entries.
@@ -1276,7 +1367,10 @@ mod tests {
         assert!(model.set_title(id, "Home 5 GHz"));
         assert!(!model.set_title(id, "Home 5 GHz"));
         assert_eq!(model.title(model.current()), "Home 5 GHz");
-        assert_eq!(model.window_title("Settings"), "Home 5 GHz \u{2013} Settings");
+        assert_eq!(
+            model.window_title("Settings"),
+            "Home 5 GHz \u{2013} Settings"
+        );
         assert_eq!(model.title(&model.back_entries()[0]), "Settings");
     }
 
@@ -1310,11 +1404,19 @@ mod tests {
         // At a root: no Back button with or without a menu open.
         let mut model = model("settings://network");
         model.set_wide(true);
-        let before = (model.can_go_back(), model.back_menu(), model.title(model.current()));
+        let before = (
+            model.can_go_back(),
+            model.back_menu(),
+            model.title(model.current()),
+        );
         let menu = model.open_modal(ModalKind::Menu, "");
         assert!(!model.can_go_back());
         assert_eq!(
-            (model.can_go_back(), model.back_menu(), model.title(model.current())),
+            (
+                model.can_go_back(),
+                model.back_menu(),
+                model.title(model.current())
+            ),
             before
         );
         // Back still dismisses the menu first.
@@ -1322,11 +1424,21 @@ mod tests {
         model.close_modal(menu);
         // At a subpage: the Back button stays visible, the same menu, same title.
         model.push(&loc("settings://network/wifi"));
-        let before = (model.can_go_back(), model.back_menu(), model.title(model.current()), model.window_title("Settings"));
+        let before = (
+            model.can_go_back(),
+            model.back_menu(),
+            model.title(model.current()),
+            model.window_title("Settings"),
+        );
         assert!(before.0);
         let menu = model.open_modal(ModalKind::Menu, "");
         assert_eq!(
-            (model.can_go_back(), model.back_menu(), model.title(model.current()), model.window_title("Settings")),
+            (
+                model.can_go_back(),
+                model.back_menu(),
+                model.title(model.current()),
+                model.window_title("Settings")
+            ),
             before
         );
         model.close_modal(menu);
@@ -1337,8 +1449,15 @@ mod tests {
         let mut model = model("settings://network/wifi");
         let id = model.current().id;
         model.set_guard(id, Some(Rc::new(|| PopGuard::Block)));
-        for outcome in [model.pop(), model.back(), model.switch_root(&loc("settings://sound"))] {
-            assert!(matches!(outcome, Outcome::Vetoed(PopGuard::Block, _)), "{outcome:?}");
+        for outcome in [
+            model.pop(),
+            model.back(),
+            model.switch_root(&loc("settings://sound")),
+        ] {
+            assert!(
+                matches!(outcome, Outcome::Vetoed(PopGuard::Block, _)),
+                "{outcome:?}"
+            );
         }
         assert_eq!(model.location(), &loc("settings://network/wifi"));
         model.set_guard(id, None);
@@ -1373,7 +1492,10 @@ mod tests {
         model.push(&loc("settings://network/wifi/network/Home"));
         model.set_guard(wifi, Some(Rc::new(|| PopGuard::Block)));
         let target = model.back_entries()[1].id;
-        assert!(matches!(model.pop_to(target), Outcome::Vetoed(PopGuard::Block, _)));
+        assert!(matches!(
+            model.pop_to(target),
+            Outcome::Vetoed(PopGuard::Block, _)
+        ));
         // Popping one level does not leave the guarded page.
         assert!(matches!(model.pop(), Outcome::Changed(_)));
     }
@@ -1385,8 +1507,14 @@ mod tests {
         let snapshot = model.snapshot();
         assert_eq!(snapshot.back.len(), 3);
         assert_eq!(snapshot.current.route, "network/wifi/network/:ssid");
-        assert_eq!(snapshot.current.params, vec![("ssid".to_string(), "Home".to_string())]);
-        assert_eq!(snapshot.current.uri, "settings://network/wifi/network/Home?x=1");
+        assert_eq!(
+            snapshot.current.params,
+            vec![("ssid".to_string(), "Home".to_string())]
+        );
+        assert_eq!(
+            snapshot.current.uri,
+            "settings://network/wifi/network/Home?x=1"
+        );
         assert_eq!(snapshot.modals.len(), 1);
         assert_eq!(snapshot.back[0].route, "");
     }

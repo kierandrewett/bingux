@@ -1,7 +1,4 @@
-use std::time::{
-    Duration,
-    Instant,
-};
+use std::time::{Duration, Instant};
 
 use freya_core::prelude::*;
 
@@ -49,7 +46,9 @@ impl ScrollActivity {
 
     /// Whether the window is scrolling, without subscribing.
     pub fn is_scrolling(&self) -> bool {
-        self.scrolling.try_peek().is_some_and(|scrolling| *scrolling)
+        self.scrolling
+            .try_peek()
+            .is_some_and(|scrolling| *scrolling)
     }
 
     /// Some content moved just now. Cheap: it writes the clock, and the flag

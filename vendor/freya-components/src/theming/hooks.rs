@@ -1,11 +1,5 @@
 use freya_core::prelude::{
-    Readable,
-    State,
-    WritableUtils,
-    provide_context,
-    try_consume_context,
-    use_consume,
-    use_hook,
+    Readable, State, WritableUtils, provide_context, try_consume_context, use_consume, use_hook,
 };
 
 use crate::theming::component_themes::Theme;

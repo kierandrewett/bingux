@@ -44,7 +44,11 @@ pub fn image_info_from(mut source: impl Read + Seek) -> Option<ImageInfo> {
         let (width, height) = (be32(head, 16)?, be32(head, 20)?);
         (width, height, Exif::default())
     } else if head.starts_with(b"GIF8") {
-        (le16(head, 6)?.into(), le16(head, 8)?.into(), Exif::default())
+        (
+            le16(head, 6)?.into(),
+            le16(head, 8)?.into(),
+            Exif::default(),
+        )
     } else if head.starts_with(b"BM") {
         let width = le32(head, 18)? as i32;
         let height = le32(head, 22)? as i32;
@@ -267,7 +271,11 @@ mod tests {
     fn a_turned_jpeg_swaps_its_size_and_names_the_camera() {
         let exif = super::super::exif::tests::sample();
         let info = read(jpeg_with(Some(exif), 4000, 3000)).unwrap();
-        assert_eq!(info.dimensions(), "3000 × 4000", "orientation 6 is on its side");
+        assert_eq!(
+            info.dimensions(),
+            "3000 × 4000",
+            "orientation 6 is on its side"
+        );
         assert_eq!(info.exif.camera.as_deref(), Some("Canon EOS R5"));
     }
 

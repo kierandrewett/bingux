@@ -386,21 +386,21 @@ fn text_entries(node: &Node) -> Vec<Entry> {
         &size,
     )));
     let weight = text.weight.to_string();
-    entries.push(entry("font weight", weight.clone()).declared(inherited(
-        props
-            .and_then(|props| props.font_weight)
-            .map(|weight| i32::from(weight).to_string()),
-        &weight,
-    )));
+    entries.push(
+        entry("font weight", weight.clone()).declared(inherited(
+            props
+                .and_then(|props| props.font_weight)
+                .map(|weight| i32::from(weight).to_string()),
+            &weight,
+        )),
+    );
     entries.push(entry("font style", text.slant));
     entries.push(entry("font stretch", text.width.to_string()));
     entries.push(entry("letter spacing", px(text.letter_spacing)));
     entries.push(match text.colour {
         Some(colour) => {
             let used = colour_to_hex(colour);
-            let declared = props
-                .and_then(|props| props.text_color)
-                .map(colour_to_hex);
+            let declared = props.and_then(|props| props.text_color).map(colour_to_hex);
             Entry {
                 name: "colour",
                 value: Value::Colour(colour),
@@ -607,7 +607,9 @@ mod tests {
             node(2, Some(1), props(), Used::default()),
         );
         let rows = groups(&snapshot, &child);
-        for name in ["width", "height", "content", "padding", "margin", "position"] {
+        for name in [
+            "width", "height", "content", "padding", "margin", "position",
+        ] {
             assert_eq!(find(&rows, "Box", name).value, Value::Unknown, "{name}");
         }
         assert_eq!(find(&rows, "Element", "layer").value, Value::Unknown);

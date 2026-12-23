@@ -49,12 +49,17 @@ impl Component for Scene {
                 );
                 entry.sized = true;
                 entry.size = 100 + index as u64;
-                entry.modified =
-                    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + index as u64 * 3600));
+                entry.modified = Some(
+                    SystemTime::UNIX_EPOCH
+                        + Duration::from_secs(1_700_000_000 + index as u64 * 3600),
+                );
                 listing.entries.push(entry);
             }
             listing.complete = true;
-            (Arc::new(listing), Arc::new((0..FILES).collect::<Vec<usize>>()))
+            (
+                Arc::new(listing),
+                Arc::new((0..FILES).collect::<Vec<usize>>()),
+            )
         });
         WindowHost::new(OverlayHost::new(
             FileView::new(listing, order, selection)
@@ -120,7 +125,11 @@ fn row_at(shot: &mut Snapshot, y: f32) -> String {
     let middle = |area: &Area| area.min_y() + area.height() / 2.0;
     rows(shot)
         .into_iter()
-        .min_by(|a, b| (middle(&a.1) - y).abs().total_cmp(&(middle(&b.1) - y).abs()))
+        .min_by(|a, b| {
+            (middle(&a.1) - y)
+                .abs()
+                .total_cmp(&(middle(&b.1) - y).abs())
+        })
         .map(|(text, _)| text)
         .expect("a row is under the pointer")
 }
@@ -141,9 +150,16 @@ fn a_scroll_takes_the_card_down_at_once_and_keeps_it_down_until_the_content_is_s
     let mut shot = open(1);
     shot.hover(POINTER.0, POINTER.1);
     let waited = until_card(&mut shot, 90);
-    assert!(waited * 16 >= 600, "the card waits for the pointer to rest ({waited} frames)");
+    assert!(
+        waited * 16 >= 600,
+        "the card waits for the pointer to rest ({waited} frames)"
+    );
     let before = card(&mut shot).expect("a card is up");
-    assert_eq!(before, row_at(&mut shot, POINTER.1), "the card is for the row under the pointer");
+    assert_eq!(
+        before,
+        row_at(&mut shot, POINTER.1),
+        "the card is for the row under the pointer"
+    );
 
     // The first notch: the card is gone within two frames.
     shot.scroll(POINTER.0, POINTER.1, -300.0);
@@ -174,8 +190,15 @@ fn a_scroll_takes_the_card_down_at_once_and_keeps_it_down_until_the_content_is_s
         }
         assert!(quiet < 120, "the card never came back");
     };
-    assert!(quiet * 16 >= 400, "the card came back after only {} ms of stillness", quiet * 16);
-    assert_ne!(appeared, before, "the card is for the row now under the pointer, not the old one");
+    assert!(
+        quiet * 16 >= 400,
+        "the card came back after only {} ms of stillness",
+        quiet * 16
+    );
+    assert_ne!(
+        appeared, before,
+        "the card is for the row now under the pointer, not the old one"
+    );
     assert_eq!(appeared, row_at(&mut shot, POINTER.1));
 }
 
@@ -193,13 +216,18 @@ fn moving_to_the_next_row_swaps_the_card_in_place_with_no_frame_without_one() {
         shot.hover(POINTER.0, POINTER.1 + row * step as f32);
         for _ in 0..6 {
             frame(&mut shot);
-            let name = card(&mut shot).expect("no frame is without a card while it moves between rows");
+            let name =
+                card(&mut shot).expect("no frame is without a card while it moves between rows");
             if seen.last() != Some(&name) {
                 seen.push(name);
             }
         }
     }
-    assert_eq!(seen.len(), 3, "the card followed the pointer over two rows: {seen:?}");
+    assert_eq!(
+        seen.len(),
+        3,
+        "the card followed the pointer over two rows: {seen:?}"
+    );
     assert_ne!(seen[0], seen[1]);
     assert_ne!(seen[1], seen[2]);
     assert_eq!(seen[2], row_at(&mut shot, POINTER.1 + 2.0 * row));
@@ -247,7 +275,11 @@ fn a_scroll_that_sends_no_pointer_event_still_leaves_the_card_for_the_row_under_
     for _ in 0..3 {
         frame(&mut shot);
     }
-    assert_eq!(card(&mut shot), None, "the card stays up over rows that moved");
+    assert_eq!(
+        card(&mut shot),
+        None,
+        "the card stays up over rows that moved"
+    );
     let mut still = 0;
     let back = loop {
         frame(&mut shot);
@@ -257,6 +289,13 @@ fn a_scroll_that_sends_no_pointer_event_still_leaves_the_card_for_the_row_under_
         }
         assert!(still < 150, "the card never came back");
     };
-    assert_ne!(back, before, "the list moved, so the row under the pointer did");
-    assert_eq!(back, row_at(&mut shot, POINTER.1), "the card is for the row at the pointer");
+    assert_ne!(
+        back, before,
+        "the list moved, so the row under the pointer did"
+    );
+    assert_eq!(
+        back,
+        row_at(&mut shot, POINTER.1),
+        "the card is for the row at the pointer"
+    );
 }

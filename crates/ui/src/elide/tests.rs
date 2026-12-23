@@ -13,7 +13,9 @@ fn fixed(text: &str) -> f32 {
 fn proportional(text: &str) -> f32 {
     text.graphemes(true)
         .map(|cluster| match cluster.chars().next().unwrap_or(' ') {
-            'i' | 'l' | 'j' | '.' | '/' | '\\' | ',' | '\'' | ' ' | '-' | 't' | 'f' | 'I' | '1' => 4.0,
+            'i' | 'l' | 'j' | '.' | '/' | '\\' | ',' | '\'' | ' ' | '-' | 't' | 'f' | 'I' | '1' => {
+                4.0
+            }
             'm' | 'w' | 'M' | 'W' | '@' => 12.0,
             'A'..='Z' => 9.5,
             '…' => 9.0,
@@ -50,11 +52,23 @@ fn a_path_that_fits_is_unchanged() {
 
 #[test]
 fn step_2_collapses_the_middle_outwards_and_keeps_the_end() {
-    assert_eq!(path(DEEP, 66), "/home/kieran/Documents/…/bingux/design/final-report-2026.pdf");
-    assert_eq!(path(DEEP, 59), "/home/kieran/…/bingux/design/final-report-2026.pdf");
-    assert_eq!(path(DEEP, 49), "/home/kieran/…/design/final-report-2026.pdf");
+    assert_eq!(
+        path(DEEP, 66),
+        "/home/kieran/Documents/…/bingux/design/final-report-2026.pdf"
+    );
+    assert_eq!(
+        path(DEEP, 59),
+        "/home/kieran/…/bingux/design/final-report-2026.pdf"
+    );
+    assert_eq!(
+        path(DEEP, 49),
+        "/home/kieran/…/design/final-report-2026.pdf"
+    );
     for width in [66, 59, 49] {
-        assert_eq!(elide_path_traced(DEEP, width as f32 * 8.0, &fixed).1, ElideStep::Collapsed);
+        assert_eq!(
+            elide_path_traced(DEEP, width as f32 * 8.0, &fixed).1,
+            ElideStep::Collapsed
+        );
     }
 }
 
@@ -68,7 +82,10 @@ fn step_3_abbreviates_the_longest_directory_first_then_collapses_further() {
     assert_eq!(path(DEEP, 34), "/h/…/design/final-report-2026.pdf");
     assert_eq!(path(DEEP, 32), "/h/…/final-report-2026.pdf");
     for width in [42, 37, 34, 32] {
-        assert_eq!(elide_path_traced(DEEP, width as f32 * 8.0, &fixed).1, ElideStep::Abbreviated);
+        assert_eq!(
+            elide_path_traced(DEEP, width as f32 * 8.0, &fixed).1,
+            ElideStep::Abbreviated
+        );
     }
 }
 
@@ -77,12 +94,18 @@ fn step_4_cuts_the_name_keeping_the_extension_then_the_directories_give_way() {
     assert_eq!(path(DEEP, 25), "/h/…/final-repor…2026.pdf");
     assert_eq!(path(DEEP, 21), "/h/…/final-r…2026.pdf");
     assert_eq!(path(DEEP, 18), "/h/…/fina…2026.pdf");
-    assert_eq!(elide_path_traced(DEEP, 25.0 * 8.0, &fixed).1, ElideStep::NameCut);
+    assert_eq!(
+        elide_path_traced(DEEP, 25.0 * 8.0, &fixed).1,
+        ElideStep::NameCut
+    );
     // Fewer than eight letters of the name beside `/h/…/`: the name alone.
     assert_eq!(path(DEEP, 17), "final-re…2026.pdf");
     assert_eq!(path(DEEP, 12), "fina…026.pdf");
     assert_eq!(path(DEEP, 6), "f….pdf");
-    assert_eq!(elide_path_traced(DEEP, 17.0 * 8.0, &fixed).1, ElideStep::NameOnly);
+    assert_eq!(
+        elide_path_traced(DEEP, 17.0 * 8.0, &fixed).1,
+        ElideStep::NameOnly
+    );
 }
 
 #[test]
@@ -90,7 +113,10 @@ fn step_5_gives_up_the_extension_and_then_everything() {
     assert_eq!(path(DEEP, 5), "fi…df");
     assert_eq!(path(DEEP, 3), "f…f");
     assert_eq!(path(DEEP, 2), "f…");
-    assert_eq!(elide_path_traced(DEEP, 5.0 * 8.0, &fixed).1, ElideStep::Middle);
+    assert_eq!(
+        elide_path_traced(DEEP, 5.0 * 8.0, &fixed).1,
+        ElideStep::Middle
+    );
     assert_eq!(path(DEEP, 1), "…");
     assert_eq!(path(DEEP, 0), "…");
     assert_eq!(elide_path_traced(DEEP, 0.0, &fixed).1, ElideStep::Least);
@@ -103,7 +129,10 @@ fn a_compound_extension_stays_whole() {
     let cut = path(tar, 28);
     assert!(cut.ends_with(".tar.gz"), "{cut}");
     assert!(cut.contains('…'), "{cut}");
-    assert_eq!(name("backup-of-the-home-folder-2026-10-26.tar.gz", 20), "backup-o…0-26.tar.gz");
+    assert_eq!(
+        name("backup-of-the-home-folder-2026-10-26.tar.gz", 20),
+        "backup-o…0-26.tar.gz"
+    );
 }
 
 #[test]
@@ -128,9 +157,18 @@ fn a_home_anchor_is_never_abbreviated() {
 
 #[test]
 fn a_relative_path_has_no_root() {
-    assert_eq!(path("src/controls/deep/path_label.rs", 24), "src/…/deep/path_label.rs");
-    assert_eq!(path("src/controls/deep/path_label.rs", 22), "s/…/deep/path_label.rs");
-    assert_eq!(path("src/controls/deep/path_label.rs", 20), "s/…/path_label.rs");
+    assert_eq!(
+        path("src/controls/deep/path_label.rs", 24),
+        "src/…/deep/path_label.rs"
+    );
+    assert_eq!(
+        path("src/controls/deep/path_label.rs", 22),
+        "s/…/deep/path_label.rs"
+    );
+    assert_eq!(
+        path("src/controls/deep/path_label.rs", 20),
+        "s/…/path_label.rs"
+    );
     assert_eq!(path("src/controls/deep/path_label.rs", 14), "path_label.rs");
 }
 
@@ -152,7 +190,10 @@ fn dots_in_a_path_are_directories_like_any_other() {
     let up = "../../shared/assets/images/photo-of-the-whole-family.jpg";
     let cut = path(up, 40);
     assert!(cut.starts_with("../"), "{cut}");
-    assert!(cut.ends_with("photo-of-the-whole-family.jpg") || cut.contains('…'), "{cut}");
+    assert!(
+        cut.ends_with("photo-of-the-whole-family.jpg") || cut.contains('…'),
+        "{cut}"
+    );
     for width in 0..60 {
         let out = path(up, width);
         assert!(!out.contains("/./") && !out.starts_with("./"), "{out}");
@@ -161,7 +202,10 @@ fn dots_in_a_path_are_directories_like_any_other() {
 
 #[test]
 fn a_trailing_separator_stays() {
-    assert_eq!(path("~/Documents/Work/Reports/", 200), "~/Documents/Work/Reports/");
+    assert_eq!(
+        path("~/Documents/Work/Reports/", 200),
+        "~/Documents/Work/Reports/"
+    );
     assert_eq!(path("~/Documents/Work/Reports/", 16), "~/…/Reports/");
     assert!(path("~/Documents/Work/Reports/", 9).ends_with('/'));
 }
@@ -171,7 +215,10 @@ fn a_scheme_and_host_are_one_segment() {
     let share = "smb://nas.local/share/a/b/report.pdf";
     assert_eq!(path(share, 30), "smb://nas.local/…/b/report.pdf");
     assert_eq!(path(share, 29), "smb://nas.local/…/report.pdf");
-    assert_eq!(path("file:///home/kieran/x/y/z", 20), "file:///home/…/x/y/z");
+    assert_eq!(
+        path("file:///home/kieran/x/y/z", 20),
+        "file:///home/…/x/y/z"
+    );
     // A host is not abbreviated.
     assert_eq!(path(share, 24), "report.pdf");
     assert!(path(share, 28).starts_with("smb://nas.local/"));
@@ -180,8 +227,14 @@ fn a_scheme_and_host_are_one_segment() {
 #[test]
 fn windows_paths_keep_their_backslashes_and_drive() {
     let win = "C:\\Users\\kieran\\Documents\\Projects\\final-report-2026.pdf";
-    assert_eq!(path(win, 48), "C:\\Users\\…\\Projects\\final-report-2026.pdf");
-    assert_eq!(path(win, 44), "C:\\Users\\…\\Projects\\final-report-2026.pdf");
+    assert_eq!(
+        path(win, 48),
+        "C:\\Users\\…\\Projects\\final-report-2026.pdf"
+    );
+    assert_eq!(
+        path(win, 44),
+        "C:\\Users\\…\\Projects\\final-report-2026.pdf"
+    );
     assert_eq!(path(win, 40), "C:\\U\\…\\Projects\\final-report-2026.pdf");
     assert_eq!(path(win, 36), "C:\\…\\Projects\\final-report-2026.pdf");
     for width in 0..70 {
@@ -202,8 +255,14 @@ fn empty_root_and_single_segments() {
     assert_eq!(path("~", 1), "~");
     assert_eq!(path("///", 1), "…");
     assert_eq!(path("readme.md", 100), "readme.md");
-    assert_eq!(path("a-very-long-single-segment-name.txt", 20), "a-very-long…name.txt");
-    assert_eq!(path("/a-very-long-single-segment-name.txt", 20), "/a-very-lon…name.txt");
+    assert_eq!(
+        path("a-very-long-single-segment-name.txt", 20),
+        "a-very-long…name.txt"
+    );
+    assert_eq!(
+        path("/a-very-long-single-segment-name.txt", 20),
+        "/a-very-lon…name.txt"
+    );
 }
 
 #[test]
@@ -216,8 +275,14 @@ fn a_very_long_single_component_is_cut_in_the_middle() {
 
 #[test]
 fn a_name_without_an_extension_is_cut_evenly() {
-    assert_eq!(name("no-extension-at-all-just-a-long-name", 16), "no-exten…ng-name");
-    assert_eq!(elide_middle("Wireless network at home", 14.0 * 8.0, &fixed), "Wireles…t home");
+    assert_eq!(
+        name("no-extension-at-all-just-a-long-name", 16),
+        "no-exten…ng-name"
+    );
+    assert_eq!(
+        elide_middle("Wireless network at home", 14.0 * 8.0, &fixed),
+        "Wireles…t home"
+    );
     assert_eq!(elide_middle("short", 100.0, &fixed), "short");
     assert_eq!(elide_middle("", 0.0, &fixed), "");
 }
@@ -227,8 +292,14 @@ fn dotfiles_and_odd_dots_have_no_extension() {
     assert_eq!(extension_start(".bashrc"), ".bashrc".len());
     assert_eq!(extension_start("trailing."), "trailing.".len());
     assert_eq!(extension_start("no-dot"), 6);
-    assert_eq!(extension_start("Mr. Smith went to town"), "Mr. Smith went to town".len());
-    assert_eq!(extension_start("file.averyveryverylongextension"), "file.averyveryverylongextension".len());
+    assert_eq!(
+        extension_start("Mr. Smith went to town"),
+        "Mr. Smith went to town".len()
+    );
+    assert_eq!(
+        extension_start("file.averyveryverylongextension"),
+        "file.averyveryverylongextension".len()
+    );
     assert_eq!(extension_start("a.b.tar.xz"), 3);
     assert_eq!(extension_start("a.tar"), 1);
     assert_eq!(extension_start("a.b.c"), 3);
@@ -284,7 +355,10 @@ fn the_result_fits_unless_it_is_the_ellipsis() {
             let mut width = 0.0;
             while width < measure(text) + 16.0 {
                 let out = elide_path(text, width, measure);
-                assert!(!out.is_empty() || text.is_empty(), "{label}: `{text}` at {width}");
+                assert!(
+                    !out.is_empty() || text.is_empty(),
+                    "{label}: `{text}` at {width}"
+                );
                 assert!(
                     out == ELLIPSIS || measure(&out) <= width,
                     "{label}: `{text}` at {width} gave `{out}` ({})",
@@ -306,14 +380,20 @@ fn a_wider_width_never_shows_less() {
             while width < measure(text) + 16.0 {
                 let (out, step) = elide_path_traced(text, width, measure);
                 assert!(
-                    out == ELLIPSIS || previous_width == f32::MAX || measure(&out) + 0.001 >= previous_width,
+                    out == ELLIPSIS
+                        || previous_width == f32::MAX
+                        || measure(&out) + 0.001 >= previous_width,
                     "{label}: `{text}` at {width} px gave `{out}` narrower than the result before"
                 );
                 assert!(
                     step <= previous_step,
                     "{label}: `{text}` at {width} px went from {previous_step:?} to {step:?}"
                 );
-                previous_width = if out == ELLIPSIS { f32::MAX } else { measure(&out) };
+                previous_width = if out == ELLIPSIS {
+                    f32::MAX
+                } else {
+                    measure(&out)
+                };
                 previous_step = step;
                 width += 0.5;
             }
@@ -362,14 +442,30 @@ fn names_and_middles_are_monotone_and_fit_too() {
             let mut width = 0.0;
             while width < measure(text) + 16.0 {
                 let out = elide_name(text, width, measure);
-                assert!(out == ELLIPSIS || measure(&out) <= width, "{label}: {text} at {width}: {out}");
-                assert!(measure(&out) + 0.001 >= last, "{label}: {text} at {width}: {out}");
+                assert!(
+                    out == ELLIPSIS || measure(&out) <= width,
+                    "{label}: {text} at {width}: {out}"
+                );
+                assert!(
+                    measure(&out) + 0.001 >= last,
+                    "{label}: {text} at {width}: {out}"
+                );
                 last = measure(&out);
                 let middle = elide_middle(text, width, measure);
-                assert!(middle == ELLIPSIS || measure(&middle) <= width, "{label}: {text} at {width}: {middle}");
-                assert!(measure(&middle) + 0.001 >= last_middle, "{label}: {text} at {width}: {middle}");
+                assert!(
+                    middle == ELLIPSIS || measure(&middle) <= width,
+                    "{label}: {text} at {width}: {middle}"
+                );
+                assert!(
+                    measure(&middle) + 0.001 >= last_middle,
+                    "{label}: {text} at {width}: {middle}"
+                );
                 last_middle = measure(&middle);
-                assert_eq!(elide_name(&out, width, measure), out, "{label}: {text} at {width}");
+                assert_eq!(
+                    elide_name(&out, width, measure),
+                    out,
+                    "{label}: {text} at {width}"
+                );
                 width += 0.5;
             }
         }
@@ -378,7 +474,10 @@ fn names_and_middles_are_monotone_and_fit_too() {
 
 /// The byte offsets of the grapheme boundaries of `text`.
 fn boundaries(text: &str) -> HashSet<usize> {
-    let mut at: HashSet<usize> = text.grapheme_indices(true).map(|(index, _)| index).collect();
+    let mut at: HashSet<usize> = text
+        .grapheme_indices(true)
+        .map(|(index, _)| index)
+        .collect();
     at.insert(text.len());
     at
 }
@@ -387,8 +486,14 @@ fn boundaries(text: &str) -> HashSet<usize> {
 /// start or the end of a segment of `original`, cut on a grapheme boundary of
 /// that segment (or the whole segment).
 fn assert_cuts_between_graphemes(original: &str, out: &str, context: &str) {
-    let segments: Vec<&str> = original.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
-    for fragment in out.split(ELLIPSIS).flat_map(|piece| piece.split(['/', '\\'])) {
+    let segments: Vec<&str> = original
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    for fragment in out
+        .split(ELLIPSIS)
+        .flat_map(|piece| piece.split(['/', '\\']))
+    {
         if fragment.is_empty() || fragment.contains("://") || fragment.ends_with(':') {
             continue;
         }
@@ -457,7 +562,10 @@ fn cjk_names_are_cut_between_characters() {
     for graphemes in 0..text.graphemes(true).count() {
         let cut = name(text, graphemes);
         assert!(!cut.is_empty());
-        assert!(fixed(&cut) <= graphemes.max(1) as f32 * 8.0, "{cut} in {graphemes}");
+        assert!(
+            fixed(&cut) <= graphemes.max(1) as f32 * 8.0,
+            "{cut} in {graphemes}"
+        );
     }
     assert_eq!(name(text, 10), "日本語…ル名.pdf");
     assert!(name(text, 10).ends_with(".pdf"));
@@ -485,7 +593,10 @@ fn a_measure_may_be_a_dyn_fn_or_a_struct() {
         }
     }
     let dynamic: &dyn Fn(&str) -> f32 = &fixed;
-    assert_eq!(elide_path(DEEP, 200.0, dynamic), elide_path(DEEP, 200.0, &Mono(8.0)));
+    assert_eq!(
+        elide_path(DEEP, 200.0, dynamic),
+        elide_path(DEEP, 200.0, &Mono(8.0))
+    );
     assert!(Measure::width(&Mono(4.0), &elide_path(DEEP, 200.0, &Mono(4.0))) <= 200.0);
 }
 
@@ -499,7 +610,10 @@ fn labels(paths: &[&str]) -> Vec<String> {
 
 #[test]
 fn unique_names_are_shown_alone() {
-    assert_eq!(labels(&["/a/one.txt", "/b/two.txt"]), ["one.txt", "two.txt"]);
+    assert_eq!(
+        labels(&["/a/one.txt", "/b/two.txt"]),
+        ["one.txt", "two.txt"]
+    );
     assert_eq!(labels(&[]), Vec::<String>::new());
     assert_eq!(labels(&["/a/one.txt"]), ["one.txt"]);
 }
@@ -507,12 +621,28 @@ fn unique_names_are_shown_alone() {
 #[test]
 fn duplicate_names_show_the_nearest_parent_that_tells_them_apart() {
     assert_eq!(
-        labels(&["/work/app/src/index.ts", "/work/lib/src/index.ts", "/work/app/test/index.ts"]),
-        ["index.ts — app/src", "index.ts — lib/src", "index.ts — test"]
+        labels(&[
+            "/work/app/src/index.ts",
+            "/work/lib/src/index.ts",
+            "/work/app/test/index.ts"
+        ]),
+        [
+            "index.ts — app/src",
+            "index.ts — lib/src",
+            "index.ts — test"
+        ]
     );
     assert_eq!(
-        labels(&["/a/docs/readme.md", "/b/docs/readme.md", "/c/other/readme.md"]),
-        ["readme.md — a/docs", "readme.md — b/docs", "readme.md — other"]
+        labels(&[
+            "/a/docs/readme.md",
+            "/b/docs/readme.md",
+            "/c/other/readme.md"
+        ]),
+        [
+            "readme.md — a/docs",
+            "readme.md — b/docs",
+            "readme.md — other"
+        ]
     );
 }
 
@@ -527,7 +657,10 @@ fn only_the_names_that_clash_grow() {
 #[test]
 fn the_same_path_twice_has_the_same_label() {
     assert_eq!(labels(&["/a/x.txt", "/a/x.txt"]), ["x.txt", "x.txt"]);
-    assert_eq!(labels(&["/a/x.txt", "/a/x.txt", "/b/x.txt"]), ["x.txt — a", "x.txt — a", "x.txt — b"]);
+    assert_eq!(
+        labels(&["/a/x.txt", "/a/x.txt", "/b/x.txt"]),
+        ["x.txt — a", "x.txt — a", "x.txt — b"]
+    );
 }
 
 #[test]
@@ -550,11 +683,17 @@ fn windows_paths_are_told_apart_with_backslashes() {
 
 #[test]
 fn right_to_left_text_is_isolated_and_the_rest_is_left_alone() {
-    assert_eq!(isolate_ltr("/home/kieran/report.pdf"), "/home/kieran/report.pdf");
+    assert_eq!(
+        isolate_ltr("/home/kieran/report.pdf"),
+        "/home/kieran/report.pdf"
+    );
     assert!(!has_rtl("日本語/ファイル"));
     assert!(has_rtl("/tmp/עברית/file.pdf"));
     assert!(has_rtl("/tmp/ملف.pdf"));
     let isolated = isolate_ltr("/tmp/עברית/file.pdf");
     assert!(isolated.starts_with('\u{2066}') && isolated.ends_with('\u{2069}'));
-    assert_eq!(isolated.trim_matches(|c| c == '\u{2066}' || c == '\u{2069}'), "/tmp/עברית/file.pdf");
+    assert_eq!(
+        isolated.trim_matches(|c| c == '\u{2066}' || c == '\u{2069}'),
+        "/tmp/עברית/file.pdf"
+    );
 }

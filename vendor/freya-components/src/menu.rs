@@ -2,19 +2,11 @@ use freya_core::prelude::*;
 use torin::{
     content::Content,
     gaps::Gaps,
-    prelude::{
-        Alignment,
-        Area,
-        Position,
-        Size2D,
-    },
+    prelude::{Alignment, Area, Position, Size2D},
     size::Size,
 };
 
-use crate::{
-    define_theme,
-    get_theme,
-};
+use crate::{define_theme, get_theme};
 
 define_theme! {
     for = MenuContainer; theme_field = theme;

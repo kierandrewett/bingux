@@ -37,7 +37,8 @@ const SLACK: usize = 6;
 fn backwards(from: &Target, to: &Target) -> bool {
     // Into a region from a control inside it, or out of it, is not a step
     // across the page: the region holds the control.
-    let holds = |outer: &Target, inner: &Target| outer.face.inflate(1.0, 1.0).contains_rect(&inner.face);
+    let holds =
+        |outer: &Target, inner: &Target| outer.face.inflate(1.0, 1.0).contains_rect(&inner.face);
     if !from.control() || !to.control() || holds(from, to) || holds(to, from) {
         return false;
     }
@@ -84,7 +85,10 @@ pub(super) fn walk(rig: &mut Rig, ids: &[u64], trialed: &HashSet<u64>, report: &
         if stops.last() == Some(&now) && all.len() > 1 {
             report.push(
                 Rule::TabTrap,
-                stops.last().and_then(|id| lookup(*id)).map_or_else(|| describe(now, &tree), Target::label),
+                stops
+                    .last()
+                    .and_then(|id| lookup(*id))
+                    .map_or_else(|| describe(now, &tree), Target::label),
                 "Tab does not move focus off it: the control swallows the key".to_owned(),
                 [0.0; 4],
             );
@@ -100,7 +104,8 @@ pub(super) fn walk(rig: &mut Rig, ids: &[u64], trialed: &HashSet<u64>, report: &
             report.push(
                 Rule::TabReach,
                 again,
-                "Tab stops on it a second time before the walk has come round: it has two stops".to_owned(),
+                "Tab stops on it a second time before the walk has come round: it has two stops"
+                    .to_owned(),
                 lookup(now).map_or([0.0; 4], Target::rect),
             );
             break;
@@ -108,7 +113,11 @@ pub(super) fn walk(rig: &mut Rig, ids: &[u64], trialed: &HashSet<u64>, report: &
         if now == ACCESSIBILITY_ROOT_ID {
             // Focus left every control: the walk comes round through the window.
             if std::env::var_os("BINGUX_UI_STATE_TRACE").is_some() {
-                eprintln!("[state] tab: focus left to the window after {} stops of {}", stops.len(), all.len());
+                eprintln!(
+                    "[state] tab: focus left to the window after {} stops of {}",
+                    stops.len(),
+                    all.len()
+                );
             }
             closed = true;
             break;
@@ -137,7 +146,9 @@ pub(super) fn walk(rig: &mut Rig, ids: &[u64], trialed: &HashSet<u64>, report: &
             && !trialed.contains(&now.0)
             && !rig.over_budget()
         {
-            let count = per_kind.entry(format!("{} {}", target.role, target.component)).or_default();
+            let count = per_kind
+                .entry(format!("{} {}", target.role, target.component))
+                .or_default();
             if *count < rig.per_kind {
                 *count += 1;
                 stop_ring(rig, target, report);
@@ -186,14 +197,20 @@ pub(super) fn walk(rig: &mut Rig, ids: &[u64], trialed: &HashSet<u64>, report: &
             );
         }
     }
-    let missed_count = all.iter().filter(|target| !stops.contains(&target.focus)).count();
+    let missed_count = all
+        .iter()
+        .filter(|target| !stops.contains(&target.focus))
+        .count();
     if (left_early || closed) && missed_count > 3 {
         // One finding for the lap, at the last stop: a page whose lap ends
         // part way round (focus goes out to the window, or round to the
         // start) has not many unreachable controls but one place where Tab
         // does not go on.
         let last = stops.last().and_then(|id| lookup(*id));
-        let missed = all.iter().filter(|target| !stops.contains(&target.focus)).count();
+        let missed = all
+            .iter()
+            .filter(|target| !stops.contains(&target.focus))
+            .count();
         report.measure(Rule::TabReach);
         report.push(
             Rule::TabReach,
@@ -212,7 +229,11 @@ pub(super) fn walk(rig: &mut Rig, ids: &[u64], trialed: &HashSet<u64>, report: &
             report.push(
                 Rule::TabReach,
                 target.label(),
-                format!("Tab never stops on it ({} stops of {} focusable nodes)", stops.len(), all.len()),
+                format!(
+                    "Tab never stops on it ({} stops of {} focusable nodes)",
+                    stops.len(),
+                    all.len()
+                ),
                 target.rect(),
             );
         }
@@ -222,13 +243,22 @@ pub(super) fn walk(rig: &mut Rig, ids: &[u64], trialed: &HashSet<u64>, report: &
             && (from.face.min_y() - to.face.min_y()).abs() < 0.5
             && (from.face.width() - to.face.width()).abs() < 0.5
             && (from.face.height() - to.face.height()).abs() < 0.5;
-        let holds = |outer: &Target, inner: &Target| outer.face.inflate(8.0, 8.0).contains_rect(&inner.face);
-        let same = same || (from.component == to.component && from.name == to.name && (holds(from, to) || holds(to, from)));
+        let holds = |outer: &Target, inner: &Target| {
+            outer.face.inflate(8.0, 8.0).contains_rect(&inner.face)
+        };
+        let same = same
+            || (from.component == to.component
+                && from.name == to.name
+                && (holds(from, to) || holds(to, from)));
         if same {
             report.push(
                 Rule::TabReach,
                 to.label(),
-                format!("Tab makes two stops on one box ({} then {}): a control has one stop", from.label(), to.label()),
+                format!(
+                    "Tab makes two stops on one box ({} then {}): a control has one stop",
+                    from.label(),
+                    to.label()
+                ),
                 to.rect(),
             );
         } else if backwards(from, to) {
@@ -258,7 +288,11 @@ pub(super) fn walk(rig: &mut Rig, ids: &[u64], trialed: &HashSet<u64>, report: &
         let want: Vec<AccessibilityId> = stops.iter().skip(1).rev().copied().collect();
         report.measure(Rule::TabReach);
         if back != want {
-            let at = back.iter().zip(&want).position(|(a, b)| a != b).unwrap_or(0);
+            let at = back
+                .iter()
+                .zip(&want)
+                .position(|(a, b)| a != b)
+                .unwrap_or(0);
             report.push(
                 Rule::TabReach,
                 want.get(at).map_or_else(|| "the window".to_owned(), |id| describe(*id, &tree)),
@@ -289,7 +323,9 @@ fn stop_ring(rig: &mut Rig, target: &Target, report: &mut Report) {
 /// press Escape; the scope must go.
 pub(super) fn escape(rig: &mut Rig, report: &mut Report) {
     let tree = rig.tree();
-    let Some(modal) = tree.nodes.iter().rev().find(|node| node.a11y.modal) else { return };
+    let Some(modal) = tree.nodes.iter().rev().find(|node| node.a11y.modal) else {
+        return;
+    };
     let what = describe_node(&tree, modal);
     rig.park();
     rig.named(NamedKey::Tab);

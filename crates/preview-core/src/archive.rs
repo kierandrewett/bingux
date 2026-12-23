@@ -61,7 +61,10 @@ impl ArchiveListing {
     /// The files (not folders) and their unpacked size, as far as it is known.
     pub fn totals(&self) -> (usize, u64) {
         let files = self.entries.iter().filter(|entry| !entry.is_dir);
-        (files.clone().count(), files.filter_map(|entry| entry.size).sum())
+        (
+            files.clone().count(),
+            files.filter_map(|entry| entry.size).sum(),
+        )
     }
 }
 
@@ -74,7 +77,11 @@ pub fn list(source: &PreviewSource, cancel: &Cancel) -> Result<ArchiveListing, L
     reader.seek(SeekFrom::Start(0)).map_err(unreadable)?;
     match &head[..got] {
         [b'P', b'K', 3, 4] | [b'P', b'K', 5, 6] => zip(&mut *reader, cancel),
-        [0x1F, 0x8B, ..] => tar(Box::new(GzDecoder::new(reader).take(INFLATE_LIMIT)), ArchiveFormat::TarGz, cancel),
+        [0x1F, 0x8B, ..] => tar(
+            Box::new(GzDecoder::new(reader).take(INFLATE_LIMIT)),
+            ArchiveFormat::TarGz,
+            cancel,
+        ),
         _ => tar_plain(reader, cancel),
     }
 }
@@ -106,7 +113,9 @@ fn zip(reader: &mut dyn ReadSeek, cancel: &Cancel) -> Result<ArchiveListing, Loa
     let unreadable = |error: io::Error| LoadError::Unreadable(plain(&error));
     let length = reader.seek(SeekFrom::End(0)).map_err(unreadable)?;
     let tail_len = length.min(22 + 65535);
-    reader.seek(SeekFrom::Start(length - tail_len)).map_err(unreadable)?;
+    reader
+        .seek(SeekFrom::Start(length - tail_len))
+        .map_err(unreadable)?;
     let mut tail = vec![0u8; tail_len as usize];
     reader.read_exact(&mut tail).map_err(unreadable)?;
     let end = tail
@@ -118,7 +127,9 @@ fn zip(reader: &mut dyn ReadSeek, cancel: &Cancel) -> Result<ArchiveListing, Loa
     let size = le32(&tail, end + 12);
     let offset = le32(&tail, end + 16);
     if offset == 0xFFFF_FFFF || size == 0xFFFF_FFFF || count == 0xFFFF {
-        return Err(LoadError::Unsupported("This zip is too large to list here (Zip64).".to_owned()));
+        return Err(LoadError::Unsupported(
+            "This zip is too large to list here (Zip64).".to_owned(),
+        ));
     }
     if size > INDEX_LIMIT || offset + size > length {
         return Err(corrupt());
@@ -135,7 +146,11 @@ fn zip(reader: &mut dyn ReadSeek, cancel: &Cancel) -> Result<ArchiveListing, Loa
         }
         let flags = le16(&index, at + 8);
         let unpacked = le32(&index, at + 24);
-        let (name_len, extra_len, comment_len) = (le16(&index, at + 28), le16(&index, at + 30), le16(&index, at + 32));
+        let (name_len, extra_len, comment_len) = (
+            le16(&index, at + 28),
+            le16(&index, at + 30),
+            le16(&index, at + 32),
+        );
         let name_at = at + 46;
         let Some(name) = index.get(name_at..name_at + name_len) else {
             return Err(corrupt());
@@ -168,10 +183,15 @@ fn zip(reader: &mut dyn ReadSeek, cancel: &Cancel) -> Result<ArchiveListing, Loa
 
 fn tar_plain(mut reader: Box<dyn ReadSeek>, cancel: &Cancel) -> Result<ArchiveListing, LoadError> {
     let mut block = [0u8; 512];
-    let got = read_up_to(&mut *reader, &mut block).map_err(|error| LoadError::Unreadable(plain(&error)))?;
-    reader.seek(SeekFrom::Start(0)).map_err(|error| LoadError::Unreadable(plain(&error)))?;
+    let got = read_up_to(&mut *reader, &mut block)
+        .map_err(|error| LoadError::Unreadable(plain(&error)))?;
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| LoadError::Unreadable(plain(&error)))?;
     if got < 512 || &block[257..262] != b"ustar" {
-        return Err(LoadError::Unsupported("This archive is not a kind that can be listed here.".to_owned()));
+        return Err(LoadError::Unsupported(
+            "This archive is not a kind that can be listed here.".to_owned(),
+        ));
     }
     tar(Box::new(reader), ArchiveFormat::Tar, cancel)
 }
@@ -179,7 +199,11 @@ fn tar_plain(mut reader: Box<dyn ReadSeek>, cancel: &Cancel) -> Result<ArchiveLi
 /// A tar over `reader`. Data between headers is discarded by reading it: a
 /// plain tar is no worse than a gzip one for the files a preview meets, and
 /// the 8 MiB-per-entry of seeking is not worth a second code path.
-fn tar(mut reader: Box<dyn Read>, format: ArchiveFormat, cancel: &Cancel) -> Result<ArchiveListing, LoadError> {
+fn tar(
+    mut reader: Box<dyn Read>,
+    format: ArchiveFormat,
+    cancel: &Cancel,
+) -> Result<ArchiveListing, LoadError> {
     let mut entries = Vec::new();
     let mut truncated = false;
     let mut long_name: Option<String> = None;
@@ -204,7 +228,9 @@ fn tar(mut reader: Box<dyn Read>, format: ArchiveFormat, cancel: &Cancel) -> Res
         }
         zero_blocks = 0;
         if first && &block[257..262] != b"ustar" {
-            return Err(LoadError::Unsupported("This archive is not a kind that can be listed here.".to_owned()));
+            return Err(LoadError::Unsupported(
+                "This archive is not a kind that can be listed here.".to_owned(),
+            ));
         }
         first = false;
         let size = octal(&block[124..136]).ok_or_else(corrupt)?;
@@ -249,9 +275,20 @@ fn tar(mut reader: Box<dyn Read>, format: ArchiveFormat, cancel: &Cancel) -> Res
             size: matches!(kind, b'0' | 0).then_some(size),
             is_dir,
         });
-        discard(&mut reader, if matches!(kind, b'0' | 0 | b'7') { padded } else { 0 })?;
+        discard(
+            &mut reader,
+            if matches!(kind, b'0' | 0 | b'7') {
+                padded
+            } else {
+                0
+            },
+        )?;
     }
-    Ok(ArchiveListing { format, entries, truncated })
+    Ok(ArchiveListing {
+        format,
+        entries,
+        truncated,
+    })
 }
 
 /// Skip `count` bytes by reading them.
@@ -259,7 +296,9 @@ fn discard(reader: &mut dyn Read, count: u64) -> Result<(), LoadError> {
     let copied = io::copy(&mut reader.take(count), &mut io::sink()).map_err(|_| corrupt())?;
     if copied < count {
         // The inflate limit or a cut-off file ends the listing here.
-        return Err(LoadError::Unsupported("The archive is too large to list in full.".to_owned()));
+        return Err(LoadError::Unsupported(
+            "The archive is too large to list in full.".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -267,14 +306,27 @@ fn discard(reader: &mut dyn Read, count: u64) -> Result<(), LoadError> {
 fn octal(field: &[u8]) -> Option<u64> {
     // A size over 8 GiB is stored base 256 with the high bit set.
     if field[0] & 0x80 != 0 {
-        return Some(field[1..].iter().fold(0u64, |value, byte| value.wrapping_shl(8) | *byte as u64));
+        return Some(
+            field[1..]
+                .iter()
+                .fold(0u64, |value, byte| value.wrapping_shl(8) | *byte as u64),
+        );
     }
-    let text = std::str::from_utf8(field).ok()?.trim_matches(|c: char| c == '\0' || c == ' ');
-    if text.is_empty() { Some(0) } else { u64::from_str_radix(text, 8).ok() }
+    let text = std::str::from_utf8(field)
+        .ok()?
+        .trim_matches(|c: char| c == '\0' || c == ' ');
+    if text.is_empty() {
+        Some(0)
+    } else {
+        u64::from_str_radix(text, 8).ok()
+    }
 }
 
 fn cstring(bytes: &[u8]) -> String {
-    let end = bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(bytes.len());
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
@@ -283,7 +335,10 @@ fn pax_value(data: &[u8], key: &str) -> Option<String> {
     let text = String::from_utf8_lossy(data);
     text.lines().find_map(|line| {
         let record = line.split_once(' ')?.1;
-        record.strip_prefix(key)?.strip_prefix('=').map(str::to_owned)
+        record
+            .strip_prefix(key)?
+            .strip_prefix('=')
+            .map(str::to_owned)
     })
 }
 
@@ -353,10 +408,25 @@ mod tests {
 
     #[test]
     fn a_zip_lists_its_index() {
-        let listing = list_bytes("a.zip", zip_bytes(&[("a.txt", b"hello"), ("d/", b""), ("d/b.txt", b"xy")])).unwrap();
+        let listing = list_bytes(
+            "a.zip",
+            zip_bytes(&[("a.txt", b"hello"), ("d/", b""), ("d/b.txt", b"xy")]),
+        )
+        .unwrap();
         assert_eq!(listing.format, ArchiveFormat::Zip);
-        let paths: Vec<_> = listing.entries.iter().map(|entry| (entry.path.as_str(), entry.size, entry.is_dir)).collect();
-        assert_eq!(paths, [("a.txt", Some(5), false), ("d", None, true), ("d/b.txt", Some(2), false)]);
+        let paths: Vec<_> = listing
+            .entries
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.size, entry.is_dir))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("a.txt", Some(5), false),
+                ("d", None, true),
+                ("d/b.txt", Some(2), false)
+            ]
+        );
         assert_eq!(listing.totals(), (2, 7));
         assert!(!listing.truncated);
     }
@@ -364,10 +434,21 @@ mod tests {
     #[test]
     fn a_tar_lists_its_headers_and_skips_the_data() {
         let big = vec![7u8; 1500];
-        let listing = list_bytes("a.tar", tar_bytes(&[("a.txt", b"hello"), ("d/", b""), ("d/big.bin", &big)])).unwrap();
+        let listing = list_bytes(
+            "a.tar",
+            tar_bytes(&[("a.txt", b"hello"), ("d/", b""), ("d/big.bin", &big)]),
+        )
+        .unwrap();
         assert_eq!(listing.format, ArchiveFormat::Tar);
-        let sizes: Vec<_> = listing.entries.iter().map(|entry| (entry.path.as_str(), entry.size)).collect();
-        assert_eq!(sizes, [("a.txt", Some(5)), ("d", None), ("d/big.bin", Some(1500))]);
+        let sizes: Vec<_> = listing
+            .entries
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.size))
+            .collect();
+        assert_eq!(
+            sizes,
+            [("a.txt", Some(5)), ("d", None), ("d/big.bin", Some(1500))]
+        );
     }
 
     #[test]
@@ -383,7 +464,8 @@ mod tests {
     #[test]
     fn long_listings_are_cut() {
         let names: Vec<String> = (0..ENTRY_LIMIT + 10).map(|n| format!("f{n}")).collect();
-        let files: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), &b""[..])).collect();
+        let files: Vec<(&str, &[u8])> =
+            names.iter().map(|name| (name.as_str(), &b""[..])).collect();
         let listing = list_bytes("a.tar", tar_bytes(&files)).unwrap();
         assert_eq!(listing.entries.len(), ENTRY_LIMIT);
         assert!(listing.truncated);
@@ -391,9 +473,18 @@ mod tests {
 
     #[test]
     fn what_is_not_an_archive_is_unsupported_not_a_panic() {
-        assert!(matches!(list_bytes("a.zip", b"PK\x03\x04 broken".to_vec()), Err(LoadError::Unsupported(_))));
-        assert!(matches!(list_bytes("a.tar", vec![1; 700]), Err(LoadError::Unsupported(_))));
-        assert!(matches!(list_bytes("a.7z", b"7z\xbc\xaf\x27\x1c".to_vec()), Err(LoadError::Unsupported(_))));
+        assert!(matches!(
+            list_bytes("a.zip", b"PK\x03\x04 broken".to_vec()),
+            Err(LoadError::Unsupported(_))
+        ));
+        assert!(matches!(
+            list_bytes("a.tar", vec![1; 700]),
+            Err(LoadError::Unsupported(_))
+        ));
+        assert!(matches!(
+            list_bytes("a.7z", b"7z\xbc\xaf\x27\x1c".to_vec()),
+            Err(LoadError::Unsupported(_))
+        ));
         assert!(list_bytes("a.zip", Vec::new()).is_err());
     }
 

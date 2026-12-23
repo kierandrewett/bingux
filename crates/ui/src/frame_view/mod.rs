@@ -67,11 +67,11 @@ mod view;
 mod view_tests;
 
 pub use frame::{DamageRect, Frame, FrameError, PixelBytes, PixelFormat, PixelFrame};
+pub use freya::prelude::WheelPhase;
 pub use input::{
     CaretRect, CursorKind, FocusEscape, FrameFit, KeyInput, PointerAction, PointerButtons,
     PointerInput, TextInput, TouchInput, ViewSize, WheelDelta, WheelInput,
 };
-pub use freya::prelude::WheelPhase;
 pub use pattern::{PATTERN_MIN_WIDTH, PatternSource, PatternStats};
 pub use source::FrameSource;
 pub use view::{FrameView, frame_view};

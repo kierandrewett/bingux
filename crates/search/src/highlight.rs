@@ -185,7 +185,10 @@ mod tests {
 
     #[test]
     fn marks_ranges() {
-        assert_eq!(mark("Wi-Fi proxy", &[0..5, 6..9], "<em>", "</em>"), "<em>Wi-Fi</em> <em>pro</em>xy");
+        assert_eq!(
+            mark("Wi-Fi proxy", &[0..5, 6..9], "<em>", "</em>"),
+            "<em>Wi-Fi</em> <em>pro</em>xy"
+        );
     }
 
     #[test]

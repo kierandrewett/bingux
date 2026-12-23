@@ -2,10 +2,7 @@ use freya_core::prelude::*;
 
 use crate::{
     define_theme,
-    icons::{
-        arrow::ArrowIcon,
-        tick::TickIcon,
-    },
+    icons::{arrow::ArrowIcon, tick::TickIcon},
 };
 
 pub mod arrow;

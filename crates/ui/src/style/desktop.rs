@@ -72,6 +72,9 @@ pub mod space {
     pub const BAR_GAP: Space = Space::new(2.0, 2.0);
     /// The 1 px a popup card's outline takes at its edge, round the fill.
     pub const EDGE: Space = Space::new(1.0, 1.0);
+    /// The gap between a row's or a card's title and the line of text under it (`spacing: 1` in `ControlRow.qml` and
+    /// `MediaControls.qml`): 1 px.
+    pub const TEXT_GAP: Space = Space::new(1.0, 1.0);
     /// `Theme.tooltipHorizontalPadding`: 12 px.
     pub const TIP_X: Space = Space::new(12.0, 12.0);
     /// `Theme.tooltipVerticalPadding`: 10 px.

@@ -74,7 +74,11 @@ impl Target {
         let tail: Vec<&str> = self.path.split(" > ").collect();
         let tail = tail[tail.len().saturating_sub(3)..].join(" > ");
         // A focusable that is not a control says what it is.
-        let tail = if self.control() || self.role.is_empty() { tail } else { format!("{tail} ({})", self.role) };
+        let tail = if self.control() || self.role.is_empty() {
+            tail
+        } else {
+            format!("{tail} ({})", self.role)
+        };
         if self.name.is_empty() {
             tail
         } else {
@@ -84,7 +88,12 @@ impl Target {
 
     /// The box as `[x, y, width, height]`.
     pub fn rect(&self) -> [f32; 4] {
-        [self.face.min_x(), self.face.min_y(), self.face.width(), self.face.height()]
+        [
+            self.face.min_x(),
+            self.face.min_y(),
+            self.face.width(),
+            self.face.height(),
+        ]
     }
 }
 
@@ -131,9 +140,16 @@ pub(super) fn text_in(tree: &Tree, node: &Node) -> Option<String> {
 
 /// Whether the node, or any ancestor, is not drawn or takes no events.
 fn gone(tree: &Tree, node: &Node) -> bool {
-    std::iter::once(node).chain(ancestors(tree, node)).any(|here| {
-        here.used.hidden || here.props.as_ref().and_then(|props| props.opacity).is_some_and(|o| o <= 0.0)
-    })
+    std::iter::once(node)
+        .chain(ancestors(tree, node))
+        .any(|here| {
+            here.used.hidden
+                || here
+                    .props
+                    .as_ref()
+                    .and_then(|props| props.opacity)
+                    .is_some_and(|o| o <= 0.0)
+        })
 }
 
 /// A node's box inside every clipping ancestor and the window.
@@ -156,7 +172,10 @@ pub(super) fn visible_box(tree: &Tree, node: &Node, window: Area) -> Option<Area
 /// stop).
 pub(super) fn targets(tree: &Tree) -> Vec<Target> {
     let mut found: Vec<Target> = Vec::new();
-    for target in focusables(tree).into_iter().filter(|target| target.visible.width() >= 1.0) {
+    for target in focusables(tree)
+        .into_iter()
+        .filter(|target| target.visible.width() >= 1.0)
+    {
         let same_box = |other: &Target| {
             (other.face.min_x() - target.face.min_x()).abs() < 0.5
                 && (other.face.min_y() - target.face.min_y()).abs() < 0.5
@@ -220,7 +239,10 @@ pub(super) fn focusables(tree: &Tree) -> Vec<Target> {
 fn hit_box(tree: &Tree, node: &Node, face: Area) -> Area {
     let mut hit = face;
     for child in node.children.iter().filter_map(|id| tree.node(*id)) {
-        let transparent = child.props.as_ref().is_none_or(|props| props.background.is_none_or(|c| c.a() == 0));
+        let transparent = child
+            .props
+            .as_ref()
+            .is_none_or(|props| props.background.is_none_or(|c| c.a() == 0));
         if child.used.out_of_flow
             && transparent
             && let Some(area) = border(child)
@@ -235,7 +257,10 @@ fn hit_box(tree: &Tree, node: &Node, face: Area) -> Area {
 /// The ids of every focusable node: what must be the same before and after a trial for
 /// the window to be the window it was.
 pub(super) fn signature(tree: &Tree) -> Vec<u64> {
-    let mut ids: Vec<u64> = focusables(tree).iter().map(|target| target.focus.0).collect();
+    let mut ids: Vec<u64> = focusables(tree)
+        .iter()
+        .map(|target| target.focus.0)
+        .collect();
     ids.sort_unstable();
     ids
 }
@@ -244,12 +269,16 @@ pub(super) fn signature(tree: &Tree) -> Vec<u64> {
 /// scroller into view, so the box read before the focus is not where the
 /// control is drawn after it.
 pub(super) fn refreshed(tree: &Tree, target: &Target) -> Target {
-    focusables(tree).into_iter().find(|now| now.focus == target.focus).unwrap_or_else(|| target.clone())
+    focusables(tree)
+        .into_iter()
+        .find(|now| now.focus == target.focus)
+        .unwrap_or_else(|| target.clone())
 }
 
 /// Whether `now` is somewhere else than `before`: the page scrolled between.
 pub(super) fn moved(before: &Target, now: &Target) -> bool {
-    (before.face.min_x() - now.face.min_x()).abs() > 0.5 || (before.face.min_y() - now.face.min_y()).abs() > 0.5
+    (before.face.min_x() - now.face.min_x()).abs() > 0.5
+        || (before.face.min_y() - now.face.min_y()).abs() > 0.5
 }
 
 /// Whether an open panel (a menu, a completion list, a popover) is drawn over
@@ -257,13 +286,17 @@ pub(super) fn moved(before: &Target, now: &Target) -> bool {
 /// such a control lands on the panel and the panel hides its ring, so what a
 /// state or ring would look like there is not measurable.
 pub(super) fn covered(tree: &Tree, target: &Target) -> bool {
-    let Some(node) = tree.node(target.id) else { return false };
+    let Some(node) = tree.node(target.id) else {
+        return false;
+    };
     let middle = target.face.center();
     tree.nodes.iter().any(|content| {
         panel_of(tree, content).is_some_and(|panel| {
             !within(tree, node, panel)
                 && !content.used.hidden
-                && border(content).is_some_and(|area| area.width() > 8.0 && area.height() > 8.0 && area.contains(middle))
+                && border(content).is_some_and(|area| {
+                    area.width() > 8.0 && area.height() > 8.0 && area.contains(middle)
+                })
         })
     })
 }
@@ -271,7 +304,9 @@ pub(super) fn covered(tree: &Tree, target: &Target) -> bool {
 /// The `Panel` that `node` is, or is drawn in. A panel's own node is a box of no size: what it
 /// draws (the dismiss shield over the window, the card, its rows) is its children.
 fn panel_of<'a>(tree: &'a Tree, node: &'a Node) -> Option<&'a Node> {
-    std::iter::once(node).chain(ancestors(tree, node)).find(|here| here.a11y.component.as_deref() == Some("Panel"))
+    std::iter::once(node)
+        .chain(ancestors(tree, node))
+        .find(|here| here.a11y.component.as_deref() == Some("Panel"))
 }
 
 /// What is painted over the middle of `target` and is not part of it or around
@@ -285,8 +320,17 @@ pub(super) fn overlying(tree: &Tree, target: &Target) -> Option<String> {
         .iter()
         .rev()
         .filter(|node| !node.used.hidden && !within(tree, node, here) && !within(tree, here, node))
-        .filter(|node| node.props.as_ref().and_then(|props| props.background).is_some_and(|fill| fill.a() >= 128))
-        .find(|node| border(node).is_some_and(|area| area.width() >= 8.0 && area.height() >= 8.0 && area.contains(middle)))
+        .filter(|node| {
+            node.props
+                .as_ref()
+                .and_then(|props| props.background)
+                .is_some_and(|fill| fill.a() >= 128)
+        })
+        .find(|node| {
+            border(node).is_some_and(|area| {
+                area.width() >= 8.0 && area.height() >= 8.0 && area.contains(middle)
+            })
+        })
         .map(|node| describe_node(tree, node))
 }
 
@@ -302,9 +346,14 @@ pub(super) fn ring_of(tree: &Tree, target: &Target) -> Option<(Area, bool)> {
         .filter(|probe| probe.progress > 0.5)
         .map(|probe| {
             let [x, y, w, h] = probe.face;
-            (Area::new(Point2D::new(x, y), Size2D::new(w, h)), probe.inside)
+            (
+                Area::new(Point2D::new(x, y), Size2D::new(w, h)),
+                probe.inside,
+            )
         })
-        .filter(|(face, _)| around.contains_rect(face) || face.inflate(1.0, 1.0).contains_rect(&target.face))
+        .filter(|(face, _)| {
+            around.contains_rect(face) || face.inflate(1.0, 1.0).contains_rect(&target.face)
+        })
         .max_by(|a, b| (a.0.width() * a.0.height()).total_cmp(&(b.0.width() * b.0.height())))
 }
 
@@ -317,17 +366,24 @@ pub(super) fn ring_colour(tree: &Tree, face: Area) -> Option<[u8; 3]> {
             && (box_[2] - face.width()).abs() < 0.5
             && (box_[3] - face.height()).abs() < 0.5
     };
-    let (id, _) = crate::focus::ring_check::probes(tree).into_iter().find(|(_, probe)| same(probe.face))?;
+    let (id, _) = crate::focus::ring_check::probes(tree)
+        .into_iter()
+        .find(|(_, probe)| same(probe.face))?;
     let line = tree.node(id)?.props.as_ref()?.borders.first()?.fill;
     (line.a() == 255).then(|| [line.r(), line.g(), line.b()])
 }
 
 /// The nearest clipping ancestor of `target` whose box does not hold `outer`,
 /// with the box: what cuts a ring off.
-pub(super) fn clipping_ancestor(tree: &Tree, target: &Target, outer: Area) -> Option<(String, Area)> {
+pub(super) fn clipping_ancestor(
+    tree: &Tree,
+    target: &Target,
+    outer: Area,
+) -> Option<(String, Area)> {
     let face = tree.node(target.id)?;
     ancestors(tree, face).find_map(|above| {
-        let clip = border(above).filter(|_| above.props.as_ref().is_some_and(|props| props.clip))?;
+        let clip =
+            border(above).filter(|_| above.props.as_ref().is_some_and(|props| props.clip))?;
         let holds = clip.min_x() <= outer.min_x() + 0.5
             && clip.min_y() <= outer.min_y() + 0.5
             && clip.max_x() >= outer.max_x() - 0.5
@@ -342,7 +398,10 @@ pub(super) fn describe_node(tree: &Tree, node: &Node) -> String {
     let tail: Vec<&str> = path.split(" > ").collect();
     let tail = tail[tail.len().saturating_sub(3)..].join(" > ");
     match text_in(tree, node) {
-        Some(text) if !tail.is_empty() => format!("{tail} \u{201c}{}\u{201d}", text.chars().take(40).collect::<String>()),
+        Some(text) if !tail.is_empty() => format!(
+            "{tail} \u{201c}{}\u{201d}",
+            text.chars().take(40).collect::<String>()
+        ),
         _ if tail.is_empty() => node.title().to_owned(),
         _ => tail,
     }

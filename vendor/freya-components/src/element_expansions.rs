@@ -3,10 +3,7 @@ use freya_core::prelude::*;
 use crate::{
     get_theme,
     theming::hooks::get_theme_or_default,
-    typography::{
-        TypographyThemePartial,
-        TypographyThemePreference,
-    },
+    typography::{TypographyThemePartial, TypographyThemePreference},
 };
 
 pub trait RectThemeExt {

@@ -52,7 +52,10 @@ impl Component for Scene {
                 ));
             }
             listing.complete = true;
-            (Arc::new(listing), Arc::new((0..FILES).collect::<Vec<usize>>()))
+            (
+                Arc::new(listing),
+                Arc::new((0..FILES).collect::<Vec<usize>>()),
+            )
         });
         OverlayHost::new(
             FileView::new(listing, order, selection)
@@ -81,14 +84,21 @@ fn on_screen(shot: &mut Snapshot) -> Vec<usize> {
 }
 
 fn first(shot: &mut Snapshot) -> usize {
-    on_screen(shot).first().copied().expect("some rows are drawn")
+    on_screen(shot)
+        .first()
+        .copied()
+        .expect("some rows are drawn")
 }
 
 /// Run `seconds` of idle frames and check the first row does not move.
 fn stays(shot: &mut Snapshot, expected: usize, what: &str) {
     for _ in 0..(4 * 4) {
         shot.settle(Duration::from_millis(250));
-        assert_eq!(first(shot), expected, "{what}: the offset was taken back while idle");
+        assert_eq!(
+            first(shot),
+            expected,
+            "{what}: the offset was taken back while idle"
+        );
     }
 }
 
@@ -108,7 +118,10 @@ fn a_wheel_scroll_stays_in_a_list_and_in_a_grid() {
         shot.scroll(450.0, 300.0, -1500.0);
         shot.settle(Duration::from_millis(600));
         let again = first(&mut shot);
-        assert!(again > moved, "{px} px: a second scroll continues ({again} after {moved})");
+        assert!(
+            again > moved,
+            "{px} px: a second scroll continues ({again} after {moved})"
+        );
         stays(&mut shot, again, &format!("{px} px after a second wheel"));
     }
 }
@@ -124,7 +137,10 @@ fn page_down_and_end_stay_where_they_reveal() {
         }
         shot.settle(Duration::from_millis(600));
         let paged = first(&mut shot);
-        assert!(paged > before, "{px} px: Page Down revealed rows below ({paged} after {before})");
+        assert!(
+            paged > before,
+            "{px} px: Page Down revealed rows below ({paged} after {before})"
+        );
         stays(&mut shot, paged, &format!("{px} px after Page Down"));
 
         shot.key(Key::Named(NamedKey::End));
@@ -147,11 +163,18 @@ fn a_folder_opens_where_it_was_left_and_each_tab_has_its_own_place() {
         remember(9, Path::new(FOLDER), -20_000, vec![]);
         let mut shot = open(px, 9);
         let restored = first(&mut shot);
-        assert!(restored > 100, "{px} px: the folder opens where owner 9 left it ({restored})");
+        assert!(
+            restored > 100,
+            "{px} px: the folder opens where owner 9 left it ({restored})"
+        );
         stays(&mut shot, restored, &format!("{px} px restored"));
         drop(shot);
 
         let mut other = open(px, 10);
-        assert_eq!(first(&mut other), 0, "{px} px: another tab on the folder starts at the top");
+        assert_eq!(
+            first(&mut other),
+            0,
+            "{px} px: another tab on the folder starts at the top"
+        );
     }
 }

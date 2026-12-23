@@ -70,12 +70,24 @@ struct Root {
 impl Component for Root {
     fn render(&self) -> impl IntoElement {
         let _tokens = provide_tokens();
-        WindowHost::new(OverlayHost::new(Open { info: self.info.clone(), page: self.page }))
+        WindowHost::new(OverlayHost::new(Open {
+            info: self.info.clone(),
+            page: self.page,
+        }))
     }
 }
 
 fn opened(info: AppInfo, page: Page, size: (f32, f32)) -> Snapshot {
-    let mut shot = Snapshot::new(move || Root { info: info.clone(), page }.into_element(), size);
+    let mut shot = Snapshot::new(
+        move || {
+            Root {
+                info: info.clone(),
+                page,
+            }
+            .into_element()
+        },
+        size,
+    );
     shot.settle(Duration::from_millis(900));
     shot
 }
@@ -95,10 +107,17 @@ fn card(shot: &mut Snapshot) -> Option<Area> {
 /// description, the licence text).
 fn labels(shot: &mut Snapshot) -> Vec<String> {
     shot.runner().find_many(|_, element| {
-        Label::try_downcast(element).map(|label| label.text.to_string()).or_else(|| {
-            Paragraph::try_downcast(element)
-                .map(|paragraph| paragraph.spans.iter().map(|span| span.text.to_string()).collect())
-        })
+        Label::try_downcast(element)
+            .map(|label| label.text.to_string())
+            .or_else(|| {
+                Paragraph::try_downcast(element).map(|paragraph| {
+                    paragraph
+                        .spans
+                        .iter()
+                        .map(|span| span.text.to_string())
+                        .collect()
+                })
+            })
     })
 }
 
@@ -108,13 +127,23 @@ fn press(shot: &mut Snapshot, text: &str) -> bool {
     let at = shot
         .runner()
         .find_many(|node, element| {
-            let shown: String = Label::try_downcast(element).map(|label| label.text.to_string()).or_else(|| {
-                Paragraph::try_downcast(element)
-                    .map(|paragraph| paragraph.spans.iter().map(|span| span.text.to_string()).collect())
-            })?;
+            let shown: String = Label::try_downcast(element)
+                .map(|label| label.text.to_string())
+                .or_else(|| {
+                    Paragraph::try_downcast(element).map(|paragraph| {
+                        paragraph
+                            .spans
+                            .iter()
+                            .map(|span| span.text.to_string())
+                            .collect()
+                    })
+                })?;
             (shown == text).then(|| {
                 let area = node.layout().area;
-                (area.min_x() + area.width() / 2.0, area.min_y() + area.height() / 2.0)
+                (
+                    area.min_x() + area.width() / 2.0,
+                    area.min_y() + area.height() / 2.0,
+                )
             })
         })
         .into_iter()
@@ -138,16 +167,34 @@ fn the_card_keeps_one_size_on_every_page_at_both_densities() {
     for (size, label) in [(DESKTOP, "desktop"), (PHONE, "phone")] {
         let mut shot = opened(complete(), Page::Main, size);
         let main = card(&mut shot).unwrap_or_else(|| panic!("{label}: the About card is open"));
-        assert!(main.width() <= size.0 && main.height() <= size.1, "{label}: the card fits the window: {main:?}");
+        assert!(
+            main.width() <= size.0 && main.height() <= size.1,
+            "{label}: the card fits the window: {main:?}"
+        );
         for door in ["License", "Credits", "Legal"] {
-            assert!(press(&mut shot, door), "{label}: the {door} door is on the main page: {:?}", labels(&mut shot));
+            assert!(
+                press(&mut shot, door),
+                "{label}: the {door} door is on the main page: {:?}",
+                labels(&mut shot)
+            );
             shot.settle(Duration::from_millis(500));
             let page = card(&mut shot).unwrap_or_else(|| panic!("{label}: {door} keeps the card"));
-            assert_eq!((page.width(), page.height()), (main.width(), main.height()), "{label}: {door} changed the card's size");
+            assert_eq!(
+                (page.width(), page.height()),
+                (main.width(), main.height()),
+                "{label}: {door} changed the card's size"
+            );
             key(&mut shot, Key::Named(NamedKey::ArrowLeft), Modifiers::ALT);
             let back = card(&mut shot).expect("the card after Back");
-            assert_eq!((back.width(), back.height()), (main.width(), main.height()), "{label}: Back changed the card's size");
-            assert!(has(&labels(&mut shot), "Copy details"), "{label}: Alt+Left returned to the main page from {door}");
+            assert_eq!(
+                (back.width(), back.height()),
+                (main.width(), main.height()),
+                "{label}: Back changed the card's size"
+            );
+            assert!(
+                has(&labels(&mut shot), "Copy details"),
+                "{label}: Alt+Left returned to the main page from {door}"
+            );
         }
     }
 }
@@ -157,7 +204,8 @@ fn close_keeps_the_right_inset_of_every_header() {
     for (size, label) in [(DESKTOP, "desktop"), (PHONE, "phone")] {
         for page in [Page::Main, Page::Licence, Page::Credits, Page::Legal] {
             let mut shot = opened(complete(), page, size);
-            let card = card(&mut shot).unwrap_or_else(|| panic!("{label} {page:?}: the card is open"));
+            let card =
+                card(&mut shot).unwrap_or_else(|| panic!("{label} {page:?}: the card is open"));
             let inset = shot.runner().run_in(|| S2.px());
             let close = by_class(&mut shot, "IconButton")
                 .into_iter()
@@ -176,10 +224,24 @@ fn close_keeps_the_right_inset_of_every_header() {
 fn a_complete_app_shows_its_links_doors_and_details() {
     let mut shot = opened(complete(), Page::Main, DESKTOP);
     let seen = labels(&mut shot);
-    for expected in ["About", "Website", "Report an issue", "License", "Credits", "Legal", "Details", "App ID", "Build", "Copy details"] {
+    for expected in [
+        "About",
+        "Website",
+        "Report an issue",
+        "License",
+        "Credits",
+        "Legal",
+        "Details",
+        "App ID",
+        "Build",
+        "Copy details",
+    ] {
         assert!(has(&seen, expected), "missing {expected:?} in {seen:?}");
     }
-    assert!(has(&seen, "github.com/kierandrewett/bingux"), "the website row shows its address");
+    assert!(
+        has(&seen, "github.com/kierandrewett/bingux"),
+        "the website row shows its address"
+    );
 }
 
 #[test]
@@ -187,7 +249,10 @@ fn a_minimal_app_leaves_out_the_rows_it_has_no_facts_for() {
     let mut shot = opened(minimal(), Page::Main, DESKTOP);
     let seen = labels(&mut shot);
     for absent in ["Website", "Report an issue", "Build"] {
-        assert!(!has(&seen, absent), "{absent:?} has nothing to show: {seen:?}");
+        assert!(
+            !has(&seen, absent),
+            "{absent:?} has nothing to show: {seen:?}"
+        );
     }
     for kept in ["License", "Credits", "Legal", "App ID", "Copy details"] {
         assert!(has(&seen, kept), "{kept:?} is always there: {seen:?}");
@@ -198,30 +263,58 @@ fn a_minimal_app_leaves_out_the_rows_it_has_no_facts_for() {
 fn a_long_description_wraps_and_scrolls_inside_the_same_card() {
     let mut short = opened(complete(), Page::Main, PHONE);
     let mut long = opened(long_description(), Page::Main, PHONE);
-    let (a, b) = (card(&mut short).expect("card"), card(&mut long).expect("card"));
-    assert_eq!((a.width(), a.height()), (b.width(), b.height()), "the description's length must not resize the card");
+    let (a, b) = (
+        card(&mut short).expect("card"),
+        card(&mut long).expect("card"),
+    );
+    assert_eq!(
+        (a.width(), a.height()),
+        (b.width(), b.height()),
+        "the description's length must not resize the card"
+    );
 }
 
 #[test]
 fn licence_credits_and_legal_say_what_the_app_gave_them() {
     let mut shot = opened(complete(), Page::Credits, DESKTOP);
     let seen = labels(&mut shot);
-    for expected in ["Written by", "Kieran Drewett", "Someone Else", "Built with", "bingux-ui"] {
-        assert!(has(&seen, expected), "Credits misses {expected:?}: {seen:?}");
+    for expected in [
+        "Written by",
+        "Kieran Drewett",
+        "Someone Else",
+        "Built with",
+        "bingux-ui",
+    ] {
+        assert!(
+            has(&seen, expected),
+            "Credits misses {expected:?}: {seen:?}"
+        );
     }
 
     let mut shot = opened(complete(), Page::Licence, DESKTOP);
     let seen = labels(&mut shot);
-    assert!(has(&seen, "GPL-3.0-or-later"), "the licence page names the SPDX licence: {seen:?}");
+    assert!(
+        has(&seen, "GPL-3.0-or-later"),
+        "the licence page names the SPDX licence: {seen:?}"
+    );
 
     let mut shot = opened(complete(), Page::Legal, DESKTOP);
     let seen = labels(&mut shot);
-    assert!(has(&seen, "Interface library") || has(&seen, "bingux-ui"), "Legal lists bingux-ui: {seen:?}");
-    assert!(has(&seen, "MIT AND ISC"), "Legal shows the summary of the libraries' licences: {seen:?}");
+    assert!(
+        has(&seen, "Interface library") || has(&seen, "bingux-ui"),
+        "Legal lists bingux-ui: {seen:?}"
+    );
+    assert!(
+        has(&seen, "MIT AND ISC"),
+        "Legal shows the summary of the libraries' licences: {seen:?}"
+    );
 
     let mut bare = opened(minimal(), Page::Credits, DESKTOP);
     let bare_labels = labels(&mut bare);
-    assert!(!has(&bare_labels, "Written by"), "no authors, no Written by group: {bare_labels:?}");
+    assert!(
+        !has(&bare_labels, "Written by"),
+        "no authors, no Written by group: {bare_labels:?}"
+    );
 }
 
 #[test]
@@ -229,7 +322,11 @@ fn escape_closes_the_window_from_any_page() {
     for page in [Page::Main, Page::Legal] {
         let mut shot = opened(complete(), page, DESKTOP);
         assert!(card(&mut shot).is_some(), "{page:?} is open");
-        key(&mut shot, Key::Named(NamedKey::Escape), Modifiers::default());
+        key(
+            &mut shot,
+            Key::Named(NamedKey::Escape),
+            Modifiers::default(),
+        );
         shot.settle(Duration::from_millis(600));
         assert!(card(&mut shot).is_none(), "Escape closed {page:?}");
     }

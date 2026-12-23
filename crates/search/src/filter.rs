@@ -155,7 +155,10 @@ fn lex(text: &str) -> Result<Vec<Tok>> {
                 let start = i;
                 while i < chars.len()
                     && !chars[i].is_whitespace()
-                    && !matches!(chars[i], '(' | ')' | '[' | ']' | ',' | '=' | '<' | '>' | '\'' | '"')
+                    && !matches!(
+                        chars[i],
+                        '(' | ')' | '[' | ']' | ',' | '=' | '<' | '>' | '\'' | '"'
+                    )
                     && !(chars[i] == '!' && chars.get(i + 1) == Some(&'='))
                 {
                     i += 1;
@@ -336,7 +339,10 @@ mod tests {
                 Filter::Eq("category".into(), Lit::Str("Network".into())),
                 Filter::Or(vec![
                     Filter::Between("price".into(), 10.0, 20.0),
-                    Filter::In("tags".into(), vec![Lit::Str("a".into()), Lit::Str("b c".into())]),
+                    Filter::In(
+                        "tags".into(),
+                        vec![Lit::Str("a".into()), Lit::Str("b c".into())]
+                    ),
                 ]),
             ])
         );

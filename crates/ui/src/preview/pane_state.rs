@@ -35,7 +35,11 @@ pub fn clamp_width(wanted: f32, available: f32) -> f32 {
 /// The width the pane tweens towards: 0 when closed, else the remembered
 /// width cut to the room there is.
 pub fn target_width(open: bool, remembered: f32, available: f32) -> f32 {
-    if open && available >= MIN_WINDOW { clamp_width(remembered, available) } else { 0.0 }
+    if open && available >= MIN_WINDOW {
+        clamp_width(remembered, available)
+    } else {
+        0.0
+    }
 }
 
 /// The width a drag of the left edge makes: the pane runs from the pointer to
@@ -46,7 +50,14 @@ pub fn drag_width(pointer_x: f32, right: f32, available: f32) -> f32 {
 
 /// What a key on the edge does to the width.
 pub fn key_width(width: f32, wider: bool, available: f32) -> f32 {
-    clamp_width(if wider { width + KEY_STEP } else { width - KEY_STEP }, available)
+    clamp_width(
+        if wider {
+            width + KEY_STEP
+        } else {
+            width - KEY_STEP
+        },
+        available,
+    )
 }
 
 /// The key the width is saved under.

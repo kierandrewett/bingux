@@ -129,17 +129,33 @@ mod tests {
     use super::*;
 
     fn sweep(steps: usize) -> Vec<(MorphLayer, MorphLayer)> {
-        (0..=steps).map(|n| morph_layers(n as f32 / steps as f32)).collect()
+        (0..=steps)
+            .map(|n| morph_layers(n as f32 / steps as f32))
+            .collect()
     }
 
     #[test]
     fn the_ends_show_one_glyph_at_rest() {
         let (from, to) = morph_layers(0.0);
-        assert_eq!(from, MorphLayer { opacity: 1.0, scale: 1.0, degrees: 0.0 });
+        assert_eq!(
+            from,
+            MorphLayer {
+                opacity: 1.0,
+                scale: 1.0,
+                degrees: 0.0
+            }
+        );
         assert_eq!(to.opacity, 0.0);
         let (from, to) = morph_layers(1.0);
         assert_eq!(from.opacity, 0.0);
-        assert_eq!(to, MorphLayer { opacity: 1.0, scale: 1.0, degrees: 0.0 });
+        assert_eq!(
+            to,
+            MorphLayer {
+                opacity: 1.0,
+                scale: 1.0,
+                degrees: 0.0
+            }
+        );
     }
 
     #[test]
@@ -153,7 +169,10 @@ mod tests {
         let layers = sweep(100);
         for pair in layers.windows(2) {
             let (a, b) = (pair[0].0, pair[1].0);
-            assert!(b.opacity <= a.opacity && b.scale <= a.scale && b.degrees >= a.degrees, "{a:?} -> {b:?}");
+            assert!(
+                b.opacity <= a.opacity && b.scale <= a.scale && b.degrees >= a.degrees,
+                "{a:?} -> {b:?}"
+            );
         }
         let (gone, _) = morph_layers(1.0);
         assert_eq!(gone.opacity, 0.0);
@@ -166,7 +185,10 @@ mod tests {
         let layers = sweep(100);
         for pair in layers.windows(2) {
             let (a, b) = (pair[0].1, pair[1].1);
-            assert!(b.opacity >= a.opacity && b.scale >= a.scale && b.degrees >= a.degrees, "{a:?} -> {b:?}");
+            assert!(
+                b.opacity >= a.opacity && b.scale >= a.scale && b.degrees >= a.degrees,
+                "{a:?} -> {b:?}"
+            );
         }
         let (_, start) = morph_layers(0.0);
         assert_eq!(start.opacity, 0.0);
@@ -177,7 +199,10 @@ mod tests {
     #[test]
     fn the_opacities_add_up_to_one_so_the_slot_is_never_empty() {
         for (from, to) in sweep(200) {
-            assert!((from.opacity + to.opacity - 1.0).abs() < 1e-6, "{from:?} {to:?}");
+            assert!(
+                (from.opacity + to.opacity - 1.0).abs() < 1e-6,
+                "{from:?} {to:?}"
+            );
         }
     }
 

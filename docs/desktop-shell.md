@@ -22,7 +22,8 @@ session. The top bar includes a clock, tray, metrics, privacy, input, network,
 audio, and power indicators. Run `bingux-config set desktop.clock_seconds true`
 to show seconds; the clock then redraws
 every second. Bingux is not a compositor and does not modify GNOME Shell UI.
-The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)). Alt+Tab is the `switcher`
+The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)). The Control Centre is the
+`control-centre` Gnoblin plugin ([Control Centre](#control-centre-plugin)). Alt+Tab is the `switcher`
 plugin ([Window switcher](#window-switcher)), and the window menu, the Not Responding dialog, the display labels and the
 first-login card are the `window-tools` plugin ([Window tools](#window-tools)). The titlebars of windows the compositor frames are the
 `bingux-window-frames` plugin ([Window frames](#window-frames)). Panels and the dock keep their own pointer menus.
@@ -702,6 +703,38 @@ wallpaper {
   gives a notification such as "Could not open Terminal". The card is the shell's menu (`bingux_ui::desktop::desk_menu`): Down
   and Up light the rows, Enter or Space starts the lit one, Escape and an outside click close it, and it opens on the output
   that was clicked.
+
+## Control Centre plugin
+
+The `control-centre` plugin (`shell/plugins/control-centre`, facts in `design/surfaces/control-centre.md`) is the quick-settings
+card and the pages behind it. Switch it on in `~/.config/gnoblin/config.kdl`:
+
+```kdl
+control-centre {
+    path "/path/to/libbingux_shell_control_centre.so"
+}
+```
+
+- Opening: the bar's Control Centre control emits `bingux.panel.request` with the control's rectangle, and the card opens under
+  it with its right edge on the control's. `gnoblinctl plugin call controls::panel open|close|toggle|status` and
+  `gnoblinctl plugin call controls::page network|bluetooth|audio|display|vpn|power|customise [--input]` open it with no control
+  (at the right, under the bar). Escape goes back a page, then closes; an outside click closes; another panel opening closes it.
+- Data: sound, media and the battery from Gnoblin's services; network, Bluetooth, VPN, power modes and night light from
+  `bingux-system`; Do Not Disturb from `org.gnome.desktop.notifications show-banners`; the public address from `curl` when
+  `privacy.public_ip_lookup` is on; Keep Awake holds `gnome-session-inhibit` (or `BINGUX_SESSION_INHIBIT`, or `systemd-inhibit`).
+- Tiles: `desktop.control_centre` (the five optional tiles) and `desktop.control_order` in `bingux.toml`; while the first is unset
+  the Customise page writes `controls.json` in `$XDG_STATE_HOME/bingux/control-centre`.
+- Power options: Suspend, Log Out, Restart and Shut Down ask for a confirmation, then fade each output to black over 300 ms (the
+  overlay comes over the card too), wait 50 ms and run `gnoblinctl session <suspend|logout|reboot|poweroff>` (`BINGUX_GNOBLINCTL`
+  names another program). A refused request brings the screen back and says "Could not complete this request. Try again."
+- Motion: the card fades in over 160 ms and grows from 0.9 about the middle of its top edge, starting when its first picture is
+  there, and fades out over 120 ms; pages slide 12 px over 160 ms; the card's height follows its page over 180 ms once it has
+  opened. `BINGUX_REDUCED_MOTION=1` skips all of it, and so does the software renderer (the flat look), as in the QML.
+- Keyboard: a page opened with Enter on a control takes the keyboard on its back button, and going back from that button gives the
+  keyboard to the control again. A list that scrolls fades at its edges (the glass look).
+- Threads: network, Bluetooth, VPN, power, GSettings and public-address reads and writes run on workers that end when the plugin
+  reloads, and answer through the plugin thread; nothing blocks the compositor's plugin thread. The card's card look (corners,
+  outlines, blur) follows the desktop's scheme and accent as they change.
 
 ## Developing a plugin library
 

@@ -24,8 +24,8 @@ use std::sync::Arc;
 use freya::prelude::*;
 
 use crate::frame_view::{
-    FocusEscape, FrameSource, KeyInput, PointerAction, PointerInput, TextInput, TouchInput, ViewSize, WheelInput,
-    frame_view,
+    FocusEscape, FrameSource, KeyInput, PointerAction, PointerInput, TextInput, TouchInput,
+    ViewSize, WheelInput, frame_view,
 };
 use crate::prelude::*;
 use crate::web_view::backend::BrowserBackend;
@@ -57,8 +57,20 @@ impl PartialEq for WebView {
 }
 
 /// The page of `tab`, drawn from `surface` and driven through `backend`.
-pub fn web_view(backend: Arc<dyn BrowserBackend>, tab: TabId, surface: Arc<PageSurface>) -> WebView {
-    WebView { backend, tab, surface, label: "Web page".into(), host_key: None, resize: None, local_menu: None }
+pub fn web_view(
+    backend: Arc<dyn BrowserBackend>,
+    tab: TabId,
+    surface: Arc<PageSurface>,
+) -> WebView {
+    WebView {
+        backend,
+        tab,
+        surface,
+        label: "Web page".into(),
+        host_key: None,
+        resize: None,
+        local_menu: None,
+    }
 }
 
 impl WebView {
@@ -95,7 +107,8 @@ impl WebView {
 
 /// The key that opens the page's context menu from the keyboard.
 fn is_menu_key(input: &KeyInput) -> bool {
-    input.key_string() == "ContextMenu" || (input.key_string() == "F10" && input.modifiers.contains(Modifiers::SHIFT))
+    input.key_string() == "ContextMenu"
+        || (input.key_string() == "F10" && input.modifiers.contains(Modifiers::SHIFT))
 }
 
 impl Component for WebView {
@@ -117,84 +130,94 @@ impl Component for WebView {
         let resize = self.resize.clone();
         let local_menu = self.local_menu.clone();
         let host_key = self.host_key.clone();
-        let mut view = frame_view(self.surface.clone() as Arc<dyn FrameSource>, self.label.clone())
-            .role(AccessibilityRole::Document)
-            .radius(Radius::Mark)
-            .focus_escape(FocusEscape::Producer)
-            .producer_draws_focus()
-            .placeholder("Loading")
-            .on_resize({
-                let backend = backend.clone();
-                move |size: ViewSize| match &resize {
-                    Some(handler) => handler.call(size),
-                    None => {
-                        let _ = backend.set_size(
-                            tab,
-                            size.width.round() as u32,
-                            size.height.round() as u32,
-                            size.scale as f32,
-                        );
-                    }
+        let mut view = frame_view(
+            self.surface.clone() as Arc<dyn FrameSource>,
+            self.label.clone(),
+        )
+        .role(AccessibilityRole::Document)
+        .radius(Radius::Mark)
+        .focus_escape(FocusEscape::Producer)
+        .producer_draws_focus()
+        .placeholder("Loading")
+        .on_resize({
+            let backend = backend.clone();
+            move |size: ViewSize| match &resize {
+                Some(handler) => handler.call(size),
+                None => {
+                    let _ = backend.set_size(
+                        tab,
+                        size.width.round() as u32,
+                        size.height.round() as u32,
+                        size.scale as f32,
+                    );
                 }
-            })
-            .on_pointer({
-                let send = send.clone();
-                move |input: PointerInput| {
-                    let menu = !capabilities.context_menus
-                        && input.action == PointerAction::Up
-                        && input.button == Some(MouseButton::Right);
-                    let position = input.position;
-                    if let Some(input) = PageInput::from_pointer(&input) {
-                        send(input);
-                    }
-                    if menu && let Some(handler) = &local_menu {
-                        handler.call(position);
-                    }
+            }
+        })
+        .on_pointer({
+            let send = send.clone();
+            move |input: PointerInput| {
+                let menu = !capabilities.context_menus
+                    && input.action == PointerAction::Up
+                    && input.button == Some(MouseButton::Right);
+                let position = input.position;
+                if let Some(input) = PageInput::from_pointer(&input) {
+                    send(input);
                 }
-            })
-            .on_wheel({
-                let send = send.clone();
-                move |input: WheelInput| send(PageInput::from_wheel(&input))
-            })
-            .on_key({
-                let send = send.clone();
-                let taken = taken.clone();
-                move |input: KeyInput| {
-                    let code = input.code_string();
-                    if input.pressed {
-                        if let Some(host) = &host_key
-                            && host.call(input.clone())
-                        {
-                            taken.borrow_mut().insert(code);
-                            return;
-                        }
-                        if is_menu_key(&input) {
-                            taken.borrow_mut().insert(code);
-                            send(PageInput::ContextMenu { at: None, modifiers: Mods::from_freya(input.modifiers) });
-                            return;
-                        }
-                    } else if taken.borrow_mut().remove(&code) {
+                if menu && let Some(handler) = &local_menu {
+                    handler.call(position);
+                }
+            }
+        })
+        .on_wheel({
+            let send = send.clone();
+            move |input: WheelInput| send(PageInput::from_wheel(&input))
+        })
+        .on_key({
+            let send = send.clone();
+            let taken = taken.clone();
+            move |input: KeyInput| {
+                let code = input.code_string();
+                if input.pressed {
+                    if let Some(host) = &host_key
+                        && host.call(input.clone())
+                    {
+                        taken.borrow_mut().insert(code);
                         return;
                     }
-                    send(PageInput::from_key(&input));
-                }
-            })
-            .on_text({
-                let send = send.clone();
-                move |input: TextInput| {
-                    // An engine that cannot compose shows only what is finished.
-                    if matches!(input, TextInput::Preedit { .. }) && !capabilities.composition {
+                    if is_menu_key(&input) {
+                        taken.borrow_mut().insert(code);
+                        send(PageInput::ContextMenu {
+                            at: None,
+                            modifiers: Mods::from_freya(input.modifiers),
+                        });
                         return;
                     }
-                    send(PageInput::from_text(&input));
+                } else if taken.borrow_mut().remove(&code) {
+                    return;
                 }
-            })
-            .on_focus({
-                let send = send.clone();
-                move |focused: bool| {
-                    send(PageInput::Focus(if focused { FocusAction::Activate } else { FocusAction::Deactivate }));
+                send(PageInput::from_key(&input));
+            }
+        })
+        .on_text({
+            let send = send.clone();
+            move |input: TextInput| {
+                // An engine that cannot compose shows only what is finished.
+                if matches!(input, TextInput::Preedit { .. }) && !capabilities.composition {
+                    return;
                 }
-            });
+                send(PageInput::from_text(&input));
+            }
+        })
+        .on_focus({
+            let send = send.clone();
+            move |focused: bool| {
+                send(PageInput::Focus(if focused {
+                    FocusAction::Activate
+                } else {
+                    FocusAction::Deactivate
+                }));
+            }
+        });
         // Fingers as they are: the engine taps, scrolls, flings, pinches and
         // opens the menu of a held finger, as Firefox does on a touch screen.
         view = view.on_touch({

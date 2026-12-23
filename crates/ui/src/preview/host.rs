@@ -43,7 +43,12 @@ pub struct PreviewHost {
 
 impl PreviewHost {
     pub fn new(source: Option<PreviewSource>, mode: Mode, nav: PreviewNav) -> Self {
-        PreviewHost { source, folder: None, mode, nav }
+        PreviewHost {
+            source,
+            folder: None,
+            mode,
+            nav,
+        }
     }
 
     /// Whether the source is a folder, as the owner knows it. A file list knows
@@ -71,7 +76,17 @@ impl Component for PreviewHost {
                 .is_some_and(|(_, folder)| *folder)
         });
         // A window's owner draws the title line itself.
-        let header = (self.mode != Mode::Window).then(|| header(&tokens, self.source.as_ref(), folder, self.mode, &self.nav, info, compact));
+        let header = (self.mode != Mode::Window).then(|| {
+            header(
+                &tokens,
+                self.source.as_ref(),
+                folder,
+                self.mode,
+                &self.nav,
+                info,
+                compact,
+            )
+        });
         // The keyboard belongs to the content, not to the first button of the
         // header: a popup takes it when it opens, so Space, the arrows and the
         // viewer's own keys work at once and no button shows a ring nobody
@@ -89,7 +104,11 @@ impl Component for PreviewHost {
             .a11y_focusable(true)
             .tw(&tokens, &[flex_col(), grow_children(), w_full(), h_full()])
             .maybe_child(header)
-            .maybe_child((self.mode != Mode::Window).then(|| rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)])))
+            .maybe_child(
+                (self.mode != Mode::Window).then(|| {
+                    rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)])
+                }),
+            )
             .child(match &self.source {
                 Some(source) => Element::from(Subject {
                     source: source.clone(),
@@ -141,7 +160,9 @@ impl Component for Subject {
         use_provide_context(move || keyboard);
         let loaded = use_resource(self.source.clone(), resolve);
         let state: Option<Result<Arc<Resolved>, String>> = loaded.with(|loaded| match loaded {
-            Resource::Ready(resolved) | Resource::Refreshing(resolved) => Some(Ok(resolved.clone())),
+            Resource::Ready(resolved) | Resource::Refreshing(resolved) => {
+                Some(Ok(resolved.clone()))
+            }
             Resource::Error(message) => Some(Err(message.clone())),
             Resource::Loading => None,
         });
@@ -166,8 +187,16 @@ impl Component for Subject {
         let info_instead = self.mode == Mode::Pane && *self.info.read();
         let stage = match &state {
             Some(Ok(resolved)) => viewers::viewer(resolved.clone(), &self.nav, self.mode),
-            Some(Err(message)) => Element::from(Placeholder::new(icon_of(&self.source, self.folder), self.source.name(), Some(message.clone()))),
-            None => Element::from(Placeholder::new(icon_of(&self.source, self.folder), self.source.name(), None)),
+            Some(Err(message)) => Element::from(Placeholder::new(
+                icon_of(&self.source, self.folder),
+                self.source.name(),
+                Some(message.clone()),
+            )),
+            None => Element::from(Placeholder::new(
+                icon_of(&self.source, self.folder),
+                self.source.name(),
+                None,
+            )),
         };
 
         // The Info panel slides in from the right edge of the content. Its
@@ -182,10 +211,15 @@ impl Component for Subject {
                     .height(Size::fill())
                     .tw(&tokens, &[flex_row(), clip()])
                     .child(rect().tw(&tokens, &[w(Dim::Hairline), h_full(), bg(Paint::Separator)]))
-                    .child(rect().width(Size::px(panel_width)).height(Size::fill()).child(InfoPanel {
-                        rows: rows.clone(),
-                        on_properties: self.nav.on_properties.clone(),
-                    })),
+                    .child(
+                        rect()
+                            .width(Size::px(panel_width))
+                            .height(Size::fill())
+                            .child(InfoPanel {
+                                rows: rows.clone(),
+                                on_properties: self.nav.on_properties.clone(),
+                            }),
+                    ),
             )
         });
 
@@ -201,11 +235,14 @@ impl Component for Subject {
             if claim.get() || (keyboard.is_pane() && !keyboard.held()) {
                 return;
             }
-            let Some(command) = keys::route(&event.key, event.modifiers, nav.grid, direction) else {
+            let Some(command) = keys::route(&event.key, event.modifiers, nav.grid, direction)
+            else {
                 return;
             };
             // In a window Space is the viewer's (a page down, play and pause).
-            if mode == Mode::Window && matches!(&event.key, Key::Character(text) if text.as_str() == " ") {
+            if mode == Mode::Window
+                && matches!(&event.key, Key::Character(text) if text.as_str() == " ")
+            {
                 return;
             }
             if keyboard.is_pane() && command == Command::Close {
@@ -288,8 +325,16 @@ fn run(nav: &PreviewNav, mode: Mode, info: State<bool>, command: Command) {
         }
         Command::Fullscreen => {
             if let Some(switch) = &nav.on_mode {
-                let back = if mode == Mode::Window { Mode::Window } else { Mode::Popup };
-                switch.call(if mode == Mode::Fullscreen { back } else { Mode::Fullscreen });
+                let back = if mode == Mode::Window {
+                    Mode::Window
+                } else {
+                    Mode::Popup
+                };
+                switch.call(if mode == Mode::Fullscreen {
+                    back
+                } else {
+                    Mode::Fullscreen
+                });
             }
         }
         Command::SwitchMode => {

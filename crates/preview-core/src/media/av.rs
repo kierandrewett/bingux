@@ -117,7 +117,9 @@ fn wav(source: &mut (impl Read + Seek)) -> Option<AvInfo> {
             _ => {}
         }
         // Chunks are padded to an even size.
-        source.seek(SeekFrom::Start(start + size + (size & 1))).ok()?;
+        source
+            .seek(SeekFrom::Start(start + size + (size & 1)))
+            .ok()?;
     }
     None
 }
@@ -205,7 +207,9 @@ fn boxes(data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 }
 
 fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
-    boxes(data).find(|(found, _)| found == kind).map(|(_, payload)| payload)
+    boxes(data)
+        .find(|(found, _)| found == kind)
+        .map(|(_, payload)| payload)
 }
 
 fn mp4(source: &mut (impl Read + Seek)) -> Option<AvInfo> {
@@ -336,7 +340,11 @@ fn element(data: &[u8], at: usize) -> Option<(u32, Option<u64>, usize)> {
 
 fn matroska(source: &mut impl Read) -> Option<AvInfo> {
     let mut data = Vec::new();
-    source.by_ref().take(MATROSKA_HEAD).read_to_end(&mut data).ok()?;
+    source
+        .by_ref()
+        .take(MATROSKA_HEAD)
+        .read_to_end(&mut data)
+        .ok()?;
     let mut info = AvInfo::default();
     let (mut scale, mut duration) = (1_000_000u64, None);
     let mut codecs: Vec<(bool, String)> = Vec::new();
@@ -363,7 +371,11 @@ fn matroska(source: &mut impl Read) -> Option<AvInfo> {
         };
         match id {
             // TimestampScale
-            0x2A_D7B1 => scale = value.iter().fold(0u64, |sum, byte| (sum << 8) | u64::from(*byte)),
+            0x2A_D7B1 => {
+                scale = value
+                    .iter()
+                    .fold(0u64, |sum, byte| (sum << 8) | u64::from(*byte))
+            }
             // Duration: a 4 or 8 byte float, in scale units
             0x4489 => {
                 duration = match value {

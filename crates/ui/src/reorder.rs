@@ -115,7 +115,9 @@ impl Stack {
     /// the number of items whose middle is above it. For a list that shows a
     /// line where the item would go instead of moving the others.
     pub fn gap_at(&self, at: f32) -> usize {
-        (0..self.len()).filter(|&index| self.centre(index) < at).count()
+        (0..self.len())
+            .filter(|&index| self.centre(index) < at)
+            .count()
     }
 
     /// Where every item's place is `offset` from its own when item `from`
@@ -215,7 +217,9 @@ enum Phase {
     Held,
     /// The item has been let go, or moved by key, and everything is sliding
     /// to rest. `commit` is whether the order changes when it is over.
-    Settling { commit: bool },
+    Settling {
+        commit: bool,
+    },
 }
 
 /// How the places of the other items show a held item's destination.
@@ -628,7 +632,10 @@ mod tests {
             let mut top = 0.0;
             for &moved in &order {
                 let drawn = stack.top(moved) + offsets[moved];
-                assert!((drawn - top).abs() < 0.001, "{from}->{to}: item {moved} at {drawn}, wanted {top}");
+                assert!(
+                    (drawn - top).abs() < 0.001,
+                    "{from}->{to}: item {moved} at {drawn}, wanted {top}"
+                );
                 top += stack.size(moved) + 8.0;
             }
         }
@@ -747,7 +754,10 @@ mod tests {
         assert!(reorder.offset(1) < -50.0);
         reorder.cancel();
         assert_eq!(reorder.target(), 0);
-        assert!((reorder.offset(0) - 130.0).abs() < 0.001, "it starts from where it is");
+        assert!(
+            (reorder.offset(0) - 130.0).abs() < 0.001,
+            "it starts from where it is"
+        );
         assert_eq!(settle(&mut reorder), Done::Rest);
         assert_eq!(reorder.offset(1), 0.0);
     }
@@ -777,7 +787,10 @@ mod tests {
     fn reduced_motion_is_everything_at_once() {
         let mut reorder = Reorder::new(Indicate::Slide);
         reorder.nudge(even(4), 0, 1);
-        assert_eq!(reorder.step(1.0 / 60.0, true), Some(Done::Moved { from: 0, to: 1 }));
+        assert_eq!(
+            reorder.step(1.0 / 60.0, true),
+            Some(Done::Moved { from: 0, to: 1 })
+        );
         assert!(!reorder.is_busy());
 
         reorder.pick(even(4), 0);
