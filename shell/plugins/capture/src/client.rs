@@ -433,9 +433,15 @@ mod tests {
         let told = Told::default();
         let death = "The capture worker stopped unexpectedly. Check the session log.";
         assert!(told.is_new(death), "the first death is told");
-        assert!(!told.is_new(death), "the same text twice in a row is told once");
+        assert!(
+            !told.is_new(death),
+            "the same text twice in a row is told once"
+        );
         told.forget();
-        assert!(told.is_new(death), "a second capture that dies the same way is told again");
+        assert!(
+            told.is_new(death),
+            "a second capture that dies the same way is told again"
+        );
         assert!(told.is_new("another cause"));
     }
 
