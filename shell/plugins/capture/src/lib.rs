@@ -344,10 +344,15 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
 
         let dir = crate::client::Client::default_dir();
         if let Some(dir) = dir.clone() {
-            // What a plugin that crashed or was reloaded left: pictures nobody can still be reading. A worker that is still running
-            // keeps its state files, which it removes itself when it ends.
+            // What a plugin that crashed or was reloaded left: pictures nobody can still be reading, of compositors that are gone (the
+            // folder is shared by every session of the user). A worker that is still running keeps its state files, which it removes
+            // itself when it ends.
             chores.run(move || {
-                crate::client::sweep(&dir, std::time::SystemTime::now());
+                crate::client::sweep(
+                    &dir,
+                    std::time::SystemTime::now(),
+                    &crate::client::process_alive,
+                );
                 Ok(())
             });
         }

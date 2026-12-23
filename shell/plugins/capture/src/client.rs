@@ -384,17 +384,26 @@ impl Worker for Client {
 /// no reader; a picture of a capture that is under way is younger than this, or its worker has long finished reading it.
 pub const PICTURE_KEPT: Duration = Duration::from_secs(5 * 60);
 
-/// Removes the frozen pictures a plugin that crashed or was reloaded left in `dir`, the ones older than [`PICTURE_KEPT`] at `now`. It
-/// never removes anything else: a worker removes its own state files when it ends (`Events::clean` in the client program), and the
-/// plugin that started it removes them too if it is still there, so a recording that outlives a reload keeps its files.
-pub fn sweep(dir: &Path, now: SystemTime) {
+/// Removes the frozen pictures left in `dir` that nobody can still be reading: older than [`PICTURE_KEPT`] at `now`, and made by a
+/// process that `alive` says is gone. The folder is shared by every session of the user, so a picture of another session's
+/// compositor is not this plugin's to remove while that compositor runs, and a name that does not say whose it is stays. It never
+/// removes anything else: a worker removes its own state files when it ends (`Events::clean` in the client program), and the plugin
+/// that started it removes them too if it is still there, so a recording that outlives a reload keeps its files.
+pub fn sweep(dir: &Path, now: SystemTime, alive: &dyn Fn(u32) -> bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        if !entry.file_name().to_string_lossy().starts_with('p') {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        // `p{pid}-{generation}-{n}-...`
+        let Some(pid) = name
+            .strip_prefix('p')
+            .and_then(|rest| rest.split('-').next())
+            .and_then(|pid| pid.parse::<u32>().ok())
+        else {
             continue;
-        }
+        };
         let old = entry
             .metadata()
             .and_then(|metadata| metadata.modified())
@@ -402,10 +411,19 @@ pub fn sweep(dir: &Path, now: SystemTime) {
                 now.duration_since(modified)
                     .is_ok_and(|age| age > PICTURE_KEPT)
             });
-        if old {
+        if old && !alive(pid) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// Whether the process `pid` runs, by the process list the system keeps. Without that list nothing is known, so it does.
+pub fn process_alive(pid: u32) -> bool {
+    process_alive_in(Path::new("/proc"), pid)
+}
+
+fn process_alive_in(proc: &Path, pid: u32) -> bool {
+    !proc.is_dir() || proc.join(pid.to_string()).exists()
 }
 
 #[cfg(test)]
@@ -455,17 +473,26 @@ mod tests {
             "p7-a-1-plain.png",
             "p7-a-1-cursor.png",
             "p7-a-2-plain.png",
+            "p8-a-1-plain.png",
+            "p-unnamed.png",
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         let old = PICTURE_KEPT + Duration::from_secs(60);
-        age(&dir.join("p7-a-1-plain.png"), old);
-        age(&dir.join("p7-a-1-cursor.png"), old);
+        for name in [
+            "p7-a-1-plain.png",
+            "p7-a-1-cursor.png",
+            "p8-a-1-plain.png",
+            "p-unnamed.png",
+        ] {
+            age(&dir.join(name), old);
+        }
         // A recording that has run for hours: its state and stop files are as old as the recording.
         for name in ["job-7-a-1.json", "job-7-a-1.tmp", "job-7-a-1.stop"] {
             age(&dir.join(name), Duration::from_secs(6 * 3600));
         }
-        sweep(&dir, SystemTime::now());
+        // Process 8 is another session's compositor, still running: all sessions of a user share the folder.
+        sweep(&dir, SystemTime::now(), &|pid| pid == 8);
         let mut left: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
@@ -478,9 +505,11 @@ mod tests {
                 "job-7-a-1.json",
                 "job-7-a-1.stop",
                 "job-7-a-1.tmp",
-                "p7-a-2-plain.png"
+                "p-unnamed.png",
+                "p7-a-2-plain.png",
+                "p8-a-1-plain.png",
             ],
-            "a running recording's files survive a reload, whatever their age; a picture goes only once it is old"
+            "a running recording's files survive a reload, whatever their age; a picture goes only when it is old and its process is gone"
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -490,6 +519,19 @@ mod tests {
         sweep(
             &std::env::temp_dir().join("bingux-capture-sweep-no-such-folder"),
             SystemTime::now(),
+            &|_| false,
         );
+    }
+
+    #[test]
+    fn a_process_is_taken_to_run_unless_the_process_list_says_it_is_gone() {
+        let proc = scratch("proc-list");
+        std::fs::create_dir_all(proc.join("41")).unwrap();
+        assert!(process_alive_in(&proc, 41));
+        assert!(!process_alive_in(&proc, 42));
+        // A process list that cannot be read says nothing: every process is taken to run.
+        assert!(process_alive_in(&proc.join("absent"), 42));
+        assert!(process_alive_in(Path::new("/proc"), std::process::id()));
+        let _ = std::fs::remove_dir_all(proc);
     }
 }
