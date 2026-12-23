@@ -646,6 +646,8 @@ pub(crate) struct Core {
     record: Option<PaintRecord>,
     /// Every frame painted in parts is painted whole as well and the two compared ([`set_paint_check`](Core::set_paint_check)).
     check: bool,
+    /// Where the parts of a frame are painted before they are copied into the host's buffer.
+    scratch: Vec<u8>,
     /// The parts the last frame painted (tests): `None` when it painted all of the tree.
     #[cfg(feature = "testing")]
     pub(super) repainted: Option<Vec<PaintBox>>,
@@ -776,6 +778,7 @@ impl Core {
             last: Vec::new(),
             record: None,
             check: paint_mode().check,
+            scratch: Vec::new(),
             #[cfg(feature = "testing")]
             repainted: None,
             #[cfg(feature = "testing")]
@@ -1494,9 +1497,48 @@ impl Core {
         damage
     }
 
-    /// Paints `record`'s tree into `pixels`: all of it, or `boxes` of it over what the buffer holds. False when the buffer cannot
-    /// be drawn into.
+    /// Paints `record`'s tree into `pixels`: all of it, or the `boxes` of it over what the buffer holds. A box is painted in a
+    /// buffer of its own, by every node that can draw in it and whole, and only the box is copied into `pixels`: a node that a
+    /// clip cut at the box's edge would be rasterised a level or two differently from one that is not. False when the buffer
+    /// cannot be drawn into.
     fn paint(
+        &mut self,
+        pixels: &mut [u8],
+        size: (u32, u32),
+        record: Option<&PaintRecord>,
+        boxes: Option<&[PaintBox]>,
+    ) -> bool {
+        let (Some(record), Some(boxes)) = (record, boxes) else {
+            return self.paint_on(pixels, size, record, None);
+        };
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.resize(pixels.len(), 0);
+        let columns = size.0 as usize;
+        let mut painted = true;
+        // One box at a time and copied at once: a node that reaches two boxes is painted whole in each pass, over what the pass
+        // before left in the buffer.
+        for part in boxes {
+            painted &= self.paint_on(
+                &mut scratch,
+                size,
+                Some(record),
+                Some(std::slice::from_ref(part)),
+            );
+            let &[left, top, right, bottom] = part;
+            for row in top as usize..bottom as usize {
+                let (from, to) = (
+                    (row * columns + left as usize) * 4,
+                    (row * columns + right as usize) * 4,
+                );
+                pixels[from..to].copy_from_slice(&scratch[from..to]);
+            }
+        }
+        self.scratch = scratch;
+        painted
+    }
+
+    /// [`paint`](Self::paint) into one buffer, as the pipeline draws.
+    fn paint_on(
         &mut self,
         pixels: &mut [u8],
         (width, height): (u32, u32),
@@ -1563,8 +1605,13 @@ impl Core {
         let (got, want) = (&pixels[first / 4 * 4..][..4], &whole[first / 4 * 4..][..4]);
         let nodes =
             record.map_or_else(String::new, |record| record.describe_at(x as i32, y as i32));
+        // The same painting by way of the scratch buffer, with the whole frame as the one box: if it differs from the whole
+        // paint, the way a part is painted is wrong, and if not, the nodes chosen for the part were.
+        let mut trial = vec![0_u8; pixels.len()];
+        let frame = [[0, 0, size.0 as i32, size.1 as i32]];
+        let by_scratch = self.paint(&mut trial, size, record, Some(&frame)) && trial == whole;
         let message = format!(
-            "[embed] a repaint of part of the picture differs from a repaint of all of it: {count} bytes, the first at ({x}, {y}) of {}x{} ({got:?}, a whole paint {want:?}), painted in {boxes:?}; the nodes that draw there:{nodes}",
+            "[embed] a repaint of part of the picture differs from a repaint of all of it: {count} bytes, the first at ({x}, {y}) of {}x{} ({got:?}, a whole paint {want:?}), painted in {boxes:?}; the whole frame as a part gives the whole paint: {by_scratch}; the nodes that draw there:{nodes}",
             size.0, size.1,
         );
         Some((message, whole))

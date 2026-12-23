@@ -102,7 +102,7 @@ struct Rig {
     report: String,
 }
 
-const SIZE: (f32, f32) = (360.0, 300.0);
+const SIZE: (f32, f32) = (360.0, 440.0);
 
 impl Rig {
     fn new(scale: f64) -> Self {
@@ -294,9 +294,13 @@ fn a_wheel_over_a_list_that_scrolls_repaints_the_list() {
 fn text_typed_into_a_field_and_deleted_again_repaints_the_field() {
     let mut rig = Rig::new(1.0);
     rig.after(|rig| {
-        rig.root.pointer_down(60.0, 180.0, PointerButton::Left);
-        rig.root.pointer_up(60.0, 180.0, PointerButton::Left);
+        rig.root.pointer_down(60.0, 400.0, PointerButton::Left);
+        rig.root.pointer_up(60.0, 400.0, PointerButton::Left);
     });
+    assert!(
+        rig.root.wants_keyboard(),
+        "the click at (60, 400) reached the text field"
+    );
     let mut least = 1.0_f64;
     for letter in ["h", "e", "l", "l", "o"] {
         least = least.min(rig.after(|rig| {
@@ -320,9 +324,11 @@ fn text_typed_into_a_field_and_deleted_again_repaints_the_field() {
 #[test]
 fn a_new_scale_a_new_size_and_a_new_scheme_are_followed_by_frames_that_repaint_a_part() {
     let mut rig = Rig::new(1.0);
-    for scale in [2.0, 1.25, 1.0] {
+    // The pointer is somewhere else each time: one that has not moved is no hover.
+    for (step, scale) in [2.0, 1.25, 1.0].into_iter().enumerate() {
         rig.after(|rig| rig.root.set_scale(scale));
-        let hover = rig.after(|rig| rig.root.pointer_move(100.0, 60.0));
+        let y = 120.0 + 56.0 * step as f32;
+        let hover = rig.after(|rig| rig.root.pointer_move(100.0, y));
         assert!(
             hover < 0.5,
             "at {scale}x a hover repainted {hover:.2} of the frame\n{}",

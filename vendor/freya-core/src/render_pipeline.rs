@@ -90,12 +90,13 @@ impl RenderPipeline<'_> {
         self.render_within(None);
     }
 
-    /// Bingux patch: [`render`](Self::render) of a part of the picture over what the canvas holds: with `damage`, the record of
-    /// the frame being painted and the part to paint again, only that part is cleared and painted, by the nodes that can draw in
-    /// it. `None` paints the whole picture.
+    /// Bingux patch: [`render`](Self::render) of a part of the picture: with `damage`, the record of the frame being painted
+    /// and a box, the box is cleared and every node that can draw in it is painted whole, in order. Nothing is clipped to the
+    /// box: Skia rasterises a curve that a clip cuts a level or two differently from one it does not, so what the nodes draw
+    /// outside the box is drawn too and the canvas is not the picture there: the caller copies the box out of it. `None` paints
+    /// the whole picture.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn render_within(self, damage: Option<(&PaintRecord, PaintBox)>) {
-        // Bingux patch: a pass that repaints a part of the picture draws only inside it, and only the nodes that can draw there.
         let pass = self.canvas.save();
         if let Some((_, [left, top, right, bottom])) = damage {
             self.canvas.clip_rect(
@@ -105,6 +106,10 @@ impl RenderPipeline<'_> {
             );
         }
         self.canvas.clear(self.background);
+        if damage.is_some() {
+            self.canvas.restore_to_count(pass);
+        }
+        let pass = self.canvas.save();
 
         // Clip areas are deterministic no matter what node inherits them
         let mut clip_areas: FxHashMap<NodeId, Area> = FxHashMap::default();
