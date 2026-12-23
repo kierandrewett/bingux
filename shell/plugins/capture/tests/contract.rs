@@ -246,10 +246,22 @@ fn number(rig: &Rig, node: Nid, key: &str) -> f64 {
     }
 }
 
+/// Where the compositor puts a card on one axis. A popup's card sits in a frame that carries its place, and the card sits a
+/// little way into the frame, so the place is the frame's coordinate and the card's own, where one that was never set is 0.
+fn place(rig: &Rig, node: Nid, key: &str) -> f64 {
+    let own = |id: u64| match rig.comp.value(id, key) {
+        Some(MirrorValue::Double(value)) => value,
+        None => 0.0,
+        other => panic!("{key} of node {id} is {other:?}"),
+    };
+    let frame = rig.comp.parent_of(node.0).expect("the card's frame");
+    own(frame) + own(node.0)
+}
+
 fn rect(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
     (
-        number(rig, node, "x"),
-        number(rig, node, "y"),
+        place(rig, node, "x"),
+        place(rig, node, "y"),
         number(rig, node, "width"),
         number(rig, node, "height"),
     )
