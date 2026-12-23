@@ -570,3 +570,162 @@ fn a_folder_is_one_tile_of_the_colour_and_name_it_was_saved_with() {
     assert_eq!(folder.columns, 2);
     assert_eq!(rig.dock.tooltip_text(&rig.dock.groups()[0].clone()), "Work");
 }
+
+fn launches(effects: &[Effect]) -> Vec<(String, String, bool)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Launch {
+                group,
+                desktop_id,
+                new_window,
+                ..
+            } => Some((group.clone(), desktop_id.clone(), *new_window)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_script_lists_the_tiles_with_their_place_pin_and_windows() {
+    let rig = Rig::new(
+        &["files", "terminal"],
+        vec![window(1, "browser", false), window(2, "browser", false)],
+    );
+    let list = rig.dock.control_list();
+    let apps = list["apps"].as_array().expect("a list");
+    assert_eq!(apps.len(), 3);
+    assert_eq!(apps[0]["id"], "files");
+    assert_eq!(apps[0]["name"], "Files");
+    assert_eq!(apps[0]["index"], 0);
+    assert_eq!(apps[0]["pinned"], true);
+    assert_eq!(apps[0]["windows"], 0);
+    assert_eq!(apps[2]["id"], "browser");
+    assert_eq!(apps[2]["pinned"], false);
+    assert_eq!(apps[2]["windows"], 2);
+}
+
+#[test]
+fn a_script_pins_and_unpins_a_tile_as_the_menu_does() {
+    let mut rig = Rig::new(&["files"], vec![window(1, "browser", false)]);
+    assert_eq!(
+        rig.dock.control_pin("browser", true, rig.now),
+        Ok(json_ok())
+    );
+    let saved = rig
+        .effects()
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Save { layout, .. } => Some(layout),
+            _ => None,
+        })
+        .expect("a save");
+    assert_eq!(saved.pinned, ["files", "browser"]);
+    assert_eq!(
+        rig.dock.control_pin("browser", false, rig.now),
+        Ok(json_ok())
+    );
+    assert_eq!(
+        rig.dock.control_pin("nothing", true, rig.now),
+        Err("Dock item no longer exists".to_owned())
+    );
+}
+
+fn json_ok() -> serde_json::Value {
+    serde_json::json!({ "ok": true })
+}
+
+#[test]
+fn a_script_moves_a_tile_within_its_section_only() {
+    let mut rig = Rig::new(
+        &["files", "terminal", "editor"],
+        vec![window(1, "browser", false)],
+    );
+    assert_eq!(rig.dock.control_move("files", 2, rig.now), Ok(json_ok()));
+    let saved = rig
+        .effects()
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::Save { layout, .. } => Some(layout),
+            _ => None,
+        })
+        .expect("a save");
+    assert_eq!(&saved.order[..3], ["terminal", "editor", "files"]);
+    assert_eq!(
+        rig.dock.control_move("files", 3, rig.now),
+        Err("Pin or unpin the app before moving it across dock sections".to_owned())
+    );
+    assert_eq!(
+        rig.dock.control_move("files", 9, rig.now),
+        Err("Invalid dock position".to_owned())
+    );
+}
+
+#[test]
+fn a_script_launches_and_activates_a_tile() {
+    let mut rig = Rig::new(&["files", "terminal"], vec![window(1, "terminal", false)]);
+    assert_eq!(rig.dock.control_launch("files", rig.now), Ok(json_ok()));
+    assert_eq!(
+        launches(&rig.effects()),
+        [("files".to_owned(), "files.desktop".to_owned(), true)]
+    );
+    // No window: activating starts it, without asking for a new window.
+    rig.advance(300);
+    assert_eq!(rig.dock.control_activate("files", rig.now), Ok(json_ok()));
+    assert_eq!(
+        launches(&rig.effects()),
+        [("files".to_owned(), "files.desktop".to_owned(), false)]
+    );
+    // A window: it is brought back and raised.
+    assert_eq!(
+        rig.dock.control_activate("terminal", rig.now),
+        Ok(json_ok())
+    );
+    let effects = rig.effects();
+    assert!(effects.contains(&Effect::Window(Act::Minimise(WindowId(1), false))));
+    assert!(effects.contains(&Effect::Window(Act::Activate(WindowId(1)))));
+    assert!(launches(&effects).is_empty());
+}
+
+#[test]
+fn a_script_starts_an_installed_app_the_dock_does_not_show() {
+    let mut rig = Rig::new(&["files"], Vec::new());
+    assert_eq!(
+        rig.dock.control_launch_app("editor.desktop", true, rig.now),
+        Ok(serde_json::json!({ "ok": true, "pending": true, "id": "editor.desktop" }))
+    );
+    let effects = rig.effects();
+    assert_eq!(
+        launches(&effects),
+        [("editor".to_owned(), "editor.desktop".to_owned(), true)]
+    );
+    assert!(effects.contains(&Effect::BeginFeedback {
+        group: "editor".to_owned(),
+        desktop_id: "editor.desktop".to_owned()
+    }));
+    assert_eq!(
+        rig.dock.control_launch_app("missing", false, rig.now),
+        Err("Installed application not found; use apps list".to_owned())
+    );
+}
+
+#[test]
+fn a_script_lists_the_windows_the_dock_follows_with_their_state() {
+    let mut minimised = window(2, "terminal", false);
+    minimised.minimised = true;
+    let mut dialog = window(3, "terminal", false);
+    dialog.child = true;
+    let rig = Rig::new(
+        &["terminal"],
+        vec![window(1, "terminal", true), minimised, dialog],
+    );
+    let list = rig.dock.control_windows();
+    let windows = list["windows"].as_array().expect("a list");
+    assert_eq!(windows.len(), 2, "a dialog is not a window of the list");
+    assert_eq!(windows[0]["id"], "1");
+    assert_eq!(windows[0]["appId"], "terminal");
+    assert_eq!(windows[0]["active"], true);
+    assert_eq!(windows[0]["minimized"], false);
+    assert_eq!(windows[1]["id"], "2");
+    assert_eq!(windows[1]["minimized"], true);
+}
