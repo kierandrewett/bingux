@@ -1,7 +1,7 @@
 //! Contract tests of the emoji picker: its card against Gnoblin's test compositor.
 //!
 //! They assert what pixels cannot show: where the card goes and how big it is, that it takes the keyboard and gives it back, the
-//! compositor-side motion with its curve and length, that a choice is kept and announced and closes the card, that Escape in the
+//! compositor-side motion with its curve and length, that a choice is kept, announced, typed and closes the card, that Escape in the
 //! tone row closes the row and not the card, that a card on a flat renderer plays no motion, and that nothing is written to the
 //! picture while the card is idle.
 #[path = "../../../host/tests/support/mod.rs"]
@@ -25,6 +25,8 @@ const ONE: u64 = 30;
 #[derive(Default)]
 struct Told {
     chosen: Vec<String>,
+    /// What the typing program's start says: an error when it could not start.
+    typing: Option<String>,
     panels: Vec<bool>,
     warnings: Vec<String>,
 }
@@ -32,8 +34,10 @@ struct Told {
 struct Listener(Rc<RefCell<Told>>);
 
 impl Outside for Listener {
-    fn chosen(&self, emoji: &str) {
-        self.0.borrow_mut().chosen.push(emoji.to_owned());
+    fn chosen(&self, emoji: &str) -> Result<(), String> {
+        let mut told = self.0.borrow_mut();
+        told.chosen.push(emoji.to_owned());
+        told.typing.clone().map_or(Ok(()), Err)
     }
 
     fn panel(&self, open: bool) {
@@ -253,7 +257,7 @@ fn the_shortcut_toggles_and_escape_closes() {
 }
 
 #[test]
-fn a_choice_is_kept_and_announced_and_the_footer_says_it_was_not_inserted() {
+fn a_choice_is_kept_announced_and_typed_and_closes_the_card() {
     let mut s = setup(&GPU_KINDS, "choose");
     s.core.open();
     s.rig.turn();
@@ -265,16 +269,34 @@ fn a_choice_is_kept_and_announced_and_the_footer_says_it_was_not_inserted() {
     s.rig.advance(Duration::from_millis(400));
     assert_eq!(s.told.borrow().chosen, ["😃"]);
     assert!(
+        !s.core.is_open(),
+        "the card closes so the keyboard is back in the app when the text is typed"
+    );
+    let kept = Store::new(s.state.clone()).load_recent();
+    assert_eq!(kept, ["😃"], "the recents are on disk");
+    assert!(s.told.borrow().warnings.is_empty());
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn a_typing_program_that_cannot_start_leaves_the_card_up_with_the_reason_in_the_footer() {
+    let mut s = setup(&GPU_KINDS, "no-typing");
+    s.told.borrow_mut().typing =
+        Some("Could not insert: the typing program did not start.".to_owned());
+    s.core.open();
+    s.rig.turn();
+    let card = open_card(&s.rig);
+    s.rig.comp.key(card.0, "Return", "", true);
+    s.rig.comp.key(card.0, "Return", "", false);
+    s.rig.advance(Duration::from_millis(400));
+    assert!(
         s.core.is_open(),
         "the QML's failed insertion leaves the picker up"
     );
     assert_eq!(
         s.core.picker().error(),
-        bingux_shell_emoji::surface::NOT_INSERTED
+        "Could not insert: the typing program did not start."
     );
-    let kept = Store::new(s.state.clone()).load_recent();
-    assert_eq!(kept, ["😃"], "the recents are on disk");
-    assert!(s.told.borrow().warnings.is_empty());
     let _ = std::fs::remove_dir_all(&s.state);
 }
 

@@ -58,13 +58,11 @@ pub fn place(output: &OutputInfo) -> Rect {
     )
 }
 
-/// The footer's words after a choice: the QML's failure path, with the reason (`design/surfaces/emoji.md`, "What the Gnoblin SDK cannot do yet").
-pub const NOT_INSERTED: &str = "Could not insert: Gnoblin cannot type into the focused app yet.";
-
 /// What the plugin outside the card is told.
 pub trait Outside {
-    /// An emoji was chosen.
-    fn chosen(&self, emoji: &str);
+    /// An emoji was chosen: it is announced and typed into the app that had the keyboard. The reason it could not be started, which
+    /// the footer shows (the QML's `insertionFailed`).
+    fn chosen(&self, emoji: &str) -> Result<(), String>;
     /// The card opened (`true`) or went (`false`).
     fn panel(&self, open: bool);
     /// A problem worth a log line.
@@ -338,7 +336,7 @@ impl Core {
         verdict
     }
 
-    /// What a verdict asks: the card closes for a close; a choice is kept and announced and the footer says it was not inserted.
+    /// What a verdict asks: the card closes for a close; a choice is kept, announced and typed, and the card closes with it.
     fn settle(&self, verdict: Verdict) {
         match verdict {
             Verdict::Pass => {}
@@ -346,11 +344,15 @@ impl Core {
             Verdict::Close => self.close(),
             Verdict::Chose(emoji) => {
                 self.save_recent();
-                self.outside.chosen(&emoji);
-                // The QML's failed insertion: the footer says why and the picker stays (`insertionFailed`). Gnoblin has no call
-                // that types into the focused client, so every choice ends here.
-                self.picker.borrow_mut().fail(NOT_INSERTED);
-                self.publish();
+                match self.outside.chosen(&emoji) {
+                    // The keyboard goes back to the app before the text is typed: the picker is gone.
+                    Ok(()) => self.close(),
+                    // The QML's failed insertion: the footer says why and the picker stays (`insertionFailed`).
+                    Err(message) => {
+                        self.picker.borrow_mut().fail(&message);
+                        self.publish();
+                    }
+                }
             }
         }
     }
@@ -401,10 +403,9 @@ impl Content for CardContent {
             && !modifiers.ctrl
             && !modifiers.alt
             && !modifiers.logo
+            && self.core.key(key, modifiers.shift) != Verdict::Pass
         {
-            if self.core.key(key, modifiers.shift) != Verdict::Pass {
-                return;
-            }
+            return;
         }
         self.inner.input(input);
     }

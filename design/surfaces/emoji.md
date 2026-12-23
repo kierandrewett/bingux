@@ -3,25 +3,34 @@
 The emoji picker: a searchable grid card opened with `Super+period`. It is the Gnoblin plugin `shell/plugins/emoji`; it replaces
 `EmojiPicker.qml`, `EmojiHost.qml`, `EmojiShell.qml` and `EmojiSearch.js` (line numbers are from `shell/bingux`).
 
-## What the Gnoblin SDK cannot do yet
+## Insertion
 
-The picker's job in the QML is to put the chosen emoji into the focused text field. The plugin stops short of that, because the
-SDK at the pinned revision (and at Gnoblin's head) has nothing for it, and the shell does not go round the gap (no key synthesis
-of a hex code, no child process that types, no connection of its own to the compositor's text-input protocol).
+The picker's job is to put the chosen emoji into the focused text field. A plugin has no call for it: the seat's `send_key` sends Linux
+key codes, which cannot type an arbitrary sequence, and the shell does not synthesise keys of a hex code or upload a keymap. The QML
+did not either: it asked the compositor for the text input of the focused window (`ShortcutSession.requestTextTarget`, `insertText`,
+`input.text_target` and `input.insert_text` of the old socket API), in two steps (choose, then press the shortcut again in the field).
+Gnoblin serves the standard route for it, to a program that is a client of the compositor:
 
-| QML needs                           | QML                                                                    | What Gnoblin lacks                                                                                                                                                                                                                               |
-| ----------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Insert text into the focused client | `ShortcutSession.requestTextTarget`, `insertText` (`:278-308,369-389`) | a call that commits a string to the text input of the focused window (`input.text_target` and `input.insert_text` of the old socket API have no SDK form). The seat's `send_key` sends Linux key codes, which cannot type an arbitrary sequence. |
-| Copy to the clipboard               | `Quickshell.clipboardText = emoji` when `copyOnSelect` (`:206-208`)    | any clipboard access for a plugin. `copyOnSelect` has no setting in the QML either, so nothing is lost today.                                                                                                                                    |
-| Place the card under the caret      | `bingux.input-anchor`, `caret-anchor.py` (`:129-132,182-195`)          | the position of the focused text input's caret. The QML itself skips this under the native protocol (`:129-130`): the card is centred.                                                                                                           |
+| What                                  | Standard route Gnoblin serves                                                                                                                                                                                                                                                                                                                                                                                                   | Used here                                                       |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Commit text to the focused text field | `zwp_input_method_v2` with `zwp_text_input_v3`: `crates/protocols/zwp-input-method-v2/src/lib.rs:41` and `zwp-text-input-v3/src/lib.rs:71`; `crates/gnoblin-wayland/src/lib.rs` ("`zwp_text_input_v3` and `zwp_input_method_v2`": a text input is told it has focus, the input method is told when one is enabled, a `commit_string` reaches the focused text input). Not privileged (`crates/protocols/api/src/access.rs:137`) | **yes**: `bingux-shell-client insert-text`                      |
+| An input method that binds late       | the compositor keeps what a field enabled and replays it to an input method that binds after (`zwp-text-input-v3/src/lib.rs:15`, failure mode 3 at `:28`)                                                                                                                                                                                                                                                                       | what lets the picker close first and the program bind after it  |
+| Key events with a keymap              | `zwp_virtual_keyboard_v1`: `crates/protocols/zwp-virtual-keyboard-v1/src/lib.rs:79`                                                                                                                                                                                                                                                                                                                                             | no: it types keys, and an emoji has none                        |
+| The clipboard                         | `ext-data-control-v1` (`crates/protocols/ext-data-control-v1/src/lib.rs:38`), `wlr-data-control-unstable-v1` (`zwlr-data-control-v1/src/lib.rs:33`), `wl_data_device_manager` (`wl-data-device-manager/src/lib.rs:67`)                                                                                                                                                                                                          | no: the QML copied only with `copyOnSelect`, which nothing sets |
+| The caret's place                     | none: `text_input_v3` tells the compositor the caret rectangle (`set_cursor_rectangle`) but Gnoblin gives a plugin no call that reads it                                                                                                                                                                                                                                                                                        | no: the QML skips it too under the native protocol (`:129-130`) |
 
-**Gnoblin API gap: insert text into the focused client.** What the plugin does with a choice: it puts the emoji first in the recents
-(`recent.json`), emits the plugin event `bingux.emoji.chosen` (one text argument), and follows the QML's failed-insertion path
-(`insertionFailed`, `EmojiPicker.qml:262-277`): the footer shows the reason in the danger colour ("Could not insert: Gnoblin cannot type
-into the focused app yet.") and the picker stays up. The QML's other fallbacks do not apply: copying happens only with `copyOnSelect`, which
-nothing sets, and the "Press Super+. again" notice and the "Emoji inserted" notification belong to a successful two-step insertion. The
-"Could not insert emoji" notification of that path is not sent, because a plugin has no way to send one with the shell's app name yet.
-A plugin or a Gnoblin call that can insert text listens for `bingux.emoji.chosen`. The footer's right side still says "Enter to insert".
+**How a choice is typed.** Choosing closes the card (as the QML hides it) and starts `bingux-shell-client insert-text EMOJI`
+(`shell/tools/client/src/input.rs`; `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`, else `PATH`). The picker had
+the keyboard, so the app that had it before lost its text input; closing gives the keyboard back, the app enables its text field again,
+the compositor activates the input method the program holds, and the program commits the string and the serial and ends. The program
+is a program for the reason the capture tool's is (`capture.md`, "Why a separate program"): a plugin cannot be a Wayland client of its
+own compositor.
+
+**When it cannot.** The program waits three seconds for a text field. With none, or with another input method already bound (IBus,
+fcitx: the compositor gives a seat one, and says `unavailable` to the next), it sends the notification the QML sent
+("Could not insert emoji", with the reason) and exits non-zero. A program that cannot be started is the QML's `insertionFailed` path:
+the card stays up and the footer shows the reason in the danger colour. The choice is in the recents either way and is announced as the
+plugin event `bingux.emoji.chosen`.
 
 ## Corrections to the QML's docs
 
@@ -119,11 +128,11 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 ## Exports and events
 
 `emoji::open`, `emoji::close`, `emoji::status` (JSON; the QML's `emoji status` fields that still mean something, plus the card's rectangle),
-`bingux.emoji.chosen`, and `bingux.panel.opened` / `closed` with `"emoji"`. Another panel opening closes the picker, as `closePanelsExcept` did.
+`bingux.emoji.chosen` (the text, announced as the program starts), and `bingux.panel.opened` / `closed` with `"emoji"`. Another panel opening closes the picker, as `closePanelsExcept` did.
 
 ## Not done
 
-- Insertion, clipboard and caret placement, above.
+- Caret placement, above.
 - The tooltips of the tone button and the categories (`ShellTooltip`): the shell has one tooltip card, in the top bar plugin, and no shared one yet.
 - Cards narrower than 456 px or shorter than 380 px follow the QML's size rule, but the grid's cell size under a narrow card has no test.
 - A recents file written by the QML is not read: its folder name depends on where Quickshell ran.
@@ -132,6 +141,8 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 
 - `src/catalogue.rs`, `src/model.rs`, `src/store.rs`, `src/surface.rs`: the search (the cases of `tests/emoji-search.test.mjs`), the key table above, the files, the position.
 - `tests/contract.rs`: the card against Gnoblin's test compositor: position and size, the keyboard, the motion and its curves, a flat renderer, toggling,
-  a choice kept and announced, Escape in the tone row, no writes while idle.
+  a choice kept, announced and typed and closing the card, a typing program that cannot start, Escape in the tone row, no writes while idle.
+- `shell/tools/client` (`src/input.rs`) and `shell/tools/test-client`: the worker that types and the window with a text field that the session test types into.
 - `crates/ui/src/desktop/tests.rs`: the component at 1x and 2x in both schemes and the flat palette.
-- `tests/desktop/session/test_emoji.py`: the plugin loaded by a headless Gnoblin with real input and screenshots.
+- `tests/desktop/session/test_emoji.py`: the plugin loaded by a headless Gnoblin with real input and screenshots; a choice is typed into the test
+  client's text field twice, and a choice with no field says so in a notification read off the session bus.

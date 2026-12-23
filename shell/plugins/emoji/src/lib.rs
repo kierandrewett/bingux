@@ -21,11 +21,14 @@
 //! | `bingux.panel.opened/closed`  | event out  | `"emoji"` when the card came or went                                              |
 //! | `bingux.panel.opened`         | event in   | another panel opened, so the picker closes                                        |
 //!
-//! # What it does not do
+//! # Inserting the choice
 //!
-//! The QML put the chosen emoji into the focused text field. Gnoblin has no call for that (no text insertion into a client, no
-//! clipboard, no caret position), so the picker keeps the choice in the recents and says it with `bingux.emoji.chosen`, and stops
-//! there. `design/surfaces/emoji.md` lists what the QML needs.
+//! A choice goes into the text field of the app that had the keyboard before the picker: the picker starts
+//! `bingux-shell-client insert-text EMOJI` and closes. The program is an input method (`zwp_input_method_v2`) for as long as it takes:
+//! when the app's text field is enabled again (`zwp_text_input_v3`), the compositor activates it and it commits the text. A plugin
+//! cannot be a Wayland client of its own compositor, which is why it is a program. When no text field takes the text, or another
+//! input method (IBus, fcitx) is running, the program says so in a notification. The program is found by `BINGUX_SHELL_CLIENT`,
+//! else `<prefix>/libexec/bingux/bingux-shell-client` (the block's `prefix`), else on `PATH`. `design/surfaces/emoji.md` says why.
 
 pub mod catalogue;
 pub mod model;
@@ -37,6 +40,7 @@ use std::rc::Rc;
 
 use bingux_shell_host::panels;
 use bingux_shell_host::{Anchor, Band, Outputs, Size, SurfaceSpec};
+use gnoblin::process::Stream;
 use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::catalogue::Catalogue;
@@ -50,13 +54,15 @@ const KEY: &str = "Super+period";
 /// The size of the carrier surface: it draws nothing and takes nothing, so it is as small as a surface can be.
 const CARRIER: u32 = 8;
 
-/// What the picker tells the rest of the shell and the log.
+/// What the picker tells the rest of the shell and the log, and how it types a choice.
 struct Events {
     host: gnoblin::Host,
+    /// The program that types into the focused app.
+    client: String,
 }
 
 impl Outside for Events {
-    fn chosen(&self, emoji: &str) {
+    fn chosen(&self, emoji: &str) -> Result<(), String> {
         if let Err(error) = self
             .host
             .emit_event("bingux.emoji.chosen", &[Val::Text(emoji.to_owned())])
@@ -65,6 +71,16 @@ impl Outside for Events {
                 "emoji: the choice could not be announced: {error}"
             ));
         }
+        self.host
+            .command(&self.client)
+            .args(["insert-text", emoji])
+            .stdout(Stream::Discard)
+            .stderr(Stream::Inherit)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| {
+                format!("Could not insert: the typing program did not start ({error}).")
+            })
     }
 
     fn panel(&self, open: bool) {
@@ -157,7 +173,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             store,
             outputs,
             Box::new(move || caps_handle.caps()),
-            Box::new(Events { host: host.clone() }),
+            Box::new(Events {
+                host: host.clone(),
+                client: bingux_shell_host::install::libexec_program(
+                    "BINGUX_SHELL_CLIENT",
+                    "bingux-shell-client",
+                ),
+            }),
         );
         if let Err(error) = listen(&g, &core) {
             host.log_at(
