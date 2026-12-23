@@ -643,7 +643,10 @@ impl Component for KioskPageStack {
                 ms,
             }
             .into_element()
-            .key(change.leaving.0.clone())
+        });
+        let leaving = leaving.map(|slot| {
+            let key = change.as_ref().map_or_else(String::new, |c| c.leaving.0.clone());
+            rect().key(key).child(slot)
         });
         let current = StackSlot {
             page: self.page.clone(),
@@ -653,8 +656,8 @@ impl Component for KioskPageStack {
             toward: 0.0,
             ms,
         }
-        .into_element()
-        .key(self.key.clone());
+        .into_element();
+        let current = rect().key(self.key.clone()).child(current);
         rect()
             .component("KioskPageStack")
             .width(Size::fill())

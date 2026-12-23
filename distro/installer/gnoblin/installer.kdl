@@ -1,0 +1,40 @@
+// Gnoblin configuration of the Bingux OS live installer session. bingux-live-session starts the compositor with
+//
+//     gnoblin --config /usr/share/bingux/installer/gnoblin.kdl
+//
+// The file replaces installer.lua: the pinned Gnoblin reads only KDL, so the Lua file could not load and the session fell back to
+// the built-in defaults (a black screen with no installer). `gnoblinctl config validate` checks this file.
+//
+// `bingux-statusd` is not started here: the live account's user manager runs it (bingux.target), and a second copy exits on the busy
+// socket, which Gnoblin shows as an error.
+
+// The picture behind the card: the packaged blurred wallpaper under a dark colour, so the first frame is never black. This is
+// Gnoblin's bundled wallpaper plugin (it has no `path`).
+wallpaper {
+    image "/usr/share/backgrounds/bingux-os/default-blur.jpg"
+    colour "#161616"
+}
+
+// The shell's top bar: the clock, the keyboard layout and the controls pill.
+top-bar {
+    path "/usr/lib/bingux/plugins/libbingux_shell_top_bar.so"
+    prefix "/usr"
+}
+
+// The wizard. `socket` is the daemon's socket; `bar-height` the room the bar takes, which the card sits that much lower than the
+// middle by.
+installer {
+    path "/usr/lib/bingux/plugins/libbingux_shell_installer.so"
+    socket "/run/bingux-installer.sock"
+    bar-height 32
+}
+
+// Gnoblin's bundled plugins that would answer the same keys or draw over the card.
+overview false
+launcher false
+lock-screen false
+notification-toasts false
+window-switcher false
+window-frames false
+window-menu false
+alerts false

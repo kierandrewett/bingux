@@ -938,7 +938,7 @@ impl Component for KioskLog {
             self.lines.clone(),
             move |item, lines: &Rc<Vec<String>>| {
                 let line = lines.get(item.index).cloned().unwrap_or_default();
-                LogRow { line, px }.into_element().key(item.index)
+                rect().key(item.index).child(LogRow { line, px }).into_element()
             },
             scroll,
         )
