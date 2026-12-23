@@ -407,6 +407,12 @@ impl Tool {
         }
     }
 
+    /// Whether Return is the shutter's: the toolbar page is up and no press is held on the region (`CaptureTool.qml:711`). Elsewhere
+    /// it is the focused control's.
+    pub fn return_takes(&self) -> bool {
+        self.panel == Panel::Toolbar && !self.dragging()
+    }
+
     /// The shutter or Return (`take`): what to capture, when a capture can be made now. It is `None` while the recorder is not ready,
     /// a capture is under way, the settings page is up or a press is held on the region.
     pub fn take(&mut self) -> Option<TakeRequest> {

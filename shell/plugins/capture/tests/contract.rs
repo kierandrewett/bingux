@@ -19,7 +19,9 @@ use bingux_shell_capture::surface::{BUSY, Carrier, Core, NO_CHANGE, NO_WINDOW, O
 use bingux_shell_capture::tool::{TakeRequest, Tool, Window};
 use bingux_shell_capture::worker::{Event, Found, Frozen, Job, Worker};
 use bingux_shell_host::stage::Stage;
-use bingux_shell_host::{Anchor, Band, Caps, Nid, OutputInfo, Outputs, Size, SurfaceSpec};
+use bingux_shell_host::{
+    Anchor, Band, Caps, Modifiers, Nid, OutputInfo, Outputs, Size, SurfaceSpec,
+};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{GPU_KINDS, Rig, SOFTWARE_KINDS};
 
@@ -1223,4 +1225,45 @@ fn show_leaves_out_what_is_empty_and_refuses_what_is_not_a_choice() {
         Ok(())
     );
     assert_eq!(status(&s)["target"], "screen");
+}
+
+#[test]
+fn return_is_the_shutters_on_the_toolbar_and_the_focused_controls_on_the_settings_page() {
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    s.core.set_settings(true);
+    s.rig.advance(Duration::from_millis(400));
+    let keys = Modifiers::default();
+    assert!(
+        !s.core.key("Return", &keys, false),
+        "the settings page leaves Return to the button, switch or row that has the keyboard"
+    );
+    assert!(!s.core.key("KP_Enter", &keys, false));
+    assert!(s.script.borrow().started.is_empty());
+    assert!(s.core.is_open(), "and nothing was taken");
+    s.core.set_settings(false);
+    s.rig.advance(Duration::from_millis(400));
+    assert!(
+        s.core.key("Return", &keys, false),
+        "the toolbar's Return is the shutter's"
+    );
+    assert_eq!(s.script.borrow().started.len(), 1);
+}
+
+#[test]
+fn return_is_not_the_shutters_while_a_press_is_held_on_the_region() {
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    let selector = cards(&s.rig)[0];
+    press(&s.rig, selector, 100.0, 100.0);
+    s.rig.turn();
+    assert!(status(&s)["dragging"].as_bool().unwrap());
+    assert!(
+        !s.core.key("Return", &Modifiers::default(), false),
+        "`!root.regionDragging`"
+    );
+    release(&s.rig, selector, 100.0, 100.0);
+    s.rig.turn();
 }

@@ -1596,7 +1596,12 @@ impl Core {
                 }
                 true
             }
+            // The QML's shortcut is `enabled: root.opened && overlay.active && !root.optionsOpen && !root.regionDragging`
+            // (`CaptureTool.qml:711`): on the settings page Return belongs to the focused button, switch or row.
             "Return" | "KP_Enter" => {
+                if !self.tool.borrow().return_takes() {
+                    return false;
+                }
                 if !repeat {
                     self.take();
                 }
