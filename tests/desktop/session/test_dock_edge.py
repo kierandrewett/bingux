@@ -306,7 +306,10 @@ def test_the_osd_search_and_the_cards_keep_clear_of_the_dock_as_its_edge_moves(s
     )
     for index in range(40):
         notify(session, f"Note {index}", "Files")
-    time.sleep(1.0)
+    time.sleep(1.5)
+    # The toasts are up for a moment (every card is measured against a screen with none of them).
+    toasts = (width - 440, 0, width, height - 110)
+    session.wait_until(lambda: session.capture().is_blank(toasts, spread=3), 60, "the toasts to go", interval=1.0)
 
     def measure(top: float, visible: bool = True) -> dict:
         """Where each card is with the dock's edge at `top`."""

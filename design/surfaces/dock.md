@@ -224,7 +224,13 @@ Each is a decision or a gap; none is hidden.
 - Steam games (`steam-games.py`, `SteamApplications.js`): not ported.
 - Audio badges need `bingux-audio-meter` (or `BINGUX_AUDIO_METER`) and notification badges the notifications plugin; a session
   without them shows no such badge.
-- The activation token a click passes to the launcher (`LaunchActivation`) is not requested.
+- The activation token a click passes to the launcher (`LaunchActivation`, `Dock.qml:1583`, `--activation-token=`) is not requested:
+  Gnoblin's SDK has no way for a plugin to ask for one. `launches` tokens are the caller's own keys, `spawn` mints none, and
+  `gnoblin-services-impl/DESIGN.md` ("Activation tokens") says a plugin cannot mint an `xdg_activation_v1` token the compositor accepts
+  and that "none exists" is the privileged channel needed. What is missing is a plugin-host call that returns a token naming the input
+  event a node was pressed with (`Host::activation_token(app_id)`, refused without recent input), or a `spawn` option that sets
+  `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID` itself. The launcher starts with no token, as the QML does for an IPC launch. The exact
+  request is in the gap list (`launch-activation.md`).
 - The icon's drop shadow, the cut-out round a badge and the greyscale of a failed launch's icon are GPU effects of the QML
   that bingux-ui has no equivalent of yet.
 - A player card's play button and seek bar, and the audio badge and pin preview of a tile, are in the colour of the application's
