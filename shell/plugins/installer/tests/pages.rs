@@ -107,3 +107,39 @@ fn the_summary_pins_its_consent_row_at_the_foot_of_the_body() {
         consent[0].rect
     );
 }
+
+/// The time zone page's map is rasterised on a worker: the page's first turn costs about what a page without a picture costs.
+#[test]
+fn the_map_is_rasterised_off_the_plugin_thread() {
+    fn first_turn(page: Page) -> Duration {
+        let metrics = KioskMetrics::wide(DISPLAY, BAR);
+        let mut wizard = Wizard::new();
+        wizard.page = page;
+        let view = Shared::new(View {
+            serial: 0,
+            wizard: std::rc::Rc::new(wizard),
+            metrics,
+            flat: true,
+        });
+        let bus = Bus::default();
+        let begun = std::time::Instant::now();
+        let mut tree = EmbedRoot::new(
+            move || root(view.clone(), bus.clone()),
+            metrics.frame(),
+            1.0,
+            Appearance::default(),
+        );
+        tree.tick(std::time::Instant::now());
+        let took = begun.elapsed();
+        tree.settle(Duration::from_millis(800));
+        took
+    }
+    // The quickest of three, so that one turn that lost its core does not decide it.
+    let zone = (0..3).map(|_| first_turn(Page::Timezone)).min().unwrap();
+    let plain = (0..3).map(|_| first_turn(Page::Hostname)).min().unwrap();
+    eprintln!("first turn: time zone page {zone:?}, hostname page {plain:?}");
+    assert!(
+        zone < plain + Duration::from_millis(20),
+        "the time zone page's first turn took {zone:?}, a page without a picture {plain:?}"
+    );
+}

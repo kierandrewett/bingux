@@ -185,7 +185,10 @@ impl Component for ZonePage {
                     .child(
                         SvgViewer::new(ImageSource::from((MAP_SVG.as_ptr() as usize, MAP_SVG)))
                             .width(Size::px(map_width))
-                            .height(Size::px(map_height)),
+                            .height(Size::px(map_height))
+                            // 62 KB of paths: rasterised on a worker, so the page's first turn does not wait for it.
+                            .async_rasterization(true)
+                            .show_loader(false),
                     ),
             )
             .children(dots)
