@@ -326,10 +326,20 @@ fn watch_workspace(
     let tools = Rc::clone(tools);
     let named = workspace.clone();
     workspace
-        .on_shown(move |_, _output| {
+        .on_shown(move |g, output| {
             let (Ok(id), Ok(index), Ok(name)) = (named.id(), named.index(), named.name()) else {
+                g.host().log_at(
+                    LogLevel::Warn,
+                    "window-tools: a shown workspace's id, index or name could not be read",
+                );
                 return;
             };
+            g.host().log_at(
+                LogLevel::Info,
+                &format!(
+                    "window-tools: workspace {id} ({name}) shown on output {output}, index {index}"
+                ),
+            );
             tools.workspace_changed(workspace::Workspace {
                 id,
                 number: u32::try_from(index).map_or(0, |index| index + 1),
