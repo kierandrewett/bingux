@@ -628,13 +628,13 @@ see [package management](package-management.md#after-installing)). A line of you
 
 The file holds:
 
-| Part                                   | What it does                                                                                                                                                                             |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One block for each shell plugin        | `wallpaper`, `bingux-notifications`, `top-bar`, `dock`, `osd`, `switcher`, `window-tools` and `search`, each with its installed `path` and its own settings written with their defaults. |
-| The bundled plugins the shell replaces | `window-switcher`, `window-menu`, `alerts`, `notification-toasts`, `overview`, `launcher` and `lock-screen` are `false`, each with the surface that replaces it beside it.               |
-| `safe-areas true` and `window-state`   | Windows stay clear of the bar; new windows may take the focus (wl-copy needs it) and a drop at a screen edge tiles.                                                                      |
-| `autostart`                            | `bingux-statusd` and `bingux-searchd`, the programs that stay programs. A session with `bingux.target` enabled leaves them to their systemd units; any other starts them itself.         |
-| `idle` and the `bingux-lock` shortcut  | Super+L, logind's lock request and the lock before sleep start `bingux-lock` (or ask bsm), as `docs/locking.md` says.                                                                    |
+| Part                                   | What it does                                                                                                                                                                                                                                                             |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| One block for each shell plugin        | `wallpaper`, `bingux-notifications`, `top-bar`, `control-centre`, `dock`, `osd`, `switcher`, `bingux-capture`, `emoji`, `window-tools`, `bingux-window-frames`, `search` and `sidebar`, each with its installed `path` and its own settings written with their defaults. |
+| The bundled plugins the shell replaces | `window-switcher`, `window-frames`, `window-menu`, `alerts`, `notification-toasts`, `overview`, `launcher` and `lock-screen` are `false`, each with the surface that replaces it beside it.                                                                              |
+| `safe-areas true` and `window-state`   | Windows stay clear of the bar; new windows may take the focus (wl-copy needs it) and a drop at a screen edge tiles.                                                                                                                                                      |
+| `autostart`                            | `bingux-statusd` and `bingux-searchd`, the programs that stay programs. A session with `bingux.target` enabled leaves them to their systemd units; any other starts them itself.                                                                                         |
+| `idle` and the `bingux-lock` shortcut  | Super+L, logind's lock request and the lock before sleep start `bingux-lock` (or ask bsm), as `docs/locking.md` says.                                                                                                                                                    |
 
 Gnoblin loads plugins in the order their blocks are written, and a plugin that reads another's export when it starts comes after
 it: the notifications plugin is before the top bar. To change a setting, write the block again after the include in your own
@@ -646,8 +646,8 @@ A plugin that merges later gets its block in the same change: the `path` the ins
 they and the file disagree), its settings with their defaults, and a `false` line for the bundled plugin it replaces.
 
 `gnoblinctl config validate` checks the file, and `gnoblinctl plugin list` shows each plugin's state, its library and the reason
-one did not start. Surfaces that are still Quickshell programs (the Control Centre, the sidebar, capture and the emoji
-picker) have no block yet, and the session file does not start them.
+one did not start. The Control Centre, the sidebar, capture and the emoji picker are plugins with blocks like the others, and the session
+file starts no Quickshell program for any of them.
 
 ### Programs the plugins start
 
@@ -663,7 +663,7 @@ top-bar {
 }
 ```
 
-`wallpaper`, `top-bar`, `switcher`, `window-tools` and `search` have it. One function reads it for every plugin
+`wallpaper`, `top-bar`, `dock`, `switcher`, `window-tools` and `search` have it. One function reads it for every plugin
 (`bingux_shell_host::install`, called by `start` and by a plugin's `run` before it makes anything that starts a program), for a
 system prefix, `/opt/bingux` and a user prefix alike:
 
