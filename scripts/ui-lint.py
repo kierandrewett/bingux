@@ -143,6 +143,7 @@ SKIP_FILES = {
     # The desktop pixel tests read the raw numbers of the shell's `Theme.qml` back from the
     # rendered frame, which is what they check the tokens against.
     ROOT / "crates/ui/src/desktop/tests.rs",
+    ROOT / "crates/ui/src/desktop/greeter_tests.rs",
     # Test fixtures that measure exact geometry or paint raw probe colours:
     # RTL mirror probes, a bright-red dialog under a menu, a blue test PNG.
     ROOT / "crates/ui/src/controls/hit_area_tests.rs",
@@ -352,6 +353,7 @@ BLOCKING_ALLOWED: dict[str, str] = {
     "crates/ui/src/runtime.rs": "the guarded wrappers themselves",
     "crates/ui/src/embed/mod.rs": "`EmbedRoot::settle` waits for work on the host's start-up thread before the first frame; it is documented as a start-up call, never made in a frame",
     "crates/ui/src/embed/tests.rs": "test: paces the frames of a headless root, no window thread",
+    "crates/ui/src/output_client.rs": "the event loop of the lock and layer-shell clients, which has no UI thread: the frames a test build writes to a directory (`FrameDump`, only when the test environment names one) are written where the buffer is attached",
     "crates/ui/src/shell/window_chrome_tests.rs": "test: paces the frames of a headless root and waits out the double-click interval, no window thread",
     "crates/ui/src/session_lock.rs": "the lock client's own event loop, which has no UI thread: the frames a test build writes to a directory (`FrameDump`, only when the test environment names one) are written where the buffer is attached",
     "crates/ui/src/terminal/tests.rs": "test (cfg(test)): waits for the threads of a real pseudo-terminal and for an embed root on a thread of its own; no window thread",
@@ -605,6 +607,7 @@ RAW_PRESS_ALLOWED = {
     "crates/ui/src/desktop/notification.rs": "the notification card, its close button and its group toggle: the card carries the swipe-to-dismiss and the hover that shows the close button, and the two buttons are the shell's own hover and pressed fills over a card, which no library button draws",
     "crates/ui/src/desktop/search_preview.rs": "the launcher preview's toolbar buttons (a flat 28 px button that scales as it is pressed, with a glyph or a percentage and a turn) and its database table picker (a field-shaped button with the shell's elevated fill and outline): neither is a library button's shape",
     "crates/ui/src/desktop/tabs.rs": "a tab of the desktop's page tab strip: a selectable item with the shell's hover face and a sliding underline, as controls/tabs.rs is for the app's tab; no library button draws it",
+    "crates/ui/src/desktop/greeter.rs": "the login screen's own controls: the frosted pill buttons, the handle of the locked screen, the account rows and the power panel's rows answer on white ink over an arbitrary wallpaper, with translucent white hover, pressed and ring layers (`AuthButton.qml`, `AccountPicker.qml`, `BsmPowerMenu.qml`), which no library button draws",
     "crates/ui/src/desktop/menu/view.rs": "the shell's menu rows, its Back button and the buttons on a window row: the list's hover and pressed fills, the dock's ring and a button's lighter pressed fill, which no library row or button draws",
     "crates/ui/src/controls/checkbox.rs": "the checkbox",
     "crates/ui/src/controls/stepper.rs": "the stepper's halves",

@@ -21,6 +21,9 @@ use crate::surface::over;
 use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
 use crate::typography::TextStyle;
 
+#[path = "greeter_tests.rs"]
+mod greeter_tests;
+
 /// The room a specimen has round it on the stage: `stage`'s default margin, `S4`.
 const M: f32 = 16.0;
 

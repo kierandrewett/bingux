@@ -273,6 +273,12 @@ ALLOWED: list[dict] = [
     },
     {
         "rule": "title-case",
+        "capture": r"demos/desktop\.rs",
+        "where": r"Back to Alex Morgan",
+        "why": "A specimen of the login screen's corner button, which names the account that owns the locked session: a person's name keeps its capitals.",
+    },
+    {
+        "rule": "title-case",
         "capture": r"files/view\.rs",
         "where": r"Ctrl\+Plus, Ctrl\+Minus, Ctrl\+0",
         "why": "Key names in a key hint: Plus and Minus are the names of the two keys, spelled as the shortcut parser spells them.",
