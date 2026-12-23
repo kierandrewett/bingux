@@ -413,7 +413,7 @@ def field(session: Session, caption: str, text: str, below: int = 36, box=CARD) 
     session.wait_until(found, 10, f"the caption {caption!r}", interval=0.4)
     x0, _, x1, y1 = spot[-1]
     session.click(x0 + 60, y1 + below)
-    session.type(text)
+    select_all_and_type(session, text)
 
 
 def go_on(session: Session) -> None:
