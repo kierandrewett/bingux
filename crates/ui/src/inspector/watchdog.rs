@@ -64,7 +64,11 @@ static CONFIG: LazyLock<Option<Config>> = LazyLock::new(|| {
     if value.is_empty() || value == "0" {
         return None;
     }
-    let ms = value.parse::<u64>().ok().filter(|ms| *ms > 1).unwrap_or(DEFAULT_THRESHOLD_MS);
+    let ms = value
+        .parse::<u64>()
+        .ok()
+        .filter(|ms| *ms > 1)
+        .unwrap_or(DEFAULT_THRESHOLD_MS);
     Some(Config {
         threshold: Duration::from_millis(ms),
         log: std::env::var_os("BINGUX_UI_WATCHDOG_LOG").map(Into::into),
@@ -90,7 +94,9 @@ pub fn worst() -> Vec<Stretch> {
 /// Start the monitor on the first plugin event, which arrives on the UI thread.
 pub fn on_event(_event: &PluginEvent<'_>) {
     static START: Once = Once::new();
-    let Some(config) = CONFIG.as_ref() else { return };
+    let Some(config) = CONFIG.as_ref() else {
+        return;
+    };
     BEATS.fetch_add(1, Ordering::Relaxed);
     START.call_once(|| {
         // SAFETY: SYS_gettid takes no arguments.
@@ -167,7 +173,10 @@ fn capture(tid: c_int) -> Vec<usize> {
         std::thread::sleep(Duration::from_micros(200));
     }
     let depth = DEPTH.load(Ordering::Relaxed).min(MAX_DEPTH);
-    STACK[..depth].iter().map(|slot| slot.load(Ordering::Relaxed)).collect()
+    STACK[..depth]
+        .iter()
+        .map(|slot| slot.load(Ordering::Relaxed))
+        .collect()
 }
 
 fn emit(config: &Config, text: &str) {
@@ -211,7 +220,9 @@ fn queue_wait_ns(tid: c_int) -> Option<u64> {
 /// that wait is the machine's, not the app's, and a stretch of work that takes
 /// 5 ms of CPU must not read as 100 ms. Time in a blocking call counts in full.
 fn active_ms(since: Instant, wait_at_start: u64, tid: c_int) -> u64 {
-    let waited = queue_wait_ns(tid).unwrap_or(wait_at_start).saturating_sub(wait_at_start);
+    let waited = queue_wait_ns(tid)
+        .unwrap_or(wait_at_start)
+        .saturating_sub(wait_at_start);
     let total = since.elapsed().as_nanos() as u64;
     total.saturating_sub(waited) / 1_000_000
 }
@@ -236,9 +247,16 @@ fn monitor(tid: c_int, config: &'static Config) {
             if let Some(since) = busy_since.take() {
                 let ms = active_ms(since, wait_at_start, tid);
                 if reported > 0 {
-                    emit(config, &format!("[watchdog] UI thread {kind} {ms} ms in {place} (total)"));
+                    emit(
+                        config,
+                        &format!("[watchdog] UI thread {kind} {ms} ms in {place} (total)"),
+                    );
                     if let Ok(mut list) = WORST.lock() {
-                        list.push(Stretch { ms, kind, place: place.clone() });
+                        list.push(Stretch {
+                            ms,
+                            kind,
+                            place: place.clone(),
+                        });
                         list.sort_by(|a, b| b.ms.cmp(&a.ms));
                         list.truncate(16);
                     }
@@ -262,7 +280,9 @@ fn monitor(tid: c_int, config: &'static Config) {
             }
             let names: Vec<Box<str>> = pcs.iter().map(|pc| symbols.name(*pc)).collect();
             let drawing = names.iter().any(|name| {
-                name.contains("flush_submit") || name.contains("GrDrawingManager") || name.contains("::present")
+                name.contains("flush_submit")
+                    || name.contains("GrDrawingManager")
+                    || name.contains("::present")
             });
             kind = if drawing { "slow frame" } else { "blocked" };
             place = place_of(&names);

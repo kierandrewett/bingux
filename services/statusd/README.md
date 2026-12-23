@@ -10,12 +10,49 @@ and bounded JSON snapshots to identify applications and input devices.
 Sink monitors, peak meters and corked streams do not count as microphone
 captures. Muted capture streams remain listed with `muted: true`.
 
-It also follows the default output and input for the shell's volume and
-microphone OSD. A record goes to `osd-v2.sock` when the level or mute state of
-the same default device changes. The protocol is in
-[docs/desktop-shell.md](../../docs/desktop-shell.md#osd-socket-protocol-v2).
+It also follows the default output and input for the volume and microphone card
+of the lock screen. A record goes to `osd-v2.sock` when the level or mute state
+of the same default device changes, one for each output Gnoblin lists
+(`gnoblinctl --json output list`, read when the change happens). The protocol is
+in [docs/desktop-shell.md](../../docs/desktop-shell.md#osd-socket-protocol-v2).
+The desktop's own card is the `osd` plugin, which reads Gnoblin's audio service
+and never this socket.
 
-The capture fields supplement the compositor's privacy booleans:
+The daemon also answers the session's lock requests: it follows
+`gnoblinctl --json session watch` and starts `bingux-lock.service` on the
+session object's `lock_requested` and `before_sleep` signals.
+
+## What the daemon takes from Gnoblin
+
+Gnoblin 0.2 serves no `compositor-v1.sock`, the control socket of Gnoblin 0.1
+that the daemon used to subscribe to for input sources, privacy state, monitors,
+OSD requests and tablet-pad help requests. A plugin reads the same things
+natively, from the `gnoblin` crate's services and tree, and a client reads what
+it can from `gnoblinctl`. This is where every piece of Gnoblin-derived data
+went, who reads it on 0.2, and where it comes from there:
+
+| Data                                      | Was                                                    | Consumers on 0.2                                                                                     | Source on 0.2                                                                                                            |
+| ----------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| CPU, memory, network, hardware, processes | the metrics record, from `/proc` and `/sys`            | the `top-bar` plugin (readout, metrics popup)                                                        | the daemon, unchanged: no Gnoblin data                                                                                   |
+| Input sources and the current one         | `inputSources`, `currentInputSource`                   | the `top-bar` selector; the lock client's selector (`shell/lock/src/layouts.rs`)                     | none in the pinned SDK: the selector is not drawn, the lock client's never appears (gap in `design/surfaces/top-bar.md`) |
+| Privacy: camera, microphone               | `privacyAvailable`, `microphone*`                      | the `top-bar` plugin                                                                                 | the plugin itself: Gnoblin's `Privacy` and `Audio` services (`shell/plugins/top-bar/src/sources.rs`)                     |
+| Privacy: screen sharing, location         | `screenSharing*`, `locationInUse`                      | none                                                                                                 | none in the pinned SDK (gap in `design/surfaces/top-bar.md`)                                                             |
+| Microphone captures                       | `microphoneCaptures`                                   | none on 0.2 (the bar lists them from `Audio` streams); `PrivacyState.qml`                            | the daemon's `pactl`, not Gnoblin; stays until the QML that reads it goes                                                |
+| Volume and microphone feedback            | `osd-v2.sock`, from `pactl`                            | the lock client's card (`shell/lock/src/osd.rs`)                                                     | the daemon's `pactl`; the outputs it names come from `gnoblinctl --json output list`                                     |
+| Volume and microphone feedback, desktop   | the same records                                       | none: the `osd` plugin reads Gnoblin's `Audio` service (`shell/plugins/osd/src/service.rs`)          | the plugin itself                                                                                                        |
+| OSD requests of the compositor            | `gnoblin.osd.requested` on `osd-v2.sock`               | none                                                                                                 | none: Gnoblin 0.2 raises no such request (gap in `design/surfaces/osd.md`)                                               |
+| Monitors                                  | the `monitors` snapshot, for OSD targets               | the daemon, to name the outputs of a feedback record                                                 | `gnoblinctl --json output list`                                                                                          |
+| Tablet-pad help requests                  | `gnoblin.input.pad-help-requested`, `pad-help-v1.sock` | `PadHelpState.qml` and `PadHelpSurface.qml`, which run only in the Quickshell session of Gnoblin 0.1 | none: Gnoblin 0.2 has no pad-help request (gap in `design/surfaces/window-tools.md`)                                     |
+| Lock and sleep requests                   | `gnoblinctl --json session watch`                      | the daemon, to start `bingux-lock.service`                                                           | the session object's signals, as before                                                                                  |
+
+The daemon no longer opens `pad-help-v1.sock`, and `metrics-v1.sock` no longer
+carries `desktopStateAvailable`, `inputSources`, `currentInputSource` or any
+privacy field. The Quickshell QML that reads them (`Metrics.qml`,
+`PrivacyState.qml`, `PrivacyIndicators.qml`, `InputSourceSelector.qml`,
+`PadHelpState.qml`) treats their absence as "not available", as it does for an
+older daemon, and goes with the QML shell.
+
+The capture fields supplement the privacy state a client reads elsewhere:
 
 | Field                         | Type                     | Meaning                                                                                |
 | ----------------------------- | ------------------------ | -------------------------------------------------------------------------------------- |

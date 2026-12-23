@@ -570,6 +570,9 @@ struct PopupInfo {
 /// Decorates the content of a popup before the host takes it.
 type Wrap = Box<dyn Fn(Box<dyn Content>) -> Box<dyn Content>>;
 
+/// A popup of a backend as `dismiss_all` takes it: its token, its id and the opener's callback.
+type Opened = (Token, PopupId, Rc<dyn Fn(PopupEvent)>);
+
 /// The root of a popup that closed, with when it did.
 struct Kept {
     root: EmbedRoot,
@@ -689,7 +692,7 @@ impl EmbedPopups {
     /// Puts away every popup of this backend as an outside click does: each opener is told it was dismissed, then the card goes
     /// (it fades as it does for any close). For a panel that opens elsewhere in the shell.
     pub fn dismiss_all(&self) {
-        let mine: Vec<(Token, PopupId, Rc<dyn Fn(PopupEvent)>)> = self
+        let mine: Vec<Opened> = self
             .inner
             .popups
             .borrow()

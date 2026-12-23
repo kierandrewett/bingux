@@ -4,7 +4,8 @@ import pytest
 
 from bxdesktop.imaging import centre, ocr_available
 
-pytestmark = pytest.mark.needs_gnoblin
+# needs_quickshell: it opens Settings in the QML desktop and reads its dock through the QML IPC. The page checks are the app's (tests/desktop/apps).
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_quickshell]
 
 # The machine's network, modems, displays and input devices are replaced by fixed data,
 # as the snapshot probes in scripts/ do, so the page says the same thing everywhere.

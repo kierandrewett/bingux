@@ -315,6 +315,7 @@ impl Component for Row {
                     .padding(Gaps::new(12.0, 0.0, 12.0, 0.0))
                     .child(
                         DESK_TEXT
+                            .line_spacing(1.2)
                             .paragraph(&tokens, self.task.text.clone())
                             .color(text_colour),
                     ),

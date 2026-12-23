@@ -49,10 +49,9 @@ const INERT: u32 = 128;
 const CLIP: u32 = 256;
 
 fn border_box(node: &Node) -> [f32; 4] {
-    node.used
-        .border
-        .or(node.area)
-        .map_or([0.0; 4], |area| [area.min_x(), area.min_y(), area.width(), area.height()])
+    node.used.border.or(node.area).map_or([0.0; 4], |area| {
+        [area.min_x(), area.min_y(), area.width(), area.height()]
+    })
 }
 
 fn is_visible(node: &Node) -> bool {
@@ -114,7 +113,12 @@ pub(crate) fn probe(tree: &Tree, capture: &str) -> Value {
             .parent
             .and_then(|id| positions.get(&id))
             .map_or(1.0, |parent| opacity[*parent]);
-        opacity[at] = above * node.props.as_ref().and_then(|props| props.opacity).unwrap_or(1.0);
+        opacity[at] = above
+            * node
+                .props
+                .as_ref()
+                .and_then(|props| props.opacity)
+                .unwrap_or(1.0);
         let parent = node.parent.and_then(|id| positions.get(&id).copied());
         let area = border_box(node);
         let is_text = matches!(node.kind, Kind::Label | Kind::Paragraph) && node.text.is_some();
@@ -246,17 +250,18 @@ fn card_of<'a>(tree: &'a Tree, node: &'a Node) -> &'a Node {
     let mut best: Option<&Node> = None;
     let mut up = node.parent;
     for _ in 0..10 {
-        let Some(parent) = up.and_then(|id| tree.node(id)) else { break };
+        let Some(parent) = up.and_then(|id| tree.node(id)) else {
+            break;
+        };
         let box4 = border_box(parent);
         let holds = box4[0] <= area[0] + 1.0
             && box4[1] <= area[1] + 1.0
             && box4[0] + box4[2] >= area[0] + area[2] - 1.0
             && box4[1] + box4[3] >= area[1] + area[3] - 1.0;
         let smaller = box4[2] < window[0] - 2.0 || box4[3] < window[1] - 2.0;
-        let rounded = parent
-            .props
-            .as_ref()
-            .is_some_and(|props| props.corner_radii.iter().any(|radius| *radius > 0.0) || !props.borders.is_empty());
+        let rounded = parent.props.as_ref().is_some_and(|props| {
+            props.corner_radii.iter().any(|radius| *radius > 0.0) || !props.borders.is_empty()
+        });
         if paints(parent) && holds && smaller && rounded {
             best = Some(parent);
         }
@@ -275,7 +280,9 @@ fn card_of<'a>(tree: &'a Tree, node: &'a Node) -> &'a Node {
         let mut next = Vec::new();
         for parent in queue {
             for id in &parent.children {
-                let Some(child) = tree.node(*id) else { continue };
+                let Some(child) = tree.node(*id) else {
+                    continue;
+                };
                 let box4 = border_box(child);
                 let same = (0..4).all(|i| (box4[i] - area[i]).abs() <= 1.5);
                 if same && paints(child) {
@@ -356,7 +363,11 @@ impl Snapshot {
         let scale = crate::snapshot::scale_factor() as f32;
         let tree = Tree::capture_headless(self.runner(), scale);
         let line = probe(&tree, &shot.to_string_lossy());
-        if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        if let Ok(mut out) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+        {
             let _ = writeln!(out, "{line}");
         }
     }

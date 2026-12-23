@@ -245,9 +245,7 @@ check: doctor-build native daemons
 	$(CARGO) test --locked --manifest-path services/portal/Cargo.toml --target-dir $(CARGO_TARGET)
 	python3 tests/shortcut-reload.py
 	python3 tests/gnoblin-menu-focus.py
-	BINGUX_STATUSD_BIN=$(CARGO_TARGET)/release/bingux-statusd python3 tests/osd-event-bridge.py
 	BINGUX_STATUSD_BIN=$(CARGO_TARGET)/release/bingux-statusd python3 tests/audio-osd-feedback.py
-	BINGUX_STATUSD_BIN=$(CARGO_TARGET)/release/bingux-statusd python3 tests/pad-help-event-bridge.py
 	python3 tests/bsm-greeter-progress.test.py
 	python3 tests/bsm-lock-binding.py
 	$(MAKE) check-session

@@ -8,7 +8,13 @@ The window menu, the not-responding dialog, the display labels and the first-log
 
 - **Snap assist** (`SnapAssist.qml`) needs window-drag events (start, update, end, with the pointer and modifiers) and a way to
   offer snap targets. The SDK has neither.
-- **Pad help** (`PadHelpSurface.qml`) needs a tablet-pad help request from the compositor. The SDK has none.
+- **Pad help** (`PadHelpSurface.qml`) needs the request that a tablet pad's `help` button makes. Gnoblin's configuration has the
+  action (`pad-button N { action "help" }`, "Ask the plugin to show pad help"), but no hook, event or signal of the SDK carries it
+  to a plugin, and the DRM backend announces no pad at all (the toolkit's libinput source drops a pad's events). The request the
+  QML card drew was Gnoblin 0.1's `gnoblin.input.pad-help-requested`, which `bingux-statusd` forwarded and no longer does. What a
+  plugin needs: an event (or a signal of the `seat`) naming the pad device (id, name, type), the output the pointer is on, its
+  buttons with the actions the configuration gives them, its mode groups and its rings, strips and dials. That is new public
+  API, so it is Gnoblin's owner's decision; the card waits for it.
 - **"Always on Visible Workspace"** in the window menu needs a per-window sticky flag. The SDK has none, so the row is left out.
 - The capability flags the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`) are not in the tree:
   every row is as if the window allows it.

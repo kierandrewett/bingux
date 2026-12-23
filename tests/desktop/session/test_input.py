@@ -2,7 +2,9 @@
 
 import pytest
 
-pytestmark = pytest.mark.needs_gnoblin
+# needs_quickshell: the desktop here is the QML shell. Only the last test is about the QML (its search panel IPC); the other two prove the
+# harness's input and can move to the plugins desktop.
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_quickshell]
 
 
 def window(desktop, window_id):

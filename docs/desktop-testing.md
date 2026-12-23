@@ -102,7 +102,7 @@ Two desktops can run on it:
 
 `session/test_installed_session.py` starts Gnoblin on the `config.kdl` and `conf.d/bingux.kdl` that `scripts/install-shell.py --user`
 wrote into a scratch config directory, with the plugin libraries from the scratch prefix, and drives every surface with real input
-(the header of the file says how to run it: `BINGUX_INSTALLED_PREFIX`, `BINGUX_INSTALLED_CONFIG`, `BINGUX_TEST_PREFIX`). It is the
+(the header of the file says how to run it: `BINGUX_INSTALLED_PREFIX`, `BINGUX_INSTALLED_CONFIG`, `BINGUX_TEST_PREFIX`, and `-m needs_installed_prefix`, since the default run leaves it out). It is the
 test of the file a machine runs, as the other session tests are of one plugin each.
 
 Input is `wtype` for keys (`zwp_virtual_keyboard_v1`) and a virtual pointer (`zwlr_virtual_pointer_v1`,
@@ -123,8 +123,8 @@ and input for a native plugin. It is tested in three tiers (design/shell.md, "Te
 Plugins are native libraries (`libbingux_shell_<surface>.so`, built as `cdylib`) that record `NEEDED libgnoblin-core.so.1` and
 `libgnoblin-std.so.1`: `shell-session.sh` points the link at the Gnoblin prefix (`GNOBLIN_CORE_LIB_DIR`, `GNOBLIN_STD_LIB_DIR`,
 `GNOBLIN_SERVICES_LIB_DIR`) and puts `$GNOBLIN_PREFIX/lib` on `LD_LIBRARY_PATH`. Run `cargo test` the same way, with those
-variables set, or the test binaries cannot start. The default list of suites is hello, wallpaper, OSD, notifications, switcher,
-window tools, appearance and teardown.
+variables set, or the test binaries cannot start. The default run is every `session/test_*.py` that is not marked for another stack: a file added to `session/` is in
+it with no list to edit. The files that need another stack are marked and left out ("Layout and markers").
 
 Tier 3 on a machine with the tools (a Gnoblin install, Rust, bubblewrap, nsenter, dbus-daemon, grim, wtype, foot, a C
 compiler with wayland-scanner, pytest, Pillow and numpy) is that one command. From another machine, into a proxbox box
@@ -428,18 +428,40 @@ tests/desktop/
                         hostguard.py, keysyms.py, legacy.py
   fast/                 tests of the harness itself        marker: fast
   apps/                 headless app probes                markers: fast, app, slow
-  session/              the isolated desktop               marker: needs_gnoblin
+  session/              the isolated desktop               markers: needs_gnoblin, and one for the stack it needs
   legacy.toml           where every older script goes (see below)
   conftest.py  pytest.ini
 ```
 
-| Marker           | Meaning                                                                                |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| `fast`           | No compositor and no built Bingux program. Runs anywhere with Python, Pillow and numpy |
-| `app`            | Runs a built Bingux app in its headless `--snapshot` mode. Needs the Rust binary       |
-| `needs_gnoblin`  | Starts the isolated desktop                                                            |
-| `needs_hardware` | Can only be verified on a real machine; skipped unless `--hardware` is given           |
-| `slow`           | Needs a quiet machine or more than about a minute; deselected unless `-m slow`         |
+| Marker                   | Meaning                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `fast`                   | No compositor and no built Bingux program. Runs anywhere with Python, Pillow and numpy                                    |
+| `app`                    | Runs a built Bingux app in its headless `--snapshot` mode. Needs the Rust binary                                          |
+| `needs_gnoblin`          | Starts an isolated Gnoblin session                                                                                        |
+| `needs_quickshell`       | Needs the Quickshell desktop (the QML shell, Quickshell and a Bingux prefix with its QML plugins); not in the default run |
+| `needs_lock_build`       | Needs the lock test build and the scripted PAM module that `lock-session.sh` builds and runs; not in the default run      |
+| `needs_installed_prefix` | Needs a scratch install of the shell (`BINGUX_INSTALLED_PREFIX`, `BINGUX_INSTALLED_CONFIG`); not in the default run       |
+| `qml_removal`            | Tests only a QML surface that a plugin replaces; goes with `shell/bingux` (design/shell.md, QML removal)                  |
+| `needs_hardware`         | Can only be verified on a real machine; skipped unless `--hardware` is given                                              |
+| `slow`                   | Needs a quiet machine or more than about a minute; deselected unless `-m slow`                                            |
+
+`pytest.ini` leaves out `slow` and the three stack markers (`needs_quickshell`, `needs_lock_build`, `needs_installed_prefix`) by
+default, so `tests/desktop/shell-session.sh`, `make test-desktop` and CI take every other `session/test_*.py`. A `-m` argument
+replaces that selection: `-m needs_quickshell` runs the Quickshell files (on a machine with that stack), `-m needs_installed_prefix`
+the installed session, and `lock-session.sh` passes `-m needs_lock_build` itself. `conftest.py` stops the run when a session test
+takes the Quickshell or lock fixtures without the marker, so a test cannot be in the default run by mistake.
+
+| File                                | Markers                           | Why                                                                                                                                |
+| ----------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `session/test_boot.py`              | `needs_quickshell`, `qml_removal` | Boots the QML shell and reads its bar, dock and introduction card; the top-bar, dock and window-tools plugins have their own files |
+| `session/test_fullscreen_chrome.py` | `needs_quickshell`, `qml_removal` | Drives the QML shell's search, bar and dock over a fullscreen window; all three are plugins                                        |
+| `session/test_panels.py`            | `needs_quickshell`                | Opens the QML shell's panels by IPC; not `qml_removal` while the control centre is not a plugin                                    |
+| `session/test_settings.py`          | `needs_quickshell`                | Opens Settings in the QML desktop and reads its dock by IPC; the page checks belong to `apps/`                                     |
+| `session/test_input.py`             | `needs_quickshell`                | Input through the QML desktop; two of its three tests prove the harness and can move to the plugins desktop                        |
+| `session/test_isolation.py`         | `needs_quickshell`                | The sandbox's isolation, proved on the QML desktop; moves to the plugins desktop before the QML goes                               |
+| `session/test_lifecycle.py`         | `needs_quickshell`                | Start and stop of a session that has `quickshell` among its processes; moves the same way                                          |
+| `session/test_lock.py`              | `needs_lock_build`                | A test build of `bingux-lock` and a scripted PAM stack; `lock-session.sh` builds both and runs it                                  |
+| `session/test_installed_session.py` | `needs_installed_prefix`          | Runs against a scratch install made for it                                                                                         |
 
 The session tests share one desktop (starting it takes a few seconds). The `desktop` fixture hands it over idle:
 no client windows, shell panels closed, the first-run card dismissed, the pointer over bare wallpaper. A test that
@@ -447,10 +469,13 @@ leaves an error line in the session logs fails at teardown with the line.
 
 ## Writing a test
 
+A test of a plugin takes `plugin_stack` (or starts its own `Session`) and is marked `needs_gnoblin` only, so the default run takes it.
+The example below uses the Quickshell `desktop` fixture, which is why it also carries `needs_quickshell`.
+
 ```python
 import pytest
 
-pytestmark = pytest.mark.needs_gnoblin
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_quickshell]
 
 
 def test_a_terminal_gets_a_dock_icon(desktop):

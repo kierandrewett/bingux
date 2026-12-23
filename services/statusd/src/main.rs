@@ -1,4 +1,5 @@
-mod gnoblin;
+mod lock;
+mod outputs;
 mod usage;
 
 #[cfg(test)]
@@ -6,10 +7,8 @@ mod usage;
 mod record_allocation;
 
 use bingux_statusd::{
-    DesktopState, Metrics, OsdRequest, OsdTarget, PAD_HELP_CLEAR_RECORD, PadHelpRequest,
-    audio::Feedback, byte_rate, cpu_percent, metrics_with_desktop_state_json,
-    microphone::CaptureSnapshot, osd_json, pad_help_json, parse_cpu_stat, parse_meminfo,
-    parse_network_totals,
+    Metrics, OsdRequest, byte_rate, cpu_percent, metrics_with_microphone_json,
+    microphone::CaptureSnapshot, osd_json, parse_cpu_stat, parse_meminfo, parse_network_totals,
 };
 use std::{
     env,
@@ -29,7 +28,6 @@ use std::{
 
 const METRICS_SOCKET_NAME: &str = "metrics-v1.sock";
 const OSD_SOCKET_NAME: &str = "osd-v2.sock";
-const PAD_HELP_SOCKET_NAME: &str = "pad-help-v1.sock";
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_CLIENTS: usize = 16;
 const EVENT_QUEUE_CAPACITY: usize = MAX_CLIENTS * 2 + 8;
@@ -40,14 +38,8 @@ const ACTIVE_SOCKET_PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 pub(crate) enum Event {
     MetricsClient(UnixStream),
     OsdClient(UnixStream),
-    PadHelpClient(UnixStream),
-    DesktopState(DesktopState),
     Microphone(CaptureSnapshot),
-    Audio(Feedback),
-    OsdTargets(Vec<OsdTarget>),
     OsdRequest(OsdRequest),
-    PadHelpRequest(PadHelpRequest),
-    PadHelpClear,
 }
 
 struct RawSample {
@@ -126,10 +118,8 @@ fn run() -> io::Result<()> {
     let _usage_recorder = usage::start();
     let metrics_listener = bind_socket(METRICS_SOCKET_NAME)?;
     let osd_listener = bind_socket(OSD_SOCKET_NAME)?;
-    let pad_help_listener = bind_socket(PAD_HELP_SOCKET_NAME)?;
     eprintln!("[bingux-statusd] metrics socket ready");
     eprintln!("[bingux-statusd] OSD socket ready");
-    eprintln!("[bingux-statusd] pad-help socket ready");
     let (sender, receiver) = mpsc::sync_channel(EVENT_QUEUE_CAPACITY);
     start_client_listener(
         metrics_listener,
@@ -143,29 +133,31 @@ fn run() -> io::Result<()> {
         OSD_SOCKET_NAME,
         Event::OsdClient,
     );
-    start_client_listener(
-        pad_help_listener,
-        sender.clone(),
-        PAD_HELP_SOCKET_NAME,
-        Event::PadHelpClient,
-    );
-    gnoblin::start_state_subscriber(sender.clone());
-    gnoblin::start_lock_subscriber();
+    lock::start();
     let audio_sender = sender.clone();
-    bingux_statusd::audio::start(move |feedback| audio_sender.send(Event::Audio(feedback)).is_ok());
+    bingux_statusd::audio::start(move |feedback| {
+        // Nothing targets audio feedback, so it appears on every output.
+        let requests = match outputs::requests(&feedback) {
+            Ok(requests) => requests,
+            Err(error) => {
+                eprintln!("[bingux-statusd] audio feedback has no output to appear on: {error}");
+                return true;
+            }
+        };
+        requests
+            .into_iter()
+            .all(|request| audio_sender.send(Event::OsdRequest(request)).is_ok())
+    });
     bingux_statusd::microphone::start(move |snapshot| {
         sender.send(Event::Microphone(snapshot)).is_ok()
     });
 
     let mut sampler = Sampler::new();
     let mut latest_metrics = sampler.sample()?;
-    let mut desktop_state = DesktopState::default();
     let mut microphone = CaptureSnapshot::default();
-    let mut latest_record = record_json(&latest_metrics, &desktop_state, &microphone)?;
+    let mut latest_record = record_json(&latest_metrics, &microphone)?;
     let mut metrics_clients = Vec::new();
     let mut osd_clients = Vec::new();
-    let mut osd_targets: Vec<OsdTarget> = Vec::new();
-    let mut pad_help_clients = Vec::new();
     let mut next_sample = Instant::now() + SAMPLE_INTERVAL;
 
     loop {
@@ -173,7 +165,6 @@ fn run() -> io::Result<()> {
             publish_sample(
                 &mut sampler,
                 &mut latest_metrics,
-                &desktop_state,
                 &microphone,
                 &mut latest_record,
                 &mut metrics_clients,
@@ -205,54 +196,15 @@ fn run() -> io::Result<()> {
                     osd_clients.push(client);
                 }
             }
-            Ok(Event::PadHelpClient(client)) => {
-                // Pad help is transient: a new client receives only later requests.
-                prune_disconnected_clients(&mut pad_help_clients);
-                if pad_help_clients.len() < MAX_CLIENTS && client.set_nonblocking(true).is_ok() {
-                    pad_help_clients.push(client);
-                }
-            }
-            Ok(Event::DesktopState(state)) => {
-                desktop_state = state;
-                latest_record = record_json(&latest_metrics, &desktop_state, &microphone)?;
-                publish_record(&mut metrics_clients, &latest_record);
-            }
             Ok(Event::Microphone(snapshot)) => {
                 microphone = snapshot;
-                latest_record = record_json(&latest_metrics, &desktop_state, &microphone)?;
+                latest_record = record_json(&latest_metrics, &microphone)?;
                 publish_record(&mut metrics_clients, &latest_record);
-            }
-            Ok(Event::OsdTargets(targets)) => osd_targets = targets,
-            Ok(Event::Audio(feedback)) => {
-                // Nothing targets audio feedback, so it appears on every monitor.
-                for target in &osd_targets {
-                    let Some(request) = OsdRequest::new(
-                        target.monitor_index,
-                        target.output_names.clone(),
-                        feedback.icon.clone(),
-                        feedback.label.clone(),
-                        feedback.level,
-                        feedback.max_level,
-                    ) else {
-                        continue;
-                    };
-                    let record = osd_json(&request)
-                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                    publish_record(&mut osd_clients, &record);
-                }
             }
             Ok(Event::OsdRequest(request)) => {
                 let record = osd_json(&request)
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                 publish_record(&mut osd_clients, &record);
-            }
-            Ok(Event::PadHelpRequest(request)) => {
-                let record = pad_help_json(&request)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                publish_record(&mut pad_help_clients, &record);
-            }
-            Ok(Event::PadHelpClear) => {
-                publish_record(&mut pad_help_clients, PAD_HELP_CLEAR_RECORD);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -265,13 +217,12 @@ fn run() -> io::Result<()> {
 fn publish_sample(
     sampler: &mut Sampler,
     latest_metrics: &mut Metrics,
-    desktop_state: &DesktopState,
     microphone: &CaptureSnapshot,
     latest_record: &mut String,
     clients: &mut Vec<UnixStream>,
 ) -> io::Result<()> {
     *latest_metrics = sampler.sample()?;
-    *latest_record = record_json(latest_metrics, desktop_state, microphone)?;
+    *latest_record = record_json(latest_metrics, microphone)?;
     publish_record(clients, latest_record);
     Ok(())
 }
@@ -280,12 +231,8 @@ fn publish_record(clients: &mut Vec<UnixStream>, record: &str) {
     clients.retain_mut(|client| write_record(client, record));
 }
 
-fn record_json(
-    metrics: &Metrics,
-    desktop_state: &DesktopState,
-    microphone: &CaptureSnapshot,
-) -> io::Result<String> {
-    metrics_with_desktop_state_json(metrics, desktop_state, microphone)
+fn record_json(metrics: &Metrics, microphone: &CaptureSnapshot) -> io::Result<String> {
+    metrics_with_microphone_json(metrics, microphone)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 

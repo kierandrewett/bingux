@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bingux_ui::prelude::{
-    Group, OverlayHost, WindowHost, action_button, checkbox, dropdown, focus_stop, primary_button, radio_row,
-    radio_rows, row, segmented, slider, switch, text_field, use_tokens,
+    Group, OverlayHost, WindowHost, action_button, checkbox, dropdown, focus_stop, primary_button,
+    radio_row, radio_rows, row, segmented, slider, switch, text_field, use_tokens,
 };
 use bingux_ui::snapshot::Snapshot;
 use bingux_ui::style::*;
@@ -107,7 +107,17 @@ impl Component for Sheet {
             )
             .child(typography::BODY.label(&tokens, "report-2026.pdf"));
         rect()
-            .tw(&tokens, &[flex_col(), p(S4), gap(S3), w_full(), h_full(), bg(Paint::Bg)])
+            .tw(
+                &tokens,
+                &[
+                    flex_col(),
+                    p(S4),
+                    gap(S3),
+                    w_full(),
+                    h_full(),
+                    bg(Paint::Bg),
+                ],
+            )
             .child(switch(true, |_: bool| {}))
             .child(action_button("Button", |_: ()| {}))
             .child(primary_button("Suggested", |_: ()| {}))
@@ -117,8 +127,11 @@ impl Component for Sheet {
             .child(dropdown(options(), "a", |_: String| {}))
             .child(segmented(options(), "a", |_: String| {}))
             .child(
-                Group::new(None::<String>)
-                    .row(row("Settings row").subtitle("With a subtitle").on_press(|_: ()| {})),
+                Group::new(None::<String>).row(
+                    row("Settings row")
+                        .subtitle("With a subtitle")
+                        .on_press(|_: ()| {}),
+                ),
             )
             .child(slider(0.5, |_: f64| {}))
             .child(checkbox(true, |_: bool| {}).text("Checkbox"))
@@ -150,8 +163,13 @@ impl Component for Sheet {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let out = PathBuf::from(args.next().expect("usage: focus_ring_sheet OUT_DIR [WIDTH]"));
-    let width: f32 = args.next().map_or(800.0, |width| width.parse().expect("WIDTH is a number"));
+    let out = PathBuf::from(
+        args.next()
+            .expect("usage: focus_ring_sheet OUT_DIR [WIDTH]"),
+    );
+    let width: f32 = args
+        .next()
+        .map_or(800.0, |width| width.parse().expect("WIDTH is a number"));
     std::fs::create_dir_all(&out).expect("create OUT_DIR");
 
     let mut shot = Snapshot::new(|| Root.into_element(), (width, 1500.0));
@@ -161,9 +179,12 @@ fn main() {
     for press in 0..24 {
         shot.key(Key::Named(NamedKey::Tab));
         shot.settle(Duration::from_millis(450));
-        let focused = shot
-            .runner()
-            .run_in(|| *Platform::get().current_window().focused_accessibility_id.peek());
+        let focused = shot.runner().run_in(|| {
+            *Platform::get()
+                .current_window()
+                .focused_accessibility_id
+                .peek()
+        });
         if seen.contains(&focused) {
             break;
         }

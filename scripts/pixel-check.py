@@ -116,10 +116,14 @@ def visible_rect(probe: Probe, index: int) -> tuple[float, float, float, float] 
 
 def ground_of(crop: np.ndarray) -> tuple[np.ndarray, float]:
     """The colour that covers most of `crop`, and the share of it that colour covers."""
-    packed = (crop[..., 0].astype(np.int64) << 16) | (crop[..., 1].astype(np.int64) << 8) | crop[..., 2].astype(np.int64)
+    packed = (
+        (crop[..., 0].astype(np.int64) << 16) | (crop[..., 1].astype(np.int64) << 8) | crop[..., 2].astype(np.int64)
+    )
     values, counts = np.unique(packed, return_counts=True)
     top = int(values[np.argmax(counts)])
-    return np.array([(top >> 16) & 255, (top >> 8) & 255, top & 255], dtype=np.float64), float(counts.max()) / packed.size
+    return np.array([(top >> 16) & 255, (top >> 8) & 255, top & 255], dtype=np.float64), float(
+        counts.max()
+    ) / packed.size
 
 
 def occluders(probe: Probe) -> list[tuple[int, tuple[float, float, float, float]]]:
@@ -150,7 +154,10 @@ def text_findings(probe: Probe, pixels: np.ndarray, stats: dict[str, int]) -> li
         if over:
             mine = {index, *probe.ancestors(index)}
             cx, cy = x + w / 2, y + h / 2
-            if any(o > index and o not in mine and ox <= cx <= ox + ow and oy <= cy <= oy + oh for o, (ox, oy, ow, oh) in over):
+            if any(
+                o > index and o not in mine and ox <= cx <= ox + ow and oy <= cy <= oy + oh
+                for o, (ox, oy, ow, oh) in over
+            ):
                 stats["covered"] = stats.get("covered", 0) + 1
                 continue
         x0, y0 = max(0, math.floor(x * scale)), max(0, math.floor(y * scale))
@@ -172,7 +179,11 @@ def text_findings(probe: Probe, pixels: np.ndarray, stats: dict[str, int]) -> li
         ground_lum = float(lib.luminance(ground))
         lum = lib.luminance(crop.reshape(-1, 3))
         # The pixel furthest from the ground, as the eye gets it.
-        far = float(lum.max()) if abs(float(lum.max()) - ground_lum) >= abs(float(lum.min()) - ground_lum) else float(lum.min())
+        far = (
+            float(lum.max())
+            if abs(float(lum.max()) - ground_lum) >= abs(float(lum.min()) - ground_lum)
+            else float(lum.min())
+        )
         seen = lib.contrast(far, ground_lum)
         if seen < UNLOCATED:
             # Nothing is drawn where the tree puts this text: it is covered, still fading in, or in a
@@ -192,7 +203,7 @@ def text_findings(probe: Probe, pixels: np.ndarray, stats: dict[str, int]) -> li
         need = LARGE_TEXT if large else NORMAL_TEXT
         stats["judged"] += 1
         shown = text if len(text) <= 40 else text[:37] + "..."
-        target = f"{probe.title(probe.parent(index)) if probe.parent(index) >= 0 else ''} \"{shown}\" ({size:g} px)"
+        target = f'{probe.title(probe.parent(index)) if probe.parent(index) >= 0 else ""} "{shown}" ({size:g} px)'
         if ratio < need:
             found.append(
                 Finding(
@@ -233,7 +244,9 @@ def notice_findings(probe: Probe, pixels: np.ndarray, stats: dict[str, int]) -> 
         if x1 - x0 <= 2 * inset + 8:
             continue
         ring = np.median(
-            np.concatenate([pixels[y0 : y0 + thick, x0 + inset : x1 - inset], pixels[y1 - thick : y1, x0 + inset : x1 - inset]]).reshape(-1, 3),
+            np.concatenate(
+                [pixels[y0 : y0 + thick, x0 + inset : x1 - inset], pixels[y1 - thick : y1, x0 + inset : x1 - inset]]
+            ).reshape(-1, 3),
             axis=0,
         )
         edge = lib.contrast(lib.luminance(ring), lib.luminance(fill))
@@ -263,7 +276,10 @@ def notice_findings(probe: Probe, pixels: np.ndarray, stats: dict[str, int]) -> 
                             probe.name,
                             f"Toast at {x:.0f},{y:.0f}",
                             "a toast uses the dark floating token: it must be darker than the window it floats over",
-                            {"toast": round(float(lib.luminance(fill)), 3), "window": round(float(lib.luminance(window_ground)), 3)},
+                            {
+                                "toast": round(float(lib.luminance(fill)), 3),
+                                "window": round(float(lib.luminance(window_ground)), 3),
+                            },
                         )
                     )
     return found
@@ -277,7 +293,9 @@ def lum_of(block: np.ndarray) -> float:
     return float(lib.luminance(np.median(block.reshape(-1, 3), axis=0)))
 
 
-def side_runs(pixels: np.ndarray, rect: tuple[int, int, int, int], side: str, radius: int, thick: int) -> list[tuple[str, float]]:
+def side_runs(
+    pixels: np.ndarray, rect: tuple[int, int, int, int], side: str, radius: int, thick: int
+) -> list[tuple[str, float]]:
     """(label, separation) for each run of one side of the card, corners left out."""
     x0, y0, x1, y1 = rect
     height, width = pixels.shape[:2]
@@ -317,7 +335,9 @@ def side_runs(pixels: np.ndarray, rect: tuple[int, int, int, int], side: str, ra
     return found
 
 
-def corner_runs(pixels: np.ndarray, rect: tuple[int, int, int, int], radius: int, thick: int) -> list[tuple[str, float]]:
+def corner_runs(
+    pixels: np.ndarray, rect: tuple[int, int, int, int], radius: int, thick: int
+) -> list[tuple[str, float]]:
     """(label, separation) at each rounded corner's arc.
 
     The arc is sampled at three angles and three radii either side of the card's own radius, and the best
@@ -335,6 +355,7 @@ def corner_runs(pixels: np.ndarray, rect: tuple[int, int, int, int], radius: int
         ("bottom-left", x0 + radius, y1 - radius, -1, 1),
         ("bottom-right", x1 - radius, y1 - radius, 1, 1),
     ):
+
         def at(distance: float, angle: float) -> np.ndarray | None:
             px = round(cx + sx * math.cos(angle) * distance)
             py = round(cy + sy * math.sin(angle) * distance)
@@ -416,7 +437,9 @@ def perimeter_findings(probe: Probe, pixels: np.ndarray, stats: dict[str, int]) 
         stats["runs"] += measured
         if weak:
             worst = min(separation for _, separation in weak)
-            names = ", ".join(f"{label} {separation:.2f}" for label, separation in weak[:4]) + (" ..." if len(weak) > 4 else "")
+            names = ", ".join(f"{label} {separation:.2f}" for label, separation in weak[:4]) + (
+                " ..." if len(weak) > 4 else ""
+            )
             found.append(
                 Finding(
                     "popup-perimeter",
@@ -433,7 +456,9 @@ def perimeter_findings(probe: Probe, pixels: np.ndarray, stats: dict[str, int]) 
 # ---- fixtures -----------------------------------------------------------------------
 
 
-def fixture_probe(name: str, size: tuple[int, int], texts: list, modals: list, nodes: list, scale: float = 1.0) -> Probe:
+def fixture_probe(
+    name: str, size: tuple[int, int], texts: list, modals: list, nodes: list, scale: float = 1.0
+) -> Probe:
     return Probe(
         capture=name,
         scale=scale,
@@ -448,7 +473,9 @@ def fixture_probe(name: str, size: tuple[int, int], texts: list, modals: list, n
     )
 
 
-def card_image(size=(200, 160), card=(40, 30, 160, 130), fill=(34, 34, 38), behind=(20, 20, 22), line=(51, 51, 55), skip_top=False):
+def card_image(
+    size=(200, 160), card=(40, 30, 160, 130), fill=(34, 34, 38), behind=(20, 20, 22), line=(51, 51, 55), skip_top=False
+):
     """A card on a dimmed page, with a hairline on all four sides (or on all but the top)."""
     image = np.zeros((size[1], size[0], 3), dtype=np.float64)
     image[:] = behind
@@ -479,13 +506,31 @@ def run_fixtures() -> list[str]:
 
     window = (200, 160)
     card_nodes = [(-1, 0, 0, 0, 200, 160, 1, -1), (0, 2, 40, 30, 120, 100, 1 | lib.MODAL, -1)]
-    modal = {"node": 1, "title": "Dialog", "radii": [0, 0, 0, 0], "borders": 1, "shadows": 0, "headers_inside": 1, "headers_outside": 0}
+    modal = {
+        "node": 1,
+        "title": "Dialog",
+        "radii": [0, 0, 0, 0],
+        "borders": 1,
+        "shadows": 0,
+        "headers_inside": 1,
+        "headers_outside": 0,
+    }
     clean = fixture_probe("clean-card", window, [], [modal], card_nodes)
     expect("card with a hairline on four sides", perimeter_findings(clean, card_image(), stats), None)
     bad = fixture_probe("no-top-border", window, [], [modal], card_nodes)
-    expect("card whose top edge has no hairline", perimeter_findings(bad, card_image(fill=(34, 34, 38), behind=(36, 36, 40), line=(36, 36, 40), skip_top=False), stats), "popup-perimeter")
+    expect(
+        "card whose top edge has no hairline",
+        perimeter_findings(
+            bad, card_image(fill=(34, 34, 38), behind=(36, 36, 40), line=(36, 36, 40), skip_top=False), stats
+        ),
+        "popup-perimeter",
+    )
     bad_header = dict(modal, headers_inside=0, headers_outside=1)
-    expect("header outside the bordered box", perimeter_findings(fixture_probe("header-outside", window, [], [bad_header], card_nodes), card_image(), stats), "popup-perimeter-structure")
+    expect(
+        "header outside the bordered box",
+        perimeter_findings(fixture_probe("header-outside", window, [], [bad_header], card_nodes), card_image(), stats),
+        "popup-perimeter-structure",
+    )
 
     text_nodes = [(-1, 0, 0, 0, 200, 160, 1, -1), (0, 1, 10, 10, 90, 20, 1 | lib.TEXT, 0)]
 
@@ -498,12 +543,30 @@ def run_fixtures() -> list[str]:
     # Bg #222222, ink #cccccc: about 11:1. Bg #222222, ink #555555: about 1.9:1.
     good_texts = [[1, [204, 204, 204, 255], 14.0, 400, 1.0, 1]]
     weak_texts = [[1, [85, 85, 85, 255], 14.0, 400, 1.0, 1]]
-    expect("light ink on dark", text_findings(fixture_probe("t-good", window, good_texts, [], text_nodes), text_image((204, 204, 204), (34, 34, 34)), stats), None)
-    expect("grey ink on dark", text_findings(fixture_probe("t-weak", window, weak_texts, [], text_nodes), text_image((85, 85, 85), (34, 34, 34)), stats), "text-contrast")
+    expect(
+        "light ink on dark",
+        text_findings(
+            fixture_probe("t-good", window, good_texts, [], text_nodes),
+            text_image((204, 204, 204), (34, 34, 34)),
+            stats,
+        ),
+        None,
+    )
+    expect(
+        "grey ink on dark",
+        text_findings(
+            fixture_probe("t-weak", window, weak_texts, [], text_nodes), text_image((85, 85, 85), (34, 34, 34)), stats
+        ),
+        "text-contrast",
+    )
     before = stats.get("unlocated", 0)
     expect(
         "text whose box has nothing drawn in it is not judged",
-        text_findings(fixture_probe("t-unlocated", window, good_texts, [], text_nodes), text_image((36, 36, 36), (34, 34, 34)), stats),
+        text_findings(
+            fixture_probe("t-unlocated", window, good_texts, [], text_nodes),
+            text_image((36, 36, 36), (34, 34, 34)),
+            stats,
+        ),
         None,
     )
     if stats.get("unlocated", 0) != before + 1:

@@ -48,4 +48,4 @@ export BINGUX_LOCK_PAM_MODULE=$target/lock-test/pam_bxtest.so
 
 cd "$repo/tests/desktop"
 # LOCK_SESSION_TIMEOUT (seconds) bounds the tests only: the builds above wait for a build slot on a shared machine.
-exec ${LOCK_SESSION_TIMEOUT:+timeout "$LOCK_SESSION_TIMEOUT"} python3 -m pytest session/test_lock.py --renderer "$renderer" --require-desktop "$@"
+exec ${LOCK_SESSION_TIMEOUT:+timeout "$LOCK_SESSION_TIMEOUT"} python3 -m pytest session/test_lock.py -m needs_lock_build --renderer "$renderer" --require-desktop "$@"
