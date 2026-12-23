@@ -190,12 +190,25 @@ class Routing(unittest.TestCase):
         self.assertEqual(fake.calls()[-1], ("controls::layout-snapshot", []))
 
     def test_windows_menu_sends_the_payload_the_window_menu_request_has(self):
-        fake = FakeGnoblinctl({"window-tools::menu": '{"ok":true}'})
+        listing = {"objects": [{"id": 42, "properties": {"app_id": "files", "title": "Files", "focused": True}}]}
+        fake = FakeGnoblinctl(
+            {
+                "window-tools::menu": '{"ok":true}',
+                "dock::windows": '{"windows":[{"id":"9223372036854775812","appId":"files","title":"Files","active":true,"minimized":false}]}',
+                "--json window list": json.dumps(listing),
+            }
+        )
         status, out, _ = run(["windows", "menu", "42", "120", "80.5"], fake)
         self.assertEqual((status, out), (0, '{"ok":true}\n'))
         name, arguments = fake.calls()[-1]
         self.assertEqual(name, "window-tools::menu")
-        self.assertEqual(json.loads(arguments[0]), {"menu_type": "wm", "window_id": "42", "x": 120.0, "y": 80.5})
+        self.assertEqual(
+            json.loads(arguments[0]),
+            {"menu_type": "wm", "window_id": "9223372036854775812", "x": 120.0, "y": 80.5},
+            "the compositor's own id of the window, found through the dock",
+        )
+        status, out, _ = run(["windows", "menu", "43", "1", "2"], fake)
+        self.assertEqual(json.loads(out)["ok"], False, "a window the list does not have")
         self.assertEqual(run(["windows", "menu", "42"], fake)[0], 2)
         self.assertEqual(run(["windows", "close", "42", "1", "2"], fake)[0], 2)
 

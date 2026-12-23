@@ -453,6 +453,17 @@ def window_records(session):
     return records
 
 
+def menu_window(session, window_id):
+    """The id the window menu takes for the window `gnoblinctl window` calls `window_id`: the compositor's own id of the window, as
+    the dock lists it, found by app id and title. `None` when the window is gone or has no single match."""
+    record = next((record for record in window_records(session) if record["id"] == window_id), None)
+    if record is None or not session.has("dock::windows"):
+        return None
+    known = session.call_json("dock::windows")["windows"]
+    matches = [window for window in known if (window["appId"], window["title"]) == (record["appId"], record["title"])]
+    return matches[0]["id"] if len(matches) == 1 else None
+
+
 def window_command(session, args):
     records = window_records(session)
     if args.action == "list":
@@ -817,7 +828,10 @@ def run_command(session, args, cli):
         if action == "menu":
             if args.x is None or args.y is None:
                 cli.error("windows menu requires the window ID and the global X and Y of the point it opens at")
-            payload = {"menu_type": "wm", "window_id": args.id, "x": args.x, "y": args.y}
+            window = menu_window(session, args.id)
+            if window is None:
+                return refuse("Window no longer exists, or the dock does not know it; refresh the window list")
+            payload = {"menu_type": "wm", "window_id": window, "x": args.x, "y": args.y}
             return session.call_json("window-tools::menu", json.dumps(payload))
         if args.x is not None or args.y is not None:
             cli.error("Only windows menu takes a position")

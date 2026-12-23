@@ -493,8 +493,12 @@ def test_a_request_over_the_export_opens_the_menu_of_the_named_window_at_the_poi
     window = window_now(session, client)
     point = (window["x"] + 120, window["y"] + 90)
     before = session.settled()
-    payload = json.dumps({"menu_type": "wm", "window_id": str(window["id"]), "x": point[0], "y": point[1]})
-    assert json.loads(call(session, "window-tools::menu", payload)) == {"ok": True}
+    # The compositor's own id of the window (its node), which the frames plugin reports: not the id `gnoblinctl window list` prints.
+    frames = json.loads(call(session, "window-frames::status"))["windows"]
+    identifier = next(str(frame["window"]) for frame in frames if frame["app_id"] == "files")
+    payload = json.dumps({"menu_type": "wm", "window_id": identifier, "x": point[0], "y": point[1]})
+    answer = json.loads(call(session, "window-tools::menu", payload))
+    assert answer == {"ok": True}, (answer, identifier, frames)
     menu = appear(session, before, ["Maximize", "Close"], below_titlebar(session, client))
     session.screenshot("window-menu-request")
     left, top, _, _ = menu.box

@@ -78,8 +78,10 @@ dock of another height.
 | Workspace change     | a workspace's `shown` signal (Gnoblin's `Workspace::on_shown`), those there are at start and those that join | `workspace_change_card`, a free popup that takes no input, `dock-clearance` + 16 px up from the bottom of the output |
 | First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`                         | `desk_dialog(..).rows(..)`, 480 px wide                                                                              |
 
-The window menu also opens for a request over the export `window-tools::menu` (a JSON payload: `menu_type` `wm`, `window_id` as text,
-`x` and `y` in global logical pixels; `app` closes the menu and opens none), which `binguxctl windows menu ID X Y` and
+The window menu also opens for a request over the export `window-tools::menu` (a JSON payload: `menu_type` `wm`, `window_id` as text
+in the compositor's own id, the one `dock::windows` and `window-frames::status` give and the compositor's `menu` request carries, not
+the id `gnoblinctl window list` prints; `x` and `y` in global logical pixels; `app` closes the menu and opens none), which
+`binguxctl windows menu ID X Y` (the id of `windows list`, mapped through the dock) and
 `binguxctl ipc shell windowMenu PAYLOAD` call. It answers `{"ok":true}` or `{"ok":false,"error":TEXT}`: the window is gone, or no
 output holds the point. The compositor's own request still falls back to the first output.
 
