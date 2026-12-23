@@ -713,6 +713,25 @@ fn the_card_fades_out_over_120_ms_when_it_closes() {
 }
 
 #[test]
+fn another_panel_opening_takes_the_menu_away_and_starts_nothing() {
+    let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], true);
+    open_menu(&mut setup, 700.0, 500.0);
+    setup.wallpaper.close_menu();
+    // The card fades out, and the root that held it goes half a second after.
+    for _ in 0..16 {
+        setup.rig.advance(Duration::from_millis(50));
+    }
+    assert!(
+        setup.rig.shell.open_popups().is_empty(),
+        "the menu is put away"
+    );
+    assert!(setup.launches.started.borrow().is_empty());
+    // A press on the bare desktop opens it again: the root that held it was let go.
+    open_menu(&mut setup, 300.0, 300.0);
+    assert_eq!(setup.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
 fn the_arrow_keys_light_the_rows_in_order_and_enter_starts_the_lit_one() {
     let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], true);
     let card = open_menu(&mut setup, 700.0, 500.0);

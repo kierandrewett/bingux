@@ -110,7 +110,14 @@ The table is the starting map; each surface's agent reads its QML in full and co
   (`notifications`, `controls`, `search`), an action (`toggle`, `open`, `close`), the rectangle of the control in global
   logical pixels and the output's connector; the plugin that owns the panel opens it under that rectangle. A plugin whose
   panel opened emits `bingux.panel.opened` with the panel's name, and every other plugin closes the popups it holds (the
-  old `closePanelsExcept`); `bingux.panel.closed` says it closed, so the control drops its selected look. State a control
+  old `closePanelsExcept`); `bingux.panel.closed` says it closed, so the control drops its selected look. The names are
+  `search`, `notifications`, `calendar`, `metrics`, `keyboard`, `overflow`, `tray`, `controls`, `switcher` (the window strip)
+  and `window-menu`. The contract is one module, `bingux_shell_host::panels`: `opened` and `closed` say it, `listen` calls
+  a plugin's closure for each name that is not its own, and a content that cannot be reached from an event handler takes a
+  `Dismissal` and looks at it in its next turn (a bingux-ui menu is put away with `EmbedPopups::dismiss_all`, which tells its
+  opener as an outside click does). A plugin that holds a popup closes it on `opened` of another panel: the dock (its menus,
+  folder card and tooltip), the wallpaper's desktop menu, the window menu, the switcher's strip, search and the notification
+  history. State a control
   shows comes the same way: the notifications plugin emits `bingux.notifications.count` (the history's size) and
   `bingux.notifications.archived` (a toast was archived), and exports actions for shortcuts (`notifications::history`,
   `notifications::dnd`; `design/surfaces/notifications.md` has the exact lists). The arguments are booleans, numbers and

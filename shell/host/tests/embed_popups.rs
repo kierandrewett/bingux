@@ -328,3 +328,47 @@ fn a_menu_is_closed_with_the_root_a_plugin_holds_that_opened_it() {
 fn a_card_that_is_fading_out_never_runs_again_once_the_root_that_opened_it_is_dropped() {
     the_opener_a_plugin_holds_is_dropped(true);
 }
+
+#[test]
+fn dismissing_a_backend_puts_its_popups_away_as_an_outside_click_does() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let held: Rc<RefCell<Option<EmbedPopups>>> = Rc::default();
+    let keep = Rc::clone(&held);
+    rig.shell.add_surface(
+        bar_spec(),
+        Box::new(move |attach: &Attach| {
+            let popups = popups_of(attach, Some(fade()), &Stir::default());
+            let mut content = EmbedContent::new(
+                || Page.into_element(),
+                (attach.output.width as f32, 32.0),
+                attach.output.scale,
+                Appearance::default(),
+            );
+            popups.bind(content.id(), attach);
+            content
+                .root_mut()
+                .set_popup_backend(Rc::new(popups.clone()));
+            *keep.borrow_mut() = Some(popups);
+            Box::new(content)
+        }),
+    );
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    open_menu_on_bar(&mut rig, bar);
+    let popups = held.borrow().clone().expect("the surface made its popups");
+    assert_eq!(popups.open_count(), 1);
+
+    popups.dismiss_all();
+    for _ in 0..30 {
+        rig.advance(FRAME);
+    }
+    assert_eq!(popups.open_count(), 0, "the backend forgot the menu");
+    assert!(
+        rig.shell.open_popups().is_empty(),
+        "and the host took the card away"
+    );
+    // The opener heard of it: the page opens a menu again, and the card is the only one up.
+    open_menu_on_bar(&mut rig, bar);
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}

@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look, menu_tokens};
+use bingux_shell_host::panels::Dismissal;
 use bingux_shell_host::{Attach, Caps, Content, Curve, Damage, Frame, Input, PopupMotion, Waker};
 use bingux_ui::access::{self, Access};
 use bingux_ui::desktop::{DeskMenuAt, PopupChrome, desk_menu, desk_menu_item};
@@ -151,11 +152,18 @@ pub struct Desktop {
     launcher: Rc<dyn Launcher>,
     waker: Option<Waker>,
     open: Option<Open>,
+    /// Asked when another plugin's panel opens: the menu goes.
+    dismissal: Rc<Dismissal>,
 }
 
 impl Desktop {
     /// The catcher of the output `attach` describes.
-    pub fn new(attach: &Attach, entries: Rc<Vec<Entry>>, launcher: Rc<dyn Launcher>) -> Self {
+    pub fn new(
+        attach: &Attach,
+        entries: Rc<Vec<Entry>>,
+        launcher: Rc<dyn Launcher>,
+        dismissal: Rc<Dismissal>,
+    ) -> Self {
         Self {
             attach: attach.clone(),
             styled: None,
@@ -164,6 +172,7 @@ impl Desktop {
             launcher,
             waker: None,
             open: None,
+            dismissal,
         }
     }
 
@@ -271,6 +280,12 @@ impl Content for Desktop {
     }
 
     fn tick(&mut self, now: Instant) {
+        if self.dismissal.take()
+            && self.open.is_some()
+            && let Some(styled) = &self.styled
+        {
+            styled.popups.dismiss_all();
+        }
         if let Some(open) = &mut self.open {
             open.root.tick(now);
             open.poll = now + POLL;
@@ -280,6 +295,9 @@ impl Content for Desktop {
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
+        if self.dismissal.pending() {
+            return Some(Instant::now());
+        }
         let open = self.open.as_ref()?;
         Some(
             open.root
@@ -297,6 +315,7 @@ impl Content for Desktop {
     }
 
     fn set_waker(&mut self, waker: Waker) {
+        self.dismissal.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 }
