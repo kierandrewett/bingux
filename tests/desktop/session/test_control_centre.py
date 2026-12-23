@@ -584,12 +584,29 @@ def drag(session: Session, start: tuple[int, int], end: tuple[int, int], steps: 
     time.sleep(0.3)
 
 
+def audio_rows_ready(session: Session) -> bool:
+    """Whether both volume rows show the level of their device: the thumbs sit where 100 % is (two thirds along the output's track,
+    at the end of the microphone's), where a row that has no level yet, because Gnoblin's audio service has not read the sound
+    server, has its thumb at the left end, dimmed, with a dash for a readout and no reaction to a press."""
+    shot = session.capture()
+    x, y = card_origin(session)
+    thumbs = (
+        (x + SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) * 2 // 3, y + OUTPUT_ROW_Y),
+        (x + SLIDER_RIGHT, y + INPUT_ROW_Y),
+    )
+    return all(int(shot.pixels[ty, tx, :3].min()) > 200 for tx, ty in thumbs)
+
+
 def test_the_volume_slider_drags_and_the_mute_button_toggles(start):
     session = start(audio=True)
     box = card_box(session)
     empty = session.settled()
     request(session, "open")
     later(session, box, empty)
+    # The service reconnects to the sound server every two seconds until it is there, so on a busy machine the card can be up with
+    # its rows still waiting: a press on a row that waits does nothing, as in the QML.
+    session.wait_until(lambda: audio_rows_ready(session), 30, "both volume rows to show the level of their device")
+    session.settled(box)
     x, y = card_origin(session)
     left, right = x + SLIDER_LEFT, x + SLIDER_RIGHT
     row = y + OUTPUT_ROW_Y

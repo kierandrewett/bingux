@@ -273,6 +273,10 @@ impl Sink for Recorder {
     fn request(&self, request: WindowRequest) {
         self.requests.borrow_mut().push(request);
     }
+
+    fn laid_out(&self) {
+        self.heard.borrow_mut().push("laid out".to_owned());
+    }
 }
 
 const WIDTH: f64 = 500.0;
