@@ -92,7 +92,11 @@ pub struct Trail {
 impl Trail {
     pub fn of(model: &NavModel) -> Self {
         Self {
-            back: model.back_entries().iter().map(|entry| place_of(&entry.location)).collect(),
+            back: model
+                .back_entries()
+                .iter()
+                .map(|entry| place_of(&entry.location))
+                .collect(),
             current: place_of(model.location()),
             forward: model
                 .forward_entries()
@@ -112,9 +116,15 @@ pub fn menus(model: &NavModel) -> (Vec<HistoryItem>, Vec<HistoryItem>) {
     let mut back = model.back_menu();
     let mut forward = model.forward_menu();
     let mut places: HashMap<String, HashSet<Location>> = HashMap::new();
-    places.entry(model.title(model.current())).or_default().insert(model.location().clone());
+    places
+        .entry(model.title(model.current()))
+        .or_default()
+        .insert(model.location().clone());
     for item in back.iter().chain(&forward) {
-        places.entry(item.title.clone()).or_default().insert(item.location.clone());
+        places
+            .entry(item.title.clone())
+            .or_default()
+            .insert(item.location.clone());
     }
     for item in back.iter_mut().chain(forward.iter_mut()) {
         if places.get(&item.title).is_some_and(|same| same.len() > 1)
@@ -158,7 +168,14 @@ mod tests {
     #[test]
     fn a_new_history_has_the_start_and_nothing_else() {
         let model = model(&folder("/home/me"));
-        assert_eq!(trail(&model), Trail { back: vec![], current: folder("/home/me"), forward: vec![] });
+        assert_eq!(
+            trail(&model),
+            Trail {
+                back: vec![],
+                current: folder("/home/me"),
+                forward: vec![]
+            }
+        );
         assert!(!model.can_go_back() && !model.can_forward());
     }
 
@@ -173,7 +190,11 @@ mod tests {
         visit(&mut model, &folder("/d"));
         assert_eq!(
             trail(&model),
-            Trail { back: vec![folder("/a")], current: folder("/d"), forward: vec![] }
+            Trail {
+                back: vec![folder("/a")],
+                current: folder("/d"),
+                forward: vec![]
+            }
         );
     }
 
@@ -199,10 +220,32 @@ mod tests {
     #[test]
     fn what_is_not_a_place_is_never_recorded() {
         let mut model = model(&folder("/a"));
-        for text in ["", "--snapshot", "-h", "rel/path", ".", "..", "~", "~/Documents", "file:///b", "https://x"] {
-            assert_eq!(visit(&mut model, &folder(text)), Outcome::Unchanged, "{text:?}");
+        for text in [
+            "",
+            "--snapshot",
+            "-h",
+            "rel/path",
+            ".",
+            "..",
+            "~",
+            "~/Documents",
+            "file:///b",
+            "https://x",
+        ] {
+            assert_eq!(
+                visit(&mut model, &folder(text)),
+                Outcome::Unchanged,
+                "{text:?}"
+            );
         }
-        assert_eq!(trail(&model), Trail { back: vec![], current: folder("/a"), forward: vec![] });
+        assert_eq!(
+            trail(&model),
+            Trail {
+                back: vec![],
+                current: folder("/a"),
+                forward: vec![]
+            }
+        );
     }
 
     #[test]
@@ -219,7 +262,14 @@ mod tests {
     fn up_is_a_move_and_the_root_has_no_parent() {
         let mut model = model(&folder("/a/b"));
         up(&mut model);
-        assert_eq!(trail(&model), Trail { back: vec![folder("/a/b")], current: folder("/a"), forward: vec![] });
+        assert_eq!(
+            trail(&model),
+            Trail {
+                back: vec![folder("/a/b")],
+                current: folder("/a"),
+                forward: vec![]
+            }
+        );
         up(&mut model);
         assert_eq!(trail(&model).current, folder("/"));
         assert_eq!(up(&mut model), Outcome::Unchanged);
@@ -246,8 +296,14 @@ mod tests {
         let mut model = model(&folder("/a"));
         visit(&mut model, &Where::Folder(trash.clone()));
         // Whatever spelling of the real path reaches it, it is the one place.
-        assert_eq!(visit(&mut model, &Where::Folder(trash.join("."))), Outcome::Unchanged);
-        assert_eq!(visit(&mut model, &Where::Folder(trash.join("x").join(".."))), Outcome::Unchanged);
+        assert_eq!(
+            visit(&mut model, &Where::Folder(trash.join("."))),
+            Outcome::Unchanged
+        );
+        assert_eq!(
+            visit(&mut model, &Where::Folder(trash.join("x").join(".."))),
+            Outcome::Unchanged
+        );
         // Up from the Trash does not climb into the bin it lives in.
         assert_eq!(up(&mut model), Outcome::Unchanged);
         assert_eq!(trail(&model).current, Where::Folder(trash.clone()));
@@ -277,7 +333,11 @@ mod tests {
         visit(&mut model, &Where::Folder(trash.join("b")));
         let (back, _) = menus(&model);
         let rows: Vec<_> = back.iter().map(|item| item.title.clone()).collect();
-        assert!(rows.contains(&"b \u{2014} /".to_owned()) || rows.contains(&"b \u{2014} Computer".to_owned()), "{rows:?}");
+        assert!(
+            rows.contains(&"b \u{2014} /".to_owned())
+                || rows.contains(&"b \u{2014} Computer".to_owned()),
+            "{rows:?}"
+        );
         assert!(model.title(model.current()) == "b");
     }
 
@@ -302,7 +362,11 @@ mod tests {
         let trail = trail(&model);
         assert_eq!(trail.back.len(), HISTORY_LIMIT);
         assert_eq!(trail.current, folder(&format!("/n{}", HISTORY_LIMIT + 39)));
-        assert_eq!(trail.back.first(), Some(&folder("/n39")), "the oldest are forgotten");
+        assert_eq!(
+            trail.back.first(),
+            Some(&folder("/n39")),
+            "the oldest are forgotten"
+        );
         assert_eq!(model.back_menu().len(), HISTORY_LIMIT);
     }
 

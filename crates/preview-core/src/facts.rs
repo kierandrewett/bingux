@@ -22,7 +22,9 @@ pub struct FileFacts {
 impl FileFacts {
     /// Read the facts of `source`. One `stat` for a path.
     pub fn of(source: &PreviewSource, sniffed: &Sniffed) -> Self {
-        let meta = source.as_path().and_then(|path| std::fs::metadata(path).ok());
+        let meta = source
+            .as_path()
+            .and_then(|path| std::fs::metadata(path).ok());
         FileFacts {
             name: source.name(),
             description: sniffed.mime.description,

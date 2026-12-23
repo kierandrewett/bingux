@@ -1,26 +1,14 @@
 use std::{
     collections::HashMap,
     fmt::Debug,
-    hash::{
-        DefaultHasher,
-        Hash,
-        Hasher,
-    },
+    hash::{DefaultHasher, Hash, Hasher},
     time::Duration,
 };
 
 use freya_animation::prelude::*;
-use freya_core::{
-    prelude::*,
-    scope_id::ScopeId,
-};
+use freya_core::{prelude::*, scope_id::ScopeId};
 use torin::{
-    prelude::{
-        Area,
-        Point2D,
-        Position,
-        Size2D,
-    },
+    prelude::{Area, Point2D, Position, Size2D},
     size::Size,
 };
 

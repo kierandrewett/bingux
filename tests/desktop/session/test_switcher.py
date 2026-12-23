@@ -2,8 +2,8 @@
 
 Each test starts its own headless Gnoblin with the switcher plugin (a native plugin: its input filter owns the chords) and
 three terminals that fill their windows with one colour each, so a picture of a window in the strip is told from the others by
-its colour alone. Gnoblin's bundled `window-switcher`, `window-menu` and `alerts` are switched off in `config.kdl`: two of each
-would answer one chord. Input is real: a virtual keyboard that holds Alt between commands (`tests/lib/virtual-keyboard.c`) and
+its colour alone. As in the installed session, Gnoblin's bundled `window-switcher`, `window-menu` and `alerts` are switched off
+(`gnoblin/bingux.kdl`, which the harness reads): two of each would answer one chord. Input is real: a virtual keyboard that holds Alt between commands (`tests/lib/virtual-keyboard.c`) and
 the virtual pointer.
 
 What is checked is read from screenshots and from the compositor: the strip is drawn centred with one card per window, the
@@ -24,7 +24,7 @@ import time
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -73,9 +73,6 @@ def start(request, plugin_stack, artifact_root, binaries):
         notifications_first: bool = False,
     ) -> Session:
         plugins = [
-            Block("window-switcher", switch=False),
-            Block("window-menu", switch=False),
-            Block("alerts", switch=False),
             native_plugin("switcher", plugin),
         ]
         if notifications:
@@ -86,7 +83,6 @@ def start(request, plugin_stack, artifact_root, binaries):
                 )
             # The order of the config is the order the plugins start in: the switcher asks for the export before it exists, or after.
             plugins.insert(0 if notifications_first else len(plugins), native_plugin("bingux-notifications", toasts))
-            plugins.append(Block("notification-toasts", switch=False))
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins))
         label = f"switcher-{request.node.name}{name}"
         session = Session(
@@ -201,6 +197,12 @@ def release_alt(session: Session) -> None:
     session.key_up("Alt_L", settle=0.3)
 
 
+# How far a window's own colour is above its other channels in a picture: at least 137 on either renderer (the software one draws a
+# window gamma 2.2 darker). The translucent strip over a window on a GPU renderer tints it to 91 at most, so a window seen through
+# the glass is not taken for a picture.
+PURE = 110
+
+
 def hue_of(rgb) -> str:
     """The family of a colour, from its strongest channel: `red`, `green` or `blue`; `none` for one with no strong channel.
 
@@ -210,11 +212,11 @@ def hue_of(rgb) -> str:
     top = max(r, g, b)
     if top < 90:
         return "none"
-    if r == top and r - max(g, b) > 80:
+    if r == top and r - max(g, b) > PURE:
         return "red"
-    if g == top and g - max(r, b) > 60:
+    if g == top and g - max(r, b) > PURE:
         return "green"
-    if b == top and b - max(r, g) > 80:
+    if b == top and b - max(r, g) > PURE:
         return "blue"
     return "none"
 
@@ -222,14 +224,15 @@ def hue_of(rgb) -> str:
 def picture_boxes(shot, box) -> dict[str, tuple[int, int, int, int]]:
     """The picture of each window inside the strip: its box, by the hue of the window it shows.
 
-    A picture is a block of one hue at least 60 pixels across and 60 down; the application icon and the text are smaller."""
+    A picture is a block of one hue at least 60 pixels across and 60 down; the application icon and the text are smaller. The
+    hue is a window's own colour (`PURE`), which the strip's glass over that window on a GPU renderer is not."""
     left, top, right, bottom = box
     region = shot.pixels[top:bottom, left:right, :3].astype(np.int16)
     r, g, b = region[..., 0], region[..., 1], region[..., 2]
     masks = {
-        "red": (r > 90) & (r - np.maximum(g, b) > 80),
-        "green": (g > 90) & (g - np.maximum(r, b) > 60),
-        "blue": (b > 90) & (b - np.maximum(r, g) > 80),
+        "red": (r > 90) & (r - np.maximum(g, b) > PURE),
+        "green": (g > 90) & (g - np.maximum(r, b) > PURE),
+        "blue": (b > 90) & (b - np.maximum(r, g) > PURE),
     }
     found = {}
     for name, mask in masks.items():
@@ -246,27 +249,28 @@ def picture_boxes(shot, box) -> dict[str, tuple[int, int, int, int]]:
 
 
 def strip_box(session: Session, baseline, shot=None):
-    """The strip's rectangle: the bounding box of its own fill, the grey that most of the changed pixels are.
+    """The strip's rectangle: the bounding box of what the strip paints over the screen it came to.
 
-    Where the screen differs from the baseline there is the strip and, on a renderer with shadows, the shadow, which darkens the
-    windows round it. The shadow is not grey and the fill is, so the fill's box is the strip's."""
+    Where the screen differs from the baseline there is the strip and, on a renderer with shadows, the shadow. The shadow only
+    darkens what is round the strip, so a pixel that is the baseline's own colour scaled down is the shadow's; the rest is the
+    strip's: its fill (grey over black, and over a window on the software renderer; a tint of what is behind it on a GPU renderer,
+    whose glass is translucent), its outline and its pictures. A row or a column counts when 40 of its pixels are the strip's, so a
+    text cursor is not taken for it."""
     shot = shot or session.capture()
-    pixels = shot.pixels[..., :3].astype(np.int16)
-    changed = np.abs(pixels - baseline.pixels.astype(np.int16)).max(axis=2) > 24
+    pixels = shot.pixels[..., :3].astype(np.int32)
+    before = baseline.pixels[..., :3].astype(np.int32)
+    changed = np.abs(pixels - before).max(axis=2) > 24
     if int(changed.sum()) < 400:
         return None
-    grey = (
-        changed
-        & (np.abs(pixels[..., 0] - pixels[..., 1]) < 3)
-        & (np.abs(pixels[..., 1] - pixels[..., 2]) < 3)
-        & (pixels[..., 0] > 12)
-    )
-    if int(grey.sum()) < 400:
+    weight = (before * before).sum(axis=2)
+    scale = (pixels * before).sum(axis=2) / np.maximum(weight, 1)
+    shadow = (weight > 0) & (scale < 1) & (np.abs(pixels - scale[..., None] * before).max(axis=2) <= 6)
+    painted = changed & ~shadow
+    rows = np.nonzero(painted.sum(axis=1) >= 40)[0]
+    columns = np.nonzero(painted.sum(axis=0) >= 40)[0]
+    if not len(rows) or not len(columns):
         return None
-    levels, counts = np.unique(pixels[..., 0][grey], return_counts=True)
-    fill = int(levels[counts.argmax()])
-    ys, xs = np.nonzero(grey & (np.abs(pixels[..., 0] - fill) <= 2))
-    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    return int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1
 
 
 def plate_lit(shot, picture) -> bool:
@@ -592,9 +596,10 @@ def check_strip_follows_windows(session: Session) -> None:
             f"{name}: the picture is {right - left}x{bottom - top}, the QML's is {width}x{height}"
             f" for a window of {windows[name]['width']}x{windows[name]['height']}"
         )
-    # The fill stops 1 px inside the strip's outline, which the host draws over the backdrop.
-    assert abs((box[2] - box[0]) - (strip_width - 2)) <= 2, (
-        f"the strip is {box[2] - box[0] + 2} px wide with the outline, the QML's is {strip_width}"
+    # The box is what the strip paints: its fill, which stops 1 px inside the outline, and each outline ring where it differs enough
+    # from what is behind it to count: the strip's width less 3 px up to 2 px more (both rings, on the flat renderer).
+    assert -3 <= (box[2] - box[0]) - strip_width <= 2, (
+        f"the strip's box is {box[2] - box[0]} px wide, the QML's strip is {strip_width}"
     )
 
 

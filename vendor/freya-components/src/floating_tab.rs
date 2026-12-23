@@ -1,14 +1,7 @@
 use freya_core::prelude::*;
-use torin::{
-    gaps::Gaps,
-    size::Size,
-};
+use torin::{gaps::Gaps, size::Size};
 
-use crate::{
-    activable_context::use_is_active,
-    define_theme,
-    get_theme,
-};
+use crate::{activable_context::use_is_active, define_theme, get_theme};
 
 define_theme! {
     %[component]

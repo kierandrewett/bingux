@@ -88,7 +88,7 @@ archive has a new content id; old directories can be deleted at any time.
 | ---------------------- | --------------------------------------------------------------------- |
 | `--source DIR`         | Run the mode from a checkout (`shell/bingux`) instead of the archive. |
 | `--archive FILE`       | Use this archive instead of the installed one.                        |
-| `--shell-dir`          | Print the unpacked shell directory (used by `binguxctl` for IPC).     |
+| `--shell-dir`          | Print the unpacked shell directory.                                   |
 | `BINGUX_SHELL_SOURCE`  | Default for `--source`.                                               |
 | `BINGUX_SHELL_ARCHIVE` | Default for `--archive`.                                              |
 | `bingux-shell -p FILE` | Plain Quickshell with the Bingux environment, for tests and tools.    |

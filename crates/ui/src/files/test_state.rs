@@ -40,7 +40,11 @@ mod tests {
     #[test]
     fn two_threads_never_share_a_file_and_the_folder_goes_with_its_thread() {
         let here = private_file("recent-searches");
-        assert_eq!(here, private_file("recent-searches"), "one thread, one folder");
+        assert_eq!(
+            here,
+            private_file("recent-searches"),
+            "one thread, one folder"
+        );
         let there = std::thread::spawn(|| {
             let file = private_file("recent-searches");
             std::fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");

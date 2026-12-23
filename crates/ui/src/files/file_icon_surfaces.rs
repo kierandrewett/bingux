@@ -17,9 +17,9 @@ use freya_components::cache::AssetCacher;
 use super::address_crumbs::subfolder_icon;
 use super::address_list::{Lead, ListRow, Part};
 use super::file_icon::{FileIcon, file_icon_view};
-use crate::component::Published;
 use super::places_view::probe_row;
 use super::view::FileView;
+use crate::component::Published;
 use crate::shell::OverlayHost;
 use crate::shell::menu_query::Mark;
 use crate::snapshot::Snapshot;
@@ -40,7 +40,9 @@ fn glyphs(shot: &mut Snapshot) -> Vec<String> {
             return None;
         }
         let call = Published::decode(builder.author_id()?)?;
-        call.props().find(|prop| prop.name == "glyph").map(|prop| prop.value.clone())
+        call.props()
+            .find(|prop| prop.name == "glyph")
+            .map(|prop| prop.value.clone())
     })
 }
 
@@ -119,7 +121,13 @@ fn a_user_folder_has_its_glyph_in_the_sidebar_the_list_the_grid_and_a_crumb_menu
         ("Pictures", "FolderPictures"),
         ("Videos", "FolderVideos"),
     ] {
-        for (what, px) in [("sidebar", 0), ("crumb", 0), ("list", 16), ("grid", 64), ("grid", 128)] {
+        for (what, px) in [
+            ("sidebar", 0),
+            ("crumb", 0),
+            ("list", 16),
+            ("grid", 64),
+            ("grid", 128),
+        ] {
             let drawn = surface(what, name, px);
             assert!(
                 drawn == [wanted],
@@ -147,7 +155,8 @@ fn a_bookmark_that_is_no_user_folder_is_the_plain_folder_everywhere() {
 /// with them all.
 fn icons_landed(shot: &mut Snapshot) -> bool {
     shot.runner().run_in(|| {
-        AssetCacher::try_get().is_some_and(|cache| cache.cached_size() > 0 && cache.cached_size() == cache.size())
+        AssetCacher::try_get()
+            .is_some_and(|cache| cache.cached_size() > 0 && cache.cached_size() == cache.size())
     })
 }
 
@@ -200,13 +209,15 @@ fn a_linked_user_folder_is_drawn_as_the_plain_one_below_64_px_and_has_the_emblem
             for scale in [1.0, 2.0] {
                 for px in [16u16, 18, 20, 24, 32] {
                     assert!(
-                        pixels(true, name, px, selected, scale) == pixels(false, name, px, selected, scale),
+                        pixels(true, name, px, selected, scale)
+                            == pixels(false, name, px, selected, scale),
                         "{name} at {px} px (selected {selected}, {scale}x) differs when linked"
                     );
                 }
                 for px in [64u16, 128] {
                     assert!(
-                        pixels(true, name, px, selected, scale) != pixels(false, name, px, selected, scale),
+                        pixels(true, name, px, selected, scale)
+                            != pixels(false, name, px, selected, scale),
                         "{name} at {px} px (selected {selected}, {scale}x) has no emblem when linked"
                     );
                 }

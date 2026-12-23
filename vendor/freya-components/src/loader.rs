@@ -2,12 +2,7 @@ use freya_animation::prelude::*;
 use freya_core::prelude::*;
 use torin::size::Size;
 
-use crate::{
-    cache::AssetAge,
-    define_theme,
-    get_theme,
-    svg_viewer::SvgViewer,
-};
+use crate::{cache::AssetAge, define_theme, get_theme, svg_viewer::SvgViewer};
 
 define_theme! {
     %[component]

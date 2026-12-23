@@ -45,4 +45,5 @@ pub use session::{
     BackendInput, BackendIo, BackendOutput, ExitInfo, PtyBackend, SLICE, SessionState,
     TerminalBackend, TerminalConfig, TerminalSession, Updates,
 };
+pub(crate) use view::warm_fonts;
 pub use view::{CellSize, DEFAULT_SIZE, TerminalView, terminal, use_session_state};

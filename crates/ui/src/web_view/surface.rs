@@ -202,10 +202,26 @@ mod tests {
         }
     }
 
-    fn frame(width: u32, height: u32, damage: DamageRect, released: &Arc<AtomicUsize>) -> PixelFrame {
-        let bytes: PixelBytes = Arc::new(Pixels(vec![0; (width * height * 4) as usize], released.clone()));
-        PageSurface::frame_of(width, height, width as usize * 4, 1.0, true, Some(damage), bytes)
-            .expect("a frame")
+    fn frame(
+        width: u32,
+        height: u32,
+        damage: DamageRect,
+        released: &Arc<AtomicUsize>,
+    ) -> PixelFrame {
+        let bytes: PixelBytes = Arc::new(Pixels(
+            vec![0; (width * height * 4) as usize],
+            released.clone(),
+        ));
+        PageSurface::frame_of(
+            width,
+            height,
+            width as usize * 4,
+            1.0,
+            true,
+            Some(damage),
+            bytes,
+        )
+        .expect("a frame")
     }
 
     #[test]
@@ -214,7 +230,11 @@ mod tests {
         let surface = PageSurface::new();
         surface.push(frame(10, 10, DamageRect::new(0, 0, 2, 2), &released));
         surface.push(frame(10, 10, DamageRect::new(8, 8, 2, 2), &released));
-        assert_eq!(released.load(Ordering::SeqCst), 1, "the frame nobody saw is back with the engine");
+        assert_eq!(
+            released.load(Ordering::SeqCst),
+            1,
+            "the frame nobody saw is back with the engine"
+        );
         let Some(Frame::Pixels(taken)) = surface.take_frame() else {
             panic!("a frame");
         };

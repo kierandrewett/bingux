@@ -104,7 +104,7 @@ class InstallTest(unittest.TestCase):
         )
         # The plugins that start a Bingux program say the prefix they are installed under (the plugin cannot learn it itself).
         prefix = bin_dir.removesuffix("/bin")
-        starting = ("wallpaper", "top-bar", "switcher", "window-tools", "search")
+        starting = ("wallpaper", "top-bar", "dock", "switcher", "window-tools", "search")
         self.assertEqual(
             sorted(name for name, body in blocks.items() if "    prefix " in body),
             sorted(starting),
@@ -238,10 +238,9 @@ class InstallTest(unittest.TestCase):
             self.assertFalse(lock.is_symlink())
             self.assertTrue(lock.stat().st_mode & 0o111)
             self.assertEqual(lock.read_bytes(), (build / "cargo/release/bingux-lock").read_bytes())
-            self.assertIn(
-                '"$BINGUX_QUICKSHELL" --shell-dir',
-                (stage / "usr/bin/binguxctl").read_text(),
-            )
+            launcher = (stage / "usr/bin/binguxctl").read_text()
+            self.assertIn("libexec/bingux/binguxctl.py", launcher)
+            self.assertNotIn("QUICKSHELL", launcher)
             config = json.loads((stage / "usr/share/bingux/search.json").read_text())
             self.assertEqual(config["commands"]["applicationLauncher"][0], sys.executable)
             self.assertEqual(

@@ -4,14 +4,17 @@
 //! The rules (which rows, which window is asked about, which numbers) are the modules beside this one; this joins them with the
 //! carriers (`crate::carrier`) and the cards (`crate::cards`) and holds the state of what is on screen.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::process::{Command, Stdio};
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bingux_shell_host::panels::Dismissals;
 use bingux_shell_host::{Caps, Handle, PopupId, Waker};
-use bingux_ui::desktop::{desk_dialog, display_label};
+use bingux_ui::desktop::{
+    desk_dialog, desk_dialog_switch_row, display_label, workspace_change_card,
+};
+use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::IntoElement;
 
 use crate::cards::{self, Card, Kind, Place};
@@ -20,11 +23,18 @@ use crate::identify::{self, Labels};
 use crate::intro::{self, Decision, Paths};
 use crate::live::Desktop;
 use crate::rows::{self, Action};
+use crate::shortcuts::Requests;
 use crate::unresponsive::{Hung, Queue};
+use crate::workspace::{self, State as ChangeState, Workspace};
 
 /// How far the move and resize hint is from its output's corner, in logical pixels.
 const HINT_AT: f64 = 20.0;
 
+/// The room between the dock's top and the workspace change card: `Theme.gap * 2`.
+const CHANGE_ABOVE_DOCK: f64 = 16.0;
+
+/// What the shortcut approval dialog says under its title.
+const SHORTCUTS_BODY: &str = "Pressing an allowed shortcut sends it to this application, even when another window has focus.";
 /// What the not-responding dialog says under its title (`NotRespondingDialog.qml:80`).
 const DIALOG_BODY: &str = "You can wait for it to respond, or force it to quit. Unsaved work in this application is lost.";
 
@@ -37,6 +47,13 @@ struct Shown {
 /// The labels on screen.
 struct LabelsUp {
     popups: Vec<PopupId>,
+}
+
+/// The workspace change label on screen: its card, where it is and what it says.
+struct ChangeUp {
+    popup: PopupId,
+    connector: String,
+    said: Shared<Workspace>,
 }
 
 /// Runs a closure on the plugin's thread after a delay.
@@ -72,6 +89,13 @@ pub struct Tools {
     hint: RefCell<Option<PopupId>>,
     intro: RefCell<Option<PopupId>>,
     intro_paths: Option<Paths>,
+    shortcuts: RefCell<Requests>,
+    shortcut_dialog: RefCell<Option<PopupId>>,
+    change: RefCell<ChangeState>,
+    change_up: RefCell<Option<ChangeUp>>,
+    change_sequence: Cell<u64>,
+    /// Logical pixels from the bottom of an output to the top of the dock.
+    dock_clearance: f64,
     settings: String,
 }
 
@@ -83,6 +107,7 @@ impl Tools {
         desktop: Rc<dyn Desktop>,
         carriers: Carriers,
         dismissals: Dismissals,
+        dock_clearance: f64,
         callbacks: Callbacks,
     ) -> Rc<Self> {
         let Callbacks {
@@ -108,6 +133,12 @@ impl Tools {
             hint: RefCell::new(None),
             intro: RefCell::new(None),
             intro_paths: Paths::from_env(),
+            shortcuts: RefCell::new(Requests::default()),
+            shortcut_dialog: RefCell::new(None),
+            change: RefCell::new(ChangeState::new()),
+            change_up: RefCell::new(None),
+            change_sequence: Cell::new(0),
+            dock_clearance,
             settings: bingux_shell_host::install::program("BINGUX_SETTINGS_BIN", "bingux-settings"),
         })
     }
@@ -138,8 +169,21 @@ impl Tools {
         if *self.intro.borrow() == Some(popup) {
             *self.intro.borrow_mut() = None;
         }
+        if *self.shortcut_dialog.borrow() == Some(popup) {
+            // The card went without an answer: that is a refusal.
+            *self.shortcut_dialog.borrow_mut() = None;
+            self.shortcuts.borrow_mut().deny(Instant::now());
+        }
         if let Some(up) = self.labels_up.borrow_mut().as_mut() {
             up.popups.retain(|label| *label != popup);
+        }
+        let change_gone = self
+            .change_up
+            .borrow()
+            .as_ref()
+            .is_some_and(|up| up.popup == popup);
+        if change_gone {
+            *self.change_up.borrow_mut() = None;
         }
         let lost = self
             .dialog
@@ -431,6 +475,130 @@ impl Tools {
         }
     }
 
+    // ---- the workspace change label --------------------------------------------------------------------------------------
+
+    /// The connector of the output holding the global point (`x`, `y`), if there is one.
+    fn connector_at(&self, x: f64, y: f64) -> Option<String> {
+        self.carriers
+            .borrow()
+            .values()
+            .map(|carrier| carrier.output())
+            .find(|output| {
+                x >= output.x
+                    && y >= output.y
+                    && x < output.x + output.width
+                    && y < output.y + output.height
+            })
+            .map(|output| output.connector.clone())
+    }
+
+    /// A workspace was shown: the label names it. Changes are numbered as they arrive, so none is older than one before it.
+    pub fn workspace_changed(&self, workspace: Workspace) {
+        let sequence = self.change_sequence.get();
+        self.change_sequence.set(sequence + 1);
+        let focused = self
+            .desktop
+            .focused_centre()
+            .and_then(|(x, y)| self.connector_at(x, y));
+        let first = self
+            .carriers
+            .borrow()
+            .values()
+            .next()
+            .map(|carrier| carrier.output().connector.clone());
+        let shown = self
+            .change
+            .borrow_mut()
+            .accept(
+                workspace,
+                Some(sequence),
+                focused.as_deref(),
+                first.as_deref(),
+            )
+            .cloned();
+        let Some(shown) = shown else {
+            return;
+        };
+        self.show_change(&shown.workspace, &shown.output);
+        let tools = self.me();
+        let generation = shown.generation;
+        (self.after)(
+            workspace::HOLD,
+            Box::new(move || tools.change_expired(generation)),
+        );
+    }
+
+    /// Puts the label's card on `connector`: the one that is up is told the new words if it is on that output, and goes otherwise.
+    fn show_change(&self, workspace: &Workspace, connector: &str) {
+        {
+            let up = self.change_up.borrow();
+            if let Some(up) = up.as_ref()
+                && up.connector == connector
+            {
+                up.said.set(workspace.clone());
+                self.waker.wake();
+                return;
+            }
+        }
+        self.take_change_down();
+        let Some(carrier) = self
+            .carriers
+            .borrow()
+            .values()
+            .find(|carrier| carrier.output().connector == connector)
+            .cloned()
+        else {
+            return;
+        };
+        let output = carrier.output().clone();
+        let width = (output.width - f64::from(bingux_ui::desktop::CHANGE_MARGIN) * 2.0)
+            .min(f64::from(bingux_ui::style::Dim::DeskOsd.px()))
+            .max(0.0);
+        let said = Shared::new(workspace.clone());
+        let words = said.clone();
+        let popup = cards::open(
+            &self.handle,
+            &(self.caps)(),
+            &output,
+            Card {
+                kind: Kind::Change,
+                place: Place::Bottom {
+                    bottom: self.dock_clearance + CHANGE_ABOVE_DOCK,
+                    width,
+                },
+                name: "bingux-workspace",
+            },
+            self.on_card_gone(),
+            move |size| {
+                let now = words.use_value();
+                workspace_change_card(now.number, now.name)
+                    .width(width as f32)
+                    .on_size(move |measured: (f32, f32)| size(measured))
+                    .into_element()
+            },
+        );
+        *self.change_up.borrow_mut() = Some(ChangeUp {
+            popup,
+            connector: connector.to_owned(),
+            said,
+        });
+        self.waker.wake();
+    }
+
+    /// The hold of change `generation` ran out.
+    fn change_expired(&self, generation: u64) {
+        if self.change.borrow_mut().expire(generation) {
+            self.take_change_down();
+            self.waker.wake();
+        }
+    }
+
+    fn take_change_down(&self) {
+        if let Some(up) = self.change_up.borrow_mut().take() {
+            self.handle.close_popup(up.popup);
+        }
+    }
+
     // ---- the first-login introduction ------------------------------------------------------------------------------------
 
     /// The plugin started: shows the card when this is the first login.
@@ -508,5 +676,142 @@ impl Tools {
     /// Whether the introduction is up.
     pub fn intro_open(&self) -> bool {
         self.intro.borrow().is_some()
+    }
+
+    // ---- the approval of global shortcuts --------------------------------------------------------------------------------
+
+    /// `window-tools::shortcuts request ID JSON`: the dialog opens for the request, or the answer says why not.
+    pub fn shortcuts_request(&self, id: &str, raw: &str) -> String {
+        let answer = self.shortcuts.borrow_mut().begin(id, raw, Instant::now());
+        self.sync_shortcut_dialog();
+        answer.to_string()
+    }
+
+    /// `window-tools::shortcuts result ID`.
+    pub fn shortcuts_result(&self, id: &str) -> String {
+        self.shortcuts
+            .borrow_mut()
+            .result(id, Instant::now())
+            .to_string()
+    }
+
+    /// `window-tools::shortcuts cancel ID`: the application that asked went away.
+    pub fn shortcuts_cancel(&self, id: &str) -> String {
+        let answer = self.shortcuts.borrow_mut().cancel(id, Instant::now());
+        self.sync_shortcut_dialog();
+        answer.to_string()
+    }
+
+    /// A row's switch moved: the request keeps the answer and the card shows it.
+    fn set_shortcut_row(&self, index: usize, on: bool, shown: &Shared<Vec<bool>>) {
+        let checked = {
+            let mut requests = self.shortcuts.borrow_mut();
+            requests.set_checked(index, on);
+            requests.active().map(|request| request.checked.clone())
+        };
+        if let Some(checked) = checked {
+            shown.set(checked);
+        }
+    }
+
+    /// "Allow".
+    fn allow_shortcuts(&self) {
+        if self.shortcuts.borrow_mut().approve(Instant::now()) {
+            self.sync_shortcut_dialog();
+        }
+    }
+
+    /// "Deny" or Escape.
+    fn deny_shortcuts(&self) {
+        if self.shortcuts.borrow_mut().deny(Instant::now()) {
+            self.sync_shortcut_dialog();
+        }
+    }
+
+    /// Makes the dialog on screen the one the requests say: none, or one for the request that is pending.
+    fn sync_shortcut_dialog(&self) {
+        let pending = self.shortcuts.borrow().active().cloned();
+        let Some(request) = pending else {
+            if let Some(popup) = self.shortcut_dialog.borrow_mut().take() {
+                self.handle.close_popup(popup);
+                self.waker.wake();
+            }
+            return;
+        };
+        if self.shortcut_dialog.borrow().is_some() {
+            return;
+        }
+        let Some(carrier) = self.carriers.borrow().values().next().cloned() else {
+            // No output to show it on: the request is refused rather than left for ever.
+            self.shortcuts.borrow_mut().deny(Instant::now());
+            return;
+        };
+        let tools = self.me();
+        // The rows' text, and which rows have keys: the card reads the switches from `checked`, which the model owns.
+        let rows: Vec<(String, String, bool)> = request
+            .shortcuts
+            .iter()
+            .map(|shortcut| {
+                let has_keys = !shortcut.accelerator.is_empty();
+                let detail = if has_keys {
+                    shortcut.accelerator.clone()
+                } else {
+                    "No shortcut suggested".to_owned()
+                };
+                let text = if shortcut.description.is_empty() {
+                    shortcut.id.clone()
+                } else {
+                    shortcut.description.clone()
+                };
+                (text, detail, has_keys)
+            })
+            .collect();
+        let checked = Shared::new(request.checked.clone());
+        let title = request.title();
+        let popup = cards::open(
+            &self.handle,
+            &(self.caps)(),
+            carrier.output(),
+            Card {
+                kind: Kind::Dialog,
+                place: Place::Middle,
+                name: "bingux-shortcuts",
+            },
+            self.on_card_gone(),
+            {
+                let checked = checked.clone();
+                move |size| {
+                    let on = checked.use_value();
+                    let (allow, deny, escape) =
+                        (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
+                    let approvable = rows
+                        .iter()
+                        .zip(&on)
+                        .any(|((_, _, has_keys), on)| *on && *has_keys);
+                    desk_dialog(title.clone(), SHORTCUTS_BODY)
+                        .width(460.0)
+                        .switch_rows(rows.iter().enumerate().map(
+                            |(index, (text, detail, has_keys))| {
+                                let (toggle, checked) = (Rc::clone(&tools), checked.clone());
+                                desk_dialog_switch_row(
+                                    text.clone(),
+                                    detail.clone(),
+                                    on.get(index).copied().unwrap_or(false),
+                                    move |now: bool| toggle.set_shortcut_row(index, now, &checked),
+                                )
+                                .enabled(*has_keys)
+                            },
+                        ))
+                        .secondary("Deny", move |()| deny.deny_shortcuts())
+                        .primary("Allow", move |()| allow.allow_shortcuts())
+                        .primary_enabled(approvable)
+                        .on_dismiss(move |()| escape.deny_shortcuts())
+                        .on_size(move |measured: (f32, f32)| size(measured))
+                        .into_element()
+                }
+            },
+        );
+        *self.shortcut_dialog.borrow_mut() = Some(popup);
+        self.waker.wake();
     }
 }

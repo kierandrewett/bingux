@@ -1,24 +1,11 @@
 use std::hash::Hash;
 
 use freya_core::prelude::*;
-use torin::{
-    content::Content,
-    direction::Direction,
-    position::Position,
-    size::Size,
-};
+use torin::{content::Content, direction::Direction, position::Position, size::Size};
 
 use crate::{
-    drag_drop::{
-        DragZone,
-        DropZone,
-        use_drag,
-    },
-    resizable_container::{
-        PanelSize,
-        ResizableContainer,
-        ResizablePanel,
-    },
+    drag_drop::{DragZone, DropZone, use_drag},
+    resizable_container::{PanelSize, ResizableContainer, ResizablePanel},
 };
 
 /// A tabbed panel containing one or more tabs.

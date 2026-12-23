@@ -372,6 +372,7 @@ struct Registry {
     /// Command ids, the one run last first.
     recent: Vec<String>,
     /// Conflicts already reported, so each is reported once.
+    #[cfg(debug_assertions)]
     reported: Vec<String>,
     /// The overlay hosts of the window, outermost (or oldest) first. The
     /// first routes keys and owns the palette, the sheet and the extras.
@@ -478,6 +479,7 @@ pub(crate) fn resolve(sources: &[(bool, &[Command])]) -> Vec<Resolved> {
 /// Two commands of one list that claim one shortcut: `(shortcut, first id,
 /// second id)`. Shadowing across scopes is the design; inside one list it is
 /// a mistake.
+#[cfg(debug_assertions)]
 pub(crate) fn conflicts(commands: &[Command]) -> Vec<(Shortcut, String, String)> {
     let mut found = Vec::new();
     for (index, command) in commands.iter().enumerate() {

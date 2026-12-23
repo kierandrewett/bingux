@@ -1,37 +1,18 @@
 use freya_animation::prelude::{
-    AnimNum,
-    AnimatedValue,
-    Ease,
-    Function,
-    OnChange,
-    OnCreation,
-    ReadAnimatedValue,
+    AnimNum, AnimatedValue, Ease, Function, OnChange, OnCreation, ReadAnimatedValue,
     use_animation_with_dependencies,
 };
 use freya_core::prelude::*;
 use torin::{
-    prelude::{
-        Alignment,
-        Direction,
-        Gaps,
-        Point2D,
-        Position,
-        Size2D,
-    },
+    prelude::{Alignment, Direction, Gaps, Point2D, Position, Size2D},
     size::Size,
 };
 
 use crate::{
-    define_theme,
-    get_theme,
+    define_theme, get_theme,
     scrollviews::{
-        ScrollController,
-        ScrollThumb,
-        shared::{
-            Axis,
-            IdleTimer,
-            SCROLLBAR_MARGIN,
-        },
+        ScrollController, ScrollThumb,
+        shared::{Axis, IdleTimer, SCROLLBAR_MARGIN},
     },
 };
 

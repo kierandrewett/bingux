@@ -5,14 +5,25 @@ bundled plugins are switched on or off by name, a plugin that is a library is po
 and everything else a block holds is the plugin's own setting. Nothing is parsed back: the harness only ever writes.
 
 A value is written the way KDL spells it: strings in double quotes with `\\` and `\"` escaped, numbers and booleans bare.
+
+The bundled Gnoblin plugins the Bingux session switches off (`window-frames`, `overview`, ...) are read from `gnoblin/bingux.kdl`,
+the file the installed session includes, by `shipped_switches`. A session of Bingux plugins starts with them off, as the installed
+one does, so a test never runs a plugin the real session does not; a test that wants one on says so with a block of its own.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 Value = str | int | float | bool | Path
+
+# The file the installed session includes (`include "conf.d/*.kdl"`): the one source of what the Bingux session switches off.
+SHIPPED = Path(__file__).resolve().parents[3] / "gnoblin" / "bingux.kdl"
+
+# A top-level `name false` line, with the comment that may follow it. An indented line belongs to a block and is not one.
+_SWITCH_OFF = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)[ \t]+false[ \t]*(?://.*)?$")
 
 
 def literal(value: Value) -> str:
@@ -54,6 +65,50 @@ class Block:
         return out
 
 
+def shipped_switches(path: Path = SHIPPED) -> tuple[Block, ...]:
+    """The bundled Gnoblin plugins the Bingux session switches off: each top-level `name false` of `gnoblin/bingux.kdl`, in file order.
+
+    Read from the file, so the installed session and the test sessions cannot disagree about which bundled plugin runs.
+    """
+    found = (_SWITCH_OFF.match(line) for line in path.read_text().splitlines())
+    return tuple(Block(match.group(1), switch=False) for match in found if match)
+
+
+_SETTING = re.compile(
+    r'^[ \t]+([A-Za-z][A-Za-z0-9_-]*)[ \t]+(?:"([^"]*)"|(true|false)|(-?[0-9]+(?:\.[0-9]+)?))[ \t]*(?://.*)?$'
+)
+
+
+def shipped_plugin(name: str, library: Path, path: Path = SHIPPED) -> Block:
+    """The block `gnoblin/bingux.kdl` gives the plugin `name`, with `library` as its `path`: the settings the installed session runs it
+    with (a `key value` line of the block, a string, a number or a bool), so a test of that plugin starts it as the session does.
+
+    Raises `LookupError` when the file has no such block.
+    """
+    lines = path.read_text().splitlines()
+    try:
+        start = lines.index(f"{name} {{")
+    except ValueError:
+        raise LookupError(f"{path} has no block for {name}") from None
+    settings: list[tuple[str, Value]] = [("path", library)]
+    for line in lines[start + 1 :]:
+        if line.startswith("}"):
+            break
+        match = _SETTING.match(line)
+        if match is None or match.group(1) == "path":
+            continue
+        key, text, flag, number = match.groups()
+        value: Value
+        if text is not None:
+            value = text
+        elif flag is not None:
+            value = flag == "true"
+        else:
+            value = float(number) if "." in number else int(number)
+        settings.append((key, value))
+    return Block(name, tuple(settings))
+
+
 def native_plugin(name: str, path: Path, **settings: Value) -> Block:
     """A plugin that is a library at `path` (a `cdylib`, loaded into the compositor), with its own settings (`popup_width=400` is
     `popup-width 400`)."""
@@ -71,6 +126,9 @@ class SessionConfig:
     # Files a package installs into `share/gnoblin/conf.d`: copied to the session's `conf.d` and read with an `include` first, as
     # a session's config.kdl reads them, so a line of the file's own after the include wins.
     drop_ins: tuple[Path, ...] = ()
+    # The bundled plugins this session switches off (`shipped_switches()` for a session of Bingux plugins, which `Session` sets). A
+    # block of the same name in `plugins` or `blocks` replaces its switch: that is how a test turns a bundled plugin on.
+    switched_off: tuple[Block, ...] = ()
 
     def render(self) -> str:
         compositor = Block("compositor", (("renderer", self.renderer),))
@@ -78,6 +136,10 @@ class SessionConfig:
         if self.drop_ins:
             out.append('include "conf.d/*.kdl"')
         out += compositor.lines()
+        named = {block.name for block in (*self.plugins, *self.blocks)}
+        for block in self.switched_off:
+            if block.name not in named:
+                out += block.lines()
         for block in (*self.plugins, *self.blocks):
             out += block.lines()
         return "\n".join(out) + "\n"

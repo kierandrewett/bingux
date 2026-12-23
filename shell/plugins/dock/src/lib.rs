@@ -12,6 +12,7 @@
 pub mod apps;
 pub mod cards;
 pub mod config;
+pub mod control;
 pub mod dock;
 pub mod effects;
 pub mod feeds;

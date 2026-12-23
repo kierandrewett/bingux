@@ -100,11 +100,6 @@ impl Stage {
         self.depth() == Depth::Dedicated
     }
 
-    /// Whether this is a docked pane, which follows a list's selection.
-    pub fn pane(&self) -> bool {
-        self.mode == Mode::Pane
-    }
-
     /// The card of the source: its icon, facts and the reasons a better viewer
     /// did not show it.
     pub fn card(&self) -> Card {
@@ -115,7 +110,11 @@ impl Stage {
 /// The viewer for `resolved`.
 pub(super) fn viewer(resolved: Arc<Resolved>, nav: &PreviewNav, mode: Mode) -> Element {
     let id = resolved.viewer;
-    let stage = Stage { resolved, nav: nav.clone(), mode };
+    let stage = Stage {
+        resolved,
+        nav: nav.clone(),
+        mode,
+    };
     match id {
         ViewerId::Image => image::ImageView { stage }.into(),
         ViewerId::Text => text::TextView { stage }.into(),

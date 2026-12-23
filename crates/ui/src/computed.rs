@@ -19,6 +19,7 @@ impl<T> Computed<T> {
     }
 
     /// The value, if some thread has finished making it. Never waits.
+    #[cfg(feature = "embed")]
     pub(crate) fn get(&self) -> Option<&T> {
         self.0.get()
     }
@@ -43,6 +44,7 @@ thread_local! {
 }
 
 /// Marks the calling thread as the warm-up thread for as long as the returned guard lives: [`diagnostic_pause`] pauses only there.
+#[cfg(feature = "embed")]
 pub(crate) fn warming() -> impl Drop {
     struct Guard;
     impl Drop for Guard {
@@ -64,8 +66,9 @@ pub(crate) fn diagnostic_pause() {
 }
 
 /// On the warm-up thread, sleeps for `BINGUX_WARM_UP_LATE_DELAY_MS` milliseconds when that is set, between the warm-up's two stages:
-/// the second stage (the monospace family, the system fonts and the fonts of other scripts) is as slow as it is on a busy machine,
-/// to show that nothing a root needs waits for it.
+/// the second stage (the system fonts and the fonts of other scripts) is as slow as it is on a busy machine, to show that nothing a
+/// root needs waits for it.
+#[cfg(feature = "embed")]
 pub(crate) fn diagnostic_pause_late() {
     static DELAY: LazyLock<Duration> = LazyLock::new(|| delay_from("BINGUX_WARM_UP_LATE_DELAY_MS"));
     pause(*DELAY);

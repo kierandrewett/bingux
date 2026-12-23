@@ -1713,6 +1713,64 @@ fn both_desktop_scopes_hold_the_shell_text_at_14_px_in_a_window_as_narrow_as_a_p
     );
 }
 
+fn long_list() -> Element {
+    let tokens = tokens(Scheme::PreferDark, false);
+    let rows = (0..20).map(|row| {
+        rect()
+            .key(row)
+            .width(Size::fill())
+            .height(Size::px(40.0))
+            .background(tokens.accent)
+            .into_element()
+    });
+    rect()
+        .width(Size::px(200.0))
+        .child(capped_scroll(rect().width(Size::fill()).children(rows), 300.0).tail(8.0))
+        .into_element()
+}
+
+/// `ControlCentreDetails.qml:307-329, 409-419`: a list that scrolls fades out at its bottom edge, over 20 px, while more of it is
+/// below, and not at the top while it has not scrolled; the flat look draws no fade.
+#[test]
+fn a_list_that_scrolls_fades_at_the_edge_with_more_beyond_it() {
+    // The rows are drawn with the dark scheme's accent, so the dark looks are the ones it reads back.
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1]] {
+        let mut shot = render("faded-list", long_list, (232.0, 332.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        assert_close(
+            "top row of a list at the top",
+            shot.at(M + 20.0, M + 1.0),
+            tokens.accent,
+        );
+        assert_close(
+            "middle of the list",
+            shot.at(M + 20.0, M + 150.0),
+            tokens.accent,
+        );
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert!(
+            !close(shot.at(M + 20.0, M + 299.0), tokens.accent, 40),
+            "the last row of the viewport is faded out"
+        );
+        assert_close("and gone at the edge", shot.at(M + 20.0, M + 299.0), stage);
+        let half = shot.at(M + 20.0, M + 290.0);
+        assert!(
+            !close(half, tokens.accent, 20) && !close(half, stage, 20),
+            "half way along the fade it is part of each: {}",
+            colour_to_hex(half)
+        );
+        shot.show("faded");
+    }
+    let (scheme, flat, scale) = LOOKS[4];
+    let mut shot = render("faded-list", long_list, (232.0, 332.0), scale, scheme, flat);
+    let tokens = shot.tokens();
+    assert_close(
+        "the flat look keeps the last row",
+        shot.at(M + 20.0, M + 299.0),
+        tokens.accent,
+    );
+}
+
 fn count_specimen() -> Element {
     animated_count(7).into_element()
 }
@@ -1744,6 +1802,97 @@ fn a_count_shows_its_number_in_a_box_16_px_tall() {
     }
     assert!(ink, "the count draws its digit");
     shot.show("seven");
+}
+
+fn row_line() -> Element {
+    control_row("Speakers")
+        .subtitle("Built in")
+        .icon("audio-speakers-symbolic")
+        .into_element()
+}
+fn tile_quick() -> Element {
+    control_row("Bluetooth")
+        .subtitle("On")
+        .icon("bluetooth-active-symbolic")
+        .shape(RowShape::Tile)
+        .passive()
+        .toggle(true, |_: bool| {})
+        .into_element()
+}
+fn tile_compact() -> Element {
+    control_row("Do Not Disturb")
+        .icon("notifications-disabled-symbolic")
+        .shape(RowShape::CompactTile)
+        .passive()
+        .toggle(false, |_: bool| {})
+        .into_element()
+}
+
+/// `ControlRow.qml`: a tile is the elevated surface, 12 px round, 104 px high (84 compact); a row with a subtitle is 56 px and
+/// clear until hovered, when it takes the hover layer.
+#[test]
+fn a_tile_is_104_px_on_the_elevated_surface_and_a_compact_one_84() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("row-tile", tile_quick, (200.0, 140.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        let elevated = on_stage(&tokens, DeskPaint::Elevated);
+        assert_close("tile face", shot.at(M + 100.0, M + 100.0), elevated);
+        assert_close(
+            "under the tile",
+            shot.at(M + 100.0, M + 105.5),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("quick");
+        let mut shot = render(
+            "row-compact",
+            tile_compact,
+            (200.0, 140.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        assert_close(
+            "compact face",
+            shot.at(M + 100.0, M + 80.0),
+            on_stage(&tokens, DeskPaint::Elevated),
+        );
+        assert_close(
+            "under the compact tile",
+            shot.at(M + 100.0, M + 85.5),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("compact");
+    }
+}
+
+#[test]
+fn a_row_with_a_subtitle_is_56_px_and_lights_under_the_pointer() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render("row-line", row_line, (240.0, 100.0), scale, scheme, flat);
+        let tokens = shot.tokens();
+        assert_close(
+            "at rest",
+            shot.at(M + 120.0, M + 28.0),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.hover(M + 120.0, M + 28.0);
+        let hover = state_fill(
+            &tokens,
+            DeskPaint::Stage.color(&tokens),
+            ControlState {
+                hovered: true,
+                ..ControlState::default()
+            },
+        );
+        assert_close("hovered", shot.at(M + 120.0, M + 28.0), hover);
+        assert_close(
+            "below the row",
+            shot.at(M + 120.0, M + 57.5),
+            DeskPaint::Stage.color(&tokens),
+        );
+        shot.show("hover");
+    }
 }
 
 // ---- notifications --------------------------------------------------------------------------------
@@ -4238,6 +4387,188 @@ fn a_dialog_is_420_wide_with_a_secondary_button_and_a_tinted_danger_primary() {
     }
 }
 
+thread_local! {
+    /// What the switch rows of [`switch_dialog`] said, as `(row, on)`, for the tests that press them.
+    static SWITCHED: std::cell::RefCell<Vec<(usize, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn switched() -> Vec<(usize, bool)> {
+    SWITCHED.with(|said| said.borrow().clone())
+}
+
+/// A dialog of three switch rows that keeps its own state: the first on, the second off, the third on and disabled, and Allow
+/// enabled while one enabled-and-checked row is left (`ShortcutHost.qml`).
+#[derive(PartialEq)]
+struct SwitchDialog;
+
+impl Component for SwitchDialog {
+    fn render(&self) -> impl IntoElement {
+        let checked = use_state(|| [true, false, true]);
+        let rows = [
+            ("Start recording", "CTRL+F9", true),
+            ("Stop recording", "CTRL+F10", true),
+            ("Pause", "No shortcut suggested", false),
+        ];
+        let allow = checked.read()[0] || checked.read()[1];
+        let dialog = desk_dialog("Allow shortcuts for Recorder", "")
+            .draw(ChromeDraw::Tree)
+            .switch_rows(
+                rows.iter()
+                    .enumerate()
+                    .map(|(index, (title, detail, enabled))| {
+                        let mut checked = checked;
+                        desk_dialog_switch_row(
+                            *title,
+                            *detail,
+                            checked.read()[index],
+                            move |on: bool| {
+                                SWITCHED.with(|said| said.borrow_mut().push((index, on)));
+                                checked.write()[index] = on;
+                            },
+                        )
+                        .enabled(*enabled)
+                    }),
+            );
+        dialog
+            .secondary("Deny", |()| {})
+            .primary("Allow", |()| {})
+            .primary_enabled(allow)
+            .into_element()
+    }
+}
+
+fn switch_dialog() -> Element {
+    SWITCHED.with(|said| said.borrow_mut().clear());
+    SwitchDialog.into_element()
+}
+
+/// The area of every switch in the frame, from the top: `(x, y, width, height)` in logical pixels.
+fn switches(shot: &mut Shot) -> Vec<(f32, f32, f32, f32)> {
+    let mut found: Vec<_> = shot
+        .tree()
+        .nodes
+        .iter()
+        .filter(|node| node.a11y.role == "Switch")
+        .filter_map(|node| node.area)
+        .map(|area| (area.min_x(), area.min_y(), area.width(), area.height()))
+        .collect();
+    found.sort_by(|a, b| a.1.total_cmp(&b.1));
+    found
+}
+
+/// `ShortcutHost.qml:226-260`: a row is a title over a muted line, 2 px apart, and a 36 x 20 switch at the right edge of the
+/// card's 12 px of padding, centred on the text; a row without keys has a switch that is dimmed and cannot be pressed.
+#[test]
+fn a_switch_row_has_its_switch_at_the_right_and_a_disabled_one_cannot_be_pressed() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "dialog-switch",
+            switch_dialog,
+            (520.0, 300.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let found = switches(&mut shot);
+        assert_eq!(found.len(), 3, "a switch for each row: {found:?}");
+        for (x, _, width, height) in &found {
+            assert_eq!((*width, *height), (36.0, 20.0), "the switch is 36 x 20");
+            assert!(
+                (M + 420.0 - 12.0 - (x + width)).abs() <= 1.0,
+                "12 px from the card's right edge: {found:?}"
+            );
+        }
+        let rows = found[1].1 - found[0].1;
+        assert!(
+            (rows - found[2].1 + found[1].1).abs() <= 0.5,
+            "the rows are evenly spaced: {found:?}"
+        );
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Bar);
+        let accent = Paint::Accent.color(&tokens);
+        let on_track = shot.at(found[0].0 + 6.0, found[0].1 + 10.0);
+        assert_close("an on switch is the accent", on_track, accent);
+        let dimmed = shot.at(found[2].0 + 6.0, found[2].1 + 10.0);
+        assert!(
+            !close(dimmed, accent, 6) && !close(dimmed, fill, 2),
+            "the disabled switch is the accent dimmed over the card: {}",
+            colour_to_hex(dimmed)
+        );
+        // A press on the disabled switch says nothing; one on the second switch turns it on.
+        let (x, y, width, height) = found[2];
+        shot.press(x + width / 2.0, y + height / 2.0);
+        shot.release(x + width / 2.0, y + height / 2.0);
+        assert_eq!(switched(), vec![], "a disabled switch stays as it is");
+        let (x, y, width, height) = found[1];
+        shot.press(x + width / 2.0, y + height / 2.0);
+        shot.release(x + width / 2.0, y + height / 2.0);
+        assert_eq!(switched(), vec![(1, true)], "the pointer turns a switch on");
+        shot.show("switch-rows");
+    }
+}
+
+/// A press on a switch gives it the keyboard; Space then moves it. (Moving between switches by Tab is the session test's.)
+#[test]
+fn the_keyboard_reaches_a_switch_and_space_moves_it() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2], LOOKS[3]] {
+        let mut shot = render(
+            "dialog-switch-keys",
+            switch_dialog,
+            (520.0, 300.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let found = switches(&mut shot);
+        let (x, y, width, height) = found[1];
+        shot.press(x + width / 2.0, y + height / 2.0);
+        shot.release(x + width / 2.0, y + height / 2.0);
+        assert_eq!(
+            switched(),
+            vec![(1, true)],
+            "the press turns the second switch on"
+        );
+        shot.shot.key(Key::Character(" ".to_owned()));
+        shot.shot.settle(Duration::from_millis(300));
+        assert_eq!(
+            switched(),
+            vec![(1, true), (1, false)],
+            "Space turns the switch that has the keyboard off again"
+        );
+        shot.show("switch-keys");
+    }
+}
+
+/// With no row on that has keys, Allow is greyed.
+#[test]
+fn allow_is_greyed_while_no_row_with_keys_is_on() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[2]] {
+        let mut shot = render(
+            "dialog-allow",
+            switch_dialog,
+            (520.0, 300.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let enabled = |shot: &mut Shot| {
+            shot.tree()
+                .nodes
+                .iter()
+                .find(|node| {
+                    node.a11y.role == "Button" && node.a11y.name.as_deref() == Some("Allow")
+                })
+                .map(|node| !node.a11y.disabled)
+        };
+        assert_eq!(enabled(&mut shot), Some(true), "one row with keys is on");
+        let first = switches(&mut shot)[0];
+        shot.press(first.0 + first.2 / 2.0, first.1 + first.3 / 2.0);
+        shot.release(first.0 + first.2 / 2.0, first.1 + first.3 / 2.0);
+        assert_eq!(switched(), vec![(0, false)]);
+        assert_eq!(enabled(&mut shot), Some(false), "no row with keys is on");
+    }
+}
+
 /// `ShellDialogCard.focusDefault` gives the default button active focus when the card opens (a danger dialog focuses the
 /// secondary one), and `ActionButton.qml:37` draws its 2 px ring for active focus whatever caused it: the ring is on the
 /// first frame, with no key pressed.
@@ -4305,6 +4636,124 @@ fn a_display_label_is_a_number_over_a_name_on_a_card_with_20_px_of_padding() {
         assert!(ink.3 - ink.1 >= 60.0, "the 96 px number is tall: {ink:?}");
         shot.show("two");
     }
+}
+
+fn a_workspace_change() -> Element {
+    workspace_change_card(2, "Work").into_element()
+}
+
+fn a_long_workspace_change() -> Element {
+    workspace_change_card(
+        12,
+        "A workspace whose name is far too long to fit the card it is named on",
+    )
+    .width(200.0)
+    .into_element()
+}
+
+/// `WorkspaceChangeSurface.qml`: 360 px wide (`Theme.osdWidth`) with 16 px of padding round two lines, "Workspace N" in the muted
+/// colour over the name in the text colour, 4 px apart.
+#[test]
+fn a_workspace_change_card_is_two_lines_on_a_card_with_16_px_of_padding() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "workspace-change",
+            a_workspace_change,
+            (400.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Popup);
+        let card = shot
+            .bounds(fill, 3, (0.0, 0.0, 400.0, 160.0))
+            .expect("the card is drawn");
+        let (width, height) = (card.2 - card.0, card.3 - card.1);
+        assert!(
+            (width - 360.0).abs() <= 1.0,
+            "the card is the OSD's width: {width}"
+        );
+        assert!(
+            (64.0..84.0).contains(&height),
+            "the card is a 12 px line, a 16 px line, 4 px between and 32 px of padding tall: {height}"
+        );
+        // The number's line is the first 14 px under the padding; the name's is under it.
+        let split = card.1 + 16.0 + 16.0;
+        let muted = shot
+            .bounds(
+                DeskPaint::Muted.color(&tokens),
+                40,
+                (card.0 + 16.0, card.1 + 8.0, card.2 - 16.0, split),
+            )
+            .expect("the number's line is drawn muted");
+        let text = shot
+            .bounds(
+                DeskPaint::Text.color(&tokens),
+                40,
+                (card.0 + 16.0, split, card.2 - 16.0, card.3 - 8.0),
+            )
+            .expect("the name is drawn in the text colour");
+        assert!(
+            muted.1 < text.1 && muted.3 <= text.1 + 2.0 && muted.3 <= split,
+            "the number is over the name: {muted:?} {text:?}"
+        );
+        assert!(
+            muted.0 >= card.0 + 15.0 && text.0 >= card.0 + 15.0,
+            "both lines start 16 px in: {muted:?} {text:?}"
+        );
+        shot.show("work");
+    }
+}
+
+/// A width the output gives (`min(osdWidth, width - 2 x osdPadding)`) is the card's, and a name too long for it is cut short inside
+/// the padding rather than running out of the card.
+#[test]
+fn a_workspace_change_card_keeps_to_the_width_it_is_given_and_elides_the_name() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[3], LOOKS[5]] {
+        let mut shot = render(
+            "workspace-change-long",
+            a_long_workspace_change,
+            (300.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Popup);
+        let card = shot
+            .bounds(fill, 3, (0.0, 0.0, 300.0, 160.0))
+            .expect("the card is drawn");
+        assert!(
+            ((card.2 - card.0) - 200.0).abs() <= 1.0,
+            "the card is as wide as it was told: {card:?}"
+        );
+        let text = shot
+            .bounds(
+                DeskPaint::Text.color(&tokens),
+                40,
+                (card.0 + 2.0, card.1 + 2.0, card.2 - 5.0, card.3 - 2.0),
+            )
+            .expect("the name is drawn");
+        assert!(
+            text.2 <= card.2 - 15.0,
+            "the name stops inside the padding: {text:?} in {card:?}"
+        );
+        assert!(
+            text.2 >= card.2 - 40.0,
+            "the name fills the line before it is cut: {text:?} in {card:?}"
+        );
+        shot.show("long");
+    }
+}
+
+/// The card says what it names to a screen reader.
+#[test]
+fn a_workspace_change_card_is_spoken_as_workspace_and_name() {
+    assert_eq!(
+        workspace_change_card(3, "Mail").spoken(),
+        "Workspace 3: Mail"
+    );
 }
 
 thread_local! {

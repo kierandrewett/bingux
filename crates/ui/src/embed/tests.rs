@@ -1778,6 +1778,28 @@ fn preparing_the_thread_is_harmless_to_repeat_and_to_follow_with_a_root() {
     assert!(prepare_thread());
 }
 
+/// A root that builds right after the hand-over measures text, and the families of that text include the monospace family. The
+/// warm-up has made it by then: a thread that found it unmade would run `fc-list` itself, and on the plugin thread that is a wait.
+#[test]
+fn the_monospace_family_is_made_before_the_text_engine_is_handed_over() {
+    let mut parts = Vec::new();
+    warm_process_caches_with(|part| parts.push(part));
+    let at = |name: &str| {
+        parts
+            .iter()
+            .position(|part| *part == name)
+            .unwrap_or_else(|| panic!("the warm-up has a part called {name}: {parts:?}"))
+    };
+    assert!(
+        at("monospace family") < at("hand-over"),
+        "the roots are woken after: {parts:?}"
+    );
+    assert!(
+        at("interface font") < at("hand-over"),
+        "and the interface font: {parts:?}"
+    );
+}
+
 /// The interface font's typefaces are made on the warm-up thread and only registered by the thread that lays text out.
 #[test]
 fn typefaces_made_on_another_thread_lay_text_out_on_this_one() {
@@ -2529,6 +2551,12 @@ fn a_card_whose_icons_were_rasterised_while_it_was_idle_is_whole_at_once() {
 
 /// A root showing a metric graph of the points up to `end`, a value the host writes.
 fn graph_root() -> (EmbedRoot, Shared<f64>) {
+    graph_root_of(true, true)
+}
+
+/// [`graph_root`], with the graph's width fixed or left to the room it is given (what the bar's sparkline and the popup's charts
+/// have), and the popup's detailed form or the bar's plain one.
+fn graph_root_of(fixed_width: bool, detailed: bool) -> (EmbedRoot, Shared<f64>) {
     use crate::desktop::{GraphSeries, metric_graph};
     let end = Shared::new(40_000.0);
     let reader = end.clone();
@@ -2545,15 +2573,18 @@ fn graph_root() -> (EmbedRoot, Shared<f64>) {
     let root = EmbedRoot::new(
         move || {
             let tokens = use_tokens();
-            rect().expanded().tw(&tokens, &[bg(Paint::Bg)]).child(
-                metric_graph([GraphSeries::new(points.clone()).filled()])
-                    .end(reader.use_value())
-                    // ui-lint: allow(a test graph of a fixed size)
-                    .height(40.0)
-                    // ui-lint: allow(a test graph of a fixed size)
-                    .width(200.0)
-                    .detailed(true),
-            )
+            let graph = metric_graph([GraphSeries::new(points.clone()).filled()])
+                .end(reader.use_value())
+                // ui-lint: allow(a test graph of a fixed size)
+                .height(40.0)
+                .detailed(detailed);
+            let graph = if fixed_width {
+                // ui-lint: allow(a test graph of a fixed size)
+                graph.width(200.0)
+            } else {
+                graph
+            };
+            rect().expanded().tw(&tokens, &[bg(Paint::Bg)]).child(graph)
         },
         (200.0, 40.0),
         1.0,
@@ -2562,7 +2593,26 @@ fn graph_root() -> (EmbedRoot, Shared<f64>) {
     (root, end)
 }
 
-/// How many pixels of a frame are not the page's ground, which is what the graph is drawn in.
+/// The frame of the page `graph_root` draws its graph on, with no graph on it. It comes from a root of its own so that it holds the
+/// page and nothing else however quickly the graph's worker lands its first picture; a frame of the graph's own root taken before
+/// that picture lands holds the picture whenever the worker is quick.
+fn graph_ground() -> Vec<u8> {
+    let mut page = EmbedRoot::new(
+        || {
+            let tokens = use_tokens();
+            rect()
+                .expanded()
+                .tw(&tokens, &[bg(Paint::Bg)])
+                .into_element()
+        },
+        (200.0, 40.0),
+        1.0,
+        appearance(),
+    );
+    whole_frame(&mut page)
+}
+
+/// How many pixels of a frame differ from the page's ground, which is what the graph is drawn on.
 fn inked(pixels: &[u8], ground: &[u8]) -> usize {
     pixels
         .as_chunks::<4>()
@@ -2578,10 +2628,8 @@ fn inked(pixels: &[u8], ground: &[u8]) -> usize {
 /// new one lands, so the graph does not blink once a second: no frame after the first picture is an empty box.
 #[test]
 fn a_graph_keeps_its_last_picture_up_until_the_next_lands() {
+    let ground = graph_ground();
     let (mut root, end) = graph_root();
-    let mut ground = vec![0u8; root.pixel_buffer_len()];
-    root.tick(Instant::now());
-    root.render(&mut ground);
     let mut pixels = vec![0u8; root.pixel_buffer_len()];
     assert!(until_whole(&mut root), "the picture lands");
     root.tick(Instant::now());
@@ -2609,6 +2657,109 @@ fn a_graph_keeps_its_last_picture_up_until_the_next_lands() {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
+}
+
+/// A graph's first picture is rasterised once, whatever the graph's form. A graph whose viewer was given no colour made the picture
+/// again once its first layout had told the viewer the text colour it inherits (part of the picture's key, though the scene has no
+/// `currentColor`): one picture made twice at start, on a worker each time.
+#[test]
+fn a_graphs_first_picture_is_rasterised_once() {
+    for (fixed_width, detailed) in [(true, true), (true, false), (false, true), (false, false)] {
+        let before = rasterizations_begun();
+        let (mut root, _end) = graph_root_of(fixed_width, detailed);
+        assert!(until_whole(&mut root), "the picture lands");
+        // A late second raster would begin on one of the turns after the first picture: tick past them.
+        root.settle(Duration::from_millis(400));
+        assert_eq!(
+            rasterizations_begun() - before,
+            1,
+            "one picture is made for one target (fixed width {fixed_width}, detailed {detailed})"
+        );
+    }
+}
+
+/// A picture whose source is a Shared choice of an SVG that draws and bytes that are not an SVG, kept through a failed raster.
+fn svg_root(keep_previous: bool) -> (EmbedRoot, Shared<bool>) {
+    const DRAWS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><rect width="40" height="40" fill="#ff0000"/></svg>"##;
+    let valid = Shared::new(true);
+    let reader = valid.clone();
+    let root = EmbedRoot::new(
+        move || {
+            let tokens = use_tokens();
+            let text = if reader.use_value() {
+                DRAWS
+            } else {
+                "this is not an svg"
+            };
+            rect().expanded().tw(&tokens, &[bg(Paint::Bg)]).child(
+                SvgViewer::new((text.to_owned(), bytes::Bytes::from(text)))
+                    .async_rasterization(true)
+                    .show_loader(false)
+                    .keep_previous(keep_previous)
+                    // Given, so the picture is made once: a viewer without a colour makes it again when it has read the inherited one.
+                    // ui-lint: allow(the raster's fixed fill colour, part of the picture's key)
+                    .color(Color::BLACK)
+                    .asset_age(AssetAge::zero())
+                    // ui-lint: allow(a test fixture's box)
+                    .width(Size::px(40.0))
+                    // ui-lint: allow(a test fixture's box)
+                    .height(Size::px(40.0)),
+            )
+        },
+        (40.0, 40.0),
+        1.0,
+        appearance(),
+    );
+    (root, valid)
+}
+
+/// A picture that is kept goes on showing the last one when the next raster fails, as it does while the next is being made, and does
+/// not show the error: a graph whose scene failed to raster once is not an error message in the popup.
+#[test]
+fn a_picture_that_is_kept_survives_a_failed_raster() {
+    let (mut root, valid) = svg_root(true);
+    let mut pixels = vec![0u8; root.pixel_buffer_len()];
+    assert!(until_whole(&mut root), "the picture lands");
+    root.tick(Instant::now());
+    root.render(&mut pixels);
+    let picture = pixels.clone();
+
+    let before = rasterizations_begun();
+    assert!(valid.set(false), "the source changes to one that fails");
+    let end = Instant::now() + Duration::from_secs(5);
+    while rasterizations_begun() == before && Instant::now() < end {
+        root.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(
+        rasterizations_begun() - before,
+        1,
+        "the failing raster began"
+    );
+    // The worker fails fast; give it and the turns after it the time to land the error.
+    root.settle(Duration::from_millis(600));
+    root.tick(Instant::now());
+    root.render(&mut pixels);
+    assert_eq!(
+        pixels, picture,
+        "the last picture is still up after a raster failed"
+    );
+}
+
+/// A picture that is not kept shows the error when its raster fails (the test above has an effect only if this is so).
+#[test]
+fn a_picture_that_is_not_kept_shows_the_error_of_a_failed_raster() {
+    let (mut root, valid) = svg_root(false);
+    let mut pixels = vec![0u8; root.pixel_buffer_len()];
+    assert!(until_whole(&mut root), "the picture lands");
+    root.tick(Instant::now());
+    root.render(&mut pixels);
+    let picture = pixels.clone();
+    assert!(valid.set(false));
+    root.settle(Duration::from_millis(800));
+    root.tick(Instant::now());
+    root.render(&mut pixels);
+    assert_ne!(pixels, picture, "the picture is gone and the error is up");
 }
 
 /// A plugin that measures text in its own turn (a list that cuts each path to the room it has) does it outside any root. It measures

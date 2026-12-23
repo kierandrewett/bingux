@@ -31,9 +31,8 @@ struct Request {
 
 /// The threads, from the plugin's side.
 ///
-/// Dropping it stops and joins both threads ([`Worker`]): the source thread sleeps on its stop flag, and the decode thread's
-/// channel is closed. A decode in progress cannot be interrupted, so the join waits for it up to the host's limit and its answer
-/// is not posted.
+/// Dropping it tells both threads to stop ([`Worker`]): the source thread sleeps on its stop flag, and the decode thread's
+/// channel is closed. A decode in progress cannot be interrupted: it ends alone when it is done, and its answer is not posted.
 pub struct Workers {
     decode: Arc<Mutex<Option<Sender<Request>>>>,
     _decode: Worker,

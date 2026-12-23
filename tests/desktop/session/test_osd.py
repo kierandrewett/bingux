@@ -177,8 +177,8 @@ def test_the_first_card_after_a_cold_start_is_as_quick_as_the_next(start):
 
 
 def test_the_first_card_does_not_wait_for_the_second_stage_of_the_font_warm_up(start):
-    """What a card needs is made first, and the rest of the warm-up (the monospace family, the system fonts, the fonts of other
-    scripts: a large file read cold) is held here for 8 s, as it is for as long as the disk takes on a busy machine."""
+    """What a card needs is made first, and the rest of the warm-up (the system fonts, the fonts of other scripts: a large file read
+    cold) is held here for 8 s, as it is for as long as the disk takes on a busy machine."""
     session = start(env={"BINGUX_WARM_UP_LATE_DELAY_MS": "8000"})
     blank = session.settled().pixels.copy()
     first = seconds_to_the_card(session, blank, "audio-volume-medium-symbolic", "Speakers", 0.63, 1.0)

@@ -33,6 +33,8 @@ pub trait Desktop {
     fn kill(&self, id: u64);
     /// The window that has the keyboard and where its top left corner is, in global logical pixels.
     fn focused(&self) -> Option<(u64, (f64, f64))>;
+    /// The middle of the window that has the keyboard, in global logical pixels: which output the person is working on.
+    fn focused_centre(&self) -> Option<(f64, f64)>;
 }
 
 /// The desktop of a running Gnoblin.
@@ -192,6 +194,14 @@ impl Desktop for Live {
         Some((
             client.id().ok()?.parse().ok()?,
             (client.x().ok()?, client.y().ok()?),
+        ))
+    }
+
+    fn focused_centre(&self) -> Option<(f64, f64)> {
+        let client = self.g.clients().ok()?.focused().ok()??;
+        Some((
+            client.x().ok()? + client.width().ok()? / 2.0,
+            client.y().ok()? + client.height().ok()? / 2.0,
         ))
     }
 

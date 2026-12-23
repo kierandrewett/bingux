@@ -22,7 +22,8 @@ session. The top bar includes a clock, tray, metrics, privacy, input, network,
 audio, and power indicators. Run `bingux-config set desktop.clock_seconds true`
 to show seconds; the clock then redraws
 every second. Bingux is not a compositor and does not modify GNOME Shell UI.
-The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)). Alt+Tab is the `switcher`
+The wallpaper and the desktop menu are the `wallpaper` Gnoblin plugin ([Wallpaper](#wallpaper)). The Control Centre is the
+`control-centre` Gnoblin plugin ([Control Centre](#control-centre-plugin)). Alt+Tab is the `switcher`
 plugin ([Window switcher](#window-switcher)), and the window menu, the Not Responding dialog, the display labels and the
 first-login card are the `window-tools` plugin ([Window tools](#window-tools)). The titlebars of windows the compositor frames are the
 `bingux-window-frames` plugin ([Window frames](#window-frames)). Panels and the dock keep their own pointer menus.
@@ -38,11 +39,11 @@ Quickshell is pre-1.0. Bingux source must target the pinned 0.2.1 release line. 
 Gnoblin config.kdl shortcut
           |
           v
-binguxctl -> Quickshell IPC -> Bingux popup
-                                 |
-                          search-v1.sock
-                                 |
-                          bingux-searchd
+binguxctl -> gnoblinctl plugin call -> search plugin
+                                          |
+                                   search-v1.sock
+                                          |
+                                   bingux-searchd
 ```
 
 Search, emoji, capture and the window switcher receive shortcuts over persistent compositor connections. Bare Super toggles search on release without another key or pointer action. Keep duplicate command bindings out of `config.kdl`. `bingux-statusd` publishes system metrics and the lock screen's volume card through its local sockets, and starts the lock client when the session object asks for a lock; what it takes from Gnoblin is in the table of `services/statusd/README.md`. The QML process does not parse compositor messages or start long-lived daemon monitors. It connects to local Unix sockets and renders typed records from the daemons. `SystemIndicators` also runs a bounded `nmcli` probe to identify the current NetworkManager connection type; the probe is killed after two seconds and is retried every five seconds.
@@ -113,7 +114,9 @@ path (facts in `design/surfaces/search.md`). It does what `SearchOverlay.qml` do
 of a file with its facts, pages, text, rich text and database tables, and the pictures of file rows, which come from the freedesktop
 thumbnail cache and the installed thumbnailers (`thumbnailers/*.thumbnailer`). Data still comes from `bingux-searchd` over its socket
 and from the preview worker; the plugin reads `previews.enabled`, `previews.prewarm` and `previews.max_megabytes` from `bingux.toml`.
-The bar's search button, `search::open`, `search::close`, `search::toggle` and `search::query TEXT` reach it. The preview of audio and
+The bar's search button, `search::open`, `search::close`, `search::toggle` and `search::query TEXT` reach it. Keys typed between the
+tap and the moment the compositor gives the card the keyboard are held by the input filter and typed into the field in order, so a
+quick "fir" is not lost to the window underneath. The preview of audio and
 video is not drawn yet (see "The media pane" in the design page). Switch it on in `~/.config/gnoblin/config.kdl`:
 
 ```kdl
@@ -703,6 +706,38 @@ wallpaper {
   and Up light the rows, Enter or Space starts the lit one, Escape and an outside click close it, and it opens on the output
   that was clicked.
 
+## Control Centre plugin
+
+The `control-centre` plugin (`shell/plugins/control-centre`, facts in `design/surfaces/control-centre.md`) is the quick-settings
+card and the pages behind it. Switch it on in `~/.config/gnoblin/config.kdl`:
+
+```kdl
+control-centre {
+    path "/path/to/libbingux_shell_control_centre.so"
+}
+```
+
+- Opening: the bar's Control Centre control emits `bingux.panel.request` with the control's rectangle, and the card opens under
+  it with its right edge on the control's. `gnoblinctl plugin call controls::panel open|close|toggle|status` and
+  `gnoblinctl plugin call controls::page network|bluetooth|audio|display|vpn|power|customise [--input]` open it with no control
+  (at the right, under the bar). Escape goes back a page, then closes; an outside click closes; another panel opening closes it.
+- Data: sound, media and the battery from Gnoblin's services; network, Bluetooth, VPN, power modes and night light from
+  `bingux-system`; Do Not Disturb from `org.gnome.desktop.notifications show-banners`; the public address from `curl` when
+  `privacy.public_ip_lookup` is on; Keep Awake holds `gnome-session-inhibit` (or `BINGUX_SESSION_INHIBIT`, or `systemd-inhibit`).
+- Tiles: `desktop.control_centre` (the five optional tiles) and `desktop.control_order` in `bingux.toml`; while the first is unset
+  the Customise page writes `controls.json` in `$XDG_STATE_HOME/bingux/control-centre`.
+- Power options: Suspend, Log Out, Restart and Shut Down ask for a confirmation, then fade each output to black over 300 ms (the
+  overlay comes over the card too), wait 50 ms and run `gnoblinctl session <suspend|logout|reboot|poweroff>` (`BINGUX_GNOBLINCTL`
+  names another program). A refused request brings the screen back and says "Could not complete this request. Try again."
+- Motion: the card fades in over 160 ms and grows from 0.9 about the middle of its top edge, starting when its first picture is
+  there, and fades out over 120 ms; pages slide 12 px over 160 ms; the card's height follows its page over 180 ms once it has
+  opened. `BINGUX_REDUCED_MOTION=1` skips all of it, and so does the software renderer (the flat look), as in the QML.
+- Keyboard: a page opened with Enter on a control takes the keyboard on its back button, and going back from that button gives the
+  keyboard to the control again. A list that scrolls fades at its edges (the glass look).
+- Threads: network, Bluetooth, VPN, power, GSettings and public-address reads and writes run on workers that end when the plugin
+  reloads, and answer through the plugin thread; nothing blocks the compositor's plugin thread. The card's card look (corners,
+  outlines, blur) follows the desktop's scheme and accent as they change.
+
 ## Developing a plugin library
 
 A shell plugin is a library (`libbingux_shell_<surface>.so`) in the compositor's process, so rebuilding it reloads it in the running
@@ -862,6 +897,15 @@ The label is driven by the `gnoblin.workspace.activated` event from Gnoblin's wi
 subscription. Only real changes of the active workspace produce it; creation, removal and
 rename events do not. The feature needs Gnoblin with the windows subscription (API 1.1 or
 later). Older compositors send no activation event, so no label is shown.
+
+With the `window-tools` plugin on ([Window tools](#window-tools)) the label is its workspace change card, and the text above is what
+the plugin does too, with these differences: it follows the `shown` signal of each Gnoblin workspace rather than the windows
+subscription (so it needs no API version), it numbers the changes itself as they arrive (a change is never older than the one before),
+and it stands `dock-clearance` (the `window-tools` block's key, default 104 logical pixels, the same key as the OSD's) and 16 pixels
+up from the bottom of the output instead of reading the dock's measured top edge. The card is a free popup that takes no input and
+no keyboard, so a click under it reaches the window; it fades in over 160 ms and out over 180 ms, and appears and goes at once when
+the renderer draws no effects or motion is reduced. `tests/desktop/session/test_window_tools.py` has its session tests; the regression
+test below is the Quickshell shell's.
 
 The regression test `tests/workspace-change.py` runs only inside Gnoblin's private test session, because it
 asserts `WAYLAND_DISPLAY` starts with `gnoblin-gs-`. It is not part of `make check-session`. Run it from

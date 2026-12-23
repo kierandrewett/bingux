@@ -20,7 +20,7 @@ The data is not the plugin's. Two helpers stay separate processes, each for a re
 Everything else of the surface (the card, the pane, the menu, the launch effect) lives in the plugin, which is a native plugin: a
 library in the compositor's process, on its shared plugin thread (`design/shell.md`, "Native plugins"). So the plugin's own threads
 (the daemon's reader, the launch-feedback calls, the thumbnailers, the preview worker's pipe, the browser lookup) are
-`bingux_shell_host::Worker`s, stopped and joined when the generation retires; the preview worker's process is killed first so a
+`bingux_shell_host::Worker`s that the retire of the generation tells to stop; the preview worker's process is killed first so a
 thread waiting on its pipe ends at once. Nothing on the plugin thread waits for a process: `xdg-mime`, which names the browser to
 focus after a web result, runs on a worker whose answer is posted back.
 
@@ -53,10 +53,43 @@ Opening resets the text, the results, the selection and any error (`:363-388`), 
 the keyboard. Closing emits `bingux.panel.closed`, cancels the daemon requests, and gives the keyboard back. Opening while a close
 is running aborts the close.
 
+### Keys typed before the card has the keyboard
+
+A plugin that draws the card does not have the keyboard in the turn it opens. The card asks for it by a write to the compositor's
+seat, and that write waits behind the transaction in flight (`shell/host/src/shell.rs`, `Hooks::on_keyboard`). Someone who taps Super
+and types at once ("fir" for Firefox) types some of the word in that gap, and without a remedy those keys go to the window that
+still has the keyboard: the first letters are missing from the query and are typed into the application.
+
+The input filter that reads the tap (`shell/plugins/search/src/tap.rs`, `early.rs`) holds those keys, in order with every other
+key, and the card types them when it has the keyboard:
+
+- The hold begins on the compositor's thread, in the event that ends the tap, before the plugin's thread has opened the card, and
+  also when the card is opened another way (the bar's button, an export), from the turn that opens it. It ends when the compositor
+  gives the card the keyboard (`Hooks::on_keyboard`), when the card goes, and after one second from the first key event, so a
+  compositor that never gives the keyboard cannot eat what is typed.
+- A key press the card can type is dropped from the event stream and queued, with its release. The release of a held key is held
+  too, however late it comes, so no window hears half a key. The queue is the whole of the card's input in the gap, edge by edge,
+  in the order the keys came.
+- When the card has the keyboard it types the queue before any other input or turn, ahead of the keys the compositor sends it
+  from then on, so a later key never overtakes a held one. It types through the same path as a key from the compositor, so the
+  rows, the arrows, Return and Escape typed in the gap act as they do later.
+- Not held: modifier keys (they go on as always and are tracked), a key typed with Control, Alt, Super, Hyper or AltGr down (a
+  chord keeps working, as Super+key does), a key the compositor marks `key_flags::SHORTCUTS_INHIBITED` (a window that grabbed the
+  shortcuts owns it), and a key whose text the filter cannot know. Gnoblin's input events carry the key's keysym at the first
+  level of the layout and nothing of the keyboard's state, so the filter knows the text of a key that types its first level (a
+  letter, a digit, a space, a punctuation key) and of a letter with Shift down. A shifted digit or punctuation key, an AltGr key and
+  a dead key still go to the window when typed in the gap, as before. With Caps Lock on, a letter typed in the gap is replayed in
+  the case it has with the lock off: the event does not say whether it is on.
+- The tap that closes the card holds nothing.
+
+What Gnoblin's input filters lack for a complete answer is the text and the modifier state of a key, and a way to put a held key
+back into the event stream when the card has the keyboard: a filter can inject only right after an event it is filtering.
+
 What the QML did that has no plugin form and is not ported:
 
-- The `shortcut-input` handoff (`prepared`, `ready`, `closed`, `:13-45`) exists to replay keys typed before a separate process
-  had the keyboard. A plugin that draws the card has the keyboard in the turn it opens.
+- The `shortcut-input` handoff's messages (`prepared`, `ready`, `closed`, `:13-45`) existed so that a separate process could
+  hand over the keys typed before it had the keyboard. The plugin has no second process, but it has the same gap: the input
+  filter does what the handoff did (see "Keys typed before the card has the keyboard" above).
 - Revealing the bar and dock above a fullscreen window and the dismissal surface (`SearchHost.qml:84-109`, `:131-174`): search
   does not close the plugins' chrome, and Gnoblin keeps panels above fullscreen windows by its own rule. See "Not ported".
 - The `ui-session` closing of the switcher, capture and emoji sessions (`SearchHost.qml:113-123`): other plugins close their popups
@@ -296,7 +329,6 @@ overview false         // the bundled overview opens on the same bare Super tap
 | QML                                             | Reason                                                                                                                           |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | Chat transcript, quick chat                     | dead code in the QML (`quickChatEnabled: false`)                                                                                 |
-| `shortcut-input` handoff                        | a plugin has the keyboard in the turn it opens                                                                                   |
 | Chrome reveal over a fullscreen window          | it depends on layer-shell ordering of other plugins' surfaces; Gnoblin orders them by band                                       |
 | Preview of audio and video (`PreviewMedia.qml`) | the pane draws the file's facts and a message in place of the player: bingux-ui has no playback component (see "The media pane") |
 | `metadata::custom-icon` of a file               | a GIO attribute that nothing in Bingux sets                                                                                      |

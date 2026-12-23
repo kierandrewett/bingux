@@ -198,7 +198,7 @@ fn warm_up_in_flight() -> bool {
 /// itself: the plugin thread serves every plugin of the compositor, and finding the interface font (`fc-list`, reading its file,
 /// starting fontconfig) takes seconds on a loaded machine with a cold cache, all of it a wait for a child process or the disk. The
 /// root mounts at once and draws its first frame in the turn the engine is made, which wakes it. The warm-up's later stages
-/// (the monospace family, the fonts of other scripts) take longer still and nothing waits for them. A host that never calls this
+/// (the system fonts, the fonts of other scripts) take longer still and nothing waits for them. A host that never calls this
 /// (an application, a test) has roots that make the fonts themselves, as they always did.
 pub fn expect_warm_up() {
     EXPECTED.store(true, Ordering::Release);
@@ -375,17 +375,18 @@ fn complete_shared_fonts() -> bool {
 }
 
 /// The font collection the embedded roots of this thread lay text out with, for measuring text the way a root draws it when there is
-/// no tree to ask. `None` when no root has made it yet and `make` is false; with `make` it is built here, once.
+/// no tree to ask. `None` when this thread has none yet: no root has made it and `make` is false, or `make` is true and the process's
+/// warm-up is still making the text engine.
+///
+/// With `make` the thread's fonts are completed first ([`complete_shared_fonts`]): the thread takes the engine the warm-up made, and
+/// builds one itself only in a process with no warm-up (an application, a test) or after the warm-up ended without making one. While
+/// the warm-up is in flight it never builds: finding the interface font runs `fc-list` and waits for it, and the thread that measures
+/// may be the plugin thread. The caller measures without the engine and tries again later.
 pub(crate) fn shared_collection(make: bool) -> Option<FontCollection> {
+    if make {
+        complete_shared_fonts();
+    }
     SHARED_FONTS.with_borrow_mut(|slot| {
-        if slot.is_none() && make {
-            // The engine the warm-up thread made, when it is there and nobody took it; else one made here.
-            let made = MADE
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            *slot = Some(made.map_or_else(SharedFonts::new, |made| made.0));
-        }
         let shared = slot.as_mut()?;
         shared.catch_up();
         Some(shared.collection.clone())
@@ -396,11 +397,14 @@ pub(crate) fn shared_collection(make: bool) -> Option<FontCollection> {
 /// stages.
 ///
 /// The first is what a root cannot draw without, and it is the only one a root waits for: the localiser's bundles (parsing the
-/// catalogue of the interface language), the interface font's file and typefaces (which run `fc-list` and read the file), and a
-/// text engine with them in which the styles of the desktop's Latin text are laid out. The engine is handed to the first thread that
-/// asks ([`complete_shared_fonts`]) and the roots that waited for it are woken.
+/// catalogue of the interface language), the interface font's file and typefaces (which run `fc-list` and read the file), the
+/// monospace family (`fc-list` again: the families of the first text any root measures include it, because a label's families are
+/// chosen before its style is known to be monospace) and a text engine with them in which the styles of the desktop's Latin text are
+/// laid out. The engine is handed to the first thread that asks ([`complete_shared_fonts`]) and the roots that waited for it are
+/// woken. Nothing a root's first build asks the process for is made after the hand-over: a thread that found it unmade would make it
+/// itself, which for a child process is a wait, and the plugin thread is the one thread that may not wait.
 ///
-/// The second is what only some text needs, and takes as long as the disk takes: the monospace family (`fc-list` again), the system
+/// The second is what only some text needs, and takes as long as the disk takes: the system
 /// font manager (fontconfig reads its configuration and the cache of every installed font the first time it is asked for a family,
 /// a style or a fallback for a character) and the fonts of other scripts, which a layout of Japanese and Arabic text opens: a
 /// large file read cold. It runs in an engine of its own that no root holds, so that what it makes (the text libraries' tables for
@@ -432,6 +436,10 @@ pub fn warm_process_caches_with(mut done: impl FnMut(&'static str)) {
     // which is whichever thread builds the first root.
     let _ = interface_faces();
     done("interface font");
+    // The monospace family: `fc-list` for Adwaita Mono, or `fc-match` when it is not installed. A root that builds right after the
+    // hand-over measures text, and the families it names include this one, so it would run these on the plugin thread.
+    let _ = crate::typography::mono_family();
+    done("monospace family");
     let engine = SharedFonts::new();
     done("text engine");
     warm_latin(&engine);
@@ -444,8 +452,6 @@ pub fn warm_process_caches_with(mut done: impl FnMut(&'static str)) {
     done("hand-over");
 
     crate::computed::diagnostic_pause_late();
-    let _ = crate::typography::mono_family();
-    done("monospace family");
     let system = FontMgr::default();
     let _ = system.count_families();
     let _ = system.match_family("sans-serif").count();
@@ -502,6 +508,9 @@ fn warm_latin(engine: &SharedFonts) {
             lay_out(engine, 14.0, weight, &day.to_string());
         }
     }
+    // A terminal's four faces, for a process that has one (the sidebar's): the first measure and paint of its view would resolve them.
+    #[cfg(feature = "terminal")]
+    crate::terminal::warm_fonts(&mut engine.collection.clone());
 }
 
 /// Lays Japanese and Arabic text out in `engine`: the first text of a script the interface font has no glyphs for asks the system
@@ -878,6 +887,24 @@ impl Core {
             && self
                 .runner
                 .run_in(|| AssetCacher::try_get().is_none_or(|cacher| cacher.loading() == 0))
+    }
+
+    /// Where the pixels of each picture in the asset cache are (icons and graphs rasterised on a worker): what the cache holds is the
+    /// pictures a tree shows, and a test looks at who made their buffers.
+    pub(crate) fn picture_addresses(&self) -> Vec<usize> {
+        self.runner.run_in(|| {
+            AssetCacher::try_get().map_or_else(Vec::new, |cacher| {
+                cacher
+                    .cached()
+                    .iter()
+                    .filter_map(|asset| {
+                        asset.downcast_ref::<freya_core::elements::image::ImageHandle>()
+                    })
+                    .filter_map(|handle| handle.image.peek_pixels())
+                    .map(|pixels| pixels.addr() as usize)
+                    .collect()
+            })
+        })
     }
 
     /// Runs `run` in the runtime of this core (states written outside a component).

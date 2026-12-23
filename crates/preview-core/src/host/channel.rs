@@ -64,7 +64,14 @@ impl Channel {
     pub fn pair() -> io::Result<(Channel, Channel)> {
         let mut fds = [0 as RawFd; 2];
         // SAFETY: `fds` has room for the two descriptors socketpair writes.
-        let result = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, fds.as_mut_ptr()) };
+        let result = unsafe {
+            libc::socketpair(
+                libc::AF_UNIX,
+                libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
+                0,
+                fds.as_mut_ptr(),
+            )
+        };
         if result != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -79,7 +86,9 @@ impl Channel {
     /// `fd` must be an open `SOCK_SEQPACKET` descriptor that nothing else owns.
     pub unsafe fn from_raw_fd(fd: RawFd) -> Channel {
         // SAFETY: the caller owns `fd`.
-        Channel { fd: unsafe { OwnedFd::from_raw_fd(fd) } }
+        Channel {
+            fd: unsafe { OwnedFd::from_raw_fd(fd) },
+        }
     }
 
     pub fn into_fd(self) -> OwnedFd {
@@ -88,7 +97,9 @@ impl Channel {
 
     /// Another handle on the same end, for a reader thread beside a writer.
     pub fn try_clone(&self) -> io::Result<Channel> {
-        Ok(Channel { fd: self.fd.try_clone()? })
+        Ok(Channel {
+            fd: self.fd.try_clone()?,
+        })
     }
 
     /// Closes both directions: a thread blocked in [`Channel::recv`] on this
@@ -105,7 +116,10 @@ impl Channel {
     pub fn send(&self, packet: &Packet, fds: &[RawFd]) -> io::Result<()> {
         assert!(fds.len() <= MAX_FDS, "at most {MAX_FDS} descriptors");
         let bytes = protocol::encode(packet);
-        let mut iov = libc::iovec { iov_base: bytes.as_ptr() as *mut libc::c_void, iov_len: bytes.len() };
+        let mut iov = libc::iovec {
+            iov_base: bytes.as_ptr() as *mut libc::c_void,
+            iov_len: bytes.len(),
+        };
         let mut control = [0u64; CONTROL_WORDS];
         // SAFETY: msghdr is plain data; zero is a valid empty value.
         let mut header: libc::msghdr = unsafe { mem::zeroed() };
@@ -125,7 +139,11 @@ impl Channel {
                 (*cmsg).cmsg_level = libc::SOL_SOCKET;
                 (*cmsg).cmsg_type = libc::SCM_RIGHTS;
                 (*cmsg).cmsg_len = libc::CMSG_LEN(payload as u32) as _;
-                std::ptr::copy_nonoverlapping(fds.as_ptr().cast::<u8>(), libc::CMSG_DATA(cmsg), payload);
+                std::ptr::copy_nonoverlapping(
+                    fds.as_ptr().cast::<u8>(),
+                    libc::CMSG_DATA(cmsg),
+                    payload,
+                );
             }
         }
         loop {
@@ -144,7 +162,10 @@ impl Channel {
     /// The next message, waiting for it.
     pub fn recv(&self) -> Result<Received, RecvError> {
         let mut bytes = [0u8; MAX_MESSAGE + 1];
-        let mut iov = libc::iovec { iov_base: bytes.as_mut_ptr().cast(), iov_len: bytes.len() };
+        let mut iov = libc::iovec {
+            iov_base: bytes.as_mut_ptr().cast(),
+            iov_len: bytes.len(),
+        };
         let mut control = [0u64; CONTROL_WORDS];
         // SAFETY: msghdr is plain data; zero is a valid empty value.
         let mut header: libc::msghdr = unsafe { mem::zeroed() };
@@ -154,14 +175,17 @@ impl Channel {
         header.msg_controllen = mem::size_of_val(&control) as _;
         let received = loop {
             // SAFETY: `header` points at live buffers for the call.
-            let received = unsafe { libc::recvmsg(self.fd.as_raw_fd(), &mut header, libc::MSG_CMSG_CLOEXEC) };
+            let received =
+                unsafe { libc::recvmsg(self.fd.as_raw_fd(), &mut header, libc::MSG_CMSG_CLOEXEC) };
             if received >= 0 {
                 break received as usize;
             }
             let error = io::Error::last_os_error();
             match error.kind() {
                 io::ErrorKind::Interrupted => continue,
-                io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe => return Err(RecvError::Closed),
+                io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe => {
+                    return Err(RecvError::Closed);
+                }
                 _ => return Err(RecvError::Io(error)),
             }
         };
@@ -198,7 +222,11 @@ impl Channel {
     /// Whether a message (or the end of the session) is waiting, within
     /// `timeout_ms`.
     pub fn readable(&self, timeout_ms: i32) -> bool {
-        let mut poll = libc::pollfd { fd: self.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let mut poll = libc::pollfd {
+            fd: self.fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
         // SAFETY: one valid pollfd.
         let ready = unsafe { libc::poll(&mut poll, 1, timeout_ms) };
         ready > 0
@@ -225,20 +253,44 @@ mod tests {
     fn a_message_crosses_with_its_boundaries() {
         let (a, b) = Channel::pair().unwrap();
         a.send(&packet(1, Message::Play), &[]).unwrap();
-        a.send(&packet(2, Message::Seek { ns: 9, accurate: false }), &[]).unwrap();
+        a.send(
+            &packet(
+                2,
+                Message::Seek {
+                    ns: 9,
+                    accurate: false,
+                },
+            ),
+            &[],
+        )
+        .unwrap();
         let first = b.recv().unwrap();
         let second = b.recv().unwrap();
         assert_eq!(first.packet, packet(1, Message::Play));
-        assert_eq!(second.packet, packet(2, Message::Seek { ns: 9, accurate: false }));
+        assert_eq!(
+            second.packet,
+            packet(
+                2,
+                Message::Seek {
+                    ns: 9,
+                    accurate: false
+                }
+            )
+        );
         assert!(first.fds.is_empty());
     }
 
     #[test]
     fn a_descriptor_rides_beside_its_message() {
         let (a, b) = Channel::pair().unwrap();
-        let mut file = std::fs::File::from(super::super::shm::Shared::create("test", 16).unwrap().into_fd());
+        let mut file = std::fs::File::from(
+            super::super::shm::Shared::create("test", 16)
+                .unwrap()
+                .into_fd(),
+        );
         file.write_all(b"hello").unwrap();
-        a.send(&packet(3, Message::OpenDocument), &[file.as_raw_fd()]).unwrap();
+        a.send(&packet(3, Message::OpenDocument), &[file.as_raw_fd()])
+            .unwrap();
         let mut received = b.recv().unwrap();
         assert_eq!(received.fds.len(), 1);
         let mut copy = std::fs::File::from(received.fds.remove(0));
@@ -277,16 +329,24 @@ mod tests {
         let long = vec![0u8; MAX_MESSAGE + 1];
         // SAFETY: as above.
         unsafe { libc::send(a.as_raw_fd(), long.as_ptr().cast(), long.len(), 0) };
-        assert!(matches!(b.recv(), Err(RecvError::Protocol(ProtocolError::TooLong))));
+        assert!(matches!(
+            b.recv(),
+            Err(RecvError::Protocol(ProtocolError::TooLong))
+        ));
     }
 
     #[test]
     fn three_descriptors_are_refused_and_closed() {
         let (a, b) = Channel::pair().unwrap();
-        let keep: Vec<OwnedFd> = (0..3).map(|_| super::super::shm::Shared::create("x", 4).unwrap().into_fd()).collect();
+        let keep: Vec<OwnedFd> = (0..3)
+            .map(|_| super::super::shm::Shared::create("x", 4).unwrap().into_fd())
+            .collect();
         let raw: Vec<RawFd> = keep.iter().map(|fd| fd.as_raw_fd()).collect();
         let bytes = protocol::encode(&packet(1, Message::Play));
-        let mut iov = libc::iovec { iov_base: bytes.as_ptr() as *mut libc::c_void, iov_len: bytes.len() };
+        let mut iov = libc::iovec {
+            iov_base: bytes.as_ptr() as *mut libc::c_void,
+            iov_len: bytes.len(),
+        };
         let mut control = [0u64; CONTROL_WORDS];
         // SAFETY: a hand-built SCM_RIGHTS message with three descriptors into a
         // buffer big enough for them.
@@ -301,7 +361,11 @@ mod tests {
             (*cmsg).cmsg_level = libc::SOL_SOCKET;
             (*cmsg).cmsg_type = libc::SCM_RIGHTS;
             (*cmsg).cmsg_len = libc::CMSG_LEN(payload as u32) as _;
-            std::ptr::copy_nonoverlapping(raw.as_ptr().cast::<u8>(), libc::CMSG_DATA(cmsg), payload);
+            std::ptr::copy_nonoverlapping(
+                raw.as_ptr().cast::<u8>(),
+                libc::CMSG_DATA(cmsg),
+                payload,
+            );
             assert!(libc::sendmsg(a.as_raw_fd(), &header, 0) >= 0);
         }
         assert!(matches!(b.recv(), Err(RecvError::Descriptors)));

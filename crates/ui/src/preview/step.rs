@@ -39,6 +39,10 @@ mod tests {
         assert_eq!(neighbour(1, 5, Step::Up, 3), None);
         // A list has one column, so up and down step by one.
         assert_eq!(neighbour(2, 5, Step::Down, 0), Some(3));
-        assert_eq!(neighbour(9, 5, Step::Previous, 1), None, "from past the end");
+        assert_eq!(
+            neighbour(9, 5, Step::Previous, 1),
+            None,
+            "from past the end"
+        );
     }
 }

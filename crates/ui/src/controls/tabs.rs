@@ -2235,11 +2235,6 @@ impl Component for TabStrip {
     }
 }
 
-/// The place of tab `id` among the live tabs.
-fn place_of(live_ids: &[u64], id: u64) -> Option<usize> {
-    live_ids.iter().position(|live| *live == id)
-}
-
 /// The tab whose body the pointer at `at` (window x, y) is on: `spans` are the
 /// bodies' left and right edges and their ids, and `band` is the vertical
 /// range a body occupies. The pointer in the band above the tabs, which drags
@@ -2682,7 +2677,6 @@ struct CloseTab {
 
 impl Component for CloseTab {
     fn render(&self) -> impl IntoElement {
-        let tokens = use_tokens();
         let id = self.id;
         let on_close = self.on_close.clone();
         let size = self.size;

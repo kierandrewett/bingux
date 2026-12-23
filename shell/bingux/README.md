@@ -127,7 +127,7 @@ Calendar, metrics, notification history and Control Centre load when first
 opened and stay available for subsequent openings. Control Centre also loads
 when its widgets are placed outside the panel or desktop editing needs them.
 Reading a closed panel's status does not load it. To inspect which panels have
-loaded, run `binguxctl ipc shell status` and read the `loadedPanels` flags.
+loaded, run `qs ipc call shell status` against the running shell and read the `loadedPanels` flags.
 
 Super+Period opens the emoji picker through Bingux's persistent shortcut
 connection. The desktop module leaves IBus's inline picker on Super+Semicolon
@@ -424,10 +424,7 @@ The search daemon no longer opens UI from D-Bus signals. Held window/input
 switchers retain their shortcut sessions. Run `python3 tests/popup-shortcuts-live.py` in an idle desktop
 session to check release timing and chord suppression.
 
-Use a direct Quickshell executable for `BINGUX_QUICKSHELL`; the IPC client does
-not need the shell's QML/Mesa runtime launcher. `binguxctl --any-display` (or
-`BINGUX_ANY_DISPLAY=1`) supports a selected shell whose display identifier differs
-between runtimes. Search appears at full opacity in its final position.
+Search appears at full opacity in its final position.
 
 Search registers its shortcut with `captureInput: true` to buffer typing
 between Super release and keyboard focus. Its persistent compositor connection

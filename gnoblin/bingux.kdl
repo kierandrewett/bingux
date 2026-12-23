@@ -69,12 +69,21 @@ top-bar {
     controls "vpn" "dnd"
 }
 
-// The dock. It takes no other setting: its behaviour is the Bingux preferences `desktop.dock_*` (Settings writes them), and its pins,
-// order and folders are saved there too. It asks the notifications plugin for the per-app counts of the tiles' badges when it
+// The Control Centre: the quick-settings card and the pages behind it, opened by the top bar's Control Centre control. It takes no
+// setting here: the tiles it shows are the `desktop.control_centre` and `desktop.control_order` preferences. Written after the top
+// bar, which asks it nothing, and before the plugins that follow.
+control-centre {
+    path "/usr/lib/bingux/plugins/libbingux_shell_control_centre.so"
+}
+
+// The dock. Its only setting is the `prefix` it finds the sound meter under (it is the first plugin to start the meter, and the
+// switcher reads the meter's lists from it): its behaviour is the Bingux preferences `desktop.dock_*` (Settings writes them), and its
+// pins, order and folders are saved there too. It asks the notifications plugin for the per-app counts of the tiles' badges when it
 // starts, so it is written after that plugin; with no notifications plugin the tiles show no badges. Gnoblin bundles no dock, so
 // no bundled plugin is switched off for it.
 dock {
     path "/usr/lib/bingux/plugins/libbingux_shell_dock.so"
+    prefix "/usr"
 }
 
 // The volume and brightness card. `dock-clearance` is the room in logical pixels from the bottom edge to the top of the dock

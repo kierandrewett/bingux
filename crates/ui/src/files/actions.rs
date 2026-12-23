@@ -146,9 +146,13 @@ pub(super) fn operation_began() {
 
 /// An operation gave the busy slot up.
 pub(super) fn operation_ended() {
-    let _ = RUNNING.fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-        count.checked_sub(1)
-    });
+    let mut count = RUNNING.load(Ordering::Acquire);
+    while let Some(next) = count.checked_sub(1) {
+        match RUNNING.compare_exchange_weak(count, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => break,
+            Err(current) => count = current,
+        }
+    }
 }
 
 /// Whether a file operation is running: closing the window now would stop

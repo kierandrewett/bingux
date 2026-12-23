@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::panels;
@@ -19,6 +20,7 @@ use gnoblin::Val;
 use crate::browser::Focus;
 use crate::content::{BurstContent, PaneContent};
 use crate::daemon::{Daemon, Event};
+use crate::early::Early;
 use crate::events;
 use crate::feedback::Feedback;
 use crate::layout::{self, Area};
@@ -159,6 +161,9 @@ pub struct Core {
     emit: Emit,
     focus: Focus,
     config: Config,
+    /// The keys the input filter holds for the card until it has the keyboard, and which opening of the card they are of.
+    pub early: Arc<Early>,
+    generation: u64,
     pub view: Shared<CardView>,
     pub edit: Shared<Edit>,
     /// The application menu that was asked for, and the row it is of.
@@ -196,6 +201,7 @@ impl Core {
         outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
         emit: Emit,
         focus: Focus,
+        early: Arc<Early>,
     ) -> Self {
         let area = Area {
             width: 0.0,
@@ -220,6 +226,8 @@ impl Core {
             emit,
             focus,
             config,
+            early,
+            generation: 0,
             view: Shared::new(CardView {
                 placeholder: String::new(),
                 status: String::new(),
@@ -266,6 +274,11 @@ impl Core {
         self.model.is_open()
     }
 
+    /// The text in the search field.
+    pub fn query(&self) -> &str {
+        self.model.text()
+    }
+
     pub fn popup(&self) -> Option<PopupId> {
         self.popup
     }
@@ -289,7 +302,12 @@ impl Core {
         if self.model.is_open() {
             return None;
         }
-        let output = self.pick_output(hint)?;
+        let Some(output) = self.pick_output(hint) else {
+            // A tap that began holding keys for a card that cannot come must not go on holding them.
+            self.early.end();
+            return None;
+        };
+        self.generation = self.early.begin();
         let area = Area {
             width: output.width,
             height: output.height,
@@ -555,6 +573,7 @@ impl Core {
             }
             Out::DockEnd(id) => (self.emit)(events::DOCK_END, vec![Val::Text(id)]),
             Out::Close { launched } => {
+                self.early.end();
                 self.tip.clear(&self.handle);
                 if let Some(id) = self.popup.take() {
                     self.handle.close_popup(id);
@@ -825,13 +844,21 @@ impl Core {
 
     /// The hooks that say what became of the popup.
     pub fn hooks(core: &Rc<RefCell<Core>>) -> Hooks {
+        let (early, generation) = core.try_borrow().map_or_else(
+            |_| (None, 0),
+            |core| (Some(Arc::clone(&core.early)), core.generation),
+        );
+        let given = early.clone();
         let core = Rc::clone(core);
         Hooks {
+            on_keyboard: given
+                .map(|early| Rc::new(move || early.keyboard_given(generation)) as Rc<dyn Fn()>),
             on_dismiss: Some(Rc::new(move || {
                 if let Ok(mut core) = core.try_borrow_mut() {
                     core.dismissed();
                 }
             })),
+            on_close: early.map(|early| Rc::new(move || early.end_of(generation)) as Rc<dyn Fn()>),
             ..Hooks::default()
         }
     }

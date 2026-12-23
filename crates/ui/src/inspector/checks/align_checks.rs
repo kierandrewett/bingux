@@ -16,9 +16,15 @@ const ICON_MAX: f32 = 40.0;
 
 /// The icon and the label a row starts with: the first image-like node
 /// before the first text, and that text.
-pub(super) fn icon_and_label<'a>(cx: &Context<'a>, row: &'a Node) -> (Option<&'a Node>, Option<&'a Node>) {
+pub(super) fn icon_and_label<'a>(
+    cx: &Context<'a>,
+    row: &'a Node,
+) -> (Option<&'a Node>, Option<&'a Node>) {
     let below = descendants(cx, row);
-    let label = below.iter().copied().find(|node| super::super::is_text(node) && is_visible(node));
+    let label = below
+        .iter()
+        .copied()
+        .find(|node| super::super::is_text(node) && is_visible(node));
     let (Some(label_area), Some(row_area)) = (label.and_then(area_of), area_of(row)) else {
         return (None, None);
     };
@@ -26,7 +32,9 @@ pub(super) fn icon_and_label<'a>(cx: &Context<'a>, row: &'a Node) -> (Option<&'a
         node.kind == Kind::Other
             && is_visible(node)
             && area_of(node).is_some_and(|area| {
-                area[2] <= ICON_MAX && area[3] <= ICON_MAX && area[0] + area[2] <= label_area[0] + COLUMN
+                area[2] <= ICON_MAX
+                    && area[3] <= ICON_MAX
+                    && area[0] + area[2] <= label_area[0] + COLUMN
             })
     });
     // The icon's slot is what the column is made of: a glyph is smaller than
@@ -67,7 +75,8 @@ pub(super) fn column_aligned(cx: &Context, out: &mut Vec<Finding>) {
         if !COLUMN_ROWS.contains(&component(node)) || !is_visible(node) {
             continue;
         }
-        let (Some(row), (Some(icon), Some(label))) = (area_of(node), icon_and_label(cx, node)) else {
+        let (Some(row), (Some(icon), Some(label))) = (area_of(node), icon_and_label(cx, node))
+        else {
             continue;
         };
         let (Some(icon), Some(label)) = (area_of(icon), area_of(label)) else {
@@ -88,11 +97,9 @@ pub(super) fn column_aligned(cx: &Context, out: &mut Vec<Finding>) {
         if rows.len() < 2 {
             continue;
         }
-        for (what, pick, id) in [
-            ("icon", 1usize, 0usize),
-            ("label", 2usize, 1usize),
-        ] {
-            let value = |entry: &(&Node, Box4, Box4)| if pick == 1 { entry.1[0] } else { entry.2[0] };
+        for (what, pick, id) in [("icon", 1usize, 0usize), ("label", 2usize, 1usize)] {
+            let value =
+                |entry: &(&Node, Box4, Box4)| if pick == 1 { entry.1[0] } else { entry.2[0] };
             let modal = modal_value(rows.iter().map(value));
             for entry in rows {
                 if (value(entry) - modal).abs() > COLUMN {
@@ -123,7 +130,9 @@ pub(super) fn column_aligned(cx: &Context, out: &mut Vec<Finding>) {
 fn modal_value(values: impl Iterator<Item = f32>) -> f32 {
     let mut counts: BTreeMap<i64, (usize, f32)> = BTreeMap::new();
     for value in values {
-        let entry = counts.entry((value * 2.0).round() as i64).or_insert((0, value));
+        let entry = counts
+            .entry((value * 2.0).round() as i64)
+            .or_insert((0, value));
         entry.0 += 1;
     }
     counts
@@ -174,7 +183,11 @@ fn dropdown_widths(cx: &Context, out: &mut Vec<Finding>) {
                     format!(
                         "This dropdown is {width:.0} px wide, the others of its card {modal:.0} px: dropdowns of one card share one width"
                     ),
-                    vec![("width", *width), ("column-width", modal), ("difference", (width - modal).abs())],
+                    vec![
+                        ("width", *width),
+                        ("column-width", modal),
+                        ("difference", (width - modal).abs()),
+                    ],
                 );
             }
         }
@@ -218,7 +231,11 @@ pub(super) fn list_row_inset(cx: &Context, out: &mut Vec<Finding>) {
                 format!(
                     "The icon of this {name} is {left:.0} px from the start of the row and {top:.0} px from its top: the x padding should even out the y padding"
                 ),
-                vec![("icon-left", left), ("icon-top", top), ("row-height", row[3])],
+                vec![
+                    ("icon-left", left),
+                    ("icon-top", top),
+                    ("row-height", row[3]),
+                ],
             );
         }
     }
@@ -235,7 +252,11 @@ pub(super) fn field_text_start(cx: &Context, out: &mut Vec<Finding>) {
             continue;
         }
         let below = descendants(cx, node);
-        let Some(slot) = below.iter().copied().find(|below| component(below) == "IconSlot") else {
+        let Some(slot) = below
+            .iter()
+            .copied()
+            .find(|below| component(below) == "IconSlot")
+        else {
             continue;
         };
         let Some(slot_area) = area_of(slot) else {
@@ -264,7 +285,9 @@ pub(super) fn field_text_start(cx: &Context, out: &mut Vec<Finding>) {
                 out,
                 Rule::FieldTextStart,
                 text,
-                format!("The text of this field starts {gap:.0} px after its icon slot, not {FIELD_TEXT_GAP:.0} (S1)"),
+                format!(
+                    "The text of this field starts {gap:.0} px after its icon slot, not {FIELD_TEXT_GAP:.0} (S1)"
+                ),
                 vec![("gap", gap), ("expected", FIELD_TEXT_GAP)],
             );
         }
@@ -293,7 +316,9 @@ pub(super) fn header_measure(cx: &Context, out: &mut Vec<Finding>) {
     // A window narrower than 740 px is compact. A wider one may hold a
     // compact specimen (the taxonomy shows a header at touch size), so either
     // control height passes there.
-    let narrow = cx.window.is_some_and(|window| window[2] < super::COMPACT_BELOW);
+    let narrow = cx
+        .window
+        .is_some_and(|window| window[2] < super::COMPACT_BELOW);
     let control = if narrow { 44.0 } else { 36.0 };
     for node in &cx.snapshot.nodes {
         if component(node) != "HeaderBar" || !is_visible(node) {
@@ -305,14 +330,20 @@ pub(super) fn header_measure(cx: &Context, out: &mut Vec<Finding>) {
         let below = descendants(cx, node);
         // A bar that holds tabs is a tab strip: its buttons are inline
         // (design/tabs.md: close 24, new tab 28/32), not header controls.
-        if below.iter().any(|below| matches!(component(below), "Tab" | "TabBar" | "TabStrip" | "TabEnd")) {
+        if below
+            .iter()
+            .any(|below| matches!(component(below), "Tab" | "TabBar" | "TabStrip" | "TabEnd"))
+        {
             continue;
         }
         for button in below.iter().filter(|below| {
-            HEADER_CONTROLS.contains(&component(below)) && is_visible(below) && !below.used.out_of_flow
+            HEADER_CONTROLS.contains(&component(below))
+                && is_visible(below)
+                && !below.used.out_of_flow
         }) {
             if let Some(area) = area_of(button).filter(|area| {
-                (area[3] - control).abs() > TOLERANCE && (narrow || (area[3] - 44.0).abs() > TOLERANCE)
+                (area[3] - control).abs() > TOLERANCE
+                    && (narrow || (area[3] - 44.0).abs() > TOLERANCE)
             }) {
                 report(
                     cx,
@@ -339,7 +370,9 @@ pub(super) fn header_measure(cx: &Context, out: &mut Vec<Finding>) {
                 if here.id == node.id {
                     return layered;
                 }
-                if focusable(here) || matches!(component(here), "WindowControls" | "Segment" | "Segmented") {
+                if focusable(here)
+                    || matches!(component(here), "WindowControls" | "Segment" | "Segmented")
+                {
                     return false;
                 }
                 layered |= here.used.out_of_flow;
@@ -386,7 +419,11 @@ pub(super) fn header_measure(cx: &Context, out: &mut Vec<Finding>) {
                 format!(
                     "The title is centred {:.0} px {} of the header's centre, with room to centre it",
                     (text_centre - bar_centre).abs(),
-                    if text_centre < bar_centre { "left" } else { "right" }
+                    if text_centre < bar_centre {
+                        "left"
+                    } else {
+                        "right"
+                    }
                 ),
                 vec![("title-centre", text_centre), ("header-centre", bar_centre)],
             );

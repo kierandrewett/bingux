@@ -33,11 +33,11 @@ import signal
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import imaging, wlinput
-from .kdl import Block, SessionConfig
+from .kdl import Block, SessionConfig, shipped_switches
 from .logs import LogReport, scan_logs
 from .sandbox import SandboxSpec, bwrap_argv, nsenter_argv
 from .stack import Stack
@@ -48,8 +48,26 @@ from .stack import Stack
 TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
 
 # The variables of the run's own environment that reach every session in it.
-RUN_VARIABLES = ("RUST_BACKTRACE", "BINGUX_SHELL_TIMING")
+RUN_VARIABLES = ("RUST_BACKTRACE", "GNOBLIN_LOG", "BINGUX_SHELL_TIMING", "BINGUX_SHELL_STALL_MS")
 RENDERERS = ("software", "gles", "vulkan")
+
+
+def slowed_programs(setting: str | None = None) -> dict[str, str]:
+    """The scripts for the programs `BINGUX_TEST_SLOW_PROGRAMS` (`name:milliseconds,...`) slows down.
+
+    Each script waits and then runs the real program, as that program runs on a machine whose CPUs and disk are busy: a child
+    process a callback of the plugin thread waits for takes that long, and the session's log shows the wait as time the callback
+    was asleep. A name that is not installed is left out.
+    """
+    slowed: dict[str, str] = {}
+    for item in (os.environ.get("BINGUX_TEST_SLOW_PROGRAMS", "") if setting is None else setting).split(","):
+        name, _, milliseconds = item.strip().partition(":")
+        real = shutil.which(name, path="/usr/local/bin:/usr/bin:/bin") if name else None
+        if real and milliseconds.isdigit():
+            slowed[name] = f'#!/bin/sh\nsleep {int(milliseconds) / 1000}\nexec {real} "$@"\n'
+    return slowed
+
+
 # How long `stop` lets the session end after asking (SIGTERM) before it kills what is left.
 STOP_GRACE = 10.0
 REST_POINTER = (1100, 450)
@@ -262,6 +280,9 @@ class Session:
     env: dict[str, str] = field(default_factory=dict)  # extra variables for everything in the session
     # Files to put in the session's home before anything starts, by path relative to it (`.config/bingux/bingux.toml`).
     home_files: dict[str, bytes | str] = field(default_factory=dict)
+    # Programs to put first on the session's PATH (its `/tmp/bin`), by name, as the text of a shell script: a program a test slows
+    # down, or replaces with one that records its calls.
+    programs: dict[str, str] = field(default_factory=dict)
 
     root: Path = field(init=False)
     display: str = field(init=False, default="")  # the Wayland socket Gnoblin made, once it exists
@@ -405,24 +426,33 @@ class Session:
             raise
         return self
 
-    def _config(self) -> SessionConfig:
-        """The config of this run: what the test asked for, plus the autostart the QML shell needs."""
+    def _config(self, config: SessionConfig | None = None) -> SessionConfig:
+        """The config of this run (`config`, else the one the test gave): what the test asked for, plus what its desktop needs.
+
+        A desktop of plugins starts with the bundled Gnoblin plugins off that the installed session switches off
+        (`kdl.shipped_switches`, read from `gnoblin/bingux.kdl`), so a test never runs a plugin the real session does not: a
+        block of the test's own with the plugin's name turns it on. The QML shell gets its autostart.
+        """
+        config = config or self.config
         if self.desktop != "quickshell":
-            return self.config
+            return replace(config, switched_off=shipped_switches())
         # The autostart the Quickshell session had before its surfaces became plugins: the wallpaper first, so it can map while the shell starts.
         entries = (("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
         autostart = Block(
             "autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries)
         )
-        return SessionConfig(
-            self.config.renderer, (autostart, *self.config.plugins), self.config.blocks, self.config.drop_ins
-        )
+        return replace(config, plugins=(autostart, *config.plugins))
+
+    def config_text(self, config: SessionConfig | None = None) -> str:
+        """The text of `config.kdl` this session writes for `config`, or for its own: what a test that rewrites the file
+        (to turn a plugin off and reload) writes, so the reload keeps what the session started with."""
+        return self._config(config).render()
 
     def _prepare(self) -> None:
         home = self.root / "home"
         config = home / ".config" / "gnoblin"
         config.mkdir(parents=True)
-        (config / "config.kdl").write_text(self._config().render())
+        (config / "config.kdl").write_text(self.config_text())
         for drop_in in self.config.drop_ins:
             (config / "conf.d").mkdir(exist_ok=True)
             (config / "conf.d" / drop_in.name).write_bytes(drop_in.read_bytes())
@@ -439,6 +469,10 @@ class Session:
             launcher = self.root / "tmp" / "bin" / command
             launcher.write_text(f'#!/bin/sh\nexec "$BINGUX_QUICKSHELL" -p "$BINGUX_CONFIG_PATH{entry}" "$@"\n')
             launcher.chmod(0o755)
+        for name, script in {**slowed_programs(), **self.programs}.items():
+            program = self.root / "tmp" / "bin" / name
+            program.write_text(script)
+            program.chmod(0o755)
         services = self.root / "dbus-services"
         services.mkdir()
         host_services = Path("/usr/share/dbus-1/services")
@@ -671,7 +705,7 @@ class Session:
         """Host PIDs of the live processes in the session's PID namespace, except its init (bwrap's reaper)."""
         return [pid for pid in processes_in_namespace(self.namespaces.get("pid")) if pid != self._inner_pid]
 
-    def stop(self) -> None:
+    def stop(self, read: tuple[str, ...] = ()) -> dict[str, str | None]:
         """End everything in the session, collect its logs, remove its root. Safe to call twice.
 
         Ending is ordered, and every wait has a deadline of `STOP_GRACE` seconds:
@@ -686,9 +720,13 @@ class Session:
         What step 3 had to kill did not end when asked. It is a process a test left behind, and `leftover` and
         `leftover_report` hold it; the fixtures fail the test on them through `assert_ended`. The session is gone
         either way, and a stopped client does not keep its PID namespace alive.
+
+        `read` names files of the session's root (`home/.config/bingux/sidebar-notes.ini`): they are read once everything in it has
+        ended, the compositor's exit included, and returned by name (`None` for a file that is not there), since `stop` removes the
+        root. It is how a test asks what the end of the session left on disk.
         """
         if getattr(self, "root", None) is None:
-            return
+            return {}
         if self._pointer is not None:
             self._pointer.close()
             self._pointer = None
@@ -762,9 +800,15 @@ class Session:
         self.leftover_report += [f"{line} (survived SIGKILL)" for line in survived.values()]
         self._killed = {}
         self._collect_logs()
+        # What the session left behind, read after everything in it has ended and before its root goes.
+        left = {
+            name: (self.root / name).read_text(errors="replace") if (self.root / name).is_file() else None
+            for name in read
+        }
         shutil.rmtree(self.root, ignore_errors=True)
         self.root = None  # type: ignore[assignment]
         self._bwrap = None
+        return left
 
     def assert_ended(self) -> None:
         """Fail, after `stop`, when a process did not end when the session was asked to (see `stop`)."""
@@ -1058,14 +1102,20 @@ class Session:
 
     # -- pictures ------------------------------------------------------------
 
-    def capture(self) -> imaging.Screenshot:
-        """Capture the whole stage with grim and return it without keeping the file. Use this when polling."""
+    def capture(self, stem: str = "grim-out", level: int | None = None) -> imaging.Screenshot:
+        """Capture the whole stage with grim and return it without keeping the file. Use this when polling.
+
+        Captures that run at the same time (a test that samples a motion with several threads) each need a `stem` of their own.
+        A `level` from 0 to 9 sets grim's PNG compression: a low one is quicker to write, which is what a test that has to catch a
+        motion wants.
+        """
         # grim runs in the sandbox, which cannot see the artefact directory: it writes into the
         # session's /tmp (root/tmp on the host).
-        staged = self.root / "tmp" / "grim-out.png"
+        staged = self.root / "tmp" / f"{stem}.png"
         for attempt in range(3):
             staged.unlink(missing_ok=True)
-            done = self.run(["grim", "/tmp/grim-out.png"], check=False, timeout=30)
+            argv = ["grim", *([] if level is None else ["-l", str(level)]), f"/tmp/{stem}.png"]
+            done = self.run(argv, check=False, timeout=30)
             if done.returncode != 0 or not staged.exists():
                 raise SessionError(f"grim failed: {done.stderr.strip()}")
             try:

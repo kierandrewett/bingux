@@ -664,24 +664,58 @@ fn a_resize_shows_the_old_frame_one_to_one_until_a_frame_of_the_new_size_arrives
     let backdrop = bgra(look().backdrop);
     // The view grew to 100x80 and the producer has not answered: the frame is
     // not stretched, it keeps its size and the new area is the backdrop.
-    rig.paint(&presenter, (10.0, 10.0), (100.0, 80.0), 1.0, FrameFit::default());
+    rig.paint(
+        &presenter,
+        (10.0, 10.0),
+        (100.0, 80.0),
+        1.0,
+        FrameFit::default(),
+    );
     assert_eq!(rig.at(10, 10), pattern_colour::BORDER);
-    assert_eq!(rig.at(59, 39), pattern_colour::BORDER, "the old frame's last pixel");
+    assert_eq!(
+        rig.at(59, 39),
+        pattern_colour::BORDER,
+        "the old frame's last pixel"
+    );
     assert_eq!(rig.at(60, 39), backdrop, "right of it is newly exposed");
     assert_eq!(rig.at(59, 40), backdrop, "below it is newly exposed");
     assert_eq!(rig.at(109, 89), backdrop);
     // The view shrank below the frame: it is clipped, still not scaled.
-    rig.paint(&presenter, (10.0, 10.0), (30.0, 20.0), 1.0, FrameFit::default());
-    assert_ne!(rig.at(39, 29), pattern_colour::BORDER, "the frame's corner is clipped away, not scaled into view");
-    assert_ne!(rig.at(39, 29), card(), "the view is still covered by the frame");
+    rig.paint(
+        &presenter,
+        (10.0, 10.0),
+        (30.0, 20.0),
+        1.0,
+        FrameFit::default(),
+    );
+    assert_ne!(
+        rig.at(39, 29),
+        pattern_colour::BORDER,
+        "the frame's corner is clipped away, not scaled into view"
+    );
+    assert_ne!(
+        rig.at(39, 29),
+        card(),
+        "the view is still covered by the frame"
+    );
     assert_eq!(rig.at(40, 29), card(), "nothing is drawn outside the view");
     assert_eq!(rig.at(39, 30), card());
     // The producer answers with a frame of the new size: it fills the view.
     source.resize(100, 80, 1.0);
     source.step();
     assert_eq!(presenter.pump(), Pump::Shown);
-    rig.paint(&presenter, (10.0, 10.0), (100.0, 80.0), 1.0, FrameFit::default());
-    assert_eq!(rig.at(109, 89), pattern_colour::BORDER, "the new frame reaches the corner");
+    rig.paint(
+        &presenter,
+        (10.0, 10.0),
+        (100.0, 80.0),
+        1.0,
+        FrameFit::default(),
+    );
+    assert_eq!(
+        rig.at(109, 89),
+        pattern_colour::BORDER,
+        "the new frame reaches the corner"
+    );
     assert_eq!(rig.at(110, 90), card());
 }
 

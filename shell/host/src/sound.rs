@@ -83,13 +83,6 @@ pub fn parse_streams(line: &str) -> Option<Vec<Stream>> {
     Some(value.as_array()?.iter().map(Stream::of).collect())
 }
 
-/// The meter's program: what `env` says `BINGUX_AUDIO_METER` is, else `bingux-audio-meter` on the path.
-pub fn meter_command(env: &dyn Fn(&str) -> Option<String>) -> String {
-    env("BINGUX_AUDIO_METER")
-        .filter(|program| !program.is_empty())
-        .unwrap_or_else(|| "bingux-audio-meter".to_owned())
-}
-
 thread_local! {
     /// The owner's last list, which its export answers. Each plugin library has its own, as it has its own thread-locals.
     static LATEST: RefCell<String> = RefCell::new(NOTHING.to_owned());
@@ -296,8 +289,11 @@ fn publish(host: &Host, text: String, update: fn(Vec<Stream>)) {
     let _ = host.emit_event(CHANGED, &[]);
 }
 
-/// Starts the thread that keeps the meter running. Dropping the [`Worker`] kills the meter and joins the thread.
+/// Starts the thread that keeps the meter running. Dropping the [`Worker`] kills the meter and tells the thread to end. The program is
+/// found here, on the plugin thread, as every program a plugin starts is: the variable `BINGUX_AUDIO_METER`, else the copy in the
+/// prefix the plugin's block names, else its name on the path ([`crate::install::program`]).
 fn start_meter(poster: Poster, update: fn(Vec<Stream>)) -> std::io::Result<Worker> {
+    let program = crate::install::program("BINGUX_AUDIO_METER", "bingux-audio-meter");
     let child: Arc<Mutex<Option<Child>>> = Arc::default();
     let killer = Arc::clone(&child);
     Worker::spawn(
@@ -312,7 +308,6 @@ fn start_meter(poster: Poster, update: fn(Vec<Stream>)) -> std::io::Result<Worke
             }
         },
         move |stop| {
-            let program = meter_command(&|name| std::env::var(name).ok());
             let mut reported = false;
             while !stop.is_set() {
                 let result = run_meter(
@@ -363,18 +358,5 @@ mod tests {
         assert_eq!(parse_streams("[]"), Some(Vec::new()));
         assert_eq!(parse_streams("{}"), None);
         assert_eq!(parse_streams("not json"), None);
-    }
-
-    #[test]
-    fn the_meter_is_the_one_the_environment_names_else_the_default() {
-        assert_eq!(meter_command(&|_| None), "bingux-audio-meter");
-        assert_eq!(
-            meter_command(&|name| (name == "BINGUX_AUDIO_METER").then(|| "/x/meter".to_owned())),
-            "/x/meter"
-        );
-        assert_eq!(
-            meter_command(&|_| Some(String::new())),
-            "bingux-audio-meter"
-        );
     }
 }

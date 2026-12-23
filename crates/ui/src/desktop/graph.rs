@@ -362,10 +362,16 @@ impl Component for MetricGraph {
             // Rasterised on a worker: a graph is a new picture every reading, and making one here is milliseconds of the
             // plugin thread (a popup of sixteen was 183 ms). The last picture stays up until the new one lands, and each
             // goes as soon as nothing shows it, since none is ever drawn twice.
+            //
+            // The colour is given, though the scene has no `currentColor`: a viewer without one reads the text colour it
+            // inherits once its first layout is done, and the colour is part of the picture's key, so the picture was made
+            // twice at start, once without a colour and once with the inherited one.
             SvgViewer::new((svg.clone(), Bytes::from(svg)))
                 .async_rasterization(true)
                 .show_loader(false)
                 .keep_previous(true)
+                // ui-lint: allow(the raster's fixed fill colour, part of the picture's key; the scene draws its own colours)
+                .color(Color::BLACK)
                 .asset_age(AssetAge::zero())
                 .width(Size::px(width))
                 .height(Size::px(self.height))

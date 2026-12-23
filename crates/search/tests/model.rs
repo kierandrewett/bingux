@@ -10,9 +10,30 @@ use proptest::prelude::*;
 use bingux_search::Strategy as Match;
 
 const VOCAB: &[&str] = &[
-    "proxy", "proxies", "network", "networks", "wifi", "wi-fi", "bluetooth", "blutooth",
-    "password", "pass", "keyboard", "kayboard", "mouse", "Ünïcode", "unicode", "show_seconds",
-    "fooBar", "802.1x", "日本語", "cat", "car", "accessibility", "accesibility", "the",
+    "proxy",
+    "proxies",
+    "network",
+    "networks",
+    "wifi",
+    "wi-fi",
+    "bluetooth",
+    "blutooth",
+    "password",
+    "pass",
+    "keyboard",
+    "kayboard",
+    "mouse",
+    "Ünïcode",
+    "unicode",
+    "show_seconds",
+    "fooBar",
+    "802.1x",
+    "日本語",
+    "cat",
+    "car",
+    "accessibility",
+    "accesibility",
+    "the",
 ];
 
 #[derive(Clone, Debug)]
@@ -32,11 +53,17 @@ fn op() -> impl Strategy<Value = Op> {
 }
 
 fn text(words: &[usize]) -> String {
-    words.iter().map(|&i| VOCAB[i]).collect::<Vec<_>>().join(" ")
+    words
+        .iter()
+        .map(|&i| VOCAB[i])
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn schema() -> Schema {
-    Schema::new().searchable("title", 10.0).searchable("keywords", 5.0)
+    Schema::new()
+        .searchable("title", 10.0)
+        .searchable("keywords", 5.0)
 }
 
 // ---- reference engine: sets of terms per document
@@ -53,7 +80,9 @@ fn osa(a: &[char], b: &[char]) -> usize {
     for i in 1..=n {
         for j in 1..=m {
             let c = usize::from(a[i - 1] != b[j - 1]);
-            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + c);
+            d[i][j] = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + c);
             if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
                 d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
             }
@@ -63,7 +92,13 @@ fn osa(a: &[char], b: &[char]) -> usize {
 }
 
 fn budget(n: usize) -> usize {
-    if n >= 8 { 2 } else if n >= 4 { 1 } else { 0 }
+    if n >= 8 {
+        2
+    } else if n >= 4 {
+        1
+    } else {
+        0
+    }
 }
 
 fn word_matches(word: &str, prefix: bool, term: &str) -> bool {

@@ -10,17 +10,17 @@
 //! stretch.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 use freya_winit::plugins::PluginEvent;
 
 use super::a11y_checks::FrameHistory;
-use super::target::InstanceId;
 use super::perf_sample::{self, Profile};
+use super::target::InstanceId;
 use crate::charts::{Bar, FlameTree, Unit, flame_graph, timeline_chart};
 use crate::component::ComponentName;
 use crate::controls::{SpinnerSize, action_button, spinner, stat_tile};
@@ -196,7 +196,9 @@ pub fn start(id: InstanceId) -> bool {
         return false;
     }
     if !perf_sample::start() {
-        write(id, |r| r.error = Some("Stack sampling is not available here."));
+        write(id, |r| {
+            r.error = Some("Stack sampling is not available here.")
+        });
         return false;
     }
     let now = perf_sample::now_ns();

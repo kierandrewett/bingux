@@ -110,7 +110,10 @@ impl Component for Faulty {
         };
         rect()
             .tw(&tokens, &[flex_col(), gap(S2), p(S2)])
-            .child(BODY.in_ink(Ink::Text).label(&tokens, "Faulty content is fine"))
+            .child(
+                BODY.in_ink(Ink::Text)
+                    .label(&tokens, "Faulty content is fine"),
+            )
             .maybe_child(button)
     }
 }
@@ -139,14 +142,14 @@ impl Component for SceneBody {
         rect()
             .expanded()
             .tw(&tokens, &[flex_col(), gap(S2), p(S4)])
-            .child(BODY.in_ink(Ink::Text).label(&tokens, format!("Sibling {}", clicks.read())))
+            .child(
+                BODY.in_ink(Ink::Text)
+                    .label(&tokens, format!("Sibling {}", clicks.read())),
+            )
             .child(action_button("Count", move |()| *clicks.write() += 1))
             .child(action_button("Arm", move |()| armed.set(true)))
             .child(action_button("Open popup", move |()| {
-                let _ = window.open(popup(
-                    "Popup body",
-                    PopupBody { marker },
-                ));
+                let _ = window.open(popup("Popup body", PopupBody { marker }));
             }))
             .child(error_boundary(
                 "Demo",
@@ -202,8 +205,13 @@ fn texts(shot: &mut Snapshot) -> Vec<String> {
         if let Some(label) = Label::try_downcast(element) {
             return Some(label.text.to_string());
         }
-        Paragraph::try_downcast(element)
-            .map(|paragraph| paragraph.spans.iter().map(|span| span.text.to_string()).collect())
+        Paragraph::try_downcast(element).map(|paragraph| {
+            paragraph
+                .spans
+                .iter()
+                .map(|span| span.text.to_string())
+                .collect()
+        })
     })
 }
 
@@ -212,7 +220,10 @@ fn shows(shot: &mut Snapshot, needle: &str) -> bool {
 }
 
 fn press(shot: &mut Snapshot, text: &str) {
-    assert!(shot.click_text(text), "no button labelled {text:?} on screen");
+    assert!(
+        shot.click_text(text),
+        "no button labelled {text:?} on screen"
+    );
     shot.settle(Duration::from_millis(250));
 }
 
@@ -238,12 +249,21 @@ fn assert_render_fault_is_recoverable(fault: Fault, marker: &'static str, retry_
 
     press(&mut shot, "Arm");
     // The window keeps rendering; the boundary shows its card in place of the part.
-    assert!(shows(&mut shot, "Could not show Demo"), "the boundary shows its card");
+    assert!(
+        shows(&mut shot, "Could not show Demo"),
+        "the boundary shows its card"
+    );
     assert!(shows(&mut shot, "Retry") && shows(&mut shot, "Copy details"));
-    assert!(!shows(&mut shot, "Faulty content is fine"), "the failed content is gone");
+    assert!(
+        !shows(&mut shot, "Faulty content is fine"),
+        "the failed content is gone"
+    );
     // Nothing outside the boundary was touched: it did not rerun, it kept its state.
     assert!(shows(&mut shot, "Sibling 1"), "the sibling kept its state");
-    assert!(!shows(&mut shot, "Could not show The app"), "the window's own card stays away");
+    assert!(
+        !shows(&mut shot, "Could not show The app"),
+        "the window's own card stays away"
+    );
     assert!(
         recorded(marker, FailureKind::Render) || fault != Fault::Render,
         "the failure is in the log"
@@ -274,8 +294,15 @@ fn assert_render_fault_is_recoverable(fault: Fault, marker: &'static str, retry_
         texts(&mut shot)
     );
     assert!(!shows(&mut shot, "Could not show Demo"));
-    assert_eq!(mounts(), 2, "Retry mounted a new scope, it did not reuse the failed one");
-    assert!(shows(&mut shot, "Sibling 2"), "the sibling still has its state after Retry");
+    assert_eq!(
+        mounts(),
+        2,
+        "Retry mounted a new scope, it did not reuse the failed one"
+    );
+    assert!(
+        shows(&mut shot, "Sibling 2"),
+        "the sibling still has its state after Retry"
+    );
 }
 
 #[test]
@@ -313,15 +340,31 @@ fn a_retry_that_fails_again_shows_the_card_again() {
 
 /// A failure that is not a render leaves the content standing, is logged and
 /// reaches the user as a toast.
-fn assert_non_render_fault_is_a_toast(fault: Fault, marker: &'static str, button: &str, kind: FailureKind) {
+fn assert_non_render_fault_is_a_toast(
+    fault: Fault,
+    marker: &'static str,
+    button: &str,
+    kind: FailureKind,
+) {
     let mut shot = start(fault, marker);
     press(&mut shot, "Count");
     press(&mut shot, button);
     shot.settle(Duration::from_millis(400));
-    assert!(recorded(marker, kind), "the {kind:?} failure is in the log: {:?}", recent_errors());
-    assert!(shows(&mut shot, "Faulty content is fine"), "the content stays: no card for a handler");
+    assert!(
+        recorded(marker, kind),
+        "the {kind:?} failure is in the log: {:?}",
+        recent_errors()
+    );
+    assert!(
+        shows(&mut shot, "Faulty content is fine"),
+        "the content stays: no card for a handler"
+    );
     assert!(!shows(&mut shot, "Could not show Demo"));
-    assert!(shows(&mut shot, "stopped working"), "a toast tells the user: {:?}", texts(&mut shot));
+    assert!(
+        shows(&mut shot, "stopped working"),
+        "a toast tells the user: {:?}",
+        texts(&mut shot)
+    );
     // The window is alive and the siblings answer.
     press(&mut shot, "Count");
     assert!(shows(&mut shot, "Sibling 2"));
@@ -330,7 +373,12 @@ fn assert_non_render_fault_is_a_toast(fault: Fault, marker: &'static str, button
 
 #[test]
 fn a_panic_in_an_event_handler_is_a_toast_not_a_crash() {
-    assert_non_render_fault_is_a_toast(Fault::Handler, "handler-panic", "Panic in handler", FailureKind::Event);
+    assert_non_render_fault_is_a_toast(
+        Fault::Handler,
+        "handler-panic",
+        "Panic in handler",
+        FailureKind::Event,
+    );
 }
 
 #[test]
@@ -348,9 +396,17 @@ fn a_panic_in_an_effect_is_a_toast_and_the_effect_lives_on() {
     let mut shot = start(Fault::Effect, "effect-panic");
     press(&mut shot, "Panic in effect");
     shot.settle(Duration::from_millis(400));
-    assert!(recorded("effect-panic", FailureKind::Effect), "{:?}", recent_errors());
+    assert!(
+        recorded("effect-panic", FailureKind::Effect),
+        "{:?}",
+        recent_errors()
+    );
     assert!(shows(&mut shot, "Faulty content is fine"));
-    assert!(shows(&mut shot, "stopped working"), "{:?}", texts(&mut shot));
+    assert!(
+        shows(&mut shot, "stopped working"),
+        "{:?}",
+        texts(&mut shot)
+    );
     press(&mut shot, "Count");
     assert!(shows(&mut shot, "Sibling 1"));
 }
@@ -364,13 +420,21 @@ fn a_panic_on_a_worker_thread_is_recorded_and_the_pool_survives() {
     while !recorded("worker-panic", FailureKind::Thread) && std::time::Instant::now() < deadline {
         shot.settle(Duration::from_millis(50));
     }
-    assert!(recorded("worker-panic", FailureKind::Thread), "{:?}", recent_errors());
+    assert!(
+        recorded("worker-panic", FailureKind::Thread),
+        "{:?}",
+        recent_errors()
+    );
     // The pool still runs jobs after the panic.
     let (sender, receiver) = mpsc::channel();
     crate::task::spawn_detached("canary", move || {
         let _ = sender.send(7);
     });
-    assert_eq!(receiver.recv_timeout(Duration::from_secs(3)), Ok(7), "the pool took no damage");
+    assert_eq!(
+        receiver.recv_timeout(Duration::from_secs(3)),
+        Ok(7),
+        "the pool took no damage"
+    );
     assert!(shows(&mut shot, "Faulty content is fine"));
     press(&mut shot, "Count");
     assert!(shows(&mut shot, "Sibling 1"));
@@ -387,13 +451,20 @@ fn a_panic_in_popup_content_is_an_error_card_in_the_popup() {
         "the popup shows its card: {:?}",
         texts(&mut shot)
     );
-    assert!(shows(&mut shot, "Sibling 0"), "the window behind the popup is still there");
+    assert!(
+        shows(&mut shot, "Sibling 0"),
+        "the window behind the popup is still there"
+    );
     assert!(recorded("popup-panic", FailureKind::Render));
     assert!(!shows(&mut shot, "Could not show The app"));
     // Retry works inside the popup once the body stops failing.
     BROKEN.with(|broken| broken.set(false));
     press(&mut shot, "Retry");
-    assert!(shows(&mut shot, "Popup content is fine"), "{:?}", texts(&mut shot));
+    assert!(
+        shows(&mut shot, "Popup content is fine"),
+        "{:?}",
+        texts(&mut shot)
+    );
 }
 
 /// A part with no boundary of its own fails into the window's: a full-window
@@ -416,10 +487,18 @@ fn a_failure_with_no_boundary_of_its_own_reaches_the_window_boundary() {
     BROKEN.with(|broken| broken.set(true));
     let mut shot = Snapshot::new(|| Bare.into(), (420.0, 500.0));
     shot.settle(Duration::from_millis(300));
-    assert!(shows(&mut shot, "Could not show The app"), "{:?}", texts(&mut shot));
+    assert!(
+        shows(&mut shot, "Could not show The app"),
+        "{:?}",
+        texts(&mut shot)
+    );
     BROKEN.with(|broken| broken.set(false));
     press(&mut shot, "Retry");
-    assert!(shows(&mut shot, "Window content is fine"), "{:?}", texts(&mut shot));
+    assert!(
+        shows(&mut shot, "Window content is fine"),
+        "{:?}",
+        texts(&mut shot)
+    );
 }
 
 /// The window root failing before it provides the tokens leaves the standard
@@ -438,9 +517,17 @@ fn a_root_that_fails_before_the_tokens_gets_the_plain_card() {
 
     let mut shot = Snapshot::new(|| NoTokens.into(), (420.0, 500.0));
     shot.settle(Duration::from_millis(300));
-    assert!(shows(&mut shot, "Could not show The app"), "{:?}", texts(&mut shot));
+    assert!(
+        shows(&mut shot, "Could not show The app"),
+        "{:?}",
+        texts(&mut shot)
+    );
     assert!(shows(&mut shot, "Retry") && shows(&mut shot, "Copy details"));
-    assert!(recent_errors().iter().any(|record| record.message.contains("SharedTokens")));
+    assert!(
+        recent_errors()
+            .iter()
+            .any(|record| record.message.contains("SharedTokens"))
+    );
 }
 
 #[test]
@@ -455,6 +542,11 @@ fn the_failure_log_keeps_the_path_and_a_report() {
     assert_eq!(record.kind, FailureKind::Render);
     assert_eq!(record.component, "Faulty");
     assert_eq!(record.path.last().map(String::as_str), Some("Faulty"));
-    assert!(record.location.as_deref().is_some_and(|at| at.contains("tests.rs")));
+    assert!(
+        record
+            .location
+            .as_deref()
+            .is_some_and(|at| at.contains("tests.rs"))
+    );
     assert!(super::report_text().contains("report-text"));
 }

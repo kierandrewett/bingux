@@ -19,6 +19,7 @@
 //!
 //! The crate names no Freya type and no Skia type: a renderer arrives as a [`Content`].
 
+pub mod args;
 pub mod blur;
 pub mod content;
 pub mod curve;
@@ -41,6 +42,7 @@ mod run;
 pub mod shell;
 pub mod sound;
 pub mod stage;
+pub mod stall;
 pub mod timing;
 pub mod worker;
 
@@ -59,4 +61,4 @@ pub use shell::{
     PopupSpec, Shell, SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
 };
 pub use stage::{Nid, OutputInfo, Rgba, Stage};
-pub use worker::{JOIN_WAIT, Stop, Worker, join_within};
+pub use worker::{Pending, SHUTDOWN_WAIT, Started, Stop, Worker};

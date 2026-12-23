@@ -1,11 +1,7 @@
 use freya_core::prelude::*;
 use torin::size::Size;
 
-use crate::{
-    define_theme,
-    get_theme,
-    svg_viewer::SvgViewer,
-};
+use crate::{define_theme, get_theme, svg_viewer::SvgViewer};
 
 define_theme! {
     %[component]

@@ -180,7 +180,9 @@ pub fn stop() -> Profile {
 }
 
 pub(super) fn is_handler_frame(name: &str) -> bool {
-    name.contains("on_sigprof") || name.contains("watchdog::on_signal") || name.contains("__restore_rt")
+    name.contains("on_sigprof")
+        || name.contains("watchdog::on_signal")
+        || name.contains("__restore_rt")
 }
 
 fn free_buffer() {

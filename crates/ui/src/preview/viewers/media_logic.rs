@@ -29,12 +29,18 @@ pub(super) struct BarInputs {
 /// failed it always does; while playing it fades [`HIDE_AFTER_MS`] after the
 /// pointer last moved.
 pub(super) fn bar_visible(inputs: BarInputs) -> bool {
-    !inputs.playing || inputs.hovered || inputs.engaged || inputs.failed || inputs.idle_ms < HIDE_AFTER_MS
+    !inputs.playing
+        || inputs.hovered
+        || inputs.engaged
+        || inputs.failed
+        || inputs.idle_ms < HIDE_AFTER_MS
 }
 
 /// How long until the bar should be checked again, if it is waiting to hide.
+#[cfg(test)]
 pub(super) fn hide_in_ms(inputs: BarInputs) -> Option<u64> {
-    (bar_visible(inputs) && inputs.playing && !inputs.hovered && !inputs.engaged && !inputs.failed).then(|| HIDE_AFTER_MS.saturating_sub(inputs.idle_ms))
+    (bar_visible(inputs) && inputs.playing && !inputs.hovered && !inputs.engaged && !inputs.failed)
+        .then(|| HIDE_AFTER_MS.saturating_sub(inputs.idle_ms))
 }
 
 /// What a key does in the player.
@@ -80,7 +86,9 @@ pub(super) fn route(key: &Key, modifiers: Modifiers, docked: bool) -> Option<Med
             "[" => Some(MediaKey::Rate(-1)),
             "]" => Some(MediaKey::Rate(1)),
             "c" | "C" => Some(MediaKey::Subtitles),
-            digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => Some(MediaKey::SeekTo(f32::from(digit.as_bytes()[0] - b'0') / 10.0)),
+            digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => Some(
+                MediaKey::SeekTo(f32::from(digit.as_bytes()[0] - b'0') / 10.0),
+            ),
             _ => None,
         },
         _ => None,
@@ -92,13 +100,21 @@ pub(super) fn next_subtitle(current: i32, count: usize) -> i32 {
     if count == 0 {
         return -1;
     }
-    if current + 1 >= count as i32 { -1 } else { current + 1 }
+    if current + 1 >= count as i32 {
+        -1
+    } else {
+        current + 1
+    }
 }
 
 /// How far along the track, 0 to 1, a pointer at `x` is on a track of `width`
 /// starting at 0. A pointer past an end is that end.
 pub(super) fn fraction_at(x: f32, width: f32) -> f32 {
-    if width <= 0.0 || x.is_nan() { 0.0 } else { (x / width).clamp(0.0, 1.0) }
+    if width <= 0.0 || x.is_nan() {
+        0.0
+    } else {
+        (x / width).clamp(0.0, 1.0)
+    }
 }
 
 /// The volume (thousandths) a pointer at `x` on a track of `width` means.
@@ -141,12 +157,24 @@ mod tests {
     fn the_keys_of_the_player() {
         let none = Modifiers::empty();
         assert_eq!(character("k", none), Some(MediaKey::TogglePlay));
-        assert_eq!(named(NamedKey::ArrowLeft, Modifiers::SHIFT), Some(MediaKey::SeekBy(-5_000)));
-        assert_eq!(named(NamedKey::ArrowRight, Modifiers::SHIFT), Some(MediaKey::SeekBy(5_000)));
+        assert_eq!(
+            named(NamedKey::ArrowLeft, Modifiers::SHIFT),
+            Some(MediaKey::SeekBy(-5_000))
+        );
+        assert_eq!(
+            named(NamedKey::ArrowRight, Modifiers::SHIFT),
+            Some(MediaKey::SeekBy(5_000))
+        );
         assert_eq!(character("j", none), Some(MediaKey::SeekBy(-10_000)));
         assert_eq!(character("l", none), Some(MediaKey::SeekBy(10_000)));
-        assert_eq!(named(NamedKey::ArrowUp, Modifiers::SHIFT), Some(MediaKey::Volume(1)));
-        assert_eq!(named(NamedKey::ArrowDown, Modifiers::SHIFT), Some(MediaKey::Volume(-1)));
+        assert_eq!(
+            named(NamedKey::ArrowUp, Modifiers::SHIFT),
+            Some(MediaKey::Volume(1))
+        );
+        assert_eq!(
+            named(NamedKey::ArrowDown, Modifiers::SHIFT),
+            Some(MediaKey::Volume(-1))
+        );
         assert_eq!(character("m", none), Some(MediaKey::Mute));
         assert_eq!(character("[", none), Some(MediaKey::Rate(-1)));
         assert_eq!(character("]", none), Some(MediaKey::Rate(1)));
@@ -159,17 +187,33 @@ mod tests {
     fn a_bare_arrow_is_never_the_players() {
         // The arrows choose the file in every frame; the host steps it.
         let none = Modifiers::empty();
-        for key in [NamedKey::ArrowLeft, NamedKey::ArrowRight, NamedKey::ArrowUp, NamedKey::ArrowDown] {
+        for key in [
+            NamedKey::ArrowLeft,
+            NamedKey::ArrowRight,
+            NamedKey::ArrowUp,
+            NamedKey::ArrowDown,
+        ] {
             assert_eq!(named(key, none), None, "{key:?}");
-            assert_eq!(route(&Key::Named(key), none, true), None, "{key:?} in a pane");
+            assert_eq!(
+                route(&Key::Named(key), none, true),
+                None,
+                "{key:?} in a pane"
+            );
         }
     }
 
     #[test]
     fn space_plays_only_in_a_pane_and_closes_a_popup() {
         let none = Modifiers::empty();
-        assert_eq!(character(" ", none), None, "a popup's Space closes it (the host)");
-        assert_eq!(route(&Key::Character(" ".into()), none, true), Some(MediaKey::TogglePlay));
+        assert_eq!(
+            character(" ", none),
+            None,
+            "a popup's Space closes it (the host)"
+        );
+        assert_eq!(
+            route(&Key::Character(" ".into()), none, true),
+            Some(MediaKey::TogglePlay)
+        );
     }
 
     #[test]
@@ -182,24 +226,93 @@ mod tests {
 
     #[test]
     fn the_bar_shows_while_paused_hovered_engaged_failed_or_recently_moved() {
-        let playing = BarInputs { playing: true, idle_ms: 10_000, ..BarInputs::default() };
+        let playing = BarInputs {
+            playing: true,
+            idle_ms: 10_000,
+            ..BarInputs::default()
+        };
         assert!(!bar_visible(playing), "playing and idle: hidden");
-        assert!(bar_visible(BarInputs { playing: false, ..playing }), "paused: shown");
-        assert!(bar_visible(BarInputs { hovered: true, ..playing }), "hovered: shown");
-        assert!(bar_visible(BarInputs { engaged: true, ..playing }), "a control has the keyboard: shown");
-        assert!(bar_visible(BarInputs { failed: true, ..playing }), "failed: shown");
-        assert!(bar_visible(BarInputs { idle_ms: HIDE_AFTER_MS - 1, ..playing }), "just moved");
-        assert!(!bar_visible(BarInputs { idle_ms: HIDE_AFTER_MS, ..playing }), "after the delay");
+        assert!(
+            bar_visible(BarInputs {
+                playing: false,
+                ..playing
+            }),
+            "paused: shown"
+        );
+        assert!(
+            bar_visible(BarInputs {
+                hovered: true,
+                ..playing
+            }),
+            "hovered: shown"
+        );
+        assert!(
+            bar_visible(BarInputs {
+                engaged: true,
+                ..playing
+            }),
+            "a control has the keyboard: shown"
+        );
+        assert!(
+            bar_visible(BarInputs {
+                failed: true,
+                ..playing
+            }),
+            "failed: shown"
+        );
+        assert!(
+            bar_visible(BarInputs {
+                idle_ms: HIDE_AFTER_MS - 1,
+                ..playing
+            }),
+            "just moved"
+        );
+        assert!(
+            !bar_visible(BarInputs {
+                idle_ms: HIDE_AFTER_MS,
+                ..playing
+            }),
+            "after the delay"
+        );
     }
 
     #[test]
     fn the_hide_timer_only_runs_while_the_bar_could_hide() {
-        let playing = BarInputs { playing: true, idle_ms: 1_000, ..BarInputs::default() };
+        let playing = BarInputs {
+            playing: true,
+            idle_ms: 1_000,
+            ..BarInputs::default()
+        };
         assert_eq!(hide_in_ms(playing), Some(HIDE_AFTER_MS - 1_000));
-        assert_eq!(hide_in_ms(BarInputs { playing: false, ..playing }), None);
-        assert_eq!(hide_in_ms(BarInputs { hovered: true, ..playing }), None);
-        assert_eq!(hide_in_ms(BarInputs { engaged: true, ..playing }), None);
-        assert_eq!(hide_in_ms(BarInputs { idle_ms: 10_000, ..playing }), None, "already hidden");
+        assert_eq!(
+            hide_in_ms(BarInputs {
+                playing: false,
+                ..playing
+            }),
+            None
+        );
+        assert_eq!(
+            hide_in_ms(BarInputs {
+                hovered: true,
+                ..playing
+            }),
+            None
+        );
+        assert_eq!(
+            hide_in_ms(BarInputs {
+                engaged: true,
+                ..playing
+            }),
+            None
+        );
+        assert_eq!(
+            hide_in_ms(BarInputs {
+                idle_ms: 10_000,
+                ..playing
+            }),
+            None,
+            "already hidden"
+        );
     }
 
     #[test]

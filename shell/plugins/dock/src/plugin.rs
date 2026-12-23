@@ -1647,12 +1647,81 @@ impl EntrySteps {
     }
 }
 
+/// A text of a call's arguments (see `bingux_shell_host::args`): an app named by digits is still a name.
+fn arg_text(args: &[gnoblin::services::Val], at: usize) -> String {
+    bingux_shell_host::args::text_or_empty(args, at)
+}
+
+/// Runs one operation of [`crate::control`] on the live dock and answers its JSON: the operation's own, or
+/// `{"ok":false,"error":...}`. The dock then settles, so what the operation asked for is carried out in this call.
+fn control(
+    run: impl FnOnce(&mut Dock, Instant) -> Result<serde_json::Value, String>,
+) -> gnoblin::Result<gnoblin::services::Val> {
+    let answer = match active() {
+        None => serde_json::json!({ "ok": false, "error": "The dock is not running" }),
+        Some(plugin) => {
+            let now = Instant::now();
+            let result = run(&mut plugin.dock(), now);
+            plugin.changed(now);
+            result.unwrap_or_else(|error| serde_json::json!({ "ok": false, "error": error }))
+        }
+    };
+    Ok(gnoblin::services::Val::Text(answer.to_string()))
+}
+
+/// The exports `binguxctl dock` and `binguxctl apps launch` call: `dock::list`, `dock::pin ID`, `dock::unpin ID`,
+/// `dock::move ID POSITION`, `dock::launch ID`, `dock::activate ID` and `dock::launch_app DESKTOP_ID NEW_WINDOW`.
+fn export_control(host: &Host) -> gnoblin::Result<()> {
+    use gnoblin::services::Val;
+    host.export("dock::list", |_| match active() {
+        Some(plugin) => Ok(Val::Text(plugin.dock().control_list().to_string())),
+        None => control(|_, _| Err("The dock is not running".to_owned())),
+    })?;
+    host.export("dock::pin", |args| {
+        let id = arg_text(args, 0);
+        control(|dock, now| dock.control_pin(&id, true, now))
+    })?;
+    host.export("dock::unpin", |args| {
+        let id = arg_text(args, 0);
+        control(|dock, now| dock.control_pin(&id, false, now))
+    })?;
+    host.export("dock::move", |args| {
+        let id = arg_text(args, 0);
+        let position = arg_text(args, 1).parse::<usize>();
+        control(|dock, now| match position {
+            Ok(position) => dock.control_move(&id, position, now),
+            Err(_) => Err("Invalid dock position".to_owned()),
+        })
+    })?;
+    host.export("dock::launch", |args| {
+        let id = arg_text(args, 0);
+        control(|dock, now| dock.control_launch(&id, now))
+    })?;
+    host.export("dock::activate", |args| {
+        let id = arg_text(args, 0);
+        control(|dock, now| dock.control_activate(&id, now))
+    })?;
+    host.export("dock::launch_app", |args| {
+        let id = arg_text(args, 0);
+        let new_window = arg_text(args, 1) == "true";
+        control(|dock, now| dock.control_launch_app(&id, new_window, now))
+    })?;
+    host.export("dock::windows", |_| match active() {
+        Some(plugin) => Ok(Val::Text(plugin.dock().control_windows().to_string())),
+        None => control(|_, _| Err("The dock is not running".to_owned())),
+    })?;
+    Ok(())
+}
+
 /// The plugin: reads what it needs, installs the surfaces and runs the shell until the generation retires.
 ///
 /// # Errors
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    // Before the sound meter is started (`start_workers`, ahead of the shell's own start): the program is found under the prefix the
+    // block names, and the prefix is read here.
+    bingux_shell_host::install::init(g);
     let host = g.host().clone();
     let mut steps = EntrySteps::begin();
     let prefs = match read_prefs() {
@@ -1713,6 +1782,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         },
     );
     steps.lap("panels");
+    export_control(&host)?;
+    steps.lap("exports");
     let installed = Rc::clone(&plugin);
     let followed = g.clone();
     let started = bingux_shell_host::start(g, move |shell| {

@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 BUS = "org.freedesktop.Notifications"
@@ -40,7 +40,6 @@ def start(stack: Stack, out: Path, renderer: str) -> Session:
     config = SessionConfig(
         renderer=renderer,
         plugins=(native_plugin("bingux-notifications", binary),),
-        blocks=(Block("notification-toasts", switch=False),),
     )
     session = Session(stack, out / "session", name="notifications", desktop="plugins", config=config, services=())
     session.start()

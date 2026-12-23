@@ -391,7 +391,12 @@ pub(crate) struct WheelScaling {
 /// producer decides what one is worth, as every browser does) and a touchpad
 /// delta is in the view's logical pixels. Nothing is accelerated or smoothed
 /// on the way: the engine owns scrolling.
-pub(crate) fn wheel_delta(source: WheelSource, x: f64, y: f64, scaling: WheelScaling) -> WheelDelta {
+pub(crate) fn wheel_delta(
+    source: WheelSource,
+    x: f64,
+    y: f64,
+    scaling: WheelScaling,
+) -> WheelDelta {
     match source {
         WheelSource::Line => WheelDelta::Lines {
             x: (-x / scaling.step) as f32,

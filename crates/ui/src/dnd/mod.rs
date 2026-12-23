@@ -29,7 +29,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use freya::prelude::*;
+#[cfg(all(target_os = "linux", feature = "winit"))]
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
+#[cfg(all(target_os = "linux", feature = "winit"))]
 use futures_util::StreamExt;
 
 use payload::LOCAL_MARKER;
@@ -440,6 +442,7 @@ struct HubInner {
     targets: RefCell<Vec<Rc<Slot>>>,
     over: RefCell<Option<Over>>,
     /// This window's `wl_surface*`, once known.
+    #[cfg(all(target_os = "linux", feature = "winit"))]
     surface: Cell<Option<usize>>,
 }
 
@@ -464,6 +467,7 @@ pub(crate) fn provide_drop_hub() {
             next: Cell::new(1),
             targets: RefCell::new(Vec::new()),
             over: RefCell::new(None),
+            #[cfg(all(target_os = "linux", feature = "winit"))]
             surface: Cell::new(None),
         }))
     });
@@ -675,6 +679,7 @@ impl DropHub {
         self.retarget(false);
     }
 
+    #[cfg(all(target_os = "linux", feature = "winit"))]
     fn leave(&self) {
         self.clear();
     }

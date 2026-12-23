@@ -677,8 +677,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         core: Rc::clone(&core),
         events: Rc::clone(&events),
     });
-    bingux_shell_host::on_shutdown(|| {
+    let closing = Rc::clone(&store);
+    bingux_shell_host::on_shutdown(move || {
         ACTIVE.with(|active| active.borrow_mut().take());
+        // The end of the session ends the process as soon as this thread returns, and the writer's thread with it: a note typed a
+        // moment ago is in its file first. Nothing queued, nothing to wait for; a reload leaves the process running, where the
+        // old thread would finish alone and this is just as short.
+        closing.finish_within(bingux_shell_host::SHUTDOWN_WAIT);
     });
     let bodies: Rc<dyn Bodies> = Rc::new(PaneBodies::new(
         g,

@@ -93,6 +93,12 @@ hardware, whose pictures `grim` reads through `wlr-screencopy`. The harness writ
 bundled plugin is on without a block (`blur`) or opt-in (`safe-areas true`); a native plugin (a library, `cdylib`) is a block with a `path`.
 There is no `init.lua`, no Mutter and no devkit window.
 
+A desktop of plugins starts with the bundled plugins off that the installed session switches off: `Session` writes every top-level
+`name false` of `gnoblin/bingux.kdl` (`window-frames`, `window-switcher`, `overview`, ...) ahead of the test's own blocks, read by
+`kdl.shipped_switches`, so no session test runs a plugin the real session does not and no test keeps a copy of the list. A test that
+tests a bundled plugin on purpose turns it on with a block of its own (`Block("window-frames", switch=True)`) and says why; a block of the
+same name replaces the switch. A test that rewrites `config.kdl` writes `session.config_text(config)`, which keeps the switches.
+
 Two desktops can run on it:
 
 - `desktop="quickshell"`: the QML shell from `shell/bingux`, started by an `autostart` block that names the three
@@ -150,6 +156,25 @@ node's first picture (`shell-first-paint`), and `BINGUX_SHELL_TURN_BUDGET_MS` ch
 entry (the callback Gnoblin makes when it loads the plugin) is a turn of the same thread, so a plugin may time it with
 `bingux_shell_host::timed_entry`: over the budget it logs `shell: slow turn ...: entry of <plugin>`, and with `BINGUX_SHELL_TIMING=1`
 every entry logs `shell-entry plugin=<plugin> cpu_us=<n>`. The dock does.
+
+A turn's CPU time cannot show a callback that sleeps, and a sleeping callback holds every plugin: Gnoblin strikes a callback at 2 s of
+wall time. The host logs `shell: slow callback` for any callback that held the thread for 100 ms of wall time and splits it into
+`cpu_us`, `runnable_wait_us` (waiting for a CPU: the machine's load) and `asleep_us` (waiting for anything else: a lock, a join, a
+child process, the bus, the disk). The line also carries the kernel's counts for the thread over the callback: `voluntary_switches`
+(how often it gave up its CPU of its own accord, which every lock, read and sleep does), `forced_switches` and `major_faults` (page
+faults that went to disk). An `asleep_us` of tens of milliseconds with `voluntary_switches=0` and `major_faults=0` is time the machine
+took from a thread that never blocked (a virtual machine whose host is busy takes it from a running thread, and it shows in neither
+`cpu_us` nor `runnable_wait_us`): it is not a wait in the code. With `BINGUX_SHELL_TIMING=1` a watchdog thread of the host looks at the
+plugin thread while such a callback is still running: after 250 ms (`BINGUX_SHELL_STALL_MS`, which reaches every session of a test run)
+it logs `shell: stalled callback` with the thread's state, the kernel function it sleeps in, the system call it is inside and the return
+addresses on its stack, and `tests/desktop/stall-stacks.py <log or directory>` turns those into function names and source lines with
+`addr2line`.
+
+The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through `log_report().assert_clean()`, when a callback's
+`asleep_us` passes 100 ms, however loaded the machine is. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
+(`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
+time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
+`PATH`.
 
 - `tests/desktop/shell-turns.py` starts the wallpaper, OSD, notifications, switcher and window tools in one session and drives each
   surface through phases, then reports for each phase and plugin the CPU time of a turn (median, 90th percentile, worst), the
@@ -498,6 +523,13 @@ Assert on what a person would see or what the shell reports, not on pixel values
 Compare a region with a screenshot taken before (`changed_fraction`), read text with `find_text`, and keep
 coordinates out of tests where a text or a layer geometry can name the place.
 
+A shell card is translucent glass on a GPU renderer (`gles`, `vulkan`) and flat and opaque on the software one, and a card draws no
+backdrop of its own: what is behind it shows through. A test that finds a card, or tells it from the screen under it, must
+hold on both: do not look for the card's grey fill or its edge against a window that was behind it (the window and the card
+differ by a few levels), and do not take a colour seen through the glass for the colour of something the card draws (a window
+behind the switcher's strip is tinted, not painted over). Find a card by what differs from the screen before it came, tell the
+shadow (the old colour scaled down) from the card, and read a card's text, which is light on both.
+
 Two things the harness has learned the hard way, both handled in `Session` and worth knowing:
 
 - Mutter drops the first few key events of a new RemoteDesktop session. The harness sends four harmless Shift taps
@@ -512,6 +544,10 @@ that was running. `allowed` is expected in this sandbox and carries its reason (
 display); it is counted, not dropped. `known` is a real defect that is understood: it does not fail the run, every
 run lists it, and an entry that stops matching is reported as stale. There is no rule without a reason.
 
+To see what the compositor and the plugins do in a failing test, run the suite with `GNOBLIN_LOG=debug` (a level for every component, or
+`component:level` pairs: Gnoblin's `docs/guides/logging.md`): the variable reaches every session of the run, like `RUST_BACKTRACE` and
+`BINGUX_SHELL_TIMING`, and the session's `logs/gnoblin.log` then holds the debug lines.
+
 ## Coverage
 
 Status is what the suites do today. "Covered" names the tests; "partly" says what is missing; "not yet" is work
@@ -523,7 +559,7 @@ that can be done with this framework; "hardware" can only be verified on a real 
 | Shell panels (bar popups)     | IPC status, screenshot change                               | `desktop`                           | Partly             | `session/test_search.py`, `test_top_bar.py` (calendar, metrics, keyboard menu, tray) and `test_notifications.py` (history) open and close theirs; the control centre is `test_control_centre.py` once its plugin merges |
 | Dock                          | IPC list, screenshot of the dock strip                      | `desktop`, `launch`                 | Partly             | `session/test_dock.py`: icon appears, windows counted, icon leaves. Pinning, folders, menus, media, badges, launch errors not yet (legacy `dock-*`)                                                                     |
 | Search                        | IPC status, keys                                            | `desktop`                           | Partly             | `session/test_search.py`: Super opens it, Escape closes it, results from a stand-in `bingux-searchd`                                                                                                                    |
-| Bar and dock over fullscreen  | Screenshots, clicks logged by foot                          | `start` of `test_shell_desktop.py`  | Covered            | `session/test_shell_desktop.py`: the bar and dock stay over a fullscreen window, search opens over it, the first click reaches it. The window starts at y=60 under `safe-areas` (strict xfail)                          |
+| Bar and dock over fullscreen  | Screenshots, clicks logged by foot                          | `start` of `test_shell_desktop.py`  | Covered            | `session/test_shell_desktop.py`: the bar and dock stay over a fullscreen window, search opens over it, the first click reaches it. It can open at y=60 under `safe-areas` (gnoblin#898, a race: non-strict xfail)       |
 | Settings, in the desktop      | OCR of page text, click, screenshot diff                    | `plugin_stack`, `launch`, fakes     | Partly             | `session/test_settings.py` (plugins desktop with the dock): opens on Network with a dock tile, a row opens the Wi-Fi subpage, Back returns. Other pages, values and saving not yet                                      |
 | Settings, headless            | Frame sequences, layout probes                              | `settings_binary` (`--snapshot`)    | Partly             | `apps/`: scroll continuity runs by default; layout stability and page slides are `slow`; the rest of `scripts/` (layout-lint, overflow, state, pixel, copy, focus ring, tooltip) is run by `make check`, not by pytest  |
 | Files, Taxonomy               | Same probes as Settings                                     | `--snapshot` binaries               | Not yet            | Covered only by `make check` through `scripts/`                                                                                                                                                                         |

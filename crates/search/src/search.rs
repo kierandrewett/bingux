@@ -93,7 +93,10 @@ fn reduce<'q>(q: &'q Query, plan: &mut Plan<'q>) -> bool {
             }
             if !b.should.is_empty() {
                 if b.should.iter().all(text_free) {
-                    if b.must.is_empty() && b.filter.is_empty() && b.minimum_should_match.unwrap_or(1) <= 1 {
+                    if b.must.is_empty()
+                        && b.filter.is_empty()
+                        && b.minimum_should_match.unwrap_or(1) <= 1
+                    {
                         plan.filters
                             .push(Filter::Or(b.should.iter().map(to_filter).collect()));
                     }
@@ -419,7 +422,15 @@ impl Index {
                 }
             }
         } else {
-            let ev = self.eval_general(&inner, &query, &layout, want, want_terms, &mut matcher, &mut budget)?;
+            let ev = self.eval_general(
+                &inner,
+                &query,
+                &layout,
+                want,
+                want_terms,
+                &mut matcher,
+                &mut budget,
+            )?;
             let mut docs = ev.docs;
             docs.and_with(&inner.live);
             if let Some(f) = &filter_bm {
@@ -446,7 +457,8 @@ impl Index {
                 };
                 if let Some(cursor) = &req.search_after {
                     all.retain(|c| {
-                        self.compare_cursor(&inner, &sort_specs, &columns, c, cursor) == Ordering::Greater
+                        self.compare_cursor(&inner, &sort_specs, &columns, c, cursor)
+                            == Ordering::Greater
                     });
                 }
                 let k = want.min(all.len());
@@ -558,7 +570,8 @@ impl Index {
                     }
                 };
                 for c in b.must.iter().chain(&b.filter) {
-                    let ev = self.eval_general(inner, c, layout, want, want_terms, matcher, budget)?;
+                    let ev =
+                        self.eval_general(inner, c, layout, want, want_terms, matcher, budget)?;
                     docs.and_with(&ev.docs);
                     // Only `must` scores; `filter` clauses do not.
                     if b.must.iter().any(|m| std::ptr::eq(m, c)) {
@@ -566,15 +579,18 @@ impl Index {
                     }
                 }
                 if !b.should.is_empty() {
-                    let msm = b.minimum_should_match.unwrap_or(if b.must.is_empty() && b.filter.is_empty() {
-                        1
-                    } else {
-                        0
-                    });
+                    let msm = b.minimum_should_match.unwrap_or(
+                        if b.must.is_empty() && b.filter.is_empty() {
+                            1
+                        } else {
+                            0
+                        },
+                    );
                     let mut counts = vec![0u8; n];
                     let mut any = Bitmap::new(n);
                     for c in &b.should {
-                        let ev = self.eval_general(inner, c, layout, want, want_terms, matcher, budget)?;
+                        let ev =
+                            self.eval_general(inner, c, layout, want, want_terms, matcher, budget)?;
                         for d in ev.docs.ones() {
                             counts[d as usize] = counts[d as usize].saturating_add(1);
                             any.set(d);
@@ -592,7 +608,15 @@ impl Index {
                     }
                 }
                 for c in &b.must_not {
-                    let ev = self.eval_general(inner, c, layout, want, false, &mut Matcher::default(), budget)?;
+                    let ev = self.eval_general(
+                        inner,
+                        c,
+                        layout,
+                        want,
+                        false,
+                        &mut Matcher::default(),
+                        budget,
+                    )?;
                     docs.andnot_with(&ev.docs);
                 }
                 Ok(Eval { docs, scores })
@@ -615,13 +639,19 @@ impl Index {
         for (s, col) in specs.iter().zip(columns) {
             let ord = match (&s.key, col) {
                 (SortKey::Score, _) => a.1.total_cmp(&b.1),
-                (SortKey::Id, _) => inner.docs[a.0 as usize].id.cmp(&inner.docs[b.0 as usize].id),
+                (SortKey::Id, _) => inner.docs[a.0 as usize]
+                    .id
+                    .cmp(&inner.docs[b.0 as usize].id),
                 (SortKey::Field(_), Some(c)) => {
                     let (x, y) = (self.sort_val(inner, *c, a.0), self.sort_val(inner, *c, b.0));
                     match cmp_vals(x, y) {
                         // Missing values sort last in either direction.
                         Some(o) => {
-                            if s.desc { o.reverse() } else { o }
+                            if s.desc {
+                                o.reverse()
+                            } else {
+                                o
+                            }
                         }
                         None => cmp_missing(x, y),
                     }
@@ -664,7 +694,11 @@ impl Index {
                     };
                     match cmp_vals(x, &y) {
                         Some(o) => {
-                            if s.desc { o.reverse() } else { o }
+                            if s.desc {
+                                o.reverse()
+                            } else {
+                                o
+                            }
                         }
                         None => cmp_missing(x, &y),
                     }
@@ -698,7 +732,11 @@ impl Index {
                 ))
             })?;
         let ff: &FacetField = &inner.facets[fi];
-        let count = |list: &[u32]| list.iter().filter(|&&d| matched.get(d) && inner.live.get(d)).count();
+        let count = |list: &[u32]| {
+            list.iter()
+                .filter(|&&d| matched.get(d) && inner.live.get(d))
+                .count()
+        };
         let mut buckets: Vec<Bucket> = Vec::new();
         for (value, list) in &ff.strings {
             let c = count(list);
@@ -708,10 +746,7 @@ impl Index {
                     "true" if !ff.labels.contains_key("true") => Value::Bool(true),
                     k => Value::String(k.to_string()),
                 };
-                buckets.push(Bucket {
-                    key,
-                    doc_count: c,
-                });
+                buckets.push(Bucket { key, doc_count: c });
             }
         }
         for (k, list) in &ff.numbers {
@@ -724,10 +759,7 @@ impl Index {
                 } else {
                     Value::from(x)
                 };
-                buckets.push(Bucket {
-                    key,
-                    doc_count: c,
-                });
+                buckets.push(Bucket { key, doc_count: c });
             }
         }
         let _ = num_key;
@@ -765,7 +797,11 @@ impl Index {
             && !matcher.is_empty()
         {
             let fields: Vec<&str> = if h.fields.is_empty() {
-                self.schema.searchable.iter().map(|f| f.name.as_str()).collect()
+                self.schema
+                    .searchable
+                    .iter()
+                    .map(|f| f.name.as_str())
+                    .collect()
             } else {
                 h.fields.iter().map(String::as_str).collect()
             };
@@ -897,7 +933,9 @@ fn pick(src: &DocMap, paths: &[String]) -> DocMap {
 }
 
 fn copy_path(src: &Map<String, Value>, out: &mut Map<String, Value>, segs: &[&str]) {
-    let Some((head, tail)) = segs.split_first() else { return };
+    let Some((head, tail)) = segs.split_first() else {
+        return;
+    };
     let Some(v) = src.get(*head) else { return };
     if tail.is_empty() {
         out.insert((*head).to_string(), v.clone());
@@ -914,7 +952,9 @@ fn copy_path(src: &Map<String, Value>, out: &mut Map<String, Value>, segs: &[&st
 }
 
 fn remove_path(map: &mut Map<String, Value>, segs: &[&str]) {
-    let Some((head, tail)) = segs.split_first() else { return };
+    let Some((head, tail)) = segs.split_first() else {
+        return;
+    };
     if tail.is_empty() {
         map.remove(*head);
     } else if let Some(Value::Object(inner)) = map.get_mut(*head) {

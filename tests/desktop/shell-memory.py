@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bxdesktop import Session, Stack  # noqa: E402
-from bxdesktop.kdl import Block, SessionConfig, native_plugin  # noqa: E402
+from bxdesktop.kdl import SessionConfig, native_plugin  # noqa: E402
 from bxdesktop.session import processes_in_namespace  # noqa: E402
 
 ORDER = [
@@ -100,12 +100,7 @@ def main() -> int:
         names = [name for name, _ in ORDER[:count]]
         config = SessionConfig(
             renderer=args.renderer,
-            plugins=(
-                Block("window-switcher", switch=False),
-                Block("window-menu", switch=False),
-                Block("alerts", switch=False),
-                *(native_plugin(name, libraries[name]) for name in names),
-            ),
+            plugins=tuple(native_plugin(name, libraries[name]) for name in names),
         )
         artefacts = Path(tempfile.mkdtemp(prefix="shell-memory-"))
         with Session(

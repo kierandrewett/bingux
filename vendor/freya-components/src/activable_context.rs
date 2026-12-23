@@ -1,7 +1,4 @@
-use freya_core::prelude::{
-    Readable,
-    use_try_consume,
-};
+use freya_core::prelude::{Readable, use_try_consume};
 
 /// Context that exposes whether the descendants are considered active.
 ///

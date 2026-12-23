@@ -113,7 +113,8 @@ fn a_new_frame_writes_the_bar_size_the_inset_and_every_handle_once() {
     );
     assert_eq!(
         writes_of(&update, Part::Bar),
-        vec![("visible", Prop::Bool(true))]
+        vec![("visible", Prop::Bool(true)), ("y", Prop::Num(-33.0))],
+        "the bar is visible and its top is the chrome above the content"
     );
     for at in 0..8 {
         let keys: Vec<_> = writes_of(&update, Part::Handle(at))
@@ -128,6 +129,30 @@ fn a_new_frame_writes_the_bar_size_the_inset_and_every_handle_once() {
     }
     let quiet = model.update(&facts(500.0, 320.0, 33.0));
     assert_eq!(quiet, Update::default(), "the same facts write nothing");
+}
+
+#[test]
+fn a_bar_that_gets_its_height_after_it_was_made_is_moved_above_the_content() {
+    // A root made while the host's fonts warm has no layout, so the first update knows no chrome: the bar is as tall as nothing and its
+    // top is the content's. The chrome the root gives later is where the bar's top goes, as well as how tall it is and how much room
+    // the window's layout leaves.
+    let mut model = FrameModel::new();
+    let first = model.update(&facts(500.0, 320.0, 0.0));
+    assert_eq!(num(&first, Part::Bar, "y"), Some(0.0));
+    assert_eq!(first.inset, Some(0.0));
+    let later = model.update(&facts(500.0, 320.0, 33.0));
+    assert_eq!(
+        num(&later, Part::Bar, "y"),
+        Some(-33.0),
+        "the bar's top follows the chrome, so the bar is over the room the window left and not over its content"
+    );
+    assert_eq!(later.bar, Some((500.0, 33.0)));
+    assert_eq!(later.inset, Some(33.0));
+    assert_eq!(
+        num(&model.update(&facts(620.0, 320.0, 33.0)), Part::Bar, "y"),
+        None,
+        "and a resize that leaves the chrome alone does not write it again"
+    );
 }
 
 #[test]
@@ -272,6 +297,10 @@ impl Sink for Recorder {
 
     fn request(&self, request: WindowRequest) {
         self.requests.borrow_mut().push(request);
+    }
+
+    fn laid_out(&self) {
+        self.heard.borrow_mut().push("laid out".to_owned());
     }
 }
 

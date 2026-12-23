@@ -26,7 +26,8 @@ impl Exif {
 
     /// The picture is stored turned a quarter, so width and height swap.
     pub fn is_sideways(&self) -> bool {
-        self.orientation.is_some_and(|value| (5..=8).contains(&value))
+        self.orientation
+            .is_some_and(|value| (5..=8).contains(&value))
     }
 }
 
@@ -195,7 +196,12 @@ fn extras(data: &[u8]) -> (Option<String>, Option<String>) {
             exif::Value::Ascii(parts) => {
                 let joined: Vec<String> = parts
                     .iter()
-                    .map(|part| String::from_utf8_lossy(part).trim_matches('\0').trim().to_owned())
+                    .map(|part| {
+                        String::from_utf8_lossy(part)
+                            .trim_matches('\0')
+                            .trim()
+                            .to_owned()
+                    })
                     .filter(|part| !part.is_empty())
                     .collect();
                 (!joined.is_empty()).then(|| joined.join(" "))
@@ -216,8 +222,13 @@ fn extras(data: &[u8]) -> (Option<String>, Option<String>) {
         Some((value, side))
     };
     let location = coordinate(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef)
-        .zip(coordinate(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef))
-        .filter(|((latitude, _), (longitude, _))| latitude.abs() <= 90.0 && longitude.abs() <= 180.0)
+        .zip(coordinate(
+            exif::Tag::GPSLongitude,
+            exif::Tag::GPSLongitudeRef,
+        ))
+        .filter(|((latitude, _), (longitude, _))| {
+            latitude.abs() <= 90.0 && longitude.abs() <= 180.0
+        })
         .map(|((latitude, north), (longitude, east))| {
             format!("{latitude:.4}° {north}, {longitude:.4}° {east}")
         });
@@ -226,7 +237,9 @@ fn extras(data: &[u8]) -> (Option<String>, Option<String>) {
 
 /// The EXIF of a picture in a TIFF, HEIF, PNG or WebP container, and the size
 /// its tags give (after the turn its orientation asks for).
-pub fn parse_container(source: &mut (impl std::io::Read + std::io::Seek)) -> Option<(Exif, Option<(u32, u32)>)> {
+pub fn parse_container(
+    source: &mut (impl std::io::Read + std::io::Seek),
+) -> Option<(Exif, Option<(u32, u32)>)> {
     let mut reader = std::io::BufReader::new(source);
     let parsed = exif::Reader::new().read_from_container(&mut reader).ok()?;
     let found = parse_exif(parsed.buf()).unwrap_or_default();
@@ -357,7 +370,12 @@ pub(in crate::media) mod tests {
         let values_at = exif_at + 2 + 4 * 12 + 4;
         let date = b"2024:03:14 14:03:55\0";
         data.extend_from_slice(&4u16.to_le_bytes());
-        data.extend(entry(DATE_ORIGINAL, ASCII, date.len() as u32, values_at as u32));
+        data.extend(entry(
+            DATE_ORIGINAL,
+            ASCII,
+            date.len() as u32,
+            values_at as u32,
+        ));
         data.extend(entry(EXPOSURE_TIME, RATIONAL, 1, (values_at + 20) as u32));
         data.extend(entry(F_NUMBER, RATIONAL, 1, (values_at + 28) as u32));
         data.extend(entry(ISO, SHORT, 1, 200));
@@ -401,7 +419,10 @@ pub(in crate::media) mod tests {
 
     #[test]
     fn dates_and_exposures_read_like_a_camera_app() {
-        assert_eq!(exif_date("2024:12:01 09:05:00").as_deref(), Some("1 Dec 2024, 09:05"));
+        assert_eq!(
+            exif_date("2024:12:01 09:05:00").as_deref(),
+            Some("1 Dec 2024, 09:05")
+        );
         assert_eq!(exif_date("0000:00:00 00:00:00"), None);
         assert_eq!(
             exposure_line(Some((2, 1)), Some((18, 10)), None, Some((850, 10))).as_deref(),

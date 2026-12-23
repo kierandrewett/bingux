@@ -192,10 +192,15 @@ mod tests {
     #[test]
     fn parameters_bind_and_typed_parameters_check() {
         let pattern = Pattern::new("network/:device/profile/:uuid");
-        let bound = pattern.matches(&segments("network/enp42s0/profile/abc-1")).unwrap();
+        let bound = pattern
+            .matches(&segments("network/enp42s0/profile/abc-1"))
+            .unwrap();
         assert_eq!(
             bound,
-            vec![("device".into(), "enp42s0".into()), ("uuid".into(), "abc-1".into())]
+            vec![
+                ("device".into(), "enp42s0".into()),
+                ("uuid".into(), "abc-1".into())
+            ]
         );
         let number = Pattern::new("display/:index:int");
         assert_eq!(
@@ -213,9 +218,15 @@ mod tests {
             pattern.matches(&segments("home/me/Documents")),
             Some(vec![("path".into(), "home/me/Documents".into())])
         );
-        assert_eq!(pattern.matches(&[]), Some(vec![("path".into(), String::new())]));
+        assert_eq!(
+            pattern.matches(&[]),
+            Some(vec![("path".into(), String::new())])
+        );
         let below = Pattern::new("files/*path");
-        assert_eq!(below.matches(&segments("files")), Some(vec![("path".into(), String::new())]));
+        assert_eq!(
+            below.matches(&segments("files")),
+            Some(vec![("path".into(), String::new())])
+        );
         assert_eq!(below.matches(&segments("other/x")), None);
     }
 

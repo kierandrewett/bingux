@@ -9,6 +9,7 @@ use super::symbolic::symbolic_icon;
 use crate::controls::path_label::text_width;
 use crate::controls::press::use_press;
 use crate::controls::{Segmented, Switch};
+use crate::focus::use_takes_hand_off;
 use crate::motion::Focusable;
 use crate::style::desktop::space;
 use crate::style::*;
@@ -275,6 +276,7 @@ impl Component for DeskButton {
         let focus = use_focus(a11y_id);
         let enabled = use_enabled(self.enabled);
         let press = use_press();
+        let takes_focus = use_takes_hand_off(&self.text);
         let on_press = self.on_press.clone();
         let key_press = self.on_press.clone();
         let down = enabled && pressing();
@@ -373,8 +375,8 @@ impl Component for DeskButton {
             .a11y_id(a11y_id)
             .a11y_focusable(enabled)
             .a11y_enabled(enabled)
+            .a11y_auto_focus((takes_focus || self.auto_focus) && enabled)
             .a11y_role(AccessibilityRole::Button)
-            .a11y_auto_focus(self.auto_focus && enabled)
             .a11y_alt(self.name.clone().unwrap_or_else(|| self.text.clone()))
             // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high.
             .maybe(wrapped.is_none(), |button| match self.height {

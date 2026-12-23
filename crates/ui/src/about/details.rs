@@ -43,6 +43,7 @@ static FACTS: OnceLock<Facts> = OnceLock::new();
 impl Facts {
     /// Read the facts from the system. Blocking: call it before the window
     /// opens, never from a render.
+    #[cfg(feature = "winit")]
     pub(crate) fn read() -> Self {
         let text = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
         let os = text("/etc/os-release")
@@ -66,6 +67,7 @@ impl Facts {
 }
 
 /// The first display adapter's driver and PCI id, from sysfs.
+#[cfg(feature = "winit")]
 fn graphics() -> String {
     let Ok(cards) = std::fs::read_dir("/sys/class/drm") else {
         return String::new();
@@ -110,6 +112,7 @@ fn graphics() -> String {
 }
 
 /// Read the facts now and keep them for the process.
+#[cfg(feature = "winit")]
 pub(crate) fn read_facts() {
     let _ = FACTS.set(Facts::read());
 }

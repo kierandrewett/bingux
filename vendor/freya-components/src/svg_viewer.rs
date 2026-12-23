@@ -1,10 +1,14 @@
-use std::{cell::RefCell, rc::Rc, sync::LazyLock};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::LazyLock,
+};
 
 use anyhow::Context;
 use async_lock::Semaphore;
 use bytes::Bytes;
 use freya_core::{element::EventHandlers, elements::image::*, prelude::*};
-use freya_engine::prelude::{FontMgr, SkImage, raster_n32_premul, svg};
+use freya_engine::prelude::{AlphaType, ColorType, FontMgr, ImageInfo, svg, wrap_pixels};
 use torin::prelude::{Size, Size2D};
 
 use crate::{
@@ -16,6 +20,20 @@ use crate::{
 
 /// Limit the amount of SVGs rasterized in parallel.
 static RASTER_LIMIT: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
+
+thread_local! {
+    static RASTERS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn begin_raster() {
+    RASTERS.with(|count| count.set(count.get() + 1));
+}
+
+/// How many rasterizations of an SVG, by a viewer or [`warm_svg`], the calling thread has begun (one per picture that is
+/// made, whether it is made on a worker or in place). A count for tests: a picture made twice shows in it.
+pub fn rasterizations_begun() -> usize {
+    RASTERS.with(Cell::get)
+}
 
 /// Color and stroke overrides applied to an SVG before it is rasterized.
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -38,8 +56,20 @@ impl SvgStyle {
     }
 }
 
-/// Parse SVG bytes, apply the style overrides and rasterize them at `size`.
-fn rasterize_bytes(bytes: &[u8], size: DecodeSize, style: SvgStyle) -> anyhow::Result<SkImage> {
+/// A zeroed buffer for a raster of `size`: premultiplied RGBA8888 rows, made by the caller's thread.
+fn pixel_buffer(size: DecodeSize) -> (u32, u32, Vec<u8>) {
+    let width = size.width.max(1);
+    let height = size.height.max(1);
+    (width, height, vec![0; width as usize * height as usize * 4])
+}
+
+/// Parse SVG bytes, apply the style overrides and draw them into `pixels`, the buffer [`pixel_buffer`] made for `size`.
+fn rasterize_into(
+    bytes: &[u8],
+    size: DecodeSize,
+    style: SvgStyle,
+    pixels: &mut [u8],
+) -> anyhow::Result<()> {
     let width = size.width.max(1) as i32;
     let height = size.height.max(1) as i32;
 
@@ -61,24 +91,58 @@ fn rasterize_bytes(bytes: &[u8], size: DecodeSize, style: SvgStyle) -> anyhow::R
         root.set_stroke_width(svg::Length::new(stroke_width, svg::LengthUnit::PX));
     }
 
-    let mut surface =
-        raster_n32_premul((width, height)).context("Failed to create the SVG surface.")?;
+    let info = ImageInfo::new((width, height), ColorType::RGBA8888, AlphaType::Premul, None);
+    let mut surface = wrap_pixels(&info, pixels, width as usize * 4, None)
+        .context("Failed to create the SVG surface.")?;
     dom.render(surface.canvas());
-    Ok(surface.image_snapshot())
+    Ok(())
+}
+
+/// The picture of `pixels`, a buffer [`pixel_buffer`] made and [`rasterize_into`] drew into.
+fn picture(width: u32, height: u32, pixels: Vec<u8>) -> anyhow::Result<ImageHandle> {
+    ImageHandle::from_rgba(width, height, Bytes::from(pixels), AlphaType::Premul)
+        .context("Failed to make the SVG picture.")
+}
+
+/// Parse SVG bytes, apply the style overrides and rasterize them at `size`, on this thread.
+fn rasterize_bytes(bytes: &[u8], size: DecodeSize, style: SvgStyle) -> anyhow::Result<ImageHandle> {
+    let (width, height, mut pixels) = pixel_buffer(size);
+    rasterize_into(bytes, size, style, &mut pixels)?;
+    picture(width, height, pixels)
+}
+
+/// [`rasterize_bytes`] with the drawing on a worker thread.
+///
+/// The pixels are made here, by the thread the picture is shown from, and only drawn into by the worker; they come back with
+/// the result and are freed here when the picture goes. A buffer the worker allocated would be freed by this thread, which
+/// takes the lock of the worker's malloc arena to do it, and sleeps on it for as long as whoever holds that lock is not
+/// running: a callback of the plugin thread, which every plugin shares, stood in such a wait for tens of milliseconds. What the
+/// worker allocates for itself (the parsed document, the surface) is freed by the worker.
+async fn rasterize_off_thread(
+    bytes: Bytes,
+    size: DecodeSize,
+    style: SvgStyle,
+) -> anyhow::Result<ImageHandle> {
+    let (width, height, pixels) = pixel_buffer(size);
+    let (pixels, drawn) = thread(move || {
+        let mut pixels = pixels;
+        let drawn = rasterize_into(&bytes, size, style, &mut pixels);
+        (pixels, drawn)
+    })
+    .await;
+    drawn?;
+    picture(width, height, pixels)
 }
 
 /// Store a raster result in the asset cache, as either a cached image or an error.
 fn store_raster(
     mut asset_cacher: AssetCacher,
     asset_config: AssetConfiguration,
-    result: anyhow::Result<SkImage>,
+    result: anyhow::Result<ImageHandle>,
 ) {
     match result {
-        Ok(image) => {
-            asset_cacher.update_asset(
-                asset_config,
-                Asset::Cached(Rc::new(ImageHandle::new(image, Bytes::new()))),
-            );
+        Ok(handle) => {
+            asset_cacher.update_asset(asset_config, Asset::Cached(Rc::new(handle)));
         }
         Err(err) => {
             asset_cacher.update_asset(asset_config, Asset::Error(err.to_string()));
@@ -108,11 +172,12 @@ pub fn warm_svg(source: impl Into<ImageSource>, logical: f32, fill: Color) {
     if !asset_cacher.reserve(&asset_config) {
         return;
     }
+    begin_raster();
     spawn_in_window(async move {
         let result = match source.bytes().await {
             Ok(bytes) => {
                 let _permit = RASTER_LIMIT.acquire().await;
-                thread(move || rasterize_bytes(&bytes, target, style)).await
+                rasterize_off_thread(bytes, target, style).await
             }
             Err(err) => Err(err),
         };
@@ -338,11 +403,12 @@ impl Component for SvgViewer {
                 if self.async_rasterization || self.source.is_remote() {
                     let source = self.source.clone();
                     let asset_config = asset_config.clone();
+                    begin_raster();
                     spawn_in_window(async move {
                         let result = match source.bytes().await {
                             Ok(bytes) => {
                                 let _permit = RASTER_LIMIT.acquire().await;
-                                thread(move || rasterize_bytes(&bytes, target, style)).await
+                                rasterize_off_thread(bytes, target, style).await
                             }
                             Err(err) => Err(err),
                         };
@@ -353,7 +419,10 @@ impl Component for SvgViewer {
                         .source
                         .clone()
                         .fetch()
-                        .and_then(|bytes| rasterize_bytes(&bytes, target, style));
+                        .and_then(|bytes| {
+                            begin_raster();
+                            rasterize_bytes(&bytes, target, style)
+                        });
                     store_raster(asset_cacher, asset_config.clone(), result);
                 }
             }
@@ -390,16 +459,19 @@ impl Component for SvgViewer {
                 }
                 picture(handle)
             }
-            Asset::Error(err) => match &self.error_renderer {
-                Some(renderer) => renderer.call(err),
-                None => err.into(),
-            },
+            Asset::Error(err) => {
+                // A raster that failed leaves the last picture up, as one that is still being made does: a viewer that
+                // keeps its previous picture shows the error only when it never had one.
+                match self.keep_previous.then(|| last.borrow().clone()).flatten() {
+                    Some(handle) => picture(handle),
+                    None => match &self.error_renderer {
+                        Some(renderer) => renderer.call(err),
+                        None => err.into(),
+                    },
+                }
+            }
             Asset::Pending | Asset::Loading => {
-                let previous = if self.keep_previous {
-                    last.borrow().clone()
-                } else {
-                    None
-                };
+                let previous = self.keep_previous.then(|| last.borrow().clone()).flatten();
                 match previous {
                     Some(handle) => picture(handle),
                     None => rect()

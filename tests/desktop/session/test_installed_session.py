@@ -34,7 +34,7 @@ from pathlib import Path
 
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import SessionConfig
+from bxdesktop.kdl import SessionConfig, shipped_switches
 
 # needs_installed_prefix: it runs against a scratch install (see the header); the default run leaves it out.
 pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_installed_prefix]
@@ -44,16 +44,8 @@ OBJECT = "/org/freedesktop/Notifications"
 
 # The plugins the installed file enables, by the name Gnoblin knows them by.
 PLUGINS = ("wallpaper", "bingux-notifications", "top-bar", "dock", "osd", "switcher", "window-tools", "search")
-# The bundled plugins the file switches off, each replaced by a Bingux surface.
-SWITCHED_OFF = (
-    "window-switcher",
-    "window-menu",
-    "alerts",
-    "notification-toasts",
-    "overview",
-    "launcher",
-    "lock-screen",
-)
+# The bundled plugins the file switches off, each replaced by a Bingux surface: the list every other session test starts with too.
+SWITCHED_OFF = tuple(block.name for block in shipped_switches())
 # The programs the file starts when the session has no systemd to start them.
 PROGRAMS = ("bingux-statusd", "bingux-searchd")
 

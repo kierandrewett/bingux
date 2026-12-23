@@ -151,6 +151,31 @@ pub fn answer(entries: &[Entry], clickable: &dyn Fn(&Entry) -> bool) -> String {
     .unwrap_or_else(|_| format!("{{\"version\":{VERSION},\"groups\":[]}}"))
 }
 
+/// The answer of `notifications::list`: every card of the history, newest first, whole (the senders' answer holds at most
+/// [`LATEST`] cards of a sender). `id` is the number the dismiss and invoke exports take, `app` the header the card shows, and
+/// each button an `id` (its key) and its `text`.
+pub fn list(entries: &[Entry]) -> String {
+    let mut newest_first: Vec<&Entry> = entries.iter().collect();
+    newest_first.sort_by_key(|entry| Reverse(entry.received_ms));
+    let notifications: Vec<serde_json::Value> = newest_first
+        .into_iter()
+        .map(|entry| {
+            serde_json::json!({
+                "id": card_id(entry),
+                "app": if entry.app_name.is_empty() { &entry.desktop_entry } else { &entry.app_name },
+                "summary": entry.summary,
+                "body": entry.body,
+                "actions": entry
+                    .actions
+                    .iter()
+                    .map(|action| serde_json::json!({ "id": action.key, "text": action.label }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::json!({ "notifications": notifications }).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -315,5 +340,34 @@ mod tests {
             card_id(&entry("s:7", Some(u32::MAX), "m", "Mail", 1)),
             i64::from(u32::MAX)
         );
+    }
+
+    #[test]
+    fn the_list_holds_every_card_newest_first_with_its_buttons() {
+        let mut first = entry("s:1", Some(1), "org.example.Mail", "Mail", 100);
+        first.actions = vec![crate::model::Action {
+            key: "reply".to_owned(),
+            label: "Reply".to_owned(),
+        }];
+        let mut entries = vec![first];
+        for at in 2..9 {
+            entries.push(entry(
+                &format!("s:{at}"),
+                Some(at),
+                "",
+                "Chat",
+                i64::from(at) * 100,
+            ));
+        }
+        let value: serde_json::Value = serde_json::from_str(&list(&entries)).expect("JSON");
+        let cards = value["notifications"].as_array().expect("cards");
+        assert_eq!(cards.len(), 8, "more than the five a sender's answer holds");
+        assert_eq!(cards[0]["id"], 8);
+        assert_eq!(cards[7]["id"], 1);
+        assert_eq!(cards[7]["app"], "Mail");
+        assert_eq!(cards[7]["summary"], "summary s:1");
+        assert_eq!(cards[7]["actions"][0]["id"], "reply");
+        assert_eq!(cards[7]["actions"][0]["text"], "Reply");
+        assert_eq!(list(&[]), r#"{"notifications":[]}"#);
     }
 }

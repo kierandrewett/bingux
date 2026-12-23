@@ -265,6 +265,7 @@ impl Router {
 
     /// The window's overlay handle, once the overlay host has registered it. The
     /// resilience layer toasts a worker thread's failure through it.
+    #[cfg(feature = "winit")]
     pub(crate) fn overlays_handle(&self) -> Option<Overlays> {
         *self.overlays.peek()
     }

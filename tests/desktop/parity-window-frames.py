@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 FRAME = 33
@@ -63,10 +63,7 @@ def start(stack: Stack, out: Path, renderer: str, scheme: str, scale: float) -> 
     plugin = stack.shell_plugin("bingux-shell-window-frames")
     if plugin is None:
         raise SystemExit("bingux-shell-window-frames is not built: cargo build -p bingux-shell-window-frames in shell/")
-    config = SessionConfig(
-        renderer=renderer,
-        plugins=(Block("window-frames", switch=False), native_plugin("bingux-window-frames", plugin)),
-    )
+    config = SessionConfig(renderer=renderer, plugins=(native_plugin("bingux-window-frames", plugin),))
     name = f"{scheme}-{scale:g}x"
     session = Session(
         stack,
