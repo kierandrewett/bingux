@@ -306,6 +306,17 @@ fn wire(g: &Gnoblin) -> gnoblin::Result<()> {
         }
         Ok(Val::Text("ok".to_owned()))
     })?;
+    host.export("search::status", move |_| {
+        let answer = match active() {
+            Some(search) => search.core().try_borrow().map_or_else(
+                // The core is held by a turn of the card at this moment: a card that is in a turn is open.
+                |_| serde_json::json!({ "open": true }),
+                |core| serde_json::json!({ "open": core.is_open(), "query": core.query() }),
+            ),
+            None => serde_json::json!({ "open": false }),
+        };
+        Ok(Val::Text(answer.to_string()))
+    })?;
     Ok(())
 }
 
