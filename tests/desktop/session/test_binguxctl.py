@@ -601,6 +601,94 @@ def test_the_portals_shortcut_request_is_approved_denied_and_cancelled_through_t
     assert ok(session, "ipc", "shortcuts", "requestResult", "never")["state"] == "unknown"
 
 
+SWITCHED = json.dumps(
+    {
+        "mode": "bind",
+        "request": {
+            "name": "Recorder",
+            "shortcuts": [
+                {"id": "start", "description": "Start recording", "accelerator": "CTRL+F9"},
+                {"id": "stop", "description": "Stop recording", "accelerator": "CTRL+F10"},
+                {"id": "pause", "description": "Pause recording", "accelerator": ""},
+            ],
+        },
+    }
+)
+# The dialog is 460 px wide in the middle of the output; a row's switch is 36 px wide, 12 px in from the card's right edge.
+SWITCH_CENTRE_X = WIDTH // 2 + 230 - 12 - 18
+
+
+def switch_centres(session: Session, blank) -> list[tuple[int, int]]:
+    """Where the dialog's switches are, from the top: runs of 16 to 24 rows in the switch column that differ from the card's fill."""
+    shot = session.capture()
+    box = shot.changed_box(blank)
+    assert box is not None, "the dialog is up"
+    fill = shot.pixels[HEIGHT // 2, WIDTH // 2 + 230 - 4].astype(int)
+    column = shot.pixels[box[1] : box[3], SWITCH_CENTRE_X - 3 : SWITCH_CENTRE_X + 4].astype(int)
+    marked = (abs(column - fill).max(axis=2) > 14).all(axis=1)
+    runs, start = [], None
+    for row, on in enumerate([*marked, False]):
+        if on and start is None:
+            start = row
+        elif not on and start is not None:
+            if 16 <= row - start <= 24:
+                runs.append((SWITCH_CENTRE_X, box[1] + (start + row) // 2))
+            start = None
+    return runs
+
+
+def request_result(session: Session, id: str) -> dict:
+    return ok(session, "ipc", "shortcuts", "requestResult", id)
+
+
+def test_a_row_switched_off_with_the_pointer_or_the_keyboard_is_left_out_of_the_grant(start):
+    session = start("window-tools")
+    blank = session.capture()
+
+    # The pointer: switch "Stop recording" off, then press Allow.
+    assert ok(session, "ipc", "shortcuts", "requestShortcuts", "pointer", SWITCHED) == {"ok": True}
+    session.wait_until(lambda: len(switch_centres(session, blank)) == 3, 20, "three switches on the dialog")
+    centres = switch_centres(session, blank)
+    session.screenshot("shortcut-rows")
+    session.click(*centres[1])
+    time.sleep(0.5)
+    session.screenshot("shortcut-rows-pointer")
+    # A row without keys has a switch that cannot be moved.
+    session.click(*centres[2])
+    time.sleep(0.4)
+    assert request_result(session, "pointer")["state"] == "pending"
+    bottom = session.capture().changed_box(blank)[3]
+    allow = (WIDTH // 2 + 230 - 12 - 20, bottom - 12 - 18 - 12)
+    session.click(*allow)
+    session.wait_until(lambda: request_result(session, "pointer")["state"] == "approved", 20, "the grant")
+    assert request_result(session, "pointer")["approved"] == [{"id": "start", "accelerator": "CTRL+F9"}]
+    session.wait_until(lambda: stays_off(session, blank), 20, "the dialog to go")
+
+    # The keyboard: Allow has the keyboard, so Shift+Tab goes to Deny and then to the last enabled switch (the row without
+    # keys is skipped). Space moves it; both rows off leaves Allow inert; one back on and Return grants only that row.
+    assert ok(session, "ipc", "shortcuts", "requestShortcuts", "keys", SWITCHED) == {"ok": True}
+    session.wait_until(lambda: len(switch_centres(session, blank)) == 3, 20, "the second dialog")
+    session.key("Shift_L", "Tab")
+    session.key("Shift_L", "Tab")
+    session.key("space")
+    session.key("Shift_L", "Tab")
+    session.key("space")
+    time.sleep(0.5)
+    session.screenshot("shortcut-rows-keyboard-none")
+    bottom = session.capture().changed_box(blank)[3]
+    session.click(WIDTH // 2 + 230 - 12 - 20, bottom - 12 - 18 - 12)
+    time.sleep(0.5)
+    assert request_result(session, "keys")["state"] == "pending", "Allow does nothing while no row with keys is on"
+    session.key("Tab")  # the switch of "Stop recording"
+    session.key("space")
+    session.key("Tab")  # Deny
+    session.key("Tab")  # Allow
+    session.key("Return")
+    session.wait_until(lambda: request_result(session, "keys")["state"] == "approved", 20, "the second grant")
+    assert request_result(session, "keys")["approved"] == [{"id": "stop", "accelerator": "CTRL+F10"}]
+    session.wait_until(lambda: stays_off(session, blank), 20, "the second dialog to go")
+
+
 # ---- what has no plugin form yet ----------------------------------------------------------------------------------------------
 
 
