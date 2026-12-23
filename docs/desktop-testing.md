@@ -151,6 +151,20 @@ entry (the callback Gnoblin makes when it loads the plugin) is a turn of the sam
 `bingux_shell_host::timed_entry`: over the budget it logs `shell: slow turn ...: entry of <plugin>`, and with `BINGUX_SHELL_TIMING=1`
 every entry logs `shell-entry plugin=<plugin> cpu_us=<n>`. The dock does.
 
+A turn's CPU time cannot show a callback that sleeps, and a sleeping callback holds every plugin: Gnoblin strikes a callback at 2 s of
+wall time. The host logs `shell: slow callback` for any callback that held the thread for 100 ms of wall time and splits it into
+`cpu_us`, `runnable_wait_us` (waiting for a CPU: the machine's load) and `asleep_us` (waiting for anything else: a lock, a join, a
+child process, the bus, the disk). With `BINGUX_SHELL_TIMING=1` a watchdog thread of the host looks at the plugin thread while such a
+callback is still running: after 250 ms (`BINGUX_SHELL_STALL_MS`) it logs `shell: stalled callback` with the thread's state, the kernel
+function it sleeps in, the system call it is inside and the return addresses on its stack, and
+`tests/desktop/stall-stacks.py <log or directory>` turns those into function names and source lines with `addr2line`.
+
+The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through `log_report().assert_clean()`, when a callback's
+`asleep_us` passes 100 ms, however loaded the machine is. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
+(`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
+time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
+`PATH`.
+
 - `tests/desktop/shell-turns.py` starts the wallpaper, OSD, notifications, switcher and window tools in one session and drives each
   surface through phases, then reports for each phase and plugin the CPU time of a turn (median, 90th percentile, worst), the
   wall time, the render and picture-write parts and the busy share of the thread:
