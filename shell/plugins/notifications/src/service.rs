@@ -438,11 +438,22 @@ pub mod dnd {
     const SCHEMA: &str = "org.gnome.desktop.notifications";
     const KEY: &str = "show-banners";
 
-    /// Writes the key: banners are shown when Do Not Disturb is off.
+    /// Writes the key: banners are shown when Do Not Disturb is off. `gsettings` is a child process, and the caller is a callback of
+    /// the plugin thread, which every plugin shares: a thread of its own waits for the child, and the call returns at once.
     pub fn write(banners: bool) {
-        let _ = Command::new("gsettings")
-            .args(["set", SCHEMA, KEY, if banners { "true" } else { "false" }])
-            .status();
+        write_with("gsettings", banners);
+    }
+
+    /// [`write`] with the program to run, so that a test can hand it one that is slow.
+    pub(super) fn write_with(program: impl Into<String>, banners: bool) {
+        let program = program.into();
+        let _ = std::thread::Builder::new()
+            .name("notifications-dnd-write".to_owned())
+            .spawn(move || {
+                let _ = Command::new(program)
+                    .args(["set", SCHEMA, KEY, if banners { "true" } else { "false" }])
+                    .status();
+            });
     }
 
     fn parse(text: &str) -> Option<bool> {
@@ -527,7 +538,7 @@ pub mod dnd {
 
 #[cfg(test)]
 mod tests {
-    use super::agent_is_missing;
+    use super::{agent_is_missing, dnd};
 
     #[test]
     fn the_name_is_claimed_again_only_for_a_refusal_that_is_for_now() {
@@ -535,5 +546,41 @@ mod tests {
         for final_refusal in ["busy", "denied", "invalid_argument", "timed_out", ""] {
             assert!(!agent_is_missing(final_refusal), "{final_refusal}");
         }
+    }
+
+    /// The write of the key is a child process; a callback that asks for it returns before the child ends.
+    #[test]
+    fn writing_do_not_disturb_returns_before_the_program_ends() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a directory");
+        let done = dir.path().join("done");
+        let program = dir.path().join("slow-gsettings");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\nsleep 1\necho \"$@\" > '{}'\n", done.display()),
+        )
+        .expect("the script");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("executable");
+        let began = std::time::Instant::now();
+        dnd::write_with(program.display().to_string(), false);
+        assert!(
+            began.elapsed() < std::time::Duration::from_millis(400),
+            "the call waited for the program: {:?}",
+            began.elapsed()
+        );
+        assert!(!done.exists(), "the program was still running");
+        for _ in 0..100 {
+            if done.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let said =
+            std::fs::read_to_string(&done).expect("the program ran and wrote what it was given");
+        assert_eq!(
+            said.trim(),
+            "set org.gnome.desktop.notifications show-banners false"
+        );
     }
 }
