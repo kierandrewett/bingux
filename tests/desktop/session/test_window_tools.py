@@ -74,6 +74,9 @@ def start(request, plugin_stack, artifact_root, binary):
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(
+                # On purpose: these tests right-click the title bar of a window and read the menu that comes up, and Gnoblin's bundled
+                # `window-frames` is what draws that title bar here. The real session has `bingux-window-frames` draw it instead.
+                Block("window-frames", switch=True),
                 Block("window-management", (("check-alive-timeout", 1500),)),
                 native_plugin("window-tools", binary),
             ),
