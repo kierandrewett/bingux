@@ -12,7 +12,7 @@ use std::time::Instant;
 use bingux_shell_host::embed::{EmbedContent, chrome_look, menu_look, menu_tokens};
 use bingux_shell_host::{
     Attach, Button, Caps, Chores, Content, Cursor, Damage, Frame, Handle, Input, Modifiers, Motion,
-    OutputInfo, PopupId, PopupSpec, Rect, TouchPhase, Waker,
+    OutputCache, OutputInfo, PopupId, PopupSpec, Rect, TouchPhase, Waker,
 };
 use bingux_ui::desktop::{
     AnchorRect, CaptureDrag, CaptureGuideView, CaptureKind, CaptureOptionsView, CaptureOverlayView,
@@ -168,7 +168,8 @@ const REQUESTS_KEPT: usize = 15;
 pub struct Core {
     handle: Handle,
     tool: RefCell<Tool>,
-    outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
+    /// The outputs, read when the selector opens and again after the compositor says they changed.
+    outputs: OutputCache,
     caps: Box<dyn Fn() -> Caps>,
     windows: Box<dyn Fn() -> Vec<Window>>,
     outside: Box<dyn Outside>,
@@ -236,7 +237,7 @@ impl Core {
         Rc::new(Self {
             handle,
             tool: RefCell::new(tool),
-            outputs,
+            outputs: OutputCache::new(outputs),
             caps,
             windows,
             outside,
@@ -309,12 +310,20 @@ impl Core {
 
     /// The enabled outputs, the primary one first: the order the selector numbers them in.
     fn outputs_in_order(&self) -> Vec<OutputInfo> {
-        let mut outputs: Vec<OutputInfo> = (self.outputs)()
-            .into_iter()
+        let mut outputs: Vec<OutputInfo> = self
+            .outputs
+            .get()
+            .iter()
             .filter(|output| output.enabled)
+            .cloned()
             .collect();
         outputs.sort_by_key(|output| !output.primary);
         outputs
+    }
+
+    /// Says the compositor's outputs changed: the next look at them reads the compositor again.
+    pub fn outputs_changed(&self) {
+        self.outputs.stale();
     }
 
     fn reduced(&self) -> bool {
@@ -346,6 +355,8 @@ impl Core {
         if self.is_open() || self.tool.borrow().state() == State::Preparing || self.under_way() {
             return;
         }
+        // The outputs are read once now, and the selector works from them until the compositor says they changed.
+        self.outputs.stale();
         let outputs = self.outputs_in_order();
         if outputs.is_empty() {
             self.outside

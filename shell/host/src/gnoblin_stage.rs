@@ -20,17 +20,6 @@ use crate::stage::{
     StageError, Timed, Val,
 };
 
-/// The screen properties that change what a surface places or draws.
-const SCREEN_PROPERTIES: [&str; 7] = [
-    "x",
-    "y",
-    "width",
-    "height",
-    "output_scale",
-    "enabled",
-    "primary",
-];
-
 fn fail(context: &str, error: impl std::fmt::Display) -> StageError {
     StageError::new(format!("{context}: {error}"))
 }
@@ -96,17 +85,8 @@ impl GnoblinStage {
         };
         {
             let (events, wake) = (Rc::clone(&events), Rc::clone(&wake));
-            host.on_output_created(move |_, _| push(Event::Outputs, &events, &wake))?;
-        }
-        {
-            let (events, wake) = (Rc::clone(&events), Rc::clone(&wake));
-            host.on_output_destroyed(move |_, _| push(Event::Outputs, &events, &wake))?;
-        }
-        for property in SCREEN_PROPERTIES {
-            let (events, wake) = (Rc::clone(&events), Rc::clone(&wake));
-            host.on_class_property_changed("screen", property, move |_, _, _| {
-                push(Event::Outputs, &events, &wake)
-            })?;
+            let changed: Rc<dyn Fn()> = Rc::new(move || push(Event::Outputs, &events, &wake));
+            crate::outputs::on_change(&host, &changed)?;
         }
         {
             let (events, wake) = (Rc::clone(&events), Rc::clone(&wake));

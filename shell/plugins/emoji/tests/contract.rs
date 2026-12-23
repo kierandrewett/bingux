@@ -7,7 +7,7 @@
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use bingux_shell_emoji::model::Picker;
 use bingux_shell_emoji::store::Store;
 use bingux_shell_emoji::surface::{Core, Outside};
 use bingux_shell_host::stage::Stage;
-use bingux_shell_host::{Caps, Chores, Nid};
+use bingux_shell_host::{Caps, Chores, Nid, OutputInfo};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{GPU_KINDS, Rig, SOFTWARE_KINDS};
 
@@ -54,6 +54,9 @@ struct Setup {
     core: Rc<Core>,
     told: Rc<RefCell<Told>>,
     state: std::path::PathBuf,
+    /// The outputs the picker is told of, which a test may change, and how many times it was asked for them.
+    outputs: Rc<RefCell<Vec<OutputInfo>>>,
+    reads: Rc<Cell<usize>>,
 }
 
 fn caps(kinds: &[&str]) -> Caps {
@@ -70,7 +73,8 @@ fn caps(kinds: &[&str]) -> Caps {
 
 fn setup(kinds: &[&str], name: &str) -> Setup {
     let mut rig = Rig::with_kinds(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], kinds);
-    let outputs = rig.stage().outputs().expect("the outputs");
+    let outputs = Rc::new(RefCell::new(rig.stage().outputs().expect("the outputs")));
+    let reads: Rc<Cell<usize>> = Rc::default();
     let state = std::env::temp_dir().join(format!(
         "bingux-emoji-contract-{name}-{}",
         std::process::id()
@@ -84,7 +88,13 @@ fn setup(kinds: &[&str], name: &str) -> Setup {
         Picker::new(Some(Rc::new(catalogue)), Vec::new(), 0),
         Some(Store::new(state.clone())),
         Chores::inline(),
-        Box::new(move || outputs.clone()),
+        Box::new({
+            let (outputs, reads) = (Rc::clone(&outputs), Rc::clone(&reads));
+            move || {
+                reads.set(reads.get() + 1);
+                outputs.borrow().clone()
+            }
+        }),
         Box::new(move || {
             let names: Vec<&str> = kinds.iter().map(String::as_str).collect();
             caps(&names)
@@ -98,6 +108,8 @@ fn setup(kinds: &[&str], name: &str) -> Setup {
         core,
         told,
         state,
+        outputs,
+        reads,
     }
 }
 
@@ -316,5 +328,48 @@ fn an_idle_card_writes_no_pixels() {
         s.rig.advance(Duration::from_millis(200));
     }
     assert_eq!(s.rig.stage().picture_writes(card), before);
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn the_outputs_are_read_when_the_card_opens_and_when_they_change_and_not_on_every_look() {
+    let mut s = setup(&GPU_KINDS, "outputs");
+    let idle = s.reads.get();
+    s.core.open();
+    s.rig.advance(Duration::from_millis(600));
+    let opened = s.reads.get();
+    assert_eq!(opened, idle + 1, "one read for the opening");
+    let before = s.core.rect().expect("the card is up");
+    for _ in 0..20 {
+        s.core.rect();
+    }
+    assert_eq!(
+        s.reads.get(),
+        opened,
+        "asking where the card is reads nothing"
+    );
+    s.outputs.borrow_mut()[0].x += 100.0;
+    assert_eq!(
+        s.core.rect().expect("the card is up").x,
+        before.x,
+        "a change nobody announced is not looked for"
+    );
+    s.core.outputs_changed();
+    assert_eq!(s.reads.get(), opened, "saying so reads nothing yet");
+    assert_eq!(
+        s.core.rect().expect("the card is up").x,
+        before.x + 100.0,
+        "the next look sees the change"
+    );
+    assert_eq!(s.reads.get(), opened + 1);
+    s.core.close();
+    s.rig.advance(Duration::from_millis(400));
+    s.core.open();
+    s.rig.advance(Duration::from_millis(600));
+    assert_eq!(
+        s.reads.get(),
+        opened + 2,
+        "each opening reads them again, without being told of a change"
+    );
     let _ = std::fs::remove_dir_all(&s.state);
 }

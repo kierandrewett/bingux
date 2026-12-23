@@ -9,7 +9,7 @@
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ use bingux_shell_capture::surface::{BUSY, Core, NO_CHANGE, NO_WINDOW, Outside};
 use bingux_shell_capture::tool::{TakeRequest, Tool, Window};
 use bingux_shell_capture::worker::{Event, Found, Frozen, Job, Worker};
 use bingux_shell_host::stage::Stage;
-use bingux_shell_host::{Caps, Chores, Modifiers, Nid};
+use bingux_shell_host::{Caps, Chores, Modifiers, Nid, OutputInfo};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{GPU_KINDS, Rig, SOFTWARE_KINDS};
 
@@ -147,6 +147,9 @@ struct Setup {
     core: Rc<Core>,
     told: Rc<RefCell<Told>>,
     script: Rc<RefCell<Script>>,
+    /// The outputs the tool is told of, which a test may change, and how many times it was asked for them.
+    outputs: Rc<RefCell<Vec<OutputInfo>>>,
+    reads: Rc<Cell<usize>>,
 }
 
 fn caps(kinds: &[&str]) -> Caps {
@@ -171,7 +174,8 @@ fn setup(kinds: &[&str], outputs: &[Spec<'_>]) -> Setup {
 /// `setup`, with the preferences kept in `store`.
 fn setup_with(kinds: &[&str], outputs: &[Spec<'_>], store: Option<Store>) -> Setup {
     let mut rig = Rig::with_kinds(outputs, kinds);
-    let known = rig.stage().outputs().expect("the outputs");
+    let known = Rc::new(RefCell::new(rig.stage().outputs().expect("the outputs")));
+    let reads: Rc<Cell<usize>> = Rc::default();
     let told: Rc<RefCell<Told>> = Rc::default();
     let script: Rc<RefCell<Script>> = Rc::default();
     script.borrow_mut().found = ready();
@@ -180,7 +184,13 @@ fn setup_with(kinds: &[&str], outputs: &[Spec<'_>], store: Option<Store>) -> Set
         rig.shell.handle(),
         Tool::new(Options::default()),
         store,
-        Box::new(move || known.clone()),
+        Box::new({
+            let (known, reads) = (Rc::clone(&known), Rc::clone(&reads));
+            move || {
+                reads.set(reads.get() + 1);
+                known.borrow().clone()
+            }
+        }),
         Box::new(move || {
             let names: Vec<&str> = kinds.iter().map(String::as_str).collect();
             caps(&names)
@@ -211,6 +221,8 @@ fn setup_with(kinds: &[&str], outputs: &[Spec<'_>], store: Option<Store>) -> Set
         core,
         told,
         script,
+        outputs: known,
+        reads,
     }
 }
 
@@ -1353,4 +1365,171 @@ fn the_selector_goes_while_the_folder_chooser_is_up_and_comes_back_with_its_answ
     answer(Ok(None));
     s.rig.turn();
     assert!(cards(&s.rig).is_empty());
+}
+
+#[test]
+fn the_answer_of_a_chooser_left_behind_by_a_closed_selector_does_not_touch_the_newer_one() {
+    let mut s = one_output();
+    s.script.borrow_mut().defer_folder = true;
+    s.core.open();
+    s.rig.turn();
+    s.core.choose_folder();
+    // The selector is closed and opened again while the first chooser is still on screen, and the new selector asks for its own.
+    s.core.shortcut();
+    s.core.shortcut();
+    s.rig.turn();
+    assert!(s.core.is_open());
+    assert_eq!(cards(&s.rig).len(), 3);
+    s.core.choose_folder();
+    s.rig.turn();
+    assert!(cards(&s.rig).is_empty());
+    assert_eq!(s.script.borrow().folders, 2);
+    let stale = s.script.borrow_mut().folder_older.pop().expect("the first");
+    stale(Ok(Some("/home/ada/Stale".to_owned())));
+    s.rig.turn();
+    assert!(
+        cards(&s.rig).is_empty(),
+        "the first chooser's answer does not bring the cards back over the second chooser"
+    );
+    s.core.choose_folder();
+    assert_eq!(
+        s.script.borrow().folders,
+        2,
+        "and the second is still the one up: no third is asked for"
+    );
+    let options: serde_json::Value = serde_json::from_str(&s.core.options_json()).unwrap();
+    assert_ne!(options["directory"], "/home/ada/Stale");
+    let fresh = s.script.borrow_mut().folder_pending.take().unwrap();
+    fresh(Ok(Some("/home/ada/Fresh".to_owned())));
+    s.rig.turn();
+    assert_eq!(cards(&s.rig).len(), 3, "its own answer brings them back");
+    let options: serde_json::Value = serde_json::from_str(&s.core.options_json()).unwrap();
+    assert_eq!(options["directory"], "/home/ada/Fresh");
+}
+
+#[test]
+fn the_outputs_are_read_when_the_selector_opens_and_when_they_change_and_not_on_every_publish() {
+    let mut s = one_output();
+    let idle = s.reads.get();
+    s.core.open();
+    s.rig.turn();
+    let selector = cards(&s.rig)[0];
+    let opened = s.reads.get();
+    assert_eq!(opened, idle + 1, "one read for the opening");
+    for step in 0..40 {
+        s.rig
+            .comp
+            .pointer(selector.0, "motion", 100.0 + f64::from(step), 100.0, 0);
+        s.rig.turn();
+    }
+    let before = s.core.card_rect().expect("the toolbar is up");
+    assert_eq!(
+        s.reads.get(),
+        opened,
+        "pointer moves and the card's place do not read the compositor"
+    );
+    s.outputs.borrow_mut()[0].x += 100.0;
+    assert_eq!(
+        s.core.card_rect().expect("the toolbar is up").x,
+        before.x,
+        "a change nobody announced is not looked for"
+    );
+    assert_eq!(s.reads.get(), opened);
+    s.core.outputs_changed();
+    assert_eq!(s.reads.get(), opened, "saying so reads nothing yet");
+    let after = s.core.card_rect().expect("the toolbar is up");
+    assert_eq!(after.x, before.x + 100.0, "the next look sees the change");
+    assert_eq!(s.reads.get(), opened + 1);
+    s.core.card_rect();
+    assert_eq!(s.reads.get(), opened + 1, "and keeps it");
+    s.core.close();
+    s.rig.turn();
+    s.core.open();
+    s.rig.turn();
+    assert_eq!(
+        s.reads.get(),
+        opened + 2,
+        "each opening reads them again, without being told of a change"
+    );
+}
+
+/// The opacities written to a card's node, in order.
+fn opacities(rig: &Rig, node: Nid) -> Vec<f64> {
+    rig.comp
+        .ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            TxOp::Set {
+                node: n,
+                key,
+                value: MirrorValue::Double(to),
+                ..
+            } if n == node.0 && key == "opacity" => Some(to),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_cards_wait_for_the_frozen_picture_and_are_shown_together_once_it_is_in() {
+    let mut s = one_output();
+    let (frozen, files) = frozen("veil");
+    s.script.borrow_mut().frozen = frozen;
+    s.core.open();
+    s.rig.turn();
+    let nodes = cards(&s.rig);
+    assert_eq!(
+        nodes.len(),
+        3,
+        "the selector, the toolbar and its close button"
+    );
+    for node in &nodes {
+        assert_eq!(
+            opacities(&s.rig, *node).first(),
+            Some(&0.0),
+            "a card is made invisible before it has a picture to show"
+        );
+    }
+    // The pictures are read on a worker, so they land in real time; the veil gives up after 750 ms of the tool's own time, which the
+    // loop stays well short of.
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    let mut waited = Duration::ZERO;
+    while !nodes
+        .iter()
+        .all(|node| opacities(&s.rig, *node).last() == Some(&1.0))
+    {
+        assert!(
+            std::time::Instant::now() < end,
+            "the cards were never shown"
+        );
+        assert!(
+            waited < Duration::from_millis(600),
+            "the veil ended by its time limit, not by the picture"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        s.rig.advance(Duration::from_millis(20));
+        waited += Duration::from_millis(20);
+    }
+    for node in &nodes {
+        assert_eq!(
+            opacities(&s.rig, *node),
+            [0.0, 1.0],
+            "hidden once, shown once"
+        );
+    }
+    s.core.close();
+    let _ = std::fs::remove_dir_all(files[0].parent().unwrap());
+}
+
+#[test]
+fn a_selector_with_no_frozen_picture_is_never_held_back() {
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    for node in cards(&s.rig) {
+        assert!(
+            opacities(&s.rig, node).is_empty(),
+            "nothing to wait for, so no write of the card's opacity"
+        );
+    }
 }

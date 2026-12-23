@@ -467,6 +467,11 @@ fn listen(g: &Gnoblin, core: &Rc<Core>) -> gnoblin::Result<()> {
             move |_| core.close(),
         );
     }
+    {
+        let core = Rc::clone(core);
+        let changed: Rc<dyn Fn()> = Rc::new(move || core.outputs_changed());
+        bingux_shell_host::on_outputs_change(host, &changed)?;
+    }
     Ok(())
 }
 

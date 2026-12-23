@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, menu_look};
 use bingux_shell_host::{
-    Attach, Caps, Chores, Content, Curve, Damage, Frame, Handle, Input, OutputInfo, PopupId,
-    PopupMotion, PopupSpec, Rect, Waker, Zoom,
+    Attach, Caps, Chores, Content, Curve, Damage, Frame, Handle, Input, OutputCache, OutputInfo,
+    PopupId, PopupMotion, PopupSpec, Rect, Waker, Zoom,
 };
 use bingux_ui::desktop::{
     ChromeDraw, EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EmojiActions, EmojiView, desktop_scope,
@@ -78,7 +78,8 @@ pub struct Core {
     store: Option<Store>,
     /// The thread that writes the recents and the skin tone.
     chores: Chores,
-    outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
+    /// The outputs, read when the card opens and again after the compositor says they changed.
+    outputs: OutputCache,
     caps: Box<dyn Fn() -> Caps>,
     outside: Box<dyn Outside>,
     /// The card that is up, if there is one.
@@ -106,7 +107,7 @@ impl Core {
             face,
             store,
             chores,
-            outputs,
+            outputs: OutputCache::new(outputs),
             caps,
             outside,
             current: Cell::new(None),
@@ -139,15 +140,15 @@ impl Core {
 
     /// The output the card opens on: the primary one, else the first.
     fn target(&self) -> Option<OutputInfo> {
-        let outputs: Vec<OutputInfo> = (self.outputs)()
-            .into_iter()
-            .filter(|output| output.enabled)
-            .collect();
-        outputs
-            .iter()
-            .find(|output| output.primary)
-            .or_else(|| outputs.first())
-            .cloned()
+        let outputs = self.outputs.get();
+        let mut enabled = outputs.iter().filter(|output| output.enabled);
+        let first = enabled.clone().next();
+        enabled.find(|output| output.primary).or(first).cloned()
+    }
+
+    /// Says the compositor's outputs changed: the next look at them reads the compositor again.
+    pub fn outputs_changed(&self) {
+        self.outputs.stale();
     }
 
     fn publish(&self) {
@@ -173,6 +174,8 @@ impl Core {
         if self.is_open() {
             return;
         }
+        // The outputs are read once now, and the card works from them until the compositor says they changed.
+        self.outputs.stale();
         let Some(output) = self.target() else {
             self.outside
                 .warn("emoji: there is no output to open the picker on");

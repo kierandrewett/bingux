@@ -56,7 +56,7 @@ pub use gnoblin_stage::GnoblinStage;
 pub use inset::Insets;
 pub use late_waker::LateWaker;
 pub use look::{Border, Caps, Look, Shadow};
-pub use outputs::outputs;
+pub use outputs::{OutputCache, on_change as on_outputs_change, outputs};
 pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
 pub use run::{on_shutdown, start, timed_entry, watch};
