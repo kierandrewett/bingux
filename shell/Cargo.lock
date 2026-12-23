@@ -461,6 +461,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-installer"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bingux-shell-notifications"
 version = "0.1.0"
 dependencies = [
