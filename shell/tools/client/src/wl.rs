@@ -302,13 +302,8 @@ impl Client {
         }
         let frame = capture.read()?;
         capture.close();
-        if self.state.transform != 0 {
-            return Err(
-                "This output is rotated or flipped, which the capture tool does not support yet"
-                    .to_owned(),
-            );
-        }
-        Ok(frame)
+        // The compositor applied the output's rotation or flip to the buffer: the picture the user saw is the buffer with it undone.
+        Ok(frame.untransformed(self.state.transform))
     }
 
     /// The layout size of the buffers the compositor now describes, for a session that changed.

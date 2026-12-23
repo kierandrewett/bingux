@@ -96,6 +96,44 @@ impl Frame {
         }
     }
 
+    /// The picture as the output shows it, when the compositor applied `transform` (a `wl_output.transform`: 1 to 3 are the turns of
+    /// 90, 180 and 270 degrees counter-clockwise, 4 is a flip about the vertical axis, 5 to 7 the flip and then the same turns) to
+    /// the contents of the buffer (`ext_image_copy_capture_frame_v1.transform`): the transform is undone. A turn of 90 or 270 swaps
+    /// the picture's width and height. A value that is none of the eight leaves the picture as it is.
+    pub fn untransformed(&self, transform: u32) -> Frame {
+        if transform == 0 || transform > 7 {
+            return self.clone();
+        }
+        let (width, height) = if transform & 1 == 1 {
+            (self.height as usize, self.width as usize)
+        } else {
+            (self.width as usize, self.height as usize)
+        };
+        let stride = self.width as usize;
+        let mut bgrx = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                // Where the pixel of the output at (x, y) is in the buffer.
+                let (from_x, from_y) = match transform {
+                    1 => (y, width - 1 - x),
+                    2 => (width - 1 - x, height - 1 - y),
+                    3 => (height - 1 - y, x),
+                    4 => (width - 1 - x, y),
+                    5 => (y, x),
+                    6 => (x, height - 1 - y),
+                    _ => (height - 1 - y, width - 1 - x),
+                };
+                let at = (from_y * stride + from_x) * 4;
+                bgrx.extend_from_slice(&self.bgrx[at..at + 4]);
+            }
+        }
+        Frame {
+            width: width as u32,
+            height: height as u32,
+            bgrx,
+        }
+    }
+
     /// A black canvas of `width` by `height`.
     pub fn black(width: u32, height: u32) -> Frame {
         Frame {
@@ -250,6 +288,82 @@ pub fn bitrate(quality: Quality, width: u32, height: u32, fps: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture whose pixel at (x, y) says which it is.
+    fn numbered(width: u32, height: u32) -> Frame {
+        let mut bgrx = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                bgrx.extend_from_slice(&[(y * width + x) as u8, 0, 0, 0]);
+            }
+        }
+        Frame {
+            width,
+            height,
+            bgrx,
+        }
+    }
+
+    /// The picture turned a quarter turn counter-clockwise: its top right corner is the new top left.
+    fn turned(frame: &Frame) -> Frame {
+        let (width, height) = (frame.height as usize, frame.width as usize);
+        let mut bgrx = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let at = (x * frame.width as usize + (frame.width as usize - 1 - y)) * 4;
+                bgrx.extend_from_slice(&frame.bgrx[at..at + 4]);
+            }
+        }
+        Frame {
+            width: width as u32,
+            height: height as u32,
+            bgrx,
+        }
+    }
+
+    /// The picture mirrored left to right.
+    fn flipped(frame: &Frame) -> Frame {
+        let mut bgrx = Vec::new();
+        for y in 0..frame.height as usize {
+            for x in (0..frame.width as usize).rev() {
+                let at = (y * frame.width as usize + x) * 4;
+                bgrx.extend_from_slice(&frame.bgrx[at..at + 4]);
+            }
+        }
+        Frame {
+            width: frame.width,
+            height: frame.height,
+            bgrx,
+        }
+    }
+
+    #[test]
+    fn a_transform_the_compositor_applied_is_undone_for_each_of_the_eight() {
+        let shown = numbered(3, 2);
+        // `wl_output.transform`: the turns are counter-clockwise, and the flipped ones flip first and then turn.
+        let apply = |transform: u32| {
+            let base = if transform >= 4 {
+                flipped(&shown)
+            } else {
+                shown.clone()
+            };
+            (0..transform % 4).fold(base, |picture, _| turned(&picture))
+        };
+        for transform in 0..8 {
+            let buffer = apply(transform);
+            assert_eq!(
+                buffer.untransformed(transform),
+                shown,
+                "transform {transform}"
+            );
+        }
+        assert_eq!(apply(1).width, 2, "a quarter turn swaps the sides");
+        assert_eq!(
+            shown.untransformed(9),
+            shown,
+            "an unknown value is left alone"
+        );
+    }
 
     fn screen() -> Screen {
         Screen {

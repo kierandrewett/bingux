@@ -231,7 +231,7 @@ impl Request {
                 return Err("Select a region at least 2 × 2 pixels".to_owned());
             }
         }
-        if self.target == Target::Window && self.window.is_none() {
+        if self.target == Target::Window && self.window.as_deref().is_none_or(str::is_empty) {
             return Err("Select a window first".to_owned());
         }
         Ok(())
@@ -297,6 +297,12 @@ mod tests {
     fn a_window_capture_needs_a_window_and_a_portal_request_does_not_take_one() {
         let text = r#"{"kind":"screenshot","target":"window"}"#;
         assert_eq!(Request::parse(text).unwrap_err(), "Select a window first");
+        let text = r#"{"kind":"screenshot","target":"window","window":""}"#;
+        assert_eq!(
+            Request::parse(text).unwrap_err(),
+            "Select a window first",
+            "a window with no identifier is no window"
+        );
         let text = r#"{"kind":"screenshot","target":"window","window":"gnoblin-0000000000000004","portal":true}"#;
         assert!(
             Request::parse(text)

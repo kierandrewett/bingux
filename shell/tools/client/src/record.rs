@@ -27,24 +27,36 @@ const FINALISE: Duration = Duration::from_secs(15);
 const ENCODERS: [&str; 4] = ["vah264enc", "nvh264enc", "x264enc", "openh264enc"];
 
 /// Runs `command` for at most `limit`, and ends it early when `stop` is set. Whether it ran and succeeded.
-fn run_for(mut command: Command, limit: Duration, stop: Option<&AtomicBool>) -> bool {
+fn run_for(command: Command, limit: Duration, stop: Option<&AtomicBool>) -> bool {
+    run_for_outcome(command, limit, stop) == Some(true)
+}
+
+/// [`run_for`], telling a program that did not finish in time (`None`) from one that failed (`Some(false)`): a program that cannot be
+/// started, or that exited with a failure, or that `stop` ended.
+fn run_for_outcome(
+    mut command: Command,
+    limit: Duration,
+    stop: Option<&AtomicBool>,
+) -> Option<bool> {
     let Ok(mut child) = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
-        return false;
+        return Some(false);
     };
     let until = Instant::now() + limit;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None)
-                if Instant::now() < until
-                    && !stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) =>
-            {
+            Ok(Some(status)) => return Some(status.success()),
+            Ok(None) if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(false);
+            }
+            Ok(None) if Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return false;
+                return None;
             }
         }
     }
@@ -111,14 +123,16 @@ fn works(name: &str, cache: Option<&Path>, stop: &AtomicBool) -> Option<bool> {
         .split_whitespace(),
     );
     // The first run of GStreamer in a session scans every plugin, which takes many seconds.
-    let found = run_for(command, Duration::from_secs(30), Some(stop));
+    let outcome = run_for_outcome(command, Duration::from_secs(30), Some(stop));
     if stop.load(Ordering::Relaxed) {
         return None;
     }
-    if let Some(cache) = cache {
+    // A probe that ran out of time says nothing about the encoder (a slow first scan of the plugins, a loaded machine): it is not
+    // an answer to keep for the login. It is no for this recording, and asked again at the next.
+    if let (Some(cache), Some(found)) = (cache, outcome) {
         remember(cache, name, found);
     }
-    Some(found)
+    Some(outcome == Some(true))
 }
 
 /// The first encoder that works, among those `mode` allows. `stop` is looked at before each probe and ends the one that runs.
@@ -594,6 +608,34 @@ mod tests {
         assert_eq!(works("x264enc", Some(&cache), &stop), Some(true));
         assert_eq!(works("vah264enc", Some(&cache), &stop), Some(false));
         let _ = std::fs::remove_file(&cache);
+    }
+
+    #[test]
+    fn a_program_that_runs_out_of_time_is_told_from_one_that_fails() {
+        let mut slow = Command::new("sleep");
+        slow.arg("30");
+        assert_eq!(
+            run_for_outcome(slow, Duration::from_millis(100), None),
+            None,
+            "out of time is no answer"
+        );
+        assert_eq!(
+            run_for_outcome(Command::new("false"), Duration::from_secs(10), None),
+            Some(false)
+        );
+        assert_eq!(
+            run_for_outcome(Command::new("true"), Duration::from_secs(10), None),
+            Some(true)
+        );
+        assert_eq!(
+            run_for_outcome(
+                Command::new("/nonexistent/encoder-probe"),
+                Duration::from_secs(1),
+                None
+            ),
+            Some(false),
+            "a program that cannot be started is a failure"
+        );
     }
 
     #[test]
