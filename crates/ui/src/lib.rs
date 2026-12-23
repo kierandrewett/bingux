@@ -51,6 +51,8 @@ pub(crate) mod inspector;
 #[cfg(not(feature = "winit"))]
 #[path = "inspector/headless.rs"]
 pub(crate) mod inspector;
+#[cfg(feature = "layer-shell")]
+pub mod layer_surface;
 pub mod layers;
 pub mod layout;
 pub mod list;
@@ -68,6 +70,8 @@ mod motion_stress;
 #[cfg(all(test, feature = "testing"))]
 mod mount_tests;
 pub mod nav;
+#[cfg(any(feature = "session-lock", feature = "layer-shell"))]
+pub(crate) mod output_client;
 #[cfg(all(test, feature = "testing"))]
 mod paint_order_tests;
 pub mod platform;

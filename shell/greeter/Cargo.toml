@@ -1,0 +1,52 @@
+[package]
+name = "bingux-greeter"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+description = "The bsm login screen and lock screen: a layer-shell client drawn with bingux-ui that talks to the session manager over its control socket."
+publish = false
+
+[lib]
+name = "bingux_greeter"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bingux-bsm-greeter"
+path = "src/main.rs"
+
+[dependencies]
+bingux-ui = { path = "../../crates/ui", default-features = false, features = ["layer-shell"] }
+# The session manager's wire types: the control protocol, the startup stages and their weights.
+bsm-proto = { path = "../../bsm/proto" }
+# The typed answer's buffer: it is wiped when it is sent and when it is dropped. The greeter never opens a PAM conversation.
+bingux-pam = { path = "../../crates/pam" }
+serde_json = "1"
+zeroize = "1"
+
+[dev-dependencies]
+bingux-ui = { path = "../../crates/ui", default-features = false, features = ["layer-shell", "testing"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+# The same patches as `crates/ui/Cargo.toml`: Freya's desktop scroll feel and the embed root's components.
+[patch.crates-io]
+freya-winit = { path = "../../vendor/freya-winit" }
+freya-core = { path = "../../vendor/freya-core" }
+freya-animation = { path = "../../vendor/freya-animation" }
+freya-components = { path = "../../vendor/freya-components" }
+torin = { path = "../../vendor/torin" }
+winit = { path = "../../vendor/winit" }
+vivarium = { path = "../../../vivarium/bindings/rust/vivarium" }
+vivarium-sys = { path = "../../../vivarium/bindings/rust/vivarium-sys" }
+
+# A panic in a frame must unwind to the guards and not end the program that shows the login screen (CONTRIBUTING.md, "Panics are never fatal").
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"

@@ -2,11 +2,11 @@
 """Prove in the real VM that a person at the machine can reach the account picker.
 
 Boots the newest live ISO with bsm (two displays, as tests/bsm-qemu.py), puts
-the current shell/bingux QML into the guest, and drives the real greeter with
+the current bingux-bsm-greeter into the guest, and drives the real greeter with
 real input only: QEMU key events and the absolute USB tablet (QMP
 input-send-event). No bsmctl select-user is used to move the greeter.
 
-    flock /tmp/bsm-vm.lock python3 tests/bsm-greeter-vm.py [--iso ISO] [--out DIR]
+    flock /tmp/bsm-vm.lock python3 tests/bsm-greeter-vm.py [--iso ISO] [--out DIR] [--greeter BINARY]
 
 Steps:
   1. Login screen with two accounts: the Switch user button opens the picker;
@@ -28,6 +28,7 @@ to /dev/null.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -141,7 +142,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso")
     parser.add_argument("--out", default=str(ROOT / "distro/out/bsm-test/greeter-real"))
-    parser.add_argument("--no-shell-update", action="store_true", help="test the greeter QML that is in the ISO")
+    parser.add_argument(
+        "--greeter",
+        default=os.environ.get("BINGUX_BSM_GREETER_BIN", str(ROOT / "target/release/bingux-bsm-greeter")),
+        help="the bingux-bsm-greeter to put into the guest (a release build of shell/greeter)",
+    )
+    parser.add_argument("--no-shell-update", action="store_true", help="test the greeter that is in the ISO")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -151,23 +157,12 @@ def main():
     inject = work / "inject"
     inject.mkdir()
     if not args.no_shell_update:
-        subprocess = __import__("subprocess")
-        subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "scripts/pack-shell.py"),
-                "--version",
-                "0.1.0",
-                str(inject / "bingux-shell.sxa"),
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
+        shutil.copy(args.greeter, inject / "bingux-bsm-greeter")
         (inject / "apply.sh").write_text(
             "#!/bin/sh\nset -e\n"
-            "dest=$(ls /usr/lib/bingux/bingux-shell.sxa /usr/lib64/bingux/bingux-shell.sxa 2>/dev/null | head -n 1)\n"
-            'cp /mnt/bsm-inject/bingux-shell.sxa "$dest"\n'
-            'echo "shell archive installed to $dest"\n'
+            "dest=/usr/libexec/bingux/bingux-bsm-greeter\n"
+            'install -m 0755 /mnt/bsm-inject/bingux-bsm-greeter "$dest"\n'
+            'echo "greeter installed to $dest"\n'
             "echo INJECT-DONE\n"
         )
     lock = VmLock().acquire()
@@ -190,7 +185,7 @@ def main():
                 120,
             )
             print(applied)
-            check("the shell archive was replaced", "INJECT-DONE" in applied)
+            check("the greeter was replaced", "INJECT-DONE" in applied)
         # bsm lists accounts at start-up: restart it so both accounts are known, with the new greeter.
         vm.run("systemctl restart bsm 2>&1 | tail -n 3", 60)
         time.sleep(25)
