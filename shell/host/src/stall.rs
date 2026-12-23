@@ -444,8 +444,8 @@ fn stack(maps: &[Mapping], sp: u64) -> Option<Vec<String>> {
     let read = memory.read_at(&mut bytes, sp).ok()?;
     bytes.truncate(read);
     let mut frames = Vec::new();
-    for word in bytes.chunks_exact(8) {
-        let address = u64::from_le_bytes(word.try_into().ok()?);
+    for word in bytes.as_chunks::<8>().0 {
+        let address = u64::from_le_bytes(*word);
         let Some(code) = maps
             .iter()
             .find(|map| map.executable && map.start <= address && address < map.end)
