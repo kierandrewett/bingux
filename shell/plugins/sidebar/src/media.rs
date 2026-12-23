@@ -205,6 +205,9 @@ impl PartialEq for MediaPane {
 
 impl Component for MediaPane {
     fn render(&self) -> impl IntoElement {
+        // Every hook is called on every render, with a player or without: a hook that only some renders call panics the
+        // component when the first player appears.
+        let tokens = use_tokens();
         let players = self.media.state().use_value();
         if players.is_empty() {
             return StateMessage::new(Tone::Neutral, "Nothing is playing")
@@ -214,7 +217,6 @@ impl Component for MediaPane {
                 .into_element();
         }
         let several = players.len() > 1;
-        let tokens = use_tokens();
         let mut column = rect()
             .width(Size::fill())
             .direction(Direction::Vertical)
