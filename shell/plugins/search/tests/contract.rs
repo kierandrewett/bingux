@@ -557,3 +557,97 @@ fn right_at_the_end_of_a_file_opens_the_preview_beside_the_card_and_left_closes_
     });
     assert_eq!(fixture.rig.warnings(), Vec::<String>::new());
 }
+
+// ---- keys typed before the card has the keyboard ---------------------------------------------------------------------------
+
+const SUPER_L: u32 = 0xffeb;
+
+/// A key event as the compositor's input filter is given it.
+fn raw_key(
+    code: u32,
+    keysym: u32,
+    pressed: bool,
+    at_ms: u64,
+) -> gnoblin::hooks::InputEvent<'static> {
+    let mut event = gnoblin::hooks::InputEvent::key(code, pressed);
+    event.keysym = keysym;
+    event.time_us = at_ms * 1000;
+    event
+}
+
+/// What the input filter does with `event`, as the plugin's filter asks the held keys: a tap of Super is `tapped`.
+fn filtered(
+    fixture: &Fixture,
+    event: &gnoblin::hooks::InputEvent<'_>,
+    tapped: bool,
+) -> gnoblin::hooks::Verdict {
+    let early = Arc::clone(&fixture.search.core().borrow().early);
+    early.read(event, tapped)
+}
+
+/// The text of the card's field.
+fn field(fixture: &Fixture) -> String {
+    fixture.search.core().borrow().query().to_owned()
+}
+
+#[test]
+fn keys_typed_after_the_tap_and_before_the_keyboard_are_typed_into_the_card_in_order_and_never_reach_the_window()
+ {
+    use gnoblin::hooks::Verdict;
+    let mut fixture = fixture(true);
+    // The tap: Super down and up, the second ends it. The filter holds from here, before the plugin's thread has opened the card.
+    assert_eq!(
+        filtered(&fixture, &raw_key(125, SUPER_L, true, 0), false),
+        Verdict::Pass
+    );
+    assert_eq!(
+        filtered(&fixture, &raw_key(125, SUPER_L, false, 60), true),
+        Verdict::Pass
+    );
+    // Overlapping keys, as fingers make them: f down, i down, f up, r down, i up, r up (evdev codes 33, 23, 19).
+    let typing = [
+        (33, 0x66, true),
+        (23, 0x69, true),
+        (33, 0x66, false),
+        (19, 0x72, true),
+        (23, 0x69, false),
+        (19, 0x72, false),
+    ];
+    for (at, (code, keysym, pressed)) in typing.into_iter().enumerate() {
+        assert_eq!(
+            filtered(
+                &fixture,
+                &raw_key(code, keysym, pressed, 100 + at as u64),
+                false
+            ),
+            Verdict::Drop,
+            "key {code} ({pressed}) is the card's: the window hears nothing of it"
+        );
+    }
+    // The plugin's thread opens the card the tap asked for; the compositor gives it the keyboard some turns later.
+    fixture.search.open(None);
+    let node = fixture.card();
+    let core = Rc::clone(fixture.search.core());
+    fixture.until("the card to type what was held", move |_| {
+        core.borrow().query() == "fir"
+    });
+    assert_eq!(field(&fixture), "fir", "no key lost, doubled or reordered");
+    assert_eq!(
+        fixture.rig.stage().focus(),
+        Some(node),
+        "the card has the keyboard"
+    );
+    // From now on the compositor sends keys to the card itself, and the filter lets them go to it.
+    assert_eq!(
+        filtered(&fixture, &raw_key(45, 0x78, true, 400), false),
+        Verdict::Pass
+    );
+    fixture.rig.comp.key(node.0, "x", "x", true);
+    fixture.rig.comp.key(node.0, "x", "x", false);
+    let core = Rc::clone(fixture.search.core());
+    fixture.until("the later key to follow the held ones", move |_| {
+        core.borrow().query() == "firx"
+    });
+    assert_eq!(field(&fixture), "firx");
+    assert_eq!(fixture.rig.warnings(), Vec::<String>::new());
+}
