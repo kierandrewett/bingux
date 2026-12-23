@@ -232,16 +232,6 @@ impl MetricsIngest {
                 if record.hardware.is_some() {
                     next.hardware = record.hardware.clone();
                 }
-                if let Some((sources, current)) = record.input.clone() {
-                    let mut keyboard = hub.model.keyboard;
-                    let mut kb = keyboard.peek().clone();
-                    kb.available = true;
-                    kb.sources = sources;
-                    kb.current = current;
-                    if kb != *keyboard.peek() {
-                        keyboard.set(kb);
-                    }
-                }
             }
         }
         if next != *state.peek() {

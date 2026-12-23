@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::model::{Gpu, Hardware, Point, Process, Sample, Source, Volume};
+use crate::model::{Gpu, Hardware, Point, Process, Sample, Volume};
 
 /// How long a sample stays good (`Metrics.available`).
 pub const FRESH: Duration = Duration::from_secs(5);
@@ -33,8 +33,6 @@ pub struct Record {
     pub hardware: Option<Hardware>,
     /// `extra.sampledAtMs`: two records of one sample carry the same number.
     pub sampled_at: Option<i64>,
-    /// The keyboard sources the desktop reports, and the current one; `None` when the service did not report desktop state.
-    pub input: Option<Input>,
 }
 
 /// What the worker tells the plugin.
@@ -63,48 +61,6 @@ fn non_negative(value: Option<&Value>) -> Option<Option<f64>> {
 fn text(value: Option<&Value>, longest: usize) -> Option<String> {
     let text = value?.as_str()?;
     (text.len() <= longest).then(|| text.to_owned())
-}
-
-fn source(value: &Value) -> Option<Source> {
-    Some(Source {
-        kind: text(value.get("type"), 128)?,
-        id: text(value.get("id"), 128)?,
-        short_name: text(value.get("shortName"), 128)?,
-        display_name: text(value.get("displayName"), 128)?,
-    })
-}
-
-/// The desktop state of a record: `Ok(None)` when it has none, `Err` when it has some that is wrong.
-/// The keyboard sources of a record and the index of the current one.
-type Input = (Vec<Source>, Option<usize>);
-
-fn input_of(record: &Value) -> Result<Option<Input>, ()> {
-    let Some(available) = record.get("desktopStateAvailable") else {
-        return Ok(None);
-    };
-    if !available.is_boolean() {
-        return Err(());
-    }
-    let list = record
-        .get("inputSources")
-        .and_then(Value::as_array)
-        .filter(|list| list.len() <= 32)
-        .ok_or(())?;
-    let sources: Vec<Source> = list.iter().map(source).collect::<Option<_>>().ok_or(())?;
-    let current = match record.get("currentInputSource") {
-        None | Some(Value::Null) => None,
-        Some(current) => Some(source(current).ok_or(())?),
-    };
-    for key in ["screenSharing", "microphoneInUse", "locationInUse"] {
-        if !record.get(key).is_some_and(Value::is_boolean) {
-            return Err(());
-        }
-    }
-    if available.as_bool() != Some(true) {
-        return Ok(Some((Vec::new(), None)));
-    }
-    let at = current.and_then(|current| sources.iter().position(|s| *s == current));
-    Ok(Some((sources, at)))
 }
 
 fn hardware_of(value: &Value) -> Option<Hardware> {
@@ -223,7 +179,6 @@ pub fn parse(line: &str) -> Option<Record> {
     }
     let receive = optional(record.get("networkReceiveBytesPerSecond"))?;
     let send = optional(record.get("networkTransmitBytesPerSecond"))?;
-    let input = input_of(&record).ok()?;
     if let Some(captures) = record.get("microphoneCaptures")
         && (!captures.is_array() || !record.get("microphoneCapturesAvailable")?.is_boolean())
     {
@@ -277,7 +232,6 @@ pub fn parse(line: &str) -> Option<Record> {
         sample,
         hardware,
         sampled_at: extra.get("sampledAtMs").and_then(number).map(|n| n as i64),
-        input,
     })
 }
 
@@ -409,7 +363,6 @@ mod tests {
         assert_eq!(record.sample.cpu, Some(17.25));
         assert_eq!(record.sample.receive, None);
         assert_eq!(record.sample.send, Some(62.5));
-        assert_eq!(record.input, None);
     }
 
     #[test]
@@ -421,20 +374,6 @@ mod tests {
             parse(&GOOD.replace("\"memoryUsedBytes\":500", "\"memoryUsedBytes\":5000")).is_none()
         );
         assert!(parse(&GOOD.replace("\"metrics\"", "\"other\"")).is_none());
-    }
-
-    #[test]
-    fn desktop_state_gives_the_keyboard_sources() {
-        let text = GOOD.replace(
-            "\"cpuPercent\"",
-            r#""desktopStateAvailable":true,"screenSharing":false,"microphoneInUse":false,"locationInUse":false,"inputSources":[{"type":"xkb","id":"us","shortName":"EN","displayName":"English (US)"},{"type":"xkb","id":"fr","shortName":"FR","displayName":"French"}],"currentInputSource":{"type":"xkb","id":"fr","shortName":"FR","displayName":"French"},"cpuPercent""#,
-        );
-        let (sources, current) = parse(&text)
-            .expect("a record")
-            .input
-            .expect("desktop state");
-        assert_eq!(sources.len(), 2);
-        assert_eq!(current, Some(1));
     }
 
     #[test]

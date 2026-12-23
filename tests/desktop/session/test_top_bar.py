@@ -7,7 +7,8 @@ screenshots (the pill behind a hovered or pressed control, the tooltip, a popup 
 
 The controls are found from the reference geometry, the offsets of each control's middle from the output's right edge (the left
 edge for the search button): the bar is 32 px high and the reference's 1920 px bar puts the bell at 25 px, the Control Centre
-cluster at 106 px, the keyboard layout at 190 px and the metrics readout at 310 px from the right.
+cluster at 106 px and the metrics readout at 310 px from the right. This Gnoblin lists no keyboard layouts for a plugin, so the
+reference's selector (190 px) is not drawn and the readout sits 53 px (the selector's 51 and the 2 px gap) nearer the edge.
 
 Differences from the QML shell that remain (the parity pairs are kept outside the repository, with an index), each with its
 reason, are listed in `DIFFERENCES` below and checked by nothing: they are what the pairs show.
@@ -29,7 +30,7 @@ BAR_HEIGHT = 32
 MODE = "1920x1080@60"
 
 # Offsets of each control's middle: from the right edge (negative) or the left edge (positive), and from the output's middle.
-RIGHT = {"bell": 24, "cluster": 78, "keyboard": 135, "metrics": 260}
+RIGHT = {"bell": 24, "cluster": 78, "metrics": 207}
 LEFT = {"search": 24}
 
 DIFFERENCES: list[str] = []
@@ -76,7 +77,7 @@ class Launcher:
         )
         self.sessions.append(session)
         session.start()
-        # What the machine would tell the bar: the status daemon's feed (CPU, memory, keyboard layouts) and a connected Wi-Fi link.
+        # What the machine would tell the bar: the status daemon's feed (CPU, memory, hardware) and a connected Wi-Fi link.
         feed = MetricsFeed(session.root / "run" / "bingux" / "metrics-v1.sock")
         feed.start()
         self.feeds.append(feed)
@@ -257,14 +258,14 @@ def test_the_idle_bar_is_32_px_high_with_the_search_button_the_clock_and_the_ind
     assert not shot.is_blank(bar_box(session)), "the bar is drawn"
     assert shot.is_blank((0, BAR_HEIGHT + 4, width_of(session), 120)), "nothing is drawn under the bar"
     # Search button at the left, the clock in the middle, the indicator cluster and the bell at the right.
-    for control in ("search", "clock", "metrics", "keyboard", "cluster", "bell"):
+    for control in ("search", "clock", "metrics", "cluster", "bell"):
         assert shot.distinct_colours(control_box(session, control, 10)) > 3, f"{control} draws something"
     session.log_report().assert_clean()
 
 
 # ---- hover and pressed, with the tooltip -------------------------------------------------------------------------------------
 
-TOOLTIPS = {"bell": True, "clock": False, "cluster": True, "keyboard": True, "metrics": True, "search": False}
+TOOLTIPS = {"bell": True, "clock": False, "cluster": True, "metrics": True, "search": False}
 
 
 @pytest.mark.parametrize("control", list(TOOLTIPS))
@@ -309,7 +310,7 @@ def test_pressing_a_control_lightens_its_pill_further(shared, control):
 
 # ---- the popups the bar owns ------------------------------------------------------------------------------------------------
 
-OWN_POPUPS = ["clock", "metrics", "keyboard"]
+OWN_POPUPS = ["clock", "metrics"]
 
 
 def open_popup(session: Session, control: str, name: str):
@@ -499,13 +500,14 @@ def test_a_list_that_could_not_be_read_is_a_message_with_try_again_not_an_empty_
 def test_the_overview_scrollbar_is_hidden_at_rest_and_shows_when_the_pointer_is_over_the_page(start):
     session = start()
     open_popup(session, "metrics", "popup-metrics-overview")
-    # The card's right edge is 164 px from the output's (the reference geometry); the bar sits 8 px inside it, over the content.
-    strip = (width_of(session) - 190, BAR_HEIGHT + 90, width_of(session) - 178, BAR_HEIGHT + 330)
+    # The card's right edge is 111 px from the output's (164 in the reference geometry, less the selector's 53); the bar sits 8 px
+    # inside it, over the content.
+    strip = (width_of(session) - 137, BAR_HEIGHT + 90, width_of(session) - 125, BAR_HEIGHT + 330)
     session.move(width_of(session) // 2, session.size[3] - 40)
     time.sleep(6)
     rest = session.capture()
     session.screenshot("popup-metrics-overview-rest")
-    session.move(width_of(session) - 400, BAR_HEIGHT + 300)
+    session.move(width_of(session) - 347, BAR_HEIGHT + 300)
     time.sleep(0.8)
     over = session.capture()
     session.screenshot("popup-metrics-overview-hover")
@@ -513,24 +515,23 @@ def test_the_overview_scrollbar_is_hidden_at_rest_and_shows_when_the_pointer_is_
     session.log_report().assert_clean()
 
 
-# ---- the keyboard layout menu -----------------------------------------------------------------------------------------------
+# ---- the keyboard layout selector -------------------------------------------------------------------------------------------
 
 
-def test_the_keyboard_menu_lists_the_layouts_and_a_choice_that_fails_says_so_under_them(start):
-    session = start()
-    open_popup(session, "keyboard", "popup-keyboard")
-    # Tesseract reads the heading's small muted text against the lit row's selection fill badly: the heading is read on its own in
-    # a band that holds nothing else, where it reads its last word reliably, and the lit row's label in the band under it.
-    x, _ = centre(session, "keyboard")
-    find_on_screen(session, "layout", (x - 260, BAR_HEIGHT + 2, x + 130, BAR_HEIGHT + 52))
-    find_on_screen(session, "English (US)", (x - 260, BAR_HEIGHT + 52, x + 130, BAR_HEIGHT + 102))
-    for phrase in ("English (UK)", "German"):
-        find_on_screen(session, phrase, below_bar(session))
-    box = find_on_screen(session, "German", below_bar(session))
-    session.click(box[0] + (box[2] - box[0]) // 2, box[1] + (box[3] - box[1]) // 2, settle=1.0)
-    # The compositor's input sources cannot be selected from a plugin yet: the menu opens again with the failure.
-    find_on_screen(session, "Could not change keyboard layout", below_bar(session))
-    session.screenshot("popup-keyboard-failed")
+def test_no_keyboard_layout_selector_is_drawn_while_the_compositor_lists_no_layouts(shared):
+    """The seat lists no input sources to a plugin (design/surfaces/top-bar.md, "Gnoblin gaps"), and the QML hides the selector when
+    the desktop state is not available: the readout takes the selector's place, and its tooltip is the readout's."""
+    session = shared
+    before = idle(session)
+    x, y = centre(session, "metrics")
+    session.move(x, y)
+    wait_for_tooltip(session, before, "metrics")
+    shot = session.settled(below_bar(session), quiet=0.6)
+    session.screenshot("hover-metrics-in-the-selector-slot")
+    assert shot.find_text("Super + Space to switch", box=below_bar(session)) is None, "no selector tooltip"
+    find_on_screen(session, "System monitors", below_bar(session))
+    session.move(width_of(session) // 2, session.size[3] // 2)
+    time.sleep(0.6)
     session.log_report().assert_clean()
 
 

@@ -747,17 +747,12 @@ impl Actions for Plugin {
     }
 
     fn select_keyboard(&self, index: usize) {
-        // The compositor's input sources cannot be selected from a plugin yet, so a choice fails the way the QML's does when its
-        // command fails: the menu opens again with the failure under the layouts.
-        let _ = index;
-        let mut state = self.hub.model.keyboard;
-        let mut keyboard = state.peek().clone();
-        keyboard.error = true;
-        state.set(keyboard.clone());
-        self.show_menu(
-            Slot::Keyboard,
-            Panel::Keyboard,
-            MenuKind::Keyboard(keyboard),
+        // No source lists layouts for the bar (design/surfaces/top-bar.md, "Gnoblin gaps"), so `Keyboard.available` is never set,
+        // the selector is not drawn and the menu that calls this never opens. A call that arrives anyway is a bug: say so rather
+        // than pretend it failed.
+        self.host.log_at(
+            LogLevel::Warn,
+            &format!("top-bar: keyboard layout {index} chosen, but no source lists layouts"),
         );
     }
 
