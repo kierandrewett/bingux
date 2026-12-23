@@ -16,6 +16,7 @@ use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
 
 use crate::gnoblin_stage::GnoblinStage;
 use crate::shell::Shell;
+use crate::stall;
 use crate::timing::{self, Meter, SLOW_CALLBACK};
 
 /// The shortest wait the timer is armed for, in milliseconds: a content that is always due is painted once per millisecond
@@ -46,6 +47,8 @@ struct Running {
     prepared: Prepared,
     /// Warms the process's font manager and localiser off the plugin thread (`embed` builds); dropped, and joined, with the generation.
     _fonts: Option<crate::worker::Worker>,
+    /// Looks at the plugin thread while a callback holds it too long (`BINGUX_SHELL_TIMING=1`, [`stall`]).
+    _stall: Option<crate::worker::Worker>,
 }
 
 thread_local! {
@@ -59,6 +62,7 @@ thread_local! {
 /// Runs `work`, a callback of the plugin on the plugin thread, and logs `shell: slow callback` with where its wall time went (on a
 /// CPU, in the run queue or asleep) when it held the thread for [`SLOW_CALLBACK`] or more.
 pub fn watch<R>(host: &Host, what: &str, work: impl FnOnce() -> R) -> R {
+    let _armed = stall::arm();
     let meter = Meter::start();
     let result = work();
     let spent = meter.spent();
@@ -90,6 +94,7 @@ fn shutdown() {
     }
     #[cfg(feature = "embed")]
     crate::follow::stop();
+    stall::remove();
     let running = RUNNING.with(|running| running.borrow_mut().take());
     if let Some(mut running) = running {
         if let Some(timer) = running.timer.take() {
@@ -109,6 +114,7 @@ fn turn() {
         let Some(running) = running.as_mut() else {
             return;
         };
+        let _armed = stall::arm();
         let whole = Meter::start();
         running.shell.pump(Instant::now());
         let pumped = whole.wall();
@@ -299,6 +305,10 @@ where
     let mut shell = Shell::new(stage);
     // Before anything builds a root: a root made while this runs waits for it.
     let fonts = warm_fonts(&host);
+    let stall = stall::start(&host).map(|(gauge, worker)| {
+        stall::install(gauge);
+        worker
+    });
     let poster = host.poster();
     shell.set_notify(Arc::new(move || {
         let _ = poster.post(|_| turn());
@@ -313,6 +323,7 @@ where
             timer: None,
             prepared: Prepared::After(1),
             _fonts: fonts,
+            _stall: stall,
         })
     });
     RUNNING.with(|running| {
