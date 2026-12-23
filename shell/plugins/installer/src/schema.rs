@@ -11,19 +11,6 @@ const MIB: u64 = 1024 * 1024;
 /// The smallest disk Bingux installs on, and the room an install alongside leaves free.
 pub const MIN_DISK_BYTES: u64 = 8 * GIB;
 
-/// The error codes the daemon sends that the wizard has no title or action for (`InstallerSchema.js:118-137`,
-/// `InstallerErrorPage.qml:40-49`): they show "Installation failed" with "Try again". They are listed here so the owner can name
-/// them; nothing invents a title for them.
-pub const UNMAPPED_CODES: [&str; 7] = [
-    "no_free_space",
-    "not_gpt",
-    "cannot_shrink",
-    "bad_request",
-    "not_permitted",
-    "no_install",
-    "cancel_refused_after_commit",
-];
-
 fn is_control(c: char) -> bool {
     c <= '\u{1f}' || c == '\u{7f}'
 }
@@ -163,9 +150,10 @@ pub fn format_bytes(bytes: Option<u64>) -> String {
 }
 
 /// The install's phases in the order the daemon runs them.
-pub const PHASES: [&str; 9] = [
+pub const PHASES: [&str; 10] = [
     "validate",
     "preflight",
+    "shrink",
     "partition",
     "mount",
     "copy",
@@ -213,17 +201,14 @@ pub fn error_title(code: &str) -> &'static str {
     }
 }
 
-/// The time stamp a saved log is named with: `YYYYMMDD-HHMMSS` in local time.
-pub fn now_stamp() -> String {
-    jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string()
-}
-
 // ---- Manual storage ------------------------------------------------------------------------------------------------------
 
 pub const PARTITION_ROLES: [&str; 6] = ["esp", "bios_boot", "boot", "root", "home", "swap"];
 pub const HOME_FILESYSTEMS: [&str; 3] = ["ext4", "btrfs", "xfs"];
 pub const CREATE_MIN: u64 = 64 * MIB;
 pub const ROOT_CREATE_MIN: u64 = GIB;
+/// The largest size a row may be typed with: 1 EiB, far above any disk, so a sum of rows cannot wrap.
+pub const MAX_ENTRY_BYTES: u64 = 1 << 60;
 
 /// What a role may do to its partition.
 pub fn role_actions(role: &str) -> &'static [&'static str] {
@@ -285,10 +270,17 @@ pub struct ManualEntry {
 }
 
 impl ManualEntry {
-    /// The size in bytes: what was typed, and 0 when it is not a number above 0.
+    /// The size in bytes: what was typed, and 0 when it is not a finite number above 0 and at most [`MAX_ENTRY_BYTES`]. `inf`,
+    /// `nan` and `1e30` parse as numbers; none of them is a size, and none may reach a sum.
     pub fn size_bytes(&self) -> u64 {
         match self.size_text.trim().parse::<f64>() {
-            Ok(value) if value > 0.0 => (value * GIB as f64).round() as u64,
+            Ok(value)
+                if value.is_finite()
+                    && value > 0.0
+                    && value * (GIB as f64) <= MAX_ENTRY_BYTES as f64 =>
+            {
+                (value * GIB as f64).round() as u64
+            }
             _ => 0,
         }
     }
@@ -346,9 +338,12 @@ pub fn manual_problems(
         }
         if entry.action == "create" {
             let size = entry.size_bytes();
-            create += size;
+            create = create.saturating_add(size);
             if size < CREATE_MIN {
                 out.push(format!("The {name} is smaller than 64 MiB."));
+            }
+            if disk.size_bytes.is_some_and(|total| size > total) {
+                out.push(format!("The {name} is larger than the disk."));
             }
             if entry.role == "root" && size < ROOT_CREATE_MIN {
                 out.push("The root partition needs at least 1 GiB.".to_owned());
@@ -510,19 +505,74 @@ mod tests {
     }
 
     #[test]
-    fn every_phase_has_a_label_and_an_unknown_one_has_none() {
-        for phase in PHASES {
+    fn every_phase_but_shrink_has_a_label_and_an_unknown_one_has_none() {
+        // The shrink step names the partition from the plan (`ui/run.rs`), the daemon's own sentence: "shrinking /dev/sda2".
+        for phase in PHASES.iter().filter(|phase| **phase != "shrink") {
             assert!(phase_label(phase).is_some(), "{phase}");
         }
         assert_eq!(phase_label("shrink"), None);
+        assert_eq!(phase_label("later"), None);
     }
 
     #[test]
     fn error_titles_and_the_codes_that_have_none() {
         assert_eq!(error_title("storage_failed"), "Preparing the disk failed");
-        for code in UNMAPPED_CODES {
+        // These codes have no title in the QML either (`InstallerSchema.js:118-137`).
+        for code in [
+            "no_free_space",
+            "not_gpt",
+            "cannot_shrink",
+            "bad_request",
+            "not_permitted",
+            "no_install",
+            "cancel_refused_after_commit",
+        ] {
             assert_eq!(error_title(code), "Installation failed", "{code}");
         }
+    }
+
+    fn row(text: &str) -> ManualEntry {
+        ManualEntry {
+            role: "root".to_owned(),
+            action: "create".to_owned(),
+            device: "/dev/vda1".to_owned(),
+            size_text: text.to_owned(),
+            typed: true,
+            fs: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_typed_size_that_is_not_a_finite_size_is_nothing() {
+        for text in [
+            "inf",
+            "-inf",
+            "nan",
+            "1e30",
+            "1e300",
+            "99999999999999999999999999999",
+        ] {
+            assert_eq!(row(text).size_bytes(), 0, "{text}");
+        }
+        assert_eq!(row("1.5").size_bytes(), GIB + GIB / 2);
+    }
+
+    #[test]
+    fn huge_sizes_do_not_wrap_the_sum_and_keep_continue_off() {
+        let disk = Disk {
+            path: "/dev/vda".to_owned(),
+            size_bytes: Some(64 * GIB),
+            free_bytes: Some(64 * GIB),
+            ..Disk::default()
+        };
+        let mut esp = row("0.5");
+        esp.role = "esp".to_owned();
+        esp.device = "/dev/vda2".to_owned();
+        for text in ["inf", "1e30", "1e9", "70"] {
+            let problems = manual_problems(&[row(text), esp.clone()], Some(&disk), true, false);
+            assert!(!problems.is_empty(), "{text}");
+        }
+        assert!(manual_problems(&[row("20"), esp], Some(&disk), true, false).is_empty());
     }
 
     #[test]

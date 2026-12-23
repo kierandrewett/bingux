@@ -281,7 +281,7 @@ pub fn new_bytes(list: &[ManualEntry]) -> u64 {
     list.iter()
         .filter(|entry| entry.action == "create")
         .map(ManualEntry::size_bytes)
-        .sum()
+        .fold(0, u64::saturating_add)
 }
 
 /// The bytes a row takes on the disk: the size typed for a new partition, or the size of the existing one.
