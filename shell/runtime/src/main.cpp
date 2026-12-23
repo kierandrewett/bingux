@@ -5,7 +5,7 @@
 //   bingux-shell --shell-dir [--archive FILE]   (print the unpacked shell path)
 //
 // MODE selects which Bingux shell to start: desktop, greeter, popouts,
-// wallpaper, search, switcher, emoji, capture. (The lock screen is not one: it is
+// wallpaper, search, switcher. (The lock screen is not one: it is
 // `bingux-lock`, a program of its own, shell/lock.) The QML for every mode comes
 // from the packed shell archive next to the binary's install prefix, unpacked
 // into the user's cache on first use; --source runs it from a checkout
@@ -49,8 +49,6 @@ const Mode MODES[] = {
     {"popouts", "bingux-popouts", "PopoutsShell.qml"},
     {"search", "bingux-search-ui", "SearchShell.qml"},
     {"switcher", "bingux-switcher-ui", "SwitcherShell.qml"},
-    {"emoji", "bingux-emoji-ui", "EmojiShell.qml"},
-    {"capture", "bingux-capture-ui", "CaptureShell.qml"},
 };
 
 const Mode* modeByName(const QString& name) {

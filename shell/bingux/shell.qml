@@ -124,8 +124,6 @@ ShellRoot {
             windowSwitcher.close();
         if (panel !== searchOverlay && searchOverlay.visible)
             searchOverlay.closeSearch();
-        if (panel !== emojiPicker && emojiPicker.visible)
-            emojiPicker.close();
         if (calendarLoader.item && panel !== calendarLoader.item)
             calendarLoader.item.visible = false;
         if (controlCentre && panel !== controlCentre && !anchoredInPopup(panel, controlCentre))
@@ -296,25 +294,6 @@ ShellRoot {
             popouts.command("capture", {
                 action: "stop",
                 hoveredAt: hoveredAt
-            });
-        }
-    }
-
-    QtObject {
-        id: emojiPicker
-        readonly property bool visible: popouts.states.emoji?.visible || false
-        onVisibleChanged: if (visible) {
-            root.closePanelsExcept(emojiPicker);
-            dock.closeMenus();
-        }
-        function open() {
-            popouts.command("emoji", {
-                action: "open"
-            });
-        }
-        function close() {
-            popouts.command("emoji", {
-                action: "close"
             });
         }
     }
@@ -513,9 +492,6 @@ ShellRoot {
         }
         function search(): void {
             root.openSearch();
-        }
-        function emoji(): void {
-            emojiPicker.open();
         }
         function notificationStatus(): string {
             return JSON.stringify({

@@ -38,8 +38,6 @@ ALLOW_UNLISTED = {
     "DockAppMenu.qml": "loaded by file name via Qt.createComponent in Dock.qml",
     "SidebarTerminal.qml": "loaded by file name via source: in TerminalSidebar.qml",
     "PreviewMedia.qml": "loaded via Qt.resolvedUrl in SearchPreview.qml",
-    "CaptureHost.qml": "private host instantiated by name in CaptureShell.qml and PopoutsShell.qml",
-    "EmojiHost.qml": "private host instantiated by name in EmojiShell.qml and PopoutsShell.qml",
     "SearchHost.qml": "private host instantiated by name in SearchShell.qml and PopoutsShell.qml",
     "SwitcherHost.qml": "private host instantiated by name in SwitcherShell.qml and PopoutsShell.qml",
     "ShortcutHost.qml": "private host instantiated by name in PopoutsShell.qml",

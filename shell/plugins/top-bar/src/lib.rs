@@ -18,6 +18,7 @@ pub mod layout;
 pub mod model;
 pub mod plugin;
 pub mod popups;
+pub mod recording;
 pub mod sources;
 pub mod system;
 pub mod tray;

@@ -403,6 +403,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-portal"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "async-process",
+ "futures-util",
+ "libc",
+ "serde",
+ "serde_json",
+ "toml",
+ "zbus",
+]
+
+[[package]]
 name = "bingux-preview-core"
 version = "0.1.0"
 dependencies = [
@@ -421,6 +435,37 @@ dependencies = [
  "serde_json",
  "unicode-normalization",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "bingux-shell-capture"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde_json",
+]
+
+[[package]]
+name = "bingux-shell-client"
+version = "0.1.0"
+dependencies = [
+ "bingux-portal",
+ "jiff",
+ "jpeg-encoder",
+ "png",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-misc",
+ "zbus",
 ]
 
 [[package]]
@@ -452,6 +497,19 @@ dependencies = [
  "gnoblin-tree-client",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "bingux-shell-emoji"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde_json",
 ]
 
 [[package]]
@@ -642,6 +700,14 @@ dependencies = [
  "serde",
  "serde_json",
  "zbus",
+]
+
+[[package]]
+name = "bingux-test-client"
+version = "0.1.0"
+dependencies = [
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]
@@ -2891,6 +2957,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-encoder"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b454d911ac55068f53495488d8ccd0646eaa540c033a28ee15b07838afafb01f"
+
+[[package]]
 name = "js-sys"
 version = "0.3.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4847,6 +4919,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
 
 [[package]]
 name = "signal-hook-registry"

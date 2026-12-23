@@ -22,9 +22,9 @@ def main():
         "ipc",
         "--any-display",
         "-p",
-        str(shell / "CaptureShell.qml"),
+        str(shell / "SwitcherShell.qml"),
         "call",
-        "capture",
+        "switcher",
         "status",
     ]
     applications = Path.home() / ".local/share/applications"
