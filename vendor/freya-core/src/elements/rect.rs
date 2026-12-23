@@ -385,6 +385,16 @@ impl ElementExt for RectElement {
         self != rect
     }
 
+    fn paints_like(&self, other: &Rc<dyn ElementExt>) -> bool {
+        let Some(rect) = (other.as_ref() as &dyn Any).downcast_ref::<Self>() else {
+            return false;
+        };
+        self.style == rect.style
+            && self.effect == rect.effect
+            && self.text_style_data == rect.text_style_data
+            && self.relative_layer == rect.relative_layer
+    }
+
     fn diff(&self, other: &Rc<dyn ElementExt>) -> DiffModifies {
         let Some(rect) = (other.as_ref() as &dyn Any).downcast_ref::<Self>() else {
             return DiffModifies::all();

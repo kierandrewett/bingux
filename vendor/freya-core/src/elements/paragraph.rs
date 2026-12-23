@@ -233,6 +233,26 @@ impl ElementExt for ParagraphElement {
         self != paragraph
     }
 
+    fn paints_like(&self, other: &Rc<dyn ElementExt>) -> bool {
+        let Some(paragraph) = (other.as_ref() as &dyn Any).downcast_ref::<ParagraphElement>()
+        else {
+            return false;
+        };
+        self.spans == paragraph.spans
+            && self.contents == paragraph.contents
+            && self.text_style_data == paragraph.text_style_data
+            && self.cursor_style_data == paragraph.cursor_style_data
+            && self.cursor_index == paragraph.cursor_index
+            && self.highlights == paragraph.highlights
+            && self.max_lines == paragraph.max_lines
+            && self.line_height == paragraph.line_height
+            && self.relative_layer == paragraph.relative_layer
+            && self.cursor_style == paragraph.cursor_style
+            && self.cursor_mode == paragraph.cursor_mode
+            && self.vertical_align == paragraph.vertical_align
+            && self.effect == paragraph.effect
+    }
+
     fn diff(&self, other: &Rc<dyn ElementExt>) -> DiffModifies {
         let Some(paragraph) = (other.as_ref() as &dyn Any).downcast_ref::<ParagraphElement>()
         else {

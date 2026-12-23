@@ -21,7 +21,7 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
-use torin::prelude::{Area, LayoutNode};
+use torin::prelude::{Area, LayoutNode, Size2D};
 
 use crate::{
     data::{EdgeFade, EffectState, StyleState, TextStyleState},
@@ -237,12 +237,27 @@ fn same_option(a: &Option<Rc<dyn Any>>, b: &Option<Rc<dyn Any>>) -> bool {
     }
 }
 
+/// Whether two measurements of a node are the same: the same allocation, or a value that says the same (an image's size, or
+/// nothing).
+fn same_data(a: &Option<Rc<dyn Any>>, b: &Option<Rc<dyn Any>>) -> bool {
+    if same_option(a, b) {
+        return true;
+    }
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    match (a.downcast_ref::<Size2D>(), b.downcast_ref::<Size2D>()) {
+        (Some(a), Some(b)) => a == b,
+        _ => a.downcast_ref::<()>().is_some() && b.downcast_ref::<()>().is_some(),
+    }
+}
+
 impl Stamp {
     /// Whether the node's own picture differs, whatever it inherits from other nodes.
     fn differs(&self, other: &Stamp) -> bool {
-        !same(&self.element, &other.element)
+        (!same(&self.element, &other.element) && !self.element.paints_like(&other.element))
             || self.layout != other.layout
-            || !same_option(&self.layout.data, &other.layout.data)
+            || !same_data(&self.layout.data, &other.layout.data)
             || self.effect != other.effect
             || self.text_style != other.text_style
             || !same_option(&self.state, &other.state)
@@ -480,13 +495,14 @@ impl PaintRecord {
                 continue;
             };
             let mut why = Vec::new();
-            if !same(&stamp.element, &before.element) {
+            if !same(&stamp.element, &before.element) && !stamp.element.paints_like(&before.element)
+            {
                 why.push("element");
             }
             if stamp.layout != before.layout {
                 why.push("layout");
             }
-            if !same_option(&stamp.layout.data, &before.layout.data) {
+            if !same_data(&stamp.layout.data, &before.layout.data) {
                 why.push("data");
             }
             if stamp.effect != before.effect {
@@ -523,14 +539,38 @@ impl PaintRecord {
             }
         }
         lines.push_str(&format!("\n  {moved} nodes differ of {}", self.order.len()));
+        lines.push_str(&format!(
+            "\n  boxes before merging: {:?}",
+            self.closed_boxes(last)
+        ));
+        for (node_id, stamp) in &self.stamps {
+            match &stamp.curve {
+                Curve::None => {}
+                Curve::Whole(all) => {
+                    lines.push_str(&format!("\n  whole-curve {node_id:?} {all:?}"));
+                }
+                Curve::Corners { area, reach } => {
+                    lines.push_str(&format!("\n  corners {node_id:?} {area:?} reach {reach}"));
+                }
+            }
+        }
         lines
     }
 
     /// What a paint of `self` must repaint on top of the picture `last` painted, in a frame of `frame` pixels
     /// (`[0, 0, width, height]`).
     pub fn damage_since(&self, last: &PaintRecord, frame: &PaintBox) -> PaintDamage {
+        match self.closed_boxes(last) {
+            Some(boxes) => Self::merge(boxes, frame),
+            None => PaintDamage::Whole,
+        }
+    }
+
+    /// The boxes of [`damage_since`](Self::damage_since) before they are cut to the frame and merged; `None` when nothing of the
+    /// last frame can be kept.
+    fn closed_boxes(&self, last: &PaintRecord) -> Option<Vec<PaintBox>> {
         if self.scale_factor != last.scale_factor || last.order.is_empty() {
-            return PaintDamage::Whole;
+            return None;
         }
         let mut changed: FxHashSet<NodeId> = FxHashSet::default();
         for (node_id, stamp) in &self.stamps {
@@ -624,7 +664,7 @@ impl PaintRecord {
                 break;
             }
         }
-        Self::merge(boxes, frame)
+        Some(boxes)
     }
 
     /// `boxes` cut to the frame, with the ones that touch merged, as few as [`MOST_BOXES`], and the whole frame when they cover

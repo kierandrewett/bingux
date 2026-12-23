@@ -205,13 +205,17 @@ impl Rig {
 fn a_frame_repaints_a_part_of_the_picture_and_not_the_page_when_a_row_lights_under_the_pointer() {
     let mut rig = Rig::new(1.0);
     let mut least = 1.0_f64;
+    let mut report = String::new();
     for y in (20..SIZE.1 as i32).step_by(10) {
-        least = least.min(rig.after(|rig| rig.root.pointer_move(120.0, y as f32)));
+        let share = rig.after(|rig| rig.root.pointer_move(120.0, y as f32));
+        if share < least || report.is_empty() {
+            least = least.min(share);
+            report = format!("at y={y}: {}", rig.report);
+        }
     }
     assert!(
         least < 0.25,
-        "a hover repainted {least:.2} of the frame at the least\n{}",
-        rig.report
+        "a hover repainted {least:.2} of the frame at the least\n{report}"
     );
 }
 
@@ -376,7 +380,7 @@ fn a_scripted_sequence_of_everything_at_once_stays_identical_to_a_whole_paint() 
 #[test]
 fn the_check_sees_a_repaint_that_missed_a_node() {
     let mut rig = Rig::new(1.0);
-    rig.root.pointer_move(120.0, 40.0);
+    rig.root.pointer_move(120.0, 120.0);
     // Let the hover reach the tree, and do not paint it.
     for _ in 0..3 {
         rig.root.tick(Instant::now());

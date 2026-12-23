@@ -219,6 +219,17 @@ impl ElementExt for ImageElement {
         self != image
     }
 
+    fn paints_like(&self, other: &Rc<dyn ElementExt>) -> bool {
+        let Some(image) = (other.as_ref() as &dyn Any).downcast_ref::<ImageElement>() else {
+            return false;
+        };
+        self.image_handle == image.image_handle
+            && self.image_data == image.image_data
+            && self.style == image.style
+            && self.effect == image.effect
+            && self.relative_layer == image.relative_layer
+    }
+
     fn diff(&self, other: &Rc<dyn ElementExt>) -> DiffModifies {
         let Some(image) = (other.as_ref() as &dyn Any).downcast_ref::<ImageElement>() else {
             return DiffModifies::all();

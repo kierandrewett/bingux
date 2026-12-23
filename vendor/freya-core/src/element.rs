@@ -102,6 +102,13 @@ pub trait ElementExt: Any {
         false
     }
 
+    /// Bingux patch: whether `other` (the element a node held before) draws what this one does: the properties `render`
+    /// reads are equal, whatever else (event handlers, accessibility, closures that only react) differs. A frame repaints a node
+    /// whose element does not. The default is `false`: an element that does not say is repainted whenever it is replaced.
+    fn paints_like(&self, _other: &Rc<dyn ElementExt>) -> bool {
+        false
+    }
+
     /// Tells Freya what needs updating when this element changes.
     fn diff(&self, _other: &Rc<dyn ElementExt>) -> DiffModifies {
         DiffModifies::empty()

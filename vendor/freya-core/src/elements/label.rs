@@ -134,6 +134,18 @@ impl ElementExt for LabelElement {
         self != label
     }
 
+    fn paints_like(&self, other: &Rc<dyn ElementExt>) -> bool {
+        let Some(label) = (other.as_ref() as &dyn Any).downcast_ref::<LabelElement>() else {
+            return false;
+        };
+        self.text == label.text
+            && self.text_style_data == label.text_style_data
+            && self.max_lines == label.max_lines
+            && self.line_height == label.line_height
+            && self.effect == label.effect
+            && self.relative_layer == label.relative_layer
+    }
+
     fn diff(&self, other: &Rc<dyn ElementExt>) -> DiffModifies {
         let Some(label) = (other.as_ref() as &dyn Any).downcast_ref::<LabelElement>() else {
             return DiffModifies::all();
