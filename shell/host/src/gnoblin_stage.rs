@@ -68,9 +68,20 @@ pub struct GnoblinStage {
     next_grab: u64,
     seat: Option<Node>,
     desks: Option<Desks>,
+    /// Whether the compositor refused a list with a shader pass in it, so no list is sent with one again.
+    programs_refused: bool,
 }
 
 impl GnoblinStage {
+    /// Writes a node's effects list, checked like every write.
+    fn write_effects(&mut self, node: Nid, effects: &[Effect]) -> Result<()> {
+        let result = self.node(node).and_then(|held| {
+            held.set_effects(effects)
+                .map_err(|e| fail_on_nodes("effects", &e))
+        });
+        self.checked(&[node], result)
+    }
+
     /// Listens for outputs, buffer scales and the end of timed writes. `wake` runs after each one is queued.
     ///
     /// # Errors
@@ -186,6 +197,7 @@ impl GnoblinStage {
             next_grab: 1,
             seat,
             desks: None,
+            programs_refused: false,
         })
     }
 
@@ -483,12 +495,38 @@ impl Stage for GnoblinStage {
 
     fn set_effects(&mut self, node: Nid, effects: &[Fx]) -> Result<()> {
         timed(|| {
-            let effects: Vec<Effect> = effects.iter().map(effect).collect();
-            let result = self.node(node).and_then(|held| {
-                held.set_effects(&effects)
-                    .map_err(|e| fail_on_nodes("effects", &e))
-            });
-            self.checked(&[node], result)
+            let program = |fx: &&Fx| matches!(fx, Fx::Program { .. });
+            let wants_programs = effects.iter().any(|fx| program(&fx));
+            if wants_programs && !self.programs_refused {
+                let all: Vec<Effect> = effects.iter().map(effect).collect();
+                let first = self.write_effects(node, &all);
+                if first.is_ok() {
+                    return first;
+                }
+                // The compositor answers a write of a shader source it switched off for the session (its frame-cost watchdog,
+                // which a slow renderer trips) with a refusal of the whole list. The card keeps its corners, shadow and border:
+                // the list is written again without the backdrop blur, and no later write asks for it.
+                let plain: Vec<Effect> = effects
+                    .iter()
+                    .filter(|fx| !program(fx))
+                    .map(effect)
+                    .collect();
+                if self.write_effects(node, &plain).is_ok() {
+                    self.programs_refused = true;
+                    self.host.log_at(
+                        gnoblin::LogLevel::Warn,
+                        "shell: the compositor refused the backdrop blur; cards draw without it from now on",
+                    );
+                    return Ok(());
+                }
+                return first;
+            }
+            let plain: Vec<Effect> = effects
+                .iter()
+                .filter(|fx| !self.programs_refused || !program(fx))
+                .map(effect)
+                .collect();
+            self.write_effects(node, &plain)
         })
     }
 

@@ -42,6 +42,8 @@ const CONTROLS_EVERY: Duration = Duration::from_secs(4);
 const NETWORK_EVERY: Duration = Duration::from_secs(10);
 /// How often the media position is read while the card is open and something plays.
 const MEDIA_EVERY: Duration = Duration::from_secs(1);
+/// How often the open card reads Bluetooth again, so the tile follows an adapter that appears, goes or changes.
+const BLUETOOTH_EVERY: Duration = Duration::from_secs(2);
 /// How often a session action looks at its clock: it fades the screen to black over 300 ms and waits 50 ms.
 const SESSION_STEP_MS: u32 = 50;
 /// The black overlay of a session action fades in over 300 ms, waits 50 ms and asks (`SessionPower.qml:93-125`).
@@ -130,6 +132,8 @@ pub struct Plugin {
     fades: RefCell<Vec<(Nid, Nid)>>,
     run: RefCell<Option<Run>>,
     last: RefCell<Timers>,
+    /// What reads BlueZ: the system's, unless a test puts another.
+    bluetooth: RefCell<work::BluetoothRead>,
     /// The timer that reads the open card's services again: alive while the card is open.
     poll: RefCell<Option<Subscription>>,
     /// What the sources keep subscribed to the compositor's services.
@@ -142,6 +146,7 @@ struct Timers {
     controls: Option<Instant>,
     network: Option<Instant>,
     media: Option<Instant>,
+    bluetooth: Option<Instant>,
 }
 
 fn due(slot: &mut Option<Instant>, every: Duration, now: Instant) -> bool {
@@ -175,6 +180,7 @@ impl Plugin {
             fades: RefCell::default(),
             run: RefCell::default(),
             last: RefCell::default(),
+            bluetooth: RefCell::new(work::system_bluetooth()),
             poll: RefCell::default(),
             sources: RefCell::default(),
             ctx: RefCell::default(),
@@ -425,8 +431,10 @@ impl Plugin {
         let mut last = self.last.borrow_mut();
         last.controls = Some(Instant::now());
         last.media = Some(Instant::now());
+        last.bluetooth = Some(Instant::now());
         last.network = None;
         drop(last);
+        self.read_bluetooth(true);
         self.read_media();
         if let Some(host) = &self.host {
             let me = Rc::downgrade(self);
@@ -655,7 +663,7 @@ impl Plugin {
             };
             let Ok(_scan) = bluez.scan() else { return };
             while !stop.sleep(Duration::from_secs(2)) {
-                work::read_bluetooth(tx);
+                work::read_bluetooth(tx, work::system_bluetooth(), false);
             }
         });
         if stop.is_some() {
@@ -694,17 +702,22 @@ impl Plugin {
 
     /// One look at the open card's timers: the optional tiles, the network page and the media position are read again when due.
     pub fn poll(&self) {
+        self.poll_at(Instant::now());
+    }
+
+    /// [`poll`](Self::poll) at the time `now`.
+    pub fn poll_at(&self, now: Instant) {
         if !self.is_open() {
             return;
         }
-        let now = Instant::now();
         let page = self.model.view.peek().page;
-        let (controls, network, media) = {
+        let (controls, network, media, bluetooth) = {
             let mut last = self.last.borrow_mut();
             (
                 due(&mut last.controls, CONTROLS_EVERY, now),
                 page == Some(Page::Network) && due(&mut last.network, NETWORK_EVERY, now),
                 due(&mut last.media, MEDIA_EVERY, now),
+                due(&mut last.bluetooth, BLUETOOTH_EVERY, now),
             )
         };
         if controls {
@@ -716,6 +729,19 @@ impl Plugin {
         if media {
             self.read_media();
         }
+        if bluetooth {
+            self.read_bluetooth(true);
+        }
+    }
+
+    /// Reads BlueZ for the tile and the page.
+    fn read_bluetooth(&self, keep_busy: bool) {
+        work::read_bluetooth(&self.tx, self.bluetooth.borrow().clone(), keep_busy);
+    }
+
+    /// Puts `read` in place of the system's BlueZ. For tests.
+    pub fn use_bluetooth(&self, read: work::BluetoothRead) {
+        *self.bluetooth.borrow_mut() = read;
     }
 
     fn fade_to(&self, opacity: f64, seconds: f64, curve: Curve) {
@@ -865,7 +891,7 @@ impl Actions for Plugin {
                 work::read_network(&tx);
             }
             Some(Page::Bluetooth) => {
-                work::read_bluetooth(&tx);
+                self.read_bluetooth(false);
                 if let Some(me) = self.me.borrow().upgrade() {
                     // The scan starts once the adapter state is known.
                     let weak = Rc::downgrade(&me);

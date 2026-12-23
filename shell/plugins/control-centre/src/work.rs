@@ -317,11 +317,27 @@ pub fn change_connection(tx: &Tx, uuid: String, up: bool) {
     });
 }
 
-/// Reads Bluetooth.
-pub fn read_bluetooth(tx: &Tx) {
-    spawn(tx, |tx| {
-        let state = BlueZ::system().and_then(|bluez| bluez.state());
+/// What reads BlueZ: the system's, or a stand-in in a test.
+pub type BluetoothRead =
+    Arc<dyn Fn() -> bingux_system::Result<bingux_system::bluetooth::State> + Send + Sync>;
+
+/// The reader of the system's BlueZ.
+pub fn system_bluetooth() -> BluetoothRead {
+    Arc::new(|| BlueZ::system().and_then(|bluez| bluez.state()))
+}
+
+/// Reads Bluetooth. `keep_busy` keeps the mark of a device a write is still working on (a periodic read must not clear it; the
+/// read that ends a write does).
+pub fn read_bluetooth(tx: &Tx, read: BluetoothRead, keep_busy: bool) {
+    spawn(tx, move |tx| {
+        let state = read();
         send(tx, move |data| {
+            let busy: Vec<_> = data
+                .bluetooth
+                .devices
+                .iter()
+                .filter_map(|device| Some((device.mac.clone(), device.busy?)))
+                .collect();
             data.bluetooth = match state {
                 Ok(state) => Bluetooth {
                     adapter: state.adapter.is_some(),
@@ -337,7 +353,13 @@ pub fn read_bluetooth(tx: &Tx) {
                         .devices
                         .into_iter()
                         .map(|device| BtDevice {
-                            busy: None,
+                            busy: keep_busy
+                                .then(|| {
+                                    busy.iter()
+                                        .find(|(mac, _)| *mac == device.mac)
+                                        .map(|(_, busy)| *busy)
+                                })
+                                .flatten(),
                             mac: device.mac,
                             name: device.name,
                             icon: device.icon,
@@ -361,7 +383,7 @@ pub fn bluetooth_write(
         if let Ok(bluez) = BlueZ::system() {
             let _ = job(&bluez);
         }
-        read_bluetooth(tx);
+        read_bluetooth(tx, system_bluetooth(), false);
     });
 }
 

@@ -262,3 +262,57 @@ fn a_refused_session_request_brings_the_screen_back_and_says_so() {
     assert_eq!(said, "Could not complete this request. Try again.");
     assert!(!hub.model.view.peek().session.busy);
 }
+
+/// Runs what the plugin's workers have posted until `done` holds, for at most five seconds.
+fn deliver_until(plugin: &Plugin, mut done: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        plugin.deliver();
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn the_bluetooth_tile_follows_an_adapter_that_appears_after_the_card_opened() {
+    use bingux_system::bluetooth::{Adapter, State};
+    use std::sync::{Arc, Mutex};
+
+    let (mut rig, plugin, hub) = setup(&one_output());
+    let state = Arc::new(Mutex::new(State {
+        adapter: None,
+        blocked: None,
+        devices: Vec::new(),
+    }));
+    let seen = Arc::clone(&state);
+    plugin.use_bluetooth(Arc::new(move || {
+        Ok(seen.lock().expect("the fake adapter").clone())
+    }));
+    plugin.open_on(OUTPUT, None);
+    rig.turn();
+    plugin.deliver();
+    assert!(
+        !hub.model.data.peek().bluetooth.adapter,
+        "there is no adapter when the card opens"
+    );
+    // The adapter turns up while the card is open, with nothing opening the Bluetooth page.
+    state.lock().expect("the fake adapter").adapter = Some(Adapter {
+        powered: true,
+        discoverable: false,
+        discovering: false,
+        alias: "test".to_owned(),
+    });
+    plugin.poll_at(Instant::now() + Duration::from_secs(10));
+    assert!(
+        deliver_until(&plugin, || hub.model.data.peek().bluetooth.adapter),
+        "the card read Bluetooth again by itself"
+    );
+    assert!(
+        hub.model.data.peek().bluetooth.powered,
+        "and the tile shows it on"
+    );
+    assert_eq!(hub.model.view.peek().page, None);
+}
