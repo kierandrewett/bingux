@@ -1,12 +1,13 @@
-"""Public command routing and safe IPC failure behaviour."""
+"""Public command routing onto Gnoblin plugin exports, and what binguxctl refuses before it calls anything."""
 
 import contextlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
-from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location(
     "binguxctl", Path(__file__).resolve().parents[1] / "tools/binguxctl/binguxctl.py"
@@ -14,159 +15,355 @@ spec = importlib.util.spec_from_file_location(
 ctl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ctl)
 
+EXPORTS = """running
+exports: {names}
+"""
 
-class ControlCommands(unittest.TestCase):
-    def test_popouts_share_one_process(self):
-        for target, filename in (
-            ("search", "PopoutsShell.qml"),
-            ("switcher", "PopoutsShell.qml"),
-            ("capture", "PopoutsShell.qml"),
-            ("emoji", "PopoutsShell.qml"),
-        ):
-            for words, path in (
-                (["--path", "/desktop/shell.qml"], "/desktop/" + filename),
-                (["--config", "custom"], "/configs/quickshell/custom/" + filename),
-            ):
-                with (
-                    patch.dict(ctl.os.environ, {"XDG_CONFIG_HOME": "/configs"}, clear=True),
-                    patch.object(ctl, "execute", return_value=0) as execute,
-                ):
-                    self.assertEqual(ctl.main(["--quickshell", "qs", *words, target, "status"]), 0)
-                    self.assertEqual(
-                        execute.call_args.args[0], ["qs", "ipc", "--path", path, "call", "--", target, "status"]
-                    )
-        self.assertEqual(self.route(["search", "toggle"]), ["call", "--", "search", "toggle"])
-        with (
-            patch.dict(ctl.os.environ, {"XDG_CONFIG_HOME": "/configs"}, clear=True),
-            patch.object(ctl, "execute", return_value=0) as execute,
-        ):
-            self.assertEqual(
-                ctl.main(
-                    ["--quickshell", "qs", "--path", "/desktop/shell.qml", "ipc", "shortcuts", "requestResult", "a1"]
-                ),
-                0,
-            )
-            self.assertEqual(
-                execute.call_args.args[0],
-                ["qs", "ipc", "--path", "/desktop/PopoutsShell.qml", "call", "--", "shortcuts", "requestResult", "a1"],
-            )
 
-    def route(self, words):
-        cli = ctl.parser()
-        return ctl.invocation(cli.parse_args(words), cli)
+class FakeGnoblinctl:
+    """A `gnoblinctl` that lists some exports, answers calls from a table, and records every command line."""
 
-    def test_capture_show_is_idempotent_and_toggle_is_explicit(self):
-        self.assertEqual(self.route(["capture"]), ["call", "--", "capture", "show", "", ""])
-        self.assertEqual(
-            self.route(["capture", "open", "--mode", "recording", "--target", "screen"]),
-            ["call", "--", "capture", "show", "recording", "screen"],
-        )
-        self.assertEqual(self.route(["capture", "toggle"]), ["call", "--", "capture", "open"])
+    def __init__(self, answers=None, exports=None, failing=()):
+        self.answers = answers or {}
+        self.exports = exports if exports is not None else list(self.answers)
+        self.failing = set(failing)
+        self.lines = []
 
-    def test_capture_request_routes_to_shell_methods(self):
-        self.assertEqual(
-            self.route(["capture", "request", "photo-1", "--interactive"]),
-            ["call", "--", "capture", "requestInteractive", "photo-1", "screenshot"],
+    def __call__(self, argv, **_):
+        words = argv[1:]
+        self.lines.append(words)
+        if words[:3] == ["--json", "plugin", "list"]:
+            rows = [
+                {
+                    "name": "all",
+                    "state": "running",
+                    "status": "generation 1\nexports: " + ", ".join(self.exports) + "\n",
+                }
+            ]
+            return subprocess.CompletedProcess(argv, 0, json.dumps(rows), "")
+        if words[:3] == ["--json", "plugin", "call"]:
+            name, arguments = words[4], words[5:]
+            if name in self.failing:
+                return subprocess.CompletedProcess(
+                    argv, 1, json.dumps({"error": {"code": "x", "message": "it broke"}}), ""
+                )
+            answer = self.answers[name]
+            answer = answer(arguments) if callable(answer) else answer
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"name": name, "answer": answer}), "")
+        return subprocess.CompletedProcess(argv, 0, self.answers.get(" ".join(words), ""), "")
+
+    def calls(self):
+        """The export calls made, as `(name, arguments)`."""
+        return [(words[4], words[5:]) for words in self.lines if words[:3] == ["--json", "plugin", "call"]]
+
+
+def run(words, fake):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            status = ctl.main(words, session=ctl.Session("gnoblinctl", run=fake))
+        except SystemExit as error:
+            status = error.code
+    return status, out.getvalue(), err.getvalue()
+
+
+class Routing(unittest.TestCase):
+    def test_panels_open_and_close_by_the_state_the_export_reports(self):
+        fake = FakeGnoblinctl(
+            {
+                "search::status": '{"open":false}',
+                "search::open": "ok",
+                "search::close": "ok",
+                "top-bar::panel": '{"ok":true,"open":true}',
+                "notifications::history": '{"count":0,"open":false,"doNotDisturb":false}',
+            }
         )
-        self.assertEqual(
-            self.route(["capture", "request", "photo-1", "--desktop", "--mode", "screenshot"]),
-            ["call", "--", "capture", "requestDesktop", "photo-1"],
+        self.assertEqual(run(["search", "toggle"], fake)[:2], (0, '{"ok":true,"open":true}\n'))
+        self.assertEqual(fake.calls()[-1], ("search::open", []))
+        self.assertEqual(run(["search", "status"], fake)[:2], (0, '{"open":false}\n'))
+        self.assertEqual(run(["search", "close"], fake)[:2], (0, '{"ok":true,"open":false}\n'))
+        fake = FakeGnoblinctl(
+            {
+                "top-bar::panel": lambda arguments: (
+                    '{"open":false}' if arguments[1] == "status" else '{"ok":true,"open":true}'
+                )
+            }
         )
-        self.assertEqual(
-            self.route(["capture", "result", "photo-1"]), ["call", "--", "capture", "requestResult", "photo-1"]
+        self.assertEqual(run(["metrics", "open"], fake)[:2], (0, '{"ok":true,"open":true}\n'))
+        self.assertEqual(fake.calls()[-1], ("top-bar::panel", ["metrics", "open"]))
+        fake = FakeGnoblinctl({"top-bar::panel": '{"ok":false,"error":"The metrics panel could not be opened here"}'})
+        status, out, _ = run(["metrics", "open"], fake)
+        self.assertEqual(status, 1)
+        self.assertIn("could not be opened", out)
+
+    def test_search_status_prints_what_the_export_answers_with_the_query(self):
+        fake = FakeGnoblinctl({"search::status": '{"open":true,"query":"mail"}'})
+        self.assertEqual(run(["search", "status"], fake)[:2], (0, '{"open":true,"query":"mail"}\n'))
+
+    def test_search_query_is_one_text_argument_and_a_number_goes_as_typed(self):
+        fake = FakeGnoblinctl({"search::query": "ok"})
+        text = 'notes; $(touch /tmp/never) "quoted"'
+        self.assertEqual(run(["search", "query", text], fake)[0], 0)
+        self.assertEqual(fake.calls()[-1], ("search::query", [text]))
+        run(["search", "query", "2024"], fake)
+        self.assertEqual(fake.calls()[-1], ("search::query", ["2024"]), "the export reads a number as its digits")
+
+    def test_the_sidebar_is_its_exports(self):
+        fake = FakeGnoblinctl(
+            {
+                "sidebar::open": "ok",
+                "sidebar::hide": "ok",
+                "sidebar::select": "ok",
+                "sidebar::edge": "ok",
+                "sidebar::popout": "the sidebar does not pop out into a window",
+                "sidebar::status": '{"open":true}',
+            }
         )
-        self.assertEqual(
-            self.route(["capture", "cancel-request", "photo-1"]), ["call", "--", "capture", "cancelRequest", "photo-1"]
-        )
+        self.assertEqual(run(["sidebar", "open"], fake)[:2], (0, ""))
+        run(["sidebar", "close"], fake)
+        self.assertEqual(fake.calls()[-1], ("sidebar::hide", []))
+        run(["sidebar", "select", "notes"], fake)
+        self.assertEqual(fake.calls()[-1], ("sidebar::select", ["notes"]))
+        run(["sidebar", "edge", "right"], fake)
+        self.assertEqual(fake.calls()[-1], ("sidebar::edge", ["right"]))
+        self.assertEqual(run(["sidebar", "status"], fake)[:2], (0, '{"open":true}\n'))
+        status, _, err = run(["sidebar", "popout"], fake)
+        self.assertEqual(status, 1)
+        self.assertIn("does not pop out", err)
 
     def test_identify_sends_ordered_connectors_and_hide(self):
-        self.assertEqual(
-            self.route(["identify", "show", "DP-1", "HDMI-A-1"]),
-            ["call", "--", "identify", "show", '["DP-1", "HDMI-A-1"]'],
+        fake = FakeGnoblinctl(
+            {
+                "window-tools::identify": '{"ok":true,"labelled":["DP-1","HDMI-A-1"]}',
+                "window-tools::identify-hide": '{"ok":true}',
+            }
         )
-        self.assertEqual(self.route(["identify", "hide"]), ["call", "--", "identify", "hide"])
+        self.assertEqual(run(["identify", "show", "DP-1", "HDMI-A-1"], fake)[0], 0)
+        self.assertEqual(fake.calls()[-1], ("window-tools::identify", ['["DP-1", "HDMI-A-1"]']))
+        self.assertEqual(run(["identify", "hide"], fake)[:2], (0, '{"ok":true}\n'))
         for words in (
             ["identify", "show"],
             ["identify", "show", "DP-1", "DP-1"],
             ["identify", "show", "bad name"],
             ["identify", "show", *[f"O-{number}" for number in range(17)]],
         ):
-            with self.subTest(words=words), self.assertRaises(SystemExit):
-                with contextlib.redirect_stderr(io.StringIO()):
-                    self.route(words)
-
-    def test_text_stays_one_argument_without_shell_interpretation(self):
-        text = 'notes; $(touch /tmp/never) "quoted"'
-        self.assertEqual(self.route(["search", "query", text]), ["call", "--", "search", "query", text])
-        self.assertEqual(self.route(["ipc", "example", "method", text]), ["call", "--", "example", "method", text])
-
-    def test_extended_commands_target_the_shared_actions(self):
-        self.assertEqual(
-            self.route(["audio", "mute", "--input"]), ["call", "--", "actions", "audio", "mute", "true", "0"]
-        )
-        self.assertEqual(
-            self.route(["media", "seek", "30", "--player", "org.mpris.MediaPlayer2.test"]),
-            ["call", "--", "actions", "media", "seek", "org.mpris.MediaPlayer2.test", "30.0"],
-        )
-        self.assertEqual(
-            self.route(["notifications", "invoke", "session:3", "open"]),
-            ["call", "--", "actions", "notification", "invoke", "session:3", "open"],
-        )
-        self.assertEqual(
-            self.route(["windows", "close", "instance:2"]), ["call", "--", "actions", "window", "close", "instance:2"]
-        )
-        self.assertEqual(
-            self.route(["dock", "move", "app", "2"]), ["call", "--", "actions", "dock", "move", "app", "2"]
-        )
-
-    def test_desktop_controls(self):
-        cases = [
-            (["apps", "list", "Text Editor"], ["app", "list", "", "Text Editor"]),
-            (["apps", "launch", "org.test.App", "--new-window"], ["app", "new-window", "org.test.App", ""]),
-            (["keyboard", "select", "xkb", "gb+extd"], ["keyboard", "select", "xkb", "gb+extd"]),
-            (["keyboard", "list"], ["keyboard", "list", "", ""]),
-            (["controls", "hide", "dnd"], ["control", "hide", "dnd"]),
-            (["vpn", "connect", "nm:connection"], ["vpn", "connect", "nm:connection"]),
-            (["controls", "page", "audio", "--input"], ["page", "audio", "true"]),
-            (["audio", "devices"], ["device", "list", "false", ""]),
-            (["audio", "select", "alsa.device", "--input"], ["device", "select", "true", "alsa.device"]),
-            (["audio", "volume", "30"], ["audio", "volume", "false", "30.0"]),
-            (["bluetooth", "scan", "on"], ["bluetooth", "scan", "on"]),
-            (["bluetooth", "connect", "AA:BB:CC:DD:EE:FF"], ["bluetooth", "connect", "AA:BB:CC:DD:EE:FF"]),
-            (
-                ["network", "connect", "00000000-1111-2222-3333-444444444444"],
-                ["network", "connect", "00000000-1111-2222-3333-444444444444"],
-            ),
-            (["power", "set", "balanced"], ["service", "power", "set", "balanced"]),
-            (["night-light", "off"], ["service", "night-light", "off", ""]),
-            (["awake", "toggle"], ["service", "awake", "toggle", ""]),
-        ]
-        for words, call in cases:
             with self.subTest(words=words):
-                self.assertEqual(self.route(words), ["call", "--", "actions", *call])
+                self.assertEqual(run(words, fake)[0], 2)
 
-    def test_network_refresh_waits_for_data_and_reports_failure(self):
-        query = Mock(side_effect=[{"pending": True}, {"busy": True}, {"busy": False, "ready": True, "connections": []}])
-        state = ctl.refresh_network(["qs", "ipc"], query=query, sleep=Mock())
-        self.assertEqual(state["connections"], [])
-        self.assertEqual(query.call_count, 3)
-        query = Mock(side_effect=[{}, {"busy": False, "ready": True, "error": "nmcli failed"}])
-        with self.assertRaisesRegex(RuntimeError, "nmcli failed"):
-            ctl.refresh_network([], query=query)
-        query = Mock(return_value={"busy": True})
-        with self.assertRaisesRegex(RuntimeError, "timed out"):
-            ctl.refresh_network([], query=query, monotonic=Mock(side_effect=[0, 16]))
+    def test_the_introduction_the_settings_app_reopens_is_the_window_tools_export(self):
+        fake = FakeGnoblinctl({"window-tools::intro": '{"open":true}'})
+        self.assertEqual(run(["ipc", "introduction", "show"], fake)[:2], (0, ""))
+        self.assertEqual(fake.calls()[-1], ("window-tools::intro", ["show"]))
+        self.assertEqual(run(["ipc", "introduction", "status"], fake)[1], '{"open":true}\n')
+
+    def test_privacy_status_prints_the_bars_answer(self):
+        fake = FakeGnoblinctl(
+            {
+                "top-bar::privacy": '{"available":true,"microphoneCaptures":false,"cameraInUse":false,"microphoneApps":[]}'
+            }
+        )
+        status, out, _ = run(["privacy", "status"], fake)
+        self.assertEqual((status, json.loads(out)["available"]), (0, True))
+        self.assertEqual(fake.calls()[-1], ("top-bar::privacy", []))
+
+    def test_the_portals_shortcut_requests_are_the_window_tools_export(self):
+        fake = FakeGnoblinctl({"window-tools::shortcuts": '{"ok":true}'})
+        request = '{"mode":"bind","request":{"name":"A","shortcuts":[]}}'
+        self.assertEqual(run(["ipc", "shortcuts", "requestShortcuts", "a1", request], fake)[:2], (0, '{"ok":true}\n'))
+        self.assertEqual(fake.calls()[-1], ("window-tools::shortcuts", ["request", "a1", request]))
+        run(["ipc", "shortcuts", "requestResult", "42"], fake)
+        self.assertEqual(fake.calls()[-1], ("window-tools::shortcuts", ["result", "42"]), "the export reads a number as text")
+        run(["ipc", "shortcuts", "cancelRequest", "a1"], fake)
+        self.assertEqual(fake.calls()[-1], ("window-tools::shortcuts", ["cancel", "a1"]))
+
+    def test_ipc_calls_the_export_it_names(self):
+        fake = FakeGnoblinctl({"osd::show": "ok"})
+        run(["ipc", "osd", "show", "audio-volume-high", "Volume", "0.5"], fake)
+        self.assertEqual(fake.calls()[-1], ("osd::show", ["audio-volume-high", "Volume", "0.5"]))
+
+    def test_dnd_reports_and_sets_through_the_notifications_export(self):
+        fake = FakeGnoblinctl(
+            {
+                "notifications::dnd": lambda arguments: json.dumps(
+                    {"count": 0, "open": False, "doNotDisturb": arguments[0] != "off"}
+                )
+            }
+        )
+        self.assertEqual(run(["dnd", "status"], fake)[1], '{"enabled":true}\n')
+        self.assertEqual(run(["dnd", "off"], fake)[1], '{"ok":true,"requested":false}\n')
+
+    def test_notifications_use_the_history_exports(self):
+        listing = '{"notifications":[{"id":3,"app":"Mail","summary":"s","body":"b","actions":[]}]}'
+        fake = FakeGnoblinctl(
+            {
+                "notifications::list": listing,
+                "notifications::clear": '{"count":0,"open":false,"doNotDisturb":false}',
+                "bingux.notifications.dismiss": "ok",
+                "bingux.notifications.invoke": lambda arguments: (
+                    "ok" if arguments == ["3", "reply"] else "card 3 cannot do open"
+                ),
+            }
+        )
+        self.assertEqual(run(["notifications", "list"], fake)[1], listing + "\n")
+        self.assertEqual(run(["notifications", "clear"], fake)[1], '{"ok":true}\n')
+        self.assertEqual(run(["notifications", "dismiss", "3"], fake)[1], '{"ok":true}\n')
+        self.assertEqual(fake.calls()[-1], ("bingux.notifications.dismiss", ["3"]))
+        self.assertEqual(run(["notifications", "invoke", "3", "reply"], fake)[1], '{"ok":true}\n')
+        status, out, _ = run(["notifications", "invoke", "3", "open"], fake)
+        self.assertEqual((status, json.loads(out)["ok"]), (1, False))
+
+    def test_dock_commands_are_the_docks_exports(self):
+        fake = FakeGnoblinctl(
+            {
+                name: '{"ok":true}'
+                for name in ("dock::pin", "dock::unpin", "dock::move", "dock::launch", "dock::activate")
+            }
+            | {"dock::list": '{"apps":[]}'}
+        )
+        self.assertEqual(run(["dock", "list"], fake)[1], '{"apps":[]}\n')
+        run(["dock", "move", "app", "2"], fake)
+        self.assertEqual(fake.calls()[-1], ("dock::move", ["app", "2"]))
+        run(["dock", "pin", "files"], fake)
+        self.assertEqual(fake.calls()[-1], ("dock::pin", ["files"]))
+
+    def test_a_command_whose_plugin_is_not_running_says_so(self):
+        status, _, err = run(["search", "open"], FakeGnoblinctl({"sidebar::open": "ok"}))
+        self.assertEqual(status, 1)
+        self.assertIn("search::open is not exported", err)
+
+    def test_status_names_every_panel_and_leaves_a_plugin_that_is_off_null(self):
+        fake = FakeGnoblinctl(
+            {
+                "search::status": '{"open":true}',
+                "top-bar::panel": '{"open":false}',
+                "notifications::history": '{"count":2,"open":true,"doNotDisturb":false}',
+                "notifications::dnd": '{"count":2,"open":true,"doNotDisturb":true}',
+                "sidebar::status": '{"open":false}',
+            }
+        )
+        status, out, _ = run(["status"], fake)
+        state = json.loads(out)
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            state,
+            {
+                "search": True,
+                "calendar": False,
+                "controls": None,
+                "metrics": False,
+                "keyboard": False,
+                "notifications": True,
+                "capture": None,
+                "sidebar": False,
+                "doNotDisturb": True,
+            },
+        )
+
+    def test_a_failing_export_prints_what_gnoblinctl_said(self):
+        status, _, err = run(
+            ["switcher", "close"], FakeGnoblinctl({"switcher::close": "true"}, failing=["switcher::close"])
+        )
+        self.assertEqual((status, err), (1, "binguxctl: it broke\n"))
+
+    def test_commands_with_no_plugin_form_name_the_export_they_lack(self):
+        for words, export in (
+            (["network", "list"], "controls::network"),
+            (["bluetooth", "scan", "on"], "controls::bluetooth"),
+            (["power", "set", "balanced"], "controls::power"),
+            (["night-light", "on"], "controls::night_light"),
+            (["awake", "toggle"], "controls::awake"),
+            (["vpn", "list"], "controls::vpn"),
+            (["controls", "list"], "controls::visibility"),
+            (["keyboard", "list"], "top-bar::keyboard"),
+        ):
+            with self.subTest(words=words):
+                status, _, err = run(words, FakeGnoblinctl({}))
+                self.assertEqual(status, 1)
+                self.assertIn(export, err)
+
+    def test_capture_commands_map_to_the_capture_exports(self):
+        names = [
+            "capture::open",
+            "capture::show",
+            "capture::configure",
+            "capture::status",
+            "capture::options",
+            "capture::stop",
+            "capture::close",
+        ]
+        fake = FakeGnoblinctl({name: '{"state":"idle","opened":false}' for name in names})
+        run(["capture"], fake)
+        self.assertEqual(fake.calls()[-1], ("capture::open", []))
+        run(["capture", "open", "--mode", "recording", "--target", "screen"], fake)
+        self.assertEqual(fake.calls()[-1], ("capture::show", ["recording", "screen"]))
+        run(["capture", "open", "--delay", "3", "--no-copy"], fake)
+        self.assertEqual(fake.calls()[-2][0], "capture::configure")
+        self.assertEqual(json.loads(fake.calls()[-2][1][0]), {"delay": 3, "copy": False})
+        self.assertEqual(fake.calls()[-1], ("capture::open", []))
+        run(["capture", "toggle"], fake)
+        self.assertEqual(fake.calls()[-1], ("capture::open", []))
+        run(["capture", "stop"], fake)
+        self.assertEqual(fake.calls()[-1], ("capture::stop", []))
+        status, _, err = run(["capture", "take"], fake)
+        self.assertEqual(status, 1)
+        self.assertIn("capture take is not available", err)
+
+    def test_capture_toggle_does_what_the_shortcut_does(self):
+        def toggled(state):
+            fake = FakeGnoblinctl(
+                {
+                    name: json.dumps(state)
+                    for name in ("capture::status", "capture::open", "capture::close", "capture::stop")
+                }
+            )
+            run(["capture", "toggle"], fake)
+            return fake.calls()[-1][0]
+
+        self.assertEqual(toggled({"state": "recording", "opened": False}), "capture::stop")
+        self.assertEqual(toggled({"state": "countdown", "opened": True}), "capture::stop")
+        self.assertEqual(toggled({"state": "idle", "opened": True}), "capture::close")
+        self.assertEqual(toggled({"state": "idle", "opened": False}), "capture::open")
+
+    def test_capture_requests_are_the_exports_the_portal_reads(self):
+        fake = FakeGnoblinctl(
+            {
+                name: '{"ok":true}'
+                for name in (
+                    "capture::request_interactive",
+                    "capture::request_desktop",
+                    "capture::request_result",
+                    "capture::request_cancel",
+                )
+            }
+        )
+        self.assertEqual(
+            run(["capture", "request", "photo-1", "--interactive", "--mode", "screenshot"], fake)[:2],
+            (0, '{"ok":true}\n'),
+        )
+        self.assertEqual(fake.calls()[-1], ("capture::request_interactive", ["photo-1"]))
+        run(["capture", "request", "photo-2", "--desktop"], fake)
+        self.assertEqual(fake.calls()[-1], ("capture::request_desktop", ["photo-2"]))
+        run(["capture", "result", "photo-1"], fake)
+        self.assertEqual(fake.calls()[-1], ("capture::request_result", ["photo-1"]))
+        run(["capture", "cancel-request", "photo-1"], fake)
+        self.assertEqual(fake.calls()[-1], ("capture::request_cancel", ["photo-1"]))
+        refused = FakeGnoblinctl(
+            {"capture::request_desktop": '{"ok":false,"error":"A capture is already in progress"}'}
+        )
+        status, out, _ = run(["capture", "request", "photo-3", "--desktop"], refused)
+        self.assertEqual((status, json.loads(out)["error"]), (1, "A capture is already in progress"))
 
     def test_capture_options_preserve_false_and_zero(self):
-        import json
-
-        call = self.route(["capture", "configure", "--no-copy", "--delay", "0", "--region", "0", "0", "20", "30"])
-        self.assertEqual(call[:4], ["call", "--", "capture", "configure"])
-        self.assertEqual(
-            json.loads(call[4]), {"copy": False, "delay": 0, "region": {"x": 0, "y": 0, "width": 20, "height": 30}}
+        options = ctl.capture_options(
+            ctl.parser().parse_args(
+                ["capture", "configure", "--no-copy", "--delay", "0", "--region", "0", "0", "20", "30"]
+            ),
+            ctl.parser(),
         )
+        self.assertEqual(options, {"copy": False, "delay": 0, "region": {"x": 0, "y": 0, "width": 20, "height": 30}})
 
-    def test_invalid_options_fail_before_ipc(self):
+    def test_invalid_options_fail_before_any_call(self):
+        fake = FakeGnoblinctl({})
         for words in (
             ["capture", "take", "--mode", "recording"],
             ["sidebar", "edge", "bottom"],
@@ -184,7 +381,6 @@ class ControlCommands(unittest.TestCase):
             ["controls", "open", "audio"],
             ["controls", "page", "network", "--input"],
             ["audio", "select"],
-            ["audio", "devices", "bad"],
             ["audio", "volume", "bad"],
             ["bluetooth", "scan", "toggle"],
             ["bluetooth", "connect", "other"],
@@ -208,38 +404,77 @@ class ControlCommands(unittest.TestCase):
             ["capture", "cancel-request", "photo-1", "--desktop"],
             ["capture", "open", "photo-1"],
         ):
-            with self.subTest(words=words), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                self.route(words)
+            with self.subTest(words=words):
+                self.assertEqual(run(words, fake)[0], 2)
+        self.assertEqual(fake.calls(), [])
 
-    def test_explicit_not_ready_can_retry(self):
-        run = Mock(
-            side_effect=[
-                subprocess.CompletedProcess([], 0, "Not ready to accept queries yet.\n", ""),
-                subprocess.CompletedProcess([], 0, '{"ok":true}\n', ""),
-            ]
+
+class Arguments(unittest.TestCase):
+    def test_exports_are_read_from_each_running_plugins_status(self):
+        rows = [
+            {"name": "a", "state": "running", "status": "generation 1\nexports: a::x, a::y (dormant)\n"},
+            {"name": "b", "state": "failed", "status": "exports: b::x\n"},
+            {"name": "c", "state": "running", "status": "no exports here"},
+        ]
+
+        def fake(argv, **_):
+            return subprocess.CompletedProcess(argv, 0, json.dumps(rows), "")
+
+        self.assertEqual(ctl.Session("gnoblinctl", run=fake).exports(), {"a::x", "a::y"})
+
+    def test_gnoblinctl_not_found_and_timeouts_are_failures(self):
+        def missing(argv, **_):
+            raise FileNotFoundError(2, "No such file or directory")
+
+        status, _, err = run(["reload"], missing)
+        self.assertEqual(status, 1)
+        self.assertIn("cannot run gnoblinctl", err)
+
+        def slow(argv, **_):
+            raise subprocess.TimeoutExpired(argv, 10)
+
+        status, _, err = run(["reload"], slow)
+        self.assertEqual(status, 1)
+        self.assertIn("timed out", err)
+
+
+class Applications(unittest.TestCase):
+    def entry(self, directory, name, text):
+        (directory / name).write_text("[Desktop Entry]\nType=Application\n" + text)
+
+    def test_the_list_is_what_a_menu_shows_with_the_users_file_first(self):
+        with tempfile.TemporaryDirectory() as root:
+            user, system = Path(root, "user"), Path(root, "system")
+            user.mkdir()
+            system.mkdir()
+            self.entry(system, "org.example.Edit.desktop", "Name=Edit\nGenericName=Text Editor\nExec=edit\nIcon=edit\n")
+            self.entry(system, "hidden.desktop", "Name=Hidden\nNoDisplay=true\nExec=x\n")
+            self.entry(system, "other.desktop", "Name=Other\nOnlyShowIn=KDE;\nExec=x\n")
+            self.entry(system, "term.desktop", "Name=Zed\nTerminal=true\nExec=x\n")
+            self.entry(system, "needs.desktop", "Name=Needs\nTryExec=/no/such/program\nExec=x\n")
+            self.entry(user, "term.desktop", "Name=Alpha\nTerminal=true\nExec=x\n")
+            found = ctl.installed_applications([user, system], "Gnoblin")
+            self.assertEqual(sorted(app["id"] for app in found), ["org.example.Edit.desktop", "term.desktop"])
+            self.assertEqual(next(app["name"] for app in found if app["id"] == "term.desktop"), "Alpha")
+            edit = next(app for app in found if app["id"] == "org.example.Edit.desktop")
+            self.assertEqual((edit["genericName"], edit["icon"], edit["terminal"]), ("Text Editor", "edit", False))
+
+
+class Settings(unittest.TestCase):
+    def test_settings_addresses_name_a_panel(self):
+        self.assertEqual(ctl.settings_address_panel("wifi/saved"), "wifi")
+        self.assertEqual(ctl.settings_address_panel("bingux-settings://display/0"), "display")
+        self.assertIsNone(ctl.settings_address_panel("other://display/0"))
+        self.assertIsNone(ctl.settings_address_panel("nothing"))
+
+    def test_settings_starts_the_app_detached(self):
+        started = []
+        cli = ctl.parser()
+        self.assertEqual(
+            ctl.open_settings("sound", cli, spawn=lambda command, **options: started.append((command, options))), 0
         )
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(ctl.execute(["qs"], run, Mock()), 0)
-        self.assertEqual(run.call_count, 2)
-
-    def test_unknown_outcome_is_never_repeated(self):
-        for failure in (subprocess.TimeoutExpired("qs", 4), OSError("disconnected")):
-            run = Mock(side_effect=failure)
-            with self.assertRaises(type(failure)):
-                ctl.execute(["qs"], run, Mock())
-            self.assertEqual(run.call_count, 1)
-
-    def test_missing_method_and_rejected_action_are_errors(self):
-        for output in (
-            "No running instances for /missing/shell.qml",
-            "Function not found.",
-            " ERROR quickshell.ipc: Error occurred while waiting for response.",
-            '{"ok":false,"error":"Capture already running"}',
-        ):
-            run = Mock(return_value=subprocess.CompletedProcess([], 0, output, ""))
-            with self.assertRaises(RuntimeError):
-                ctl.execute(["qs"], run, Mock())
-            self.assertEqual(run.call_count, 1)
+        self.assertEqual(started[0][0][1:], ["sound"])
+        self.assertTrue(started[0][1]["start_new_session"])
 
 
 if __name__ == "__main__":

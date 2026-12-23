@@ -59,6 +59,25 @@ pub fn count_of(args: &[Val]) -> Option<i64> {
     }
 }
 
+/// The panels the bar owns and `top-bar::panel` reaches: what a script can open without a pointer.
+pub const OWN_PANELS: [&str; 3] = ["calendar", "metrics", "keyboard"];
+
+/// The state `top-bar::panel PANEL ACTION` asks for, given whether the panel is `open`: `Some(true)` is open, `Some(false)` is closed and
+/// `None` is only a look (`status`). The words are the QML's `shell.panel` (`open`, `close`, `toggle`, `status`).
+///
+/// # Errors
+///
+/// The action is not one of the four.
+pub fn wanted(action: &str, open: bool) -> Result<Option<bool>, String> {
+    match action {
+        "open" => Ok(Some(true)),
+        "close" => Ok(Some(false)),
+        "toggle" | "" => Ok(Some(!open)),
+        "status" => Ok(None),
+        other => Err(format!("Unknown panel action: {other}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +108,20 @@ mod tests {
         assert_eq!(count_of(&[Val::Uint(4)]), Some(4));
         assert_eq!(count_of(&[Val::Text("4".into())]), None);
         assert_eq!(count_of(&[]), None);
+    }
+
+    #[test]
+    fn a_panel_action_names_the_state_it_wants() {
+        assert_eq!(wanted("open", true), Ok(Some(true)));
+        assert_eq!(wanted("open", false), Ok(Some(true)));
+        assert_eq!(wanted("close", true), Ok(Some(false)));
+        assert_eq!(wanted("toggle", true), Ok(Some(false)));
+        assert_eq!(wanted("toggle", false), Ok(Some(true)));
+        assert_eq!(wanted("", false), Ok(Some(true)));
+        assert_eq!(wanted("status", true), Ok(None));
+        assert_eq!(
+            wanted("jump", true),
+            Err("Unknown panel action: jump".to_owned())
+        );
     }
 }

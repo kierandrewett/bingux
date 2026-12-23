@@ -266,6 +266,11 @@ impl Core {
         self.model.is_open()
     }
 
+    /// The text in the search field.
+    pub fn query(&self) -> &str {
+        self.model.text()
+    }
+
     pub fn popup(&self) -> Option<PopupId> {
         self.popup
     }

@@ -38,11 +38,11 @@ Quickshell is pre-1.0. Bingux source must target the pinned 0.2.1 release line. 
 Gnoblin config.kdl shortcut
           |
           v
-binguxctl -> Quickshell IPC -> Bingux popup
-                                 |
-                          search-v1.sock
-                                 |
-                          bingux-searchd
+binguxctl -> gnoblinctl plugin call -> search plugin
+                                          |
+                                   search-v1.sock
+                                          |
+                                   bingux-searchd
 ```
 
 Search, emoji, capture and the window switcher receive shortcuts over persistent compositor connections. Bare Super toggles search on release without another key or pointer action. Keep duplicate command bindings out of `config.kdl`. `bingux-statusd` publishes system metrics and the lock screen's volume card through its local sockets, and starts the lock client when the session object asks for a lock; what it takes from Gnoblin is in the table of `services/statusd/README.md`. The QML process does not parse compositor messages or start long-lived daemon monitors. It connects to local Unix sockets and renders typed records from the daemons. `SystemIndicators` also runs a bounded `nmcli` probe to identify the current NetworkManager connection type; the probe is killed after two seconds and is retried every five seconds.

@@ -297,7 +297,7 @@ fn wire(g: &Gnoblin) -> gnoblin::Result<()> {
         })?;
     }
     host.export("search::query", move |args| {
-        let query = text(args, 0).unwrap_or_default().to_owned();
+        let query = bingux_shell_host::args::text_or_empty(args, 0);
         if let Some(search) = active() {
             search.open(None);
             if let Ok(mut core) = search.core().try_borrow_mut() {
@@ -305,6 +305,17 @@ fn wire(g: &Gnoblin) -> gnoblin::Result<()> {
             }
         }
         Ok(Val::Text("ok".to_owned()))
+    })?;
+    host.export("search::status", move |_| {
+        let answer = match active() {
+            Some(search) => search.core().try_borrow().map_or_else(
+                // The core is held by a turn of the card at this moment: a card that is in a turn is open.
+                |_| serde_json::json!({ "open": true }),
+                |core| serde_json::json!({ "open": core.is_open(), "query": core.query() }),
+            ),
+            None => serde_json::json!({ "open": false }),
+        };
+        Ok(Val::Text(answer.to_string()))
     })?;
     Ok(())
 }

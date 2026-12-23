@@ -413,14 +413,9 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         installed.append(Path("bin") / name)
     common = "#!/bin/sh\nset -eu\n"
     common += "export BINGUX_PYTHON=${BINGUX_PYTHON:-" + shlex.quote(str(Path(sys.executable))) + "}\n"
-    common += "export BINGUX_QUICKSHELL=${BINGUX_QUICKSHELL:-" + shlex.quote(str(prefix / "bin/bingux-shell")) + "}\n"
     wrappers = {
-        # binguxctl addresses the running shell's IPC by its QML path, which
-        # for an archive install is the unpacked cache directory.
-        "binguxctl": 'export BINGUX_CONFIG_PATH="${BINGUX_CONFIG_PATH:-$("$BINGUX_QUICKSHELL" --shell-dir)}"\n'
-        + 'exec "$BINGUX_PYTHON" '
-        + shlex.quote(str(prefix / "libexec/bingux/binguxctl.py"))
-        + ' "$@"\n',
+        # binguxctl speaks to the running session through gnoblinctl, which finds the session by its own environment.
+        "binguxctl": 'exec "$BINGUX_PYTHON" ' + shlex.quote(str(prefix / "libexec/bingux/binguxctl.py")) + ' "$@"\n',
     }
     if managed:
         wrappers["bingux-uninstall"] = (

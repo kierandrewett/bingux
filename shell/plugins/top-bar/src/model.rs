@@ -207,6 +207,23 @@ pub struct Privacy {
     pub microphone_apps: Vec<CaptureApp>,
 }
 
+impl Privacy {
+    /// What `top-bar::privacy` answers: whether the service answers, whether a microphone or a camera is in use, and the
+    /// applications that record from a microphone.
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({
+            "available": self.available,
+            "microphoneCaptures": self.microphone,
+            "cameraInUse": self.camera,
+            "microphoneApps": self
+                .microphone_apps
+                .iter()
+                .map(|app| serde_json::json!({ "name": app.name, "detail": app.detail }))
+                .collect::<Vec<_>>(),
+        })
+    }
+}
+
 /// The keyboard layouts and the one in use.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Keyboard {
@@ -357,5 +374,41 @@ impl Hub {
     /// Asks the shell for a turn: the roots read what was written.
     pub fn wake(&self) {
         self.panes.wake();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_privacy_status_names_the_devices_in_use_and_who_records() {
+        assert_eq!(
+            Privacy::default().status(),
+            serde_json::json!({
+                "available": false,
+                "microphoneCaptures": false,
+                "cameraInUse": false,
+                "microphoneApps": [],
+            })
+        );
+        let busy = Privacy {
+            available: true,
+            microphone: true,
+            camera: false,
+            microphone_apps: vec![CaptureApp {
+                name: "Recorder".to_owned(),
+                icon: "audio-input-microphone".to_owned(),
+                detail: "Built-in microphone".to_owned(),
+            }],
+        };
+        let status = busy.status();
+        assert_eq!(status["available"], true);
+        assert_eq!(status["microphoneCaptures"], true);
+        assert_eq!(status["cameraInUse"], false);
+        assert_eq!(
+            status["microphoneApps"],
+            serde_json::json!([{ "name": "Recorder", "detail": "Built-in microphone" }])
+        );
     }
 }

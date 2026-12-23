@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::process::{Command, Stdio};
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bingux_shell_host::panels::Dismissals;
 use bingux_shell_host::{Caps, Handle, PopupId, Waker};
@@ -20,11 +20,14 @@ use crate::identify::{self, Labels};
 use crate::intro::{self, Decision, Paths};
 use crate::live::Desktop;
 use crate::rows::{self, Action};
+use crate::shortcuts::Requests;
 use crate::unresponsive::{Hung, Queue};
 
 /// How far the move and resize hint is from its output's corner, in logical pixels.
 const HINT_AT: f64 = 20.0;
 
+/// What the shortcut approval dialog says under its title.
+const SHORTCUTS_BODY: &str = "Pressing an allowed shortcut sends it to this application, even when another window has focus.";
 /// What the not-responding dialog says under its title (`NotRespondingDialog.qml:80`).
 const DIALOG_BODY: &str = "You can wait for it to respond, or force it to quit. Unsaved work in this application is lost.";
 
@@ -72,6 +75,8 @@ pub struct Tools {
     hint: RefCell<Option<PopupId>>,
     intro: RefCell<Option<PopupId>>,
     intro_paths: Option<Paths>,
+    shortcuts: RefCell<Requests>,
+    shortcut_dialog: RefCell<Option<PopupId>>,
     settings: String,
 }
 
@@ -108,6 +113,8 @@ impl Tools {
             hint: RefCell::new(None),
             intro: RefCell::new(None),
             intro_paths: Paths::from_env(),
+            shortcuts: RefCell::new(Requests::default()),
+            shortcut_dialog: RefCell::new(None),
             settings: bingux_shell_host::install::program("BINGUX_SETTINGS_BIN", "bingux-settings"),
         })
     }
@@ -137,6 +144,11 @@ impl Tools {
         }
         if *self.intro.borrow() == Some(popup) {
             *self.intro.borrow_mut() = None;
+        }
+        if *self.shortcut_dialog.borrow() == Some(popup) {
+            // The card went without an answer: that is a refusal.
+            *self.shortcut_dialog.borrow_mut() = None;
+            self.shortcuts.borrow_mut().deny(Instant::now());
         }
         if let Some(up) = self.labels_up.borrow_mut().as_mut() {
             up.popups.retain(|label| *label != popup);
@@ -508,5 +520,108 @@ impl Tools {
     /// Whether the introduction is up.
     pub fn intro_open(&self) -> bool {
         self.intro.borrow().is_some()
+    }
+
+    // ---- the approval of global shortcuts --------------------------------------------------------------------------------
+
+    /// `window-tools::shortcuts request ID JSON`: the dialog opens for the request, or the answer says why not.
+    pub fn shortcuts_request(&self, id: &str, raw: &str) -> String {
+        let answer = self.shortcuts.borrow_mut().begin(id, raw, Instant::now());
+        self.sync_shortcut_dialog();
+        answer.to_string()
+    }
+
+    /// `window-tools::shortcuts result ID`.
+    pub fn shortcuts_result(&self, id: &str) -> String {
+        self.shortcuts
+            .borrow_mut()
+            .result(id, Instant::now())
+            .to_string()
+    }
+
+    /// `window-tools::shortcuts cancel ID`: the application that asked went away.
+    pub fn shortcuts_cancel(&self, id: &str) -> String {
+        let answer = self.shortcuts.borrow_mut().cancel(id, Instant::now());
+        self.sync_shortcut_dialog();
+        answer.to_string()
+    }
+
+    /// "Allow".
+    fn allow_shortcuts(&self) {
+        if self.shortcuts.borrow_mut().approve(Instant::now()) {
+            self.sync_shortcut_dialog();
+        }
+    }
+
+    /// "Deny" or Escape.
+    fn deny_shortcuts(&self) {
+        if self.shortcuts.borrow_mut().deny(Instant::now()) {
+            self.sync_shortcut_dialog();
+        }
+    }
+
+    /// Makes the dialog on screen the one the requests say: none, or one for the request that is pending.
+    fn sync_shortcut_dialog(&self) {
+        let pending = self.shortcuts.borrow().active().cloned();
+        let Some(request) = pending else {
+            if let Some(popup) = self.shortcut_dialog.borrow_mut().take() {
+                self.handle.close_popup(popup);
+                self.waker.wake();
+            }
+            return;
+        };
+        if self.shortcut_dialog.borrow().is_some() {
+            return;
+        }
+        let Some(carrier) = self.carriers.borrow().values().next().cloned() else {
+            // No output to show it on: the request is refused rather than left for ever.
+            self.shortcuts.borrow_mut().deny(Instant::now());
+            return;
+        };
+        let tools = self.me();
+        let rows: Vec<(String, String)> = request
+            .shortcuts
+            .iter()
+            .map(|shortcut| {
+                let keys = if shortcut.accelerator.is_empty() {
+                    "No shortcut suggested".to_owned()
+                } else {
+                    shortcut.accelerator.clone()
+                };
+                let text = if shortcut.description.is_empty() {
+                    shortcut.id.clone()
+                } else {
+                    shortcut.description.clone()
+                };
+                (keys, text)
+            })
+            .collect();
+        let (title, approvable) = (request.title(), request.approvable());
+        let popup = cards::open(
+            &self.handle,
+            &(self.caps)(),
+            carrier.output(),
+            Card {
+                kind: Kind::Dialog,
+                place: Place::Middle,
+                name: "bingux-shortcuts",
+            },
+            self.on_card_gone(),
+            move |size| {
+                let (allow, deny, escape) =
+                    (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
+                desk_dialog(title.clone(), SHORTCUTS_BODY)
+                    .width(460.0)
+                    .rows(rows.clone())
+                    .secondary("Deny", move |()| deny.deny_shortcuts())
+                    .primary("Allow", move |()| allow.allow_shortcuts())
+                    .primary_enabled(approvable)
+                    .on_dismiss(move |()| escape.deny_shortcuts())
+                    .on_size(move |measured: (f32, f32)| size(measured))
+                    .into_element()
+            },
+        );
+        *self.shortcut_dialog.borrow_mut() = Some(popup);
+        self.waker.wake();
     }
 }
