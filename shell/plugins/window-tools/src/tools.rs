@@ -196,10 +196,10 @@ impl Tools {
         }
     }
 
-    /// The output holding the global point (`x`, `y`), else the first.
-    fn output_at(&self, x: f64, y: f64) -> Option<Rc<crate::carrier::Shared>> {
-        let carriers = self.carriers.borrow();
-        carriers
+    /// The output holding the global point (`x`, `y`).
+    fn output_holding(&self, x: f64, y: f64) -> Option<Rc<crate::carrier::Shared>> {
+        self.carriers
+            .borrow()
             .values()
             .find(|carrier| {
                 let output = carrier.output();
@@ -208,26 +208,40 @@ impl Tools {
                     && x < output.x + output.width
                     && y < output.y + output.height
             })
-            .or_else(|| carriers.values().next())
             .cloned()
+    }
+
+    /// The output holding the global point (`x`, `y`), else the first.
+    fn output_at(&self, x: f64, y: f64) -> Option<Rc<crate::carrier::Shared>> {
+        self.output_holding(x, y)
+            .or_else(|| self.carriers.borrow().values().next().cloned())
     }
 
     // ---- the window menu ------------------------------------------------------------------------------------------------
 
-    /// The compositor asked for the menu of `window` at the global point (`x`, `y`).
+    /// The compositor asked for the menu of `window` at the global point (`x`, `y`): a point off every output takes the first.
     pub fn open_menu(&self, window: u64, x: f64, y: f64) {
-        let _ = self.show_menu(window, x, y);
+        let carrier = self
+            .output_holding(x, y)
+            .or_else(|| self.carriers.borrow().values().next().cloned());
+        if let Some(carrier) = carrier {
+            let _ = self.show_menu(window, x, y, &carrier);
+        }
     }
 
-    /// Opens the menu of `window` at the global point (`x`, `y`), or says why it cannot (`WindowMenu.openNativeRequest`).
-    fn show_menu(&self, window: u64, x: f64, y: f64) -> Result<(), &'static str> {
+    /// Opens the menu of `window` at the global point (`x`, `y`) on `carrier`, or says why it cannot
+    /// (`WindowMenu.openNativeRequest`).
+    fn show_menu(
+        &self,
+        window: u64,
+        x: f64,
+        y: f64,
+        carrier: &Rc<crate::carrier::Shared>,
+    ) -> Result<(), &'static str> {
         let info = self
             .desktop
             .info(window)
             .ok_or("The requested window no longer exists")?;
-        let carrier = self
-            .output_at(x, y)
-            .ok_or("The requested window-menu screen is no longer available")?;
         let rows = rows::rows(&info.facts, &info.outputs);
         let tools = self.me();
         let output = carrier.output().clone();
@@ -266,7 +280,10 @@ impl Tools {
         else {
             return fail("Invalid window-menu request");
         };
-        match self.show_menu(window, x, y) {
+        let Some(carrier) = self.output_holding(x, y) else {
+            return fail("The requested window-menu screen is no longer available");
+        };
+        match self.show_menu(window, x, y, &carrier) {
             Ok(()) => serde_json::json!({ "ok": true }).to_string(),
             Err(error) => fail(error),
         }
