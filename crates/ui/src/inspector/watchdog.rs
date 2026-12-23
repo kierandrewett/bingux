@@ -235,15 +235,6 @@ fn monitor(tid: c_int, config: &'static Config) {
                         config,
                         &format!("[watchdog] UI thread {kind} {ms} ms in {place} (total)"),
                     );
-                    if let Ok(mut list) = WORST.lock() {
-                        list.push(Stretch {
-                            ms,
-                            kind,
-                            place: place.clone(),
-                        });
-                        list.sort_by(|a, b| b.ms.cmp(&a.ms));
-                        list.truncate(16);
-                    }
                 }
             }
             reported = 0;
