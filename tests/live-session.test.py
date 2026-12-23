@@ -206,7 +206,7 @@ class LiveSessionTest(SessionCase):
         self.assertEqual(self.session.wait(timeout=10), 2)
 
     def test_session_scripts_are_executable(self):
-        for name in ("bingux-live-session", "bingux-live-switch", "bingux-installer-ui"):
+        for name in ("bingux-live-session", "bingux-live-switch"):
             with self.subTest(name=name):
                 self.assertTrue(os.access(SESSION / name, os.X_OK))
 

@@ -125,10 +125,26 @@ These are the differences that are meant. The parity index names them, and each 
 - The picture chosen on the Account page is never sent: the plan has no avatar field (`ST:243-262`). The page says "shown on this
   screen only".
 - The daemon error codes with no title or action in `errorTitle` (`SC:118-137`, `Error:40-49`) fall to "Installation failed" with
-  "Try again": `no_free_space`, `not_gpt`, `cannot_shrink`, `bad_request`, `not_permitted`, `no_install` and
-  `cancel_refused_after_commit`. The plugin lists them in `schema::UNMAPPED_CODES` and does not invent titles for them: they are for
   the owner to name. `payload_failed` keeps saying the disk may be partly written, though the README says a preflight failure writes
-  nothing.
+  the title "Installation failed": `no_free_space`, `not_gpt`, `cannot_shrink`, `bad_request`, `not_permitted`, `no_install` and
+  `cancel_refused_after_commit`. The plugin invents no titles for them: they are for the owner to name. Their action is not the
+  QML's: `no_free_space`, `not_gpt` and `cannot_shrink` are refused before the first write, so the button is "Choose another disk"
+  (a retry of the same plan fails the same way).
+
+## Where the plugin differs from the QML for safety
+
+- Whether the disk was touched comes from the phase the failure arrived in (`validate` and `preflight` write nothing, `install.py`
+  plans the layout inside `preflight`), not from the code: `payload_failed` in `preflight` says "Nothing on the disk was
+  changed". A lost connection or an internal error says neither.
+- Consent is for one plan, not one disk: the switch on the Summary holds only while the plan equals the one it was given for, and a
+  failure spends it. "Try again" goes back to the Summary. The other-system switch is reset when another disk is chosen.
+- Storage and Summary re-check a manual layout (encryption turned on after the layout).
+- A probe that does not parse fails the Disk page with the reason, not an empty machine.
+- The step list has a "Shrinking PARTITION" step for an install alongside (the daemon's sentence is "shrinking PARTITION"; the
+  wording is the owner's to confirm), and an unknown phase leaves earlier steps done.
+- The Wi-Fi password goes to `nmcli --ask` on its standard input. The result of the log save and of `bingux-live-switch` and
+  `systemctl reboot` is shown. A refused Cancel is shown on the progress page.
+- `Europe/Amsterdam` is on the map: `zone1970.tab` folds it into Brussels, so `make-assets.py` adds it from `zone.tab`.
 - A probe without `capabilities` offers only `erase` (`ST:37-43`), where the README says it means all four modes. The real daemon
   always sends them.
 - Language names are the QML's ASCII spellings (`Francais`, `Espanol`, `Portugues`).

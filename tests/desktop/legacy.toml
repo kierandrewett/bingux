@@ -27,7 +27,7 @@ patterns = [
   "tests/pack-shell.test.py", "tests/qmldir-complete.py", "tests/quality-tools.py", "tests/rules-check.test.py",
   "tests/rules-tests.json", "tests/app-env.test.py", "tests/bingux-config.test.py", "tests/binguxctl.test.py",
   "tests/os-icons.test.py", "tests/icon-cache*",
-  "tests/installer-merged-tree.py", "tests/lib/*", "tests/fixtures/*",
+  "tests/lib/*", "tests/fixtures/*",
   "tests/qml/*", "tests/desktop-layout.test.mjs", "tests/control-layout.test.mjs", "tests/popup-placement.test.mjs",
   "tests/snap-layouts.test.cjs", "tests/live-session.test.py", "tests/session-context.test.py",
   "tests/session-start-load.test.py", "tests/private-shell.test.py", "tests/private_shell.py", "tests/shell-notify.test.py",
