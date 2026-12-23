@@ -48,7 +48,7 @@ from .stack import Stack
 TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
 
 # The variables of the run's own environment that reach every session in it.
-RUN_VARIABLES = ("RUST_BACKTRACE", "BINGUX_SHELL_TIMING")
+RUN_VARIABLES = ("RUST_BACKTRACE", "BINGUX_SHELL_TIMING", "BINGUX_SHELL_STALL_MS")
 RENDERERS = ("software", "gles", "vulkan")
 
 
