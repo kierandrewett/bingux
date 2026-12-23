@@ -331,7 +331,7 @@ pub trait Stage {
     fn create_view(&mut self, name: &str) -> Result<Nid>;
     /// Puts `node` under the root above everything of its band.
     fn insert_top(&mut self, node: Nid) -> Result<()>;
-    /// Puts `node` under `parent`, last.
+    /// Puts `node` under `parent`, last. `parent` is a node the host made, or any other node of the tree (a window).
     fn insert_into(&mut self, node: Nid, parent: Nid) -> Result<()>;
     /// Destroys a node and everything beneath it.
     fn destroy(&mut self, node: Nid) -> Result<()>;

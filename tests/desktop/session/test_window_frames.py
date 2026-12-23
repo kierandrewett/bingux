@@ -10,9 +10,9 @@ both renderers (`--renderer software` and `gles`).
 
 Differences from the QML shell and from a bingux-ui window that remain, each with its reason:
 
-* A window that does not have the keyboard is drawn with its title and glyphs in the muted ink. A bingux-ui window's own header
-  does not dim, because the window knows nothing of the focus of the others; the compositor does.
 * The accent does not show in the bar: a header bar has none, so the frame is the same under every accent (tested).
+* The bar is bingux-ui's own header bar in a root of its own, so a press on it goes through that root: a press on a window button
+  takes the window (keyboard and raise) as a press on the bar does, which the bundled plugin's buttons did not.
 """
 
 from __future__ import annotations
@@ -30,9 +30,10 @@ pytestmark = [pytest.mark.needs_gnoblin]
 
 # `Palette::dark().sidebar` and `Palette::light().sidebar` of bingux-ui: the chrome tone a header bar is filled with.
 CHROME = {"prefer-dark": (0x2E, 0x2E, 0x32), "prefer-light": (0xEB, 0xEB, 0xED)}
-# `Paint::Danger` under the pointer: the close button's red.
-BAR = 48
-FRAME = 49
+# The room the bar takes above a window's content: `Dim::TitleBar` (32, the slim header) and the hairline of a `Screen` (1). The plugin states no height;
+# it reads it from the layout of the bar's root and reports it as `chrome`, which the first test holds to this.
+BAR = 32
+FRAME = 33
 REACH = 20
 
 
@@ -54,8 +55,9 @@ def start(request, plugin_stack, artifact_root, binary):
 
     def start(
         *,
-        scheme: str = "prefer-dark",
+        scheme: str | None = "prefer-dark",
         accent: str = "blue",
+        blocks: tuple[Block, ...] = (),
         state: tuple[tuple[str, object], ...] = (),
         rules: tuple[Block, ...] = (),
         reach: int | None = None,
@@ -66,7 +68,7 @@ def start(request, plugin_stack, artifact_root, binary):
         plugins = [Block("window-frames", switch=False), native_plugin("bingux-window-frames", binary, **settings)]
         if state:
             plugins.append(Block("window-state", state))
-        blocks = (Block("window-rules", children=rules),) if rules else ()
+        blocks = (*blocks, *((Block("window-rules", children=rules),) if rules else ()))
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins), blocks=blocks)
         name = f"window-frames-{label or request.node.name}"
         session = Session(
@@ -77,7 +79,12 @@ def start(request, plugin_stack, artifact_root, binary):
             desktop="plugins",
             config=config,
             services=(),
-            env={"BINGUX_COLOR_SCHEME": scheme, "BINGUX_ACCENT": accent, "BINGUX_REDUCED_MOTION": "1", **(env or {})},
+            env={
+                **({"BINGUX_COLOR_SCHEME": scheme} if scheme else {}),
+                "BINGUX_ACCENT": accent,
+                "BINGUX_REDUCED_MOTION": "1",
+                **(env or {}),
+            },
         )
         sessions.append(session)
         session.start()
@@ -96,7 +103,7 @@ def plugin_state(session: Session) -> str | None:
 
 
 def status(session: Session) -> dict:
-    """What the plugin reads back from the tree: every frame's nodes, and what the painter has drawn."""
+    """What the plugin reads back: every frame's bar and handles as the compositor holds them, and its buttons as the bar's layout has them."""
     answer = session.gnoblinctl("--json", "plugin", "call", "window-frames::status").strip()
     value = json.loads(answer)
     if isinstance(value, dict):
@@ -195,20 +202,20 @@ def test_a_terminal_gets_a_bar_three_buttons_and_eight_handles_where_the_plugin_
     client = open_terminal(session, "bar", at=(300, 200))
     window = window_now(session, client)
     frame = frame_of(session, client)
+    assert frame["chrome"] == FRAME, "the room the bar takes is what its root's layout gave the header and its hairline"
     assert frame["bar"]["x"] == 0 and frame["bar"]["y"] == -FRAME and frame["bar"]["height"] == FRAME
     assert frame["bar"]["width"] == 500, "the bar is as wide as the window"
     assert frame["title"] == "bar", "the bar's label is the window's title"
-    labels = [button["label"] for button in frame["buttons"]]
-    assert labels == ["window-minimize-symbolic", "window-maximize-symbolic", "window-close-symbolic"]
+    assert [button["label"] for button in frame["buttons"]] == ["Minimize", "Maximize", "Close"]
     close = frame["buttons"][2]
-    # The close circle ends 8 px from the right edge; its 32 px target is centred on it.
-    assert close["x"] + (close["width"] + 24) / 2 == 500 - 8
-    assert (close["y"], close["width"], close["height"]) == (8, 32, 32)
+    # The close circle ends 8 px from the right edge and is centred on the header.
+    assert close["x"] + close["width"] == 500 - 8
+    assert (close["y"], close["width"], close["height"]) == (4, 24, 24)
     assert len(frame["handles"]) == 8 and all(handle["visible"] for handle in frame["handles"])
     right = frame["handles"][3]
     assert (right["x"], right["y"], right["width"], right["height"]) == (500, -FRAME, REACH, 320 + FRAME)
     # What the layout leaves above the content is the bar and its hairline: the window's content is where we put it, and the
-    # bar is drawn in the 49 px above.
+    # bar is drawn in the 33 px above.
     shot = session.screenshot("framed")
     assert close_to(pixel(shot, window["x"] + 12, window["y"] - FRAME + 20), CHROME["prefer-dark"]), (
         "the bar is the chrome tone of the dark scheme"
@@ -241,6 +248,93 @@ def test_the_accent_does_not_show_in_the_bar(start):
     assert np.array_equal(blue.pixels[top:bottom, left:right], red.pixels[top:bottom, left:right]), (
         "the bar of a bingux-ui window has no accent in it, and neither has the frame"
     )
+
+
+def ink_extent(shot, window: dict, width: int) -> tuple[int, int] | None:
+    """The first and last column, in logical pixels from the window's left edge, that hold ink of the bar's title: pixels that differ
+    from the bar's fill between the left margin and the window buttons."""
+    top = int(window["y"]) - FRAME
+    fill = shot.pixels[top + 20, int(window["x"]) + 12, :3].astype(int)
+    zone = shot.pixels[top + 4 : top + BAR - 4, int(window["x"]) + 40 : int(window["x"]) + width - 110, :3].astype(int)
+    columns = np.flatnonzero((np.abs(zone - fill).max(axis=2) > 40).any(axis=0))
+    if not len(columns):
+        return None
+    return int(columns[0]) + 40, int(columns[-1]) + 40
+
+
+def test_a_title_that_fits_the_room_between_the_buttons_is_not_cut_with_an_ellipsis(start):
+    """The header bar lays out its own title: one line, an ellipsis only where the title would run under the buttons. A short title
+    in a window of 696 px has the same ink, from the same column to the same column, as in a window of 1200 px."""
+    session = start()
+    wide = {}
+    for title in ("alpha", "beta", "alphaTitleThatIsLong"):
+        client = open_terminal(session, title, at=(100, 300, 696, 200))
+        window = window_now(session, client)
+        assert frame_of(session, client)["title"] == title
+        assert int(window["width"]) == 696
+        time.sleep(0.4)
+        wide[title] = (ink_extent(session.screenshot(f"title-{title}"), window, 696), client)
+    for title, (extent, client) in wide.items():
+        assert extent is not None, f"{title} is drawn"
+        assert extent[1] - extent[0] >= 4 * len(title), f"{title} has its letters, not a stub and dots: {extent}"
+        assert abs((extent[0] + extent[1]) / 2 - 696 / 2) <= 4, f"{title} is centred on the bar: {extent}"
+    # The same titles with room to spare: the ink is the same width, so none was cut.
+    session2 = start(label="wide-titles")
+    for title, (extent, _) in wide.items():
+        client = open_terminal(session2, title, at=(100, 300, 1200, 200))
+        window = window_now(session2, client)
+        time.sleep(0.4)
+        roomy = ink_extent(session2.screenshot(f"roomy-{title}"), window, 1200)
+        assert roomy is not None
+        assert roomy[1] - roomy[0] == extent[1] - extent[0], (
+            f"{title}: the title is as wide in a 696 px window as in a 1200 px one ({extent} and {roomy})"
+        )
+
+
+def test_the_buttons_are_visible_from_the_first_frame_when_the_config_and_gsettings_disagree_on_the_scheme(start):
+    """The compositor's config says dark and the GNOME key says `default`; no pin. Every glyph is drawn in the ink of the bar's own
+    scheme, on the focused window and on the one that is not, from the first frame, and a live switch there and back draws nothing
+    different."""
+    config = Block("appearance", (("color-scheme", "prefer-dark"),))
+    session = start(scheme=None, blocks=(config,))
+    session.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "'default'"])
+    first = open_terminal(session, "one", at=(20, 300, 480, 250))
+    second = open_terminal(session, "two", at=(520, 300, 480, 250))
+    time.sleep(0.8)
+
+    def read(shot) -> list[tuple[int, int]]:
+        """For each window, how far its buttons' ink is from its bar's fill (the largest channel difference), and the fill's lightness."""
+        rows = []
+        for client in (first, second):
+            window = window_now(session, client)
+            frame = frame_of(session, client)
+            fill = shot.pixels[int(window["y"]) - FRAME + 20, int(window["x"]) + 12, :3].astype(int)
+            ink = 0
+            for at in range(3):
+                x, y = button_point(window, frame, at)
+                box = shot.pixels[y - 8 : y + 8, x - 8 : x + 8, :3].astype(int)
+                ink = max(ink, int(np.abs(box - fill).max()))
+            rows.append((ink, int(fill.sum() // 3)))
+        return rows
+
+    before = session.screenshot("first-frames")
+    for ink, _ in read(before):
+        assert ink > 60, f"the glyphs show against the bar's fill: {read(before)}"
+    fills = {fill // 128 for _, fill in read(before)}
+    assert len(fills) == 1, f"both bars are in the same scheme: {read(before)}"
+    for value in ("'prefer-dark'", "'default'"):
+        session.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", value])
+        time.sleep(0.8)
+    after = session.screenshot("after-live-switch")
+    assert read(after) == read(before), (
+        "a live switch there and back changes nothing: the first frame had the right scheme"
+    )
+    for client in (first, second):
+        window = window_now(session, client)
+        box = (int(window["y"]) - FRAME, int(window["y"]), int(window["x"]), int(window["x"]) + 480)
+        assert np.array_equal(
+            before.pixels[box[0] : box[1], box[2] : box[3]], after.pixels[box[0] : box[1], box[2] : box[3]]
+        ), "and the bar is the same pixels"
 
 
 # ---- the pointer on the bar --------------------------------------------------------------------------------------------------
@@ -284,14 +378,14 @@ def test_a_double_click_on_the_bar_maximises_and_the_next_restores(start):
     maximised = wait_state(session, client, lambda w: w.get("maximised"), "the window to maximise")
     assert maximised["width"] >= session.size[2] - 2, "it fills the output's width"
     frame = frame_of(session, client)
-    assert frame["buttons"][1]["label"] == "window-restore-symbolic", "its maximise button is the restore button"
+    assert frame["buttons"][1]["label"] == "Restore", "its maximise button is the restore button"
     assert all(not handle["visible"] for handle in frame["handles"]), "a maximised window has no handles"
     x, y = bar_point(maximised, 150, 24)
     session.click(x, y, settle=0.05)
     session.click(settle=0.5)
     restored = wait_state(session, client, lambda w: not w.get("maximised"), "the window to be restored")
     assert rect(restored)[2:] == (500, 320), f"back at its size, {rect(restored)}"
-    assert frame_of(session, client)["buttons"][1]["label"] == "window-maximize-symbolic"
+    assert frame_of(session, client)["buttons"][1]["label"] == "Maximize"
 
 
 def test_a_middle_click_and_a_right_click_do_what_the_window_settings_say(start):
@@ -325,7 +419,7 @@ def test_the_minimise_button_minimises_and_the_maximise_button_maximises_and_res
     maximised = wait_state(session, client, lambda w: w.get("maximised"), "the maximise button to maximise")
     assert maximised["width"] >= session.size[2] - 2
     frame = frame_of(session, client)
-    assert frame["buttons"][1]["label"] == "window-restore-symbolic"
+    assert frame["buttons"][1]["label"] == "Restore"
     session.click(*button_point(maximised, frame, 1))
     restored = wait_state(session, client, lambda w: not w.get("maximised"), "the restore button to restore")
     assert rect(restored)[2:] == (500, 320)
@@ -358,30 +452,32 @@ def test_a_button_shows_the_pointer_over_it_and_held_on_it_and_a_release_elsewhe
     red = (0xE0, 0x1B, 0x24)
     assert not close_to(pixel(rest, x, y - 8), red, 40)
     session.move(x, y)
-    session.wait_until(
-        lambda: frame_of(session, client)["buttons"][2]["tags"] == ["hover"] or None,
+    over = session.wait_until(
+        lambda: (lambda shot: shot if pixel(shot, x, y - 9) != pixel(rest, x, y - 9) else None)(
+            session.screenshot("over")
+        ),
         5,
         "the close button to be hovered",
     )
-    over = session.screenshot("over")
     session.press()
-    session.wait_until(
-        lambda: frame_of(session, client)["buttons"][2]["tags"] == ["hover", "pressed"] or None,
+    held = session.wait_until(
+        lambda: (lambda shot: shot if pixel(shot, x, y - 9) != pixel(over, x, y - 9) else None)(
+            session.screenshot("held")
+        ),
         5,
         "the close button to be pressed",
     )
-    held = session.screenshot("held")
     # Under the pointer the close circle is a danger fill, darker while held.
-    assert pixel(over, x, y - 9) != pixel(rest, x, y - 9), "the hover draws a fill"
-    assert pixel(held, x, y - 9) != pixel(over, x, y - 9), "holding the button down draws another"
     r, g, b = pixel(over, x, y - 9)
     assert r > g + 40 and r > b + 40, f"the close button lights red under the pointer: {(r, g, b)}"
+    assert pixel(held, x, y - 9) != pixel(over, x, y - 9), "holding the button down draws another"
     # Let go away from the button: nothing is closed.
     session.move(x - 200, y + 150, settle=0.2)
     session.release()
     time.sleep(0.6)
     assert any(w["id"] == client.window["id"] for w in session.windows()), "a release off the button does not close"
-    assert frame_of(session, client)["buttons"][2]["tags"] == []
+    gone = session.screenshot("gone")
+    assert pixel(gone, x, y - 9) == pixel(rest, x, y - 9), "the pointer gone, the button is drawn at rest"
 
 
 # ---- the resize handles ----------------------------------------------------------------------------------------------------
@@ -483,20 +579,17 @@ def test_a_new_title_is_drawn_and_labelled_and_the_bar_keeps_its_places(start):
     window = window_now(session, client)
     session.wait_until(lambda: frame_of(session, client)["title"] == "first" or None, 10, "the first title")
     before = session.screenshot("title-first")
-    first = frame_of(session, client)["title_node"]
+    buttons = frame_of(session, client)["buttons"]
     session.wait_until(
         lambda: frame_of(session, client)["title"] == "a much longer second title" or None, 15, "the second title"
     )
     time.sleep(0.4)
     after = session.screenshot("title-second")
-    second = frame_of(session, client)["title_node"]
-    assert second["width"] > first["width"], "the title node is as wide as the title"
+    assert frame_of(session, client)["buttons"] == buttons, "the buttons stay where they are"
     box = (int(window["x"]) + 100, int(window["y"]) - FRAME + 8, int(window["x"]) + 400, int(window["y"]) - FRAME + 40)
     assert not np.array_equal(
         before.pixels[box[1] : box[3], box[0] : box[2]], after.pixels[box[1] : box[3], box[0] : box[2]]
     ), "the new title is drawn"
-    # Centred on the bar: the node's middle is the bar's middle.
-    assert abs(second["x"] + second["width"] / 2 - 250) <= 1
 
 
 def test_a_window_that_loses_the_keyboard_draws_its_title_and_glyphs_in_the_muted_ink(start):
@@ -510,16 +603,20 @@ def test_a_window_that_loses_the_keyboard_draws_its_title_and_glyphs_in_the_mute
     )
     time.sleep(0.5)
     unfocused = session.screenshot("unfocused")
-    title = frame_of(session, first)["title_node"]
+    # The title is centred on the bar, clear of the buttons at the right.
     box = (
-        int(window["x"] + title["x"]),
+        int(window["x"] + 150),
         int(window["y"] - FRAME),
-        int(window["x"] + title["x"] + title["width"]),
+        int(window["x"] + 250),
         int(window["y"] - FRAME + BAR),
     )
     left, top, right, bottom = box
     lit, dim = focused.pixels[top:bottom, left:right].astype(int), unfocused.pixels[top:bottom, left:right].astype(int)
-    assert dim.sum() < lit.sum(), "the title is dimmer without the keyboard"
+    assert not np.array_equal(dim, lit), "the title is drawn differently without the keyboard"
+    assert (
+        abs(dim - int(pixel(focused, int(window["x"]) + 12, int(window["y"]) - FRAME + 20)[0])).sum()
+        < abs(lit - int(pixel(focused, int(window["x"]) + 12, int(window["y"]) - FRAME + 20)[0])).sum()
+    ), "and it is dimmer: closer to the bar's tone"
     fill = (int(window["x"]) + 12, int(window["y"]) - FRAME + 20)
     assert pixel(focused, *fill) == pixel(unfocused, *fill), "the fill does not change"
     session.click(int(window["x"]) + 50, int(window["y"]) + 100, settle=0.8)
@@ -588,54 +685,62 @@ def test_resize_reach_sets_how_far_the_handles_reach_and_a_saved_change_moves_th
 
 def test_an_output_scale_of_two_draws_the_frame_again_at_that_scale(start):
     session = start()
-    client = open_terminal(session, "scaled", at=(300, 250))
-    before = status(session)["painter"]["painted"]
+    # The output is 1024 x 768 pixels, 512 x 384 logical px at scale 2: the window and its close button are inside that.
+    client = open_terminal(session, "scaled", at=(20, 100, 300, 200))
     output = session._objects("output")[0]
     session.gnoblinctl("output", "call", str(output["id"]), "apply", "scale=2")
     session.wait_until(
         lambda: frame_of(session, client)["scale"] == 2.0 or None, 20, "the bar's picture to be at scale 2"
     )
-    assert status(session)["painter"]["painted"] > before, "the parts are drawn again for the new scale"
+    # The virtual pointer measures against the new layout: it moves in logical pixels.
+    session.relayout()
+    time.sleep(0.6)
     window = window_now(session, client)
     shot = session.screenshot("scale-2")
     # The screenshot is in output pixels: a logical point (x, y) is (2x, 2y) in it.
     assert close_to(pixel(shot, int(window["x"]) * 2 + 24, (int(window["y"]) - FRAME) * 2 + 40), CHROME["prefer-dark"])
+    close = frame_of(session, client)["buttons"][2]
+    x, y = button_point(window, frame_of(session, client), 2)
+    session.move(x, y)
+    time.sleep(0.5)
+    shot = session.screenshot("scale-2-hover")
+    r, g, b = pixel(shot, x * 2, y * 2 - 18)
+    assert r > g + 40 and r > b + 40, f"the close button lights red at scale 2: {(r, g, b)} ({close})"
 
 
 # ---- many windows ----------------------------------------------------------------------------------------------------------
 
 
 def test_twenty_frames_open_and_resize_inside_the_turn_budget(start, artifact_root):
-    """The plugin thread is shared with every other plugin: a callback of this plugin takes at most 5 ms of CPU, picture writes
-    apart, and a resize of a window among twenty writes places and draws nothing."""
+    """The plugin thread is shared with every other plugin: a turn of this plugin takes at most 5 ms of CPU, picture writes apart.
+    The bars are painted in the shell host's turns (`shell-turn` lines), the rest in the plugin's own callbacks
+    (`window-frames-turn` lines); both are held to the budget, and a resize of one window among twenty paints that window's bar only."""
     session = start(env={"BINGUX_SHELL_TIMING": "1"})
-    # The painter draws one of each kind of part when the plugin loads; what the windows draw is counted from there.
-    warm = status(session)["painter"]
     clients = []
     for at in range(20):
         name = f"window number {at}: a title of some length"
         clients.append(open_terminal(session, name, size="30x6", at=(200, 200, 700, 300) if at == 10 else None))
     frames = status(session)["frames"]
     assert len(frames) == 20
-    now = status(session)["painter"]
-    painted = {key: now[key] - warm[key] for key in ("painted", "reused")}
-    # 20 titles lit and 19 muted, and the fill and the buttons the load did not draw: the rest of what 20 windows show is reused.
-    assert painted["painted"] <= 60, f"twenty windows share their parts: {painted}"
-    assert painted["reused"] > painted["painted"], f"most pictures put on a node were drawn already: {painted}"
+    assert {frame["chrome"] for frame in frames} == {FRAME}, "twenty roots, one height: the layout's"
     log_file = session.log_path("gnoblin.log")
     log = log_file.read_text(errors="replace")
     budget_gate = os.environ.get("BINGUX_BUDGET_GATE") == "1"
     if budget_gate:
         assert "shell: slow turn" not in log and "shell: slow write" not in log, (
-            "no callback of the frames went over its budget"
+            "no turn of the frames went over its budget"
         )
-    turns = [line for line in log.splitlines() if "window-frames-turn" in line]
-    assert turns, "the turns were logged"
 
     def field(line: str, key: str) -> int:
         return int(line.split(f"{key}=", 1)[1].split()[0])
 
-    cpu = sorted(field(line, "paint_cpu_us") for line in turns)
+    def paint_cpu(line: str) -> int:
+        return field(line, "cpu_us") - (field(line, "write_cpu_us") if "write_cpu_us=" in line else 0)
+
+    painting = [line for line in log.splitlines() if "shell-turn " in line and field(line, "painted") > 0]
+    callbacks = [line for line in log.splitlines() if "window-frames-turn" in line]
+    assert painting and callbacks, "the turns were logged"
+    cpu = sorted(paint_cpu(line) for line in painting + callbacks)
     # Resize one of the twenty, opened wide enough that its whole title shows, by a drag of its corner across 300 px of width and
     # 150 of height: one step of the pointer is one new size.
     victim = clients[10]
@@ -651,20 +756,24 @@ def test_twenty_frames_open_and_resize_inside_the_turn_budget(start, artifact_ro
     session.drag(start_at, (start_at[0] + 300, start_at[1] + 150), steps=25)
     time.sleep(1.0)
     after = log_file.read_bytes()[mark:].decode(errors="replace")
-    drag = [line for line in after.splitlines() if "window-frames-turn" in line]
+    drag = [line for line in after.splitlines() if "shell-turn " in line and field(line, "painted") > 0]
     report = {
         "windows": 20,
-        "open_turns": len(turns),
+        "open_turns": len(painting) + len(callbacks),
         "open_paint_cpu_us": {"median": cpu[len(cpu) // 2], "p95": cpu[int(len(cpu) * 0.95)], "max": cpu[-1]},
-        "painter": painted,
-        "resize_turns_that_wrote_a_picture": len(drag),
-        "resize_pictures_drawn": sum(field(line, "painted") for line in drag),
+        "resize_turns_that_painted": len(drag),
+        "resize_most_bars_in_a_turn": max((field(line, "painted") for line in drag), default=0),
+        "resize_slowest_paint_cpu_us": max((paint_cpu(line) for line in drag), default=0),
     }
     (session.artefacts / "frames-timing.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
-    assert report["resize_pictures_drawn"] == 0, f"a resize draws no picture: {report}"
+    assert drag, f"a resize paints the bar: {report}"
+    assert report["resize_most_bars_in_a_turn"] == 1, (
+        f"a resize of one window repaints that window's bar only: {report}"
+    )
     # CPU time inflates on a busy machine, so the budget is a verdict only on an idle one (docs/desktop-testing.md, "The turn budget").
     assert cpu[len(cpu) // 2] < 2000, f"a typical turn took {cpu[len(cpu) // 2]} us of CPU: {report}"
     if budget_gate:
         assert cpu[-1] < 5000, f"the slowest turn took {cpu[-1]} us of CPU: {report}"
+        assert report["resize_slowest_paint_cpu_us"] < 5000, report
         assert "shell: slow turn" not in after

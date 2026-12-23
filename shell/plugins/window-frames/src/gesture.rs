@@ -1,33 +1,21 @@
 //! The pointer on a frame's bar, as a state machine: what a press, a motion and a release add up to. No compositor is touched here;
 //! [`crate`] asks the std library for the window actions the outcomes name.
 //!
-//! A left press on the bar waits: held and moved [`DRAG_THRESHOLD`] it becomes a move of the window, and a second press within
-//! [`DOUBLE_CLICK`] of the first is a double click. A middle or right press is a click at once.
+//! The bar's root (bingux-ui's header bar) says which presses are on the bar and not on a window button
+//! ([`WindowRequest::DragMove`](bingux_ui::embed::WindowRequest::DragMove)), and which are the double, middle and right click
+//! ([`WindowRequest::Titlebar`](bingux_ui::embed::WindowRequest::Titlebar)). A left press on the bar waits here: held and moved
+//! [`DRAG_THRESHOLD`] it becomes a move of the window.
 
-use std::time::{Duration, Instant};
-
-/// Two presses on the bar this close together are a double click.
-pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How far the pointer goes from a press on the bar before the press becomes a move, in logical pixels.
 pub const DRAG_THRESHOLD: f64 = 4.0;
 
-/// The evdev codes of the pointer's buttons.
+/// The evdev code of the primary button.
 pub const BTN_LEFT: u64 = 0x110;
-pub const BTN_RIGHT: u64 = 0x111;
-pub const BTN_MIDDLE: u64 = 0x112;
-
-/// A click on the bar that runs the titlebar action of the window settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Click {
-    Double,
-    Middle,
-    Right,
-}
 
 /// What a left press on the bar has become.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Left {
-    /// No button is held on the bar.
+    /// No press on the bar is held.
     Up,
     /// Held at `at` (the bar's coordinates) and `root` (the output's): it becomes a move once the pointer has travelled.
     Down { at: (f64, f64), root: (f64, f64) },
@@ -39,7 +27,8 @@ enum Left {
 #[derive(Debug)]
 pub struct Bar {
     left: Left,
-    last_press: Option<Instant>,
+    /// Whether the primary button is down on the bar's node, whatever it went down on.
+    held: bool,
 }
 
 impl Default for Bar {
@@ -52,35 +41,26 @@ impl Bar {
     pub fn new() -> Self {
         Self {
             left: Left::Up,
-            last_press: None,
+            held: false,
         }
     }
 
-    /// A press of `button` at `at` in the bar's coordinates, `root` in the output's, at `now`: the click it is, if it is one.
-    pub fn press(
-        &mut self,
-        button: u64,
-        at: (f64, f64),
-        root: (f64, f64),
-        now: Instant,
-    ) -> Option<Click> {
-        match button {
-            BTN_LEFT => {
-                let double = self
-                    .last_press
-                    .is_some_and(|before| now - before < DOUBLE_CLICK);
-                self.last_press = (!double).then_some(now);
-                self.left = if double {
-                    Left::Up
-                } else {
-                    Left::Down { at, root }
-                };
-                double.then_some(Click::Double)
-            }
-            BTN_MIDDLE => Some(Click::Middle),
-            BTN_RIGHT => Some(Click::Right),
-            _ => None,
+    /// The primary button went down on the bar's node.
+    pub fn button_down(&mut self) {
+        self.held = true;
+    }
+
+    /// The root said the press that is held is on the bar's own area, at `at` in the bar's coordinates and `root` in the output's.
+    /// A press that was released before the root said so (one turn heard both) is not held any more and starts nothing.
+    pub fn press(&mut self, at: (f64, f64), root: (f64, f64)) {
+        if self.held {
+            self.left = Left::Down { at, root };
         }
+    }
+
+    /// The press became a double click, or something else the window's settings name: it is no move.
+    pub fn cancel(&mut self) {
+        self.left = Left::Up;
     }
 
     /// The pointer moved to `at` with the left button held: where the window's move starts from (in the output's coordinates) once
@@ -96,19 +76,15 @@ impl Bar {
         }
     }
 
-    /// The window was asked to move: whether it did. A press that became a move is not the first click of a double click; a window
-    /// the drag does not take (one a tiling layout places) stays put until the next press.
+    /// The window was asked to move: whether it did. A window the drag does not take (one a tiling layout places) stays put until
+    /// the next press.
     pub fn started(&mut self, moved: bool) {
-        if moved {
-            self.left = Left::Moving;
-            self.last_press = None;
-        } else {
-            self.left = Left::Up;
-        }
+        self.left = if moved { Left::Moving } else { Left::Up };
     }
 
     /// The left button came up: whether a move it started ends.
     pub fn release(&mut self) -> bool {
+        self.held = false;
         std::mem::replace(&mut self.left, Left::Up) == Left::Moving
     }
 }
@@ -147,15 +123,11 @@ impl Closing {
 mod tests {
     use super::*;
 
-    fn at(ms: u64, base: Instant) -> Instant {
-        base + Duration::from_millis(ms)
-    }
-
     #[test]
     fn a_press_held_and_moved_four_pixels_becomes_the_windows_move_from_where_it_went_down() {
-        let now = Instant::now();
         let mut bar = Bar::new();
-        assert_eq!(bar.press(BTN_LEFT, (10.0, 10.0), (110.0, 60.0), now), None);
+        bar.button_down();
+        bar.press((10.0, 10.0), (110.0, 60.0));
         assert_eq!(bar.motion((12.0, 12.0)), None, "2.8 px is not yet a move");
         assert_eq!(bar.motion((14.0, 10.0)), Some((110.0, 60.0)), "4 px is");
         bar.started(true);
@@ -170,9 +142,9 @@ mod tests {
 
     #[test]
     fn a_move_the_window_refuses_waits_for_the_next_press() {
-        let now = Instant::now();
         let mut bar = Bar::new();
-        bar.press(BTN_LEFT, (0.0, 0.0), (0.0, 0.0), now);
+        bar.button_down();
+        bar.press((0.0, 0.0), (0.0, 0.0));
         assert!(bar.motion((9.0, 0.0)).is_some());
         bar.started(false);
         assert_eq!(bar.motion((30.0, 0.0)), None);
@@ -180,59 +152,26 @@ mod tests {
     }
 
     #[test]
-    fn two_left_presses_within_400_ms_are_a_double_click_and_a_third_starts_again() {
-        let now = Instant::now();
+    fn a_press_released_before_the_root_said_it_was_on_the_bar_starts_nothing() {
         let mut bar = Bar::new();
-        assert_eq!(bar.press(BTN_LEFT, (0.0, 0.0), (0.0, 0.0), now), None);
-        bar.release();
+        bar.button_down();
+        assert!(!bar.release());
+        bar.press((0.0, 0.0), (0.0, 0.0));
         assert_eq!(
-            bar.press(BTN_LEFT, (0.0, 0.0), (0.0, 0.0), at(399, now)),
-            Some(Click::Double)
-        );
-        bar.release();
-        assert_eq!(
-            bar.press(BTN_LEFT, (0.0, 0.0), (0.0, 0.0), at(500, now)),
+            bar.motion((50.0, 0.0)),
             None,
-            "the double click used both presses"
-        );
-        assert_eq!(
-            bar.press(BTN_LEFT, (0.0, 0.0), (0.0, 0.0), at(900, now)),
-            None,
-            "400 ms after the first is too late"
-        );
-        assert_eq!(
-            bar.press(BTN_LEFT, (0.0, 0.0), (0.0, 0.0), at(1000, now)),
-            Some(Click::Double)
+            "nothing is held to move with"
         );
     }
 
     #[test]
-    fn a_press_that_became_a_move_is_not_the_first_click_of_a_double_click() {
-        let now = Instant::now();
+    fn a_double_click_is_no_move() {
         let mut bar = Bar::new();
-        bar.press(BTN_LEFT, (0.0, 0.0), (0.0, 0.0), now);
-        bar.started(true);
-        bar.release();
-        assert_eq!(
-            bar.press(BTN_LEFT, (0.0, 0.0), (0.0, 0.0), at(100, now)),
-            None
-        );
-    }
-
-    #[test]
-    fn the_middle_and_right_buttons_click_at_once_and_others_do_nothing() {
-        let now = Instant::now();
-        let mut bar = Bar::new();
-        assert_eq!(
-            bar.press(BTN_MIDDLE, (0.0, 0.0), (0.0, 0.0), now),
-            Some(Click::Middle)
-        );
-        assert_eq!(
-            bar.press(BTN_RIGHT, (0.0, 0.0), (0.0, 0.0), now),
-            Some(Click::Right)
-        );
-        assert_eq!(bar.press(0x113, (0.0, 0.0), (0.0, 0.0), now), None);
-        assert_eq!(bar.motion((50.0, 0.0)), None, "none of them starts a move");
+        bar.button_down();
+        bar.press((0.0, 0.0), (0.0, 0.0));
+        bar.cancel();
+        assert_eq!(bar.motion((50.0, 0.0)), None);
+        assert!(!bar.release());
     }
 
     #[test]

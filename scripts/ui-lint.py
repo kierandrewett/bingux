@@ -352,6 +352,7 @@ BLOCKING_ALLOWED: dict[str, str] = {
     "crates/ui/src/runtime.rs": "the guarded wrappers themselves",
     "crates/ui/src/embed/mod.rs": "`EmbedRoot::settle` waits for work on the host's start-up thread before the first frame; it is documented as a start-up call, never made in a frame",
     "crates/ui/src/embed/tests.rs": "test: paces the frames of a headless root, no window thread",
+    "crates/ui/src/shell/window_chrome_tests.rs": "test: paces the frames of a headless root and waits out the double-click interval, no window thread",
     "crates/ui/src/session_lock.rs": "the lock client's own event loop, which has no UI thread: the frames a test build writes to a directory (`FrameDump`, only when the test environment names one) are written where the buffer is attached",
     "crates/ui/src/terminal/tests.rs": "test (cfg(test)): waits for the threads of a real pseudo-terminal and for an embed root on a thread of its own; no window thread",
     "crates/ui/src/resilience/relaunch.rs": "`exec` of a fresh copy after an unrecoverable failure: the process is being replaced",

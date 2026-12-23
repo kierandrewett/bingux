@@ -5,8 +5,9 @@ and a number (design/surfaces/window-frames.md, "Parity").
     BINGUX_SHELL_TARGET=... GNOBLIN_PREFIX=... python3 parity-window-frames.py OUT_DIR [--app PATH] [--renderer gles]
 
 For each colour scheme (dark, light) and each output scale (1, 2) it starts a session with only the plugin on, opens a bingux-ui
-program (`--app`, by default `bingux-taxonomy`) and a foot terminal titled as the program is, one over the other at the same width
-and x, and writes, for each state:
+program (`--app`: the `title_only` example of `crates/ui`, a window whose header is `HeaderBar::new(title).slim(true)` with the
+window buttons and nothing else) and a foot terminal titled as the program is, one over the other at the same width and x, and
+writes, for each state:
 
     compare-<scheme>-<scale>x-<state>.png   the program's bar over the frame's bar, with a 6 px gap
     index.md                                every picture, and how far the two bars are from each other (mean and largest difference
@@ -35,8 +36,10 @@ from bxdesktop import Session, Stack
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image
 
-FRAME = 49
-WIDTH = 700
+FRAME = 33
+# The example's window is wider than a bingux-ui window can be and still read as a phone's (`NARROW_BELOW`, 740 px), so it draws the
+# desktop's regular density, which is what every frame is.
+WIDTH = 760
 HEIGHT = 420
 STATES = ("rest", "hover-close", "held-close", "hover-maximise", "terminal-without-the-keyboard")
 
@@ -106,7 +109,7 @@ def add_rules(session: Session, rules: tuple[tuple[str, str | None, int, int], .
 
 
 def crop(shot, scale: float, x: float, y: float) -> np.ndarray:
-    """The bar's 49 logical rows from (x, y), WIDTH wide, as the screenshot has them."""
+    """The bar's `FRAME` logical rows (the header and its hairline) from (x, y), WIDTH wide, as the screenshot has them."""
     left, top = round(x * scale), round(y * scale)
     return shot.pixels[top : top + round(FRAME * scale), left : left + round(WIDTH * scale), :3]
 
@@ -114,12 +117,16 @@ def crop(shot, scale: float, x: float, y: float) -> np.ndarray:
 def difference(reference: np.ndarray, framed: np.ndarray, scale: float) -> dict:
     spread = np.abs(reference.astype(int) - framed.astype(int)).max(axis=2)
     fill = spread[:, round(8 * scale) : round(60 * scale)]
+    title = spread[:, round((WIDTH / 2 - 80) * scale) : round((WIDTH / 2 + 80) * scale)]
     buttons = spread[:, round((WIDTH - 100) * scale) :]
     return {
         "fill_mean": float(fill.mean()),
         "fill_max": int(fill.max()),
+        "title_mean": float(title.mean()),
+        "title_max": int(title.max()),
         "buttons_mean": float(buttons.mean()),
         "buttons_max": int(buttons.max()),
+        "whole_max": int(spread.max()),
     }
 
 
@@ -130,9 +137,10 @@ def one_scheme(stack: Stack, args, app_binary: Path, scheme: str, scale: float, 
         # comparison wants them: every window at the top, the terminal below it with its frame under the program's window.
         add_rules(session, (("everything", None, 100, 60), ("terminal", "frame", 100, 60 + HEIGHT + 40)))
         app = session.launch([str(app_binary)], timeout=60)
-        title = app.window.get("title") or "Taxonomy"
-        time.sleep(0.8)
-        above = window_of(session, app)
+        title = app.window.get("title") or "Terminal"
+        # The program opens a window and then the one it keeps, with another id: find its window by its app id once it has settled.
+        time.sleep(1.5)
+        above = next(window for window in session.windows() if window["app_id"] == app.window["app_id"])
         terminal = session.launch(
             ["foot", "-T", title, "-a", "frame", "-W", "60x20", "-o", "resize-by-cells=no", "sleep", "600"], title=title
         )
@@ -182,6 +190,8 @@ def one_scheme(stack: Stack, args, app_binary: Path, scheme: str, scale: float, 
             time.sleep(0.4)
             reference = crop(session.settled(), scale, above["x"], above["y"])
             if held:
+                # Let go away from the button, so the program is not closed (a release over the button it was pressed on is a click).
+                session.move(above["x"] + 300, above["y"] + 200, settle=0.2)
                 session.release("left", settle=0.3)
             session.click(below["x"] + 300, below["y"] + 100, settle=0.5)
             if at is not None:
@@ -217,9 +227,17 @@ def main() -> int:
     parser.add_argument("--renderer", default="gles")
     args = parser.parse_args()
     stack = Stack.discover(desktop="plugins")
-    app_binary = args.app or stack.binary("bingux-taxonomy")
+    app_binary = args.app
+    if app_binary is None and stack.shell_target is not None:
+        # `cargo build --release --example title_only` in crates/ui, with the same target directory as the plugin's build.
+        app_binary = next(
+            (c for p in ("release", "debug") if (c := stack.shell_target / p / "examples" / "title_only").is_file()),
+            None,
+        )
     if app_binary is None:
-        raise SystemExit("no bingux-ui program to compare with: build bingux-taxonomy or give --app PATH")
+        raise SystemExit(
+            "no bingux-ui program to compare with: `cargo build --example title_only` in crates/ui, or give --app PATH"
+        )
     shutil.rmtree(args.out, ignore_errors=True)
     args.out.mkdir(parents=True)
     rows: list[tuple[str, dict]] = []
@@ -231,16 +249,17 @@ def main() -> int:
         "",
         f"The bar of `{app_binary.name}` (top of each picture) and the frame the plugin draws on a terminal (below it), "
         f"renderer `{args.renderer}`.",
-        "Differences are of one channel, 0 to 255, over the bar's fill (x 8 to 60 logical px) and over the window buttons "
-        "(the last 100 px).",
+        "Differences are of one channel, 0 to 255, over the bar's fill (x 8 to 60 logical px), over the title (the middle 160 px), over "
+        "the window buttons (the last 100 px) and over the whole bar.",
         "",
-        "| Picture | Fill mean | Fill max | Buttons mean | Buttons max |",
-        "| --- | --- | --- | --- | --- |",
+        "| Picture | Fill mean | Fill max | Title mean | Title max | Buttons mean | Buttons max | Whole max |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for name, numbers in rows:
         lines.append(
             f"| ![{name}]({name}) `{name}` | {numbers['fill_mean']:.2f} | {numbers['fill_max']} | "
-            f"{numbers['buttons_mean']:.2f} | {numbers['buttons_max']} |"
+            f"{numbers['title_mean']:.2f} | {numbers['title_max']} | "
+            f"{numbers['buttons_mean']:.2f} | {numbers['buttons_max']} | {numbers['whole_max']} |"
         )
     (args.out / "index.md").write_text("\n".join(lines) + "\n")
     print((args.out / "index.md").read_text())

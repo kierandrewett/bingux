@@ -382,6 +382,11 @@ impl EmbedContent {
         self.root.id()
     }
 
+    /// The root, to read what its layout came out to be ([`EmbedRoot::components`]).
+    pub fn root(&self) -> &EmbedRoot {
+        &self.root
+    }
+
     /// The root, to install a popup backend on it.
     pub fn root_mut(&mut self) -> &mut EmbedRoot {
         &mut self.root

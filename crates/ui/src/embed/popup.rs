@@ -57,6 +57,7 @@ pub(super) fn mount(request: &OpenRequest, token: Token, scale: f64) -> EmbedRoo
     EmbedRoot {
         core,
         tokens: None,
+        flags: None,
         open_popups: Rc::default(),
         overlay_open: Rc::default(),
         popup: Some(PopupMount {

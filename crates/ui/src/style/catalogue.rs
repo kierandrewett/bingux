@@ -120,6 +120,7 @@ const DIMS: &[(&str, Dim)] = &[
     ("PreviewTitleBar", Dim::PreviewTitleBar),
     ("Box11", Dim::Box11),
     ("Header", Dim::Header),
+    ("TitleBar", Dim::TitleBar),
     ("SpeakerButton", Dim::SpeakerButton),
     ("Row", Dim::Row),
     ("RowSubtitle", Dim::RowSubtitle),

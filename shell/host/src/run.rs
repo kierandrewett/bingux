@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
 
@@ -21,6 +21,9 @@ use crate::timing;
 /// The shortest wait the timer is armed for, in milliseconds: a content that is always due is painted once per millisecond
 /// at most, never in a tight loop.
 const SHORTEST_WAIT_MS: u32 = 1;
+
+/// How long an idle plugin waits between turns that prepare the thread's text engine.
+const PREPARE_RETRY: Duration = Duration::from_millis(50);
 
 struct Timer {
     at: Instant,
@@ -113,9 +116,16 @@ fn prepare(running: &mut Running) {
     }
 }
 
-/// Arms the one timer for the shell's next wake, or removes it when there is none.
+/// Arms the one timer for the shell's next wake, or removes it when there is none. While the thread's text engine is not prepared
+/// ([`prepare`]) the timer is armed for a retry at the latest, so a plugin that has no content of its own to draw (a frame plugin
+/// that waits for its first window) still gets the turns that prepare it, and the first root it makes finds the fonts ready
+/// instead of building them inside its callback.
 fn arm(running: &mut Running) {
-    let wake = running.shell.next_wake();
+    let mut wake = running.shell.next_wake();
+    if running.prepared != Prepared::Done {
+        let retry = Instant::now() + PREPARE_RETRY;
+        wake = Some(wake.map_or(retry, |at| at.min(retry)));
+    }
     if let (Some(at), Some(timer)) = (wake, running.timer.as_ref())
         && timer.at == at
     {

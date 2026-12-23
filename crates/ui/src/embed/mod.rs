@@ -77,7 +77,7 @@ use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 
-pub use crate::host::WindowRequest;
+pub use crate::host::{TitlebarClick, WindowRequest};
 pub use crate::platform::appearance::{
     Watch as AppearanceWatch, watch_session as watch_session_appearance,
 };
@@ -381,6 +381,15 @@ pub struct Cursor {
     pub visible: bool,
 }
 
+/// A component found in a root's layout ([`EmbedRoot::components`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// Where it is, in logical pixels of the root.
+    pub rect: Rect,
+    /// Its accessible label, empty when it has none.
+    pub label: String,
+}
+
 /// What changed in a frame: rectangles `[x, y, width, height]` in buffer pixels. Empty means
 /// nothing changed, and there is nothing to send. The first frame, after a resize or a scale
 /// change, and after [`EmbedRoot::invalidate`] is one rectangle: the whole buffer.
@@ -421,6 +430,8 @@ pub struct EmbedRoot {
     /// The tokens every component of the root and of its popups reads; `None` for a popup root,
     /// which reads its opener's.
     tokens: Option<SharedTokens>,
+    /// What the host says of the window the root is in; `None` for a popup root, which reads its opener's.
+    flags: Option<WindowFlags>,
     open_popups: Rc<RefCell<HashSet<Token>>>,
     overlay_open: Rc<Cell<bool>>,
     /// What a popup root was mounted for, so it can be kept and shown again ([`reopen_popup`](Self::reopen_popup)).
@@ -445,16 +456,23 @@ impl EmbedRoot {
         let root: Rc<dyn Fn() -> Element> =
             Rc::new(move || EmbedShell { app: app.clone() }.into_element());
         let mut tokens = None;
+        let mut flags = None;
         let probe = overlay_open.clone();
         let core = Core::new(root, size, scale, |runner| {
             let shared =
                 runner.provide_root_context(|| SharedTokens(State::create(appearance.tokens())));
             runner.provide_root_context(|| OverlayProbe(probe));
             tokens = Some(shared);
+            // A surface of the shell has the keyboard's window in front of it and fills no output until its host says so.
+            flags = Some(runner.provide_root_context(|| WindowFlags {
+                maximized: State::create(false),
+                active: State::create(true),
+            }));
         });
         Self {
             core,
             tokens,
+            flags,
             open_popups: Rc::default(),
             overlay_open,
             popup: None,
@@ -682,6 +700,31 @@ impl EmbedRoot {
         );
     }
 
+    /// Says whether the window the root is in fills its output (maximised or fullscreen): the window buttons of a header bar
+    /// in the tree show Restore instead of Maximise while it does (`use_maximized` of a window). A root starts at false. A host
+    /// that frames a window with a root of its own sets it from the window.
+    pub fn set_maximized(&mut self, maximized: bool) {
+        self.set_flag(|flags| flags.maximized, maximized);
+    }
+
+    /// Says whether the window the root is in is the one the user is working in (it has the keyboard): a header bar in the tree
+    /// draws its title and its window buttons dimmed while it is not. A root starts at true, because a surface of the shell is
+    /// drawn whether or not a window has the keyboard; a host that frames a window with a root of its own sets it from the
+    /// window's focus. This is not [`focus_in`](Self::focus_in), which says the root has the keyboard.
+    pub fn set_window_active(&mut self, active: bool) {
+        self.set_flag(|flags| flags.active, active);
+    }
+
+    fn set_flag(&mut self, pick: impl FnOnce(&WindowFlags) -> State<bool>, value: bool) {
+        let Some(flags) = &self.flags else {
+            return;
+        };
+        let mut state = pick(flags);
+        self.core.run_in(|| {
+            state.set_if_modified(value);
+        });
+    }
+
     /// The root has the keyboard. (The root is never "unfocused" for what refreshes itself while its
     /// window is: a shell surface is on screen for as long as it exists.)
     pub fn focus_in(&mut self) {
@@ -766,6 +809,27 @@ impl EmbedRoot {
             || !self.open_popups.borrow().is_empty()
     }
 
+    /// Where the components named `name` are laid out, top to bottom and left to right: each one's rectangle in logical pixels
+    /// of the root and its accessible label (a window button's is what it does). A component names its root element with
+    /// [`ComponentName::component`](crate::component::ComponentName::component); `HeaderBar`, `WindowControls` and
+    /// `WindowControl` do. A host reads from here what only the layout knows, such as how tall the chrome of its root came out
+    /// to be, instead of stating it.
+    pub fn components(&self, name: &str) -> Vec<Found> {
+        self.core
+            .components(name)
+            .into_iter()
+            .map(|(area, label)| Found {
+                rect: Rect {
+                    x: area.min_x(),
+                    y: area.min_y(),
+                    width: area.width(),
+                    height: area.height(),
+                },
+                label,
+            })
+            .collect()
+    }
+
     /// What the tree asked of its window since the last call, in order.
     pub fn take_requests(&mut self) -> Vec<WindowRequest> {
         std::mem::take(&mut *self.core.link.requests.borrow_mut())
@@ -783,6 +847,19 @@ impl EmbedRoot {
     }
 }
 
+/// What the host says of the window a root is in, as contexts the tree reads through the hooks of [`crate::host`]
+/// (`use_maximized`, `use_window_active`).
+#[derive(Clone, Copy)]
+pub(crate) struct WindowFlags {
+    pub(crate) maximized: State<bool>,
+    pub(crate) active: State<bool>,
+}
+
+/// The flags of the embed root the calling component runs in; `None` in an application window.
+pub(crate) fn window_flags() -> Option<WindowFlags> {
+    try_consume_context::<WindowFlags>()
+}
+
 /// The root's content: tokens, fonts and the overlay host around the host's `app`.
 #[derive(Clone)]
 struct EmbedShell {
@@ -797,16 +874,27 @@ impl PartialEq for EmbedShell {
 
 impl Component for EmbedShell {
     fn render(&self) -> impl IntoElement {
-        // Every root a host makes is a desktop root: a surface, a card, a menu. Their sizes are
+        // Every root a host makes is a desktop root: a surface, a card, a menu, a titlebar. Their sizes are
         // fixed by the design and not by the width of the buffer, which is the card's and may be
-        // narrower than a phone, so the host pins the regular density and a mouse here, once. A
-        // popup root takes it from its opener's contexts, so a menu card reads it too.
-        use_provide_context(|| {
-            crate::style::WindowDensity::new(
-                crate::style::SizeClass::Regular,
-                crate::style::PointerKind::Mouse,
-            )
+        // narrower than a phone, so the host pins the regular density and a mouse for the window
+        // here, once. The pin is a forced density of the root's window (`force_density`, the
+        // mechanism of a device preview): the window host below this component keeps its window's
+        // density in a context of its own, so a context given here alone would reach only what this
+        // component builds, and every component of the app, a `Screen` and its header among them,
+        // would read the class the host derives from the width of the buffer. A popup root takes it
+        // from its opener's contexts, so a menu card reads it too.
+        let density = use_hook(|| {
+            let window = Platform::get().current_window();
+            crate::style::force_density(
+                window.id,
+                Some((
+                    crate::style::SizeClass::Regular,
+                    crate::style::PointerKind::Mouse,
+                )),
+            );
+            crate::style::window_density(window.id)
         });
+        use_provide_context(move || density);
         // The buffer is laid over the desktop: the window has no backdrop of its own to paint in it.
         use_provide_context(|| crate::window::ClearBackdrop);
         let shared = use_consume::<SharedTokens>();
@@ -830,6 +918,12 @@ pub(crate) fn deliver(window: u64, request: WindowRequest) -> Result<(), WindowR
         }
         None => Err(request),
     }
+}
+
+/// Whether `window` is the id of an embed root.
+#[cfg(all(test, feature = "testing"))]
+pub(crate) fn is_root(window: u64) -> bool {
+    core::link_of(window).is_some()
 }
 
 /// Asks the host of root `window` to close its surface. False when it is not an embed root.
