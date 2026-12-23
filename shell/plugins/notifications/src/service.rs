@@ -605,6 +605,37 @@ pub mod dnd {
 #[cfg(test)]
 mod tests {
     use super::{agent_is_missing, dnd};
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+
+    /// A stand-in for `gsettings` in `dir` that waits a second, then writes its arguments to `done`.
+    ///
+    /// A child process writes the script, not this one. Tests run on threads of one process, and a thread that forks while
+    /// this process still holds the script open for writing gives its child a copy of that descriptor: running the script
+    /// then fails with "text file busy" until the child has called exec, and the write is never made.
+    fn slow_gsettings(dir: &Path, done: &Path) -> PathBuf {
+        let program = dir.join("slow-gsettings");
+        let mut writer = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&program)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        writer
+            .stdin
+            .take()
+            .expect("its input")
+            .write_all(
+                format!("#!/bin/sh\nsleep 1\necho \"$@\" > '{}'\n", done.display()).as_bytes(),
+            )
+            .expect("the script");
+        assert!(
+            writer.wait().expect("sh ends").success(),
+            "the script was written"
+        );
+        program
+    }
 
     #[test]
     fn the_name_is_claimed_again_only_for_a_refusal_that_is_for_now() {
@@ -617,17 +648,9 @@ mod tests {
     /// The write of the key is a child process; a callback that asks for it returns before the child ends.
     #[test]
     fn writing_do_not_disturb_returns_before_the_program_ends() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("a directory");
         let done = dir.path().join("done");
-        let program = dir.path().join("slow-gsettings");
-        std::fs::write(
-            &program,
-            format!("#!/bin/sh\nsleep 1\necho \"$@\" > '{}'\n", done.display()),
-        )
-        .expect("the script");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("executable");
+        let program = slow_gsettings(dir.path(), &done);
         let began = std::time::Instant::now();
         dnd::write_with(program.display().to_string(), false);
         assert!(
@@ -655,17 +678,9 @@ mod tests {
     #[test]
     fn the_shutdown_waits_for_a_write_of_the_key_that_is_still_being_made() {
         use bingux_shell_host::Pending;
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("a directory");
         let done = dir.path().join("done");
-        let program = dir.path().join("slow-gsettings");
-        std::fs::write(
-            &program,
-            format!("#!/bin/sh\nsleep 1\necho \"$@\" > '{}'\n", done.display()),
-        )
-        .expect("the script");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("executable");
+        let program = slow_gsettings(dir.path(), &done);
         let writes = Pending::default();
         assert!(
             writes.finished_within(std::time::Duration::from_secs(30)),
