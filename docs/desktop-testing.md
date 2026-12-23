@@ -93,6 +93,12 @@ hardware, whose pictures `grim` reads through `wlr-screencopy`. The harness writ
 bundled plugin is on without a block (`blur`) or opt-in (`safe-areas true`); a native plugin (a library, `cdylib`) is a block with a `path`.
 There is no `init.lua`, no Mutter and no devkit window.
 
+A desktop of plugins starts with the bundled plugins off that the installed session switches off: `Session` writes every top-level
+`name false` of `gnoblin/bingux.kdl` (`window-frames`, `window-switcher`, `overview`, ...) ahead of the test's own blocks, read by
+`kdl.shipped_switches`, so no session test runs a plugin the real session does not and no test keeps a copy of the list. A test that
+tests a bundled plugin on purpose turns it on with a block of its own (`Block("window-frames", switch=True)`) and says why; a block of the
+same name replaces the switch. A test that rewrites `config.kdl` writes `session.config_text(config)`, which keeps the switches.
+
 Two desktops can run on it:
 
 - `desktop="quickshell"`: the QML shell from `shell/bingux`, started by an `autostart` block that names the three

@@ -1,8 +1,8 @@
 """The window tools in a real Gnoblin session (design/surfaces/window-tools.md): the window menu, the not-responding dialog, the
 display labels, the move and resize hint and the first-login card.
 
-Each test starts its own headless Gnoblin with only the `window-tools` plugin of the Bingux shell (Gnoblin's bundled `window-menu`
-and `alerts` are switched off in `config.kdl`: two of each would answer one request) and, unless it is about the introduction, a
+Each test starts its own headless Gnoblin with only the `window-tools` plugin of the Bingux shell (as in the installed session, Gnoblin's bundled
+`window-menu` and `alerts` are switched off, from `gnoblin/bingux.kdl`: two of each would answer one request) and, unless it is about the introduction, a
 `bingux.toml` in the home, which makes the person an existing user for whom the first-login card never shows.
 
 What each test checks is read from screenshots and from the compositor. A card is found as what came up over a screenshot taken
@@ -74,8 +74,6 @@ def start(request, plugin_stack, artifact_root, binary):
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(
-                Block("window-menu", switch=False),
-                Block("alerts", switch=False),
                 Block("window-management", (("check-alive-timeout", 1500),)),
                 native_plugin("window-tools", binary),
             ),

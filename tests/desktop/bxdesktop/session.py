@@ -33,11 +33,11 @@ import signal
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import imaging, wlinput
-from .kdl import Block, SessionConfig
+from .kdl import Block, SessionConfig, shipped_switches
 from .logs import LogReport, scan_logs
 from .sandbox import SandboxSpec, bwrap_argv, nsenter_argv
 from .stack import Stack
@@ -426,24 +426,33 @@ class Session:
             raise
         return self
 
-    def _config(self) -> SessionConfig:
-        """The config of this run: what the test asked for, plus the autostart the QML shell needs."""
+    def _config(self, config: SessionConfig | None = None) -> SessionConfig:
+        """The config of this run (`config`, else the one the test gave): what the test asked for, plus what its desktop needs.
+
+        A desktop of plugins starts with the bundled Gnoblin plugins off that the installed session switches off
+        (`kdl.shipped_switches`, read from `gnoblin/bingux.kdl`), so a test never runs a plugin the real session does not: a
+        block of the test's own with the plugin's name turns it on. The QML shell gets its autostart.
+        """
+        config = config or self.config
         if self.desktop != "quickshell":
-            return self.config
+            return replace(config, switched_off=shipped_switches())
         # The autostart the Quickshell session had before its surfaces became plugins: the wallpaper first, so it can map while the shell starts.
         entries = (("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
         autostart = Block(
             "autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries)
         )
-        return SessionConfig(
-            self.config.renderer, (autostart, *self.config.plugins), self.config.blocks, self.config.drop_ins
-        )
+        return replace(config, plugins=(autostart, *config.plugins))
+
+    def config_text(self, config: SessionConfig | None = None) -> str:
+        """The text of `config.kdl` this session writes for `config`, or for its own: what a test that rewrites the file
+        (to turn a plugin off and reload) writes, so the reload keeps what the session started with."""
+        return self._config(config).render()
 
     def _prepare(self) -> None:
         home = self.root / "home"
         config = home / ".config" / "gnoblin"
         config.mkdir(parents=True)
-        (config / "config.kdl").write_text(self._config().render())
+        (config / "config.kdl").write_text(self.config_text())
         for drop_in in self.config.drop_ins:
             (config / "conf.d").mkdir(exist_ok=True)
             (config / "conf.d" / drop_in.name).write_bytes(drop_in.read_bytes())

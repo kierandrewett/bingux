@@ -1,7 +1,7 @@
 """The window frames of the Bingux shell in a real Gnoblin session (design/surfaces/window-frames.md).
 
-Each test starts its own headless Gnoblin with the `bingux-window-frames` plugin (Gnoblin's bundled `window-frames` is switched off in
-`config.kdl`: two of them would draw two bars). A terminal, foot, asks for a server-side frame, so it gets the plugin's.
+Each test starts its own headless Gnoblin with the `bingux-window-frames` plugin (Gnoblin's bundled `window-frames` is switched off, as in the installed
+session, from `gnoblin/bingux.kdl`: two of them would draw two bars). A terminal, foot, asks for a server-side frame, so it gets the plugin's.
 
 The tests press the real virtual pointer, and read what happened from the compositor (the window's place and state) and from the
 plugin's own `window-frames::status` (where each node is and what it is labelled, read back from the tree), and from screenshots
@@ -65,7 +65,7 @@ def start(request, plugin_stack, artifact_root, binary):
         label: str | None = None,
     ) -> Session:
         settings = {} if reach is None else {"resize_reach": reach}
-        plugins = [Block("window-frames", switch=False), native_plugin("bingux-window-frames", binary, **settings)]
+        plugins = [native_plugin("bingux-window-frames", binary, **settings)]
         if state:
             plugins.append(Block("window-state", state))
         blocks = (*blocks, *((Block("window-rules", children=rules),) if rules else ()))

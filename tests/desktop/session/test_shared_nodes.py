@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from bxdesktop import Session
 from bxdesktop.imaging import Screenshot
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -41,12 +41,9 @@ def start(request, plugin_stack, artifact_root):
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(
-                Block("window-menu", switch=False),
-                Block("alerts", switch=False),
                 native_plugin(TOOLS, tools),
                 native_plugin(TOASTS, toasts),
             ),
-            blocks=(Block("notification-toasts", switch=False),),
         )
         label = f"shared-nodes-{request.node.name}"
         session = Session(

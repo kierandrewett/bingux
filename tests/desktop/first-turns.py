@@ -31,7 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bxdesktop import Session, Stack  # noqa: E402
-from bxdesktop.kdl import Block, SessionConfig, native_plugin  # noqa: E402
+from bxdesktop.kdl import SessionConfig, native_plugin  # noqa: E402
 
 PLUGINS = {
     "osd": "bingux-shell-osd",
@@ -95,12 +95,7 @@ def one_session(args, stack: Stack, scratch: Path) -> dict[str, list[dict]]:
         plugins.append(native_plugin(name, library))
     config = SessionConfig(
         renderer=args.renderer,
-        plugins=(
-            Block("window-switcher", switch=False),
-            Block("window-menu", switch=False),
-            Block("alerts", switch=False),
-            *plugins,
-        ),
+        plugins=tuple(plugins),
     )
     env = {"BINGUX_SHELL_TIMING": "1", "BINGUX_REDUCED_MOTION": "0"}
     if "BINGUX_TRACE" in os.environ:

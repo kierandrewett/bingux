@@ -79,16 +79,6 @@ def start(request, plugin_stack, artifact_root):
             if library is None:
                 pytest.skip(f"{crate} is not built: `cargo build --manifest-path shell/Cargo.toml`")
             plugins.append(native_plugin(block, library))
-        if "switcher" in names or "window-tools" in names:
-            blocks += [
-                Block("window-switcher", switch=False),
-                Block("window-menu", switch=False),
-                Block("alerts", switch=False),
-            ]
-        if "notifications" in names:
-            blocks.append(Block("notification-toasts", switch=False))
-        if "search" in names:
-            blocks.append(Block("overview", switch=False))
         name = f"binguxctl-{request.node.name}{label}"
         session = Session(
             plugin_stack,
