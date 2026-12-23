@@ -70,7 +70,6 @@ fn the_frames_of_a_hover_and_of_the_focus_moving_cost() {
                     .primary(intro::DISMISS, |()| {})
                     .on_size(move |size: (f32, f32)| report.set(size)),
             )
-            .into_element()
         },
         (intro::WIDTH, 600.0),
         1.0,
