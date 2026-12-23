@@ -240,7 +240,7 @@ impl Component for LocationField {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let mut editing = self.editing;
-        let mut draft = self.draft;
+        let draft = self.draft;
         let mut find = self.find;
         let mut suggestions = use_state(|| None::<Arc<Suggestions>>);
         let mut complaint = use_state(|| None::<Complaint>);

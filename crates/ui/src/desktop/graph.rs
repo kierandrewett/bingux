@@ -370,6 +370,7 @@ impl Component for MetricGraph {
                 .async_rasterization(true)
                 .show_loader(false)
                 .keep_previous(true)
+                // ui-lint: allow(the raster's fixed fill colour, part of the picture's key; the scene draws its own colours)
                 .color(Color::BLACK)
                 .asset_age(AssetAge::zero())
                 .width(Size::px(width))

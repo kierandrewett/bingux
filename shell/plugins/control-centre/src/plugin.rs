@@ -4,6 +4,8 @@
 //! is one embed root whose height follows its content: the root reports how tall it turned out and the plugin resizes the
 //! popup. The card is on the output the bar is on (`design/shell.md`, "Decisions").
 
+mod hosted;
+
 use std::cell::{Cell, RefCell};
 use std::process::{Child, Command, Stdio};
 use std::rc::{Rc, Weak};
@@ -142,6 +144,8 @@ pub struct Plugin {
     /// What the sources keep subscribed to the compositor's services.
     sources: RefCell<Option<Sources>>,
     ctx: RefCell<Option<Ctx>>,
+    /// The session manager's part: whether it hosts the session, the requests asked of it and the monitor that follows them.
+    hosting: RefCell<hosted::Hosting>,
 }
 
 #[derive(Default)]
@@ -187,7 +191,9 @@ impl Plugin {
             poll: RefCell::default(),
             sources: RefCell::default(),
             ctx: RefCell::default(),
+            hosting: RefCell::new(hosted::Hosting::from_env()),
         });
+        plugin.show_manager();
         *plugin.me.borrow_mut() = Rc::downgrade(&plugin);
         let actions: Rc<dyn Actions> = plugin.clone();
         *plugin.ctx.borrow_mut() = Some(Ctx {
@@ -950,7 +956,12 @@ impl Actions for Plugin {
     }
 
     fn lock(&self) {
-        self.start_program("bingux-lock", &[]);
+        // The session manager locks and animates; a refusal is shown as a notice. Without it the lock screen is started.
+        if self.hosting.borrow().hosted {
+            self.request_hosted(crate::bsm::Request::Lock, true);
+        } else {
+            self.start_program("bingux-lock", &[]);
+        }
         self.close();
     }
 
@@ -1264,7 +1275,9 @@ impl Actions for Plugin {
     }
 
     fn session_choose(&self, action: Option<SessionAction>) {
-        if self.model.view.peek().session.busy {
+        // A hosted session's list stays pressable while a request runs, and Cancel closes the question at any time
+        // (`SessionPower.qml:241-251, 160-164`).
+        if !self.hosting.borrow().hosted && self.model.view.peek().session.busy {
             return;
         }
         self.hub.view(|view| {
@@ -1274,6 +1287,10 @@ impl Actions for Plugin {
     }
 
     fn session_run(&self, action: SessionAction) {
+        if self.hosting.borrow().hosted {
+            self.session_ask(action);
+            return;
+        }
         if self.model.view.peek().session.busy || self.run.borrow().is_some() {
             return;
         }
@@ -1484,7 +1501,7 @@ pub fn active() -> Option<Rc<Plugin>> {
 impl Plugin {
     /// The generation retires: the timer, the child that keeps the machine awake and the workers end, and what the sources hold
     /// is let go.
-    fn retire(&self) {
+    pub fn retire(&self) {
         if let Some(timer) = self.poll.borrow_mut().take() {
             let _ = timer.unsubscribe();
         }
@@ -1515,6 +1532,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let hub = Hub::new(Model::new());
     let plugin = Plugin::new(Some(host.clone()), hub.clone(), prefs::state_dir());
     plugin.read_prefs();
+    // The session manager's monitor is attached before any request can be made (`BsmDesktop.qml`).
+    plugin.start_monitor();
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));
     bingux_shell_host::on_shutdown(|| {
         if let Some(plugin) = ACTIVE.with(|active| active.borrow_mut().take()) {
@@ -1530,6 +1549,17 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     }
     let installing = Rc::clone(&plugin);
     bingux_shell_host::start(g, move |shell| installing.install(shell))?;
+    crate::import::start(&host, prefs::state_dir());
+    {
+        let reading = host.clone();
+        host.export("controls::layout-snapshot", move |_| {
+            let answer = match crate::import::running_snapshot(&reading, &prefs::state_dir()) {
+                Ok(snapshot) => snapshot,
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            };
+            Ok(Val::Text(answer.to_string()))
+        })?;
+    }
     plugin.poll_link();
     {
         let polling = Rc::clone(&plugin);

@@ -4635,6 +4635,124 @@ fn a_display_label_is_a_number_over_a_name_on_a_card_with_20_px_of_padding() {
     }
 }
 
+fn a_workspace_change() -> Element {
+    workspace_change_card(2, "Work").into_element()
+}
+
+fn a_long_workspace_change() -> Element {
+    workspace_change_card(
+        12,
+        "A workspace whose name is far too long to fit the card it is named on",
+    )
+    .width(200.0)
+    .into_element()
+}
+
+/// `WorkspaceChangeSurface.qml`: 360 px wide (`Theme.osdWidth`) with 16 px of padding round two lines, "Workspace N" in the muted
+/// colour over the name in the text colour, 4 px apart.
+#[test]
+fn a_workspace_change_card_is_two_lines_on_a_card_with_16_px_of_padding() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "workspace-change",
+            a_workspace_change,
+            (400.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Popup);
+        let card = shot
+            .bounds(fill, 3, (0.0, 0.0, 400.0, 160.0))
+            .expect("the card is drawn");
+        let (width, height) = (card.2 - card.0, card.3 - card.1);
+        assert!(
+            (width - 360.0).abs() <= 1.0,
+            "the card is the OSD's width: {width}"
+        );
+        assert!(
+            (64.0..84.0).contains(&height),
+            "the card is a 12 px line, a 16 px line, 4 px between and 32 px of padding tall: {height}"
+        );
+        // The number's line is the first 14 px under the padding; the name's is under it.
+        let split = card.1 + 16.0 + 16.0;
+        let muted = shot
+            .bounds(
+                DeskPaint::Muted.color(&tokens),
+                40,
+                (card.0 + 16.0, card.1 + 8.0, card.2 - 16.0, split),
+            )
+            .expect("the number's line is drawn muted");
+        let text = shot
+            .bounds(
+                DeskPaint::Text.color(&tokens),
+                40,
+                (card.0 + 16.0, split, card.2 - 16.0, card.3 - 8.0),
+            )
+            .expect("the name is drawn in the text colour");
+        assert!(
+            muted.1 < text.1 && muted.3 <= text.1 + 2.0 && muted.3 <= split,
+            "the number is over the name: {muted:?} {text:?}"
+        );
+        assert!(
+            muted.0 >= card.0 + 15.0 && text.0 >= card.0 + 15.0,
+            "both lines start 16 px in: {muted:?} {text:?}"
+        );
+        shot.show("work");
+    }
+}
+
+/// A width the output gives (`min(osdWidth, width - 2 x osdPadding)`) is the card's, and a name too long for it is cut short inside
+/// the padding rather than running out of the card.
+#[test]
+fn a_workspace_change_card_keeps_to_the_width_it_is_given_and_elides_the_name() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[3], LOOKS[5]] {
+        let mut shot = render(
+            "workspace-change-long",
+            a_long_workspace_change,
+            (300.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Popup);
+        let card = shot
+            .bounds(fill, 3, (0.0, 0.0, 300.0, 160.0))
+            .expect("the card is drawn");
+        assert!(
+            ((card.2 - card.0) - 200.0).abs() <= 1.0,
+            "the card is as wide as it was told: {card:?}"
+        );
+        let text = shot
+            .bounds(
+                DeskPaint::Text.color(&tokens),
+                40,
+                (card.0 + 2.0, card.1 + 2.0, card.2 - 5.0, card.3 - 2.0),
+            )
+            .expect("the name is drawn");
+        assert!(
+            text.2 <= card.2 - 15.0,
+            "the name stops inside the padding: {text:?} in {card:?}"
+        );
+        assert!(
+            text.2 >= card.2 - 40.0,
+            "the name fills the line before it is cut: {text:?} in {card:?}"
+        );
+        shot.show("long");
+    }
+}
+
+/// The card says what it names to a screen reader.
+#[test]
+fn a_workspace_change_card_is_spoken_as_workspace_and_name() {
+    assert_eq!(
+        workspace_change_card(3, "Mail").spoken(),
+        "Workspace 3: Mail"
+    );
+}
+
 thread_local! {
     static DISMISSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ACTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -6590,4 +6708,113 @@ fn the_lock_screen_darkens_a_picture_towards_the_bottom() {
         "the bottom of the picture is darkened by the scrim: {}",
         colour_to_hex(bottom)
     );
+}
+
+// ---- The table and a mouse's separate horizontal wheel -----------------------
+
+/// A table of three columns of `width` px each in a viewport of 600 px.
+fn wheel_table(width: f32) -> Element {
+    let columns = vec![DeskColumn::fixed(width); 3];
+    let headings = ["Alpha", "Beta", "Gamma"]
+        .into_iter()
+        .map(|label| DeskHeading {
+            label: label.to_owned(),
+            sorted: false,
+        })
+        .collect();
+    desk_table(
+        std::rc::Rc::new(vec!["r1".to_owned(), "r2".to_owned()]),
+        columns,
+        |row: &String| row.clone(),
+        |row, _| {
+            ["a", "b", "c"]
+                .into_iter()
+                .map(|suffix| label().text(format!("{row} {suffix}")).into())
+                .collect()
+        },
+    )
+    .headings(headings)
+    .into_element()
+}
+
+fn wide_table() -> Element {
+    wheel_table(300.0)
+}
+
+fn narrow_table() -> Element {
+    wheel_table(100.0)
+}
+
+const WHEEL_AT: (f64, f64) = (300.0, 100.0);
+
+fn wheel(shot: &mut Shot, dx: f64, dy: f64, times: usize) {
+    for _ in 0..times {
+        shot.shot.runner().scroll(WHEEL_AT, (dx, dy));
+        shot.shot.settle(Duration::from_millis(100));
+    }
+}
+
+fn left_of(shot: &mut Shot, text: &str) -> f32 {
+    area_of(&shot.tree(), None, Some(text)).min_x()
+}
+
+/// `HorizontalWheelScroll.qml`: a mouse's separate horizontal wheel moves a table that is wider than its viewport sideways, the
+/// heading row and the rows together, and stops at both ends.
+#[test]
+fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
+    for scale in [1.0, 2.0] {
+        let mut shot = render(
+            "table-wheel",
+            wide_table,
+            (600.0, 240.0),
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let (heading, cell) = (left_of(&mut shot, "Alpha"), left_of(&mut shot, "r1 a"));
+        assert!(
+            left_of(&mut shot, "Gamma") > 590.0,
+            "the third column starts out of the 600 px viewport"
+        );
+        // The wheel turned to the right: the view moves right and the content left.
+        wheel(&mut shot, -50.0, 0.0, 2);
+        let moved = heading - left_of(&mut shot, "Alpha");
+        assert!(moved > 20.0, "the table moved sideways: {moved}");
+        assert!(
+            ((cell - left_of(&mut shot, "r1 a")) - moved).abs() < 1.0,
+            "the rows move with the headings"
+        );
+        shot.show("sideways");
+        // As far as it goes: 900 px of columns in the width the table has (the specimen's margins take some of the 600).
+        let viewport = area_of(&shot.tree(), Some("DeskTable"), None).width();
+        wheel(&mut shot, -50.0, 0.0, 30);
+        let end = heading - left_of(&mut shot, "Alpha");
+        assert!(
+            (end - (900.0 - viewport)).abs() < 1.0,
+            "it stops at the far edge, {} px along: {end}",
+            900.0 - viewport
+        );
+        // And back to the origin.
+        wheel(&mut shot, 50.0, 0.0, 40);
+        assert!(
+            (left_of(&mut shot, "Alpha") - heading).abs() < 1.0,
+            "it stops at the origin"
+        );
+    }
+}
+
+/// `HorizontalWheelScroll.qml:12-15`: a table that fits has no sideways travel, so the wheel moves nothing.
+#[test]
+fn the_horizontal_wheel_moves_nothing_when_the_columns_fit() {
+    let mut shot = render(
+        "table-wheel-fits",
+        narrow_table,
+        (600.0, 240.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let before = left_of(&mut shot, "Alpha");
+    wheel(&mut shot, -50.0, 0.0, 5);
+    assert_eq!(left_of(&mut shot, "Alpha"), before);
 }

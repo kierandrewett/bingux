@@ -45,14 +45,10 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
-    /// Who a notification is from: the names its windows carry, and the entry that starts it.
-    pub fn identify(&mut self, desktop_entry: &str, app_name: &str) -> Identity {
-        let mut found = self.lookup(desktop_entry, app_name);
-        let missed = found.is_none() && self.read_at.is_none_or(|at| at.elapsed() > REREAD);
-        if missed || self.read_at.is_none_or(|at| at.elapsed() > STALE) {
-            self.read();
-            found = self.lookup(desktop_entry, app_name);
-        }
+    /// Who a notification is from: the names its windows carry, and the entry that starts it, among the entries read so far. It
+    /// never reads the disk: a lookup that finds nothing says so, and [`wants_read`](Self::wants_read) says whether to read again.
+    pub fn identify(&self, desktop_entry: &str, app_name: &str) -> Identity {
+        let found = self.lookup(desktop_entry, app_name);
         let mut window_ids: Vec<String> = Vec::new();
         for id in [
             plain(desktop_entry),
@@ -111,10 +107,25 @@ impl Catalogue {
         aliases.get(&identity).copied().flatten().cloned()
     }
 
-    fn read(&mut self) {
-        self.apps = read_all(&data_dirs());
+    /// Whether the entries should be read again: they never were, or a lookup that found nothing comes more than [`REREAD`] after the
+    /// last read, or the last read is older than [`STALE`]. The read is [`read_entries`], which waits for the disk, so it runs on a
+    /// thread of its own and hands its result to [`replace`](Self::replace).
+    pub fn wants_read(&self, missed: bool) -> bool {
+        self.read_at
+            .is_none_or(|at| at.elapsed() > STALE || (missed && at.elapsed() > REREAD))
+    }
+
+    /// Takes the entries a read found.
+    pub fn replace(&mut self, apps: Vec<App>) {
+        self.apps = apps;
         self.read_at = Some(Instant::now());
     }
+}
+
+/// Reads every desktop entry of the session from the data directories. It reads the disk, a directory and a file at a time, so it
+/// must not run on the plugin thread.
+pub fn read_entries() -> Vec<App> {
+    read_all(&data_dirs())
 }
 
 /// The directories entries are in, the user's first.
@@ -223,7 +234,7 @@ mod tests {
 
     #[test]
     fn an_entry_is_found_by_its_id_its_window_class_or_its_name() {
-        let mut apps = catalogue(&[("org.example.Files.desktop", FILES), ("mail.desktop", MAIL)]);
+        let apps = catalogue(&[("org.example.Files.desktop", FILES), ("mail.desktop", MAIL)]);
         let by_id = apps.identify("org.example.Files.desktop", "Files");
         assert_eq!(
             by_id.app.as_ref().map(|a| a.id.as_str()),
@@ -246,7 +257,7 @@ mod tests {
 
     #[test]
     fn two_entries_with_one_name_are_not_a_match_and_hidden_ones_are_skipped() {
-        let mut apps = catalogue(&[
+        let apps = catalogue(&[
             ("a.desktop", MAIL),
             ("b.desktop", MAIL),
             (
@@ -254,7 +265,6 @@ mod tests {
                 "[Desktop Entry]\nType=Application\nName=Gone\nHidden=true\n",
             ),
         ]);
-        apps.read_at = Some(Instant::now());
         assert!(apps.identify("", "Mail").app.is_none());
         assert!(apps.identify("", "Gone").app.is_none());
     }
@@ -263,5 +273,44 @@ mod tests {
     fn nested_entries_are_named_with_dashes() {
         let apps = catalogue(&[("nested/viewer.desktop", MAIL)]);
         assert_eq!(apps.apps[0].id, "nested-viewer");
+    }
+
+    /// A lookup answers from what was read and touches no file: the read of the desktop entries waits for the disk, a directory and a
+    /// file at a time, and a lookup runs on the plugin thread.
+    #[test]
+    fn a_lookup_reads_nothing_and_a_catalogue_never_read_asks_to_be() {
+        let apps = Catalogue::default();
+        let found = apps.identify("org.example.Files.desktop", "Files");
+        assert!(found.app.is_none(), "nothing was read, so nothing is known");
+        assert_eq!(found.window_ids, ["org.example.files"]);
+        assert!(apps.read_at.is_none(), "the lookup did not read");
+        assert!(apps.wants_read(false) && apps.wants_read(true));
+    }
+
+    #[test]
+    fn entries_are_read_again_after_a_miss_or_when_stale_and_not_before() {
+        let aged = |seconds: u64| Catalogue {
+            apps: Vec::new(),
+            read_at: Instant::now().checked_sub(Duration::from_secs(seconds)),
+        };
+        let fresh = aged(0);
+        assert!(!fresh.wants_read(false) && !fresh.wants_read(true));
+        let after_a_miss_window = aged(2);
+        assert!(after_a_miss_window.wants_read(true));
+        assert!(!after_a_miss_window.wants_read(false));
+        assert!(aged(31).wants_read(false));
+    }
+
+    #[test]
+    fn what_a_read_found_replaces_what_was_known() {
+        let mut apps = Catalogue::default();
+        let read = catalogue(&[("mail.desktop", MAIL)]);
+        assert!(apps.identify("", "Mail").app.is_none());
+        apps.replace(read.apps);
+        assert_eq!(
+            apps.identify("", "Mail").app.map(|a| a.id),
+            Some("mail".to_owned())
+        );
+        assert!(!apps.wants_read(true), "a read just made is not read again");
     }
 }

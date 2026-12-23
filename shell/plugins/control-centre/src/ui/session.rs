@@ -8,7 +8,7 @@ use bingux_ui::prelude::TextStyle;
 use bingux_ui::style::{DESK_CAPTION, DESK_HEADING};
 
 use super::{Actions, page_header};
-use crate::model::{Session, SessionAction};
+use crate::model::{Manager, Session, SessionAction};
 
 /// The page.
 pub fn page(session: &Session, actions: &Rc<dyn Actions>) -> Element {
@@ -24,20 +24,37 @@ pub fn page(session: &Session, actions: &Rc<dyn Actions>) -> Element {
         back,
         None,
     ));
+    // The phase of a request the session manager is working on, under the list or the question (`SessionPower.qml:232`).
+    let phase = match session.manager {
+        Manager::Hosted { phase } if session.busy => {
+            Some(DESK_CAPTION.label(&tokens, format!("{phase}…")))
+        }
+        _ => None,
+    };
+    // A hosted session's rows stay pressable while a request runs: only the action itself waits (`SessionPower.qml:241-251`).
+    let hosted = matches!(session.manager, Manager::Hosted { .. });
     match session.pending {
         None => {
             let mut rows = rect().width(Size::fill()).spacing(4.0);
-            for action in SessionAction::ALL {
+            let list: &[SessionAction] = if hosted {
+                &SessionAction::HOSTED
+            } else {
+                &SessionAction::ALL
+            };
+            for &action in list {
                 let choose = Rc::clone(actions);
                 rows = rows.child(
                     control_row(action.title())
                         .icon(action.icon())
                         .chevron()
-                        .enabled(!session.busy)
+                        .enabled(hosted || !session.busy)
                         .on_press(move |()| choose.session_choose(Some(action))),
                 );
             }
             column = column.child(rows);
+            if let Some(phase) = phase {
+                column = column.child(phase);
+            }
         }
         Some(action) => {
             let (run, cancel) = (Rc::clone(actions), Rc::clone(actions));
@@ -59,6 +76,7 @@ pub fn page(session: &Session, actions: &Rc<dyn Actions>) -> Element {
                         .paragraph(&tokens, action.body())
                         .width(Size::fill()),
                 )
+                .maybe_child(phase)
                 .child(
                     rect().width(Size::fill()).spacing(4.0).child(row).child(
                         control_row("Cancel")

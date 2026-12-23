@@ -400,7 +400,7 @@ impl Component for TreeView {
         let direction = use_direction();
         let a11y_id = use_hook(AccessibilityId::new_unique);
         let focus = use_focus(a11y_id);
-        let mut scroll = use_scroll_controller(ScrollConfig::default);
+        let scroll = use_scroll_controller(ScrollConfig::default);
         let mut viewport = use_state(Area::default);
         let mut revealed = use_state(|| None::<u64>);
         let expanded = self.expanded;

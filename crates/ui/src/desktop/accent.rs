@@ -17,7 +17,6 @@ use freya::prelude::*;
 
 use crate::app_icon::resolve;
 use crate::contrast::ratio_opaque;
-use crate::style::*;
 use crate::surface::ink_on;
 
 /// The side the icon is sampled at.

@@ -743,7 +743,7 @@ Stored in `~/.config/bingux/bingux.toml` via `bingux-config` (`BinguxPreferences
 | Environment                                                                         |                                                                                                                                                                                                          | `BINGUX_REDUCED_MOTION=1`; `BINGUX_SOFTWARE_RENDERING=0/1`; `BINGUX_CONTROLS_HELPER`; `BINGUX_SESSION_INHIBIT`; `BSM_SESSION_ID` (integrated mode, `BsmMode.integrated`); `BINGUX_LAYOUT_IMPORT=0`                                            |
 | GNOME                                                                               |                                                                                                                                                                                                          | `org.gnome.desktop.interface accent-color` and `color-scheme`                                                                                                                                                                                 |
 
-One-time layout import: `shell.qml:62-70` imports a legacy layout through `bingux-config import-layout` when `layoutVersion` or `controlLayout` is missing.
+One-time layout import: `src/import.rs` writes the layout the session runs with through `bingux_config::import_layout` when `layout_version` is not 1 or `control_layout` is missing (the dock answers `dock::layout`, the sidebar `sidebar::status`); `controls::layout-snapshot` answers the snapshot; `BINGUX_LAYOUT_IMPORT=0` turns it off.
 
 ## 8. Edge cases
 
@@ -890,8 +890,8 @@ Fixed after the last parity pairs:
 Not done, with the reason:
 
 - The system monitors popup (`SystemMetricsPopup.qml`): the top-bar plugin owns it (`design/surfaces/top-bar.md`).
-- The restricted contexts (lock, greeter, kiosk) and the integrated session manager's requests ("Switch User", the phase label): those
-  surfaces are not plugins of the desktop session.
+- The restricted contexts (lock, greeter, kiosk): those surfaces are not plugins of the desktop session. The session manager's
+  requests are ported for the desktop session it hosts (`src/bsm.rs`, `src/plugin/hosted.rs`; `BSM_SESSION_ID`, `BINGUX_BSMCTL`).
 - The layout editor and the saved placement of controls in other zones: the QML has no way to turn the editor on (§0).
 
 ## Tests

@@ -27,6 +27,7 @@ pub mod catalogue;
 pub mod desktop;
 pub mod painted;
 pub mod recipes;
+#[cfg(feature = "terminal")]
 pub(crate) mod terminal;
 pub mod tokens;
 

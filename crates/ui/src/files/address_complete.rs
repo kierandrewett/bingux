@@ -114,6 +114,7 @@ pub(super) fn find_match(name: &str, typed: &str) -> Range<usize> {
 
 /// The highlighted row after Down (`forward`) or Up, wrapping round the
 /// ends. With no highlight Down takes the first row and Up the last.
+#[cfg(test)]
 pub(super) fn step(current: Option<usize>, count: usize, forward: bool) -> Option<usize> {
     if count == 0 {
         return None;

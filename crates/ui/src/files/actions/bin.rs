@@ -77,11 +77,6 @@ pub(super) fn restored_text(paths: &[PathBuf]) -> String {
     crate::tr!("ui-files-bin-restored", target = what(paths))
 }
 
-/// `1 item`, `12 items`.
-fn items_text(count: u64) -> String {
-    crate::tr!("ui-files-action-item-count", count = count)
-}
-
 /// The words of a question before deleting for good.
 #[derive(Debug, PartialEq)]
 pub(super) struct Prompt {

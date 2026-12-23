@@ -30,7 +30,6 @@
 //! shimmer.
 
 use super::display;
-use crate::format::isolate;
 use crate::layout::divider;
 use crate::prelude::tr;
 use freya::prelude::*;
