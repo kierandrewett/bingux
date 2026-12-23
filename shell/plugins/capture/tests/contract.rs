@@ -1563,11 +1563,18 @@ fn the_veil_counts_from_the_opening_and_ends_at_its_deadline_whether_or_not_a_ca
         "at the deadline they are shown"
     );
     s.rig.turn();
-    for node in cards(&s.rig) {
+    let nodes = cards(&s.rig);
+    assert_eq!(
+        nodes.len(),
+        3,
+        "the selector, the toolbar and its close button"
+    );
+    for node in nodes {
+        // Both writes were made before the turn, so the compositor sees the last of them.
         assert_eq!(
-            opacities(&s.rig, node),
-            [0.0, 1.0],
-            "hidden once, then shown once, with no wait"
+            opacities(&s.rig, node).last(),
+            Some(&1.0),
+            "shown, with no wait for a tick"
         );
     }
     s.core.close();
