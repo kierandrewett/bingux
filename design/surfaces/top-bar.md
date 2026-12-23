@@ -42,7 +42,8 @@ and the More button fit (`crates`: `layout::plan`, tested).
 The contract is in `design/shell.md`. The bar emits `bingux.panel.request` for the search, notification history and Control
 Centre panels (their owners open them under the control's rectangle), and listens to `bingux.panel.opened` and `closed` to
 show the selected look of its controls, to `bingux.notifications.count` for the bell and to `bingux.notifications.archived`
-for the badge pulse.
+for the badge pulse. The recording indicator follows `bingux.capture.state` (the capture plugin's status as JSON: `state`, `countdown`,
+`started`), counts the seconds itself, and a press on it calls the export `capture::stop` (`src/recording.rs`).
 
 | Event                           | From                          | Arguments                                  |
 | ------------------------------- | ----------------------------- | ------------------------------------------ |
@@ -51,6 +52,7 @@ for the badge pulse.
 | `bingux.panel.closed`           | the plugin whose panel closed | panel                                      |
 | `bingux.notifications.count`    | notifications                 | count                                      |
 | `bingux.notifications.archived` | notifications                 | none                                       |
+| `bingux.capture.state`          | capture                       | the status, as JSON                        |
 
 ## Configuration
 

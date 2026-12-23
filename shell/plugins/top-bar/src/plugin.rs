@@ -495,7 +495,9 @@ impl Actions for Plugin {
 
     fn stop_sharing(&self) {}
 
-    fn stop_capture(&self, _hovered_since_ms: Option<i64>) {}
+    fn stop_capture(&self, hovered_since_ms: Option<i64>) {
+        crate::recording::stop(&self.host, hovered_since_ms);
+    }
 }
 
 impl PaneActions for Plugin {
@@ -635,6 +637,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
     *plugin.ctx.borrow_mut() = Some(ctx.clone());
     tick_clock(&host, &hub, config.clock_seconds);
+    // The recording indicator follows the capture plugin's phases.
+    if let Err(error) = crate::recording::start(&host, &hub) {
+        host.log_at(
+            LogLevel::Warn,
+            &format!("top-bar: the recording indicator cannot follow the capture: {error}"),
+        );
+    }
     // The sources keep their own bindings alive; the plugin lives as long as the generation.
     match crate::sources::start(g, &hub) {
         Ok(sources) => std::mem::forget(sources),
