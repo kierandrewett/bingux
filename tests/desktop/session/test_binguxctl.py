@@ -205,8 +205,9 @@ def test_search_opens_takes_a_query_and_closes(start):
     session.wait_until(lambda: drawn(session, empty), 20, "the search card to be drawn")
     session.screenshot("search-open")
     ok(session, "search", "query", "2024")
-    time.sleep(2)
-    assert ok(session, "search", "status")["open"] is True
+    session.wait_until(
+        lambda: ok(session, "search", "status").get("query") == "2024", 20, "the query to read back as text"
+    )
     assert ok(session, "search", "close") == {"ok": True, "open": False}
     session.wait_until(lambda: ok(session, "search", "status")["open"] is False, 20, "search to close")
     assert ok(session, "search", "toggle") == {"ok": True, "open": True}
@@ -536,6 +537,70 @@ def test_audio_volume_mute_and_devices_follow_the_sound_server():
         shutil.rmtree(graph.root, ignore_errors=True)
 
 
+# ---- privacy and the approval of global shortcuts -----------------------------------------------------------------------------
+
+
+def test_privacy_status_reports_the_devices_in_use(start):
+    session = start("top-bar")
+    status = ok(session, "privacy", "status")
+    assert set(status) == {"available", "microphoneCaptures", "cameraInUse", "microphoneApps"}, status
+    assert status["microphoneCaptures"] is False and status["cameraInUse"] is False
+    assert status["microphoneApps"] == []
+
+
+SHORTCUTS = json.dumps(
+    {
+        "mode": "bind",
+        "request": {
+            "name": "Recorder",
+            "shortcuts": [
+                {"id": "start", "description": "Start recording", "accelerator": "CTRL+F9"},
+                {"id": "stop", "description": "Stop recording", "accelerator": "CTRL+F10"},
+            ],
+        },
+    }
+)
+
+
+def test_the_portals_shortcut_request_is_approved_denied_and_cancelled_through_the_dialog(start):
+    session = start("window-tools")
+    blank = session.capture()
+    assert ok(session, "ipc", "shortcuts", "requestShortcuts", "grant-1", SHORTCUTS) == {"ok": True}
+    assert ok(session, "ipc", "shortcuts", "requestResult", "grant-1")["state"] == "pending"
+    session.wait_until(lambda: drawn(session, blank, None, 0.002, 1), 20, "the approval dialog")
+    session.screenshot("shortcuts-dialog")
+    # One request at a time, and an ID is used once.
+    assert (
+        refused(session, "ipc", "shortcuts", "requestShortcuts", "grant-2", SHORTCUTS)
+        == "Another shortcut request is pending"
+    )
+    # "Allow" has the keyboard: Return approves every shortcut that has keys.
+    session.key("Return")
+    session.wait_until(
+        lambda: ok(session, "ipc", "shortcuts", "requestResult", "grant-1")["state"] == "approved", 20, "the grant"
+    )
+    result = ok(session, "ipc", "shortcuts", "requestResult", "grant-1")
+    assert result["approved"] == [
+        {"id": "start", "accelerator": "CTRL+F9"},
+        {"id": "stop", "accelerator": "CTRL+F10"},
+    ], result
+    session.wait_until(lambda: stays_off(session, blank), 20, "the dialog to go")
+    # Escape refuses.
+    assert ok(session, "ipc", "shortcuts", "requestShortcuts", "grant-2", SHORTCUTS) == {"ok": True}
+    session.wait_until(lambda: drawn(session, blank, None, 0.002, 1), 20, "the second dialog")
+    session.key("Escape")
+    session.wait_until(
+        lambda: ok(session, "ipc", "shortcuts", "requestResult", "grant-2")["state"] == "denied", 20, "the refusal"
+    )
+    assert ok(session, "ipc", "shortcuts", "requestResult", "grant-2")["approved"] == []
+    # The application goes away: the request is cancelled and its dialog with it.
+    assert ok(session, "ipc", "shortcuts", "requestShortcuts", "grant-3", SHORTCUTS) == {"ok": True}
+    assert ok(session, "ipc", "shortcuts", "cancelRequest", "grant-3") == {"ok": True}
+    assert ok(session, "ipc", "shortcuts", "requestResult", "grant-3")["state"] == "cancelled"
+    session.wait_until(lambda: stays_off(session, blank), 20, "the cancelled dialog to go")
+    assert ok(session, "ipc", "shortcuts", "requestResult", "never")["state"] == "unknown"
+
+
 # ---- what has no plugin form yet ----------------------------------------------------------------------------------------------
 
 
@@ -550,8 +615,6 @@ def test_a_command_without_a_plugin_form_says_which_export_it_lacks(start):
         (("awake", "status"), "controls::awake"),
         (("controls", "list"), "controls::visibility"),
         (("keyboard", "list"), "top-bar::keyboard"),
-        (("privacy", "status"), "top-bar::privacy"),
-        (("ipc", "shortcuts", "requestResult", "a1"), "window-tools::shortcuts"),
     ):
         message = refused(session, *words)
         assert export in message, (words, message)

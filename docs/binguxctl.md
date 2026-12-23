@@ -165,9 +165,10 @@ microphone tab on the audio page. Audio device IDs are PipeWire node names
 from `audio devices`; pass `--input` to select a microphone.
 
 `audio devices` and `audio select` work now. `network`, `bluetooth`, `vpn`, `power`, `night-light`, `awake`, `controls list`,
-`show` and `hide`, `keyboard list`, `select`, `next` and `previous`, `privacy status` and `ipc shortcuts` have no plugin form
+`show` and `hide`, and `keyboard list`, `select`, `next` and `previous` have no plugin form
 yet: each fails and names the export that would carry it (see the table in the design page). The commands keep the arguments
 they always had, and the values they check before calling anything (a Bluetooth address, a connection UUID, a power profile).
+`privacy status` prints what the bar knows of the microphone and camera.
 
 ## Applications, keyboard sources and control visibility
 

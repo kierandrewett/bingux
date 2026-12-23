@@ -96,15 +96,17 @@ class Routing(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("could not be opened", out)
 
-    def test_search_query_is_one_text_argument_even_when_it_reads_as_a_number(self):
+    def test_search_status_prints_what_the_export_answers_with_the_query(self):
+        fake = FakeGnoblinctl({"search::status": '{"open":true,"query":"mail"}'})
+        self.assertEqual(run(["search", "status"], fake)[:2], (0, '{"open":true,"query":"mail"}\n'))
+
+    def test_search_query_is_one_text_argument_and_a_number_goes_as_typed(self):
         fake = FakeGnoblinctl({"search::query": "ok"})
         text = 'notes; $(touch /tmp/never) "quoted"'
         self.assertEqual(run(["search", "query", text], fake)[0], 0)
         self.assertEqual(fake.calls()[-1], ("search::query", [text]))
         run(["search", "query", "2024"], fake)
-        self.assertEqual(fake.calls()[-1], ("search::query", ['"2024"']))
-        run(["search", "query", "true"], fake)
-        self.assertEqual(fake.calls()[-1], ("search::query", ['"true"']))
+        self.assertEqual(fake.calls()[-1], ("search::query", ["2024"]), "the export reads a number as its digits")
 
     def test_the_sidebar_is_its_exports(self):
         fake = FakeGnoblinctl(
@@ -153,6 +155,26 @@ class Routing(unittest.TestCase):
         self.assertEqual(run(["ipc", "introduction", "show"], fake)[:2], (0, ""))
         self.assertEqual(fake.calls()[-1], ("window-tools::intro", ["show"]))
         self.assertEqual(run(["ipc", "introduction", "status"], fake)[1], '{"open":true}\n')
+
+    def test_privacy_status_prints_the_bars_answer(self):
+        fake = FakeGnoblinctl(
+            {
+                "top-bar::privacy": '{"available":true,"microphoneCaptures":false,"cameraInUse":false,"microphoneApps":[]}'
+            }
+        )
+        status, out, _ = run(["privacy", "status"], fake)
+        self.assertEqual((status, json.loads(out)["available"]), (0, True))
+        self.assertEqual(fake.calls()[-1], ("top-bar::privacy", []))
+
+    def test_the_portals_shortcut_requests_are_the_window_tools_export(self):
+        fake = FakeGnoblinctl({"window-tools::shortcuts": '{"ok":true}'})
+        request = '{"mode":"bind","request":{"name":"A","shortcuts":[]}}'
+        self.assertEqual(run(["ipc", "shortcuts", "requestShortcuts", "a1", request], fake)[:2], (0, '{"ok":true}\n'))
+        self.assertEqual(fake.calls()[-1], ("window-tools::shortcuts", ["request", "a1", request]))
+        run(["ipc", "shortcuts", "requestResult", "42"], fake)
+        self.assertEqual(fake.calls()[-1], ("window-tools::shortcuts", ["result", "42"]), "the export reads a number as text")
+        run(["ipc", "shortcuts", "cancelRequest", "a1"], fake)
+        self.assertEqual(fake.calls()[-1], ("window-tools::shortcuts", ["cancel", "a1"]))
 
     def test_ipc_calls_the_export_it_names(self):
         fake = FakeGnoblinctl({"osd::show": "ok"})
@@ -252,9 +274,7 @@ class Routing(unittest.TestCase):
             (["awake", "toggle"], "controls::awake"),
             (["vpn", "list"], "controls::vpn"),
             (["controls", "list"], "controls::visibility"),
-            (["privacy", "status"], "top-bar::privacy"),
             (["keyboard", "list"], "top-bar::keyboard"),
-            (["ipc", "shortcuts", "requestResult", "a1"], "window-tools::shortcuts"),
         ):
             with self.subTest(words=words):
                 status, _, err = run(words, FakeGnoblinctl({}))
@@ -390,17 +410,6 @@ class Routing(unittest.TestCase):
 
 
 class Arguments(unittest.TestCase):
-    def test_a_bare_number_or_flag_is_quoted_so_the_plugin_reads_text(self):
-        for text, given in (
-            ("2024", '"2024"'),
-            ("-5", '"-5"'),
-            ("0.5", '"0.5"'),
-            ("true", '"true"'),
-            ("notes", "notes"),
-            ("a b", "a b"),
-        ):
-            self.assertEqual(ctl.text_argument(text), given)
-
     def test_exports_are_read_from_each_running_plugins_status(self):
         rows = [
             {"name": "a", "state": "running", "status": "generation 1\nexports: a::x, a::y (dormant)\n"},

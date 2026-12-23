@@ -451,8 +451,8 @@ and prints nothing, as the old command did; the ones that answer JSON print it.
 | `network`, `vpn`, `bluetooth`, `power`, `night-light`, `awake`  | none                                                                                               | `controls::network`, `vpn`, `bluetooth`, `power`, `night_light`, `awake` (control-centre)       |
 | `controls list\|show\|hide`                                     | none                                                                                               | `controls::visibility` (control-centre)                                                         |
 | `keyboard list\|select\|next\|previous`                         | none (the bar reads the sources, but a plugin cannot select one)                                   | `top-bar::keyboard`, and Gnoblin input-source selection                                         |
-| `privacy status`                                                | none                                                                                               | `top-bar::privacy`                                                                              |
-| `ipc shortcuts ...`                                             | none                                                                                               | `window-tools::shortcuts` (the approval dialog the portal's global-shortcuts provider asks for) |
+| `privacy status`                                                | `top-bar::privacy` (new)                                                                           | none                           |
+| `ipc shortcuts requestShortcuts\|requestResult\|cancelRequest`   | `window-tools::shortcuts request\|result\|cancel` (new): the approval dialog the portal asks for    | none                           |
 | `ipc extensions ...`                                            | none: QML shell extensions are not ported                                                          | none                                                                                            |
 
 The exports marked new are the plugins' own, each with a contract or scenario test in its crate and a session scenario in
@@ -470,6 +470,18 @@ The exports marked new are the plugins' own, each with a contract or scenario te
   **`dock::launch_app DESKTOP_ID NEW_WINDOW`** starts any installed application with the dock's launch feedback and answers
   `{"ok":true,"pending":true,"id":ID}`; **`dock::windows`** answers `{"windows":[{"id","appId","title","active","minimized"}]}`
   with the compositor's window ids.
+- **`top-bar::privacy`** answers `{"available","microphoneCaptures","cameraInUse","microphoneApps":[{"name","detail"}]}` from the
+  bar's privacy indicator. Screen sharing and recording are not in the plugin's model yet, so the old `screenSharing*`,
+  `recording` and `elapsed` keys are not answered.
+- **`window-tools::shortcuts request ID JSON`**, **`result ID`** and **`cancel ID`** are the approval of global shortcuts that
+  `services/portal` asks for. `request` opens a dialog (`Allow shortcuts for NAME`, or `Change shortcuts for NAME` for mode
+  `configure`) that lists each shortcut's keys and description, and answers `{"ok":true}` or `{"ok":false,"error":...}` (one
+  request at a time; an ID is used once). Allow approves every shortcut that has keys, Deny or Escape refuses, and a card
+  that goes without an answer is a refusal. `result` answers `{"id","state":"pending|approved|denied|cancelled|unknown",
+  "approved":[{"id","accelerator"}]}`; a finished request is kept 120 s. `cancel` ends the pending request. The rows
+  cannot be switched off one by one as the old dialog allowed: `desk_dialog` has no switch row yet.
 
-A value that `gnoblinctl plugin call` would read as a number or a flag (`search query 2024`) is sent in quotes so the plugin reads
-text, and an export that takes a name reads a number as the digits it came in.
+`gnoblinctl plugin call` types a bare argument (a whole number, a decimal, `true` or `false`, else text) and reads no quotes, so
+`binguxctl` sends what it was given and an export that takes text reads any scalar as the characters it was typed with
+(`bingux_shell_host::args::text`): `search query 2024` searches for `2024`. A decimal keeps only what a float prints (`1.50` is
+`1.5`), so an export that must keep such a text takes it inside a JSON document.

@@ -233,12 +233,12 @@ class Session:
     def has(self, name):
         return name in self.exports()
 
-    def call(self, name, *arguments, raw=False):
-        """What the export `name` answers, as text. A text that would read as a number or a flag is quoted so it stays text,
-        unless `raw` says the arguments are to be typed as they are."""
+    def call(self, name, *arguments):
+        """What the export `name` answers, as text. The arguments go as they are: `gnoblinctl plugin call` types a bare value
+        (a number, `true`, else text) and reads no quotes, so an export that takes text reads any scalar as its characters."""
         if name not in self.exports():
             raise Missing(f"{name} is not exported: its plugin is not running or does not have it yet")
-        words = [str(argument) if raw else text_argument(argument) for argument in arguments]
+        words = [str(argument) for argument in arguments]
         output = self.execute(["--json", "plugin", "call", "--", name, *words])
         try:
             answer = json.loads(output)["answer"]
@@ -258,16 +258,6 @@ class Session:
         text = self.call(name, *arguments).strip()
         if text != "ok":
             raise Failure(text)
-
-
-def text_argument(value):
-    """The argument as `gnoblinctl plugin call` must be given it for a plugin to read what was meant: it types a bare value, so a
-    text that would read as a number or a flag is quoted, and a number is left bare."""
-    if not isinstance(value, str):
-        return json.dumps(value)
-    if value in ("true", "false") or re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", value):
-        return json.dumps(value)
-    return value
 
 
 def say(value):
@@ -295,6 +285,9 @@ def panel_status(session, name):
 def panel_command(session, name, action):
     """`search`, `calendar`, `controls`, `metrics`, `keyboard` or `notifications` with open, close, toggle or status."""
     if action == "status":
+        if name == "search":
+            # The card's text as well as whether it is open, as the old status told it.
+            return session.call_json("search::status")
         return {"open": panel_status(session, name)}
     want = (not panel_status(session, name)) if action == "toggle" else action == "open"
     if name == "search":
@@ -767,7 +760,6 @@ NEEDS_EXPORT = {
     "power": "controls::power",
     "night-light": "controls::night_light",
     "awake": "controls::awake",
-    "privacy": "top-bar::privacy",
 }
 
 
@@ -868,6 +860,8 @@ def run_command(session, args, cli):
         raise unavailable(
             "keyboard " + action, "top-bar::keyboard (the compositor's input sources cannot be selected from a plugin)"
         )
+    if command == "privacy":
+        return session.call("top-bar::privacy")
     if command == "dnd":
         answer = session.call_json("notifications::dnd", action)
         if action == "status":
@@ -928,24 +922,26 @@ def run_command(session, args, cli):
     raise Failure(f"unknown command {command}")
 
 
-# The Quickshell shell's IPC targets that callers still name with `binguxctl ipc`, and the export each is now.
+# The Quickshell shell's IPC targets that callers still name with `binguxctl ipc`, the export each is now, and whether the
+# answer is printed (a void method of the old shell printed nothing).
 LEGACY_IPC = {
-    ("introduction", "show"): ("window-tools::intro", ["show"]),
-    ("introduction", "dismiss"): ("window-tools::intro", ["dismiss"]),
-    ("introduction", "status"): ("window-tools::intro", ["status"]),
+    ("introduction", "show"): ("window-tools::intro", ["show"], False),
+    ("introduction", "dismiss"): ("window-tools::intro", ["dismiss"], False),
+    ("introduction", "status"): ("window-tools::intro", ["status"], True),
+    # The desktop portal's global-shortcuts provider: the approval of the shortcuts an application asks for.
+    ("shortcuts", "requestShortcuts"): ("window-tools::shortcuts", ["request"], True),
+    ("shortcuts", "requestResult"): ("window-tools::shortcuts", ["result"], True),
+    ("shortcuts", "cancelRequest"): ("window-tools::shortcuts", ["cancel"], True),
 }
 
 
 def ipc_command(session, args):
     legacy = LEGACY_IPC.get((args.target, args.method))
     if legacy:
-        name, fixed = legacy
+        name, fixed, prints = legacy
         answer = session.call(name, *fixed, *args.arguments)
-        return None if args.method != "status" else answer
-    if args.target == "shortcuts":
-        raise unavailable("ipc shortcuts " + args.method, "window-tools::shortcuts (the shortcut approval dialog)")
-    # The arguments are given as they are typed: `gnoblinctl plugin call` reads a bare 0.5 as a number, as the export expects.
-    return session.call(f"{args.target}::{args.method}", *args.arguments, raw=True)
+        return answer if prints else None
+    return session.call(f"{args.target}::{args.method}", *args.arguments)
 
 
 SETTINGS_PANELS = (
