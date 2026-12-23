@@ -1,51 +1,46 @@
 #!/usr/bin/env python3
-"""Control the running Bingux shell through its public Quickshell IPC."""
+"""Control the running Bingux shell: Gnoblin plugin exports, Gnoblin's window objects and the session's audio and media."""
 
 import argparse
 import json
 import math
-from pathlib import Path
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
-import time
+
+CAPTURE_REQUEST_ACTIONS = ("request", "result", "cancel-request")
+CAPTURE_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+CAPTURE_OPTION_KEYS = ("fps", "delay", "quality", "audio", "format", "encoder", "backend", "cursor", "copy")
+PANEL_ACTIONS = ("open", "close", "toggle", "status")
+TIMEOUT = 10
 
 
-def default_quickshell():
-    """Pick the Quickshell executable: BINGUX_QUICKSHELL, then the first of the
-    names scripts/install-shell.py also detects, then plain `qs` so a missing
-    runtime fails with the usual "not found" message naming that command."""
-    configured = os.environ.get("BINGUX_QUICKSHELL")
-    if configured:
-        return configured
-    for candidate in ("gnoblin-quickshell", "qs", "quickshell"):
-        if shutil.which(candidate):
-            return candidate
-    return "qs"
+class Failure(Exception):
+    """A command that did not work: its message is printed on standard error and the exit status is 1."""
+
+
+class Missing(Failure):
+    """A command whose plugin export is not there: the plugin is off, or it has no export for the command yet."""
+
+
+# The phases of a capture that is under way: a press of the shortcut stops or cancels them.
+CAPTURE_BUSY = ("countdown", "starting", "recording", "finalizing")
 
 
 def parser():
     result = argparse.ArgumentParser(prog="binguxctl", description=__doc__)
     result.add_argument(
-        "--quickshell",
-        default=default_quickshell(),
-        help="Quickshell executable (default: BINGUX_QUICKSHELL, else gnoblin-quickshell, qs or quickshell on PATH)",
+        "--gnoblinctl",
+        default=os.environ.get("BINGUX_GNOBLINCTL") or "gnoblinctl",
+        help="gnoblinctl executable (default: BINGUX_GNOBLINCTL, else gnoblinctl on PATH)",
     )
-    result.add_argument(
-        "--any-display",
-        action="store_true",
-        default=os.environ.get("BINGUX_ANY_DISPLAY") == "1",
-        help="Match the selected shell across display connections",
-    )
-    selection = result.add_mutually_exclusive_group()
-    selection.add_argument("--path", help="Running shell configuration path")
-    selection.add_argument("--config", help="Running shell configuration name (default: bingux)")
     commands = result.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="Print shell state as JSON")
-    commands.add_parser("reload", help="Reload the shell configuration")
-    commands.add_parser("list", help="List all public IPC targets and methods")
+    commands.add_parser("reload", help="Reload the session configuration, and with it the shell's plugins")
+    commands.add_parser("list", help="List every plugin export")
     capture = commands.add_parser("capture", help="Show, trigger or stop capture")
     capture.add_argument(
         "action",
@@ -130,7 +125,7 @@ def parser():
     search.add_argument("text", nargs="*")
     for name in ("calendar", "controls", "metrics", "keyboard", "notifications"):
         command = commands.add_parser(name, help=f"Control {name}")
-        actions = ["open", "close", "toggle", "status"]
+        actions = list(PANEL_ACTIONS)
         if name == "controls":
             actions += ["page", "list", "show", "hide"]
         if name == "keyboard":
@@ -175,16 +170,147 @@ def parser():
     identify_show = identify_actions.add_parser("show", help="Label the named displays in the order given")
     identify_show.add_argument("connectors", nargs="+", metavar="CONNECTOR", help="Connector names, for example DP-1")
     identify_actions.add_parser("hide", help="Remove display labels now")
-    ipc = commands.add_parser("ipc", help="Call any public IPC method directly")
+    ipc = commands.add_parser("ipc", help="Call a plugin export: TARGET METHOD ARGUMENT... calls TARGET::METHOD")
     ipc.add_argument("target")
     ipc.add_argument("method")
     ipc.add_argument("arguments", nargs=argparse.REMAINDER)
     return result
 
 
-CAPTURE_REQUEST_ACTIONS = ("request", "result", "cancel-request")
-CAPTURE_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
-CAPTURE_OPTION_KEYS = ("fps", "delay", "quality", "audio", "format", "encoder", "backend", "cursor", "copy")
+# -- the session ------------------------------------------------------------------------------------------------------------
+
+
+def failure_message(done, from_gnoblinctl):
+    """What a failed command said: `gnoblinctl --json` puts `{"error": {"message": ...}}` on standard output, its text form
+    `gnoblinctl: code: message` on standard error."""
+    try:
+        message = json.loads(done.stdout)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        message = (done.stderr or done.stdout).strip() or f"exit status {done.returncode}"
+        if from_gnoblinctl:
+            message = re.sub(r"^gnoblinctl: [\w-]+: ", "", message, count=1)
+    return message
+
+
+class Session:
+    """The running Gnoblin session, spoken to through `gnoblinctl`."""
+
+    def __init__(self, program, run=subprocess.run):
+        self.program = program
+        self.run = run
+        self._exports = None
+
+    def execute(self, argv, program=None):
+        """The standard output of a command, or a Failure naming what it said."""
+        try:
+            done = self.run([program or self.program, *argv], capture_output=True, text=True, timeout=TIMEOUT)
+        except FileNotFoundError as error:
+            raise Failure(f"cannot run {program or self.program}: {error.strerror or error}") from None
+        except subprocess.TimeoutExpired:
+            raise Failure(f"{program or self.program} timed out; the command may still have run") from None
+        if done.returncode:
+            raise Failure(failure_message(done, program is None))
+        return done.stdout
+
+    def exports(self):
+        """The names of every function the session's plugins export (`plugin list` prints them in each plugin's status)."""
+        if self._exports is None:
+            rows = json.loads(self.execute(["--json", "plugin", "list"]))
+            if isinstance(rows, dict):
+                rows = rows.get("plugins", [])
+            found = set()
+            for row in rows:
+                if row.get("state") not in ("running", "degraded"):
+                    continue
+                for line in str(row.get("status", "")).splitlines():
+                    if line.startswith("exports:"):
+                        found.update(
+                            word.strip().split(" ")[0] for word in line[len("exports:") :].split(",") if word.strip()
+                        )
+            self._exports = found
+        return self._exports
+
+    def has(self, name):
+        return name in self.exports()
+
+    def call(self, name, *arguments, raw=False):
+        """What the export `name` answers, as text. A text that would read as a number or a flag is quoted so it stays text,
+        unless `raw` says the arguments are to be typed as they are."""
+        if name not in self.exports():
+            raise Missing(f"{name} is not exported: its plugin is not running or does not have it yet")
+        words = [str(argument) if raw else text_argument(argument) for argument in arguments]
+        output = self.execute(["--json", "plugin", "call", "--", name, *words])
+        try:
+            answer = json.loads(output)["answer"]
+        except (ValueError, KeyError, TypeError):
+            raise Failure(f"unexpected answer from {name}: {output.strip()}") from None
+        return answer if isinstance(answer, str) else json.dumps(answer)
+
+    def call_json(self, name, *arguments):
+        text = self.call(name, *arguments)
+        try:
+            return json.loads(text)
+        except ValueError:
+            raise Failure(text) from None
+
+    def call_ok(self, name, *arguments):
+        """An export that answers `ok` when it worked, or says why it did not."""
+        text = self.call(name, *arguments).strip()
+        if text != "ok":
+            raise Failure(text)
+
+
+def text_argument(value):
+    """The argument as `gnoblinctl plugin call` must be given it for a plugin to read what was meant: it types a bare value, so a
+    text that would read as a number or a flag is quoted, and a number is left bare."""
+    if not isinstance(value, str):
+        return json.dumps(value)
+    if value in ("true", "false") or re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", value):
+        return json.dumps(value)
+    return value
+
+
+def say(value):
+    print(value if isinstance(value, str) else json.dumps(value, separators=(",", ":")))
+
+
+def refuse(message):
+    return {"ok": False, "error": message}
+
+
+# -- the panels -------------------------------------------------------------------------------------------------------------
+
+
+def panel_status(session, name):
+    """Whether the panel is open, as a bool."""
+    if name == "search":
+        return bool(session.call_json("search::status").get("open"))
+    if name == "notifications":
+        return bool(session.call_json("notifications::history", "status").get("open"))
+    if name == "controls":
+        return bool(session.call_json("controls::panel", "status").get("open"))
+    return bool(session.call_json("top-bar::panel", name, "status").get("open"))
+
+
+def panel_command(session, name, action):
+    """`search`, `calendar`, `controls`, `metrics`, `keyboard` or `notifications` with open, close, toggle or status."""
+    if action == "status":
+        return {"open": panel_status(session, name)}
+    want = (not panel_status(session, name)) if action == "toggle" else action == "open"
+    if name == "search":
+        session.call_ok("search::open" if want else "search::close")
+    elif name == "notifications":
+        session.call_json("notifications::history", "open" if want else "close")
+    elif name == "controls":
+        session.call_json("controls::panel", "open" if want else "close")
+    else:
+        answer = session.call_json("top-bar::panel", name, "open" if want else "close")
+        if not answer.get("ok"):
+            return answer
+    return {"ok": True, "open": want}
+
+
+# -- capture ----------------------------------------------------------------------------------------------------------------
 
 
 def capture_options_given(args):
@@ -197,80 +323,526 @@ def capture_options_given(args):
     )
 
 
-def capture_request_call(args, cli):
-    request_id = args.request_id or ""
-    if not CAPTURE_REQUEST_ID.fullmatch(request_id):
-        cli.error("capture request IDs are 1 to 64 letters, digits, dots, underscores or dashes")
-    if args.action == "request":
-        if args.interactive == args.desktop:
-            cli.error("capture request needs exactly one of --interactive or --desktop")
-        if args.mode not in ("", "screenshot"):
-            cli.error("capture request takes screenshots only")
-        if capture_options_given(args):
-            cli.error("capture request takes no capture options")
-        if args.desktop:
-            return ["capture", "requestDesktop", request_id]
-        return ["capture", "requestInteractive", request_id, "screenshot"]
-    if args.interactive or args.desktop or args.mode or capture_options_given(args):
-        cli.error("capture " + args.action + " takes only an ID")
-    return ["capture", "requestResult" if args.action == "result" else "cancelRequest", request_id]
+def capture_options(args, cli):
+    options = {key: getattr(args, key) for key in CAPTURE_OPTION_KEYS if getattr(args, key) is not None}
+    if args.mode:
+        options["kind"] = args.mode
+    if args.target:
+        options["target"] = args.target
+    if args.max_height is not None:
+        options["maxHeight"] = args.max_height
+    if args.output is not None:
+        options["directory"] = str(Path(args.output).expanduser().absolute())
+    if args.region is not None:
+        if min(args.region[:2]) < 0 or min(args.region[2:]) < 2:
+            cli.error("Invalid capture region")
+        options["region"] = dict(zip(("x", "y", "width", "height"), args.region))
+    return options
 
 
-def invocation(args, cli):
-    command, action = args.command, getattr(args, "action", None)
-    if command == "list":
-        return ["show"]
-    if command in ("status", "reload"):
-        call = ["shell", command]
-    elif command == "capture" and action in CAPTURE_REQUEST_ACTIONS:
-        call = capture_request_call(args, cli)
-    elif command == "capture":
-        if args.request_id is not None or args.interactive or args.desktop:
-            cli.error("capture ID and request flags are only used with request, result or cancel-request")
-        options = {
-            key: getattr(args, key)
-            for key in ("fps", "delay", "quality", "audio", "format", "encoder", "backend", "cursor", "copy")
-            if getattr(args, key) is not None
-        }
-        if args.mode:
-            options["kind"] = args.mode
-        if args.target:
-            options["target"] = args.target
-        if args.max_height is not None:
-            options["maxHeight"] = args.max_height
-        if args.output is not None:
-            options["directory"] = str(Path(args.output).expanduser().absolute())
-        if args.region is not None:
-            if min(args.region[:2]) < 0 or min(args.region[2:]) < 2:
-                cli.error("Invalid capture region")
-            options["region"] = dict(zip(("x", "y", "width", "height"), args.region))
-        if action not in ("open", "configure") and options:
-            cli.error("Capture options require open or configure")
-        if action == "configure":
-            if not options:
-                cli.error("capture configure requires options; use capture options to inspect them")
-            call = ["capture", "configure", json.dumps(options)]
-        elif action == "open" and any(key not in ("kind", "target") for key in options):
-            call = ["capture", "openOptions", json.dumps(options)]
-        else:
-            call = (
-                ["capture", "show", args.mode, args.target]
-                if action == "open"
-                else ["capture", {"toggle": "open"}.get(action, action)]
+def capture_command(session, args, cli):
+    action = args.action
+    if action in CAPTURE_REQUEST_ACTIONS:
+        request_id = args.request_id or ""
+        if not CAPTURE_REQUEST_ID.fullmatch(request_id):
+            cli.error("capture request IDs are 1 to 64 letters, digits, dots, underscores or dashes")
+        if action == "request":
+            if args.interactive == args.desktop:
+                cli.error("capture request needs exactly one of --interactive or --desktop")
+            if args.mode not in ("", "screenshot"):
+                cli.error("capture request takes screenshots only")
+            if capture_options_given(args):
+                cli.error("capture request takes no capture options")
+            return session.call(
+                "capture::request_desktop" if args.desktop else "capture::request_interactive", request_id
             )
-    elif command == "apps":
-        if action == "launch" and not args.value:
-            cli.error("apps launch requires a desktop ID from apps list")
-        if args.new_window and action != "launch":
-            cli.error("--new-window requires apps launch")
-        call = [
-            "actions",
-            "app",
-            "new-window" if args.new_window else action,
-            (args.value or "") if action == "launch" else "",
-            (args.value or "") if action == "list" else "",
+        if args.interactive or args.desktop or args.mode or capture_options_given(args):
+            cli.error("capture " + action + " takes only an ID")
+        return session.call("capture::request_result" if action == "result" else "capture::request_cancel", request_id)
+    if args.request_id is not None or args.interactive or args.desktop:
+        cli.error("capture ID and request flags are only used with request, result or cancel-request")
+    options = capture_options(args, cli)
+    if action not in ("open", "configure") and options:
+        cli.error("Capture options require open or configure")
+    if action == "configure":
+        if not options:
+            cli.error("capture configure requires options; use capture options to inspect them")
+        return session.call("capture::configure", json.dumps(options))
+    if action == "open":
+        extra = {key: value for key, value in options.items() if key not in ("kind", "target")}
+        if extra:
+            answer = session.call_json("capture::configure", json.dumps(options))
+            if isinstance(answer, dict) and answer.get("error"):
+                return refuse(answer["error"])
+            return session.call("capture::open")
+        if options:
+            return session.call("capture::show", args.mode, args.target)
+        return session.call("capture::open")
+    if action == "status":
+        return session.call("capture::status")
+    if action == "options":
+        return session.call("capture::options")
+    if action == "stop":
+        return session.call("capture::stop")
+    if action == "cancel":
+        state = session.call_json("capture::status")
+        return session.call("capture::stop" if state.get("state") in CAPTURE_BUSY else "capture::close")
+    if action == "toggle":
+        # What the capture shortcut does: finish a recording, cancel a countdown, close the selector, or open it.
+        state = session.call_json("capture::status")
+        if state.get("state") in CAPTURE_BUSY:
+            return session.call("capture::stop")
+        if state.get("opened") or state.get("state") == "preparing":
+            return session.call("capture::close")
+        return session.call("capture::open")
+    raise Missing("capture take is not available: the capture plugin has no export that presses Capture")
+
+
+# -- notifications ----------------------------------------------------------------------------------------------------------
+
+
+def notification_command(session, args, cli):
+    action = args.action
+    if action in ("list", "dismiss", "clear", "invoke"):
+        if (action in ("dismiss", "invoke")) != (args.id is not None):
+            cli.error("Notification ID required only for dismiss or invoke")
+        if (action == "invoke") != (args.action_id is not None):
+            cli.error("An action ID is required only for invoke")
+    elif args.id is not None or args.action_id is not None:
+        cli.error("This notification action takes no ID")
+    if action == "list":
+        return session.call("notifications::list")
+    if action == "clear":
+        session.call_json("notifications::clear")
+        return {"ok": True}
+    if action in ("dismiss", "invoke"):
+        if not re.fullmatch(r"\d+", args.id):
+            return refuse("Notification no longer exists")
+        card = int(args.id)
+        if action == "dismiss":
+            answer = session.call("bingux.notifications.dismiss", card).strip()
+        else:
+            answer = session.call("bingux.notifications.invoke", card, args.action_id).strip()
+        if answer == "ok":
+            return {"ok": True}
+        return refuse(
+            "Notification no longer exists" if answer.startswith("no card") else "Notification action is unavailable"
+        )
+    return panel_command(session, "notifications", action)
+
+
+# -- windows ----------------------------------------------------------------------------------------------------------------
+
+
+def window_records(session):
+    """The windows: from the dock when it runs (it knows which are minimised, which `gnoblinctl window` does not say), else
+    from the compositor's window objects, with `minimized` null."""
+    if session.has("dock::windows"):
+        return session.call_json("dock::windows")["windows"]
+    listing = json.loads(session.execute(["--json", "window", "list"]))
+    records = []
+    for item in listing.get("objects", []):
+        properties = item.get("properties", item)
+        records.append(
+            {
+                "id": str(item.get("id")),
+                "appId": properties.get("app_id", ""),
+                "title": properties.get("title", ""),
+                "active": bool(properties.get("focused", False)),
+                "minimized": None,
+            }
+        )
+    return records
+
+
+def window_command(session, args):
+    records = window_records(session)
+    if args.action == "list":
+        return {"windows": records}
+    if not any(record["id"] == args.id for record in records):
+        return refuse("Window no longer exists; refresh the window list")
+    if args.action == "activate":
+        session.execute(["window", "call", args.id, "set_minimized", "minimized=false"])
+        session.execute(["window", "call", args.id, "focus"])
+    elif args.action == "minimize":
+        session.execute(["window", "call", args.id, "set_minimized", "minimized=true"])
+    elif args.action == "restore":
+        session.execute(["window", "call", args.id, "set_minimized", "minimized=false"])
+    else:
+        session.execute(["window", "call", args.id, "close"])
+    return {"ok": True}
+
+
+# -- applications -----------------------------------------------------------------------------------------------------------
+
+
+def desktop_directories():
+    home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    system = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    return [home / "applications", *(Path(part) / "applications" for part in system.split(":") if part)]
+
+
+def read_desktop_entry(path):
+    """The keys of a desktop file's `[Desktop Entry]` group."""
+    values = {}
+    inside = False
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        line = line.strip()
+        if line.startswith("["):
+            inside = line == "[Desktop Entry]"
+        elif inside and "=" in line and not line.startswith("#"):
+            key, _, value = line.partition("=")
+            values.setdefault(key.strip(), value.strip())
+    return values
+
+
+def installed_applications(directories=None, desktops=None):
+    """The applications a menu shows: type Application, not hidden, with its program on the system, for this desktop. The
+    first directory holding an id wins, as a user's own file shadows the system's."""
+    current = set(
+        filter(None, (desktops if desktops is not None else os.environ.get("XDG_CURRENT_DESKTOP", "")).split(":"))
+    )
+    found = {}
+    for directory in directories if directories is not None else desktop_directories():
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.rglob("*.desktop")):
+            identity = "-".join(path.relative_to(directory).parts)
+            if identity in found:
+                continue
+            found[identity] = read_desktop_entry(path)
+    applications = []
+    for identity, entry in found.items():
+        if entry.get("Type") != "Application" or entry.get("Hidden") == "true" or entry.get("NoDisplay") == "true":
+            continue
+        only = set(filter(None, entry.get("OnlyShowIn", "").split(";")))
+        not_in = set(filter(None, entry.get("NotShowIn", "").split(";")))
+        if (only and not only & current) or (not_in & current):
+            continue
+        try_exec = entry.get("TryExec")
+        if try_exec and not (shutil.which(try_exec) if "/" not in try_exec else os.access(try_exec, os.X_OK)):
+            continue
+        applications.append(
+            {
+                "id": identity,
+                "name": entry.get("Name", identity),
+                "genericName": entry.get("GenericName", ""),
+                "icon": entry.get("Icon", ""),
+                "terminal": entry.get("Terminal") == "true",
+            }
+        )
+    return applications
+
+
+def apps_command(session, args, cli):
+    if args.new_window and args.action != "launch":
+        cli.error("--new-window requires apps launch")
+    applications = installed_applications()
+    if args.action == "list":
+        term = (args.value or "").strip().lower()
+        shown = [
+            {"id": app["id"], "name": app["name"], "icon": app["icon"], "terminal": app["terminal"]}
+            for app in applications
+            if not term or term in f"{app['id']} {app['name']} {app['genericName']}".lower()
         ]
-    elif command == "controls":
+        shown.sort(key=lambda app: (app["name"].lower(), app["id"]))
+        return {"apps": shown}
+    if not args.value:
+        cli.error("apps launch requires a desktop ID from apps list")
+    wanted = re.sub(r"\.desktop$", "", args.value)
+    match = next((app for app in applications if re.sub(r"\.desktop$", "", app["id"]) == wanted), None)
+    if match is None:
+        return refuse("Installed application not found; use apps list")
+    return session.call_json("dock::launch_app", match["id"], "true" if args.new_window else "false")
+
+
+# -- audio ------------------------------------------------------------------------------------------------------------------
+
+
+def tool(session, program, *argv):
+    """The output of a program of the desktop's sound server (`wpctl`, `pw-dump`)."""
+    return session.execute(list(argv), program=program)
+
+
+def audio_target(args):
+    return "@DEFAULT_AUDIO_SOURCE@" if args.input else "@DEFAULT_AUDIO_SINK@"
+
+
+def audio_state(session, args):
+    try:
+        text = tool(session, "wpctl", "get-volume", audio_target(args))
+    except Failure:
+        raise Failure("Audio device is unavailable") from None
+    found = re.match(r"Volume:\s*([0-9.]+)(\s*\[MUTED\])?", text.strip())
+    if not found:
+        raise Failure("Audio device is unavailable")
+    return float(found.group(1)), bool(found.group(2))
+
+
+def pipewire_nodes(session):
+    """The sinks and sources of the sound server and which of each is the default: `(nodes, defaults)`."""
+    dump = json.loads(tool(session, "pw-dump"))
+    nodes, defaults = [], {}
+    for item in dump:
+        props = (item.get("info") or {}).get("props") or {}
+        if item.get("type") == "PipeWire:Interface:Node" and props.get("media.class") in ("Audio/Sink", "Audio/Source"):
+            nodes.append(
+                {
+                    "object": item["id"],
+                    "name": props.get("node.name", ""),
+                    "description": props.get("node.description")
+                    or props.get("node.nick")
+                    or props.get("node.name", ""),
+                    "input": props["media.class"] == "Audio/Source",
+                }
+            )
+        if (
+            item.get("type") == "PipeWire:Interface:Metadata"
+            and (item.get("props") or {}).get("metadata.name") == "default"
+        ):
+            for entry in item.get("metadata") or ():
+                if entry.get("key") in ("default.audio.sink", "default.audio.source") and isinstance(
+                    entry.get("value"), dict
+                ):
+                    defaults[entry["key"]] = entry["value"].get("name")
+    return nodes, defaults
+
+
+def audio_command(session, args, cli):
+    action = args.action
+    if action in ("devices", "select"):
+        if (action == "select") != (args.value is not None):
+            cli.error("A device ID is required only for audio select")
+        nodes, defaults = pipewire_nodes(session)
+        chosen = [node for node in nodes if node["input"] == args.input]
+        default = defaults.get("default.audio.source" if args.input else "default.audio.sink")
+        if action == "devices":
+            return {
+                "devices": [
+                    {"id": node["name"], "name": node["description"], "selected": node["name"] == default}
+                    for node in chosen
+                ],
+                "input": args.input,
+            }
+        node = next((node for node in chosen if node["name"] == args.value), None)
+        if node is None:
+            return refuse("Audio device no longer exists")
+        tool(session, "wpctl", "set-default", str(node["object"]))
+        return {"ok": True, "pending": True, "id": args.value}
+    numeric = action in ("volume", "up", "down")
+    if action == "volume" and args.value is None:
+        cli.error("audio volume requires a percentage")
+    if not numeric and args.value is not None:
+        cli.error("This audio action takes no value")
+    try:
+        value = float(args.value) if args.value is not None else 5 if numeric else 0
+    except ValueError:
+        cli.error("Volume must be a number")
+    if not math.isfinite(value) or not 0 <= value <= 100:
+        cli.error("Volume must be between 0 and 100")
+    volume, muted = audio_state(session, args)
+    target = audio_target(args)
+    if numeric:
+        goal = value / 100 if action == "volume" else volume + (value if action == "up" else -value) / 100
+        goal = max(0.0, min(1.0, goal))
+        tool(session, "wpctl", "set-volume", target, f"{goal:.4f}")
+    elif action != "status":
+        tool(session, "wpctl", "set-mute", target, "toggle" if action == "toggle" else "1" if action == "mute" else "0")
+    volume, muted = audio_state(session, args)
+    return {"volume": round(volume * 100), "muted": muted, "input": args.input}
+
+
+# -- media ------------------------------------------------------------------------------------------------------------------
+
+MPRIS = "org.mpris.MediaPlayer2"
+MPRIS_PATH = "/org/mpris/MediaPlayer2"
+CAPABILITIES = {
+    "play": "CanPlay",
+    "pause": "CanPause",
+    "next": "CanGoNext",
+    "previous": "CanGoPrevious",
+    "seek": "CanSeek",
+}
+
+
+def bus(session, *argv):
+    """A call on the session bus: the JSON `busctl` prints."""
+    return json.loads(tool(session, "busctl", "--user", "--json=short", *argv))
+
+
+def player_properties(session, name, interface):
+    reply = bus(session, "call", name, MPRIS_PATH, "org.freedesktop.DBus.Properties", "GetAll", "s", interface)
+    return reply["data"][0]
+
+
+def value_of(properties, key, default=None):
+    entry = properties.get(key)
+    return default if entry is None else entry["data"]
+
+
+def media_players(session):
+    names = bus(session, "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames")[
+        "data"
+    ][0]
+    players = []
+    for name in sorted(name for name in names if name.startswith(MPRIS + ".")):
+        try:
+            player = player_properties(session, name, MPRIS + ".Player")
+            root = player_properties(session, name, MPRIS)
+        except (Failure, ValueError, KeyError, IndexError):
+            continue
+        metadata = value_of(player, "Metadata", {})
+        artist = value_of(metadata, "xesam:artist", [])
+        length = value_of(metadata, "mpris:length")
+        position_supported = "Position" in player and bool(value_of(player, "CanSeek", False))
+        players.append(
+            {
+                "bus": name,
+                "properties": player,
+                "trackId": value_of(metadata, "mpris:trackid", "/"),
+                "record": {
+                    "id": name,
+                    "name": value_of(root, "Identity", name),
+                    "playing": value_of(player, "PlaybackStatus", "") == "Playing",
+                    "title": value_of(metadata, "xesam:title", ""),
+                    "artist": ", ".join(artist) if isinstance(artist, list) else str(artist),
+                    "position": value_of(player, "Position", 0) / 1e6 if position_supported else None,
+                    "length": length / 1e6 if length is not None else None,
+                },
+            }
+        )
+    return players
+
+
+def media_command(session, args, cli):
+    action = args.action
+    if action == "seek":
+        if args.value is None or not math.isfinite(args.value) or args.value < 0:
+            cli.error("media seek requires non-negative seconds")
+    elif args.value is not None:
+        cli.error("Only media seek accepts a position")
+    players = media_players(session)
+    if action == "list":
+        return {"players": [player["record"] for player in players]}
+    if args.player:
+        player = next((candidate for candidate in players if candidate["bus"] == args.player), None)
+    else:
+        player = next(
+            (candidate for candidate in players if candidate["record"]["playing"]), players[0] if players else None
+        )
+    if player is None:
+        return refuse("Media player not found" if args.player else "No media player is available")
+    if action == "status":
+        return player["record"]
+    properties = player["properties"]
+    if not value_of(properties, "CanControl", False):
+        return refuse("This player cannot be controlled")
+    verb = ("pause" if player["record"]["playing"] else "play") if action == "toggle" else action
+    if not value_of(properties, CAPABILITIES[verb], False):
+        return refuse("This player does not support " + verb)
+    target = [player["bus"], MPRIS_PATH, MPRIS + ".Player"]
+    if verb == "seek":
+        length = player["record"]["length"]
+        if player["record"]["position"] is None or (length is not None and args.value > length):
+            return refuse("Invalid playback position")
+        bus(session, "call", *target, "SetPosition", "ox", player["trackId"], str(int(args.value * 1e6)))
+    else:
+        bus(session, "call", *target, verb.capitalize())
+    return {"ok": True}
+
+
+# -- the plugin session -----------------------------------------------------------------------------------------------------
+
+NEEDS_EXPORT = {
+    "network": "controls::network",
+    "vpn": "controls::vpn",
+    "bluetooth": "controls::bluetooth",
+    "power": "controls::power",
+    "night-light": "controls::night_light",
+    "awake": "controls::awake",
+    "privacy": "top-bar::privacy",
+}
+
+
+def unavailable(command, export):
+    return Missing(f"{command} is not available on the plugin session yet: no plugin exports {export}")
+
+
+def shell_status(session):
+    """Every panel's state, as the Quickshell shell's `status` told it: a plugin that is not running leaves its key null."""
+    state = {}
+    for key in ("search", "calendar", "controls", "metrics", "keyboard", "notifications"):
+        try:
+            state[key] = panel_status(session, key)
+        except Missing:
+            state[key] = None
+    try:
+        state["capture"] = session.call_json("capture::status").get("state")
+    except Missing:
+        state["capture"] = None
+    try:
+        state["sidebar"] = bool(session.call_json("sidebar::status").get("open"))
+    except Missing:
+        state["sidebar"] = None
+    try:
+        state["doNotDisturb"] = bool(session.call_json("notifications::dnd", "status").get("doNotDisturb"))
+    except Missing:
+        state["doNotDisturb"] = None
+    return state
+
+
+def run_command(session, args, cli):
+    """Does the command and returns what it prints: a JSON value, a text, or None for a command that prints nothing."""
+    command, action = args.command, getattr(args, "action", None)
+    if command == "status":
+        return shell_status(session)
+    if command == "reload":
+        session.execute(["config", "reload"])
+        return None
+    if command == "list":
+        return {"exports": sorted(session.exports())}
+    if command == "capture":
+        return capture_command(session, args, cli)
+    if command == "apps":
+        return apps_command(session, args, cli)
+    if command == "audio":
+        return audio_command(session, args, cli)
+    if command == "media":
+        return media_command(session, args, cli)
+    if command == "windows":
+        if (action == "list") != (args.id is None):
+            cli.error("An item ID is required for actions and omitted for list")
+        return window_command(session, args)
+    if command == "dock":
+        if (action == "list") != (args.id is None):
+            cli.error("An item ID is required for actions and omitted for list")
+        if action == "move" and (args.position is None or args.position < 0):
+            cli.error("dock move requires a zero-based position")
+        if action != "move" and args.position is not None:
+            cli.error("Only dock move takes a position")
+        if action == "list":
+            return session.call("dock::list")
+        return session.call_json("dock::" + action, *([args.id, args.position] if action == "move" else [args.id]))
+    if command == "notifications":
+        return notification_command(session, args, cli)
+    if command in ("calendar", "metrics", "search", "controls", "keyboard") and action in PANEL_ACTIONS + ("query",):
+        if command == "search" and action == "query":
+            if not args.text:
+                cli.error("search query requires text")
+            session.call_ok("search::query", " ".join(args.text))
+            return None
+        if command == "search" and args.text:
+            cli.error("query text requires search query")
+        if command == "keyboard" and (args.type is not None or args.id is not None):
+            cli.error("Only keyboard select takes a source type and ID")
+        if command == "controls" and (args.value is not None or args.input):
+            cli.error("This controls action takes no value")
+        return panel_command(session, command, action)
+    if command == "controls":
         needs_value = action in ("page", "show", "hide")
         if needs_value != (args.value is not None):
             cli.error("This controls action " + ("requires a value" if needs_value else "takes no value"))
@@ -279,111 +851,29 @@ def invocation(args, cli):
         if action == "page":
             if args.value not in ("network", "bluetooth", "audio", "display", "vpn", "power", "customise"):
                 cli.error("Unknown control-centre page")
-            call = ["actions", "page", args.value, str(args.input).lower()]
-        elif action in ("list", "show", "hide"):
-            call = ["actions", "control", action, args.value or ""]
-        else:
-            call = ["shell", "panel", "controls", action]
-    elif command == "keyboard":
+            answer = session.call("controls::page", args.value, *(["--input"] if args.input else []))
+            if answer.startswith("unknown page"):
+                return refuse(answer)
+            return {"ok": True, "page": args.value}
+        raise unavailable("controls " + action, "controls::visibility")
+    if command == "keyboard":
         if action == "select":
-            if not args.type or not args.id:
+            if not (args.type and args.id):
                 cli.error("keyboard select requires a source type and ID from keyboard list")
         elif args.type is not None or args.id is not None:
             cli.error("Only keyboard select takes a source type and ID")
-        if action in ("list", "select"):
-            call = ["actions", "keyboard", action, args.type or "", args.id or ""]
-        elif action in ("next", "previous"):
-            call = ["shell", "keyboardNext" if action == "next" else "keyboardPrevious"]
-        else:
-            call = ["shell", "panel", "keyboard", action]
-    elif command == "audio" and action in ("devices", "select"):
-        if (action == "select") != (args.value is not None):
-            cli.error("A device ID is required only for audio select")
-        call = [
-            "actions",
-            "device",
-            "list" if action == "devices" else "select",
-            str(args.input).lower(),
-            args.value or "",
-        ]
-    elif command in ("network", "bluetooth", "vpn", "power", "night-light", "awake"):
-        needs_value = action in ("connect", "disconnect", "scan", "set")
-        if needs_value != (args.value is not None):
-            cli.error("This action " + ("requires a value" if needs_value else "takes no value"))
-        if command == "bluetooth":
-            if action == "scan" and args.value not in ("on", "off"):
-                cli.error("bluetooth scan requires on or off")
-            if action in ("connect", "disconnect") and not re.fullmatch(
-                r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", args.value
-            ):
-                cli.error("Use a Bluetooth device address from bluetooth list")
-        if (
-            command == "network"
-            and needs_value
-            and not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", args.value)
-        ):
-            cli.error("Use a saved connection UUID from network list")
-        if command in ("power", "night-light", "awake"):
-            call = ["actions", "service", command, action, args.value or ""]
-        else:
-            call = [
-                "actions",
-                command,
-                "status" if command == "network" and action == "list" else action,
-                args.value or "",
-            ]
-    elif command == "audio":
-        numeric = action in ("volume", "up", "down")
-        if action == "volume" and args.value is None:
-            cli.error("audio volume requires a percentage")
-        if not numeric and args.value is not None:
-            cli.error("This audio action takes no value")
-        try:
-            value = float(args.value) if args.value is not None else 5 if numeric else 0
-        except ValueError:
-            cli.error("Volume must be a number")
-        if not math.isfinite(value) or not 0 <= value <= 100:
-            cli.error("Volume must be between 0 and 100")
-        call = ["actions", "audio", action, str(args.input).lower(), str(value)]
-    elif command == "media":
-        if action == "seek":
-            if args.value is None or not math.isfinite(args.value) or args.value < 0:
-                cli.error("media seek requires non-negative seconds")
-        elif args.value is not None:
-            cli.error("Only media seek accepts a position")
-        call = ["actions", "media", action, args.player, str(args.value or 0)]
-    elif command in ("dock", "windows"):
-        if (action == "list") != (args.id is None):
-            cli.error("An item ID is required for actions and omitted for list")
-        if command == "dock":
-            if action == "move" and (args.position is None or args.position < 0):
-                cli.error("dock move requires a zero-based position")
-            if action != "move" and args.position is not None:
-                cli.error("Only dock move takes a position")
-        call = ["actions", "dock" if command == "dock" else "window", action, args.id or ""]
-        if command == "dock":
-            call.append(str(args.position or 0))
-    elif command == "notifications" and action in ("list", "dismiss", "clear", "invoke"):
-        if (action in ("dismiss", "invoke")) != (args.id is not None):
-            cli.error("Notification ID required only for dismiss or invoke")
-        if (action == "invoke") != (args.action_id is not None):
-            cli.error("An action ID is required only for invoke")
-        call = ["actions", "notification", action, args.id or "", args.action_id or ""]
-    elif command == "notifications" and (args.id is not None or args.action_id is not None):
-        cli.error("This notification action takes no ID")
-    elif command == "search" and action == "query":
-        if not args.text:
-            cli.error("search query requires text")
-        call = ["search", "query", " ".join(args.text)]
-    elif command == "search" and args.text:
-        cli.error("query text requires search query")
-    elif command == "search":
-        call = ["search", action]
-    elif command == "dnd":
-        call = ["shell", "dnd", action]
-    elif command in ("search", "calendar", "controls", "metrics", "keyboard", "notifications"):
-        call = ["shell", "panel", command, action]
-    elif command == "sidebar":
+        raise unavailable(
+            "keyboard " + action, "top-bar::keyboard (the compositor's input sources cannot be selected from a plugin)"
+        )
+    if command == "dnd":
+        answer = session.call_json("notifications::dnd", action)
+        if action == "status":
+            return {"enabled": bool(answer.get("doNotDisturb"))}
+        return {"ok": True, "requested": bool(answer.get("doNotDisturb"))}
+    if command == "emoji":
+        answer = session.call("emoji::" + action)
+        return answer if action == "status" else None
+    if command == "sidebar":
         allowed = {
             "edge": ["left", "top", "right"],
             "select": ["terminal", "notes", "monitor", "calendar", "media", "tasks"],
@@ -393,73 +883,66 @@ def invocation(args, cli):
                 cli.error(f"sidebar {action} requires one of: {', '.join(allowed[action])}")
         elif args.value is not None:
             cli.error(f"sidebar {action} takes no argument")
-        call = ["sidebar", "hide" if action == "close" else action] + ([args.value] if args.value else [])
-    elif command == "identify":
+        if action == "status":
+            return session.call("sidebar::status")
+        session.call_ok("sidebar::" + ("hide" if action == "close" else action), *([args.value] if args.value else []))
+        return None
+    if command == "switcher":
+        if action == "status":
+            return session.call("switcher::status")
+        session.call("switcher::close")
+        return None
+    if command == "identify":
         if action == "hide":
-            call = ["identify", "hide"]
-        else:
-            connectors = args.connectors
-            if len(connectors) > 16:
-                cli.error("identify takes at most 16 connectors")
-            if len(set(connectors)) != len(connectors):
-                cli.error("identify connectors must be unique")
-            if not all(re.fullmatch(r"[A-Za-z0-9._-]{1,128}", connector) for connector in connectors):
-                cli.error("identify connectors use letters, digits, dot, underscore and dash")
-            call = ["identify", "show", json.dumps(connectors)]
-    elif command == "ipc":
-        call = [args.target, args.method, *args.arguments]
-    else:
-        call = [command, action]
-    return ["call", "--", *call]
-
-
-def execute(command, run=subprocess.run, sleep=time.sleep, capture=False):
-    for attempt in range(12):
-        result = run(command, capture_output=True, text=True, timeout=10)
-        output = (result.stdout + result.stderr).strip()
-        if output == "Not ready to accept queries yet." and attempt < 11:
-            sleep(0.1)
-            continue
-        # Never repeat an uncertain result: a toggle or capture may have executed.
-        if any(line.lstrip().startswith("ERROR quickshell.ipc:") for line in output.splitlines()):
-            raise RuntimeError(output)
+            return session.call("window-tools::identify-hide")
+        connectors = args.connectors
+        if len(connectors) > 16:
+            cli.error("identify takes at most 16 connectors")
+        if len(set(connectors)) != len(connectors):
+            cli.error("identify connectors must be unique")
+        if not all(re.fullmatch(r"[A-Za-z0-9._-]{1,128}", connector) for connector in connectors):
+            cli.error("identify connectors use letters, digits, dot, underscore and dash")
+        return session.call("window-tools::identify", json.dumps(connectors))
+    if command == "ipc":
+        return ipc_command(session, args)
+    if command in NEEDS_EXPORT:
+        value = getattr(args, "value", None)
+        needs_value = action in ("connect", "disconnect", "scan", "set")
+        if needs_value != (value is not None):
+            cli.error("This action " + ("requires a value" if needs_value else "takes no value"))
+        if command == "bluetooth":
+            if action == "scan" and value not in ("on", "off"):
+                cli.error("bluetooth scan requires on or off")
+            if action in ("connect", "disconnect") and not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", value):
+                cli.error("Use a Bluetooth device address from bluetooth list")
         if (
-            result.returncode
-            or output.startswith("No running instances")
-            or output in ("Not ready to accept queries yet.", "Function not found.", "Target not found.")
+            command == "network"
+            and needs_value
+            and not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value)
         ):
-            raise RuntimeError(output or f"Quickshell exited with status {result.returncode}")
-        try:
-            response = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            response = None
-        if isinstance(response, dict) and response.get("ok") is False:
-            raise RuntimeError(response.get("error", "Shell rejected the command"))
-        if capture:
-            if not isinstance(response, dict):
-                raise RuntimeError("Expected a JSON response from the shell")
-            return response
-        if result.stdout:
-            print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
-        if result.stderr:
-            print(result.stderr, file=sys.stderr, end="")
-        return 0
-    raise RuntimeError("Shell is still reloading")
+            cli.error("Use a saved connection UUID from network list")
+        raise unavailable(f"{command} {action}", NEEDS_EXPORT[command])
+    raise Failure(f"unknown command {command}")
 
 
-def refresh_network(prefix, query=execute, sleep=time.sleep, monotonic=time.monotonic):
-    query([*prefix, "call", "--", "actions", "network", "refresh", ""], capture=True)
-    deadline = monotonic() + 15
-    while True:
-        state = query([*prefix, "call", "--", "actions", "network", "status", ""], capture=True)
-        if not state.get("busy"):
-            if state.get("error"):
-                raise RuntimeError(state["error"])
-            if state.get("ready"):
-                return state
-        if monotonic() >= deadline:
-            raise RuntimeError("Network refresh timed out; use network status to inspect progress")
-        sleep(0.1)
+# The Quickshell shell's IPC targets that callers still name with `binguxctl ipc`, and the export each is now.
+LEGACY_IPC = {
+    ("introduction", "show"): ("window-tools::intro", ["show"]),
+    ("introduction", "dismiss"): ("window-tools::intro", ["dismiss"]),
+    ("introduction", "status"): ("window-tools::intro", ["status"]),
+}
+
+
+def ipc_command(session, args):
+    legacy = LEGACY_IPC.get((args.target, args.method))
+    if legacy:
+        name, fixed = legacy
+        answer = session.call(name, *fixed, *args.arguments)
+        return None if args.method != "status" else answer
+    if args.target == "shortcuts":
+        raise unavailable("ipc shortcuts " + args.method, "window-tools::shortcuts (the shortcut approval dialog)")
+    # The arguments are given as they are typed: `gnoblinctl plugin call` reads a bare 0.5 as a number, as the export expects.
+    return session.call(f"{args.target}::{args.method}", *args.arguments, raw=True)
 
 
 SETTINGS_PANELS = (
@@ -533,48 +1016,32 @@ def open_settings(address, cli, spawn=subprocess.Popen):
     return 0
 
 
-def main(argv=None):
+def main(argv=None, session=None):
     cli = parser()
     args = cli.parse_args(argv)
     if args.command == "settings":
         return open_settings(args.address, cli)
-    call = invocation(args, cli)
-    path = args.path or (None if args.config else os.environ.get("BINGUX_CONFIG_PATH"))
-    target = args.target if args.command == "ipc" else args.command
-    companions = {
-        "search": "PopoutsShell.qml",
-        "switcher": "PopoutsShell.qml",
-        "capture": "PopoutsShell.qml",
-        "emoji": "PopoutsShell.qml",
-        "shortcuts": "PopoutsShell.qml",
-    }
-    if target in companions:
-        # Invoke the companion directly, even when the desktop is frozen.
-        if path:
-            base = Path(path).expanduser()
-            if base.suffix == ".qml":
-                base = base.parent
-        else:
-            base = (
-                Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
-                / "quickshell"
-                / (args.config or os.environ.get("BINGUX_CONFIG_NAME", "bingux"))
-            )
-        path = str(base / companions[target])
-    selection = (
-        ["--path", path] if path else ["--config", args.config or os.environ.get("BINGUX_CONFIG_NAME", "bingux")]
-    )
+    session = session or Session(args.gnoblinctl)
     try:
-        prefix = [args.quickshell, "ipc", *(["--any-display"] if args.any_display else []), *selection]
-        if args.command == "network" and args.action in ("list", "connect", "disconnect"):
-            state = refresh_network(prefix)
-            if args.action == "list":
-                print(json.dumps(state))
-                return 0
-        return execute([*prefix, *call])
-    except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
+        printed = run_command(session, args, cli)
+    except Failure as error:
         print(f"binguxctl: {error}", file=sys.stderr)
         return 1
+    except (OSError, ValueError, KeyError, IndexError) as error:
+        print(f"binguxctl: {error}", file=sys.stderr)
+        return 1
+    if printed is not None:
+        say(printed)
+        if isinstance(printed, dict) and printed.get("ok") is False:
+            return 1
+        if isinstance(printed, str) and printed.lstrip().startswith("{"):
+            try:
+                reply = json.loads(printed)
+            except ValueError:
+                reply = None
+            if isinstance(reply, dict) and (reply.get("ok") is False or ("error" in reply and "ok" not in reply)):
+                return 1
+    return 0
 
 
 if __name__ == "__main__":
