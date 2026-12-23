@@ -2677,7 +2677,6 @@ mod dialog_keys {
             || {
                 desktop_scope(
                     desk_dialog("Allow shortcuts for Recorder", "Body")
-                        .width(460.0)
                         .switch_rows([
                             desk_dialog_switch_row(
                                 "Start recording",
