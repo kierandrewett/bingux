@@ -4351,6 +4351,135 @@ fn a_card_buttons_take_the_click() {
     );
 }
 
+fn row_selected() -> Element {
+    desk_button("Terminal", |_: ()| {})
+        .flat()
+        .selected(true)
+        .fill_width()
+        .inset_corner(4.0)
+        .into_element()
+}
+
+fn row_flat() -> Element {
+    desk_button("Terminal", |_: ()| {})
+        .flat()
+        .fill_width()
+        .inset_corner(4.0)
+        .into_element()
+}
+
+fn row_raised() -> Element {
+    desk_button("Terminal", |_: ()| {})
+        .fill_width()
+        .inset_corner(4.0)
+        .into_element()
+}
+
+#[test]
+fn the_chosen_row_of_a_menu_is_on_the_elevated_surface_and_a_flat_one_is_not() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0_f32, 2.0] {
+            let at = format!("{scheme:?} at {scale}x");
+            let mut chosen = render(
+                "row-chosen",
+                row_selected,
+                (240.0, 60.0),
+                scale,
+                scheme,
+                false,
+            );
+            let mut flat = render("row-flat", row_flat, (240.0, 60.0), scale, scheme, false);
+            let mut raised = render(
+                "row-raised",
+                row_raised,
+                (240.0, 60.0),
+                scale,
+                scheme,
+                false,
+            );
+            // Inside the row, past the stage's 16 px margin, at its middle height and left of its label.
+            let (x, y) = (M + 4.0, 30.0);
+            let (chosen, flat, raised) = (chosen.at(x, y), flat.at(x, y), raised.at(x, y));
+            assert_eq!(
+                chosen, raised,
+                "{at}: a chosen flat row has the elevated fill"
+            );
+            assert_ne!(chosen, flat, "{at}: a flat row that is not chosen has none");
+        }
+    }
+}
+
+fn rail_with_icons() -> Element {
+    segment_rail(
+        vec![
+            ("left".into(), "Sidebar on the Left".into()),
+            ("top".into(), "Sidebar on the Top".into()),
+            ("right".into(), "Sidebar on the Right".into()),
+        ],
+        "top",
+        |_: String| {},
+    )
+    .icons(
+        [0.0, 90.0, 180.0]
+            .map(|degrees| crate::controls::SegmentGlyph {
+                name: "sidebar-show-symbolic".to_owned(),
+                degrees,
+            })
+            .to_vec(),
+    )
+    .sized(240.0, 40.0)
+    .into_element()
+}
+
+fn rail_with_labels() -> Element {
+    segment_rail(
+        vec![
+            ("left".into(), "Sidebar on the Left".into()),
+            ("top".into(), "Sidebar on the Top".into()),
+            ("right".into(), "Sidebar on the Right".into()),
+        ],
+        "top",
+        |_: String| {},
+    )
+    .sized(240.0, 40.0)
+    .into_element()
+}
+
+#[test]
+fn a_rail_with_glyphs_draws_them_in_place_of_the_labels() {
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0_f32, 2.0] {
+            let at = format!("{scheme:?} at {scale}x");
+            let mut icons = render(
+                "rail-icons",
+                rail_with_icons,
+                (260.0, 60.0),
+                scale,
+                scheme,
+                false,
+            );
+            let mut labels = render(
+                "rail-labels",
+                rail_with_labels,
+                (260.0, 60.0),
+                scale,
+                scheme,
+                false,
+            );
+            let tree = icons.tree();
+            assert!(
+                !tree.outline().contains("Sidebar on the Left\""),
+                "{at}: the labels are not drawn:\n{}",
+                tree.outline()
+            );
+            assert_ne!(
+                icons.bitmap().bytes,
+                labels.bitmap().bytes,
+                "{at}: the glyphs are not the labels"
+            );
+        }
+    }
+}
 // ---- The dock's folder card, and the cards of its app menu ------------------------------------------------------------
 
 fn folder_cell(plate: CellPlate) -> CardCell {

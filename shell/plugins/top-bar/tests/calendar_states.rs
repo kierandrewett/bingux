@@ -3,7 +3,7 @@
 //! 144 px card, which keeps 12 px from the card's edge to the glyph. A message that stands for the whole card, centred and
 //! stacked with the glyph above the text, is the other treatment of `StateMessage` and is not this one.
 
-use bingux_shell_top_bar::calendar_state::Source;
+use bingux_shell_panes::calendar_state::Source;
 use bingux_ui::embed::Scheme;
 
 mod common;

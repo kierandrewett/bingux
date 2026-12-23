@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bingux_shell_host::Rect;
+use bingux_shell_panes::tooltip::{self, Place};
 use bingux_shell_top_bar::layout::Align;
 use bingux_shell_top_bar::model::Panel;
-use bingux_shell_top_bar::popups::{Card, Notify, Place, Popups};
-use bingux_shell_top_bar::tooltip;
+use bingux_shell_top_bar::popups::{Card, Notify, Popups};
 use bingux_ui::desktop::AnchorRect;
 use bingux_ui::embed::view::{IntoElement, rect};
 use support::Rig;

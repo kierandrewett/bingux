@@ -64,7 +64,7 @@ pub fn start(wake: &LateWaker) -> Handle {
     let (requests, queue) = mpsc::channel::<(Action, Vec<Target>)>();
     let (outbox, replies): (Outbox<String>, _) = wire::channel(wake);
     let _ = std::thread::Builder::new()
-        .name("top-bar-process-action".to_owned())
+        .name("panes-process-action".to_owned())
         .spawn(move || {
             for (action, targets) in queue {
                 let said = run(action, &targets);

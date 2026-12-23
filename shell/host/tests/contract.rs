@@ -16,8 +16,8 @@ use bingux_shell_host::Stage as _;
 use bingux_shell_host::stage::Level;
 use bingux_shell_host::{
     Align, Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Curve, Damage, Edge,
-    Frame, Handle, Input, Look, Margin, Motion, MountSpec, Nid, OutputInfo, Outputs, PopupMotion,
-    PopupSpec, Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
+    Frame, Handle, Input, Insets, Look, Margin, Motion, MountSpec, Nid, OutputInfo, Outputs,
+    PopupMotion, PopupSpec, Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
 };
 use gnoblin_testkit::compositor::ROOT;
 use gnoblin_tree_client::tree_mirror::{EventFields, MirrorValue, TreeEvent, TreeIncoming, TxOp};
@@ -48,6 +48,8 @@ struct Seen {
     /// Each time the content was told where its node is: the node, the output's connector, the node's origin, the number of
     /// paints so far.
     attached: Vec<(Nid, String, (f64, f64), usize)>,
+    /// Whether the content wants the keyboard (a text field has the focus).
+    keyboard: bool,
     /// The next tick panics.
     panic_in_tick: bool,
 }
@@ -147,6 +149,10 @@ impl Content for Probe {
             .borrow_mut()
             .ended
             .push((property.to_owned(), completed));
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        self.seen.borrow().keyboard
     }
 
     fn attached(&mut self, attach: &Attach) {
@@ -384,6 +390,432 @@ fn a_surface_that_changes_size_and_margin_moves_and_resizes_its_node_and_its_res
         [0.0, 0.0, 72.0, 0.0],
         "the room is the new height and margin"
     );
+}
+
+/// A sidebar's panel: anchored to the right edge, 300 wide, the height of the output, reserving its own width.
+fn side_spec() -> SurfaceSpec {
+    let mut spec = SurfaceSpec::new(
+        "side",
+        Band::Overlay,
+        Anchor {
+            top: true,
+            bottom: true,
+            right: true,
+            left: false,
+        },
+        Size {
+            width: 300,
+            height: 0,
+        },
+    );
+    spec.exclusive = Some(Edge::Right);
+    spec.outputs = Outputs::Primary;
+    spec.clip = Some(Margin::default());
+    spec
+}
+
+fn visible_of(rig: &Rig, node: Nid) -> bool {
+    !matches!(
+        rig.comp.value(node.0, "visible"),
+        Some(MirrorValue::Bool(false))
+    )
+}
+
+#[test]
+fn a_clipped_surface_sits_in_a_frame_that_clips_to_its_output_less_the_margin() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut spec = side_spec();
+    spec.clip = Some(Margin {
+        top: 32,
+        ..Margin::default()
+    });
+    let origins: Rc<RefCell<Vec<(f64, f64)>>> = Rc::default();
+    let made = Rc::clone(&origins);
+    let mut probe = probe_factory(&seen);
+    let side = rig.shell.add_surface(
+        spec,
+        Box::new(move |attach: &Attach| {
+            made.borrow_mut().push(attach.origin);
+            probe(attach)
+        }),
+    );
+    rig.start();
+    let node = rig.node("side DP-1");
+    let frame = rig.node("side DP-1 frame");
+    assert_eq!(
+        rig.comp.parent_of(node.0),
+        Some(frame.0),
+        "the node is in the frame"
+    );
+    assert_eq!(
+        rig.comp.value(frame.0, "clip"),
+        Some(MirrorValue::Bool(true))
+    );
+    assert_eq!(
+        text(&rig, frame, "band"),
+        "overlay",
+        "the frame holds the band"
+    );
+    assert_eq!(
+        rect_of(&rig, frame),
+        (0.0, 32.0, 1920.0, 1048.0),
+        "the output less the margin"
+    );
+    assert_eq!(
+        rect_of(&rig, node),
+        (1620.0, -32.0, 300.0, 1080.0),
+        "the node's place is in the frame's own pixels"
+    );
+    assert_eq!(
+        origins.borrow().last().copied(),
+        Some((1620.0, 0.0)),
+        "a content's origin stays in global pixels"
+    );
+
+    // The margin moves: the frame follows and the node keeps its global place.
+    rig.shell.handle().set_surface_clip(
+        side,
+        Margin {
+            top: 0,
+            left: 100,
+            ..Margin::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect_of(&rig, frame), (100.0, 0.0, 1820.0, 1080.0));
+    assert_eq!(rect_of(&rig, node), (1520.0, 0.0, 300.0, 1080.0));
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
+fn a_surface_made_without_a_clip_has_no_frame_and_a_new_clip_changes_nothing() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut spec = side_spec();
+    spec.clip = None;
+    let side = rig.shell.add_surface(spec, probe_factory(&seen));
+    rig.start();
+    let node = rig.node("side DP-1");
+    assert!(rig.comp.named("side DP-1 frame").is_none());
+    let before = rect_of(&rig, node);
+    rig.shell.handle().set_surface_clip(
+        side,
+        Margin {
+            top: 40,
+            ..Margin::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect_of(&rig, node), before);
+    assert!(rig.comp.named("side DP-1 frame").is_none());
+}
+
+#[test]
+fn an_offset_moves_the_node_at_once_and_draws_nothing_again() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let side = rig.shell.add_surface(side_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("side DP-1");
+    let frame = rig.node("side DP-1 frame");
+    assert_eq!(rect_of(&rig, node), (1620.0, 0.0, 300.0, 1080.0));
+    let renders = seen.borrow().renders;
+    let writes = rig.stage().picture_writes(node);
+    let reserved = reserve_of(&rig, DP1);
+
+    rig.shell.handle().set_surface_offset(side, (300.0, 0.0));
+    rig.turn();
+    assert_eq!(
+        rect_of(&rig, node),
+        (1920.0, 0.0, 300.0, 1080.0),
+        "past the output's edge, where the frame clips it"
+    );
+    assert_eq!(rect_of(&rig, frame), (0.0, 0.0, 1920.0, 1080.0));
+    rig.shell.handle().set_surface_offset(side, (120.0, -10.0));
+    rig.turn();
+    assert_eq!(rect_of(&rig, node), (1740.0, -10.0, 300.0, 1080.0));
+    assert_eq!(
+        seen.borrow().renders,
+        renders,
+        "the content was not painted"
+    );
+    assert_eq!(
+        rig.stage().picture_writes(node),
+        writes,
+        "no picture written"
+    );
+    assert_eq!(
+        reserve_of(&rig, DP1),
+        reserved,
+        "the room it reserves is the reserve call's"
+    );
+
+    // A node that moves for another reason keeps the offset.
+    rig.shell.handle().set_surface(
+        side,
+        Some(Size {
+            width: 200,
+            height: 0,
+        }),
+        None,
+    );
+    rig.turn();
+    assert_eq!(rect_of(&rig, node), (1840.0, -10.0, 200.0, 1080.0));
+}
+
+#[test]
+fn a_surface_that_is_anchored_to_another_edge_moves_there_and_reserves_along_the_edge_it_is_given()
+{
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let side = rig.shell.add_surface(side_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("side DP-1");
+    assert_eq!(reserve_of(&rig, DP1), [0.0, 300.0, 0.0, 0.0]);
+
+    // The left edge: the node goes there, and what it reserves goes with it.
+    let handle = rig.shell.handle();
+    handle.set_surface_anchor(
+        side,
+        Anchor {
+            top: true,
+            bottom: true,
+            left: true,
+            right: false,
+        },
+    );
+    handle.set_surface_exclusive(side, Some(Edge::Left));
+    rig.turn();
+    assert_eq!(rect_of(&rig, node), (0.0, 0.0, 300.0, 1080.0));
+    assert_eq!(reserve_of(&rig, DP1), [0.0, 0.0, 0.0, 300.0]);
+
+    // The top edge: wide, below a bar's room.
+    handle.set_surface_anchor(
+        side,
+        Anchor {
+            top: true,
+            left: true,
+            right: true,
+            bottom: false,
+        },
+    );
+    handle.set_surface(
+        side,
+        Some(Size {
+            width: 0,
+            height: 400,
+        }),
+        Some(Margin {
+            top: 32,
+            ..Margin::default()
+        }),
+    );
+    handle.set_surface_exclusive(side, Some(Edge::Top));
+    rig.turn();
+    assert_eq!(rect_of(&rig, node), (0.0, 32.0, 1920.0, 400.0));
+    assert_eq!(reserve_of(&rig, DP1), [432.0, 0.0, 0.0, 0.0]);
+
+    // No edge: nothing is reserved.
+    handle.set_surface_exclusive(side, None);
+    rig.turn();
+    assert_eq!(reserve_of(&rig, DP1), [0.0, 0.0, 0.0, 0.0]);
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
+fn a_hidden_surface_is_neither_drawn_nor_hit_and_comes_back_as_it_was() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let side = rig.shell.add_surface(side_spec(), probe_factory(&seen));
+    let bar = rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let (node, frame) = (rig.node("side DP-1"), rig.node("side DP-1 frame"));
+    let bar_node = rig.node("bar DP-1");
+    assert!(visible_of(&rig, frame));
+
+    rig.shell.handle().set_surface_visible(side, false);
+    rig.turn();
+    assert!(!visible_of(&rig, frame), "the frame carries it");
+    assert!(visible_of(&rig, bar_node), "another surface stays");
+    let resizes = seen.borrow().resizes.len();
+    rig.shell.handle().set_surface_visible(side, true);
+    rig.turn();
+    assert!(visible_of(&rig, frame));
+    assert_eq!(
+        seen.borrow().resizes.len(),
+        resizes,
+        "it comes back as it was: its content is not sized again"
+    );
+
+    // A surface without a frame hides its own node.
+    rig.shell.handle().set_surface_visible(bar, false);
+    rig.turn();
+    assert!(!visible_of(&rig, bar_node));
+    assert!(visible_of(&rig, node));
+}
+
+#[test]
+fn a_surface_that_is_shown_again_writes_its_whole_picture_again() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let side = rig.shell.add_surface(side_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("side DP-1");
+    rig.shell.handle().set_surface_visible(side, false);
+    rig.turn();
+    let hidden = rig.stage().picture_writes(node);
+    rig.shell.handle().set_surface_visible(side, true);
+    rig.turn();
+    assert!(
+        rig.stage().picture_writes(node) > hidden,
+        "the picture the compositor shows is written again when the surface comes back, whether or not the content changed"
+    );
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
+fn a_surface_made_while_hidden_starts_hidden() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let side = rig.shell.add_surface(side_spec(), probe_factory(&seen));
+    rig.shell.handle().set_surface_visible(side, false);
+    rig.start();
+    rig.turn();
+    let frame = rig.node("side DP-1 frame");
+    assert!(!visible_of(&rig, frame));
+    rig.shell.handle().set_surface_visible(side, true);
+    rig.turn();
+    assert!(visible_of(&rig, frame));
+}
+
+#[test]
+fn a_press_on_the_surface_takes_the_keyboard_back_from_a_window_the_user_went_to() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    rig.comp.create_window(50, "Terminal", "foot");
+    rig.comp.focus(50);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    seen.borrow_mut().keyboard = true;
+    rig.shell.add_surface(side_spec(), probe_factory(&seen));
+    rig.start();
+    rig.turn();
+    let node = rig.node("side DP-1");
+    assert_eq!(
+        rig.stage().focus(),
+        Some(node),
+        "the surface holds the keyboard"
+    );
+
+    // The user clicks the window: it has the focus, and the surface still wants the keyboard.
+    rig.comp.focus(50);
+    rig.turn();
+    assert_eq!(
+        rig.stage().focus(),
+        Some(Nid(50)),
+        "the user's choice stands"
+    );
+
+    // A press on the surface asks for the keyboard back.
+    pointer(&rig, node, "press", 10.0, 10.0, 0x110);
+    rig.turn();
+    assert_eq!(rig.stage().focus(), Some(node));
+
+    // A surface that no longer wants it does not take it back.
+    seen.borrow_mut().keyboard = false;
+    rig.turn();
+    rig.comp.focus(50);
+    rig.turn();
+    pointer(&rig, node, "release", 10.0, 10.0, 0x110);
+    pointer(&rig, node, "press", 10.0, 10.0, 0x110);
+    rig.turn();
+    assert_eq!(rig.stage().focus(), Some(Nid(50)));
+}
+
+#[test]
+fn a_surface_that_keeps_to_the_desktop_area_moves_into_what_a_sidebar_leaves() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut bar = bar_spec();
+    bar.inset = true;
+    rig.shell.add_surface(bar, probe_factory(&seen));
+    let mut osd = SurfaceSpec::new(
+        "osd",
+        Band::Overlay,
+        Anchor::BOTTOM,
+        Size {
+            width: 360,
+            height: 100,
+        },
+    );
+    osd.margin.bottom = 120;
+    osd.inset = true;
+    rig.shell.add_surface(osd, probe_factory(&seen));
+    // A surface that does not ask stays where it was.
+    let mut plain = bar_spec();
+    plain.name = "plain".to_owned();
+    plain.exclusive = None;
+    rig.shell.add_surface(plain, probe_factory(&seen));
+    rig.start();
+    let (bar, osd, plain) = (
+        rig.node("bar DP-1"),
+        rig.node("osd DP-1"),
+        rig.node("plain DP-1"),
+    );
+    assert_eq!(rect_of(&rig, bar), (0.0, 0.0, 1920.0, 32.0));
+    assert_eq!(rect_of(&rig, osd), (780.0, 860.0, 360.0, 100.0));
+
+    // A sidebar of 576 covers the right: the bar is narrower and the card is centred in the rest.
+    rig.shell.handle().set_output_insets(
+        "DP-1",
+        Insets {
+            right: 576,
+            corner: 36,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect_of(&rig, bar), (0.0, 0.0, 1344.0, 32.0));
+    assert_eq!(rect_of(&rig, osd), (492.0, 860.0, 360.0, 100.0));
+    assert_eq!(rect_of(&rig, plain), (0.0, 0.0, 1920.0, 32.0));
+    let resized = seen
+        .borrow()
+        .resizes
+        .iter()
+        .any(|r| (r.0, r.1) == (1344.0, 32.0));
+    assert!(resized, "the content was told its new width");
+    assert_eq!(
+        rig.shell.handle().output_insets("DP-1").corner,
+        36,
+        "the surfaces that draw the join read its size"
+    );
+    assert_eq!(
+        reserve_of(&rig, DP1),
+        [32.0, 0.0, 0.0, 0.0],
+        "the room reserved is the bar's own"
+    );
+    assert_eq!(
+        rect_of(&rig, rig.node("bar HDMI-A-1")),
+        (1920.0, 0.0, 1280.0, 32.0),
+        "another output is not covered"
+    );
+
+    // The left side too, then it goes.
+    rig.shell.handle().set_output_insets(
+        "DP-1",
+        Insets {
+            left: 300,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect_of(&rig, bar), (300.0, 0.0, 1620.0, 32.0));
+    rig.shell
+        .handle()
+        .set_output_insets("DP-1", Insets::default());
+    rig.turn();
+    assert_eq!(rect_of(&rig, bar), (0.0, 0.0, 1920.0, 32.0));
+    assert_eq!(rect_of(&rig, osd), (780.0, 860.0, 360.0, 100.0));
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
 
 #[test]

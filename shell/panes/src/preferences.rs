@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::{DEFAULT_MONITORS, Monitor};
+use crate::monitor::{DEFAULT_MONITORS, Monitor};
 
 /// Where the choices are kept for the home directory `home`.
 pub fn location(home: &str) -> PathBuf {

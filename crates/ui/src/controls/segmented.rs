@@ -23,6 +23,13 @@ use crate::style::*;
 use crate::surface::{use_enabled, use_tokens};
 use crate::typography::{BODY, Ink};
 
+/// A segment's glyph: a symbolic icon by name, turned clockwise by `degrees`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SegmentGlyph {
+    pub name: String,
+    pub degrees: f32,
+}
+
 /// The shell's segmented control: a quiet `control` rail where only the
 /// selected segment is raised. It picks a value (a row's setting, a mode of a
 /// tool) and turns into a dropdown on a phone. A control that switches what
@@ -42,6 +49,8 @@ pub struct Segmented {
     size: Option<(f32, f32)>,
     /// The desktop rail with 4 px segments in a 6 px rail (`buttonRadius: 4`).
     small_corners: bool,
+    /// A glyph for each option, drawn in place of its label.
+    icons: Vec<SegmentGlyph>,
 }
 
 pub fn segmented(
@@ -59,6 +68,7 @@ pub fn segmented(
         desktop: false,
         size: None,
         small_corners: false,
+        icons: Vec::new(),
     }
 }
 
@@ -107,6 +117,13 @@ impl Segmented {
         self.small_corners = true;
         self
     }
+
+    /// A glyph for each option, in the order of the options, drawn in place of the label (which stays the segment's accessible
+    /// name): the sidebar's position control draws one panel icon turned to each edge.
+    pub fn icons(mut self, icons: Vec<SegmentGlyph>) -> Self {
+        self.icons = icons;
+        self
+    }
 }
 
 impl Component for Segmented {
@@ -138,6 +155,7 @@ impl Component for Segmented {
             desktop: self.desktop,
             size: self.size,
             small_corners: self.small_corners,
+            icons: self.icons.clone(),
             measure: None,
         }
         .into_element()
@@ -204,6 +222,7 @@ impl Component for ScrollingRail {
             desktop: false,
             size: None,
             small_corners: false,
+            icons: Vec::new(),
         };
         rect()
             .tw(&tokens, &[w_full(), h(Dim::Control)])
@@ -345,6 +364,7 @@ impl Component for SegmentRail {
                         sized: self.size.is_some(),
                         desktop: self.desktop,
                         small_corners: self.small_corners,
+                        icon: self.icons.get(index).cloned(),
                         on_select: self.on_select.clone(),
                         a11y_id: ids[index],
                         measure: self.measure.map(|widths| (index, widths)),
@@ -366,6 +386,7 @@ struct SegmentRail {
     desktop: bool,
     size: Option<(f32, f32)>,
     small_corners: bool,
+    icons: Vec<SegmentGlyph>,
     /// Collects each segment's width; `Some` for a rail that scrolls.
     measure: Option<State<Vec<f32>>>,
 }
@@ -379,6 +400,8 @@ struct Segment {
     fill: bool,
     desktop: bool,
     small_corners: bool,
+    /// Drawn in place of the text (the text is still the accessible name).
+    icon: Option<SegmentGlyph>,
     /// The rail has a width of its own: the segments share it and have no least width.
     sized: bool,
     on_select: EventHandler<String>,
@@ -432,6 +455,9 @@ impl Component for Segment {
             .a11y_focusable(enabled && self.selected)
             .a11y_enabled(enabled)
             .a11y_role(AccessibilityRole::RadioButton)
+            .maybe(self.icon.is_some(), |segment| {
+                segment.a11y_alt(self.text.clone())
+            })
             .a11y_builder(|builder| builder.set_toggled(accesskit::Toggled::from(self.selected)))
             .tw(
                 &tokens,
@@ -503,21 +529,40 @@ impl Component for Segment {
             .child(
                 // The selected segment is raised; a hovered one only brightens
                 // its text, so it never reads as a second selection.
-                if self.desktop {
-                    DESK_CAPTION.in_ink(Ink::Desk(if self.selected {
-                        DeskPaint::Text
+                match &self.icon {
+                    Some(glyph) => {
+                        let ink = if self.selected {
+                            DeskPaint::Text
+                        } else {
+                            DeskPaint::Muted
+                        }
+                        .color(&tokens);
+                        rect()
+                            .rotate(glyph.degrees)
+                            .child(
+                                crate::desktop::symbolic_icon(glyph.name.clone())
+                                    .size(IconSize::Control)
+                                    .colour(ink),
+                            )
+                            .into_element()
+                    }
+                    None => if self.desktop {
+                        DESK_CAPTION.in_ink(Ink::Desk(if self.selected {
+                            DeskPaint::Text
+                        } else {
+                            DeskPaint::Muted
+                        }))
                     } else {
-                        DeskPaint::Muted
-                    }))
-                } else {
-                    BODY.in_ink(if self.selected || hovering() {
-                        Ink::Text
-                    } else {
-                        Ink::Muted
-                    })
-                }
-                .label(&tokens, self.text.clone())
-                .max_lines(1),
+                        BODY.in_ink(if self.selected || hovering() {
+                            Ink::Text
+                        } else {
+                            Ink::Muted
+                        })
+                    }
+                    .label(&tokens, self.text.clone())
+                    .max_lines(1)
+                    .into_element(),
+                },
             );
         // The shell's segment has the ring inside its face, so the 32 px rail never clips it.
         let segment = if self.desktop {
