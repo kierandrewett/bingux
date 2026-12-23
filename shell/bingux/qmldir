@@ -109,7 +109,6 @@ WorkspaceWidget 1.0 WorkspaceWidget.qml
 
 ControlCentreExtras 1.0 ControlCentreExtras.qml
 TailscalePage 1.0 TailscalePage.qml
-EmojiPicker 1.0 EmojiPicker.qml
 singleton ControlCentreServices 1.0 ControlCentreServices.qml
 
 SidebarNotes 1.0 SidebarNotes.qml

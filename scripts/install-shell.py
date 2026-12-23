@@ -23,7 +23,6 @@ SHELL_COMMANDS = (
     "bingux-popouts",
     "bingux-search-ui",
     "bingux-switcher-ui",
-    "bingux-emoji-ui",
     "bingux-capture-ui",
 )
 
@@ -159,7 +158,6 @@ def configure_bingux_units():
             "bingux-search-ui.service",
             "bingux-switcher-ui.service",
             "bingux-capture-ui.service",
-            "bingux-emoji-ui.service",
         ],
         check=False,
     )
@@ -522,7 +520,6 @@ def integration_paths(prefix, managed=False):
         "bingux-search-ui.service",
         "bingux-switcher-ui.service",
         "bingux-capture-ui.service",
-        "bingux-emoji-ui.service",
         "bingux-lock.service",
         "xdg-desktop-portal-bingux.service",
         "bingux-global-shortcuts.service",

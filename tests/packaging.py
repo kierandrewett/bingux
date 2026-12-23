@@ -29,11 +29,18 @@ UNITS = (
     "bingux-search-ui.service",
     "bingux-switcher-ui.service",
     "bingux-capture-ui.service",
-    "bingux-emoji-ui.service",
     "xdg-desktop-portal-bingux.service",
 )
 # The packages: `bingux` is the desktop with every core service; each application is its own package.
-PACKAGES = ("bingux", "bingux-settings", "bingux-files", "bingux-preview", "bingux-text-editor", "bingux-calculator", "bingux-taxonomy")
+PACKAGES = (
+    "bingux",
+    "bingux-settings",
+    "bingux-files",
+    "bingux-preview",
+    "bingux-text-editor",
+    "bingux-calculator",
+    "bingux-taxonomy",
+)
 # Application packages: desktop entry directory and metainfo id.
 APPLICATIONS = {
     "bingux-settings": ("apps/settings", "dev.drewett.bingux.Settings"),

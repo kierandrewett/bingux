@@ -36,7 +36,6 @@ ENTRIES = {
     "popouts": "PopoutsShell.qml",
     "search": "SearchShell.qml",
     "switcher": "SwitcherShell.qml",
-    "emoji": "EmojiShell.qml",
     "capture": "CaptureShell.qml",
     "bsm-greeter": "BsmGreeterShell.qml",
 }

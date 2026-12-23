@@ -1,21 +1,21 @@
 # Window switcher
 
-Bingux runs the chooser, search, capture and the emoji picker together in one
+Bingux runs the chooser, search and capture together in one
 process, `bingux-popouts`. The session file `gnoblin/bingux.kdl` does not start it: the switcher and
 search are Gnoblin plugins now (`design/surfaces/switcher.md`, `design/surfaces/search.md`). It is separate
 from the main desktop, so none of these shortcuts waits for the main UI process,
 and it starts after the dock is mapped so it never competes with the bar and
 dock while they load. Until it starts, Alt+Tab and Super+Tab use the
-compositor fallback below. `binguxctl search`, `switcher`, `capture` and
-`emoji` address `PopoutsShell.qml`. The process stays available while its
-layer surfaces are hidden. The older `bingux-search-ui`, `bingux-switcher-ui`,
-`bingux-capture-ui` and `bingux-emoji-ui` commands still run each popout in its
+compositor fallback below. `binguxctl search`, `switcher` and
+`capture` address `PopoutsShell.qml`. The emoji picker is a Gnoblin plugin (`design/surfaces/emoji.md`). The process stays available while its
+layer surfaces are hidden. The older `bingux-search-ui`, `bingux-switcher-ui`
+and `bingux-capture-ui` commands still run each popout in its
 own process for testing.
 The desktop subscribes to capture state for the recording indicator and sends
-Stop through `UiSession`. Opening a companion closes the other companions. Capture and emoji register
-Alt+S and Super+Period through the persistent compositor connection, so keyboard
+Stop through `UiSession`. Opening a companion closes the other companions. Capture registers
+Alt+S through the persistent compositor connection, so keyboard
 activation does not start `binguxctl` or Quickshell. Set `BINGUX_CAPTURE_SHORTCUT`
-or `BINGUX_EMOJI_SHORTCUT` in the corresponding service to change those bindings.
+in the service to change that binding.
 Do not also register those keys as command shortcuts in `config.kdl`.
 Emoji accepts input at the compositor anchor while accessibility caret lookup
 runs separately. The capture toolbar has no entrance fade; its fresh frozen

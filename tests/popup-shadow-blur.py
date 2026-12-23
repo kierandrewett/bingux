@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep backdrop blur inside real search, emoji and switcher materials."""
+"""Keep backdrop blur inside real search and switcher materials."""
 
 import json
 import os
@@ -66,7 +66,7 @@ with (root / "shadow-qml.log").open("w") as log:
     process = subprocess.Popen([qs, "-p", str(fixture)], stdout=log, stderr=log)
     try:
         time.sleep(1)
-        for kind in ["search", "emoji", "switcher"]:
+        for kind in ["search", "switcher"]:
             ipc("reference", "false")
             ipc("present", kind)
             time.sleep(0.8)

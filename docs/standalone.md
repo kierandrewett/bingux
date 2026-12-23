@@ -68,7 +68,6 @@ symlinks to the binary and select the same modes:
 | `bingux-popouts`     | `popouts`  | `PopoutsShell.qml`  |
 | `bingux-search-ui`   | `search`   | `SearchShell.qml`   |
 | `bingux-switcher-ui` | `switcher` | `SwitcherShell.qml` |
-| `bingux-emoji-ui`    | `emoji`    | `EmojiShell.qml`    |
 | `bingux-capture-ui`  | `capture`  | `CaptureShell.qml`  |
 
 `bingux-lock` is not one of them. The lock screen is a Rust program, `shell/lock`,

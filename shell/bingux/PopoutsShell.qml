@@ -41,7 +41,6 @@ ShellRoot {
     }
     LazyLoader {
         active: root.desktopReady
-        EmojiHost {}
     }
     LazyLoader {
         active: root.desktopReady

@@ -21,7 +21,6 @@ class ControlCommands(unittest.TestCase):
             ("search", "PopoutsShell.qml"),
             ("switcher", "PopoutsShell.qml"),
             ("capture", "PopoutsShell.qml"),
-            ("emoji", "PopoutsShell.qml"),
         ):
             for words, path in (
                 (["--path", "/desktop/shell.qml"], "/desktop/" + filename),

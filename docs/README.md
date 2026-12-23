@@ -25,7 +25,6 @@ directory documents the product and how to build it.
 | ---------------------------------------------------- | ----------------------------------- |
 | [calendar.md](calendar.md)                           | The calendar popout                 |
 | [capture.md](capture.md)                             | Screenshots and screen recording    |
-| [emoji-picker.md](emoji-picker.md)                   | The emoji picker                    |
 | [window-switcher.md](window-switcher.md)             | The window switcher                 |
 | [notes-slash-commands.md](notes-slash-commands.md)   | Slash commands in the sidebar notes |
 | [desktop-customisation.md](desktop-customisation.md) | Desktop layout and preferences      |

@@ -50,9 +50,6 @@ Scope {
             session.command("switcher", {
                 action: "close"
             });
-            session.command("emoji", {
-                action: "close"
-            });
         }
     }
 }
