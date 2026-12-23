@@ -196,6 +196,18 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
         }
         Ok(Val::Text(status(&hub)))
     })?;
+    g.host().export("notifications::list", move |_| {
+        Ok(Val::Text(
+            active().map_or_else(|| senders::list(&[]), |hub| hub.list()),
+        ))
+    })?;
+    g.host().export("notifications::clear", move |_| {
+        let Some(hub) = active() else {
+            return Ok(Val::Text("not running".to_owned()));
+        };
+        hub.dismiss_all(Instant::now());
+        Ok(Val::Text(status(&hub)))
+    })?;
     g.host().export(senders::EXPORT, move |_| {
         Ok(Val::Text(active().map_or_else(
             || senders::answer(&[], &|_| false),
