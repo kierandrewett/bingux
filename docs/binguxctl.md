@@ -134,7 +134,7 @@ binguxctl capture open --region 100 100 800 600 --output ~/Pictures/Screenshots
 
 `configure` saves options without opening the selector. `open` can apply options
 and open it in one command. Supported settings include mode, target, frame rate,
-height limit, delay, quality, audio source, image format, encoder, capture backend,
+height limit, delay, quality, audio source, image format, encoder,
 output directory, cursor visibility, clipboard copying and region. Use
 `--no-cursor` or `--no-copy` to turn those options off. `--help` lists valid values.
 

@@ -1346,6 +1346,9 @@ fn the_selector_goes_while_the_folder_chooser_is_up_and_comes_back_with_its_answ
     s.core.choose_folder();
     s.core.shortcut();
     assert!(!s.core.is_open());
+    // The chooser is still up, but it belonged to the selector that went: a new selector may ask again.
+    s.core.choose_folder();
+    assert_eq!(s.script.borrow().folders, 4);
     let answer = s.script.borrow_mut().folder_pending.take().unwrap();
     answer(Ok(None));
     s.rig.turn();

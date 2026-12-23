@@ -466,7 +466,7 @@ impl Core {
         // The settings page was asked for while the pictures were taken: the page comes in as it does when it is asked for on a
         // selector that is up.
         if self.tool.borrow().options_open() {
-            self.aim(now);
+            self.aim();
         }
         self.publish();
     }
@@ -492,6 +492,8 @@ impl Core {
             self.finish_request("cancelled", "", "");
         }
         self.drop_cards();
+        // A chooser that is still up belongs to a selector that is gone: asking again must ask again.
+        self.picking_folder.set(false);
         if was_open {
             self.outside.panel(false);
         }
@@ -846,7 +848,7 @@ impl Core {
     }
 
     /// Moves the pages' tweens to where the tool's state sends them (`optionsOpen`, the page's height).
-    fn aim(&self, now: Instant) {
+    fn aim(&self) {
         let (open, target_height) = {
             let tool = self.tool.borrow();
             (
@@ -866,7 +868,6 @@ impl Core {
             DeskMotion::CaptureResize.ms()
         };
         let last = self.frame.get();
-        let _ = now;
         let mut pages = self.pages.borrow_mut();
         pages
             .settings
@@ -1020,7 +1021,7 @@ impl Core {
             }),
             on_advanced: EventHandler::new(move |()| {
                 advanced.tool.borrow_mut().toggle_advanced();
-                advanced.aim(advanced.clock());
+                advanced.aim();
                 advanced.publish();
             }),
             on_folder: EventHandler::new(move |()| folder.choose_folder()),
@@ -1040,7 +1041,7 @@ impl Core {
             return;
         }
         self.save();
-        self.aim(self.clock());
+        self.aim();
         self.publish();
     }
 
@@ -1074,7 +1075,7 @@ impl Core {
         // The button under the pointer goes with its page, and takes its tooltip.
         self.tip.borrow_mut().hovered(None, self.clock());
         self.tool.borrow_mut().set_options_open(open);
-        self.aim(self.clock());
+        self.aim();
         self.publish();
         self.wake();
     }
@@ -1618,7 +1619,7 @@ impl Core {
                     let what = self.tool.borrow_mut().escape();
                     match what {
                         Escape::BackToToolbar => {
-                            self.aim(self.clock());
+                            self.aim();
                             self.publish();
                         }
                         Escape::Close => self.close(),
@@ -1781,7 +1782,7 @@ impl Core {
             }
         }
         self.save();
-        self.aim(self.clock());
+        self.aim();
         self.publish();
         Ok(())
     }
@@ -1821,7 +1822,7 @@ impl Core {
             }
         }
         self.save();
-        self.aim(self.clock());
+        self.aim();
         self.publish();
         self.open();
         Ok(())

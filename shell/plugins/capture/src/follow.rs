@@ -3,8 +3,9 @@
 //! A plugin cannot read a program's output while the program runs (`gnoblin_core::process` hands over what it printed when it
 //! ends), so the worker also writes its latest event to a file. A [`Follower`] is a thread of the plugin that looks at that file
 //! every [`POLL_MS`] and, when its text changed, posts it to the plugin thread, where the callback of the job is called. The plugin
-//! thread does no file I/O and is woken only when there is something to hear. `design/surfaces/capture.md` ("The worker") says why
-//! this is a poll, and what Gnoblin would have to offer for it to go.
+//! thread does no file I/O and is woken only when there is something to hear. `design/surfaces/capture.md` ("What Gnoblin lacks, and
+//! what the tool does about it", the row on a program's output as a stream) says why this is a poll, and what Gnoblin would have to
+//! offer for it to go.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

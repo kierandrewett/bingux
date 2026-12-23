@@ -1,12 +1,14 @@
 //! `capture`: the screenshot and recording tool of the Bingux shell, as a native Gnoblin plugin (`design/surfaces/capture.md`).
 //!
 //! ```kdl
-//! capture {
+//! bingux-capture {
 //!     path "/path/to/libbingux_shell_capture.so"
+//!     prefix "/usr"
 //! }
 //! ```
 //!
-//! The block takes no key. `Alt+S` opens the selector over every output and the toolbar on the first, and closes it again. The
+//! The block is `bingux-capture` (`capture` is Gnoblin's own section). `path` loads the plugin; `prefix` says where the worker is
+//! installed (below). `Alt+S` opens the selector over every output and the toolbar on the first, and closes it again. The
 //! toolbar chooses the target (a region, a screen, a window), the mode (a screenshot or a recording), the pointer in the picture and
 //! the settings page; the region is drawn, moved and resized with the pointer on the selector and nudged with the arrow keys (10 px
 //! with Shift); Tab chooses a window with the window target; Escape goes back from the settings and then closes.
@@ -125,7 +127,9 @@ impl Outside for Events {
     }
 }
 
-/// The windows the window target lists, the one with the keyboard first, then the ones before it, then those that never had it.
+/// The windows the window target lists, the one with the keyboard first, then the ones before it, then those that never had it: the
+/// order of the focus history, which is the nearest thing to stacking order Gnoblin gives a plugin (the tree has no stacking), and
+/// the order the hover pick walks to find the window under the pointer. A window with no identifier on the toplevel list is left out.
 fn windows(g: &Gnoblin) -> Vec<Window> {
     use gnoblin::stdlib::prelude::*;
 
@@ -183,9 +187,11 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
                     return None;
                 }
                 let id: u64 = client.id().ok()?.parse().ok()?;
+                // A window the compositor has not given an identifier on its toplevel list cannot be named to a capture.
+                let toplevel_id = toplevels.get(&id).filter(|name| !name.is_empty())?.clone();
                 Some(Window {
                     id,
-                    toplevel_id: toplevels.get(&id).cloned().unwrap_or_default(),
+                    toplevel_id,
                     x: client.x().unwrap_or(0.0),
                     y: client.y().unwrap_or(0.0),
                     width,
@@ -303,8 +309,15 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         let chores = bingux_shell_host::Chores::start(&host, "capture-chores");
 
         let dir = crate::client::Client::default_dir();
-        // What a plugin that crashed left: frozen pictures and the state of jobs that are over.
-        let _ = std::fs::remove_dir_all(&dir);
+        if let Some(dir) = dir.clone() {
+            // What a plugin that crashed or was reloaded left: the files of jobs that are over. A worker that is still running keeps
+            // its own, which a reload must not take from it.
+            chores.run(move || {
+                let live = crate::client::running_states(std::path::Path::new("/proc"));
+                crate::client::sweep(&dir, &live);
+                Ok(())
+            });
+        }
         let program = bingux_shell_host::install::libexec_program(
             "BINGUX_SHELL_CLIENT",
             "bingux-shell-client",

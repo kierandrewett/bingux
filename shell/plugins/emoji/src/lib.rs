@@ -3,10 +3,12 @@
 //! ```kdl
 //! emoji {
 //!     path "/path/to/libbingux_shell_emoji.so"
+//!     prefix "/usr"
 //! }
 //! ```
 //!
-//! The block takes no key. `Super+period` opens the picker and closes it again. It is a card of 440 by 408 logical pixels, 32 %
+//! `path` loads the plugin; `prefix` says where the typing program is installed (below). `Super+period` opens the picker and closes
+//! it again. It is a card of 440 by 408 logical pixels, 32 %
 //! of the way down the primary output, that takes the keyboard: type to search, the arrow keys move the choice, Tab walks the
 //! field, the skin-tone button and the category strip, Return chooses, Escape closes.
 //!

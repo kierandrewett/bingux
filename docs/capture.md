@@ -53,8 +53,8 @@ If the picture cannot be taken, the selector opens over the live desktop and say
 Region, window and screen modes are available for screenshots and recordings.
 Window mode chooses the window under the pointer on the selector (Tab walks through the
 windows) and captures that window's rectangle of the screen, as Gnoblin gives it: a window
-over it shows in the overlap. Screen selection is per monitor. A rotated or flipped output
-is refused with a message.
+over it shows in the overlap. Screen selection is per monitor. A rotated or flipped output is captured as the
+screen shows it: the worker undoes the transform the compositor reports for the frame.
 
 While recording a region, a guide with its white outline and rounded markers is not yet drawn
 (see the capture surface page, "Not done").
@@ -129,8 +129,10 @@ windows named through `ext-foreign-toplevel-list-v1`. Screenshots are encoded by
 `bingux-image-clipboard` over `ext-data-control-v1`. The ScreenCast portal is not used: Gnoblin
 asks before every share when the caller has no application ID.
 
-Frozen previews are PNG files in `$XDG_RUNTIME_DIR/bingux-capture`, which only the user can open.
-Bingux removes them when the selector closes, when the capture ends, and when the plugin starts.
+Frozen previews and the state files of running captures are in `$XDG_RUNTIME_DIR/bingux-capture`, a folder only the user can open.
+Without `XDG_RUNTIME_DIR` there is no such folder, and the tool says so instead of keeping pictures of the desktop elsewhere.
+Bingux removes the pictures when the selector closes and when the capture ends. When the plugin starts (or is reloaded) it removes
+what earlier runs left, except the files of a recording that is still running, which stay until it ends.
 
 Video is encoded by the worker into a hidden temporary file in the destination folder and renamed
 after the muxer finishes, so a half-written recording never has its final name. Non-empty failed
