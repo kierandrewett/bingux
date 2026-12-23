@@ -49,7 +49,7 @@ use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::live::{Desktop, Live};
 use crate::rows::Action;
-use crate::tools::Tools;
+use crate::tools::{Callbacks, Tools};
 
 /// The chord that opens the focused window's menu at its top left corner.
 const MENU_KEY: &str = "Alt+space";
@@ -129,16 +129,18 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Rc::clone(&desktop) as Rc<dyn Desktop>,
             carriers,
             dismissals,
-            Rc::new(move || panels::opened(&opened_host, PANEL)),
-            Rc::new(move || -> Caps { caps_handle.caps() }),
-            Rc::new(move |wait: Duration, run: Box<dyn FnOnce()>| {
-                let mut run = Some(run);
-                let _ = after_host.after(wait.as_millis() as u32, move |_| {
-                    if let Some(run) = run.take() {
-                        run();
-                    }
-                });
-            }),
+            Callbacks {
+                menu_opened: Rc::new(move || panels::opened(&opened_host, PANEL)),
+                caps: Rc::new(move || -> Caps { caps_handle.caps() }),
+                after: Rc::new(move |wait: Duration, run: Box<dyn FnOnce()>| {
+                    let mut run = Some(run);
+                    let _ = after_host.after(wait.as_millis() as u32, move |_| {
+                        if let Some(run) = run.take() {
+                            run();
+                        }
+                    });
+                }),
+            },
         );
         *tools_slot.borrow_mut() = Some(Rc::clone(&tools));
         if let Err(error) = listen(&g, &tools, desktop.as_ref()) {

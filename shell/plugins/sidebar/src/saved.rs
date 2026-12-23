@@ -133,11 +133,16 @@ mod tests {
     fn a_save_reads_back() {
         let directory = tempfile::tempdir().expect("a directory");
         let path = directory.path().join("sidebar.ini");
-        let mut saved = Saved::default();
-        saved.was_open = true;
-        saved.edge = Edge::Left;
-        saved.content = Panel::Media;
-        saved.fractions.width = 0.2;
+        let saved = Saved {
+            was_open: true,
+            edge: Edge::Left,
+            content: Panel::Media,
+            fractions: Fractions {
+                width: 0.2,
+                ..Fractions::default()
+            },
+            ..Saved::default()
+        };
         saved.save(&path).expect("saved");
         assert_eq!(Saved::load(&path).render(), saved.render());
         assert_eq!(Saved::load(&path).edge, Edge::Left);
