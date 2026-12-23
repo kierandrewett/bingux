@@ -15,7 +15,8 @@ What the sandbox gives a session:
   temporary root, mounted read-write. These are the only places a session
   writes, so tearing the root down removes everything it made;
 * the checkout, Gnoblin's prefix, the Bingux prefix and Quickshell's directory,
-  mounted read-only at their own paths;
+  mounted read-only at their own paths, and the host's fontconfig cache, which is under the empty `/var`
+  and which a session needs to find a font without reading every font file;
 * a cleared environment. Only variables the session sets are present.
 """
 
