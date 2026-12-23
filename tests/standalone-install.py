@@ -18,6 +18,8 @@ _spec = importlib.util.spec_from_file_location("install_shell", ROOT / "scripts/
 install_shell = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(install_shell)
 SHELL_PLUGINS = install_shell.SHELL_PLUGINS
+# The plugins of gnoblin/bingux.kdl: the others run in a session of their own and have their block there.
+DESKTOP_PLUGINS = tuple(name for name in SHELL_PLUGINS if name not in install_shell.OWN_SESSION_PLUGINS)
 
 
 def library_name(plugin):
@@ -92,13 +94,13 @@ class InstallTest(unittest.TestCase):
     def check_session_file(self, kdl, plugin_dir, bin_dir, libexec_dir):
         """What every copy of gnoblin/bingux.kdl holds, with the paths of its install written in."""
         blocks = dict(re.findall(r"^([a-z][a-z0-9-]*) \{\n(.*?)^\}", kdl, re.M | re.S))
-        for name in SHELL_PLUGINS:
+        for name in DESKTOP_PLUGINS:
             self.assertIn(block_name(name), blocks, f"the plugin {name} has no block")
             self.assertIn(f'    path "{plugin_dir}/{library_name(name)}"\n', blocks[block_name(name)])
         # A block with a `path` is a plugin that ships: no other one, and none twice.
         self.assertEqual(
             sorted(name for name, body in blocks.items() if "    path " in body),
-            sorted(block_name(name) for name in SHELL_PLUGINS),
+            sorted(block_name(name) for name in DESKTOP_PLUGINS),
         )
         # The plugins that start a Bingux program say the prefix they are installed under (the plugin cannot learn it itself).
         prefix = bin_dir.removesuffix("/bin")
