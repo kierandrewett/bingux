@@ -31,8 +31,9 @@
 //!   resizes mid-drag moves the origin with it. Positions are not clamped; a
 //!   control clamps with [`fraction`], so a pointer past an end is the end.
 //!
-//! A control calls [`use_capture`] in its component, puts [`Capture::bind`] on
-//! the element that starts the drag, and reads the [`CaptureEvent`]s in its
+//! A control calls [`use_capture`] in its component, puts [`Capture::handlers`] on
+//! the element that starts the drag, passes the element's size events to
+//! [`Capture::sized`], and reads the [`CaptureEvent`]s in its
 //! handler.
 
 use std::cell::{Cell, RefCell};
@@ -254,16 +255,8 @@ fn point_of(event: &Event<PointerEventData>) -> Point {
 impl Capture {
     /// Puts the capture on `element`: the press that starts the drag, and the
     /// moves and the release that follow it wherever they happen. The element
-    /// also tracks where it is, so a layout that moves it mid-drag is followed.
-    pub(crate) fn bind(&self, element: Rect) -> Rect {
-        let tracker = self.clone();
-        self.handlers(element)
-            .on_sized(move |event: Event<SizedEventData>| tracker.sized(&event))
-    }
-
-    /// [`bind`](Self::bind) without tracking the element's place, for an
-    /// element that already has an `on_sized` handler. That handler must pass
-    /// its event to [`sized`](Self::sized).
+    /// must also have an `on_sized` handler that passes its event to
+    /// [`sized`](Self::sized), so a layout that moves it mid-drag is followed.
     pub(crate) fn handlers(&self, element: Rect) -> Rect {
         let down = self.clone();
         let moving = self.clone();

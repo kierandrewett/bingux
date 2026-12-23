@@ -219,8 +219,21 @@ pub fn text_width_at(text: &str, style: TextStyle, size: f32) -> Option<f32> {
     }
     let fonts = CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>())
         .flatten()
-        .or_else(|| crate::embed::shared_collection(true))?;
+        .or_else(|| shared_fonts(true))?;
     Some(measure_in(text, style, size, fonts, true))
+}
+
+/// The embedded roots' fonts of this thread (see [`crate::embed::shared_collection`]); a build with no embedded roots has none.
+fn shared_fonts(make: bool) -> Option<FontCollection> {
+    #[cfg(feature = "embed")]
+    {
+        crate::embed::shared_collection(make)
+    }
+    #[cfg(not(feature = "embed"))]
+    {
+        let _ = make;
+        None
+    }
 }
 
 /// What an earlier measure of `text` in the style of `key` found, when it was made with the fonts the pixels are drawn with.
@@ -245,7 +258,7 @@ fn measure_text_at(text: &str, style: TextStyle, size: f32) -> f32 {
     // not remembered with.
     let app_fonts = CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>())
         .flatten()
-        .or_else(|| crate::embed::shared_collection(false));
+        .or_else(|| shared_fonts(false));
     let remember = app_fonts.is_some();
     let fonts = app_fonts.unwrap_or_else(|| SYSTEM_FONTS.with(Clone::clone));
     measure_in(text, style, size, fonts, remember)

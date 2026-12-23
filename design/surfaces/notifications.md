@@ -99,4 +99,6 @@ rendered preview 150 ms after it loaded).
 
 Ported since the first version, because the SDK has them: the AFK persistent toast (`gnoblin.model` `idle`: `crates/gnoblin-core-abi/schema/idle.toml:83` `watch`, `:59` `is_idle`; `service.rs` `watch_away`, two minutes); a click on a card with no default action raises the application's window (`client.toml:402` `app_id`, `:726` `focus`, `:749` `raise`) or starts its desktop entry with `gio launch` plus launch feedback (`launches.toml:242` `begin`); scrolling of the toast column (viewport 396 px wide, `H - 52` tall, 160 px per notch over 110 ms) and of the history list; toasts cut to the column's viewport and to their output (`PopupSpec::clip`); the swipe of history cards and the drag reveal of the next card of a stack.
 
+Which application a card is from (`apps.rs`, `Catalogue`) comes from the desktop entries of the session. They are read on a thread of their own (`service.rs` `read_entries`, started with the plugin), never on the plugin thread: a lookup answers from what was read, and one that finds nothing, or finds entries older than 30 s, starts a new read whose result the next lookup uses.
+
 The QML notification code stays: the dock and the bar still use `NotificationState` and its neighbours, so it is removed with those ports.

@@ -281,6 +281,7 @@ static INFO: OnceLock<AppInfo> = OnceLock::new();
 /// Record the application's facts for the process. The first call wins:
 /// `Application::run` makes it, once, before the window opens. Returns whether
 /// this call set them.
+#[cfg(feature = "winit")]
 pub(crate) fn register(info: AppInfo) -> bool {
     INFO.set(info).is_ok()
 }

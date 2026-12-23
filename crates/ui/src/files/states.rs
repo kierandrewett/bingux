@@ -5,12 +5,10 @@ use bingux_files::ListError;
 use freya::prelude::*;
 
 use super::file_icon::FileKind;
-use crate::component::ComponentName;
-use crate::controls::{SpinnerSize, action_button, spinner};
+use crate::controls::{SpinnerSize, spinner};
 use crate::icons::Icon;
 use crate::shell::status_page;
 use crate::style::*;
-use crate::surface::use_tokens;
 
 /// Shown while a folder is being read.
 pub fn loading_state() -> Element {
@@ -67,75 +65,6 @@ pub fn trash_empty_state() -> Element {
         status_page(Icon::UserTrash, tr!("ui-files-state-trash-title"))
             .description(tr!("ui-files-state-trash-description")),
     )
-}
-
-/// A search with no results. `running` is `Some(true)` while a search of
-/// folders still runs, `Some(false)` when it has ended and `None` for the
-/// folder on show. `invalid` is why the search cannot run at all. `hints` are
-/// what a person can do about it: a button each.
-pub fn no_results_state(
-    words: &str,
-    place: &str,
-    running: Option<bool>,
-    invalid: Option<&str>,
-    hints: Vec<(String, EventHandler<()>)>,
-) -> Element {
-    if let Some(reason) = invalid {
-        return Element::from(
-            status_page(Icon::DialogWarning, tr!("ui-files-search-invalid-title"))
-                .description(reason.to_string()),
-        );
-    }
-    let (title, description) = match running {
-        Some(true) => (
-            tr!("ui-files-search-searching-title"),
-            tr!("ui-files-search-searching-description"),
-        ),
-        _ if words.trim().is_empty() => (
-            tr!("ui-files-search-none-title"),
-            tr!("ui-files-search-none-all-description", place = place),
-        ),
-        _ => (
-            tr!("ui-files-search-none-title"),
-            tr!(
-                "ui-files-search-none-words-description",
-                place = place,
-                words = words
-            ),
-        ),
-    };
-    let mut page = status_page(Icon::Search, title).description(description);
-    if running != Some(true) && !hints.is_empty() {
-        page = page.child(Element::from(HintRow { hints }));
-    }
-    Element::from(page)
-}
-
-/// The buttons under a "nothing found".
-#[derive(PartialEq)]
-struct HintRow {
-    hints: Vec<(String, EventHandler<()>)>,
-}
-
-impl Component for HintRow {
-    fn render(&self) -> impl IntoElement {
-        let tokens = use_tokens();
-        rect()
-            .component("SearchHints")
-            .tw(
-                &tokens,
-                &[
-                    flex_row(),
-                    justify(Align::Center),
-                    items(Align::Center),
-                    gap(S2),
-                    w_full(),
-                ],
-            )
-            .children(self.hints.iter().map(|(label, on_press)| {
-                Element::from(action_button(label.clone(), on_press.clone()))
-            }))
-    }
 }
 
 /// A folder that could not be read, with the reason in plain words.

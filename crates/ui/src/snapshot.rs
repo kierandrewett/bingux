@@ -650,11 +650,6 @@ impl Snapshot {
                     };
                     self.key_with(key, modifiers);
                 }
-                "type" => {
-                    for character in rest.chars() {
-                        self.key(Key::Character(character.to_string()));
-                    }
-                }
                 "hover-text" => {
                     if !self.hover_text(rest) {
                         eprintln!("[snapshot] hover-text found no label: {rest}");

@@ -90,6 +90,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let mut appearance = Appearance::default();
     appearance.reduced_motion |= reduced;
     let live = service::Live::new(g, state_dir());
+    // The desktop entries are read on a thread of their own, so that the first notification finds them.
+    live.read_entries();
     let session = format!("{}-{}", std::process::id(), clock::now_ms());
     let hub = Hub::new(&session, live.clone(), appearance);
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&hub)));

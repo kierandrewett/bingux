@@ -12,7 +12,6 @@ use freya::winit::window::WindowId;
 use crate::controls::property_row;
 use crate::group::Group;
 use crate::nav::{EntryInfo, ModalKind, Mode, Snapshot};
-use crate::style::*;
 use crate::theme::Tokens;
 use crate::typography::CODE;
 

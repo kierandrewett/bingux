@@ -116,11 +116,6 @@ pub(crate) fn all() -> Vec<Entry> {
     WINDOWS.with_borrow(Clone::clone)
 }
 
-/// How many windows there are.
-pub(crate) fn count() -> usize {
-    WINDOWS.with_borrow(Vec::len)
-}
-
 /// The title the compositor shows for a window on `name` (a folder, a
 /// document): the application's name after it, and for a later window its
 /// number.
@@ -140,6 +135,7 @@ pub(crate) fn title(name: &str, app: &str, ordinal: u32) -> String {
 pub struct Birth<P>(Rc<RefCell<Option<(Vec<Moved<P>>, usize)>>>);
 
 impl<P> Birth<P> {
+    #[cfg(any(feature = "winit", test))]
     fn new(tabs: Vec<Moved<P>>, on_show: usize) -> Self {
         Self(Rc::new(RefCell::new(Some((tabs, on_show)))))
     }

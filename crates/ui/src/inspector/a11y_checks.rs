@@ -9,7 +9,7 @@ use freya::prelude::Color;
 
 use crate::contrast;
 
-use super::snapshot::{Kind, Node, Props, Snapshot};
+use super::snapshot::{Kind, Node, Props, Snapshot, accessible_name, describe};
 
 /// A move counts as a layout shift only if no input arrived this recently.
 const INPUT_QUIET: Duration = Duration::from_millis(500);
@@ -129,16 +129,6 @@ pub enum Severity {
     Error,
     Warning,
     Info,
-}
-
-impl Severity {
-    pub fn label(self) -> &'static str {
-        match self {
-            Severity::Error => "Error",
-            Severity::Warning => "Warning",
-            Severity::Info => "Info",
-        }
-    }
 }
 
 /// One thing wrong with the window.
@@ -679,14 +669,6 @@ fn bounds(node: &Node) -> Option<[f32; 4]> {
         .map(|area| [area.min_x(), area.min_y(), area.width(), area.height()])
 }
 
-fn accessible_name(node: &Node) -> Option<&str> {
-    node.a11y
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-}
-
 fn is_interactive(node: &Node) -> bool {
     INTERACTIVE_ROLES.contains(&node.a11y.role.as_str()) || node.a11y.focusable == Some(true)
 }
@@ -726,35 +708,6 @@ fn first_in_chain<T>(
         current = here.parent.and_then(|parent| snapshot.node(parent));
     }
     None
-}
-
-/// `node`'s description for a reader: the component that built it (else its
-/// role), its id, and its name or text.
-pub(super) fn describe(snapshot: &Snapshot, id: Option<u64>) -> String {
-    let Some(id) = id else {
-        return "Application window".into();
-    };
-    let Some(node) = snapshot.node(id) else {
-        return format!("Element #{id}");
-    };
-    let label = accessible_name(node).or_else(|| {
-        node.text
-            .as_deref()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-    });
-    match label {
-        Some(label) => {
-            let shown: String = label.chars().take(40).collect();
-            let ellipsis = if label.chars().count() > 40 {
-                "…"
-            } else {
-                ""
-            };
-            format!("{} #{id} \"{shown}{ellipsis}\"", node.title())
-        }
-        None => format!("{} #{id}", node.title()),
-    }
 }
 
 fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
