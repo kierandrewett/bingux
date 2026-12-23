@@ -36,6 +36,18 @@ The driver socket takes one JSON object per line and answers `ok` or
   {"cmd": "busy", "seconds": 0.5}                       refuse select_user and begin_auth with busy
   {"cmd": "drop"}                                       close the greeter's connection
   {"cmd": "quit"}
+
+States a real bsm reaches only through PAM and its failure throttle are emulated by more commands. They send what bsm sends and
+nothing else; they are not produced by a real bsm or PAM:
+  {"cmd": "prompt", "kind": "info|error|secret|visible", "text": "..."}   an auth_prompt for the open challenge
+  {"cmd": "result", "ok": false, "code": "pam_failure", "message": "..."} end the open challenge with a result
+  {"cmd": "error", "code": "helper_failure", "message": "..."}            an error for the last begin_auth
+  {"cmd": "cooldown", "seconds": 40}   begin_auth is answered with busy and the manager's cooldown text for that long
+  {"cmd": "helper_down", "value": true} begin_auth is answered with helper_failure
+  {"cmd": "none_selected"}              a snapshot with selected_uid null
+  {"cmd": "only", "uids": [1000]}       keep only these accounts ([] is no account at all)
+  {"cmd": "faillock", "value": true}    the next wrong password is answered with the lockout's error prompt and then the
+                                        failure result `Authentication failure`, as pam_faillock and bsm-helper do
 """
 
 import argparse
@@ -219,6 +231,11 @@ class Server:
         self.log_file = open(args.log, "a", buffering=1) if args.log else None
         self.deny_power = args.deny_power
         self.busy_until = 0.0
+        self.cooldown_until = 0.0
+        self.helper_down = False
+        self.faillock = False
+        self.last_begin = None
+        self.all_users = dict(self.users)
 
     # -- output -----------------------------------------------------------
     def log(self, kind, **fields):
@@ -379,6 +396,28 @@ class Server:
         elif kind == "begin_auth":
             uid = message.get("uid")
             self.log("begin_auth", uid=uid, intent=message.get("intent"))
+            self.last_begin = message.get("request_id")
+            if asyncio.get_running_loop().time() < self.cooldown_until:
+                self.log("begin_auth_cooldown")
+                self.send(
+                    {
+                        "type": "error",
+                        "request_id": message.get("request_id"),
+                        "code": "busy",
+                        "message": "too many failed attempts; wait before trying again",
+                    }
+                )
+                return
+            if self.helper_down:
+                self.send(
+                    {
+                        "type": "error",
+                        "request_id": message.get("request_id"),
+                        "code": "helper_failure",
+                        "message": "the authentication helper is not available",
+                    }
+                )
+                return
             if uid not in self.users:
                 self.send(
                     {
@@ -432,6 +471,10 @@ class Server:
                 return
             await asyncio.sleep(0.15)
             response = message.get("response")
+            if self.faillock:
+                self.prompt(None, "error", "The account is locked due to 3 failed logins.")
+                self.result(False, "pam_failure", "Authentication failure")
+                return
             if c["step"] == "password":
                 if response != PASSWORD:
                     code, text = "pam_failure", "Authentication failed"
@@ -590,6 +633,31 @@ class Server:
             self.operation_event("lock", "completed")
         elif name == "busy":
             self.busy_until = asyncio.get_running_loop().time() + c["seconds"]
+        elif name == "prompt":
+            if self.challenge is None:
+                return "error: no open challenge"
+            self.prompt(None, c["kind"], c["text"])
+        elif name == "result":
+            if self.challenge is None:
+                return "error: no open challenge"
+            self.result(c.get("ok", False), c.get("code"), c.get("message", ""))
+        elif name == "error":
+            self.send(
+                {"type": "error", "request_id": self.last_begin, "code": c["code"], "message": c.get("message", "")}
+            )
+        elif name == "cooldown":
+            self.cooldown_until = asyncio.get_running_loop().time() + c["seconds"]
+        elif name == "helper_down":
+            self.helper_down = bool(c.get("value", True))
+        elif name == "none_selected":
+            self.selected = None
+            self.push_snapshot()
+        elif name == "only":
+            self.users = {uid: user for uid, user in self.all_users.items() if uid in c["uids"]}
+            self.selected = c["uids"][0] if c["uids"] else None
+            self.push_snapshot()
+        elif name == "faillock":
+            self.faillock = bool(c.get("value", True))
         elif name == "drop":
             if self.writer:
                 self.writer.close()

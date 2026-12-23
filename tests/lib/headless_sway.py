@@ -129,7 +129,7 @@ def session(size="1280x800", scale=1, parent=None):
         "HOME": str(root),
         "XDG_RUNTIME_DIR": str(runtime),
         "WLR_BACKENDS": "headless",
-        "WLR_RENDERER": "gles2",
+        "WLR_RENDERER": os.environ.get("WLR_RENDERER", "gles2"),
         "WLR_LIBINPUT_NO_DEVICES": "1",
         "BINGUX_SOFTWARE_RENDERING": os.environ.get("BINGUX_SOFTWARE_RENDERING", "1"),
     }
