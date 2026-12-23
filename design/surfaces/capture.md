@@ -110,6 +110,21 @@ What the plugin thread does with files, and what it does not:
 - **Left alone on purpose:** a worker removes its own state, stop and temporary files when it ends. The plugin never deletes a state file of
   a worker it does not know has ended, so a recording that outlives a plugin reload keeps its files; it removes only pictures older than five
   minutes.
+- **Measured** (the same system calls, 2000 runs each, on the shared build box while it was busy; a session was not running, so this is
+  the cost of the calls and not of the plugin thread's turn):
+
+    | Call                                       | Median | 99th percentile | Worst  |
+    | ------------------------------------------ | ------ | --------------- | ------ |
+    | create the folder of pictures, it existing | 4 µs   | 35 µs           | 132 ms |
+    | remove a state file that is not there      | 1 µs   | 3 µs            | 3 ms   |
+    | read `capture.ini` (400 bytes)             | 9 µs   | 64 µs           | 112 ms |
+    | read the emoji recents                     | 9 µs   | 51 µs           | 28 ms  |
+    | write the `.stop` file, on the disk        | 749 µs | 50 ms           | 218 ms |
+    | write the `.stop` file, on a tmpfs         | 9 µs   | 68 µs           | 41 ms  |
+
+    The runtime directory is a tmpfs, so the `.stop` write is microseconds there; it stays on the plugin thread because it must be on
+    disk before the signal and a stop is one write. The worst cases are scheduling pauses of a loaded machine, not the calls. The first
+    load of the emoji font and the emoji files at the plugin's start were not measured.
 
 ## Surface
 
