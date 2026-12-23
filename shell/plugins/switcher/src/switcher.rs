@@ -69,6 +69,8 @@ pub struct Wiring {
     pub badges: Rc<Badges>,
     /// Tells the key plugin the switcher is over.
     pub announce_end: Box<dyn Fn()>,
+    /// Tells the other plugins the strip is up (`true`) or gone (`false`): they put their own popups away.
+    pub panel: Box<dyn Fn(bool)>,
     /// The `BINGUX_REDUCED_MOTION` setting.
     pub reduced_motion: bool,
 }
@@ -391,6 +393,7 @@ impl Switcher {
             open.placed = Some(placed);
         }
         self.wiring.waker.wake();
+        (self.wiring.panel)(true);
     }
 
     /// Writes what the strip draws. `State` is a handle that copies, so a shared reference can write through it.
@@ -491,8 +494,13 @@ impl Switcher {
     /// A press anywhere else on the output.
     fn dismissed(self: &Rc<Self>) {
         // The host closes the popup itself.
-        if let Some(open) = self.state.borrow_mut().as_mut() {
-            open.popup = None;
+        let was_shown = self
+            .state
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|open| open.popup.take().is_some());
+        if was_shown {
+            (self.wiring.panel)(false);
         }
         self.close();
     }
@@ -506,6 +514,7 @@ impl Switcher {
         if let Some(popup) = open.popup {
             self.wiring.handle.close_popup(popup);
             self.wiring.waker.wake();
+            (self.wiring.panel)(false);
         }
         (self.wiring.announce_end)();
     }

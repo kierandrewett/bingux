@@ -32,6 +32,7 @@ pub mod install;
 pub mod late_waker;
 mod look;
 pub mod notifications;
+pub mod panels;
 pub mod place;
 pub mod placeholder;
 pub mod ready;

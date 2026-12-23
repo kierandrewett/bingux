@@ -2240,6 +2240,70 @@ fn a_pill_answers_the_left_the_right_and_the_middle_button_once_each() {
     assert_eq!(heard.get(), [1, 1, 1], "left, right and middle");
 }
 
+/// A page of one application icon, which also tells the test the text colour the page's tokens give.
+#[derive(Clone)]
+struct IconPage(&'static str, Rc<Cell<Option<(u8, u8, u8)>>>);
+
+impl PartialEq for IconPage {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0 && Rc::ptr_eq(&self.1, &other.1)
+    }
+}
+
+impl Component for IconPage {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let text = DeskPaint::Text.color(&tokens);
+        self.1.set(Some((text.r(), text.g(), text.b())));
+        crate::app_icon::app_icon(self.0, IconSize::App)
+    }
+}
+
+/// The pixels of a 32 px page of the icon `name` that are in the text colour: the glyph's body, whatever order the buffer is in.
+fn text_coloured(name: &'static str) -> usize {
+    let text = Rc::new(Cell::new(None));
+    let page = IconPage(name, Rc::clone(&text));
+    let mut root = EmbedRoot::new(
+        move || page.clone().into_element(),
+        (32.0, 32.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    let mut found = 0;
+    for _ in 0..100 {
+        settle(&mut root, &mut pixels);
+        let (r, g, b) = text.get().expect("the page was rendered");
+        let near = |a: u8, b: u8| a.abs_diff(b) <= 6;
+        found = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| {
+                p[3] > 240
+                    && ((near(p[0], r) && near(p[1], g) && near(p[2], b))
+                        || (near(p[0], b) && near(p[1], g) && near(p[2], r)))
+            })
+            .count();
+        if found > 0 {
+            break;
+        }
+        std::thread::sleep(FRAME);
+    }
+    found
+}
+
+#[test]
+fn an_app_icon_named_after_a_bundled_symbolic_glyph_is_drawn_from_the_set_in_the_text_colour() {
+    // A notification from the shell itself names `dialog-error-symbolic`; the icon theme's file for it is a fixed dark fill, or the
+    // theme has none and the slot is blank, so the name is drawn from the bundled set before the theme is asked.
+    let found = text_coloured("dialog-error-symbolic");
+    assert!(
+        found >= 300,
+        "the 32 px error glyph has about 700 pixels in the text colour, found {found}"
+    );
+}
+
 /// The cells of the box `left..right` by `top..bottom` that lie outside the rounded shape of a card of corner radius `radius`:
 /// the corner cells whose middle is more than `radius` and a little from the corner's circle centre.
 fn outside_the_corners(

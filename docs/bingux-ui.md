@@ -3811,6 +3811,10 @@ caller its limit and nothing more.
 (no GTK, no GIO), in the theme `appearance::icon_theme()` names, the themes it
 inherits, `hicolor` and `/usr/share/pixmaps`.
 
+A name of the bundled symbolic set (`dialog-error-symbolic`, the glyphs the shell's own notifications name) is drawn from
+the set before the theme is asked, tinted like every symbolic icon. The theme's file for such a name is a fixed dark fill that
+disappears on a dark card, and a theme without one would leave the slot blank.
+
 A tab torn off a window is carried with the standard `xdg_toplevel.move`. Where
 the compositor can be asked where windows are (sway's IPC, Gnoblin 0.1's
 control socket), the tab can be dropped on another window's strip; Gnoblin 0.2

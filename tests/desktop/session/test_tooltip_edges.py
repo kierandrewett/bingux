@@ -230,3 +230,105 @@ def test_a_top_bar_tooltip_leaves_the_desktop_showing_outside_its_rounded_corner
     session.move(width_of(session) // 2, session.size[3] // 2)
     time.sleep(0.6)
     session.log_report().assert_clean()
+
+
+# ---- the dock ---------------------------------------------------------------------------------------------------------------
+
+DOCK_APPS = ("alpha", "beta")
+# The dock's tile is 72 px with 4 px between tiles, in a surface 16 px wider than its row, 8 px up from the bottom edge
+# (`design/surfaces/dock.md`, "Geometry"); a tooltip hangs above the surface.
+TILE, TILE_GAP, BOTTOM_GAP = 72, 4, 8
+SURFACE_HEIGHT = TILE + 16
+
+
+def dock_preferences(home: str) -> str:
+    names = ", ".join(f'"{name}"' for name in DOCK_APPS)
+    return (
+        f'[desktop]\nwallpaper = "{home}/{backdrop.PICTURE}"\n'
+        f"[desktop.dock_apps]\npinned_apps = [{names}]\norder = [{names}]\n"
+    )
+
+
+def desktop_entry(name: str) -> str:
+    return (
+        "[Desktop Entry]\nType=Application\n"
+        f"Name={name.capitalize()}\nExec=foot -a {name} -T {name} sleep 600\n"
+        f"Icon=utilities-terminal\nStartupWMClass={name}\n"
+    )
+
+
+@pytest.fixture(scope="module")
+def dock(request, plugin_stack, artifact_root):
+    """One session with the dock over a solid wallpaper, for the tests that only hover a tile."""
+    library = plugin_stack.shell_plugin("bingux-shell-dock")
+    if library is None:
+        pytest.skip(
+            "bingux-shell-dock is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
+        )
+    files = dict(backdrop.HOME_FILES)
+    files.update({f".local/share/applications/{name}.desktop": desktop_entry(name) for name in DOCK_APPS})
+    session = Session(
+        plugin_stack,
+        artifact_root / "tooltip-edges-dock",
+        name="tooltip-edges-dock",
+        gpu=request.config.getoption("--gpu"),
+        desktop="plugins",
+        config=SessionConfig(
+            renderer=request.config.getoption("--renderer"),
+            plugins=(backdrop.plugin(plugin_stack), native_plugin("dock", library)),
+        ),
+        services=(),
+        home_files=files,
+    )
+    session.start()
+    try:
+        for name in ("wallpaper", "dock"):
+            session.wait_until(
+                lambda name=name: plugin_state(session, name) == "running", 30, f"the {name} plugin to run"
+            )
+        output = session._objects("output")[0]["id"]
+        session.gnoblinctl("output", "call", str(output), "apply", f"mode={MODE}", "scale=1")
+        session.relayout()
+        time.sleep(1.0)
+        # The preferences name the solid picture and the pinned apps together: `backdrop.show` would write the picture alone.
+        target = session.root / "home" / ".config" / "bingux" / "bingux.toml"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(dock_preferences(session.home))
+
+        def shown():
+            shot = session.capture()
+            width, height = shot.size
+            middle = shot.region((width // 2 - 50, height // 2 - 50, width // 2 + 50, height // 2 - 20))
+            return np.abs(middle.astype(int) - WALLPAPER).max() <= 3
+
+        session.wait_until(shown, 30, "the solid wallpaper", interval=0.4)
+        time.sleep(1.0)
+        yield session
+    finally:
+        session.stop()
+        assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+@pytest.mark.parametrize("index", range(len(DOCK_APPS)))
+def test_a_dock_tile_tooltip_leaves_the_desktop_showing_outside_its_rounded_corners(dock, index):
+    session = dock
+    width, height = width_of(session), session.size[3]
+    row = len(DOCK_APPS) * TILE + (len(DOCK_APPS) - 1) * TILE_GAP
+    first = (width - (row + 16)) / 2 + 8 + TILE / 2
+    x = round(first + index * (TILE + TILE_GAP))
+    y = round(height - BOTTOM_GAP - SURFACE_HEIGHT / 2)
+    top = height - BOTTOM_GAP - SURFACE_HEIGHT
+    region = (max(0, x - 200), top - 110, min(width, x + 200), top - 2)
+    before = idle(session)
+    shot = hover_and_wait(session, before, x, y, region)
+    session.screenshot(f"hover-tile-{index}")
+    box = tooltip_box(shot, before, region)
+    assert box is not None, f"the tooltip of tile {index} drew nothing"
+    assert box[3] <= top, f"the tooltip hangs above the dock, not in it: {box}"
+    assert_corners_are_wallpaper(session, shot, box, f"tooltip-of-dock-tile-{index}")
+    padded = (box[0] - 4, box[1] - 4, box[2] + 4, box[3] + 4)
+    black = backdrop.black_pixels(shot, padded)
+    assert not black, f"{len(black)} black pixels in and around the tooltip of tile {index}: {black[:6]}"
+    session.move(width // 2, height // 2)
+    time.sleep(0.6)
+    session.log_report().assert_clean()
