@@ -49,6 +49,9 @@ for line in sys.stdin:
         log.write(json.dumps(args) + "\n")
     if args[0] == "table":
         data = table(args[2], int(args[3]))
+    elif args[0] == "info" and args[1].endswith("wide.sqlite"):
+        wide = {"columns": ["column%d" % n for n in range(12)], "rows": [["a value that is long enough to need room %d" % n for n in range(12)]], "tables": ["wide"], "table": "wide", "offset": 0, "hasMore": False}
+        data = {"kind": "database", "file": {"type": "SQLite database", "sizeBytes": 20480, "modified": 1700000000}, **wide}
     elif args[0] == "info" and args[1].endswith(".sqlite"):
         data = {"kind": "database", "file": {"type": "SQLite database", "sizeBytes": 20480, "modified": 1700000000}, **table("users")}
     elif args[0] == "info":
@@ -86,6 +89,7 @@ HOME_FILES = {
     ".local/share/thumbnailers/fake.thumbnailer": THUMBNAILER_ENTRY,
     "Pictures/photo.png": b"not a picture, the thumbnailer does not read it",
     "Documents/data.sqlite": b"SQLite format 3",
+    "Documents/wide.sqlite": b"SQLite format 3",
 }
 
 
@@ -156,6 +160,7 @@ class Daemon:
                     ],
                     "ph": [a_file("photo", f"{self.home}/Pictures/photo.png", 0.9)],
                     "da": [a_file("data", f"{self.home}/Documents/data.sqlite", 0.9)],
+                    "wi": [a_file("wide", f"{self.home}/Documents/wide.sqlite", 0.9)],
                 }.get(text, [])
                 reply = {
                     "protocolVersion": 1,
@@ -584,6 +589,39 @@ def test_a_database_previews_its_table_and_the_chooser_picks_another(start):
     assert ["table", f"{session.home}/Documents/data.sqlite", "orders", "0"] in asked, asked
     time.sleep(0.8)
     session.screenshot("database-orders")
+
+
+def test_a_mouses_horizontal_wheel_moves_a_wide_preview_table_sideways(start):
+    session, daemon = start()
+    blank = session.settled().pixels.copy()
+    session.key("Super_L")
+    wait_for_card(session, blank)
+    session.type("wi")
+    session.wait_until(lambda: any(m["query"] == "wi" for m in daemon.of("query")), 10, "the query to reach the daemon")
+    time.sleep(0.6)
+    narrow = card_box(session, blank)
+    session.key("Right")
+    session.wait_until(
+        lambda: (card_box(session, blank) or narrow)[2] > narrow[2] + 100, 10, "the preview to appear beside the card"
+    )
+    time.sleep(0.8)
+    box = card_box(session, blank)
+    pane = (narrow[2] + 12, box[1], box[2], box[3])
+    # The pointer is over the table: its 12 columns do not fit the pane, so the right ones are out of sight.
+    session.move((pane[0] + pane[2]) // 2, pane[1] + 110)
+    before = session.capture().pixels[pane[1] : pane[3], pane[0] : pane[2]].copy()
+    session.hscroll(3)
+    time.sleep(0.8)
+    after = session.capture().pixels[pane[1] : pane[3], pane[0] : pane[2]].copy()
+    session.screenshot("database-wide-scrolled")
+    changed = (np.abs(before[..., :3].astype(np.int16) - after[..., :3].astype(np.int16)).max(axis=-1) > 6).mean()
+    assert changed > 0.01, f"the table moved sideways under a horizontal wheel: {changed:.4f} of the pane changed"
+    session.hscroll(-6)
+    time.sleep(0.8)
+    back = session.capture().pixels[pane[1] : pane[3], pane[0] : pane[2]].copy()
+    assert (
+        np.abs(before[..., :3].astype(np.int16) - back[..., :3].astype(np.int16)).max(axis=-1) > 6
+    ).mean() < 0.005, "the wheel turned back puts the table at its origin"
 
 
 def helpers(session: Session) -> list[int]:

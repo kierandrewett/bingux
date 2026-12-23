@@ -2863,8 +2863,8 @@ fn a_dock_menu_is_a_stack_with_a_ring_for_the_keyboard_and_buttons_on_a_window_r
             !close(shot.at(M + 110.0, top + 3.75), card, 1),
             "the stack's separator is drawn"
         );
-        // The section's text is 12 px at 1.21 and 4 px more; the window row follows it.
-        let row = top + 8.0 + 2.0 + 12.0 * 1.21 + 4.0 + 2.0;
+        // The section's text is a 12 px line (15 px, as Qt sets it) and 4 px more; the window row follows it.
+        let row = top + 8.0 + 2.0 + DESK_SMALL.line() + 4.0 + 2.0;
         // The close button ends the window row, 4 px from its edge: a 28 px box in its middle.
         let (bx, by) = (M + 280.0 - 8.0 - 4.0 - 14.0, row + 19.0);
         shot.hover(bx, by);
@@ -3019,7 +3019,7 @@ fn the_keyboard_is_shown_as_each_kind_of_menu_shows_it_and_an_unfocused_row_show
             flat,
         );
         // The window row follows two rows, a separator of 8 and the section header.
-        let row = top(2.0) + 8.0 + 2.0 + 12.0 * 1.21 + 4.0 + 2.0;
+        let row = top(2.0) + 8.0 + 2.0 + DESK_SMALL.line() + 4.0 + 2.0;
         let (bx, by) = (M + 280.0 - 8.0 - 4.0 - 14.0, row + 19.0);
         shot.show("dock-button");
         // Read the ring off the pixels along a line through where it must be: the accent's share
@@ -6119,8 +6119,10 @@ fn the_lock_clocks_time_sits_where_the_full_line_puts_it() {
         2,
         "the date and the time are two bands of ink: {runs:?}"
     );
-    // The date's line is 20 * 1.21 high and the gap 2; the baselines are an ascent (0.96875 of the size) below each line's top.
-    let wanted = 20.0 * 1.21 + 2.0 + 120.0 * 0.96875 - 20.0 * 0.96875;
+    // The date's line is a 20 px line (25 px, as Qt sets it) and the gap 2; the baselines are the face's ascent below each
+    // line's top.
+    let wanted =
+        session::CLOCK_DATE.line() + 2.0 + CLOCK_TIME.ascent() - session::CLOCK_DATE.ascent();
     let found = runs[1].1 - runs[0].1;
     assert!(
         (found - wanted).abs() <= 2.0,
@@ -6711,4 +6713,113 @@ fn the_lock_screen_darkens_a_picture_towards_the_bottom() {
         "the bottom of the picture is darkened by the scrim: {}",
         colour_to_hex(bottom)
     );
+}
+
+// ---- The table and a mouse's separate horizontal wheel -----------------------
+
+/// A table of three columns of `width` px each in a viewport of 600 px.
+fn wheel_table(width: f32) -> Element {
+    let columns = vec![DeskColumn::fixed(width); 3];
+    let headings = ["Alpha", "Beta", "Gamma"]
+        .into_iter()
+        .map(|label| DeskHeading {
+            label: label.to_owned(),
+            sorted: false,
+        })
+        .collect();
+    desk_table(
+        std::rc::Rc::new(vec!["r1".to_owned(), "r2".to_owned()]),
+        columns,
+        |row: &String| row.clone(),
+        |row, _| {
+            ["a", "b", "c"]
+                .into_iter()
+                .map(|suffix| label().text(format!("{row} {suffix}")).into())
+                .collect()
+        },
+    )
+    .headings(headings)
+    .into_element()
+}
+
+fn wide_table() -> Element {
+    wheel_table(300.0)
+}
+
+fn narrow_table() -> Element {
+    wheel_table(100.0)
+}
+
+const WHEEL_AT: (f64, f64) = (300.0, 100.0);
+
+fn wheel(shot: &mut Shot, dx: f64, dy: f64, times: usize) {
+    for _ in 0..times {
+        shot.shot.runner().scroll(WHEEL_AT, (dx, dy));
+        shot.shot.settle(Duration::from_millis(100));
+    }
+}
+
+fn left_of(shot: &mut Shot, text: &str) -> f32 {
+    area_of(&shot.tree(), None, Some(text)).min_x()
+}
+
+/// `HorizontalWheelScroll.qml`: a mouse's separate horizontal wheel moves a table that is wider than its viewport sideways, the
+/// heading row and the rows together, and stops at both ends.
+#[test]
+fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
+    for scale in [1.0, 2.0] {
+        let mut shot = render(
+            "table-wheel",
+            wide_table,
+            (600.0, 240.0),
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let (heading, cell) = (left_of(&mut shot, "Alpha"), left_of(&mut shot, "r1 a"));
+        assert!(
+            left_of(&mut shot, "Gamma") > 590.0,
+            "the third column starts out of the 600 px viewport"
+        );
+        // The wheel turned to the right: the view moves right and the content left.
+        wheel(&mut shot, -50.0, 0.0, 2);
+        let moved = heading - left_of(&mut shot, "Alpha");
+        assert!(moved > 20.0, "the table moved sideways: {moved}");
+        assert!(
+            ((cell - left_of(&mut shot, "r1 a")) - moved).abs() < 1.0,
+            "the rows move with the headings"
+        );
+        shot.show("sideways");
+        // As far as it goes: 900 px of columns in the width the table has (the specimen's margins take some of the 600).
+        let viewport = area_of(&shot.tree(), Some("DeskTable"), None).width();
+        wheel(&mut shot, -50.0, 0.0, 30);
+        let end = heading - left_of(&mut shot, "Alpha");
+        assert!(
+            (end - (900.0 - viewport)).abs() < 1.0,
+            "it stops at the far edge, {} px along: {end}",
+            900.0 - viewport
+        );
+        // And back to the origin.
+        wheel(&mut shot, 50.0, 0.0, 40);
+        assert!(
+            (left_of(&mut shot, "Alpha") - heading).abs() < 1.0,
+            "it stops at the origin"
+        );
+    }
+}
+
+/// `HorizontalWheelScroll.qml:12-15`: a table that fits has no sideways travel, so the wheel moves nothing.
+#[test]
+fn the_horizontal_wheel_moves_nothing_when_the_columns_fit() {
+    let mut shot = render(
+        "table-wheel-fits",
+        narrow_table,
+        (600.0, 240.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let before = left_of(&mut shot, "Alpha");
+    wheel(&mut shot, -50.0, 0.0, 5);
+    assert_eq!(left_of(&mut shot, "Alpha"), before);
 }

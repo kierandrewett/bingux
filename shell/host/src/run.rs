@@ -70,9 +70,10 @@ pub fn watch<R>(host: &Host, what: &str, work: impl FnOnce() -> R) -> R {
         host.log_at(
             LogLevel::Warn,
             &format!(
-                "shell: slow callback {what} (wall time over {} ms; the compositor strikes one at 2000 ms): {}",
+                "shell: slow callback {what} (wall time over {} ms; the compositor strikes one at 2000 ms): {}{}",
                 SLOW_CALLBACK.as_millis(),
-                spent.line()
+                spent.line(),
+                stall::slept_in(),
             ),
         );
     }
@@ -126,12 +127,13 @@ fn turn() {
             running.host.log_at(
                 LogLevel::Warn,
                 &format!(
-                    "shell: slow callback (wall time over {} ms; the compositor strikes one at 2000 ms): {} pump_us={} arm_us={} prepare_us={}",
+                    "shell: slow callback (wall time over {} ms; the compositor strikes one at 2000 ms): {} pump_us={} arm_us={} prepare_us={}{}",
                     SLOW_CALLBACK.as_millis(),
                     spent.line(),
                     pumped.as_micros(),
                     armed.saturating_sub(pumped).as_micros(),
                     spent.wall.saturating_sub(armed).as_micros(),
+                    stall::slept_in(),
                 ),
             );
         }

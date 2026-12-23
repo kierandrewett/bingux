@@ -20,8 +20,13 @@
 //! The card opens when the bar's Control Centre control emits `bingux.panel.request` ([`events`]), and `gnoblinctl` reaches it
 //! through the exports `controls::panel` (`open`, `close`, `toggle`, `status`) and `controls::page` (a page name and
 //! `--input`). The behaviour is documented in `design/surfaces/control-centre.md`.
+//!
+//! Once, at the first start of a session whose `bingux.toml` has no `layout_version` of 1 or no `control_layout`, the plugin
+//! writes the layout the session runs with into it ([`import`]); `controls::layout-snapshot` answers that layout as JSON.
 
+pub mod bsm;
 pub mod events;
+pub mod import;
 pub mod layout;
 pub mod model;
 pub mod placement;

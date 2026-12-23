@@ -55,6 +55,7 @@ pub(crate) mod inspector;
 pub mod layer_surface;
 pub mod layers;
 pub mod layout;
+pub(crate) mod line_height;
 pub mod list;
 #[cfg(all(test, feature = "testing"))]
 mod loading_shape_tests;
@@ -194,7 +195,7 @@ pub mod prelude {
         group_button, pane_toggle_item, toolbar, toolbar_element, toolbar_group, toolbar_item,
         toolbar_menu,
     };
-    pub use crate::typography::{self, Ink, TextStyle, styled_label, styled_paragraph};
+    pub use crate::typography::{self, Ink, Leading, TextStyle, styled_label, styled_paragraph};
     pub use crate::undo::{UndoStack, UndoStep, use_undo};
     pub use crate::window::{
         Popup, PopupAction, PopupActions, PopupFlags, Window, WindowHost, WindowLike, WindowParent,

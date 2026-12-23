@@ -1100,6 +1100,12 @@ class Session:
         self._pointer.send(f"scroll {int(dy)}")
         time.sleep(settle)
 
+    def hscroll(self, dx: float, settle: float = 0.2) -> None:
+        """A mouse's separate horizontal wheel: `dx` notches, positive to the right."""
+        assert self._pointer is not None, "the session has no pointer"
+        self._pointer.send(f"hscroll {int(dx)}")
+        time.sleep(settle)
+
     # -- pictures ------------------------------------------------------------
 
     def capture(self, stem: str = "grim-out", level: int | None = None) -> imaging.Screenshot:

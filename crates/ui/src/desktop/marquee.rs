@@ -207,7 +207,7 @@ impl Component for MarqueeText {
         } else {
             Mode::Rest
         };
-        let line = self.style.size.px() * self.style.leading;
+        let line = self.style.line();
         let scroller = |offset: Option<f32>| MarqueeLine {
             text: self.text.clone(),
             runs: self.runs.clone(),
@@ -281,7 +281,7 @@ impl MarqueeLine {
     fn draw(&self, tokens: &crate::theme::Tokens, offset: f32, running: bool) -> Element {
         let travel = travel(self.measured);
         let ink = self.style.ink.color(tokens);
-        let line = self.style.size.px() * self.style.leading;
+        let line = self.style.line();
         let edge = space::PAD.fixed_px();
         let visible = self.width;
         // A copy at `x` in the row: its ink fades to nothing across the first `edge` px of the

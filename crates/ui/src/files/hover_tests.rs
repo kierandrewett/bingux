@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use bingux_files::{Entry, Kind, Listing, Selection};
 use freya::prelude::*;
@@ -145,14 +145,19 @@ fn until_card(shot: &mut Snapshot, within: usize) -> usize {
     panic!("no card within {within} frames");
 }
 
+/// The card's delays are measured on the clock, as the card measures them: a
+/// frame on a loaded machine takes longer than its 16 ms, so counting frames
+/// would read a full wait as a short one.
 #[test]
 fn a_scroll_takes_the_card_down_at_once_and_keeps_it_down_until_the_content_is_still() {
     let mut shot = open(1);
+    let rested = Instant::now();
     shot.hover(POINTER.0, POINTER.1);
-    let waited = until_card(&mut shot, 90);
+    until_card(&mut shot, 90);
+    let waited = rested.elapsed();
     assert!(
-        waited * 16 >= 600,
-        "the card waits for the pointer to rest ({waited} frames)"
+        waited >= Duration::from_millis(600),
+        "the card waits for the pointer to rest ({waited:?})"
     );
     let before = card(&mut shot).expect("a card is up");
     assert_eq!(
@@ -181,6 +186,7 @@ fn a_scroll_takes_the_card_down_at_once_and_keeps_it_down_until_the_content_is_s
     }
 
     // Still: not at once, and not before the content has been still a while.
+    let still = Instant::now();
     let mut quiet = 0;
     let appeared = loop {
         frame(&mut shot);
@@ -190,10 +196,10 @@ fn a_scroll_takes_the_card_down_at_once_and_keeps_it_down_until_the_content_is_s
         }
         assert!(quiet < 120, "the card never came back");
     };
+    let stillness = still.elapsed();
     assert!(
-        quiet * 16 >= 400,
-        "the card came back after only {} ms of stillness",
-        quiet * 16
+        stillness >= Duration::from_millis(400),
+        "the card came back after only {stillness:?} of stillness"
     );
     assert_ne!(
         appeared, before,

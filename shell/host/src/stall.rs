@@ -20,8 +20,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gnoblin::{Host, LogLevel, Poster};
@@ -36,6 +36,17 @@ pub const REPEAT: Duration = Duration::from_millis(500);
 
 /// How many times the watchdog looks at one callback.
 pub const DUMPS: u32 = 4;
+
+/// How often the watchdog looks at the plugin thread's state while a callback runs, to count the time it spends asleep by the
+/// kernel function it sleeps in (`slept_in` on the `slow callback` line).
+pub const SAMPLE: Duration = Duration::from_millis(2);
+
+/// How long the plugin thread must sleep without a break inside one callback before the watchdog takes a stack of it: a sleep that
+/// ends before the callback's own look ([`STALL_AFTER`]) would otherwise leave no trace of what it waited on.
+pub const SLEEP_LOOK: Duration = Duration::from_millis(8);
+
+/// How many sleeps of one callback get a stack.
+const SLEEP_DUMPS: u32 = 8;
 
 /// How much of the stack above the stack pointer is read: the live frames of a thread blocked in a callback are well within it.
 const STACK_BYTES: usize = 96 * 1024;
@@ -71,6 +82,17 @@ pub struct Gauge {
     since: AtomicU64,
     /// How many callbacks are running inside one another.
     depth: AtomicU32,
+    /// What the watchdog saw the thread asleep in, for the callback it names.
+    slept: Mutex<Slept>,
+}
+
+/// The samples that found the plugin thread asleep during one callback.
+#[derive(Debug, Default)]
+struct Slept {
+    /// The callback's mark ([`Gauge::running`]).
+    mark: u64,
+    /// `state:kernel function` and how many samples found the thread there.
+    counts: BTreeMap<String, u32>,
 }
 
 impl Gauge {
@@ -79,7 +101,41 @@ impl Gauge {
             origin: Instant::now(),
             since: AtomicU64::new(0),
             depth: AtomicU32::new(0),
+            slept: Mutex::new(Slept::default()),
         }
+    }
+
+    /// The watchdog found the thread of callback `mark` asleep in `what`.
+    fn note_sleep(&self, mark: u64, what: &str) {
+        let mut slept = self.slept.lock().unwrap_or_else(PoisonError::into_inner);
+        if slept.mark != mark {
+            slept.mark = mark;
+            slept.counts.clear();
+        }
+        *slept.counts.entry(what.to_owned()).or_default() += 1;
+    }
+
+    /// The samples of the running callback that found the thread asleep: ` slept_in=[what=N ...] sample_ms=N`, most first;
+    /// empty when there were none.
+    fn slept_in(&self) -> String {
+        let Some((mark, _)) = self.running() else {
+            return String::new();
+        };
+        let slept = self.slept.lock().unwrap_or_else(PoisonError::into_inner);
+        if slept.mark != mark || slept.counts.is_empty() {
+            return String::new();
+        }
+        let mut counted: Vec<(&String, &u32)> = slept.counts.iter().collect();
+        counted.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        let list: Vec<String> = counted
+            .into_iter()
+            .map(|(what, count)| format!("{what}={count}"))
+            .collect();
+        format!(
+            " slept_in=[{}] sample_ms={}",
+            list.join(" "),
+            SAMPLE.as_millis()
+        )
     }
 
     /// A callback begins on the plugin thread: the watchdog times it until the returned guard is dropped. Callbacks inside one
@@ -129,6 +185,20 @@ thread_local! {
     static CURRENT: RefCell<Option<Arc<Gauge>>> = const { RefCell::new(None) };
 }
 
+/// What the watchdog saw the plugin thread sleep in during the callback that is running, for the `slow callback` line: a
+/// ` slept_in=[state:function=N ...]` field (most samples first, one sample every [`SAMPLE`]), or nothing when the watchdog is off
+/// or never saw the thread asleep. A sleep of a few samples is a wait the thread took on something (a lock, a file, a page); none
+/// with a long `asleep` time is time the machine took.
+pub fn slept_in() -> String {
+    CURRENT.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .map(|gauge| gauge.slept_in())
+            .unwrap_or_default()
+    })
+}
+
 /// Keeps `gauge` as the one [`arm`] times callbacks with.
 pub fn install(gauge: Arc<Gauge>) {
     CURRENT.with(|current| *current.borrow_mut() = Some(gauge));
@@ -171,25 +241,77 @@ pub fn start(host: &Host) -> Option<(Arc<Gauge>, Worker)> {
     Some((gauge, worker))
 }
 
-fn look_while_running(gauge: &Gauge, poster: &Poster, task: &str, limit: Duration, stop: &Stop) {
-    let tick = (limit / 5).clamp(Duration::from_millis(5), Duration::from_millis(50));
-    let mut looked_at: (u64, u32) = (0, 0);
-    while !stop.sleep(tick) {
+/// What the watchdog has done about the callback it last looked at, between two of its ticks.
+#[derive(Debug, Default)]
+struct Watch {
+    /// The callback last looked at (its mark) and how many looks it has had.
+    looked_at: (u64, u32),
+    /// How many samples in a row found the thread asleep.
+    streak: u32,
+    /// Whether the sleep the streak counts has a stack already.
+    streak_dumped: bool,
+    /// The callback that last got a stack of a sleep and how many it has had.
+    slept_at: (u64, u32),
+}
+
+impl Watch {
+    /// One tick: the lines to log. Every tick of a running callback counts a sleep by the kernel function the thread sleeps in
+    /// ([`Gauge::slept_in`]); a sleep that has lasted [`SLEEP_LOOK`] gets a stack, and a callback that has run `limit` gets the look
+    /// of [`Dump`] and again every [`REPEAT`].
+    fn tick(&mut self, gauge: &Gauge, task: &str, limit: Duration) -> Vec<String> {
+        let mut lines = Vec::new();
         let Some((mark, held)) = gauge.running() else {
-            continue;
+            self.streak = 0;
+            self.streak_dumped = false;
+            return lines;
         };
-        let (last_mark, looks) = looked_at;
+        if let Some(asleep) = asleep_in(task) {
+            gauge.note_sleep(mark, &asleep);
+            self.streak += 1;
+            let (last_mark, dumps) = self.slept_at;
+            let dumps = if last_mark == mark { dumps } else { 0 };
+            if SAMPLE * self.streak >= SLEEP_LOOK && !self.streak_dumped && dumps < SLEEP_DUMPS {
+                self.streak_dumped = true;
+                self.slept_at = (mark, dumps + 1);
+                lines.push(Dump::take(task).sleep_line(held, SAMPLE * self.streak));
+            }
+        } else {
+            self.streak = 0;
+            self.streak_dumped = false;
+        }
+        let (last_mark, looks) = self.looked_at;
         let looks = if last_mark == mark { looks } else { 0 };
-        if looks >= DUMPS {
-            continue;
+        if looks < DUMPS && held >= limit + REPEAT * looks {
+            self.looked_at = (mark, looks + 1);
+            lines.push(Dump::take(task).line(held, looks + 1));
         }
-        let due = limit + REPEAT * looks;
-        if held < due {
-            continue;
+        lines
+    }
+}
+
+/// What the thread sleeps in, as `state:kernel function` (`S:futex_do_wait`, `D:lock_mm_and_find_vma`), when it is asleep and not
+/// on a CPU or in the run queue.
+fn asleep_in(task: &str) -> Option<String> {
+    let base = format!("/proc/self/task/{task}");
+    let state = state_of(&std::fs::read_to_string(format!("{base}/stat")).ok()?)?;
+    if !matches!(state, 'S' | 'D') {
+        return None;
+    }
+    let wchan = std::fs::read_to_string(format!("{base}/wchan")).unwrap_or_default();
+    let wchan = if wchan.is_empty() || wchan == "0" {
+        "-"
+    } else {
+        wchan.as_str()
+    };
+    Some(format!("{state}:{wchan}"))
+}
+
+fn look_while_running(gauge: &Gauge, poster: &Poster, task: &str, limit: Duration, stop: &Stop) {
+    let mut watch = Watch::default();
+    while !stop.sleep(SAMPLE) {
+        for line in watch.tick(gauge, task, limit) {
+            poster.log_at(LogLevel::Warn, &line);
         }
-        looked_at = (mark, looks + 1);
-        let line = Dump::take(task).line(held, looks + 1);
-        poster.log_at(LogLevel::Warn, &line);
     }
 }
 
@@ -201,6 +323,10 @@ struct Dump {
     syscall: String,
     frames: Vec<String>,
     others: String,
+    /// The threads other than the plugin thread that are in uninterruptible sleep (a read from the disk, a page fault waiting for
+    /// a lock of the address space), each with its kernel function and the return addresses on its stack: what holds a lock the
+    /// plugin thread waits for is often one of them.
+    blocked: String,
 }
 
 impl Dump {
@@ -230,18 +356,36 @@ impl Dump {
             syscall: call.map_or_else(|| "?".to_owned(), |call| call.words(&maps)),
             frames,
             others: others(task),
+            blocked: blocked_threads(task, &maps),
         }
     }
 
     fn line(&self, held: Duration, look: u32) -> String {
         format!(
-            "shell: stalled callback (still running after {} ms; look {look} of {DUMPS}): state={} wchan={} syscall={} stack=[{}] others=[{}]",
+            "shell: stalled callback (still running after {} ms; look {look} of {DUMPS}): state={} wchan={} syscall={} stack=[{}] others=[{}] blocked=[{}]",
             held.as_millis(),
             self.state,
             self.wchan,
             self.syscall,
             self.frames.join(" "),
             self.others,
+            self.blocked,
+        )
+    }
+
+    /// The line for a sleep inside a callback: the thread has been asleep for `slept` (as far as the samples tell) and the callback
+    /// has run for `held`.
+    fn sleep_line(&self, held: Duration, slept: Duration) -> String {
+        format!(
+            "shell: slept in callback (asleep for at least {} ms; the callback has run {} ms): state={} wchan={} syscall={} stack=[{}] others=[{}] blocked=[{}]",
+            slept.as_millis(),
+            held.as_millis(),
+            self.state,
+            self.wchan,
+            self.syscall,
+            self.frames.join(" "),
+            self.others,
+            self.blocked,
         )
     }
 }
@@ -509,6 +653,58 @@ fn others(own: &str) -> String {
         .join(" ")
 }
 
+/// How many other threads of the process a look names in `blocked`, and how many frames each gets.
+const BLOCKED_THREADS: usize = 6;
+const BLOCKED_FRAMES: usize = 12;
+
+/// The threads other than `own` that are in uninterruptible sleep, as `name:kernel function: frame frame ...` (the return addresses
+/// on the stack, newest first, as `module+0xfileoffset`). A thread in that state is reading from the disk or waiting in a page fault
+/// for a lock of the address space, and the plugin thread's wait is often behind it.
+fn blocked_threads(own: &str, maps: &[Mapping]) -> String {
+    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+        return String::new();
+    };
+    let mut found = Vec::new();
+    for task in tasks.flatten() {
+        if found.len() == BLOCKED_THREADS {
+            break;
+        }
+        if task.file_name().to_string_lossy() == own {
+            continue;
+        }
+        let base = task.path();
+        let state = std::fs::read_to_string(base.join("stat"))
+            .ok()
+            .and_then(|text| state_of(&text));
+        if state != Some('D') {
+            continue;
+        }
+        let name = std::fs::read_to_string(base.join("comm")).unwrap_or_default();
+        let wchan = std::fs::read_to_string(base.join("wchan")).unwrap_or_default();
+        let frames = std::fs::read_to_string(base.join("syscall"))
+            .ok()
+            .and_then(|raw| Syscall::parse(&raw))
+            .and_then(|call| stack(maps, call.sp))
+            .unwrap_or_default();
+        found.push(format!(
+            "{}:{}: {}",
+            name.trim(),
+            if wchan.is_empty() || wchan == "0" {
+                "-"
+            } else {
+                wchan.as_str()
+            },
+            frames
+                .iter()
+                .take(BLOCKED_FRAMES)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+    }
+    found.join(" | ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -619,6 +815,125 @@ mod tests {
     fn wait_here(wait: &mpsc::Receiver<()>) {
         let _ = wait.recv();
         std::hint::black_box(());
+    }
+
+    /// The task id of the calling thread, as `/proc/self/task` names it.
+    fn this_task() -> String {
+        std::fs::read_link("/proc/thread-self")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// A thread blocked in a channel wait: its task id, what releases it and its handle.
+    fn blocked_thread() -> (String, mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+        let (ready, started) = mpsc::channel::<String>();
+        let (release, wait) = mpsc::channel::<()>();
+        let sleeper = std::thread::spawn(move || {
+            ready.send(this_task()).unwrap();
+            wait_here(&wait);
+        });
+        (started.recv().unwrap(), release, sleeper)
+    }
+
+    /// The watchdog's ticks over a callback during which the plugin thread sleeps: every tick counts the sleep by the kernel function,
+    /// and once it has lasted [`SLEEP_LOOK`] one `slept in callback` line carries the thread's stack, with no look of the callback's
+    /// own ([`STALL_AFTER`]) being due.
+    #[test]
+    fn a_sleep_inside_a_callback_is_counted_and_gets_a_stack() {
+        let (task, release, sleeper) = blocked_thread();
+        let gauge = Arc::new(Gauge::new());
+        let _armed = gauge.arm();
+        let mut watch = Watch::default();
+        let mut lines = Vec::new();
+        let began = Instant::now();
+        while !lines
+            .iter()
+            .any(|line: &String| line.starts_with("shell: slept in callback"))
+        {
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "no line: {lines:?}"
+            );
+            lines.extend(watch.tick(&gauge, &task, Duration::from_secs(600)));
+            std::thread::sleep(SAMPLE);
+        }
+        // The callback is far from the limit of its own look, and the stack names this test binary.
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.starts_with("shell: stalled callback"))
+        );
+        let line = lines
+            .iter()
+            .find(|line| line.starts_with("shell: slept in callback"))
+            .unwrap();
+        assert!(line.contains("state=S"), "{line}");
+        let me = std::env::current_exe().unwrap();
+        assert!(line.contains(me.to_string_lossy().as_ref()), "{line}");
+        let slept = gauge.slept_in();
+        assert!(slept.starts_with(" slept_in=[S:"), "{slept:?}");
+        assert!(
+            slept.ends_with(&format!(" sample_ms={}", SAMPLE.as_millis())),
+            "{slept:?}"
+        );
+        // One sleep is one stack, however long it goes on.
+        let again = (0..10).flat_map(|_| {
+            std::thread::sleep(SAMPLE);
+            watch.tick(&gauge, &task, Duration::from_secs(600))
+        });
+        assert_eq!(again.count(), 0);
+        drop(release);
+        sleeper.join().unwrap();
+    }
+
+    /// A thread that is on a CPU is not counted asleep, and nothing is counted while no callback runs.
+    #[test]
+    fn a_thread_on_a_cpu_or_between_callbacks_is_not_counted_asleep() {
+        let gauge = Arc::new(Gauge::new());
+        let (task, release, sleeper) = blocked_thread();
+        let mut watch = Watch::default();
+        for _ in 0..6 {
+            assert!(
+                watch
+                    .tick(&gauge, &task, Duration::from_secs(600))
+                    .is_empty()
+            );
+            std::thread::sleep(SAMPLE);
+        }
+        assert_eq!(gauge.slept_in(), "", "no callback runs");
+        drop(release);
+        sleeper.join().unwrap();
+        // A thread that never leaves its CPU is found running or in the run queue, never asleep.
+        let go = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (ready, started) = mpsc::channel::<String>();
+        let spinner = {
+            let go = Arc::clone(&go);
+            std::thread::spawn(move || {
+                ready.send(this_task()).unwrap();
+                while go.load(Ordering::Acquire) {
+                    std::hint::spin_loop();
+                }
+            })
+        };
+        let spinning = started.recv().unwrap();
+        let _armed = gauge.arm();
+        let mut watch = Watch::default();
+        for _ in 0..30 {
+            assert!(
+                watch
+                    .tick(&gauge, &spinning, Duration::from_secs(600))
+                    .is_empty()
+            );
+            std::thread::sleep(SAMPLE);
+        }
+        assert_eq!(gauge.slept_in(), "", "a thread on a CPU is not asleep");
+        go.store(false, Ordering::Release);
+        spinner.join().unwrap();
     }
 
     #[test]

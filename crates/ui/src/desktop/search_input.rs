@@ -303,7 +303,7 @@ impl Component for SearchInput {
         let room = width() - TEXT_LEFT - right;
         let hint = (!self.hint.is_empty() && has_text && reading.at_end() && typed_width < room)
             .then(|| {
-                let line = INPUT_TEXT.size.px() * INPUT_TEXT.leading;
+                let line = INPUT_TEXT.line();
                 rect()
                     .position(
                         Position::new_absolute()
@@ -321,7 +321,7 @@ impl Component for SearchInput {
             });
 
         let status = (!self.status.is_empty()).then(|| {
-            let line = 12.0 * 1.21;
+            let line = crate::style::desktop::DESK_CAPTION.line();
             rect()
                 .position(
                     Position::new_absolute()

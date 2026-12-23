@@ -41,6 +41,7 @@ PLUGINS = {
     "window-tools": ("window-tools", "bingux-shell-window-tools"),
     "switcher": ("switcher", "bingux-shell-switcher"),
     "dock": ("dock", "bingux-shell-dock"),
+    "control-centre": ("control-centre", "bingux-shell-control-centre"),
 }
 
 LAUNCHER = """#!/bin/sh
@@ -91,7 +92,7 @@ def start(request, plugin_stack, artifact_root):
             env={"BINGUX_REDUCED_MOTION": "1", "BINGUX_APP_LAUNCHER_HELPER": "/tmp/bin/launch-app"},
             home_files={
                 **(EXISTING_USER if files is None else files),
-                **({".config/bingux/bingux.toml": PINNED} if "dock" in names else {}),
+                **({".config/bingux/bingux.toml": PINNED} if "dock" in names and files is None else {}),
                 **{f".local/share/applications/{app}.desktop": desktop_entry(app) for app in APPS},
             },
         )
@@ -368,6 +369,41 @@ def test_the_introduction_the_settings_page_reopens_is_shown_and_dismissed(start
 
 def toml(session: Session) -> dict:
     return tomllib.loads((session.root / "home" / ".config" / "bingux" / "bingux.toml").read_text())
+
+
+# ---- the layout import and snapshot -------------------------------------------------------------------------------------------
+
+# A person whose layout only the Quickshell shell saved: the dock's pins in its own file, the sidebar's edge in its own file, the
+# bar's order in its own file, and nothing in bingux.toml.
+OLD_SHELL_USER = {
+    ".config/bingux/bingux.toml": "[desktop]\n",
+    ".config/gnoblin/dock.ini": "[dock]\npinnedApps=alpha, beta\norder=beta, alpha\n",
+    ".config/bingux/sidebar.ini": "[General]\nedge=left\n",
+    ".config/bingux/top-bar.ini": '[General]\norder="tray,capture"\n',
+}
+
+
+def test_the_layout_the_old_shell_saved_is_written_to_bingux_toml_once(start):
+    session = start("dock", "sidebar", "control-centre", files=OLD_SHELL_USER)
+    session.wait_until(lambda: toml(session)["desktop"].get("layout_version") == 1, 60, "the layout to be imported")
+    desktop = toml(session)["desktop"]
+    assert desktop["dock_apps"]["pinned_apps"] == ["alpha", "beta"], desktop
+    assert desktop["dock_apps"]["order"] == ["beta", "alpha"], desktop
+    assert desktop["sidebar_edge"] == "left", desktop
+    assert desktop["layout"]["top-right"][:2] == ["tray", "capture"], desktop["layout"]
+    assert desktop["layout"]["sidebar"] == ["terminal", "notes", "monitor", "calendar", "media", "tasks"]
+    assert set(desktop["control_centre"]) == {"vpn", "dnd", "night_light", "power", "awake"}
+    assert "control-centre" in desktop["control_layout"]["groups"]
+    assert (session.root / "home" / ".config" / "bingux" / "layout-before-import.json").is_file()
+    # The snapshot the session answers is the layout it runs with: what `binguxctl ipc shell layoutSnapshot` prints.
+    snapshot = ok(session, "ipc", "shell", "layoutSnapshot")
+    assert snapshot["version"] == 1 and snapshot["controlCentreReady"] is True, snapshot
+    assert snapshot["dock"]["pinnedApps"] == ["alpha", "beta"], snapshot["dock"]
+    assert snapshot["sidebar"]["edge"] == "left", snapshot["sidebar"]
+    # Imported once: the file stays as the import left it.
+    written = (session.root / "home" / ".config" / "bingux" / "bingux.toml").read_text()
+    time.sleep(1.5)
+    assert (session.root / "home" / ".config" / "bingux" / "bingux.toml").read_text() == written
 
 
 def window_of(session: Session, app: str) -> dict | None:
@@ -688,6 +724,56 @@ def test_a_row_switched_off_with_the_pointer_or_the_keyboard_is_left_out_of_the_
     session.wait_until(lambda: request_result(session, "keys")["state"] == "approved", 20, "the second grant")
     assert request_result(session, "keys")["approved"] == [{"id": "stop", "accelerator": "CTRL+F10"}]
     session.wait_until(lambda: stays_off(session, blank), 20, "the second dialog to go")
+
+
+def shift_tab(session: Session) -> None:
+    """Shift+Tab as a keyboard sends it: the Shift key goes down, Tab is pressed and let go, the Shift key goes up. (`wtype -M
+    shift` sets the modifier and sends no Shift key, and its one-key keymap names the key `Tab` whatever is held.)"""
+    session.key_down("Shift_L")
+    session.key_tap("Tab")
+    session.key_up("Shift_L")
+
+
+def test_shift_tab_walks_the_dialogs_controls_backwards_and_wraps_at_the_first(start):
+    session = start("window-tools")
+    blank = session.capture()
+    assert ok(session, "ipc", "shortcuts", "requestShortcuts", "back", SWITCHED) == {"ok": True}
+    session.wait_until(lambda: drawn(session, blank, None, 0.002, 1), 20, "the dialog")
+    session.wait_until(lambda: len(switch_centres(session, blank)) == 3, 20, "three switches on the dialog")
+    time.sleep(0.5)
+    # The controls in order are the switch of "Start recording", the switch of "Stop recording" (the row without keys has a
+    # switch that cannot take the keyboard), Deny and Allow, and Allow has the keyboard when the card opens. Shift+Tab three
+    # times goes back over Deny and "Stop recording" to "Start recording": Space turns it off, and a Shift+Tab off the first
+    # control wraps to Allow, so Return grants the one row left on. A Shift+Tab that went forward would have reached Deny with
+    # the third press, and Space would have refused the request.
+    for _ in range(3):
+        shift_tab(session)
+    session.key("space")
+    time.sleep(0.4)
+    assert request_result(session, "back")["state"] == "pending", "Space pressed Deny, so Shift+Tab went forward"
+    shift_tab(session)
+    session.key("Return")
+    session.wait_until(lambda: request_result(session, "back")["state"] == "approved", 20, "the grant")
+    assert request_result(session, "back")["approved"] == [{"id": "stop", "accelerator": "CTRL+F10"}]
+    session.wait_until(lambda: stays_off(session, blank), 20, "the dialog to go")
+
+
+def test_the_approval_dialog_is_in_the_middle_of_the_output(start):
+    session = start("window-tools")
+    blank = session.capture()
+    assert ok(session, "ipc", "shortcuts", "requestShortcuts", "middle", SWITCHED) == {"ok": True}
+    session.wait_until(lambda: drawn(session, blank, None, 0.002, 1), 20, "the dialog")
+    session.wait_until(lambda: len(switch_centres(session, blank)) == 3, 20, "three switches on the dialog")
+    time.sleep(0.5)
+    left, top, right, bottom = card_box(session, blank)
+    x, y, width, height = session.size
+    assert abs((left + right) / 2 - (x + width / 2)) <= 2, (
+        f"the card is centred across the output {session.size}: {(left, top, right, bottom)}"
+    )
+    assert abs((top + bottom) / 2 - (y + height / 2)) <= 2, (
+        f"the card is centred down the output {session.size}: {(left, top, right, bottom)}"
+    )
+    assert ok(session, "ipc", "shortcuts", "cancelRequest", "middle") == {"ok": True}
 
 
 # ---- what has no plugin form yet ----------------------------------------------------------------------------------------------

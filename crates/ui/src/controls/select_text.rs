@@ -152,7 +152,7 @@ impl Component for SelectTextView {
         } else {
             SelectableText::new()
                 .span(text.style.span(&tokens, text.text.clone()))
-                .line_height(text.style.leading)
+                .line_height(text.style.leading_at(text.style.size.px()))
                 .text_align(text.align)
                 .highlight_color(Paint::Selection.color(&tokens))
                 .a11y_role(AccessibilityRole::Label)

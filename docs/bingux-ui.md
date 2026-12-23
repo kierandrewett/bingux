@@ -3117,6 +3117,20 @@ them with Ctrl+C or a right-click Copy. This covers the `value`, `mono_value`
 and `path_value` of `row` and the value of `property_row`. A value is never cut
 with an ellipsis: the row wraps it or stacks it under its title (see Info rows).
 
+### Line height
+
+A style's `leading` is a `Leading`. The apps' ramp uses `Leading::Size(m)`: a line is `m` times the font size. The desktop
+styles (`DESK_TEXT` and every style made from it, the lock clock, the greeter's labels) use `Leading::NATURAL`: a line is the
+height Qt gives a line of the face, which is what a QML `Text` has, so text in a box stands where the QML shell's does.
+Qt's rule (6.9.3, with a reference in `line_height.rs` for each step): ascent and descent come from the face's `hhea` table
+and its `OS/2` table over it (the typographic pair when the face sets `USE_TYPO_METRICS`, else the Windows pair), each held in
+64ths of a pixel by truncation; the line is their sum rounded up to a whole pixel; a QML `lineHeight` of `f` multiplies that
+whole-pixel height. Adwaita Sans at 13, 14 and 15 px is therefore 16, 17 and 19 px a line, not the 15.73, 16.94 and 18.15 a
+multiple of 1.21 gives. `TextStyle::line()`, `line_at(px)` and `ascent()` give the numbers for a layout that sizes a box
+round text, `line_spacing(f)` is QML's proportional `lineHeight` (`f` times the natural line), and
+`leading_at(px)` is the multiple the text engine takes. The face is read once for the process, from the interface font's
+file (the same one the labels are drawn from), so no number is written down per face or per surface.
+
 ### Selectable text
 
 `select_text(text)` (module `controls::select_text`) is the one control for
@@ -6554,7 +6568,9 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
 - **Input.** Wheel notches are `BINGUX_WHEEL_STEP` logical pixels (64) and a touchpad's
   pixels are scaled as in a window; the signs are winit's. `key` takes the keysym's name, the
   text and the modifiers; the modifiers of the last key event are what a press handler reads as
-  held (Alt-click, Ctrl-click), so send an event for each modifier key too. `focus_out`
+  held (Alt-click, Ctrl-click), so send an event for each modifier key too. A press of `ISO_Left_Tab`,
+  the keymap's name for Shift+Tab, always carries Shift, so Shift+Tab moves the focus back even when the host never heard
+  a Shift key (a compositor sends a node no modifier state). `focus_out`
   releases the keys still held.
 - **State the host tells the tree.** `set_window_active(bool)` says whether the window the root is in has the keyboard (a header bar
   in the tree dims its title and window buttons while it has not; a root starts active), and `set_maximized(bool)` whether it fills

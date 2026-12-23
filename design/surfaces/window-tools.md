@@ -78,6 +78,13 @@ dock of another height.
 | Workspace change     | a workspace's `shown` signal (Gnoblin's `Workspace::on_shown`), those there are at start and those that join | `workspace_change_card`, a free popup that takes no input, `dock-clearance` + 16 px up from the bottom of the output |
 | First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`                         | `desk_dialog(..).rows(..)`, 480 px wide                                                                              |
 
+The window menu also opens for a request over the export `window-tools::menu` (a JSON payload: `menu_type` `wm`, `window_id` as text
+in the compositor's own id, the one `dock::windows` and `window-frames::status` give and the compositor's `menu` request carries, not
+the id `gnoblinctl window list` prints; `x` and `y` in global logical pixels; `app` closes the menu and opens none), which
+`binguxctl windows menu ID X Y` (the id of `windows list`, mapped through the dock) and
+`binguxctl ipc shell windowMenu PAYLOAD` call. It answers `{"ok":true}` or `{"ok":false,"error":TEXT}`: the window is gone, or no
+output holds the point. The compositor's own request still falls back to the first output.
+
 The window menu is a panel: when a request opens it the plugin emits `bingux.panel.opened` with `window-menu` (`shell.qml:409`),
 and the menu goes when another plugin's panel opens. The carrier of each output asks the popup backend to dismiss the menu
 (`EmbedPopups::dismiss_all`) on its next turn. The dialogs, the hint, the labels and the card are not panels: they stay up.
@@ -113,6 +120,8 @@ whole output that is mostly flat black, however large the words on it are. A but
 stretched to dark on light, and the button is found by its fill. Where a card is, how big it is and that it has gone are read from
 pixels: the menu is 220 by 276 px and 1 px from the point of its request, slid under the bar's 40 px; the hint is 20 px from the
 output's corner; the dialog is 420 px wide and in the middle; the label and the introduction are in the middle too.
+The middle is the middle of the output as it is now: the plugin's carrier on each output follows the output's mode and scale changes
+(`output_changed`), so a card opened after a mode change is centred on the new size.
 
 A card opens at a guessed size (420 by 160 px) and its root is laid out in the first tick, which says how big the card is. The card draws
 nothing until the popup has that size: a picture of the guess is thrown away at once, and the first-login card (480 by about 460 px of

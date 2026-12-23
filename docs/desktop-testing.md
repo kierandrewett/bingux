@@ -165,9 +165,13 @@ child process, the bus, the disk). The line also carries the kernel's counts for
 faults that went to disk). An `asleep_us` of tens of milliseconds with `voluntary_switches=0` and `major_faults=0` is time the machine
 took from a thread that never blocked (a virtual machine whose host is busy takes it from a running thread, and it shows in neither
 `cpu_us` nor `runnable_wait_us`): it is not a wait in the code. With `BINGUX_SHELL_TIMING=1` a watchdog thread of the host looks at the
-plugin thread while such a callback is still running: after 250 ms (`BINGUX_SHELL_STALL_MS`, which reaches every session of a test run)
-it logs `shell: stalled callback` with the thread's state, the kernel function it sleeps in, the system call it is inside and the return
-addresses on its stack, and `tests/desktop/stall-stacks.py <log or directory>` turns those into function names and source lines with
+plugin thread every 2 ms while a callback runs and counts the samples that find it asleep by the kernel function it sleeps in: the
+`slow callback` line then ends in `slept_in=[S:futex_do_wait=12 D:lock_mm_and_find_vma=3] sample_ms=2`. A sleep that has lasted 8 ms
+logs `shell: slept in callback` with the thread's state, the kernel function, the system call it is inside and the return addresses on
+its stack (at most 8 a callback), and `blocked=` names the other threads that were then in uninterruptible sleep (reading the disk,
+waiting for the address space's lock) with their stacks. A callback that is still running after 250 ms (`BINGUX_SHELL_STALL_MS`, which
+reaches every session of a test run) gets `shell: stalled callback` with the same facts, again every 500 ms.
+`tests/desktop/stall-stacks.py <log or directory>` turns the addresses of either line into function names and source lines with
 `addr2line`.
 
 The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through `log_report().assert_clean()`, when a callback's

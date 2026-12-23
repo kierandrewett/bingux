@@ -757,11 +757,12 @@ pub static ENTRIES: &[Entry] = &[
         name: "Type ramp",
         category: Category::Foundations,
         page: "Typography",
-        api: "TextStyle::{HERO, TITLE, PAGE_TITLE, SECTION, HEADING, BODY, EMPHASIS, VALUE, NUMERIC, EVENT_TITLE, CAPTION, BADGE, OVERLINE, LINK, CODE}.in_ink(Ink).label(&tokens, text); styled_label(style, text); styled_paragraph(style, text)",
+        api: "TextStyle::{HERO, TITLE, PAGE_TITLE, SECTION, HEADING, BODY, EMPHASIS, VALUE, NUMERIC, EVENT_TITLE, CAPTION, BADGE, OVERLINE, LINK, CODE}.in_ink(Ink).label(&tokens, text); styled_label(style, text); styled_paragraph(style, text); style.line() / line_at(px) / ascent() / line_spacing(f): the height of a line, Leading::Size(multiple of the size) for the apps and Leading::NATURAL (the face's own line by Qt's rule, from its metrics) for the desktop",
         doc: "typography",
         covers: &[
             "TextStyle",
             "TextSize",
+            "Leading",
             "HERO",
             "TITLE",
             "PAGE_TITLE",

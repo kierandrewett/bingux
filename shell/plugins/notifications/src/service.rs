@@ -3,10 +3,10 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Instant;
 
-use bingux_shell_host::Rect;
+use bingux_shell_host::{Rect, Worker};
 use gnoblin::objects::Client;
 use gnoblin::services::notifications::{
     CloseReason, Notification, Notifications, ServerOptions, Urgency as ServiceUrgency,
@@ -24,6 +24,12 @@ use crate::model::{Action, Entry, Incoming, Urgency};
 /// How long the user must have given no input before they count as away (`SessionActivity.idleThresholdMs`).
 const AWAY_MS: f64 = 120_000.0;
 
+thread_local! {
+    /// The plugin's `Live`, for what a thread posts back: every native plugin shares one thread, but each library has its own
+    /// thread-locals.
+    static LIVE: RefCell<Weak<Live>> = const { RefCell::new(Weak::new()) };
+}
+
 /// What the hub asks of Gnoblin.
 pub struct Live {
     gnoblin: Gnoblin,
@@ -33,6 +39,8 @@ pub struct Live {
     held: RefCell<HashMap<u32, Notification>>,
     timer: RefCell<Option<Subscription>>,
     apps: RefCell<Catalogue>,
+    /// The thread that is reading the desktop entries, dropped (told to stop, not waited for) when the plugin retires.
+    reading: RefCell<Option<Worker>>,
     /// The watch for the user being away and the listener it tells, kept for as long as the plugin runs.
     away: RefCell<Option<(IdleWatch, IdleListener)>>,
     /// The claim of the notification name was refused because the agent was not on the session bus yet.
@@ -50,7 +58,7 @@ impl Live {
     }
 
     pub fn new(g: &Gnoblin, state: PathBuf) -> Rc<Self> {
-        Rc::new(Self {
+        let live = Rc::new(Self {
             gnoblin: g.clone(),
             host: g.host().clone(),
             poster: g.host().poster(),
@@ -58,10 +66,13 @@ impl Live {
             held: RefCell::new(HashMap::new()),
             timer: RefCell::new(None),
             apps: RefCell::new(Catalogue::default()),
+            reading: RefCell::new(None),
             away: RefCell::new(None),
             waiting: Cell::new(false),
             insets: RefCell::new(HashMap::new()),
-        })
+        });
+        LIVE.with(|slot| *slot.borrow_mut() = Rc::downgrade(&live));
+        live
     }
 
     fn warn(&self, text: &str) {
@@ -101,11 +112,48 @@ impl Live {
         Ok(())
     }
 
-    /// Who the notification of `entry` is from.
+    /// Who the notification of `entry` is from, among the desktop entries read so far; a lookup never waits for the disk. One that
+    /// finds nothing, or finds entries gone stale, starts a read ([`read_entries`](Self::read_entries)) whose result a later lookup
+    /// uses.
     fn identity(&self, entry: &Entry) -> Identity {
-        self.apps
-            .borrow_mut()
-            .identify(&entry.desktop_entry, &entry.app_name)
+        let identity = self
+            .apps
+            .borrow()
+            .identify(&entry.desktop_entry, &entry.app_name);
+        if self.apps.borrow().wants_read(identity.app.is_none()) {
+            self.read_entries();
+        }
+        identity
+    }
+
+    /// Reads the desktop entries on a thread of its own, unless one is reading already: the plugin thread serves every plugin and a
+    /// read waits for the disk a file at a time. The thread posts what it found back, and [`entries_read`](Self::entries_read)
+    /// takes it.
+    pub fn read_entries(&self) {
+        let mut reading = self.reading.borrow_mut();
+        if reading.as_ref().is_some_and(|worker| !worker.is_finished()) {
+            return;
+        }
+        let poster = self.poster;
+        *reading = Worker::spawn(
+            "notifications-apps",
+            || {},
+            move |_| {
+                let apps = crate::apps::read_entries();
+                let _ = poster.post(move |_| {
+                    if let Some(live) = LIVE.with(|live| live.borrow().upgrade()) {
+                        live.entries_read(apps);
+                    }
+                });
+            },
+        )
+        .ok();
+    }
+
+    /// The desktop entries a read found, on the plugin thread.
+    fn entries_read(&self, apps: Vec<crate::apps::App>) {
+        self.apps.borrow_mut().replace(apps);
+        self.reading.borrow_mut().take();
     }
 
     /// A window of the application: the focused one if several are open (`activationTarget`).
@@ -557,6 +605,37 @@ pub mod dnd {
 #[cfg(test)]
 mod tests {
     use super::{agent_is_missing, dnd};
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+
+    /// A stand-in for `gsettings` in `dir` that waits a second, then writes its arguments to `done`.
+    ///
+    /// A child process writes the script, not this one. Tests run on threads of one process, and a thread that forks while
+    /// this process still holds the script open for writing gives its child a copy of that descriptor: running the script
+    /// then fails with "text file busy" until the child has called exec, and the write is never made.
+    fn slow_gsettings(dir: &Path, done: &Path) -> PathBuf {
+        let program = dir.join("slow-gsettings");
+        let mut writer = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&program)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        writer
+            .stdin
+            .take()
+            .expect("its input")
+            .write_all(
+                format!("#!/bin/sh\nsleep 1\necho \"$@\" > '{}'\n", done.display()).as_bytes(),
+            )
+            .expect("the script");
+        assert!(
+            writer.wait().expect("sh ends").success(),
+            "the script was written"
+        );
+        program
+    }
 
     #[test]
     fn the_name_is_claimed_again_only_for_a_refusal_that_is_for_now() {
@@ -569,17 +648,9 @@ mod tests {
     /// The write of the key is a child process; a callback that asks for it returns before the child ends.
     #[test]
     fn writing_do_not_disturb_returns_before_the_program_ends() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("a directory");
         let done = dir.path().join("done");
-        let program = dir.path().join("slow-gsettings");
-        std::fs::write(
-            &program,
-            format!("#!/bin/sh\nsleep 1\necho \"$@\" > '{}'\n", done.display()),
-        )
-        .expect("the script");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("executable");
+        let program = slow_gsettings(dir.path(), &done);
         let began = std::time::Instant::now();
         dnd::write_with(program.display().to_string(), false);
         assert!(
@@ -607,17 +678,9 @@ mod tests {
     #[test]
     fn the_shutdown_waits_for_a_write_of_the_key_that_is_still_being_made() {
         use bingux_shell_host::Pending;
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("a directory");
         let done = dir.path().join("done");
-        let program = dir.path().join("slow-gsettings");
-        std::fs::write(
-            &program,
-            format!("#!/bin/sh\nsleep 1\necho \"$@\" > '{}'\n", done.display()),
-        )
-        .expect("the script");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("executable");
+        let program = slow_gsettings(dir.path(), &done);
         let writes = Pending::default();
         assert!(
             writes.finished_within(std::time::Duration::from_secs(30)),
