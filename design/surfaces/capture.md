@@ -88,16 +88,16 @@ hidden name first and renamed when whole.
 
 ## Surface
 
-| Surface                     | Band    | Where                                         | Size             | Keyboard | Input               |
-| --------------------------- | ------- | --------------------------------------------- | ---------------- | -------- | ------------------- |
-| `bingux-capture` (carrier)  | overlay | top left of every output                      | 8x8              | no       | none, draws nothing |
-| `bingux-capture` (selector) | overlay | a free card over each output                  | the output       | no       | the whole card      |
-| `bingux-capture-controls`   | overlay | a free card on the active output              | 320x176 to 360xH | yes      | the card            |
-| `bingux-capture-close`      | overlay | a free card on the toolbar's top right corner | 32x32            | no       | the card            |
+| Surface                     | Band    | Where                                         | Size             | Keyboard | Input          |
+| --------------------------- | ------- | --------------------------------------------- | ---------------- | -------- | -------------- |
+| `bingux-capture` (selector) | overlay | a free card over each output                  | the output       | no       | the whole card |
+| `bingux-capture-controls`   | overlay | a free card on the active output              | 320x176 to 360xH | yes      | the card       |
+| `bingux-capture-close`      | overlay | a free card on the toolbar's top right corner | 32x32            | no       | the card       |
 
 The selector is one free card of the host per output (the QML had a layer surface for each), and the toolbar and its close button are two
 more, opened after it so that they stack above it. A free card is not closed by a click outside it and takes no grab and no Escape of the
-host's, so the tool closes itself: Escape, the close button, the shortcut, another panel. The carrier only tells the plugin the outputs.
+host's, so the tool closes itself: Escape, the close button, the shortcut, another panel. The plugin has no surface of its own: it reads the
+outputs from the compositor when it needs them (`bingux_shell_host::outputs`).
 
 The QML's controls window held the toolbar and the close button that overhangs its corner in one input region. A free card is its own
 region, so the close button is a card of its own, centred on the toolbar's top right corner and moved with it. It cannot be reached with Tab:

@@ -51,25 +51,20 @@ pub mod tip;
 pub mod tool;
 pub mod worker;
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use bingux_shell_host::panels;
-use bingux_shell_host::{Anchor, Band, Outputs, Size, SurfaceSpec};
 use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::options::Options;
 use crate::region::Region;
 use crate::store::Store;
-use crate::surface::{Carrier, Core, Outside};
+use crate::surface::{Core, Outside};
 use crate::tool::{TakeRequest, Tool, Window};
 use crate::worker::Worker;
 
 /// The chord that opens the selector and closes it again.
 const KEY: &str = "Alt+s";
-
-/// The size of the carrier surface: it draws nothing and takes nothing, so it is as small as a surface can be.
-const CARRIER: u32 = 8;
 
 fn arg_text(args: &[Val], at: usize) -> String {
     match args.get(at) {
@@ -295,7 +290,7 @@ fn answered(core: &Core, done: Result<(), String>) -> Val {
     })
 }
 
-/// The plugin: installs the carrier, the chord and the exports, and runs the shell until the compositor stops the plugin.
+/// The plugin: installs the chord and the exports, and runs the shell until the compositor stops the plugin.
 ///
 /// # Errors
 ///
@@ -305,28 +300,6 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let g = g.clone();
     bingux_shell_host::start(&setup, move |shell| {
         let host = g.host().clone();
-        let outputs = Rc::new(RefCell::new(Vec::new()));
-        let mut spec = SurfaceSpec::new(
-            "bingux-capture",
-            Band::Overlay,
-            Anchor {
-                top: true,
-                left: true,
-                ..Anchor::default()
-            },
-            Size {
-                width: CARRIER,
-                height: CARRIER,
-            },
-        );
-        spec.input = false;
-        spec.draws = false;
-        spec.outputs = Outputs::All;
-        let known = Rc::clone(&outputs);
-        shell.add_surface(
-            spec,
-            Box::new(move |attach| Box::new(Carrier::new(&known, attach))),
-        );
 
         let dir = crate::client::Client::default_dir();
         // What a plugin that crashed left: frozen pictures and the state of jobs that are over.
@@ -350,7 +323,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             handle,
             Tool::new(options),
             store,
-            outputs,
+            Box::new({
+                let host = host.clone();
+                move || bingux_shell_host::outputs(&host)
+            }),
             Box::new(move || caps_handle.caps()),
             Box::new(move || windows(&lister)),
             Box::new(Events { host: host.clone() }),

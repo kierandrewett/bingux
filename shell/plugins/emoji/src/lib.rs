@@ -35,24 +35,20 @@ pub mod model;
 pub mod store;
 pub mod surface;
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use bingux_shell_host::panels;
-use bingux_shell_host::{Anchor, Band, Outputs, Size, SurfaceSpec};
+
 use gnoblin::process::Stream;
 use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::catalogue::Catalogue;
 use crate::model::Picker;
 use crate::store::Store;
-use crate::surface::{Carrier, Core, Outside};
+use crate::surface::{Core, Outside};
 
 /// The chord that opens the picker and closes it again (`<Super>period`).
 const KEY: &str = "Super+period";
-
-/// The size of the carrier surface: it draws nothing and takes nothing, so it is as small as a surface can be.
-const CARRIER: u32 = 8;
 
 /// What the picker tells the rest of the shell and the log, and how it types a choice.
 struct Events {
@@ -118,7 +114,7 @@ fn status(core: &Core) -> String {
     .to_string()
 }
 
-/// The plugin: installs the carrier, the chord and the exports, and runs the shell until the compositor stops the plugin.
+/// The plugin: installs the chord and the exports, and runs the shell until the compositor stops the plugin.
 ///
 /// # Errors
 ///
@@ -128,28 +124,6 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let g = g.clone();
     bingux_shell_host::start(&setup, move |shell| {
         let host = g.host().clone();
-        let outputs = Rc::new(RefCell::new(Vec::new()));
-        let mut spec = SurfaceSpec::new(
-            "bingux-emoji",
-            Band::Overlay,
-            Anchor {
-                top: true,
-                left: true,
-                ..Anchor::default()
-            },
-            Size {
-                width: CARRIER,
-                height: CARRIER,
-            },
-        );
-        spec.input = false;
-        spec.draws = false;
-        spec.outputs = Outputs::Primary;
-        let known = Rc::clone(&outputs);
-        shell.add_surface(
-            spec,
-            Box::new(move |attach| Box::new(Carrier::new(&known, attach))),
-        );
 
         let catalogue = match Catalogue::bundled() {
             Ok(catalogue) => Some(Rc::new(catalogue)),
@@ -171,7 +145,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             handle,
             Picker::new(catalogue, recent, tone),
             store,
-            outputs,
+            Box::new({
+                let host = host.clone();
+                move || bingux_shell_host::outputs(&host)
+            }),
             Box::new(move || caps_handle.caps()),
             Box::new(Events {
                 host: host.clone(),

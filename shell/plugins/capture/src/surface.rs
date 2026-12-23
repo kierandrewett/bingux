@@ -173,7 +173,7 @@ const REQUESTS_KEPT: usize = 15;
 pub struct Core {
     handle: Handle,
     tool: RefCell<Tool>,
-    outputs: Rc<RefCell<Vec<OutputInfo>>>,
+    outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
     caps: Box<dyn Fn() -> Caps>,
     windows: Box<dyn Fn() -> Vec<Window>>,
     outside: Box<dyn Outside>,
@@ -226,7 +226,7 @@ impl Core {
         handle: Handle,
         tool: Tool,
         store: Option<Store>,
-        outputs: Rc<RefCell<Vec<OutputInfo>>>,
+        outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
         caps: Box<dyn Fn() -> Caps>,
         windows: Box<dyn Fn() -> Vec<Window>>,
         outside: Box<dyn Outside>,
@@ -310,15 +310,8 @@ impl Core {
 
     /// The enabled outputs, the primary one first: the order the selector numbers them in.
     fn outputs_in_order(&self) -> Vec<OutputInfo> {
-        let mut outputs: Vec<OutputInfo> = self
-            .outputs
-            .borrow()
-            .iter()
-            .map(|known| {
-                self.handle
-                    .output(&known.connector)
-                    .unwrap_or_else(|| known.clone())
-            })
+        let mut outputs: Vec<OutputInfo> = (self.outputs)()
+            .into_iter()
             .filter(|output| output.enabled)
             .collect();
         outputs.sort_by_key(|output| !output.primary);
@@ -2156,47 +2149,5 @@ impl Content for PlainContent {
 
     fn set_waker(&mut self, waker: Waker) {
         self.inner.set_waker(waker);
-    }
-}
-
-/// The outputs, as the carrier surface learns them: a surface on every output that draws nothing and takes no input, so that the
-/// plugin knows the outputs.
-pub struct Carrier {
-    outputs: Rc<RefCell<Vec<OutputInfo>>>,
-    output: OutputInfo,
-}
-
-impl Carrier {
-    /// The carrier of the output `attach` describes.
-    pub fn new(outputs: &Rc<RefCell<Vec<OutputInfo>>>, attach: &Attach) -> Self {
-        let mut list = outputs.borrow_mut();
-        list.retain(|known| known.id != attach.output.id);
-        list.push(attach.output.clone());
-        Self {
-            outputs: Rc::clone(outputs),
-            output: attach.output.clone(),
-        }
-    }
-}
-
-impl Drop for Carrier {
-    fn drop(&mut self) {
-        self.outputs
-            .borrow_mut()
-            .retain(|known| known.id != self.output.id);
-    }
-}
-
-impl Content for Carrier {
-    fn resize(&mut self, _width: f64, _height: f64, _scale: f64, _caps: &Caps) {}
-
-    fn input(&mut self, _input: &Input) {}
-
-    fn next_frame_due(&self) -> Option<Instant> {
-        None
-    }
-
-    fn render(&mut self, _frame: &mut Frame) -> Damage {
-        Damage::none()
     }
 }

@@ -75,7 +75,7 @@ pub struct Core {
     picker: RefCell<Picker>,
     face: Shared<EmojiView>,
     store: Option<Store>,
-    outputs: Rc<RefCell<Vec<OutputInfo>>>,
+    outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
     caps: Box<dyn Fn() -> Caps>,
     outside: Box<dyn Outside>,
     /// The card that is up, if there is one.
@@ -91,7 +91,7 @@ impl Core {
         handle: Handle,
         picker: Picker,
         store: Option<Store>,
-        outputs: Rc<RefCell<Vec<OutputInfo>>>,
+        outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
         caps: Box<dyn Fn() -> Caps>,
         outside: Box<dyn Outside>,
     ) -> Rc<Self> {
@@ -134,16 +134,8 @@ impl Core {
 
     /// The output the card opens on: the primary one, else the first.
     fn target(&self) -> Option<OutputInfo> {
-        // What a carrier was told when it came is the output as it was then; a mode or scale change since is in the handle's.
-        let outputs: Vec<OutputInfo> = self
-            .outputs
-            .borrow()
-            .iter()
-            .map(|known| {
-                self.handle
-                    .output(&known.connector)
-                    .unwrap_or_else(|| known.clone())
-            })
+        let outputs: Vec<OutputInfo> = (self.outputs)()
+            .into_iter()
             .filter(|output| output.enabled)
             .collect();
         outputs
@@ -445,48 +437,6 @@ impl Content for CardContent {
 
     fn wants_keyboard(&self) -> bool {
         true
-    }
-}
-
-/// The outputs, as the carrier surface learns them. The carrier is a surface on the primary output that draws nothing and takes no
-/// input: the plugin needs the outputs, and a surface is how the host tells it.
-pub struct Carrier {
-    outputs: Rc<RefCell<Vec<OutputInfo>>>,
-    output: OutputInfo,
-}
-
-impl Carrier {
-    /// The carrier of the output `attach` describes.
-    pub fn new(outputs: &Rc<RefCell<Vec<OutputInfo>>>, attach: &Attach) -> Self {
-        let mut list = outputs.borrow_mut();
-        list.retain(|known| known.id != attach.output.id);
-        list.push(attach.output.clone());
-        Self {
-            outputs: Rc::clone(outputs),
-            output: attach.output.clone(),
-        }
-    }
-}
-
-impl Drop for Carrier {
-    fn drop(&mut self) {
-        self.outputs
-            .borrow_mut()
-            .retain(|known| known.id != self.output.id);
-    }
-}
-
-impl Content for Carrier {
-    fn resize(&mut self, _width: f64, _height: f64, _scale: f64, _caps: &Caps) {}
-
-    fn input(&mut self, _input: &Input) {}
-
-    fn next_frame_due(&self) -> Option<Instant> {
-        None
-    }
-
-    fn render(&mut self, _frame: &mut Frame) -> Damage {
-        Damage::none()
     }
 }
 

@@ -15,13 +15,11 @@ use std::time::Duration;
 
 use bingux_shell_capture::options::Options;
 use bingux_shell_capture::store::Store;
-use bingux_shell_capture::surface::{BUSY, Carrier, Core, NO_CHANGE, NO_WINDOW, Outside};
+use bingux_shell_capture::surface::{BUSY, Core, NO_CHANGE, NO_WINDOW, Outside};
 use bingux_shell_capture::tool::{TakeRequest, Tool, Window};
 use bingux_shell_capture::worker::{Event, Found, Frozen, Job, Worker};
 use bingux_shell_host::stage::Stage;
-use bingux_shell_host::{
-    Anchor, Band, Caps, Modifiers, Nid, OutputInfo, Outputs, Size, SurfaceSpec,
-};
+use bingux_shell_host::{Caps, Modifiers, Nid};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{GPU_KINDS, Rig, SOFTWARE_KINDS};
 
@@ -173,28 +171,7 @@ fn setup(kinds: &[&str], outputs: &[Spec<'_>]) -> Setup {
 /// `setup`, with the preferences kept in `store`.
 fn setup_with(kinds: &[&str], outputs: &[Spec<'_>], store: Option<Store>) -> Setup {
     let mut rig = Rig::with_kinds(outputs, kinds);
-    let known: Rc<RefCell<Vec<OutputInfo>>> = Rc::default();
-    let mut spec = SurfaceSpec::new(
-        "bingux-capture",
-        Band::Overlay,
-        Anchor {
-            top: true,
-            left: true,
-            ..Anchor::default()
-        },
-        Size {
-            width: 8,
-            height: 8,
-        },
-    );
-    spec.input = false;
-    spec.draws = false;
-    spec.outputs = Outputs::All;
-    let carriers = Rc::clone(&known);
-    rig.shell.add_surface(
-        spec,
-        Box::new(move |attach| Box::new(Carrier::new(&carriers, attach))),
-    );
+    let known = rig.stage().outputs().expect("the outputs");
     let told: Rc<RefCell<Told>> = Rc::default();
     let script: Rc<RefCell<Script>> = Rc::default();
     script.borrow_mut().found = ready();
@@ -203,7 +180,7 @@ fn setup_with(kinds: &[&str], outputs: &[Spec<'_>], store: Option<Store>) -> Set
         rig.shell.handle(),
         Tool::new(Options::default()),
         store,
-        known,
+        Box::new(move || known.clone()),
         Box::new(move || {
             let names: Vec<&str> = kinds.iter().map(String::as_str).collect();
             caps(&names)
@@ -940,13 +917,6 @@ fn an_idle_selector_writes_no_pixels() {
         .map(|n| s.rig.stage().picture_writes(*n))
         .collect();
     assert_eq!(settled, after, "idle: nothing is written");
-}
-
-#[test]
-fn the_carrier_is_one_transparent_pixel() {
-    let mut s = one_output();
-    let carrier = s.rig.node("bingux-capture DP-1");
-    assert!(s.rig.stage().picture_writes(carrier) <= 1);
 }
 
 fn answer(text: &str) -> serde_json::Value {

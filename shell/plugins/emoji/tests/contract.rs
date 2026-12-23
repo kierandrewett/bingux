@@ -14,9 +14,9 @@ use std::time::Duration;
 use bingux_shell_emoji::catalogue::Catalogue;
 use bingux_shell_emoji::model::Picker;
 use bingux_shell_emoji::store::Store;
-use bingux_shell_emoji::surface::{Carrier, Core, Outside};
+use bingux_shell_emoji::surface::{Core, Outside};
 use bingux_shell_host::stage::Stage;
-use bingux_shell_host::{Anchor, Band, Caps, Nid, OutputInfo, Outputs, Size, SurfaceSpec};
+use bingux_shell_host::{Caps, Nid};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{GPU_KINDS, Rig, SOFTWARE_KINDS};
 
@@ -70,28 +70,7 @@ fn caps(kinds: &[&str]) -> Caps {
 
 fn setup(kinds: &[&str], name: &str) -> Setup {
     let mut rig = Rig::with_kinds(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], kinds);
-    let outputs: Rc<RefCell<Vec<OutputInfo>>> = Rc::default();
-    let mut spec = SurfaceSpec::new(
-        "bingux-emoji",
-        Band::Overlay,
-        Anchor {
-            top: true,
-            left: true,
-            ..Anchor::default()
-        },
-        Size {
-            width: 8,
-            height: 8,
-        },
-    );
-    spec.input = false;
-    spec.draws = false;
-    spec.outputs = Outputs::Primary;
-    let known = Rc::clone(&outputs);
-    rig.shell.add_surface(
-        spec,
-        Box::new(move |attach| Box::new(Carrier::new(&known, attach))),
-    );
+    let outputs = rig.stage().outputs().expect("the outputs");
     let state = std::env::temp_dir().join(format!(
         "bingux-emoji-contract-{name}-{}",
         std::process::id()
@@ -104,7 +83,7 @@ fn setup(kinds: &[&str], name: &str) -> Setup {
         rig.shell.handle(),
         Picker::new(Some(Rc::new(catalogue)), Vec::new(), 0),
         Some(Store::new(state.clone())),
-        outputs,
+        Box::new(move || outputs.clone()),
         Box::new(move || {
             let names: Vec<&str> = kinds.iter().map(String::as_str).collect();
             caps(&names)
@@ -336,16 +315,5 @@ fn an_idle_card_writes_no_pixels() {
         s.rig.advance(Duration::from_millis(200));
     }
     assert_eq!(s.rig.stage().picture_writes(card), before);
-    let _ = std::fs::remove_dir_all(&s.state);
-}
-
-#[test]
-fn the_carrier_is_one_transparent_pixel() {
-    let mut s = setup(&GPU_KINDS, "carrier");
-    let carrier = s.rig.node("bingux-emoji DP-1");
-    assert!(
-        s.rig.stage().picture_writes(carrier) <= 1,
-        "a surface that draws nothing is one transparent pixel, written once"
-    );
     let _ = std::fs::remove_dir_all(&s.state);
 }

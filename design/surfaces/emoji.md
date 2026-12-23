@@ -41,12 +41,11 @@ plugin event `bingux.emoji.chosen`.
 
 ## Surface
 
-| Surface                  | Band    | Where                               | Size    | Keyboard | Input                                   |
-| ------------------------ | ------- | ----------------------------------- | ------- | -------- | --------------------------------------- |
-| `bingux-emoji` (carrier) | overlay | top left of the primary output      | 8x8     | no       | none, draws nothing                     |
-| `bingux-emoji-card`      | overlay | a popup of the host, see "Position" | 440x408 | yes      | the card, and a click outside closes it |
+| Surface             | Band    | Where                               | Size    | Keyboard | Input                                   |
+| ------------------- | ------- | ----------------------------------- | ------- | -------- | --------------------------------------- |
+| `bingux-emoji-card` | overlay | a popup of the host, see "Position" | 440x408 | yes      | the card, and a click outside closes it |
 
-The carrier only tells the plugin which output is primary. The card is a host popup with an outside-click catcher (the QML window
+The plugin has no surface of its own: it reads the outputs from the compositor when it opens (`bingux_shell_host::outputs`). The card is a host popup with an outside-click catcher (the QML window
 covered its output with an input region for the same purpose, `ShellPopup.qml:199-217`), no keyboard grab, so `Super+period` still
 reaches the compositor and closes the card.
 
