@@ -1,8 +1,12 @@
 # Capture
 
-`binguxctl capture` opens Bingux Capture from a terminal or script.
-Use `binguxctl capture take`, `stop`, `cancel` and `status` to control it.
-See [binguxctl](binguxctl.md) for the other shell commands.
+Bingux Capture is the Gnoblin plugin `capture` (`shell/plugins/capture`, block `bingux-capture` in
+`config.kdl`). A program it starts, `bingux-shell-client`, takes the pictures and writes the files.
+From a terminal or script, call the plugin's functions with `gnoblinctl plugin call`: `capture::open`,
+`capture::close`, `capture::stop`, `capture::status`, `capture::options`, `capture::configure` and
+`capture::show`. `binguxctl capture` still speaks Quickshell IPC, like the rest of `binguxctl`, and does
+not reach the plugin until `binguxctl` moves to the plugins' functions. See
+[the capture surface](../design/surfaces/capture.md) for each function.
 
 Alt+S opens Bingux Capture. Press it again to close the selector, cancel a pending
 capture, or stop and save a recording. The top-bar Stop button also ends a recording.
@@ -34,23 +38,26 @@ opens a folder chooser; Reset restores the default output folder.
 
 ## Preview and capture targets
 
-On desktops that support screencopy, the selector freezes full-resolution frames
-with and without the OS cursor. The cursor toggle switches between those previews.
+When Alt+S is pressed, `bingux-shell-client` takes a full-resolution picture of every output
+with and without the OS cursor, over the compositor's `ext-image-copy-capture-v1`, and the selector
+opens over those pictures. The cursor toggle switches between the two for the saved file.
 
 The selector dismisses open menus only after the frozen frame arrives. A zero-delay
-region or screen screenshot uses that same frame. Recordings and delayed screenshots
-capture the live desktop after the selector closes. Recording mode shows the live
-desktop while you frame the shot.
+region or screen screenshot is cut from that same picture, so the saved pixels are the ones
+on the screen when the shortcut was pressed. Recordings, window screenshots and delayed screenshots
+capture the live desktop after the selector closes.
 
-If the desktop cannot freeze a frame, the selector labels its live-preview fallback.
+If the picture cannot be taken, the selector opens over the live desktop and says why at the top
+("Live preview" and the reason).
 
 Region, window and screen modes are available for screenshots and recordings.
-Window mode uses the desktop's permission picker and captures the selected window,
-not a fixed rectangle that happens to contain it. Availability is detected from
-the portal. Screen selection is per monitor.
+Window mode chooses the window under the pointer on the selector (Tab walks through the
+windows) and captures that window's rectangle of the screen, as Gnoblin gives it: a window
+over it shows in the overlap. Screen selection is per monitor. A rotated or flipped output
+is refused with a message.
 
-While recording a region, its white outline and rounded markers remain visible. The
-area outside the region is covered with 20% black; the top-bar controls stay clear.
+While recording a region, a guide with its white outline and rounded markers is not yet drawn
+(see the capture surface page, "Not done").
 
 Hovering the top-bar Stop button marks the intended ending. Clicking it trims the
 hover and click tail. Moving the pointer away cancels the mark. If trimming fails,
@@ -79,13 +86,12 @@ Capture options persist in `$XDG_CONFIG_HOME/bingux/capture.ini`, normally
 
 The cursor option includes the OS pointer in the screenshot. Copy screenshot controls
 whether the saved PNG or JPEG is placed on the clipboard. Turn it off in Screenshot
-settings or run `binguxctl capture configure --no-copy`.
+settings or run `gnoblinctl plugin call capture::configure '{"copy": false}'`.
 
 System audio records the desktop output, Microphone records the default input, and
 Both records both sources. Automatic encoding tries a supported hardware encoder
-before falling back to CPU encoding. The Portal backend forces the portable capture
-path; Automatic uses Gnoblin's native path when available. See [binguxctl](binguxctl.md)
-for the command options and their accepted values.
+before falling back to CPU encoding. The Portal backend has no route behind it: the
+preference is kept in the file, and the shutter says to choose Automatic.
 
 Return and keypad Enter activate Capture after a toolbar control takes focus.
 While settings are open, Enter remains available to settings controls.
@@ -116,93 +122,64 @@ device fails during recording, Bingux reports the error and preserves the origin
 
 ## Capture backend
 
-Capture uses GStreamer and PipeWire with the standard ScreenCast portal. On
-Gnoblin/Mutter, Automatic can use native screen and region streams. `grim` is an
-optional screenshot and preview fast path. Portal forces the portable capture path.
+Pictures and video frames come from the compositor over `ext-image-copy-capture-v1`, with
+windows named through `ext-foreign-toplevel-list-v1`. Screenshots are encoded by
+`bingux-shell-client` itself (PNG, JPEG). Recordings go through GStreamer's `gst-launch-1.0`
+(`rawvideoparse`, `x264enc` or a hardware encoder, `mp4mux`; `pulsesrc` and `avenc_aac` for sound).
+`ffmpeg` is optional, for cutting the end that a stop made. The clipboard is owned by
+`bingux-image-clipboard` over `ext-data-control-v1`. The ScreenCast portal is not used: Gnoblin
+asks before every share when the caller has no application ID.
 
-Window capture and cursor modes depend on the installed desktop portal. Portal
-regions require monitor position and size metadata. Unsupported geometry returns an
-error instead of capturing the wrong area. Bingux targets Linux desktops.
+Frozen previews are PNG files in `$XDG_RUNTIME_DIR/bingux-capture`, which only the user can open.
+Bingux removes them when the selector closes, when the capture ends, and when the plugin starts.
 
-Frozen previews use private runtime temporary files. Bingux removes them on cancel,
-capture completion, or worker exit.
-
-Video is encoded by a worker and streamed to a temporary file in the destination
-folder. Bingux renames it after the muxer finishes, without buffering the recording
-in memory. Non-empty failed recordings are preserved for recovery. Screen sharing
-uses desktop portal permissions.
+Video is encoded by the worker into a hidden temporary file in the destination folder and renamed
+after the muxer finishes, so a half-written recording never has its final name. Non-empty failed
+recordings are preserved for recovery.
 
 ## Portal requests
 
-`binguxctl capture request` lets a script or the Bingux portal backend capture a region
-or the whole desktop. A request has a caller-chosen ID. `--interactive` opens the normal
-region selector with the screenshot mode. `--desktop` captures every output with no picker.
-The request state is kept for ten minutes, with at most fifteen finished requests. An ID
-cannot be reused while its entry is kept.
+The Bingux portal backend's screenshots (`services/portal`) ask the plugin through `capture::request_interactive`, `request_desktop`,
+`request_result` and `request_cancel` (`gnoblinctl plugin call`). A request has a caller-chosen ID. An interactive request opens the normal
+region selector with the screenshot mode; a desktop request captures every output with no picker. The request state is kept for ten minutes,
+with at most fifteen finished requests; an ID cannot be reused while its entry is kept.
 
-Requests save a private PNG in the temporary directory, as Gnoblin's portal screenshots do.
-The result path names that file. Requests never copy to the clipboard, send a
-notification, or play the shutter. Only one capture runs at a time, so
-a second request fails at once. A saved window target does not open the window
-picker for a request: the request uses the region selector instead. See
-[binguxctl](binguxctl.md) for the command and reply formats.
+Requests save a private PNG in the temporary directory, as Gnoblin's portal screenshots do. The result path names that file. Requests never
+copy to the clipboard, send a notification, or play the shutter. Only one capture runs at a time, so a second request fails at once. A saved
+window target does not open the window picker for a request: the request uses the region selector instead. `binguxctl capture request` still
+speaks Quickshell IPC until `binguxctl` moves to these functions.
 
 ## Shortcuts
 
-Alt+S is delivered through the running capture process's `ShortcutSession`.
-It does not start a command or a UI process. Modifier holds ignore repeat
-activations, so holding the keys cannot immediately toggle the selector closed.
-Selector visibility and region survive shell configuration reloads.
+Alt+S is bound by the plugin through Gnoblin (`seat.bind`). Pressing it opens the selector, closes it,
+cancels a pending capture, or stops and saves a recording. Remove any duplicate capture command from
+Gnoblin's `shortcuts` configuration. The plugin's block is
 
-Set `BINGUX_CAPTURE_SHORTCUT` on `bingux-capture-ui.service` to change the default
-`<Alt>s` binding. Remove any duplicate capture command from Gnoblin's
-`[[shortcuts]]` configuration. On other compositors, bind `binguxctl capture toggle`.
+```kdl
+bingux-capture {
+    path "/usr/lib/bingux/plugins/libbingux_shell_capture.so"
+    prefix "/usr"
+}
+```
 
-For compositor layer rules, disable motion, opacity reduction and blur on the
-`bingux-capture` surface so selection remains aligned with the captured screen.
+`prefix` is where `libexec/bingux/bingux-shell-client` and `bingux-image-clipboard` are installed. For
+development, `BINGUX_SHELL_CLIENT` and `BINGUX_IMAGE_CLIPBOARD` name the programs.
 
 ## Verify capture
 
 ```sh
-python3 tests/capture-backend.test.py
-python3 tests/capture-notify.test.py
-python3 tests/capture-launch.test.py
-python3 tests/capture-reload.py
-PYTHONDONTWRITEBYTECODE=1 python3 tests/capture-pipeline-lifecycle.test.py
-# Isolated notification server; only its generated test image is trashed:
-dbus-run-session -- python3 tests/capture-notify-live.py
-# Opt-in real keyboard/pointer checks on an idle desktop:
-python3 tests/capture-shortcut-live.py
-python3 tests/capture-drag-live.py
-# Opt-in, with the compact toolbar at its default centered position:
-python3 tests/capture-toolbar-live.py
-# Opt-in: captures a real 640x360 desktop region; no audio. Outputs in /tmp.
-python3 tests/capture-live.py
-# Real recording guide, exact scrim opacity, top-bar stop and hover-tail trim:
-python3 tests/capture-recording-controls-live.py
-# Also records the default system audio and microphone devices for three seconds
-# each, then both together. Checks AAC tracks, duration and full decode:
-python3 tests/capture-live.py --audio
-tests/qml/run.sh CapturePreviewTest.qml
-# The interaction fixture checks frozen previews, drawing and resizing, inline
-# capture options, keyboard control and Escape without recording:
-tests/qml/run.sh CaptureInteractionTest.qml
-# The request fixture checks request IDs, duplicate reservation and cancel states:
-tests/qml/run.sh CaptureRequestTest.qml
+# The worker and the plugin: unit and contract tests (on a box with Gnoblin installed)
+GNOBLIN_PREFIX=/opt/gnoblin cargo test --manifest-path shell/Cargo.toml -p bingux-shell-client -p bingux-shell-capture
+# A real session: real input, real captures compared with the session's own screenshot
+BINGUX_SHELL_TESTS="session/test_capture.py" GNOBLIN_PREFIX=/opt/gnoblin tests/desktop/shell-session.sh --renderer software
 ```
 
-Live checks cover CPU and automatic H.264 recording, including duration and full
-decode, plus PNG and JPEG screenshots on Gnoblin. The opt-in audio check verifies
-system, microphone, and mixed AAC tracks against video duration; it does not measure
-speech quality.
+The session test takes a region, a screen, a window and a JPEG screenshot and compares the saved
+pixels, byte for byte, with `grim`'s picture of the same screen; reads the clipboard back; reads the
+notification off the session bus; records for a few seconds and decodes the MP4.
 
-Portal window selection, mixed-DPI, and other compositors need interactive platform
-coverage. Pure tests cover HiDPI crop arithmetic and unavailable-hardware fallback.
-
-The pipeline lifecycle check checks capture bus-watch cleanup with a bounded
-CPU pipeline. It can test either the checkout or an installed backend without
-recording the desktop. See `tests/capture-pipeline-lifecycle.md` in the checkout
-for the installed-backend command and coverage limits.
+Portal window selection, mixed-DPI and fractional scales, and other compositors need interactive
+platform coverage. Pure tests cover HiDPI crop arithmetic.
 
 ## Compositor support
 
@@ -210,10 +187,5 @@ Successful screenshots play the GNOME `screen-capture` shutter event through
 libcanberra. The current sound theme and event-sound preference apply. Preview,
 cancellation, failure and recording completion do not play the shutter.
 
-The selector runs in `bingux-capture-ui.service`. Its frozen preview uses the
-`bingux-capture` layer. The transparent toolbar and settings use a separate
-`bingux-capture-controls` layer above the preview, so compositor blur samples the
-image behind the controls.
-
-Gnoblin disables blur on the full-screen preview and applies 24-pixel blur to the
-controls layer. Other compositors can still show the controls without this blur.
+The selector is one card over each output (`bingux-capture`); the toolbar and its close button are two more
+cards above it. The toolbar's blur is the host's (`look.blur`).

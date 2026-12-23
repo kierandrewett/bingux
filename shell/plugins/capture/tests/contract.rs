@@ -3,7 +3,9 @@
 //! They assert what pixels cannot show: that there is one selector card over each output and the toolbar on the first, where each
 //! is and what it takes, that the toolbar takes the keyboard, that the close button follows the card as it grows to the settings page
 //! and back with the curve and the length the QML has, that a press on the region dims the toolbar, that Escape goes back one level
-//! at a time, that a flat renderer plays no motion, and that nothing is written to a picture while the tool is idle.
+//! at a time, that a flat renderer plays no motion, and that nothing is written to a picture while the tool is idle. The worker is a
+//! script here: what the tool asks of it and how it follows what the worker says (`design/surfaces/capture.md`, "The worker") are
+//! checked without a program or a screen.
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;
 
@@ -14,6 +16,7 @@ use std::time::Duration;
 use bingux_shell_capture::options::Options;
 use bingux_shell_capture::surface::{Carrier, Core, Outside};
 use bingux_shell_capture::tool::{TakeRequest, Tool, Window};
+use bingux_shell_capture::worker::{Event, Found, Frozen, Job, Worker};
 use bingux_shell_host::stage::Stage;
 use bingux_shell_host::{Anchor, Band, Caps, Nid, OutputInfo, Outputs, Size, SurfaceSpec};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
@@ -27,6 +30,77 @@ struct Told {
     panels: Vec<bool>,
     takes: Vec<String>,
     warnings: Vec<String>,
+    phases: Vec<serde_json::Value>,
+}
+
+/// A preview that answers when the test says so.
+type Late = Box<dyn FnOnce(Frozen)>;
+
+/// What the scripted worker is told and what it answers.
+#[derive(Default)]
+struct Script {
+    found: Found,
+    frozen: Frozen,
+    /// The preview answers when the test says so, not at once.
+    defer_preview: bool,
+    pending: Option<Late>,
+    started: Vec<serde_json::Value>,
+    stops: Vec<Option<f64>>,
+    heard: Option<Rc<dyn Fn(Event)>>,
+    folder: Option<Result<Option<String>, String>>,
+    previews: usize,
+}
+
+struct Scripted(Rc<RefCell<Script>>);
+
+struct Running(Rc<RefCell<Script>>);
+
+impl Job for Running {
+    fn stop(&self, hovered_at: Option<f64>) {
+        self.0.borrow_mut().stops.push(hovered_at);
+    }
+}
+
+impl Worker for Scripted {
+    fn capabilities(&self, done: Box<dyn FnOnce(Found)>) {
+        let found = self.0.borrow().found.clone();
+        done(found);
+    }
+
+    fn preview(&self, _: &[bingux_shell_capture::tool::Screen], done: Box<dyn FnOnce(Frozen)>) {
+        let mut script = self.0.borrow_mut();
+        script.previews += 1;
+        if script.defer_preview {
+            script.pending = Some(done);
+        } else {
+            let frozen = script.frozen.clone();
+            drop(script);
+            done(frozen);
+        }
+    }
+
+    fn start(&self, request: &str, heard: Box<dyn Fn(Event)>) -> Result<Box<dyn Job>, String> {
+        let mut script = self.0.borrow_mut();
+        script
+            .started
+            .push(serde_json::from_str(request).expect("the request is JSON"));
+        script.heard = Some(Rc::from(heard));
+        Ok(Box::new(Running(Rc::clone(&self.0))))
+    }
+
+    fn choose_folder(&self, done: Box<dyn FnOnce(Result<Option<String>, String>)>) {
+        let answer = self.0.borrow_mut().folder.take().unwrap_or(Ok(None));
+        done(answer);
+    }
+}
+
+fn ready() -> Found {
+    Found {
+        ready: true,
+        window: true,
+        audio: true,
+        reason: String::new(),
+    }
 }
 
 struct Listener(Rc<RefCell<Told>>);
@@ -40,6 +114,13 @@ impl Outside for Listener {
         self.0.borrow_mut().takes.push(request.screen.clone());
     }
 
+    fn phase(&self, status: &str) {
+        self.0
+            .borrow_mut()
+            .phases
+            .push(serde_json::from_str(status).expect("the status is JSON"));
+    }
+
     fn warn(&self, text: &str) {
         self.0.borrow_mut().warnings.push(text.to_owned());
     }
@@ -49,6 +130,7 @@ struct Setup {
     rig: Rig,
     core: Rc<Core>,
     told: Rc<RefCell<Told>>,
+    script: Rc<RefCell<Script>>,
 }
 
 fn caps(kinds: &[&str]) -> Caps {
@@ -63,7 +145,10 @@ fn caps(kinds: &[&str]) -> Caps {
     }
 }
 
-fn setup(kinds: &[&str], outputs: &[(u64, &str, (f64, f64, f64, f64), f64)]) -> Setup {
+/// An output: its id, name, rectangle and scale.
+type Spec<'a> = (u64, &'a str, (f64, f64, f64, f64), f64);
+
+fn setup(kinds: &[&str], outputs: &[Spec<'_>]) -> Setup {
     let mut rig = Rig::with_kinds(outputs, kinds);
     let known: Rc<RefCell<Vec<OutputInfo>>> = Rc::default();
     let mut spec = SurfaceSpec::new(
@@ -88,6 +173,8 @@ fn setup(kinds: &[&str], outputs: &[(u64, &str, (f64, f64, f64, f64), f64)]) -> 
         Box::new(move |attach| Box::new(Carrier::new(&carriers, attach))),
     );
     let told: Rc<RefCell<Told>> = Rc::default();
+    let script: Rc<RefCell<Script>> = Rc::default();
+    script.borrow_mut().found = ready();
     let kinds: Vec<String> = kinds.iter().map(|kind| (*kind).to_owned()).collect();
     let core = Core::new(
         rig.shell.handle(),
@@ -110,10 +197,19 @@ fn setup(kinds: &[&str], outputs: &[(u64, &str, (f64, f64, f64, f64), f64)]) -> 
             }]
         }),
         Box::new(Listener(Rc::clone(&told))),
+        Box::new(Scripted(Rc::clone(&script))),
+        Some("/usr/libexec/bingux/bingux-image-clipboard".to_owned()),
     );
+    // What the first opening would learn: the recorder is there.
+    core.refresh_capabilities();
     rig.start();
     rig.turn();
-    Setup { rig, core, told }
+    Setup {
+        rig,
+        core,
+        told,
+        script,
+    }
 }
 
 fn one_output() -> Setup {
@@ -342,20 +438,366 @@ fn escape_goes_back_from_the_settings_and_then_closes() {
     assert!(cards(&s.rig).is_empty());
 }
 
+/// A frozen picture of `DP-1` that is two real files.
+fn frozen(name: &str) -> (Frozen, Vec<std::path::PathBuf>) {
+    let dir = std::env::temp_dir().join(format!(
+        "bingux-capture-contract-{name}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let plain = dir.join("t-0-plain.png");
+    let cursor = dir.join("t-0-cursor.png");
+    std::fs::write(&plain, b"p").expect("a file");
+    std::fs::write(&cursor, b"c").expect("a file");
+    let mut images = std::collections::BTreeMap::new();
+    images.insert("DP-1".to_owned(), (plain.clone(), cursor.clone()));
+    (
+        Frozen {
+            token: "t".to_owned(),
+            images,
+            warning: String::new(),
+        },
+        vec![plain, cursor],
+    )
+}
+
+fn status(s: &Setup) -> serde_json::Value {
+    serde_json::from_str(&s.core.status()).expect("the status is JSON")
+}
+
 #[test]
-fn the_shortcut_toggles_and_return_takes_nothing_while_the_recorder_is_not_ready() {
+fn the_shortcut_toggles_the_selector() {
     let mut s = one_output();
     s.core.shortcut();
     s.rig.turn();
     assert!(s.core.is_open());
+    s.core.shortcut();
+    s.rig.turn();
+    assert!(!s.core.is_open());
+}
+
+#[test]
+fn the_selector_opens_over_the_frozen_picture_and_says_nothing_of_it() {
+    let mut s = one_output();
+    let (frozen, files) = frozen("open");
+    s.script.borrow_mut().frozen = frozen;
+    s.core.open();
+    s.rig.turn();
+    let state = status(&s);
+    assert_eq!(state["picture"], true);
+    assert_eq!(
+        state["message"], "",
+        "no line at the top when the picture is frozen"
+    );
+    assert!(
+        files.iter().all(|file| file.exists()),
+        "the pictures are kept while the selector is up"
+    );
+    s.core.close();
+    assert!(
+        files.iter().all(|file| !file.exists()),
+        "and removed when it closes"
+    );
+    let _ = std::fs::remove_dir_all(files[0].parent().unwrap());
+}
+
+#[test]
+fn a_worker_that_cannot_capture_leaves_the_live_desktop_with_the_reason_and_the_shutter_off() {
+    let mut s = one_output();
+    s.script.borrow_mut().found = Found {
+        reason: "The compositor does not offer wl_shm, so it cannot capture the screen".to_owned(),
+        ..Found::default()
+    };
+    s.core.refresh_capabilities();
+    s.core.open();
+    s.rig.turn();
+    let state = status(&s);
+    assert_eq!(state["state"], "selecting");
+    assert_eq!(state["ready"], false);
+    assert_eq!(state["picture"], false);
+    assert_eq!(
+        state["message"],
+        "Live preview · The compositor does not offer wl_shm, so it cannot capture the screen"
+    );
     let toolbar = cards(&s.rig)[1];
     tap(&s.rig, toolbar, "Return");
     s.rig.turn();
     assert!(s.core.is_open(), "Return takes nothing: the shutter is off");
-    assert!(s.told.borrow().takes.is_empty());
+    assert!(s.script.borrow().started.is_empty());
+}
+
+#[test]
+fn a_selector_closed_while_the_picture_is_taken_never_opens_and_its_files_go() {
+    let mut s = one_output();
+    let (frozen, files) = frozen("late");
+    s.script.borrow_mut().defer_preview = true;
     s.core.shortcut();
     s.rig.turn();
+    assert!(!s.core.is_open(), "the selector waits for the picture");
+    assert_eq!(status(&s)["state"], "preparing");
+    s.core.shortcut();
+    assert_eq!(
+        status(&s)["state"],
+        "idle",
+        "the shortcut closes a selector that is being prepared"
+    );
+    let late = s
+        .script
+        .borrow_mut()
+        .pending
+        .take()
+        .expect("a preview was asked for");
+    late(frozen);
+    s.rig.turn();
     assert!(!s.core.is_open());
+    assert!(
+        files.iter().all(|file| !file.exists()),
+        "a picture nobody wants is removed"
+    );
+    let _ = std::fs::remove_dir_all(files[0].parent().unwrap());
+}
+
+#[test]
+fn return_asks_the_worker_for_the_region_and_the_selector_goes() {
+    let mut s = one_output();
+    let (frozen, files) = frozen("take");
+    s.script.borrow_mut().frozen = frozen;
+    s.core.open();
+    s.rig.turn();
+    s.core.set_option("copy", "true");
+    let toolbar = cards(&s.rig)[1];
+    tap(&s.rig, toolbar, "Return");
+    s.rig.turn();
+    assert!(!s.core.is_open());
+    assert!(cards(&s.rig).is_empty());
+    assert_eq!(s.told.borrow().takes, ["DP-1"]);
+    assert_eq!(s.told.borrow().panels, [true, false]);
+    let script = s.script.borrow();
+    assert_eq!(script.started.len(), 1);
+    let body = &script.started[0];
+    assert_eq!(body["kind"], "screenshot");
+    assert_eq!(body["target"], "region");
+    assert_eq!(body["screen"], "DP-1");
+    assert_eq!(
+        body["region"],
+        serde_json::json!({"x": 384.0, "y": 216.0, "width": 1152.0, "height": 540.0})
+    );
+    assert_eq!(body["screens"][0]["name"], "DP-1");
+    assert_eq!(body["frozen"]["token"], "t");
+    assert_eq!(
+        body["frozen"]["images"]["DP-1"]["plain"],
+        files[0].to_string_lossy().as_ref()
+    );
+    assert_eq!(body["copy"], true);
+    assert_eq!(body["format"], "png");
+    assert_eq!(body["maxHeight"], 1080);
+    assert_eq!(
+        body["clipboard"],
+        "/usr/libexec/bingux/bingux-image-clipboard"
+    );
+    drop(script);
+    assert_eq!(status(&s)["state"], "countdown");
+    assert!(
+        files.iter().all(|file| file.exists()),
+        "the worker reads the pictures until it ends"
+    );
+    let heard = s
+        .script
+        .borrow()
+        .heard
+        .clone()
+        .expect("the worker was started");
+    heard(Event::Saved {
+        path: "/home/ada/Pictures/Screenshots/a.png".to_owned(),
+        copied: true,
+        kind: "screenshot".to_owned(),
+        notified: true,
+    });
+    let state = status(&s);
+    assert_eq!(state["state"], "saved");
+    assert_eq!(state["saved"], "/home/ada/Pictures/Screenshots/a.png");
+    assert_eq!(state["result"], "Screenshot saved · Copied to clipboard");
+    assert!(
+        files.iter().all(|file| !file.exists()),
+        "the pictures go with the capture"
+    );
+    let _ = std::fs::remove_dir_all(files[0].parent().unwrap());
+}
+
+#[test]
+fn a_recording_follows_the_workers_phases_and_the_shortcut_stops_it() {
+    let mut s = one_output();
+    s.core.set_option("kind", "recording");
+    s.core.open();
+    s.rig.turn();
+    let toolbar = cards(&s.rig)[1];
+    tap(&s.rig, toolbar, "Return");
+    s.rig.turn();
+    assert_eq!(s.script.borrow().started[0]["kind"], "recording");
+    let heard = s
+        .script
+        .borrow()
+        .heard
+        .clone()
+        .expect("the worker was started");
+    heard(Event::Countdown(3));
+    assert_eq!(status(&s)["state"], "countdown");
+    assert_eq!(status(&s)["countdown"], 3);
+    s.core.shortcut();
+    assert_eq!(
+        s.script.borrow().stops,
+        [None],
+        "the shortcut during the countdown cancels"
+    );
+    heard(Event::Starting);
+    assert_eq!(status(&s)["state"], "starting");
+    heard(Event::Recording {
+        started: 1700.0,
+        target: "region".to_owned(),
+        region: Some(bingux_shell_capture::region::Region::new(
+            10.0, 20.0, 300.0, 200.0,
+        )),
+    });
+    let state = status(&s);
+    assert_eq!(state["state"], "recording");
+    assert_eq!(state["started"], 1700.0);
+    assert_eq!(state["recordingRegion"]["width"], 300.0);
+    s.core.shortcut();
+    assert_eq!(
+        s.script.borrow().stops.len(),
+        2,
+        "the shortcut stops a recording"
+    );
+    s.core.stop(Some(1750.0));
+    assert_eq!(
+        s.script.borrow().stops[2],
+        Some(1750.0),
+        "a stop from the bar says when the pointer came onto it"
+    );
+    s.rig.turn();
+    let guides = cards(&s.rig);
+    assert_eq!(
+        guides.len(),
+        1,
+        "a guide card over the output while a region is recorded"
+    );
+    assert_eq!(rect(&s.rig, guides[0]), (0.0, 0.0, 1920.0, 1080.0));
+    heard(Event::Finalizing);
+    assert_eq!(status(&s)["state"], "finalizing");
+    s.rig.turn();
+    assert!(
+        cards(&s.rig).is_empty(),
+        "the guide goes when the recording is being written out"
+    );
+    heard(Event::Saved {
+        path: "/v/r.mp4".to_owned(),
+        copied: false,
+        kind: "recording".to_owned(),
+        notified: true,
+    });
+    assert_eq!(status(&s)["state"], "saved");
+    assert_eq!(status(&s)["result"], "Recording saved");
+    let phases: Vec<String> = s
+        .told
+        .borrow()
+        .phases
+        .iter()
+        .map(|status| status["state"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "countdown",
+            "countdown",
+            "starting",
+            "recording",
+            "finalizing",
+            "saved"
+        ],
+        "the bar is told of each phase"
+    );
+}
+
+#[test]
+fn a_failed_capture_says_why_and_a_cancelled_one_is_idle() {
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    let toolbar = cards(&s.rig)[1];
+    tap(&s.rig, toolbar, "Return");
+    s.rig.turn();
+    let heard = s
+        .script
+        .borrow()
+        .heard
+        .clone()
+        .expect("the worker was started");
+    heard(Event::Error {
+        message: "No working H.264 encoder".to_owned(),
+        partial: "/v/p.mp4".to_owned(),
+    });
+    let state = status(&s);
+    assert_eq!(state["state"], "error");
+    assert_eq!(state["result"], "No working H.264 encoder");
+    assert_eq!(state["saved"], "/v/p.mp4", "a partial recording is named");
+    s.core.shortcut();
+    s.rig.turn();
+    assert!(s.core.is_open(), "the shortcut opens the selector again");
+    s.core.close();
+    s.core.open();
+    s.rig.turn();
+    tap(&s.rig, cards(&s.rig)[1], "Return");
+    s.rig.turn();
+    let heard = s
+        .script
+        .borrow()
+        .heard
+        .clone()
+        .expect("the worker was started");
+    heard(Event::Cancelled);
+    assert_eq!(status(&s)["state"], "idle");
+}
+
+#[test]
+fn the_portal_backend_is_refused_on_the_shutter_with_a_line_at_the_top() {
+    let mut s = one_output();
+    s.core.set_option("backend", "portal");
+    s.core.open();
+    s.rig.turn();
+    let toolbar = cards(&s.rig)[1];
+    tap(&s.rig, toolbar, "Return");
+    s.rig.turn();
+    assert!(s.core.is_open());
+    assert!(s.script.borrow().started.is_empty());
+    assert!(
+        status(&s)["message"]
+            .as_str()
+            .unwrap()
+            .contains("Desktop portal")
+    );
+}
+
+#[test]
+fn the_chosen_folder_is_kept_and_a_chooser_that_fails_says_so() {
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    s.script.borrow_mut().folder = Some(Ok(Some("/home/ada/Clips".to_owned())));
+    s.core.choose_folder();
+    assert_eq!(s.core.tool().options.directory, "/home/ada/Clips");
+    s.script.borrow_mut().folder = Some(Err("The file chooser could not be opened".to_owned()));
+    s.core.choose_folder();
+    assert_eq!(
+        status(&s)["message"],
+        "The file chooser could not be opened"
+    );
+    s.script.borrow_mut().folder = Some(Ok(None));
+    s.core.choose_folder();
+    assert_eq!(
+        s.core.tool().options.directory,
+        "/home/ada/Clips",
+        "a cancelled chooser changes nothing"
+    );
 }
 
 #[test]
@@ -460,4 +902,119 @@ fn the_carrier_is_one_transparent_pixel() {
     let mut s = one_output();
     let carrier = s.rig.node("bingux-capture DP-1");
     assert!(s.rig.stage().picture_writes(carrier) <= 1);
+}
+
+fn answer(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).expect("the answer is JSON")
+}
+
+#[test]
+fn an_interactive_request_opens_the_selector_takes_a_private_png_and_answers_with_its_path() {
+    let mut s = one_output();
+    s.core.set_option("kind", "recording");
+    s.core.set_option("copy", "true");
+    assert_eq!(
+        answer(&s.core.request_interactive("bad id!")),
+        serde_json::json!({"ok": false, "error": "Invalid request ID"})
+    );
+    assert_eq!(
+        answer(&s.core.request_interactive("r1")),
+        serde_json::json!({"ok": true})
+    );
+    s.rig.turn();
+    assert!(s.core.is_open());
+    assert_eq!(
+        s.core.tool().options.kind.name(),
+        "screenshot",
+        "a request is a screenshot whatever the preferences say"
+    );
+    assert_eq!(answer(&s.core.request_result("r1"))["state"], "pending");
+    assert_eq!(
+        answer(&s.core.request_interactive("r1")),
+        serde_json::json!({"ok": false, "error": "Request ID already used"})
+    );
+    assert_eq!(
+        answer(&s.core.request_interactive("r2")),
+        serde_json::json!({"ok": false, "error": "A capture is already in progress"})
+    );
+    assert_eq!(
+        answer(&s.core.press_shutter()),
+        serde_json::json!({"ok": true})
+    );
+    s.rig.turn();
+    let body = s.script.borrow().started[0].clone();
+    assert_eq!(body["portal"], true);
+    assert_eq!(body["kind"], "screenshot");
+    assert_eq!(body["copy"], false);
+    assert_eq!(body["format"], "png");
+    let heard = s
+        .script
+        .borrow()
+        .heard
+        .clone()
+        .expect("the worker was started");
+    heard(Event::Saved {
+        path: "/tmp/bingux-screenshot-1a2b3c.png".to_owned(),
+        copied: false,
+        kind: "screenshot".to_owned(),
+        notified: false,
+    });
+    let result = answer(&s.core.request_result("r1"));
+    assert_eq!(result["state"], "saved");
+    assert_eq!(result["path"], "/tmp/bingux-screenshot-1a2b3c.png");
+    assert_eq!(
+        s.core.tool().options.kind.name(),
+        "recording",
+        "the preferences are back as they were"
+    );
+    assert_eq!(answer(&s.core.request_result("nope"))["state"], "unknown");
+}
+
+#[test]
+fn a_request_that_is_cancelled_or_whose_selector_is_closed_is_cancelled() {
+    let mut s = one_output();
+    assert_eq!(
+        answer(&s.core.request_cancel("none")),
+        serde_json::json!({"ok": false, "error": "Request is not pending"})
+    );
+    s.core.request_interactive("c1");
+    s.rig.turn();
+    assert_eq!(
+        answer(&s.core.request_cancel("c1")),
+        serde_json::json!({"ok": true})
+    );
+    assert_eq!(answer(&s.core.request_result("c1"))["state"], "cancelled");
+    assert!(!s.core.is_open());
+}
+
+#[test]
+fn a_desktop_request_starts_the_worker_at_once_with_every_output_and_no_selector() {
+    let mut s = two_outputs();
+    assert_eq!(
+        answer(&s.core.request_desktop("d1")),
+        serde_json::json!({"ok": true})
+    );
+    s.rig.turn();
+    assert!(!s.core.is_open());
+    let body = s.script.borrow().started[0].clone();
+    assert_eq!(body["target"], "screen");
+    assert_eq!(body["screen"], "");
+    assert_eq!(body["screens"].as_array().unwrap().len(), 2);
+    assert_eq!(body["portal"], true);
+    let heard = s
+        .script
+        .borrow()
+        .heard
+        .clone()
+        .expect("the worker was started");
+    heard(Event::Error {
+        message: "Screenshot needs a compositor that can capture".to_owned(),
+        partial: String::new(),
+    });
+    let result = answer(&s.core.request_result("d1"));
+    assert_eq!(result["state"], "error");
+    assert_eq!(
+        result["message"],
+        "Screenshot needs a compositor that can capture"
+    );
 }

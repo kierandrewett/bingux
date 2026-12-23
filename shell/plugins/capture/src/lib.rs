@@ -18,21 +18,28 @@
 //! | `capture::open`              | export    | opens the selector if it is closed; answers the status                                      |
 //! | `capture::open_options`      | export    | opens it with the settings page up                                                          |
 //! | `capture::close`             | export    | closes it                                                                                   |
-//! | `capture::status`            | export    | JSON: `opened`, `state`, `optionsOpen`, `ready`, `kind`, `target`, `screen`, `region`, `message` |
+//! | `capture::status`            | export    | JSON: `opened`, `state`, `optionsOpen`, `ready`, `kind`, `target`, `screen`, `region`, `message`, `countdown`, `started`, `saved` |
+//! | `capture::request_interactive` / `request_desktop` / `request_result` / `request_cancel` | export | the portal backend's screenshot requests: an ID in, JSON out (`design/surfaces/capture.md`) |
+//! | `capture::take`              | export    | presses the shutter of an open, ready selector; answers `{"ok":true}` or `{"ok":false,"error"}` |
+//! | `capture::stop`              | export    | finishes a recording (or cancels a countdown); takes the time the pointer came onto the stop control, in ms, or nothing |
 //! | `capture::options`           | export    | JSON: the thirteen preferences                                                              |
 //! | `capture::configure`         | export    | takes JSON text of preferences and a `region`; checked whole, then applied; answers the status or `{"error"}` |
 //! | `capture::show`              | export    | takes a `kind` and a `target`, and opens                                                    |
 //! | `bingux.capture.take`        | event out | a capture was asked for: the request as JSON (never, while `ready` is false)                |
+//! | `bingux.capture.state`       | event out | the capture's phase changed: the status as JSON (`state` is `countdown`, `starting`, `recording`, `finalizing`, `saved`, `error`, `idle`) |
 //! | `bingux.panel.opened/closed` | event out | `"capture"` when the selector came or went                                                  |
 //! | `bingux.panel.opened`        | event in  | another panel opened, so the selector closes                                                |
 //!
-//! # What it does not do
+//! # The worker
 //!
-//! It cannot take a picture. Gnoblin has no call that gives a plugin an output's pixels or writes them to a file, no recording, no
-//! clipboard, no notification with actions and no file chooser for a plugin, so the shutter stays off, the selector shows the live
-//! desktop under its shade and says so at the top, and the Save to row says why it cannot choose a folder.
-//! `design/surfaces/capture.md` lists what the QML needs from each.
+//! A plugin is a library in the compositor's process and cannot be a Wayland client of its own compositor, and encoding a picture or
+//! a video must not run on the thread that draws the desktop. So the plugin starts `bingux-shell-client` for each job
+//! (`capabilities`, `preview`, `capture`, `choose-folder`), which captures over `ext-image-copy-capture-v1`, saves, copies to the
+//! clipboard and announces the result; the plugin reads what it says (`worker.rs`, `client.rs`). The program is found by
+//! `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client` (the block's `prefix`), else on `PATH`.
+//! `design/surfaces/capture.md` says what each part does.
 
+pub mod client;
 pub mod layout;
 pub mod options;
 pub mod region;
@@ -41,6 +48,7 @@ pub mod store;
 pub mod surface;
 pub mod tip;
 pub mod tool;
+pub mod worker;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -54,6 +62,7 @@ use crate::region::Region;
 use crate::store::Store;
 use crate::surface::{Carrier, Core, Outside};
 use crate::tool::{TakeRequest, Tool, Window};
+use crate::worker::Worker;
 
 /// The chord that opens the selector and closes it again.
 const KEY: &str = "Alt+s";
@@ -100,6 +109,17 @@ impl Outside for Events {
         {
             self.warn(&format!(
                 "capture: the request could not be announced: {error}"
+            ));
+        }
+    }
+
+    fn phase(&self, status: &str) {
+        if let Err(error) = self
+            .host
+            .emit_event("bingux.capture.state", &[Val::Text(status.to_owned())])
+        {
+            self.warn(&format!(
+                "capture: the phase could not be announced: {error}"
             ));
         }
     }
@@ -172,7 +192,10 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
 }
 
 /// What `capture::configure` takes: a JSON object of preferences, with `region` an object of `x`, `y`, `width` and `height`.
-fn parse_configure(text: &str) -> Result<(Vec<(String, String)>, Option<Region>), String> {
+/// The preferences to change and the region to set.
+type Changes = (Vec<(String, String)>, Option<Region>);
+
+fn parse_configure(text: &str) -> Result<Changes, String> {
     let value: serde_json::Value =
         serde_json::from_str(text).map_err(|error| format!("Invalid request: {error}"))?;
     let object = value
@@ -235,6 +258,19 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Box::new(move |attach| Box::new(Carrier::new(&known, attach))),
         );
 
+        let dir = crate::client::Client::default_dir();
+        // What a plugin that crashed left: frozen pictures and the state of jobs that are over.
+        let _ = std::fs::remove_dir_all(&dir);
+        let program = bingux_shell_host::install::libexec_program(
+            "BINGUX_SHELL_CLIENT",
+            "bingux-shell-client",
+        );
+        let clipboard = bingux_shell_host::install::libexec_program(
+            "BINGUX_IMAGE_CLIPBOARD",
+            "bingux-image-clipboard",
+        );
+        let worker: Box<dyn Worker> =
+            Box::new(crate::client::Client::new(host.clone(), program, dir));
         let store = Store::from_env();
         let options = store.as_ref().map_or_else(Options::default, Store::load);
         let handle = shell.handle();
@@ -248,7 +284,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Box::new(move || caps_handle.caps()),
             Box::new(move || windows(&lister)),
             Box::new(Events { host: host.clone() }),
+            worker,
+            Some(clipboard),
         );
+        core.refresh_capabilities();
         if let Err(error) = listen(&g, &core) {
             host.log_at(
                 LogLevel::Warn,
@@ -297,6 +336,43 @@ fn listen(g: &Gnoblin, core: &Rc<Core>) -> gnoblin::Result<()> {
     {
         let core = Rc::clone(core);
         host.export("capture::status", move |_| Ok(Val::Text(core.status())))?;
+    }
+    {
+        let core = Rc::clone(core);
+        host.export("capture::request_interactive", move |args| {
+            Ok(Val::Text(core.request_interactive(&arg_text(args, 0))))
+        })?;
+    }
+    {
+        let core = Rc::clone(core);
+        host.export("capture::request_desktop", move |args| {
+            Ok(Val::Text(core.request_desktop(&arg_text(args, 0))))
+        })?;
+    }
+    {
+        let core = Rc::clone(core);
+        host.export("capture::request_result", move |args| {
+            Ok(Val::Text(core.request_result(&arg_text(args, 0))))
+        })?;
+    }
+    {
+        let core = Rc::clone(core);
+        host.export("capture::request_cancel", move |args| {
+            Ok(Val::Text(core.request_cancel(&arg_text(args, 0))))
+        })?;
+    }
+    {
+        let core = Rc::clone(core);
+        host.export("capture::take", move |_| {
+            Ok(Val::Text(core.press_shutter()))
+        })?;
+    }
+    {
+        let core = Rc::clone(core);
+        host.export("capture::stop", move |args| {
+            core.stop(arg_text(args, 0).parse::<f64>().ok());
+            Ok(Val::Text(core.status()))
+        })?;
     }
     {
         let core = Rc::clone(core);

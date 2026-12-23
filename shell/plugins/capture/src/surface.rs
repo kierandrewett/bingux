@@ -15,29 +15,37 @@ use bingux_shell_host::{
     OutputInfo, PopupId, PopupSpec, Rect, TouchPhase, Waker,
 };
 use bingux_ui::desktop::{
-    AnchorRect, CaptureDrag, CaptureKind, CaptureOptionsView, CaptureOverlayView, CapturePages,
-    CaptureRect, CaptureTarget, CaptureToolbarActions, CaptureToolbarView, CaptureWindowView,
-    capture_close_button, capture_overlay, capture_settings_height, capture_toolbar, desktop_scope,
-    flat_desktop_scope,
+    AnchorRect, CaptureDrag, CaptureGuideView, CaptureKind, CaptureOptionsView, CaptureOverlayView,
+    CapturePages, CaptureRect, CaptureTarget, CaptureToolbarActions, CaptureToolbarView,
+    CaptureWindowView, capture_close_button, capture_guide, capture_overlay,
+    capture_settings_height, capture_toolbar, desktop_scope, flat_desktop_scope,
 };
 use bingux_ui::embed::view::{EventHandler, IntoElement};
 use bingux_ui::embed::{Appearance, Shared};
 use bingux_ui::style::DeskMotion;
 
 use crate::layout::{self, Card, Tween};
-use crate::options::{Kind, Options, Target};
+use crate::options::{Backend, Kind, Options, Target};
 use crate::region::{Handle as RegionHandle, Region};
 use crate::state::{Escape, Press, State};
 use crate::store::Store;
 use crate::tip::Tip;
-use crate::tool::{Pointer, Screen, TakeRequest, Tool, Window};
+use crate::tool::{Capabilities, Pointer, Screen, TakeRequest, Tool, Window};
+use crate::worker::{Event, Found, Frozen, Job, Worker};
 
-/// What the selector says at its top while the tool cannot read the screen: the QML's line when the picture could not be frozen
-/// (`CaptureTool.qml:454-455`, "Live preview" and the reason).
-pub const NO_PREVIEW: &str = "Live preview · Gnoblin cannot capture the screen yet";
-/// What the Save to row says while a plugin has no file chooser.
-pub const NO_CHOOSER: &str =
-    "Choosing a folder needs a file chooser that Gnoblin does not give a plugin yet";
+/// What the selector says at its top while the picture of the desktop could not be frozen: the QML's line (`CaptureTool.qml:454-455`)
+/// with the reason.
+pub fn live_preview(reason: &str) -> String {
+    if reason.is_empty() {
+        "Live preview".to_owned()
+    } else {
+        format!("Live preview · {reason}")
+    }
+}
+
+/// What the toolbar says when the preferences ask for the capture route this tool does not have.
+pub const NO_PORTAL: &str =
+    "The Desktop portal backend is not available: choose Automatic in the capture settings";
 
 /// The bar's height, which the shade leaves clear (`Theme.barHeight`).
 const BAR: f64 = 32.0;
@@ -51,6 +59,8 @@ pub trait Outside {
     fn panel(&self, open: bool);
     /// A capture was asked for.
     fn take(&self, request: &TakeRequest);
+    /// The capture's phase changed: the status as JSON, for the bar's recording indicator.
+    fn phase(&self, status: &str);
     /// A problem worth a log line.
     fn warn(&self, text: &str);
 }
@@ -117,6 +127,40 @@ struct Overlay {
     face: Shared<CaptureOverlayView>,
 }
 
+/// What the worker has said of the capture that is running or was last made.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Progress {
+    /// Seconds left before the capture.
+    pub countdown: u32,
+    /// When the recording began, in seconds since the epoch.
+    pub started: f64,
+    /// What a recording is of.
+    pub target: String,
+    /// The recorded region on the layout.
+    pub region: Option<Region>,
+    /// The file the last capture was saved as.
+    pub saved: String,
+    /// What the last capture said at its end.
+    pub message: String,
+}
+
+/// A request of the portal backend (`requestInteractive`, `requestDesktop`) and what became of it.
+#[derive(Clone, Debug)]
+struct RequestEntry {
+    id: String,
+    state: &'static str,
+    path: String,
+    message: String,
+    updated: Instant,
+}
+
+/// The toolbar's top left and the press that grabbed it.
+type Grab = ((f64, f64), (f64, f64));
+
+/// How long a finished request is kept, and how many besides the active one (`pruneRequests`).
+const REQUEST_KEPT: std::time::Duration = std::time::Duration::from_secs(600);
+const REQUESTS_KEPT: usize = 15;
+
 /// The tool: model, cards and files.
 pub struct Core {
     handle: Handle,
@@ -125,14 +169,34 @@ pub struct Core {
     caps: Box<dyn Fn() -> Caps>,
     windows: Box<dyn Fn() -> Vec<Window>>,
     outside: Box<dyn Outside>,
+    worker: Box<dyn Worker>,
+    /// The program that owns the clipboard for an image, for the worker's request.
+    clipboard: Option<String>,
     store: Option<Store>,
+    /// The running capture, and the pictures it was given.
+    job: RefCell<Option<Box<dyn Job>>>,
+    /// What the worker last said: the countdown, when the recording began and where, the file it saved.
+    progress: RefCell<Progress>,
+    /// The requests of the portal backend, and the one that runs.
+    requests: RefCell<Vec<RequestEntry>>,
+    active_request: RefCell<String>,
+    /// The kind and target the preferences had before a request made the tool a screenshot of a region or a screen.
+    restore: Cell<Option<(Kind, Target)>>,
+    /// The frozen pictures the selector shows.
+    frozen: RefCell<Frozen>,
+    /// The frozen pictures the running capture was given: they go when it ends.
+    held: RefCell<Frozen>,
+    /// Which request for the pictures is the latest: an older answer is dropped.
+    preparing: Cell<u64>,
     overlays: RefCell<Vec<Overlay>>,
+    /// The guide cards of a region that is being recorded, one over each output.
+    guides: RefCell<Vec<PopupId>>,
     bar: RefCell<Option<Bar>>,
     pages: RefCell<Pages>,
     /// Where a drag left the toolbar (`movedX`, `movedY`), kept while the plugin runs.
     moved: Cell<Option<(f64, f64)>>,
     /// The toolbar's top left and the press that grabbed it, while it is dragged.
-    grab: Cell<Option<((f64, f64), (f64, f64))>>,
+    grab: Cell<Option<Grab>>,
     /// Whether the toolbar is dimmed: a press is held on the region.
     dimmed: Cell<bool>,
     /// The time of the last frame the toolbar was given.
@@ -149,6 +213,7 @@ pub struct Core {
 
 impl Core {
     /// A tool over `tool`, drawn on cards of `handle`'s shell.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         handle: Handle,
         tool: Tool,
@@ -157,6 +222,8 @@ impl Core {
         caps: Box<dyn Fn() -> Caps>,
         windows: Box<dyn Fn() -> Vec<Window>>,
         outside: Box<dyn Outside>,
+        worker: Box<dyn Worker>,
+        clipboard: Option<String>,
     ) -> Rc<Self> {
         let now = Instant::now();
         let height = f64::from(capture_settings_height(&options_view(&tool)));
@@ -167,8 +234,19 @@ impl Core {
             caps,
             windows,
             outside,
+            worker,
+            clipboard,
             store,
+            job: RefCell::new(None),
+            progress: RefCell::new(Progress::default()),
+            requests: RefCell::new(Vec::new()),
+            active_request: RefCell::new(String::new()),
+            restore: Cell::new(None),
+            frozen: RefCell::new(Frozen::default()),
+            held: RefCell::new(Frozen::default()),
+            preparing: Cell::new(0),
             overlays: RefCell::new(Vec::new()),
+            guides: RefCell::new(Vec::new()),
             bar: RefCell::new(None),
             pages: RefCell::new(Pages {
                 settings: Tween::at(0.0, now),
@@ -256,21 +334,22 @@ impl Core {
         match press {
             Press::Open => self.open(),
             Press::Close => self.close(),
-            // There is no recording or countdown without a way to capture, so these are the tool's own phases and not reachable;
-            // the model still answers them as the QML does.
-            Press::Stop | Press::Cancel => self.tool.borrow_mut().close(),
+            // A recording is finished and saved, a countdown or a capture that is starting is cancelled: the worker is told the same.
+            Press::Stop | Press::Cancel => self.stop(None),
         }
     }
 
-    /// Opens the selector over every output with the toolbar on the first. Nothing happens when it is up.
+    /// Opens the selector over every output with the toolbar on the first, once the desktop's picture is frozen. Nothing happens when it
+    /// is up or the picture is being taken.
     pub fn open(self: &Rc<Self>) {
-        if self.is_open() {
+        if self.is_open() || self.tool.borrow().state() == State::Preparing {
             return;
         }
         let outputs = self.outputs_in_order();
         if outputs.is_empty() {
             self.outside
                 .warn("capture: there is no output to open the selector on");
+            self.finish_request("error", "", "There is no output to capture");
             return;
         }
         self.activations.set(self.activations.get() + 1);
@@ -288,11 +367,92 @@ impl Core {
                     })
                     .collect(),
             );
-            tool.capabilities.window_picker = true;
+            tool.begin_prepare();
+        }
+        let generation = self.preparing.get() + 1;
+        self.preparing.set(generation);
+        if self.tool.borrow().capabilities.ready {
+            self.request_preview(generation);
+        } else {
+            let core = Rc::downgrade(self);
+            self.worker.capabilities(Box::new(move |found| {
+                if let Some(core) = core.upgrade() {
+                    core.found(&found, Some(generation));
+                }
+            }));
+        }
+    }
+
+    /// Asks the worker what it can capture, for the toolbar's buttons.
+    pub fn refresh_capabilities(self: &Rc<Self>) {
+        let core = Rc::downgrade(self);
+        self.worker.capabilities(Box::new(move |found| {
+            if let Some(core) = core.upgrade() {
+                core.found(&found, None);
+            }
+        }));
+    }
+
+    /// The worker said what it can capture. With a `generation` the selector was waiting for it.
+    fn found(self: &Rc<Self>, found: &Found, generation: Option<u64>) {
+        {
+            let mut tool = self.tool.borrow_mut();
+            tool.capabilities = Capabilities {
+                ready: found.ready,
+                window: found.window,
+                window_picker: found.window,
+                audio: found.audio,
+            };
+        }
+        match generation {
+            Some(generation) if generation == self.preparing.get() => {
+                if found.ready {
+                    self.request_preview(generation);
+                } else {
+                    self.finish_open(Frozen {
+                        warning: found.reason.clone(),
+                        ..Frozen::default()
+                    });
+                }
+            }
+            _ => self.publish(),
+        }
+    }
+
+    fn request_preview(self: &Rc<Self>, generation: u64) {
+        let screens = self.tool.borrow().screens().to_vec();
+        let core = Rc::downgrade(self);
+        self.worker.preview(
+            &screens,
+            Box::new(move |frozen| {
+                let Some(core) = core.upgrade() else {
+                    remove(&frozen);
+                    return;
+                };
+                if generation != core.preparing.get()
+                    || core.tool.borrow().state() != State::Preparing
+                {
+                    // The selector was closed while the pictures were taken.
+                    remove(&frozen);
+                    return;
+                }
+                core.finish_open(frozen);
+            }),
+        );
+    }
+
+    /// The pictures are taken, or cannot be: the selector comes up over them, or over the live desktop with the reason.
+    fn finish_open(self: &Rc<Self>, frozen: Frozen) {
+        let outputs = self.outputs_in_order();
+        {
+            let mut tool = self.tool.borrow_mut();
             tool.open();
             tool.set_windows((self.windows)());
-            tool.set_message(NO_PREVIEW);
+            if frozen.token.is_empty() {
+                tool.set_message(live_preview(&frozen.warning));
+            }
         }
+        *self.frozen.borrow_mut() = frozen;
         let now = self.clock();
         {
             let mut pages = self.pages.borrow_mut();
@@ -311,8 +471,14 @@ impl Core {
 
     /// Closes the selector and the toolbar.
     pub fn close(&self) {
-        let was_open = self.tool.borrow().opened();
+        let was_open = self.tool.borrow().opened() || !self.overlays.borrow().is_empty();
+        // A picture that is still being taken is not wanted any more.
+        self.preparing.set(self.preparing.get() + 1);
         self.tool.borrow_mut().close();
+        remove(&std::mem::take(&mut *self.frozen.borrow_mut()));
+        if !self.tool.borrow().state().busy() {
+            self.finish_request("cancelled", "", "");
+        }
         for overlay in self.overlays.borrow_mut().drain(..) {
             self.handle.close_popup(overlay.card);
         }
@@ -547,6 +713,7 @@ impl Core {
                 top: 0.0,
                 message: String::new(),
                 handle: None,
+                picture: None,
             };
         };
         let active = tool.active() == index;
@@ -585,6 +752,12 @@ impl Core {
             top: self.bar_room(index),
             message: tool.message().to_owned(),
             handle: active.then(|| tool.hover_handle()).flatten(),
+            picture: self
+                .frozen
+                .borrow()
+                .images
+                .get(&screen.name)
+                .map(|(plain, _)| plain.clone()),
         }
     }
 
@@ -833,10 +1006,7 @@ impl Core {
                 advanced.aim(advanced.clock());
                 advanced.publish();
             }),
-            on_folder: EventHandler::new(move |()| {
-                folder.tool.borrow_mut().set_message(NO_CHOOSER);
-                folder.publish();
-            }),
+            on_folder: EventHandler::new(move |()| folder.choose_folder()),
             on_folder_reset: EventHandler::new(move |()| reset.set_option("directory", "")),
             on_drag: EventHandler::new(move |phase: CaptureDrag| drag.drag(phase)),
             on_tip: EventHandler::new(move |hover: Option<(AnchorRect, String)>| {
@@ -881,14 +1051,467 @@ impl Core {
 
     /// The shutter, or Return.
     pub fn take(self: &Rc<Self>) {
+        // The capture backend that goes through the desktop portal is not here: the preference is kept, and the shutter says so.
+        let portal = self.tool.borrow().options.backend == Backend::Portal;
+        if portal && self.tool.borrow().shutter_enabled() {
+            self.tool.borrow_mut().set_message(NO_PORTAL);
+            self.publish();
+            return;
+        }
         let request = self.tool.borrow_mut().take();
         match request {
             Some(request) => {
                 self.outside.take(&request);
+                self.launch(&request);
                 self.close();
+                self.phase();
             }
             None => self.publish(),
         }
+    }
+
+    /// Starts the worker on a capture. The frozen pictures go with it and are removed when it ends.
+    fn launch(self: &Rc<Self>, request: &TakeRequest) {
+        let held = std::mem::take(&mut *self.frozen.borrow_mut());
+        let body = self.request_json(request, &held);
+        *self.held.borrow_mut() = held;
+        *self.progress.borrow_mut() = Progress {
+            countdown: request.options.delay,
+            ..Progress::default()
+        };
+        let core = Rc::downgrade(self);
+        let heard = Box::new(move |event| {
+            if let Some(core) = core.upgrade() {
+                core.heard(event);
+            }
+        });
+        match self.worker.start(&body, heard) {
+            Ok(job) => *self.job.borrow_mut() = Some(job),
+            Err(message) => self.heard(Event::Error {
+                message,
+                partial: String::new(),
+            }),
+        }
+    }
+
+    /// What the worker is asked: the QML worker's `capture` record, with the outputs and the frozen pictures.
+    fn request_json(&self, request: &TakeRequest, frozen: &Frozen) -> String {
+        let mut options = request.options.clone();
+        let requested = !self.active_request.borrow().is_empty();
+        if requested {
+            // A request of the portal backend is a PNG of a region or a screen that goes nowhere but its file.
+            options.kind = Kind::Screenshot;
+            options.cursor = false;
+            options.copy = false;
+            options.delay = 0;
+            options.format = crate::options::Format::Png;
+        }
+        let o = &options;
+        let tool = self.tool.borrow();
+        let region = request
+            .region
+            .map(|r| serde_json::json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height}));
+        let images: serde_json::Map<String, serde_json::Value> = frozen
+            .images
+            .iter()
+            .map(|(name, (plain, cursor))| {
+                (
+                    name.clone(),
+                    serde_json::json!({"plain": plain, "cursor": cursor}),
+                )
+            })
+            .collect();
+        serde_json::json!({
+            "kind": o.kind.name(),
+            "target": o.target.name(),
+            "screen": request.screen,
+            "screens": tool.screens().iter().map(|s| serde_json::json!({
+                "name": s.name, "x": s.x, "y": s.y, "width": s.width, "height": s.height,
+            })).collect::<Vec<_>>(),
+            "region": region,
+            "window": request.window,
+            "frozen": (!frozen.token.is_empty()).then(|| serde_json::json!({"token": frozen.token, "images": images})),
+            "cursor": o.cursor,
+            "copy": o.copy,
+            "delay": o.delay,
+            "fps": o.fps,
+            "maxHeight": o.max_height,
+            "quality": o.quality.name(),
+            "audio": o.audio.name(),
+            "format": o.format.name(),
+            "directory": o.directory,
+            "encoder": o.encoder.name(),
+            "clipboard": self.clipboard,
+            "portal": requested,
+        })
+        .to_string()
+    }
+
+    /// What the worker said of the capture that runs.
+    pub fn heard(self: &Rc<Self>, event: Event) {
+        {
+            let mut tool = self.tool.borrow_mut();
+            let mut progress = self.progress.borrow_mut();
+            match &event {
+                Event::Countdown(seconds) => {
+                    tool.set_state(State::Countdown);
+                    progress.countdown = *seconds;
+                }
+                Event::Starting => tool.set_state(State::Starting),
+                Event::Recording {
+                    started,
+                    target,
+                    region,
+                } => {
+                    tool.set_state(State::Recording);
+                    progress.started = *started;
+                    progress.target.clone_from(target);
+                    progress.region = *region;
+                }
+                Event::Finalizing => tool.set_state(State::Finalizing),
+                Event::Saved {
+                    path, copied, kind, ..
+                } => {
+                    tool.set_state(State::Saved);
+                    progress.saved.clone_from(path);
+                    progress.message = format!(
+                        "{}{}",
+                        if kind == "recording" {
+                            "Recording saved"
+                        } else {
+                            "Screenshot saved"
+                        },
+                        if *copied {
+                            " · Copied to clipboard"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                Event::Error { message, partial } => {
+                    tool.set_state(State::Error);
+                    progress.message.clone_from(message);
+                    if !partial.is_empty() {
+                        progress.saved.clone_from(partial);
+                    }
+                }
+                Event::Cancelled => {
+                    if tool.state() != State::Preparing {
+                        tool.set_state(State::Idle);
+                    }
+                }
+            }
+        }
+        match &event {
+            Event::Recording {
+                target,
+                region: Some(region),
+                ..
+            } if target == "region" => self.open_guides(*region),
+            Event::Finalizing | Event::Saved { .. } | Event::Error { .. } | Event::Cancelled => {
+                self.close_guides();
+            }
+            _ => {}
+        }
+        match &event {
+            Event::Saved { path, .. } => self.finish_request("saved", path, ""),
+            Event::Error { message, .. } => self.finish_request("error", "", message),
+            Event::Cancelled => self.finish_request("cancelled", "", ""),
+            _ => {}
+        }
+        if event.is_last() {
+            self.job.borrow_mut().take();
+            remove(&std::mem::take(&mut *self.held.borrow_mut()));
+        }
+        self.phase();
+    }
+
+    /// The guide of a recorded region: a thin shade over every output that leaves the bar clear, and an outline and markers round the
+    /// region (`RecordingRegion.qml`). It takes no input and the recording does not have it in its picture.
+    fn open_guides(&self, region: Region) {
+        self.close_guides();
+        let flat = !(self.caps)().program;
+        let mut guides = Vec::new();
+        for output in self.outputs_in_order() {
+            let rect = Rect::new(output.x, output.y, output.width, output.height);
+            let mut spec = PopupSpec::new("bingux-capture-guide", rect, (rect.width, rect.height));
+            spec.rect = Some(rect);
+            spec.free = true;
+            spec.keyboard = false;
+            spec.grab = false;
+            spec.close_on_escape = false;
+            spec.input = false;
+            let (left, top) = (region.x - output.x, region.y - output.y);
+            let (right, bottom) = (left + region.width, top + region.height);
+            let (left, top) = (left.clamp(0.0, output.width), top.clamp(0.0, output.height));
+            let (right, bottom) = (
+                right.clamp(left, output.width),
+                bottom.clamp(top, output.height),
+            );
+            let view = CaptureGuideView {
+                size: (output.width as f32, output.height as f32),
+                region: CaptureRect::new(
+                    left as f32,
+                    top as f32,
+                    (right - left) as f32,
+                    (bottom - top) as f32,
+                ),
+            };
+            let mut root = EmbedContent::new(
+                move || {
+                    let guide = capture_guide(view.clone());
+                    if flat {
+                        flat_desktop_scope(guide).into_element()
+                    } else {
+                        desktop_scope(guide).into_element()
+                    }
+                },
+                (output.width as f32, output.height as f32),
+                output.scale,
+                self.appearance(),
+            );
+            root.follow_look(|_, _| bingux_shell_host::Look::default());
+            spec.look = root.look(&(self.caps)());
+            guides.push(
+                self.handle
+                    .open_popup(spec, Box::new(PlainContent { inner: root })),
+            );
+        }
+        *self.guides.borrow_mut() = guides;
+    }
+
+    fn close_guides(&self) {
+        for guide in self.guides.borrow_mut().drain(..) {
+            self.handle.close_popup(guide);
+        }
+    }
+
+    /// Tells the bar where the capture is.
+    fn phase(self: &Rc<Self>) {
+        self.outside.phase(&self.status());
+        if self.tool.borrow().opened() {
+            self.publish();
+        }
+    }
+
+    /// Stops what is running: a recording is finished and saved, anything before it is cancelled. `hovered_at` is when the pointer
+    /// came onto the control that stopped it, in milliseconds since the epoch, so the end of the recording that is the stop can be cut.
+    pub fn stop(&self, hovered_at: Option<f64>) {
+        if let Some(job) = self.job.borrow().as_ref() {
+            job.stop(hovered_at);
+        }
+    }
+
+    fn busy(&self) -> bool {
+        let tool = self.tool.borrow();
+        tool.state().busy() || tool.opened() || tool.state() == State::Preparing
+    }
+
+    fn prune_requests(&self) {
+        let mut requests = self.requests.borrow_mut();
+        let active = self.active_request.borrow().clone();
+        let now = Instant::now();
+        let mut finished: Vec<RequestEntry> = requests
+            .iter()
+            .filter(|entry| entry.id != active && now.duration_since(entry.updated) <= REQUEST_KEPT)
+            .cloned()
+            .collect();
+        finished.sort_by_key(|entry| std::cmp::Reverse(entry.updated));
+        finished.truncate(REQUESTS_KEPT);
+        requests
+            .retain(|entry| entry.id == active || finished.iter().any(|kept| kept.id == entry.id));
+    }
+
+    /// Why a request ID cannot be used, or nothing (`requestIdError`).
+    fn request_id_error(&self, id: &str) -> Option<&'static str> {
+        let valid = (1..=64).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        if !valid {
+            return Some("Invalid request ID");
+        }
+        self.prune_requests();
+        self.requests
+            .borrow()
+            .iter()
+            .any(|entry| entry.id == id)
+            .then_some("Request ID already used")
+    }
+
+    fn remember_request(&self, id: &str, state: &'static str, path: &str, message: &str) {
+        {
+            let mut requests = self.requests.borrow_mut();
+            requests.retain(|entry| entry.id != id);
+            requests.push(RequestEntry {
+                id: id.to_owned(),
+                state,
+                path: path.to_owned(),
+                message: message.to_owned(),
+                updated: Instant::now(),
+            });
+        }
+        self.prune_requests();
+    }
+
+    /// The active request ends with `state`, and the tool is as the preferences have it again (`finishRequest`).
+    fn finish_request(&self, state: &'static str, path: &str, message: &str) {
+        let id = std::mem::take(&mut *self.active_request.borrow_mut());
+        if id.is_empty() {
+            return;
+        }
+        if let Some((kind, target)) = self.restore.take() {
+            let mut tool = self.tool.borrow_mut();
+            tool.options.kind = kind;
+            tool.options.target = target;
+        }
+        self.remember_request(&id, state, path, message);
+    }
+
+    fn answer(error: Option<&str>) -> String {
+        match error {
+            None => serde_json::json!({"ok": true}),
+            Some(error) => serde_json::json!({"ok": false, "error": error}),
+        }
+        .to_string()
+    }
+
+    /// `requestInteractive`: the selector opens as a screenshot of a region or a screen, and what is taken is a PNG for the caller.
+    pub fn request_interactive(self: &Rc<Self>, id: &str) -> String {
+        if let Some(error) = self.request_id_error(id) {
+            return Self::answer(Some(error));
+        }
+        if self.busy() {
+            return Self::answer(Some("A capture is already in progress"));
+        }
+        *self.active_request.borrow_mut() = id.to_owned();
+        self.remember_request(id, "pending", "", "");
+        {
+            let mut tool = self.tool.borrow_mut();
+            self.restore
+                .set(Some((tool.options.kind, tool.options.target)));
+            tool.options.kind = Kind::Screenshot;
+            if tool.options.target == Target::Window {
+                tool.options.target = Target::Region;
+            }
+        }
+        self.open();
+        Self::answer(None)
+    }
+
+    /// `requestDesktop`: every output as one picture, with no selector.
+    pub fn request_desktop(self: &Rc<Self>, id: &str) -> String {
+        if let Some(error) = self.request_id_error(id) {
+            return Self::answer(Some(error));
+        }
+        if self.busy() {
+            return Self::answer(Some("A capture is already in progress"));
+        }
+        *self.active_request.borrow_mut() = id.to_owned();
+        self.remember_request(id, "pending", "", "");
+        let body = serde_json::json!({
+            "kind": "screenshot",
+            "target": "screen",
+            "screen": "",
+            "screens": self.outputs_in_order().iter().map(|o| serde_json::json!({
+                "name": o.connector, "x": o.x, "y": o.y, "width": o.width, "height": o.height,
+            })).collect::<Vec<_>>(),
+            "cursor": false,
+            "copy": false,
+            "delay": 0,
+            "format": "png",
+            "portal": true,
+        })
+        .to_string();
+        self.tool.borrow_mut().set_state(State::Starting);
+        *self.progress.borrow_mut() = Progress::default();
+        let core = Rc::downgrade(self);
+        let heard = Box::new(move |event| {
+            if let Some(core) = core.upgrade() {
+                core.heard(event);
+            }
+        });
+        match self.worker.start(&body, heard) {
+            Ok(job) => *self.job.borrow_mut() = Some(job),
+            Err(message) => self.heard(Event::Error {
+                message,
+                partial: String::new(),
+            }),
+        }
+        self.phase();
+        Self::answer(None)
+    }
+
+    /// `requestResult`.
+    pub fn request_result(&self, id: &str) -> String {
+        self.prune_requests();
+        let requests = self.requests.borrow();
+        let entry = requests.iter().find(|entry| entry.id == id);
+        serde_json::json!({
+            "id": id,
+            "state": entry.map_or("unknown", |entry| entry.state),
+            "path": entry.map_or("", |entry| entry.path.as_str()),
+            "message": entry.map_or("", |entry| entry.message.as_str()),
+        })
+        .to_string()
+    }
+
+    /// `cancelRequest`.
+    pub fn request_cancel(self: &Rc<Self>, id: &str) -> String {
+        if id.is_empty() || *self.active_request.borrow() != id {
+            return Self::answer(Some("Request is not pending"));
+        }
+        if self.tool.borrow().state().busy() {
+            self.stop(None);
+        } else {
+            self.close();
+        }
+        Self::answer(None)
+    }
+
+    /// The `take` of the QML's IPC: the shutter, on a selector that is up and ready.
+    pub fn press_shutter(self: &Rc<Self>) -> String {
+        let (opened, ready, busy, window, picker, chosen) = {
+            let tool = self.tool.borrow();
+            (
+                tool.opened(),
+                tool.capabilities.ready,
+                tool.state().busy(),
+                tool.capabilities.window,
+                tool.direct_window_picker(),
+                tool.selected_window().is_some(),
+            )
+        };
+        let target_window = self.tool.borrow().options.target == Target::Window;
+        if !opened || !ready || busy {
+            return Self::answer(Some("Open the capture selector before taking a capture"));
+        }
+        if target_window && !window {
+            return Self::answer(Some("Window capture is unavailable"));
+        }
+        if target_window && picker && !chosen {
+            return Self::answer(Some("Select a window first"));
+        }
+        self.take();
+        Self::answer(None)
+    }
+
+    /// Asks the file chooser for the folder captures are saved in.
+    pub fn choose_folder(self: &Rc<Self>) {
+        let core = Rc::downgrade(self);
+        self.worker.choose_folder(Box::new(move |result| {
+            let Some(core) = core.upgrade() else {
+                return;
+            };
+            match result {
+                Ok(Some(path)) => core.set_option("directory", &path),
+                Ok(None) => {}
+                Err(message) => {
+                    core.tool.borrow_mut().set_message(message);
+                    core.publish();
+                }
+            }
+        }));
     }
 
     /// The toolbar's background was pressed, dragged or let go.
@@ -1009,6 +1632,13 @@ impl Core {
             "window": tool.selected_window().map(|w| w.id),
             "toolbar": card.map(|r| serde_json::json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height})),
             "activations": self.activations.get(),
+            "countdown": self.progress.borrow().countdown,
+            "started": self.progress.borrow().started,
+            "recording": self.progress.borrow().target,
+            "recordingRegion": self.progress.borrow().region.map(|r| serde_json::json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height})),
+            "saved": self.progress.borrow().saved,
+            "result": self.progress.borrow().message,
+            "picture": !self.frozen.borrow().token.is_empty(),
         })
         .to_string()
     }
@@ -1074,6 +1704,13 @@ impl Core {
     /// Asks the shell for a turn when a face changed outside a pointer or a key.
     pub fn set_waker(&self, waker: Waker) {
         *self.waker.borrow_mut() = Some(waker);
+    }
+}
+
+/// Removes the files of frozen pictures.
+fn remove(frozen: &Frozen) {
+    for file in frozen.files() {
+        let _ = std::fs::remove_file(file);
     }
 }
 

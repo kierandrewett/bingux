@@ -309,6 +309,19 @@ impl Tool {
         shortcut(self.state, self.opened())
     }
 
+    /// The shortcut was pressed to open the selector and the frozen pictures are being taken (`open`, `state = "preparing"`).
+    pub fn begin_prepare(&mut self) {
+        self.message.clear();
+        self.selected = None;
+        self.windows.clear();
+        self.state = State::Preparing;
+    }
+
+    /// The tool's phase, as the worker's events move it (`handle`).
+    pub fn set_state(&mut self, state: State) {
+        self.state = state;
+    }
+
     /// Opens the selector on the first output (`open`, past the part that stops, cancels or closes): the window list and the choice
     /// of a window are cleared, and the region goes back to its first place when it was never set.
     pub fn open(&mut self) {
@@ -357,9 +370,8 @@ impl Tool {
         }
     }
 
-    /// The shutter or Return (`take`): what to capture, when a capture can be made now. It is `None` while the recorder is not ready
-    /// (which is always, until Gnoblin has a way to read an output's pixels), a capture is under way, the settings page is up or a
-    /// press is held on the region.
+    /// The shutter or Return (`take`): what to capture, when a capture can be made now. It is `None` while the recorder is not ready,
+    /// a capture is under way, the settings page is up or a press is held on the region.
     pub fn take(&mut self) -> Option<TakeRequest> {
         if !(self.shutter_enabled() && self.panel == Panel::Toolbar && !self.dragging()) {
             return None;
@@ -379,7 +391,7 @@ impl Tool {
             window: self.selected,
         };
         self.panel = Panel::Closed;
-        self.state = State::Starting;
+        self.state = State::Countdown;
         Some(request)
     }
 
@@ -751,12 +763,12 @@ mod tests {
     }
 
     #[test]
-    fn nothing_can_be_taken_while_gnoblin_has_no_way_to_capture() {
+    fn nothing_can_be_taken_until_the_worker_says_it_can_capture() {
         let mut tool = tool();
         assert!(!tool.shutter_enabled());
         assert!(
             tool.window_enabled(),
-            "the window target can be chosen until the recorder says it cannot"
+            "the window target can be chosen until the worker says it cannot"
         );
         assert_eq!(tool.take(), None);
         tool.capabilities.ready = true;
@@ -790,8 +802,31 @@ mod tests {
             Some(Region::new(2020.0, 100.0, 200.0, 150.0))
         );
         assert!(!tool.opened());
-        assert_eq!(tool.state(), State::Starting);
+        assert_eq!(tool.state(), State::Countdown);
         assert_eq!(tool.take(), None, "nothing is taken twice");
+    }
+
+    #[test]
+    fn preparing_clears_the_last_choice_and_closing_it_goes_idle() {
+        let mut tool = tool();
+        tool.set_message("old");
+        tool.close();
+        tool.begin_prepare();
+        assert_eq!(tool.state(), State::Preparing);
+        assert_eq!(tool.message(), "");
+        assert!(
+            !tool.opened(),
+            "the selector is not up while the pictures are taken"
+        );
+        tool.close();
+        assert_eq!(tool.state(), State::Idle);
+        tool.set_state(State::Saved);
+        tool.close();
+        assert_eq!(
+            tool.state(),
+            State::Saved,
+            "a finished capture is not undone by closing"
+        );
     }
 
     #[test]
