@@ -36,7 +36,6 @@ ENTRIES = {
     "popouts": "PopoutsShell.qml",
     "search": "SearchShell.qml",
     "switcher": "SwitcherShell.qml",
-    "capture": "CaptureShell.qml",
     "bsm-greeter": "BsmGreeterShell.qml",
 }
 SKIP_DIRS = {"__pycache__", ".ruff_cache", ".qmlls.ini"}

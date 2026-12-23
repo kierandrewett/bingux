@@ -2,8 +2,8 @@
 import QtQuick
 import Quickshell
 
-// Search, the window switcher, capture and the emoji picker share one process.
-// Four separate Quickshell processes each paid for Qt start-up, a GL context and
+// Search and the window switcher share one process.
+// Separate Quickshell processes each paid for Qt start-up, a GL context and
 // their own copy of the shared singletons while the bar and dock were still
 // loading. The popouts wait for the desktop shell to map its dock so they never
 // compete with it, and still start on their own if the shell never reports in.
@@ -34,13 +34,6 @@ ShellRoot {
     LazyLoader {
         active: root.desktopReady
         SwitcherHost {}
-    }
-    LazyLoader {
-        active: root.desktopReady
-        CaptureHost {}
-    }
-    LazyLoader {
-        active: root.desktopReady
     }
     LazyLoader {
         active: root.desktopReady

@@ -6,7 +6,6 @@ import Quickshell.Io
 ShellRoot {
     NotificationState { id: notifications }
     NotificationSurface { id: notificationSurface; state: notifications }
-    CaptureTool { id: capture; screen: Quickshell.screens[0] }
     Timer {
         id: finish
         interval: 200
@@ -119,17 +118,10 @@ ShellRoot {
                 })
             });
             tryVerify(() => !dock.launchFailures.timeout, 1000);
-            report.setText("FAIL: capture error notification\n");
-            capture.handle({event: "error", message: "The recording worker stopped unexpectedly.", partial: "/tmp/preserved-recording.mp4"});
-            capture.handle({event: "error", message: "The recording worker stopped unexpectedly.", partial: "/tmp/preserved-recording.mp4"});
-            tryVerify(() => notifications.allEntries.some(entry => entry.summary === "Capture failed"), 5000);
-            const captureErrors = notifications.allEntries.filter(entry => entry.summary === "Capture failed");
-            compare(captureErrors.length, 1, "Replayed error is not notified twice");
-            verify(captureErrors[0].body.includes("/tmp/preserved-recording.mp4"));
             report.setText("FAIL: retry action\n");
             // Retry dispatch itself is unit-tested without launching into the
             // real host user manager from this isolated notification session.
-            report.setText("FAILURES 0\nNormal notifications: missing entry, Retry button, capture error and partial path, deduplication, grey icon, late recovery, timeout and concurrent launches verified\n");
+            report.setText("FAILURES 0\nNormal notifications: missing entry, Retry button, deduplication, grey icon, late recovery, timeout and concurrent launches verified\n");
             finish.start();
         }
     }

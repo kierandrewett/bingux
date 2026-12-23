@@ -15,7 +15,7 @@ already existed. `scripts/ui-lint.py` fails on any name the shell asks for that 
 | `accessories-text-editor` | new Bingux source (`Notepad` fill)                                                                                    | `DesktopLayout.js`, `TerminalSidebar.qml`                                   |
 | `action-unavailable`      | new Bingux source (`Prohibit` bold)                                                                                   | `OsdCard.qml`                                                               |
 | `dialog-question`         | callers use `help-browser` (circled `?`, already Bingux)                                                              | `SearchResult.qml` and `searchd`'s quick chat result (chat results)         |
-| `document-open-recent`    | new Bingux source (`ClockCounterClockwise` bold)                                                                      | `EmojiPicker.qml`                                                           |
+| `document-open-recent`    | new Bingux source (`ClockCounterClockwise` bold)                                                                      | the emoji plugin (`shell/plugins/emoji`; `EmojiPicker.qml` before it)       |
 | `document-save`           | new Bingux source (`FloppyDisk` bold)                                                                                 | `RecordingIndicator.qml`, `NotificationStack.qml` (save action)             |
 | `document-save-as`        | callers use `document-save`                                                                                           | `NotificationStack.qml`                                                     |
 

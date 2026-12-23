@@ -24,9 +24,6 @@ Scope {
             session.command("search", {
                 action: "close"
             });
-            session.command("capture", {
-                action: "close"
-            });
         }
         activeStreams: session.states.desktop?.activeStreams || []
         notifications: {
