@@ -275,19 +275,17 @@ check-static:
 	python3 tests/qmldir-complete.py
 	node --test tests/bsm-session.test.mjs tests/bsm-readiness.test.mjs tests/desktop-layout.test.mjs tests/control-layout.test.mjs
 
-# The login greeter and the bsm greeter (against the fake bsm control server),
-# driven in headless Sway with the built bingux-shell. Needs sway and grim; the
-# bsm greeter imports the Bingux.Wayland plugin from the build. shell-archive.py
-# installs the build into a scratch prefix and runs the production greeters from
-# the packed archive. The lock screen is a Rust program with its own session
+# The login greeter (QML, driven with the built bingux-shell) and the bsm greeter
+# (`bingux-bsm-greeter`, against the fake bsm control server), in headless Sway. Needs sway,
+# grim and wtype. shell-archive.py installs the build into a scratch prefix and runs the
+# production greeters from the packed archive. The lock screen is a Rust program with its own session
 # suite, tests/desktop/lock-session.sh.
 SHELL_BIN = $(abspath $(BUILD_DIR))/bingux-shell/quickshell/src/bingux-shell
 check-session: native daemons shell
 	mkdir -p $(BUILD_DIR)/qml/Bingux/Wayland
 	cp $(BUILD_DIR)/wayland-sync/libbinguxwaylandsync.so native/wayland-sync/qmldir $(BUILD_DIR)/qml/Bingux/Wayland/
 	QS_TEST_BIN=$(SHELL_BIN) BINGUX_SESSION_BIN=$(CARGO_TARGET)/release/bingux-session python3 tests/greeter-ui.py
-	QS_TEST_BIN=$(SHELL_BIN) python3 tests/bsm-greeter-client.test.py
-	QS_TEST_BIN=$(SHELL_BIN) QML_IMPORT_PATH=$(abspath $(BUILD_DIR))/qml python3 tests/bsm-greeter-ui.py
+	BINGUX_BSM_GREETER_BIN=$(CARGO_TARGET)/release/bingux-bsm-greeter python3 tests/bsm-greeter-session.py
 	QS_TEST_BIN=$(SHELL_BIN) python3 tests/identify.py
 	QS_TEST_BIN=$(SHELL_BIN) python3 tests/pad-help.py
 	QS_TEST_BIN=$(SHELL_BIN) python3 tests/bsm-shell-integration.py

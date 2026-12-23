@@ -1,9 +1,9 @@
 # Surface: greeter
 
 The bsm greeter: what the session manager shows at boot, after logout, while a session starts and while a session is locked.
-It is the login screen and the lock screen in one. It ports `BsmGreeterShell.qml` and `BsmGreeterScreen.qml` with the pieces
-they use (`AuthScreen`, `AuthCard`, `AuthButton`, `AuthProgress`, `AccountPicker`, `BsmPowerMenu`, `BsmNetworkIndicator`,
-`BackgroundView`) and the control client (`BsmAuthClient`, `BsmGreeterModel`).
+It is the login screen and the lock screen in one. It is the port of the Quickshell greeter (`BsmGreeterShell.qml`,
+`BsmGreeterScreen.qml` and the `auth/` pieces it used), which is gone from the tree: the file and line numbers cited below are
+those of the QML at the last commit that had it (`git log --diff-filter=D -- shell/bingux/BsmGreeterShell.qml`).
 
 The greeter that greetd starts on an image without bsm is a separate surface and is not covered here.
 
@@ -68,4 +68,4 @@ duration is 0 and the spinner does not turn.
 - `tests/bsm-greeter-session.py` runs the program in a headless sway against `tests/bsm-fake-control.py` with a virtual
   pointer and keyboard: sign-in, wrong password, faillock text, busy, account switch, power menu, a refused power request,
   unlocking the locked screen, reconnect, "no selection", a second output, reduced motion and scale 2.
-- `tests/bsm-greeter-progress.test.py` keeps the stage table equal to `ProgressModel.js` and `bsm/proto`.
+- `tests/bsm-greeter-progress.test.py` keeps the progress block to `bsm/proto`'s stage table.

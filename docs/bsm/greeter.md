@@ -7,8 +7,7 @@ the login screen and the lock screen in one, and it is not Gnoblin: it runs as
 the restricted `bingux-greeter` account, connects to bsm's greeter socket as a
 layer-shell client (`bingux_ui::layer_surface`) and talks to bsm over the control socket. It never loads
 anything a user supplied. The surface is specified in
-[`design/surfaces/greeter.md`](../../design/surfaces/greeter.md); the Quickshell
-files described below the "Shared components" heading are the implementation it replaces.
+[`design/surfaces/greeter.md`](../../design/surfaces/greeter.md).
 
 bsm owns everything outside the greeter's own pixels. When a new session is
 ready, bsm fades it in over the greeter. When a locked session is unlocked,
@@ -169,27 +168,14 @@ screen, `switch` for any other account on the locked screen or for an account
 that already has a session, and `login` otherwise. An account that is
 `starting` or `unavailable` gets no conversation.
 
-## Shared components
+## Components
 
-The greeter draws with these components in `shell/bingux/auth/`. The standalone lock screen draws
-the same design with the `bingux-ui` session components (`bingux_ui::desktop::session_screen` and its parts):
-
-| Component        | What it is                                                                      |
-| ---------------- | ------------------------------------------------------------------------------- |
-| `AuthScreen`     | The layout: wallpaper, clock, account card, corners and the slots a host fills. |
-| `AuthCard`       | Picture, name, status line, response field and retry link.                      |
-| `AuthClock`      | Date and time in the account's clock format; the 12-hour clock shows AM or PM.  |
-| `BackgroundView` | Wallpaper with a cross-fade between accounts and a tint when there is none.     |
-| `UserAvatar`     | The round picture, or a monogram.                                               |
-| `AccountPicker`  | The account list with session states and slide-up reveal.                       |
-| `AuthProgress`   | Startup progress and the failure actions.                                       |
-| `AuthTheme`      | The whitelisted appearance: scheme, accent, clock format and reduced motion.    |
-
-`shell/bingux/greeter/` holds what only the greeter has: `BsmGreeterModel`, `BsmAuthClient`, `BsmGreeterScreen`,
-`BsmPowerMenu` and `BsmNetworkIndicator`. The entry file is
-`shell/bingux/BsmGreeterShell.qml`, at the shell root rather than in
-`greeter/`, because Quickshell resolves imports only inside the folder of its
-entry file.
+The greeter draws with `bingux_ui::desktop` components. The lock screen is built from the same session components
+(`session_screen`, `session_card`, `session_field`, `session_clock`, `session_avatar`, `session_link`, `session_scrim`), and the
+greeter adds `greeter_screen`, `account_sheet` (the account list), `power_panel`, `session_progress` (startup progress and the
+failure actions), `session_button`, `session_network_pill` and `session_gesture` (the swipe and the handle of the locked screen).
+`shell/greeter/src/` holds what only the greeter has: `machine.rs` (the conversation with bsm), `model.rs` (what it knows),
+`link.rs` (the control socket), `progress.rs`, `network.rs` and `app.rs` (the view and the state file).
 
 Not changed on purpose: one latent fault of the old lock screen is fixed on
 the way. With a 12 hour clock it showed `15:45` because Qt's `h` field is a
@@ -235,63 +221,39 @@ screen of Alex's session, `--no-pictures` shows the opt-out look and
   headless Sway with a virtual pointer and keyboard and saves a screenshot of
   every scenario: sign-in, wrong password, faillock text, busy, account switch,
   power menu, refused power request, locked-screen unlock, reconnect, no
-  selection, a second output, reduced motion and scale 2.
-- `tests/bsm-greeter-ui.py` runs the greeter against the fake server in
-  headless Sway and saves a screenshot of every state (login, rejected
-  password, account list, appearance change, one-time code, progress at several
-  confirmed milestones, failure and retry, power menu, locked unlock, switch
-  and sign-in) to `build/bsm-greeter-shots`. It checks what the greeter sent,
-  that the bar's width follows the model, and that no secret reaches the
-  greeter's output or the server's log. `BSM_GREETER_RENDER=gpu` renders blur
-  and motion, as in the screenshots above.
-- `tests/bsm-greeter-client.test.py` feeds the client stale, hostile and
-  malformed messages without a socket.
-
-* `tests/bsm-greeter-progress.test.py` keeps the greeter's progress arithmetic
-  equal to `bsm-proto`'s.
-* `tests/shell-archive.py` also runs the installed wrapper from a staged
+  selection, a second output, reduced motion and scale 2. It checks what the
+  greeter sent, what it drew, and that no secret reaches its output or the
+  server's log. It needs sway, grim and wtype; the box that ran it has no GPU,
+  so sway draws with pixman and the greeter with its software look
+  (`BSM_GREETER_RENDER=gpu` asks for the glass look, with blur and motion).
+- `tests/bsm-greeter-progress.test.py` keeps the greeter's progress block to
+  `bsm-proto`'s stage table.
+- `tests/shell-archive.py` also runs the installed wrapper from a staged
   install.
 
-### What has run in the real VM
+### The real VM
 
-`tests/bsm-greeter-vm.py` boots the live ISO with bsm and two displays, puts
-the current `shell/bingux` QML into the guest (a rebuilt `bingux-shell.sxa`,
-nothing else changes), and drives the real greeter with real input only: QEMU
-key events and the absolute USB tablet. It does not use `bsmctl select-user`
-to move the greeter. These checks pass (last run: all 22), with the screenshots
-in `distro/out/bsm-test/greeter-real/`:
+`tests/bsm-greeter-vm.py` boots the live ISO with bsm and two displays, puts the current `bingux-bsm-greeter` into the guest
+(nothing else changes), and drives the real greeter with real input only: QEMU key events and the absolute USB tablet. It does
+not use `bsmctl select-user` to move the greeter. It checks, with screenshots in `distro/out/bsm-test/greeter-real/`:
 
-- the Switch user button opens the account list on the login screen, which
-  shows both accounts as `Not signed in`;
-- choosing the other account changes the avatar, name and tint, starts a
-  conversation for it, and reveals nothing (no foreground session);
-- signing in as the first account with the keyboard (real PAM, real hosted
-  session) and the reveal;
-- after `bsmctl lock`: the unlock form of the owner with the `Switch user`
-  handle; clicking the handle opens the list with the owner as `Running,
-locked` and the other account as `Not signed in`; a swipe up from the bottom
-  edge opens it too; dragging its handle down closes it; choosing the other
-  account changes the screen and reveals nothing.
+- the Switch user button opens the account list on the login screen, which shows both accounts as `Not signed in`;
+- choosing the other account changes the avatar, name and tint, starts a conversation for it, and reveals nothing (no
+  foreground session);
+- signing in as the first account with the keyboard (real PAM, real hosted session) and the reveal;
+- after `bsmctl lock`: the unlock form of the owner with the `Switch user` handle; clicking the handle opens the list with the
+  owner as `Running, locked` and the other account as `Not signed in`; a swipe up from the bottom edge opens it too; dragging
+  its handle down closes it; choosing the other account changes the screen and reveals nothing.
 
-Two real-system faults were found this way and are fixed. bsm keeps an
-operation in `authorising` for as long as a sign-in conversation waits for its
-password, and the greeter read that as a running fade, so it hid Switch user
-and the locked handle; and a `DragHandler`'s translation is already zero when
-it deactivates, so the swipe and the close-drag never fired. The fake server now
-opens that operation on `begin_auth` and runs a lock fade (`{"cmd": "lock"}`),
-`tests/bsm-greeter-ui.py` asserts the button is offered in both, and the
-greeter writes its non-secret state to
-`$XDG_RUNTIME_DIR/bsm-greeter-state.json` (booleans, ids and phases, never a
+All 22 of its checks passed with the Quickshell greeter that `bingux-bsm-greeter` replaced. It has not run with the bingux-ui
+greeter yet: the checks above ran there in headless Sway (`tests/bsm-greeter-session.py`), against the fake server, not in the
+VM. The greeter writes its non-secret state to `$XDG_RUNTIME_DIR/bsm-greeter-state.json` (booleans, ids and phases, never a
 name, prompt or answer) so a harness can see why a control is shown or hidden.
 
-The VM shows the same wallpaper tint for both accounts: bsm only has a
-published wallpaper for accounts that have signed in and exported one, and
-neither test account had.
+The VM shows the same wallpaper tint for both accounts: bsm only has a published wallpaper for accounts that have signed in and
+exported one, and neither test account had.
 
 ### Not covered
 
-Touch input has not been driven anywhere. In headless Sway
-(`tests/bsm-greeter-ui.py`) there is no pointer at all, so only the keyboard
-paths are exercised there; clicks and swipes have run only in the VM, with a
-tablet pointer. The VM runs use the greeter's software-rendered look
-(`BINGUX_SOFTWARE_RENDERING` is not set there; Qt picked the renderer).
+Touch input has not been driven anywhere, and the glass look (`BSM_GREETER_RENDER=gpu`) has not run on a GPU: the box that ran
+the session test has none, so sway used pixman and the greeter its software look.
