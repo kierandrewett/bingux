@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 BAR = 32
@@ -121,7 +121,6 @@ def start(
             *((native_plugin("wallpaper", stack.shell_plugin("bingux-shell-wallpaper")),) if wallpaper else ()),
             native_plugin("search", library, bar_height=BAR, dock_clearance=DOCK),
         ),
-        blocks=(Block("overview", switch=False),),
     )
     session = Session(
         stack,

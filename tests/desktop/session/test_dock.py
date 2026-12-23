@@ -113,7 +113,6 @@ def start(request, plugin_stack, artifact_root, dock_binary):
                 plugins.insert(0, native_plugin("bingux-notifications", binary))
             else:
                 plugins.append(native_plugin("bingux-notifications", binary))
-            blocks = (*blocks, Block("notification-toasts", switch=False))
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins), blocks=blocks)
         files: dict[str, bytes | str] = {f".local/share/applications/{app}.desktop": desktop_entry(app) for app in apps}
         files[".config/bingux/bingux.toml"] = text if text is not None else preferences()

@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 COLOURS = {"red": (230, 30, 30), "green": (30, 200, 60), "blue": (40, 70, 235)}
@@ -47,12 +47,7 @@ def start(stack: Stack, out: Path, renderer: str, scale: float, name: str, schem
     assert plugin is not None, "build the switcher and set BINGUX_SHELL_TARGET"
     config = SessionConfig(
         renderer=renderer,
-        plugins=(
-            Block("window-switcher", switch=False),
-            Block("window-menu", switch=False),
-            Block("alerts", switch=False),
-            native_plugin("switcher", plugin),
-        ),
+        plugins=(native_plugin("switcher", plugin),),
     )
     session = Session(
         stack,

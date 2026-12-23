@@ -329,17 +329,78 @@ fn runnable_wait() -> Duration {
         .map_or(Duration::ZERO, Duration::from_nanos)
 }
 
+/// What the kernel counts of the calling thread that tells a sleep from time the machine took: how often it gave up its CPU of its
+/// own accord (a lock, a read, a futex: the code waited for something), how often it was taken off one, and the page faults that
+/// went to disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Counts {
+    voluntary_switches: u64,
+    forced_switches: u64,
+    major_faults: u64,
+}
+
+impl Counts {
+    /// The counts of the calling thread now: `voluntary_ctxt_switches` and `nonvoluntary_ctxt_switches` of its `status`, and the
+    /// `majflt` of its `stat`. Zero where the files cannot be read.
+    fn now() -> Self {
+        let field = |text: &str, name: &str| {
+            text.lines()
+                .find_map(|line| {
+                    line.strip_prefix(name)?
+                        .trim_start_matches(':')
+                        .trim()
+                        .parse::<u64>()
+                        .ok()
+                })
+                .unwrap_or(0)
+        };
+        let status = std::fs::read_to_string("/proc/thread-self/status").unwrap_or_default();
+        Self {
+            voluntary_switches: field(&status, "voluntary_ctxt_switches"),
+            forced_switches: field(&status, "nonvoluntary_ctxt_switches"),
+            major_faults: std::fs::read_to_string("/proc/thread-self/stat")
+                .ok()
+                .as_deref()
+                .and_then(major_faults_of)
+                .unwrap_or(0),
+        }
+    }
+
+    fn since(self, earlier: Self) -> Self {
+        Self {
+            voluntary_switches: self
+                .voluntary_switches
+                .saturating_sub(earlier.voluntary_switches),
+            forced_switches: self.forced_switches.saturating_sub(earlier.forced_switches),
+            major_faults: self.major_faults.saturating_sub(earlier.major_faults),
+        }
+    }
+}
+
+/// The `majflt` of a `/proc/<pid>/task/<tid>/stat` text: the tenth field after the command's closing parenthesis.
+fn major_faults_of(stat: &str) -> Option<u64> {
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(9)?
+        .parse()
+        .ok()
+}
+
 /// A stopwatch for one stretch of the plugin thread that tells waiting for a CPU from waiting for something else.
 ///
 /// The CPU budget of a turn is judged on the thread's own CPU time, so a loaded machine cannot fail it; a wall time that is
 /// far longer than the CPU time is either the thread sitting runnable in the run queue (contention: the machine's, not the
 /// plugin's) or it sleeping, which is a wait the code chose or was made to take (a lock, a channel, a file, a child, a call to
-/// the compositor). [`Spent`] says which.
+/// the compositor). [`Spent`] says which, and the kernel's counts of the thread's switches and faults ([`Spent::line`]) say whether
+/// it slept at all: a machine that is oversubscribed (a virtual machine whose host is busy) takes time from a thread that never
+/// blocked, and that time is in neither the thread's CPU time nor its run-queue wait.
 #[derive(Clone, Copy, Debug)]
 pub struct Meter {
     wall: Instant,
     cpu: Duration,
     runnable_wait: Duration,
+    counts: Counts,
 }
 
 /// What a [`Meter`] saw.
@@ -351,6 +412,7 @@ pub struct Spent {
     pub cpu: Duration,
     /// Time the thread was runnable but had no CPU: the run queue.
     pub runnable_wait: Duration,
+    counts: Counts,
 }
 
 impl Meter {
@@ -360,6 +422,7 @@ impl Meter {
             wall: Instant::now(),
             cpu: thread_cpu(),
             runnable_wait: runnable_wait(),
+            counts: Counts::now(),
         }
     }
 
@@ -374,6 +437,7 @@ impl Meter {
             wall: self.wall.elapsed(),
             cpu: thread_cpu().saturating_sub(self.cpu),
             runnable_wait: runnable_wait().saturating_sub(self.runnable_wait),
+            counts: Counts::now().since(self.counts),
         }
     }
 }
@@ -386,14 +450,23 @@ impl Spent {
             .saturating_sub(self.runnable_wait)
     }
 
+    /// How often the thread gave up its CPU of its own accord during the stretch. Zero with an `asleep` time of tens of
+    /// milliseconds means the thread never blocked: the time went to the machine, not to a wait in the code.
+    pub fn voluntary_switches(&self) -> u64 {
+        self.counts.voluntary_switches
+    }
+
     /// `key=value` fields for a log line.
     pub fn line(&self) -> String {
         format!(
-            "wall_us={} cpu_us={} runnable_wait_us={} asleep_us={}",
+            "wall_us={} cpu_us={} runnable_wait_us={} asleep_us={} voluntary_switches={} forced_switches={} major_faults={}",
             self.wall.as_micros(),
             self.cpu.as_micros(),
             self.runnable_wait.as_micros(),
             self.asleep().as_micros(),
+            self.counts.voluntary_switches,
+            self.counts.forced_switches,
+            self.counts.major_faults,
         )
     }
 }
@@ -519,6 +592,49 @@ mod tests {
         timing.begin();
         spin(Duration::from_millis(1));
         assert!(timing.end().is_none() || timing.mode == Mode::Every);
+    }
+
+    /// A stretch the log calls asleep is a wait of the code's only when the thread gave up its CPU: the count says which.
+    #[test]
+    fn a_stretch_that_sleeps_counts_a_voluntary_switch_and_one_that_spins_counts_none() {
+        let meter = Meter::start();
+        std::thread::sleep(Duration::from_millis(30));
+        let slept = meter.spent();
+        assert!(
+            slept.voluntary_switches() >= 1,
+            "a sleep gives up the CPU: {}",
+            slept.line()
+        );
+        assert!(
+            slept.asleep() >= Duration::from_millis(20),
+            "{}",
+            slept.line()
+        );
+
+        let meter = Meter::start();
+        spin(Duration::from_millis(30));
+        let spun = meter.spent();
+        assert_eq!(
+            spun.voluntary_switches(),
+            0,
+            "a thread that only computes never blocks: {}",
+            spun.line()
+        );
+        assert!(
+            spun.line().contains(" voluntary_switches=0 "),
+            "{}",
+            spun.line()
+        );
+    }
+
+    #[test]
+    fn the_major_faults_are_read_after_the_commands_closing_parenthesis() {
+        // The command may hold spaces and parentheses; the fields that follow it are counted from its last one.
+        assert_eq!(
+            major_faults_of("42 (a (b) c) S 1 1 1 0 -1 4194560 100 0 7 0 5"),
+            Some(7)
+        );
+        assert_eq!(major_faults_of("42 (short) S 1"), None);
     }
 
     #[test]

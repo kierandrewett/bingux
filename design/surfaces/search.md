@@ -20,7 +20,7 @@ The data is not the plugin's. Two helpers stay separate processes, each for a re
 Everything else of the surface (the card, the pane, the menu, the launch effect) lives in the plugin, which is a native plugin: a
 library in the compositor's process, on its shared plugin thread (`design/shell.md`, "Native plugins"). So the plugin's own threads
 (the daemon's reader, the launch-feedback calls, the thumbnailers, the preview worker's pipe, the browser lookup) are
-`bingux_shell_host::Worker`s, stopped and joined when the generation retires; the preview worker's process is killed first so a
+`bingux_shell_host::Worker`s that the retire of the generation tells to stop; the preview worker's process is killed first so a
 thread waiting on its pipe ends at once. Nothing on the plugin thread waits for a process: `xdg-mime`, which names the browser to
 focus after a web result, runs on a worker whose answer is posted back.
 

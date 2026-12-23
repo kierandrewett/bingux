@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Client, Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image, ImageDraw
 
 BUS = "org.freedesktop.Notifications"
@@ -91,9 +91,7 @@ def start(stack: Stack, out: Path, renderer: str) -> Session:
         if path is None:
             raise SystemExit(f"{binary} is not built")
         plugins.append(native_plugin(name, path))
-    config = SessionConfig(
-        renderer=renderer, plugins=tuple(plugins), blocks=(Block("notification-toasts", switch=False),)
-    )
+    config = SessionConfig(renderer=renderer, plugins=tuple(plugins))
     files: dict[str, bytes | str] = {f".local/share/applications/{app}.desktop": entry(app) for app in NAMES}
     files[".config/bingux/bingux.toml"] = preferences()
     session = Session(

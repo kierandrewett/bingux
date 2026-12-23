@@ -248,8 +248,17 @@ the numbers do not show. The rules instead:
       picture 66 to 105 ms, on a busy machine, software and GLES. The warm-up thread now makes the faces and the cell metrics in the
       engine the plugin thread takes (`terminal::warm_fonts`, called from `warm_latin` in a build that has the `terminal` feature):
       the build is 3 ms and the first picture 4 ms of CPU on software; on GLES the two share one turn of 34 ms (60 and 66 ms in two
-      turns before). What is left in the turn that opens the sidebar is about 33 ms of CPU that no part of the host's split names
-      (`other_us`), and the first picture of a panel on a cold process.
+      turns before). That turn's 34 ms is wall time. Measured again, one panel opened in a fresh session at a time, on a build box at
+      three to five times its cores in load: the turn that opens the sidebar on its default panel is 5.4 to 6.4 ms of CPU on software
+      (13.9 ms in one noisy run) and 5.5 to 8.8 ms on GLES, of which 1.4 to 3.4 ms (software) and 2.2 to 4.5 ms (GLES) is the picture
+      write, which the budget does not count: 2.9 to 4.5 ms against the 5 ms. `other_us` is the turn's wall time less the parts the
+      split names, so on a loaded machine it is the time the thread sat runnable in the run queue (one turn of 94 ms had 5.3 ms of CPU
+      and 89 ms of `runnable_wait_us`), not CPU; and the host's per-call split of a turn named only the picture write as a call of
+      more than 0.3 ms. What is over the budget is the first picture of a panel on a cold process, one turn each: the Calendar's is
+      7 to 28 ms of CPU without the write and the System panel's 6 to 31 ms, on both renderers, logged as `shell: slow turn` (and as
+      `shell: slow callback` when the thread also waited 100 ms for a CPU). The plugin's own work when a panel is first shown is
+      small: starting the monitor's workers (`Panes::ensure`) is 0.2 to 0.6 ms of CPU, and the drain that
+      runs when a worker wakes the shell took under 0.5 ms of CPU in each of 36 cold opens.
     - The plugin thread never waits for the warm-up thread, and never does its work. Everything the warm-up makes (the font files and
       family names, the typefaces, fontconfig, the localiser) takes a child process (`fc-list`, `fc-match`) and disk reads, which on a
       loaded machine with a cold page cache are seconds of waiting (measured: the warm-up thread takes 6 to 9 s of wall time and 0.16 s
@@ -289,10 +298,17 @@ callback` (warn) for any plugin callback that held the thread that long, split i
       `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go
       with it. The library stays mapped and Gnoblin refuses the 33rd retired library with a message to restart the session, so each
       reload costs about 40 MB of address space until then (`docs/desktop-shell.md` tells a plugin developer how to restart). Threads that a
-      plugin starts are `bingux_shell_host::Worker`s: stopped and joined by `on_shutdown`, which runs on the plugin thread when the
-      generation retires and before its registrations go. A thread that cannot be interrupted (a decode) is given 1.5 s and then left
-      to finish alone; that cannot run unmapped code because the library is never unmapped, and its `Poster` refuses work once the
-      generation has retired.
+      plugin starts are `bingux_shell_host::Worker`s: told to stop by `on_shutdown`, which runs on the plugin thread when the
+      generation retires and before its registrations go. A drop sets the thread's stop flag and runs its wake-up (kill the child,
+      close the channel) and never waits for the thread: a thread that is mid-decode or mid-write ends alone when that is done, which
+      cannot run unmapped code because the library is never unmapped, and its `Poster` refuses work once the generation has retired.
+      **The end of the session** is not a reload: the compositor runs every plugin's shutdown hooks on the plugin thread, then ends the
+      process as soon as that thread returns (`InProcPlugin::stop` gives it two seconds and then abandons it), and a thread still
+      writing dies with the process. A plugin counts the writes it has queued (`bingux_shell_host::Pending`: an atomic add on the plugin
+      thread, no wait), and its hook waits for them, once and for `SHUTDOWN_WAIT` (600 ms) at most: the sidebar's store (a note typed
+      just before logout is in its file) and the Do Not Disturb write of the notifications plugin (a `gsettings` child that a detached
+      thread has not yet started). A hook that finds nothing queued returns at once; a reload runs the same hook, which then waits
+      only as long as the write that is under way.
 
 **Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
 `panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin
@@ -491,12 +507,12 @@ The exports marked new are the plugins' own, each with a contract or scenario te
   `recording` and `elapsed` keys are not answered.
 - **`window-tools::shortcuts request ID JSON`**, **`result ID`** and **`cancel ID`** are the approval of global shortcuts that
   `services/portal` asks for. `request` opens a dialog (`Allow shortcuts for NAME`, or `Change shortcuts for NAME` for mode
-  `configure`) that lists each shortcut's keys and description, and answers `{"ok":true}` or `{"ok":false,"error":...}` (one
-  request at a time; an ID is used once). Allow approves every shortcut that has keys, Deny or Escape refuses, and a card
-  that goes without an answer is a refusal. `result` answers
+  `configure`) that lists each shortcut as a row, its description over its keys with a switch (a row without keys has a
+  switch that cannot be moved), and answers `{"ok":true}` or `{"ok":false,"error":...}` (one request at a time; an ID is
+  used once). Allow approves the rows that are switched on (all that have keys, to start with) and is disabled while none
+  is, Deny or Escape refuses, and a card that goes without an answer is a refusal. `result` answers
   `{"id","state":"pending|approved|denied|cancelled|unknown","approved":[{"id","accelerator"}]}`; a finished request is kept
-  120 s. `cancel` ends the pending request. The rows cannot be switched off one by one as the old dialog allowed:
-  `desk_dialog` has no switch row yet.
+  120 s. `cancel` ends the pending request.
 
 `gnoblinctl plugin call` types a bare argument (a whole number, a decimal, `true` or `false`, else text) and reads no quotes, so
 `binguxctl` sends what it was given and an export that takes text reads any scalar as the characters it was typed with

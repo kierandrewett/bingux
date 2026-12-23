@@ -771,6 +771,13 @@ impl EmbedRoot {
         self.core.is_whole()
     }
 
+    /// Where the pixels of each picture the root has cached are, as addresses: for the test that checks which thread made them
+    /// (`tests/pixel_arena.rs`).
+    #[doc(hidden)]
+    pub fn picture_addresses(&self) -> Vec<usize> {
+        self.core.picture_addresses()
+    }
+
     /// The root lost the keyboard: the keys still held are released.
     pub fn focus_out(&mut self) {
         self.core.set_focused(false);

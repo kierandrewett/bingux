@@ -50,7 +50,7 @@ def test_a_bar_that_appears_under_the_pointer_takes_the_click(request, plugin_st
         session.move(*BUTTON)
         closed = session.settled(MENU)
         assert not drawn(session), "no bar yet"
-        (session.root / "home" / ".config" / "gnoblin" / "config.kdl").write_text(with_bar.render())
+        (session.root / "home" / ".config" / "gnoblin" / "config.kdl").write_text(session.config_text(with_bar))
         session.run(["gnoblinctl", "config", "reload"])
         session.wait_until(lambda: drawn(session), 30, "the bar to be drawn under the pointer")
         for step in range(3):

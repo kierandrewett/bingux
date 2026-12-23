@@ -37,7 +37,7 @@ struct Shared {
 /// The worker.
 pub struct Worker {
     shared: Arc<Shared>,
-    /// The thread that owns the process, stopped and joined when the worker is dropped, which is when the plugin's generation
+    /// The thread that owns the process, told to stop when the worker is dropped, which is when the plugin's generation
     /// retires; the process is killed first so a thread that waits on its pipe ends at once.
     _thread: Option<bingux_shell_host::Worker>,
 }

@@ -83,7 +83,10 @@ pub use control::{
     segment_rail, state_fill,
 };
 pub use count::{AnimatedCount, animated_count};
-pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
+pub use dialog::{
+    DIALOG_WIDTH, DeskDialog, DeskDialogRow, DeskDialogSwitchRow, desk_dialog, desk_dialog_row,
+    desk_dialog_switch_row,
+};
 pub use dock::{
     AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, Indicators, LoadingPill, Mini,
     Plate, Tile, dock_strip, filled_dock_strip,

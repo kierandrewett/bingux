@@ -36,6 +36,10 @@ pub trait Sink {
 
     /// What the tree asked of its window in a tick: a move, a minimise, a close, a double click on the bar.
     fn request(&self, request: WindowRequest);
+
+    /// The root's layout gave the chrome its height. A root made while the host's font warm-up runs builds nothing until the warm-up
+    /// ends, so a bar made then has no height at first: the plugin places the frame again, now that it has one.
+    fn laid_out(&self);
 }
 
 /// What the plugin says of the window the bar is in, which the tree cannot know.
@@ -59,7 +63,8 @@ pub struct Button {
 pub struct Bar {
     inner: Rc<RefCell<EmbedContent>>,
     inbox: Rc<Inbox>,
-    chrome: f32,
+    /// The room the chrome takes above the content, or 0 while the root has not been laid out.
+    chrome: Rc<Cell<f32>>,
 }
 
 /// The host's side of one titlebar: what a [`Shell`](bingux_shell_host::Shell) paints into the bar's node.
@@ -73,7 +78,8 @@ pub struct BarContent {
 impl Bar {
     /// A bar for a window `width` logical pixels wide, titled `title`, drawn in `appearance` (the desktop's colour scheme and accent, which
     /// the content then follows), with the sink that hears it, and the content to mount.
-    /// Builds the root and lays it out once, so [`chrome`](Self::chrome) is known before the node is.
+    /// Builds the root and lays it out once. [`chrome`](Self::chrome) is known when the root has built, which is at once unless the
+    /// root was made while the host's font warm-up ran (it builds when that ends: [`Sink::laid_out`] says when).
     pub fn new(
         title: &str,
         width: f32,
@@ -105,8 +111,8 @@ impl Bar {
         // Secondary clicks on the bar are the window's titlebar actions.
         content.forward_secondary_buttons(true);
         content.tick(Instant::now());
-        let chrome = Self::measure(&content);
-        content.resize(f64::from(width), f64::from(chrome), 1.0, &caps);
+        let chrome = Rc::new(Cell::new(Self::measure(&content)));
+        content.resize(f64::from(width), f64::from(chrome.get()), 1.0, &caps);
         let bar = Self {
             inner: Rc::new(RefCell::new(content)),
             inbox,
@@ -120,7 +126,8 @@ impl Bar {
         (bar, Box::new(handed))
     }
 
-    /// How much room the chrome takes above the content: where the layout put the content of the screen.
+    /// How much room the chrome takes above the content: where the layout put the content of the screen, or 0 when the root has
+    /// not been laid out.
     fn measure(content: &EmbedContent) -> f32 {
         content
             .root()
@@ -129,10 +136,20 @@ impl Bar {
             .map_or(0.0, |body| body.rect.y)
     }
 
+    /// Reads the chrome from the layout of a root that had none when the bar was made. True when it has one now.
+    fn learn_chrome(&self, content: &EmbedContent) -> bool {
+        if self.chrome.get() > 0.0 {
+            return false;
+        }
+        let measured = Self::measure(content);
+        self.chrome.set(measured);
+        measured > 0.0
+    }
+
     /// The room the bar takes above the window's content, in logical pixels: the header and the hairline under it, as the layout
-    /// of the root came out.
+    /// of the root came out. 0 until the root has been laid out.
     pub fn chrome(&self) -> f32 {
-        self.chrome
+        self.chrome.get()
     }
 
     /// The window's title.
@@ -190,7 +207,7 @@ impl Content for BarContent {
 
     fn tick(&mut self, now: Instant) {
         let (active, maximised) = (self.bar.inbox.active.get(), self.bar.inbox.maximised.get());
-        let requests = {
+        let (requests, laid_out) = {
             let mut inner = self.bar.inner.borrow_mut();
             if self.told.0 != active {
                 inner.root_mut().set_window_active(active);
@@ -199,10 +216,14 @@ impl Content for BarContent {
                 inner.root_mut().set_maximized(maximised);
             }
             inner.tick(now);
-            inner.root_mut().take_requests()
+            let laid_out = self.bar.learn_chrome(&inner);
+            (inner.root_mut().take_requests(), laid_out)
         };
         self.told = (active, maximised);
         // The sink may call into the compositor: the root is not borrowed while it does.
+        if laid_out {
+            self.sink.laid_out();
+        }
         for request in requests {
             self.sink.request(request);
         }

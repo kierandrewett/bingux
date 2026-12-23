@@ -289,7 +289,7 @@ fn publish(host: &Host, text: String, update: fn(Vec<Stream>)) {
     let _ = host.emit_event(CHANGED, &[]);
 }
 
-/// Starts the thread that keeps the meter running. Dropping the [`Worker`] kills the meter and joins the thread. The program is
+/// Starts the thread that keeps the meter running. Dropping the [`Worker`] kills the meter and tells the thread to end. The program is
 /// found here, on the plugin thread, as every program a plugin starts is: the variable `BINGUX_AUDIO_METER`, else the copy in the
 /// prefix the plugin's block names, else its name on the path ([`crate::install::program`]).
 fn start_meter(poster: Poster, update: fn(Vec<Stream>)) -> std::io::Result<Worker> {
