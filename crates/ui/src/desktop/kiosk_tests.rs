@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::*;
+use crate::component::ComponentName;
 use crate::style::desktop::DeskMotion;
 
 /// The size of the display of a specimen: a laptop's.
@@ -219,6 +220,51 @@ fn a_full_body_card_runs_its_title_across_the_top_past_the_back_button() {
         "the title is at the top, indented: {title:?}"
     );
     shot.show("full");
+}
+
+fn full_card_with_a_body_that_fills() -> Element {
+    let metrics = KioskMetrics::wide(DISPLAY, BAR);
+    kiosk_screen(
+        metrics,
+        kiosk_card(
+            metrics,
+            chrome(true),
+            rect()
+                .component("BodyProbe")
+                .width(Size::fill())
+                .height(Size::fill())
+                .into_element(),
+            |_: KioskEvent| {},
+        ),
+    )
+    .into_element()
+}
+
+/// `KioskCard.qml:127-217`: a full body ends above the footer, one gap over the buttons; a page that fills its room never reaches
+/// the buttons.
+#[test]
+fn a_full_body_ends_above_the_footer() {
+    let mut shot = render_lock_bare(
+        "kiosk-full-body",
+        full_card_with_a_body_that_fills,
+        DISPLAY,
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tree = shot.tree();
+    let metrics = KioskMetrics::wide(DISPLAY, BAR);
+    let (_, y) = metrics.origin();
+    let pad = metrics.pad();
+    let (_, inner_height) = metrics.inner();
+    let body = area_of(&tree, Some("BodyProbe"), None);
+    let limit = y + pad + inner_height - metrics.footer() - (pad * 0.6).round();
+    assert!(
+        body.max_y() <= limit + 0.5,
+        "the body ends at {} and the footer's gap starts at {limit}: {body:?}",
+        body.max_y()
+    );
+    assert!(body.height() > 100.0, "the body has room: {body:?}");
 }
 
 /// `KioskCard.qml:60-125`: a title row of 36 px with the title centred, the body slot, the footer row.
