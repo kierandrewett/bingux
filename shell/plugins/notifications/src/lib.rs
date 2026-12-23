@@ -97,9 +97,24 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         ACTIVE.with(|active| active.borrow_mut().take());
     });
     let installing = Rc::clone(&hub);
+    let (followed_live, followed_hub, followed_g) = (live.clone(), Rc::clone(&hub), g.clone());
     bingux_shell_host::start(g, move |shell| {
         let caps = Caps::read(shell.stage());
         installing.install(shell.handle(), shell.waker(), &caps);
+        let (live, hub) = (Rc::clone(&followed_live), Rc::clone(&followed_hub));
+        if let Err(error) = bingux_shell_host::inset::follow(
+            &followed_g,
+            shell.handle(),
+            move |connector, insets| {
+                live.set_insets(connector, insets);
+                hub.insets_changed();
+            },
+        ) {
+            followed_g.host().log_at(
+                LogLevel::Warn,
+                &format!("notifications: the sidebar's insets are not followed: {error}"),
+            );
+        }
     })?;
     if let Ok(text) = std::fs::read_to_string(state_dir().join("history.json")) {
         hub.restore(&text);

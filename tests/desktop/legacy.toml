@@ -93,7 +93,7 @@ area = "lock, greeter and bsm (session manager)"
 fate = "hardware"
 note = "the lock and greeter run headless today; bsm boot, helper and QEMU checks need a VM or a real seat"
 patterns = [
-  "tests/bsm-*", "tests/bsm_*", "tests/lock-*", "tests/greeter-*", "tests/session-*", "tests/lock-ui.*",
+  "tests/bsm-*", "tests/bsm_*", "tests/lock-*", "tests/greeter-*", "tests/session-*",
 ]
 
 [[entry]]

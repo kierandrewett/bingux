@@ -12,7 +12,7 @@ publish = false
 embed = ["dep:bingux-ui"]
 
 [dependencies]
-gnoblin.workspace = true
+gnoblin = { workspace = true, features = ["services"] }
 rustix = { version = "1", default-features = false, features = ["time"] }
 serde_json = "1"
 bingux-ui = { workspace = true, optional = true }

@@ -156,13 +156,11 @@ pub(super) struct Exempt {
 /// Where a rule does not apply by design. A finding in a component listed
 /// here is not reported at all (the lint's own allowlist,
 /// `ALLOWED` in `scripts/layout-lint.py`, is for one capture at a time).
-pub(super) const EXEMPT: &[Exempt] = &[
-    Exempt {
-        rule: Rule::TrailingInset,
-        component: "HeaderBar",
-        reason: "The header rail's side inset is 8 px (the list edge) while its 36 px buttons sit in a 48 px bar, 6 px above and below: design/rules.md padding model, 'Header bar'.",
-    },
-];
+pub(super) const EXEMPT: &[Exempt] = &[Exempt {
+    rule: Rule::TrailingInset,
+    component: "HeaderBar",
+    reason: "The header rail's side inset is 8 px (the list edge) while its 36 px buttons sit in a 48 px bar, 6 px above and below: design/rules.md padding model, 'Header bar'.",
+}];
 
 /// Whether `rule` leaves `node` alone, by a component the node is built in.
 pub(super) fn exempt(cx: &Context, rule: Rule, node: &Node) -> bool {
@@ -234,7 +232,15 @@ fn focusable(node: &Node) -> bool {
     node.a11y.focusable == Some(true)
         || matches!(
             node.a11y.role.as_str(),
-            "ComboBox" | "Button" | "Switch" | "CheckBox" | "RadioButton" | "ToggleButton" | "SpinButton" | "Slider" | "TextInput"
+            "ComboBox"
+                | "Button"
+                | "Switch"
+                | "CheckBox"
+                | "RadioButton"
+                | "ToggleButton"
+                | "SpinButton"
+                | "Slider"
+                | "TextInput"
         )
 }
 

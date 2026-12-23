@@ -48,8 +48,8 @@ pub fn popup_width() -> Option<f32> {
 #[cfg(any(debug_assertions, feature = "testing"))]
 mod switches {
     use super::Script;
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
     use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
     static PSEUDO: LazyLock<AtomicBool> = LazyLock::new(|| {
         AtomicBool::new(std::env::var("BINGUX_PSEUDO_LOCALE").is_ok_and(|value| value == "expand"))
@@ -345,7 +345,12 @@ mod tests {
         assert!(arabic.contains('5') && arabic.contains(':') && arabic.contains('-'));
         assert!(!arabic.chars().any(|c| c.is_ascii_alphabetic()), "{arabic}");
         let hebrew = in_script("Network", Script::Hebrew).unwrap();
-        assert!(hebrew.chars().all(|c| ('\u{05D0}'..='\u{05EA}').contains(&c)), "{hebrew}");
+        assert!(
+            hebrew
+                .chars()
+                .all(|c| ('\u{05D0}'..='\u{05EA}').contains(&c)),
+            "{hebrew}"
+        );
         assert_eq!(in_script("12:30", Script::Arabic), None);
     }
 }

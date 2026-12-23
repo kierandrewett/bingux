@@ -48,29 +48,29 @@ Every error code the daemon can return. "Left on disk" describes the state after
 Phases that fail after the commit point (first destructive write) always unmount the target,
 unmount the payload and close the LUKS mapper before replying.
 
-| Code | Trigger | Left on disk | User-visible message |
-|---|---|---|---|
-| `bad_request` | Line is not one UTF-8 JSON object, `op` missing or unknown, line over 64 KiB, `install` without a `plan` object | Nothing | `request is not JSON: <detail>`, `request must be a JSON object`, `request has no op`, `unknown op: <op>`, `request line is too long`, `request is not valid UTF-8` |
-| `not_permitted` | Peer uid is not 0 and is not in group `bingux-install` (or the group does not exist) | Nothing | `peer is not root or a member of bingux-install` |
-| `busy` | `install` or `probe` while another install runs (probe mounts partitions read-only, so it is refused too) | Nothing; the running install continues | `another installation is already running` |
-| `invalid_plan` | Any plan schema rule fails, unknown top-level key, `confirm_erase` mismatch, firmware not matching the booted firmware | Nothing | `invalid plan: <field>: <rule>` |
-| `unsupported` | `manual` with encryption and a `home` partition | Nothing | `<feature> is not implemented yet` |
-| `no_free_space` | `free_space` (or `alongside`, or manual `create`) needs a region larger than the unallocated space, or the partition table has no free entry | Nothing | `the largest unallocated region is <n> MiB; the layout needs at least <m> MiB` |
-| `not_gpt` | `free_space` on a disk with no readable GPT | Nothing | `<path> has no readable GPT; free_space needs one` |
-| `cannot_shrink` | `alongside` names a partition that is not on the disk, is mounted, is not ext4, btrfs or NTFS, is smaller than its `min_bytes`, or `size_bytes` frees no space | Nothing | `<partition> is mounted; it must be unmounted to shrink` or `<fstype> cannot be shrunk` |
-| `disk_not_found` | `disk` is not a whole-disk block device in the probe, or blivet does not see it | Nothing | `no disk <path> was found`, `blivet does not see <path>` |
-| `disk_is_live_medium` | `disk` holds the live ISO | Nothing | `<path> is the live medium` |
-| `disk_too_small` | Disk is under 8 GiB | Nothing | `disk is <n> bytes; at least 8589934592 bytes (8 GiB) is required` |
-| `other_os_present` | Probe found another OS on the disk and `other_os` is `refuse` (`erase` only) | Nothing | `<path> holds <os list>; set other_os to allow to erase it` |
-| `missing_tool` | A tool the install needs is not on `PATH` (checked before any write) | Nothing | `missing tools: <names>` |
-| `cancelled` | Cancel accepted before the commit point; checked between phases | Nothing (no write has happened) | `install cancelled before the disk was modified` |
-| `cancel_refused_after_commit` | `cancel` after the commit point | Install continues | `the disk is already being modified; cancel is refused` |
-| `no_install` | `cancel` with no install running | Nothing | `no install is running` |
-| `payload_failed` | Live payload `arch/x86_64/airootfs.sfs` or kernel `arch/boot/x86_64/vmlinuz-linux` missing (preflight, nothing written); squashfs mount, bind mount, kernel copy or rsync failed. After commit the disk is already erased. | Before commit: nothing. After: partial copy, not bootable; re-run the install | `payload_failed: <ExcType>: <detail>`, or `rsync failed (<exit>): <rsync error lines>` |
-| `storage_failed` | Partitioning, shrink, LUKS, blkid or mkfs failed | Partition table and filesystems partly written; re-run the install, which reinitialises the disk | `storage_failed: <ExcType>: <detail>`, or `partitioning failed: <detail>` |
-| `config_failed` | Target configuration (hostname, locale, users, initramfs, live-file stripping) failed | Payload copied, system not configured; re-run the install | `config_failed: <ExcType>: <detail>`, or `<tool> failed in the target: <stderr tail>` |
-| `bootloader_failed` | `bootctl` or `grub-install`/`grub-mkconfig` failed | Installed system without a working boot entry; re-run the install | `bootloader_failed: <ExcType>: <detail>`, or `<tool> failed in the target` |
-| `internal` | Unexpected exception; the traceback goes to the journal (`journalctl -u bingux-installer`) | Depends on the phase reached | `unexpected <ExcType> during install` or `unexpected failure in the installer daemon` |
+| Code                          | Trigger                                                                                                                                                                                                                    | Left on disk                                                                                     | User-visible message                                                                                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bad_request`                 | Line is not one UTF-8 JSON object, `op` missing or unknown, line over 64 KiB, `install` without a `plan` object                                                                                                            | Nothing                                                                                          | `request is not JSON: <detail>`, `request must be a JSON object`, `request has no op`, `unknown op: <op>`, `request line is too long`, `request is not valid UTF-8` |
+| `not_permitted`               | Peer uid is not 0 and is not in group `bingux-install` (or the group does not exist)                                                                                                                                       | Nothing                                                                                          | `peer is not root or a member of bingux-install`                                                                                                                    |
+| `busy`                        | `install` or `probe` while another install runs (probe mounts partitions read-only, so it is refused too)                                                                                                                  | Nothing; the running install continues                                                           | `another installation is already running`                                                                                                                           |
+| `invalid_plan`                | Any plan schema rule fails, unknown top-level key, `confirm_erase` mismatch, firmware not matching the booted firmware                                                                                                     | Nothing                                                                                          | `invalid plan: <field>: <rule>`                                                                                                                                     |
+| `unsupported`                 | `manual` with encryption and a `home` partition                                                                                                                                                                            | Nothing                                                                                          | `<feature> is not implemented yet`                                                                                                                                  |
+| `no_free_space`               | `free_space` (or `alongside`, or manual `create`) needs a region larger than the unallocated space, or the partition table has no free entry                                                                               | Nothing                                                                                          | `the largest unallocated region is <n> MiB; the layout needs at least <m> MiB`                                                                                      |
+| `not_gpt`                     | `free_space` on a disk with no readable GPT                                                                                                                                                                                | Nothing                                                                                          | `<path> has no readable GPT; free_space needs one`                                                                                                                  |
+| `cannot_shrink`               | `alongside` names a partition that is not on the disk, is mounted, is not ext4, btrfs or NTFS, is smaller than its `min_bytes`, or `size_bytes` frees no space                                                             | Nothing                                                                                          | `<partition> is mounted; it must be unmounted to shrink` or `<fstype> cannot be shrunk`                                                                             |
+| `disk_not_found`              | `disk` is not a whole-disk block device in the probe, or blivet does not see it                                                                                                                                            | Nothing                                                                                          | `no disk <path> was found`, `blivet does not see <path>`                                                                                                            |
+| `disk_is_live_medium`         | `disk` holds the live ISO                                                                                                                                                                                                  | Nothing                                                                                          | `<path> is the live medium`                                                                                                                                         |
+| `disk_too_small`              | Disk is under 8 GiB                                                                                                                                                                                                        | Nothing                                                                                          | `disk is <n> bytes; at least 8589934592 bytes (8 GiB) is required`                                                                                                  |
+| `other_os_present`            | Probe found another OS on the disk and `other_os` is `refuse` (`erase` only)                                                                                                                                               | Nothing                                                                                          | `<path> holds <os list>; set other_os to allow to erase it`                                                                                                         |
+| `missing_tool`                | A tool the install needs is not on `PATH` (checked before any write)                                                                                                                                                       | Nothing                                                                                          | `missing tools: <names>`                                                                                                                                            |
+| `cancelled`                   | Cancel accepted before the commit point; checked between phases                                                                                                                                                            | Nothing (no write has happened)                                                                  | `install cancelled before the disk was modified`                                                                                                                    |
+| `cancel_refused_after_commit` | `cancel` after the commit point                                                                                                                                                                                            | Install continues                                                                                | `the disk is already being modified; cancel is refused`                                                                                                             |
+| `no_install`                  | `cancel` with no install running                                                                                                                                                                                           | Nothing                                                                                          | `no install is running`                                                                                                                                             |
+| `payload_failed`              | Live payload `arch/x86_64/airootfs.sfs` or kernel `arch/boot/x86_64/vmlinuz-linux` missing (preflight, nothing written); squashfs mount, bind mount, kernel copy or rsync failed. After commit the disk is already erased. | Before commit: nothing. After: partial copy, not bootable; re-run the install                    | `payload_failed: <ExcType>: <detail>`, or `rsync failed (<exit>): <rsync error lines>`                                                                              |
+| `storage_failed`              | Partitioning, shrink, LUKS, blkid or mkfs failed                                                                                                                                                                           | Partition table and filesystems partly written; re-run the install, which reinitialises the disk | `storage_failed: <ExcType>: <detail>`, or `partitioning failed: <detail>`                                                                                           |
+| `config_failed`               | Target configuration (hostname, locale, users, initramfs, live-file stripping) failed                                                                                                                                      | Payload copied, system not configured; re-run the install                                        | `config_failed: <ExcType>: <detail>`, or `<tool> failed in the target: <stderr tail>`                                                                               |
+| `bootloader_failed`           | `bootctl` or `grub-install`/`grub-mkconfig` failed                                                                                                                                                                         | Installed system without a working boot entry; re-run the install                                | `bootloader_failed: <ExcType>: <detail>`, or `<tool> failed in the target`                                                                                          |
+| `internal`                    | Unexpected exception; the traceback goes to the journal (`journalctl -u bingux-installer`)                                                                                                                                 | Depends on the phase reached                                                                     | `unexpected <ExcType> during install` or `unexpected failure in the installer daemon`                                                                               |
 
 Messages never contain passwords, the LUKS passphrase or hashes; any such value that reaches a
 log line is replaced by `***` before it is sent.
@@ -134,24 +134,24 @@ must be `2`.
 - `firmware`: `"auto"` (default), `"uefi"` or `"bios"`. Must match the booted firmware unless `auto`.
 - `storage`: object (default `{"mode": "erase"}`). `mode` is one of (planned modes are refused
   with `unsupported` until implemented):
-  - `erase`: wipe the disk and create the Bingux layout (below). `other_os` applies.
-  - `free_space`: keep every existing partition. Create the Bingux partitions in the largest
-    unallocated region of a GPT disk. An existing ESP (UEFI) or BIOS boot partition is reused when
-    present; otherwise one is created. Refused with `no_free_space` when no region is large enough.
-  - `alongside`: as `free_space`, after shrinking one existing partition: `"shrink": {"partition":
-    "/dev/sda3", "size_bytes": <n>}`. Supported filesystems: ext4, btrfs and NTFS (not mounted).
-    `size_bytes` must be at least the probe's `min_bytes` for that partition and smaller than its
-    current size.
-  - `manual`: `"partitions": [...]` under `storage`, an explicit list. Each entry is `{"device", "action", "role"}`
-    plus `"size_bytes"` for `create` and `"fs"` for `format`/`create` (see below). Validated before any write:
-    exactly one `root`; `esp` required under UEFI and `bios_boot` required under BIOS (both
-    `reuse` or `create`); `boot` required with LUKS under BIOS; `reuse` is allowed only for `esp`
-    and `home`; `create` sizes must fit the free space on the disk. `device` must be a partition
-    of `disk`. A `create` device is a partition number not yet on the disk (`/dev/vda3` when the GPT holds partitions 1 and 2).
-    - `action`: `reuse` (mount as-is, no mkfs), `format` (mkfs, destroys contents), `create` (new
-      partition in free space, then mkfs).
-    - `role`: `esp`, `bios_boot`, `boot`, `root`, `home`, `swap`.
-    - `fs`: `ext4`, `btrfs` or `xfs`, home only, not with `reuse` (a reused home keeps its own filesystem). The root filesystem is the top-level `filesystem`.
+    - `erase`: wipe the disk and create the Bingux layout (below). `other_os` applies.
+    - `free_space`: keep every existing partition. Create the Bingux partitions in the largest
+      unallocated region of a GPT disk. An existing ESP (UEFI) or BIOS boot partition is reused when
+      present; otherwise one is created. Refused with `no_free_space` when no region is large enough.
+    - `alongside`: as `free_space`, after shrinking one existing partition: `"shrink": {"partition":
+"/dev/sda3", "size_bytes": <n>}`. Supported filesystems: ext4, btrfs and NTFS (not mounted).
+      `size_bytes` must be at least the probe's `min_bytes` for that partition and smaller than its
+      current size.
+    - `manual`: `"partitions": [...]` under `storage`, an explicit list. Each entry is `{"device", "action", "role"}`
+      plus `"size_bytes"` for `create` and `"fs"` for `format`/`create` (see below). Validated before any write:
+      exactly one `root`; `esp` required under UEFI and `bios_boot` required under BIOS (both
+      `reuse` or `create`); `boot` required with LUKS under BIOS; `reuse` is allowed only for `esp`
+      and `home`; `create` sizes must fit the free space on the disk. `device` must be a partition
+      of `disk`. A `create` device is a partition number not yet on the disk (`/dev/vda3` when the GPT holds partitions 1 and 2).
+        - `action`: `reuse` (mount as-is, no mkfs), `format` (mkfs, destroys contents), `create` (new
+          partition in free space, then mkfs).
+        - `role`: `esp`, `bios_boot`, `boot`, `root`, `home`, `swap`.
+        - `fs`: `ext4`, `btrfs` or `xfs`, home only, not with `reuse` (a reused home keeps its own filesystem). The root filesystem is the top-level `filesystem`.
 - `filesystem`: `"ext4"` (default), `"btrfs"` or `"xfs"` for the root. Btrfs creates subvolumes `@`
   (mounted at `/`) and `@home` (mounted at `/home`). XFS cannot be shrunk, so it cannot be used with
   `alongside` on an existing XFS partition (`cannot_shrink`).
@@ -179,26 +179,24 @@ Example (erase, btrfs with LUKS, zram):
 
 ```json
 {
-  "version": 2,
-  "disk": "/dev/vda",
-  "confirm_erase": "/dev/vda",
-  "storage": {"mode": "erase"},
-  "firmware": "auto",
-  "filesystem": "btrfs",
-  "encryption": {"enabled": true, "passphrase": "correct horse battery"},
-  "swap": "zram",
-  "other_os": "refuse",
-  "hostname": "bingux-box",
-  "timezone": "Europe/London",
-  "locale": "en_GB.UTF-8",
-  "keymap": "uk",
-  "ntp": true,
-  "root_password": null,
-  "autologin": null,
-  "users": [
-    {"name": "kieran", "password": "correct horse", "admin": true, "full_name": "Kieran"}
-  ],
-  "kernel_args": ["loglevel=4"]
+    "version": 2,
+    "disk": "/dev/vda",
+    "confirm_erase": "/dev/vda",
+    "storage": { "mode": "erase" },
+    "firmware": "auto",
+    "filesystem": "btrfs",
+    "encryption": { "enabled": true, "passphrase": "correct horse battery" },
+    "swap": "zram",
+    "other_os": "refuse",
+    "hostname": "bingux-box",
+    "timezone": "Europe/London",
+    "locale": "en_GB.UTF-8",
+    "keymap": "uk",
+    "ntp": true,
+    "root_password": null,
+    "autologin": null,
+    "users": [{ "name": "kieran", "password": "correct horse", "admin": true, "full_name": "Kieran" }],
+    "kernel_args": ["loglevel=4"]
 }
 ```
 
@@ -253,14 +251,14 @@ sd-vconsole block [sd-encrypt] filesystems fsck`), built with `mkinitcpio -P` in
 
 Results (`~/.cache/bingux-storage/matrix/<case>/results.json`; log `~/.cache/bingux-storage/<case>.log`):
 
-| Case | Result | Artifact |
-|------|--------|----------|
-| uefi-free-space | PASS (17/17 checks) | `~/.cache/bingux-storage/matrix/uefi-free-space/` |
-| bios-free-space | PASS (17/17 checks) | `~/.cache/bingux-storage/matrix/bios-free-space/` |
-| uefi-alongside-ext4 | PASS (17/17 checks) | `~/.cache/bingux-storage/matrix/uefi-alongside-ext4/` |
-| uefi-alongside-ntfs | PASS (17/17 checks; NTFS volume left flagged for chkdsk by `ntfsresize`, read with `ntfscat -f`) | `~/.cache/bingux-storage/matrix/uefi-alongside-ntfs/` |
-| manual-bios | PASS (17/17 checks) | `~/.cache/bingux-storage/matrix/manual-bios/` |
-| manual-luks | PASS (19/19 checks, LUKS2 root) | `~/.cache/bingux-storage/matrix/manual-luks/` |
+| Case                    | Result                                                                                              | Artifact                                                  |
+| ----------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| uefi-free-space         | PASS (17/17 checks)                                                                                 | `~/.cache/bingux-storage/matrix/uefi-free-space/`         |
+| bios-free-space         | PASS (17/17 checks)                                                                                 | `~/.cache/bingux-storage/matrix/bios-free-space/`         |
+| uefi-alongside-ext4     | PASS (17/17 checks)                                                                                 | `~/.cache/bingux-storage/matrix/uefi-alongside-ext4/`     |
+| uefi-alongside-ntfs     | PASS (17/17 checks; NTFS volume left flagged for chkdsk by `ntfsresize`, read with `ntfscat -f`)    | `~/.cache/bingux-storage/matrix/uefi-alongside-ntfs/`     |
+| manual-bios             | PASS (17/17 checks)                                                                                 | `~/.cache/bingux-storage/matrix/manual-bios/`             |
+| manual-luks             | PASS (19/19 checks, LUKS2 root)                                                                     | `~/.cache/bingux-storage/matrix/manual-luks/`             |
 | uefi-free-space-refused | PASS (5/5 checks: refused with `no_free_space`, disk byte-identical to the fixture, nothing booted) | `~/.cache/bingux-storage/matrix/uefi-free-space-refused/` |
 
 - `dual_boot` stays `false` in `capabilities`: the matrix proves install and boot with the other OS intact, but no case shows the other OS as a selectable boot menu entry. Chainloading a detected foreign ESP entry is not implemented.

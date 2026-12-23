@@ -30,7 +30,8 @@ from bxdesktop import imaging
 from bxdesktop.kdl import Block
 from bxdesktop.session import SessionError
 
-pytestmark = pytest.mark.needs_gnoblin
+# needs_lock_build: the program is a test build with a scripted PAM stack; tests/desktop/lock-session.sh builds both and runs this file.
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_lock_build]
 
 PASSWORD = "correct-horse-7f3a"
 WRONG = "wrong-guess-91bc"

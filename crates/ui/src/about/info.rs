@@ -67,10 +67,23 @@ impl AppInfo {
     /// description, homepage, licence and authors from `Cargo.toml`, the
     /// issue tracker from a GitHub repository, and the build's commit and date.
     pub fn from_cargo(meta: CargoMeta) -> Self {
-        let id = meta.name.strip_suffix("-app").unwrap_or(meta.name).to_owned();
-        let website = if meta.homepage.is_empty() { meta.repository } else { meta.homepage };
+        let id = meta
+            .name
+            .strip_suffix("-app")
+            .unwrap_or(meta.name)
+            .to_owned();
+        let website = if meta.homepage.is_empty() {
+            meta.repository
+        } else {
+            meta.homepage
+        };
         let issues = if meta.repository.contains("github.com") {
-            format!("{}/issues", meta.repository.trim_end_matches(".git").trim_end_matches('/'))
+            format!(
+                "{}/issues",
+                meta.repository
+                    .trim_end_matches(".git")
+                    .trim_end_matches('/')
+            )
         } else {
             String::new()
         };
@@ -166,7 +179,11 @@ impl AppInfo {
             self.id = app_id.to_owned();
         }
         if self.name.is_empty() {
-            self.name = if title.is_empty() { display_name(&self.id) } else { title.to_owned() };
+            self.name = if title.is_empty() {
+                display_name(&self.id)
+            } else {
+                title.to_owned()
+            };
         }
         if self.icon.is_empty() {
             self.icon = self.id.clone();
@@ -241,7 +258,14 @@ fn display_name(id: &str) -> String {
 fn names_of(authors: &str) -> Vec<String> {
     authors
         .split(':')
-        .map(|author| author.split('<').next().unwrap_or_default().trim().to_owned())
+        .map(|author| {
+            author
+                .split('<')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        })
         .filter(|name| !name.is_empty())
         .collect()
 }
@@ -276,7 +300,9 @@ pub fn info() -> AppInfo {
             .next()
             .and_then(|path| path.rsplit('/').next().map(str::to_owned))
             .unwrap_or_default();
-        AppInfo::default().id(program.clone()).completed(&program, "")
+        AppInfo::default()
+            .id(program.clone())
+            .completed(&program, "")
     })
 }
 
@@ -303,7 +329,10 @@ mod tests {
         assert_eq!(info.name, "Files");
         assert_eq!(info.icon, "bingux-files");
         assert_eq!(info.website, "https://github.com/kierandrewett/bingux.git");
-        assert_eq!(info.issues, "https://github.com/kierandrewett/bingux/issues");
+        assert_eq!(
+            info.issues,
+            "https://github.com/kierandrewett/bingux/issues"
+        );
         assert_eq!(info.licence, "GPL-3.0-or-later");
         assert_eq!(info.authors, ["Kieran Drewett", "Someone Else"]);
         assert_eq!(info.commit, "444fb3b9f2ac");
@@ -312,14 +341,23 @@ mod tests {
 
     #[test]
     fn a_homepage_wins_over_the_repository_for_the_website() {
-        let info = AppInfo::from_cargo(CargoMeta { homepage: "https://bingux.dev", ..META });
+        let info = AppInfo::from_cargo(CargoMeta {
+            homepage: "https://bingux.dev",
+            ..META
+        });
         assert_eq!(info.website, "https://bingux.dev");
-        assert_eq!(info.issues, "https://github.com/kierandrewett/bingux/issues");
+        assert_eq!(
+            info.issues,
+            "https://github.com/kierandrewett/bingux/issues"
+        );
     }
 
     #[test]
     fn a_repository_that_is_not_github_gives_no_issue_tracker() {
-        let info = AppInfo::from_cargo(CargoMeta { repository: "https://example.org/x", ..META });
+        let info = AppInfo::from_cargo(CargoMeta {
+            repository: "https://example.org/x",
+            ..META
+        });
         assert_eq!(info.issues, "");
     }
 
@@ -333,8 +371,14 @@ mod tests {
     #[test]
     fn the_loop_fills_what_the_app_left_out() {
         let info = AppInfo::default().completed("bingux-taxonomy", "Taxonomy");
-        assert_eq!((info.id.as_str(), info.name.as_str(), info.icon.as_str()), ("bingux-taxonomy", "Taxonomy", "bingux-taxonomy"));
-        let kept = AppInfo::default().id("x").name("Mine").completed("bingux-taxonomy", "Taxonomy");
+        assert_eq!(
+            (info.id.as_str(), info.name.as_str(), info.icon.as_str()),
+            ("bingux-taxonomy", "Taxonomy", "bingux-taxonomy")
+        );
+        let kept = AppInfo::default()
+            .id("x")
+            .name("Mine")
+            .completed("bingux-taxonomy", "Taxonomy");
         assert_eq!((kept.id.as_str(), kept.name.as_str()), ("x", "Mine"));
         let untitled = AppInfo::default().completed("bingux-notes", "");
         assert_eq!(untitled.name, "Notes");

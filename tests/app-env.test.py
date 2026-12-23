@@ -34,8 +34,15 @@ LAUNCHERS = [
     "rules-check.py",
 ]
 # Scripts that reach an app only through probe_lib.run_job or layout-lint.run_job.
-THROUGH = ["pixel-check.py", "structure-stability.py", "scroll-continuity.py", "copy-lint.py", "overflow-check.py",
-           "focus-ring-check.py", "tooltip-check.py"]
+THROUGH = [
+    "pixel-check.py",
+    "structure-stability.py",
+    "scroll-continuity.py",
+    "copy-lint.py",
+    "overflow-check.py",
+    "focus-ring-check.py",
+    "tooltip-check.py",
+]
 
 
 class IsolatedEnvironment(unittest.TestCase):
@@ -45,9 +52,7 @@ class IsolatedEnvironment(unittest.TestCase):
         self.assertEqual(env["PATH"], "/usr/bin")
 
     def test_the_desktop_is_not_inherited(self):
-        env = app_env.isolated(
-            {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0", "DCONF_PROFILE": "user", "HOME": "/h"}
-        )
+        env = app_env.isolated({"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0", "DCONF_PROFILE": "user", "HOME": "/h"})
         for name in ("WAYLAND_DISPLAY", "DISPLAY", "DCONF_PROFILE"):
             self.assertNotIn(name, env)
         self.assertEqual(env["HOME"], "/h")
@@ -66,9 +71,7 @@ class EveryLauncherUsesIt(unittest.TestCase):
         for name in LAUNCHERS:
             text = (SCRIPTS / name).read_text()
             self.assertRegex(text, r"app_env|isolated\(", f"{name} starts an app without scripts/app_env.py")
-            self.assertTrue(
-                re.search(r"\bisolated\(", text), f"{name} imports app_env but never calls isolated()"
-            )
+            self.assertTrue(re.search(r"\bisolated\(", text), f"{name} imports app_env but never calls isolated()")
 
     def test_the_scripts_that_go_through_a_runner_import_one_that_does(self):
         for name in THROUGH:
@@ -121,6 +124,7 @@ class RunnersGiveTheAppAnIsolatedEnvironment(unittest.TestCase):
         job = {"name": "env", "argv": ["sh", "-c", "env"], "pages": []}
         variant = probe_lib.parse_variants("dark")[0]
         self.check(self.printed(lambda scratch: probe_lib.run_job(job, scratch, 30, variant)))
+
 
 if __name__ == "__main__":
     unittest.main()

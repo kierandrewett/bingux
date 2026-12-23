@@ -169,9 +169,7 @@ impl Rule {
             Rule::OffCentre => {
                 "A control in a row that centres its items must sit on the row's centre line."
             }
-            Rule::UnequalSiblings => {
-                "Controls of one kind side by side stand on one height."
-            }
+            Rule::UnequalSiblings => "Controls of one kind side by side stand on one height.",
             Rule::DeadSpace => {
                 "A box with a fixed height and a lot of empty room under its last child looks unfinished."
             }
@@ -195,10 +193,18 @@ impl Rule {
             }
             Rule::HiddenLabel => "A control shows its label, so a person can tell what it does.",
             Rule::TextCollision => "Texts do not lie on each other, or neither can be read.",
-            Rule::FocusRing => "A focus ring is drawn around the box the control paints, with the face's corner radius nested, so it always shows what has focus.",
-            Rule::ValueEllipsised => "A value is shown in full: text is never cut off with an ellipsis or a clip, except a path or name shortened by design that has its full text as a tooltip and a Copy.",
-            Rule::IconNotCentred => "An icon in a field's leading slot or in an icon button is centred in that slot, on both axes: its centre is within half a pixel of the slot's.",
-            Rule::DirectionAsymmetric => "Rendered right to left, a box is the reflection of where it is left to right: the same size, at the same distance from the other edge.",
+            Rule::FocusRing => {
+                "A focus ring is drawn around the box the control paints, with the face's corner radius nested, so it always shows what has focus."
+            }
+            Rule::ValueEllipsised => {
+                "A value is shown in full: text is never cut off with an ellipsis or a clip, except a path or name shortened by design that has its full text as a tooltip and a Copy."
+            }
+            Rule::IconNotCentred => {
+                "An icon in a field's leading slot or in an icon button is centred in that slot, on both axes: its centre is within half a pixel of the slot's."
+            }
+            Rule::DirectionAsymmetric => {
+                "Rendered right to left, a box is the reflection of where it is left to right: the same size, at the same distance from the other edge."
+            }
             rule => checks::meta(rule).why,
         }
     }
@@ -209,13 +215,21 @@ impl Rule {
             Rule::UnevenPadding => {
                 "Remove what takes space on one side (an empty line kept for a message, a margin) or give both sides the same inset token."
             }
-            Rule::OffCentre => "Centre it on the cross axis, or size it to the row's content height.",
+            Rule::OffCentre => {
+                "Centre it on the cross axis, or size it to the row's content height."
+            }
             Rule::UnequalSiblings => "Give them one height token.",
-            Rule::DeadSpace => "Size the box to its content, or let it fill the space with what belongs there.",
+            Rule::DeadSpace => {
+                "Size the box to its content, or let it fill the space with what belongs there."
+            }
             Rule::Clipped => "Make the box big enough, let it scroll, or shorten the content.",
             Rule::Overlap => "Lay the two out in a row or a column, or give them their own space.",
-            Rule::Truncated => "Let the text take the free room (flex it) or give it a larger fixed width.",
-            Rule::Baseline => "Align the texts to one cross-axis position, or lay them out in one text run.",
+            Rule::Truncated => {
+                "Let the text take the free room (flex it) or give it a larger fixed width."
+            }
+            Rule::Baseline => {
+                "Align the texts to one cross-axis position, or lay them out in one text run."
+            }
             Rule::Wrapped => {
                 "Give the label its natural width (or stack it above its control) and let the control shrink first; set max_lines with an ellipsis for text that may be long."
             }
@@ -228,12 +242,24 @@ impl Rule {
             Rule::HorizontalScroll => {
                 "Find the child that is wider than its container and let it shrink, wrap or elide; a long unbroken string needs max_lines and an ellipsis."
             }
-            Rule::HiddenLabel => "Give the control room for its label, or shorten the label or use an icon with a tooltip.",
-            Rule::TextCollision => "Lay the two out in a row or a column, or give the first one a width limit.",
-            Rule::FocusRing => "End the control's render with .focusable(..) on the node that paints its fill and its corner radii.",
-            Rule::ValueEllipsised => "Give the text its whole width: let a value wrap or stack under its label (a row does this by itself), put a long list in a selectable block, or for a path or name use path_label, which shortens it by design, shows the full text as a tooltip and offers Copy.",
-            Rule::IconNotCentred => "Put the icon alone in a box the size of the slot with `center()` (a field's leading slot is `IconSlot`, as wide as the field is tall), and take any margin or padding that is not the same on both sides off it.",
-            Rule::DirectionAsymmetric => "Place it with start and end (the layout mirrors by itself): padding, margin, alignment and a row's order, not a left offset in pixels; draw a canvas through `Direction::left_edge`; flip an icon that points somewhere with `#mirror_rtl` in labels.tsv; if the box is not meant to mirror (a clock, a media control, a number line) allow it in the lint with the reason.",
+            Rule::HiddenLabel => {
+                "Give the control room for its label, or shorten the label or use an icon with a tooltip."
+            }
+            Rule::TextCollision => {
+                "Lay the two out in a row or a column, or give the first one a width limit."
+            }
+            Rule::FocusRing => {
+                "End the control's render with .focusable(..) on the node that paints its fill and its corner radii."
+            }
+            Rule::ValueEllipsised => {
+                "Give the text its whole width: let a value wrap or stack under its label (a row does this by itself), put a long list in a selectable block, or for a path or name use path_label, which shortens it by design, shows the full text as a tooltip and offers Copy."
+            }
+            Rule::IconNotCentred => {
+                "Put the icon alone in a box the size of the slot with `center()` (a field's leading slot is `IconSlot`, as wide as the field is tall), and take any margin or padding that is not the same on both sides off it."
+            }
+            Rule::DirectionAsymmetric => {
+                "Place it with start and end (the layout mirrors by itself): padding, margin, alignment and a row's order, not a left offset in pixels; draw a canvas through `Direction::left_edge`; flip an icon that points somewhere with `#mirror_rtl` in labels.tsv; if the box is not meant to mirror (a clock, a media control, a number line) allow it in the lint with the reason."
+            }
             rule => checks::meta(rule).fix,
         }
     }
@@ -387,7 +413,11 @@ impl Structure {
             .iter()
             .map(|node| {
                 let area = node.get("area")?.as_array()?;
-                let at = |i: usize| area.get(i).and_then(serde_json::Value::as_f64).map(|v| v as f32);
+                let at = |i: usize| {
+                    area.get(i)
+                        .and_then(serde_json::Value::as_f64)
+                        .map(|v| v as f32)
+                };
                 Some(MirrorNode {
                     title: node.get("title")?.as_str()?.to_owned(),
                     area: [at(0)?, at(1)?, at(2)?, at(3)?],
@@ -421,7 +451,11 @@ pub fn direction_asymmetric(ltr: &Structure, rtl: &Snapshot) -> Vec<Finding> {
         return Vec::new();
     };
     let differs = ltr.nodes.len() != here.nodes.len()
-        || ltr.nodes.iter().zip(&here.nodes).any(|(a, b)| a.title != b.title);
+        || ltr
+            .nodes
+            .iter()
+            .zip(&here.nodes)
+            .any(|(a, b)| a.title != b.title);
     if differs {
         let at = ltr
             .nodes
@@ -456,8 +490,16 @@ pub fn direction_asymmetric(ltr: &Structure, rtl: &Snapshot) -> Vec<Finding> {
         let off_y = after.area[1] - before.area[1];
         let off_w = after.area[2] - before.area[2];
         let off_h = after.area[3] - before.area[3];
-        let slack = if is_text(&rtl.nodes[at]) { MIRROR_TEXT_TOLERANCE } else { MIRROR_TOLERANCE };
-        if off_x.abs() > slack || off_w.abs() > slack || off_y.abs() > MIRROR_TOLERANCE || off_h.abs() > MIRROR_TOLERANCE {
+        let slack = if is_text(&rtl.nodes[at]) {
+            MIRROR_TEXT_TOLERANCE
+        } else {
+            MIRROR_TOLERANCE
+        };
+        if off_x.abs() > slack
+            || off_w.abs() > slack
+            || off_y.abs() > MIRROR_TOLERANCE
+            || off_h.abs() > MIRROR_TOLERANCE
+        {
             covered[at] = true;
             out.push(cx.finding(
                 Rule::DirectionAsymmetric,
@@ -720,9 +762,7 @@ fn sized_by_parent(size: &str) -> bool {
 fn content_extent(cx: &Context, node: &Node) -> Option<Box4> {
     cx.children_of(node)
         .filter(|child| {
-            is_visible(child)
-                && !child.used.out_of_flow
-                && cx.within[cx.index[&child.id]].is_some()
+            is_visible(child) && !child.used.out_of_flow && cx.within[cx.index[&child.id]].is_some()
         })
         .filter_map(border_box)
         .fold(None, |extent, area| union(extent, Some(area)))
@@ -751,9 +791,13 @@ fn uneven_padding(cx: &Context, out: &mut Vec<Finding>) {
         let Some(ink) = content_extent(cx, node) else {
             continue;
         };
-        let (wide_by_parent, tall_by_parent) = node.props.as_ref().map_or((false, false), |props| {
-            (sized_by_parent(&props.width), sized_by_parent(&props.height))
-        });
+        let (wide_by_parent, tall_by_parent) =
+            node.props.as_ref().map_or((false, false), |props| {
+                (
+                    sized_by_parent(&props.width),
+                    sized_by_parent(&props.height),
+                )
+            });
         let [top, right_pad, bottom_pad, left] = padding_of(node);
         // Vertical.
         if top > 0.0
@@ -832,9 +876,17 @@ fn off_centre(cx: &Context, out: &mut Vec<Finding>) {
                 continue;
             }
             let (centre, line, name) = if row {
-                (area[1] + area[3] / 2.0, content[1] + content[3] / 2.0, "centre-y")
+                (
+                    area[1] + area[3] / 2.0,
+                    content[1] + content[3] / 2.0,
+                    "centre-y",
+                )
             } else {
-                (area[0] + area[2] / 2.0, content[0] + content[2] / 2.0, "centre-x")
+                (
+                    area[0] + area[2] / 2.0,
+                    content[0] + content[2] / 2.0,
+                    "centre-x",
+                )
             };
             let off = centre - line;
             if off.abs() > TOLERANCE {
@@ -883,7 +935,10 @@ fn unequal_siblings(cx: &Context, out: &mut Vec<Finding>) {
             }
         }
         for (name, members) in kinds {
-            let tallest = members.iter().map(|(_, height)| *height).fold(0.0, f32::max);
+            let tallest = members
+                .iter()
+                .map(|(_, height)| *height)
+                .fold(0.0, f32::max);
             for (child, height) in &members {
                 if tallest - height > TOLERANCE {
                     out.push(cx.finding(
@@ -967,10 +1022,8 @@ fn clipped(cx: &Context, out: &mut Vec<Finding>) {
                 ];
                 let worst = cut.iter().copied().fold(0.0, f32::max);
                 if worst > TOLERANCE {
-                    let side = ["left", "top", "right", "bottom"][cut
-                        .iter()
-                        .position(|edge| *edge == worst)
-                        .unwrap_or(0)];
+                    let side = ["left", "top", "right", "bottom"]
+                        [cut.iter().position(|edge| *edge == worst).unwrap_or(0)];
                     out.push(cx.finding(
                         Rule::Clipped,
                         node,
@@ -1045,9 +1098,11 @@ fn truncated(cx: &Context, out: &mut Vec<Finding>) {
         if !is_text(node) || !is_visible(node) {
             continue;
         }
-        let (Some(text), Some(area), Some(parent)) =
-            (node.used.text.as_ref(), border_box(node), cx.parent_of(node))
-        else {
+        let (Some(text), Some(area), Some(parent)) = (
+            node.used.text.as_ref(),
+            border_box(node),
+            cx.parent_of(node),
+        ) else {
             continue;
         };
         let (Some(needed), Some(lines)) = (text.intrinsic, text.lines) else {
@@ -1142,7 +1197,11 @@ fn baseline(cx: &Context, out: &mut Vec<Finding>) {
                         b,
                         format!(
                             "Its text sits {off:.1} px {} the text {} of the same size in its row",
-                            if area_b[1] > area_a[1] { "lower than" } else { "higher than" },
+                            if area_b[1] > area_a[1] {
+                                "lower than"
+                            } else {
+                                "higher than"
+                            },
                             describe(cx.snapshot, Some(a.id))
                         ),
                         vec![("off", off), ("line-height", *line_a)],
@@ -1175,7 +1234,10 @@ fn content_width(node: &Node) -> f32 {
 
 /// Whether the text ends in an ellipsis when it does not fit.
 fn ellipsised(node: &Node) -> bool {
-    node.used.text.as_ref().is_some_and(|text| text.wrap.ellipsis)
+    node.used
+        .text
+        .as_ref()
+        .is_some_and(|text| text.wrap.ellipsis)
 }
 
 /// Whether the node is inside a text input, whose value runs past the box it
@@ -1233,11 +1295,23 @@ fn wrapped(cx: &Context, out: &mut Vec<Finding>) {
         let Some(lines) = text.lines else { continue };
         let chars = string.chars().count();
         let width = content_width(node);
-        let average = text.intrinsic.map_or(0.0, |whole| whole / chars.max(1) as f32);
+        let average = text
+            .intrinsic
+            .map_or(0.0, |whole| whole / chars.max(1) as f32);
         let hard_breaks = string.contains('\n');
         let letter_lines = text.wrap.line_chars.len().saturating_sub(1);
-        let shortest = text.wrap.line_chars.iter().take(letter_lines).copied().min();
-        let mut numbers = vec![("lines", lines as f32), ("chars", chars as f32), ("width", width)];
+        let shortest = text
+            .wrap
+            .line_chars
+            .iter()
+            .take(letter_lines)
+            .copied()
+            .min();
+        let mut numbers = vec![
+            ("lines", lines as f32),
+            ("chars", chars as f32),
+            ("width", width),
+        ];
         let what = if let Some(max) = text.wrap.max_lines.filter(|max| lines > *max) {
             numbers.push(("max-lines", max as f32));
             format!("The text has {lines} lines but is allowed {max}")
@@ -1326,14 +1400,16 @@ fn outside_parent(cx: &Context, out: &mut Vec<Finding>) {
             frame[0] - area[0],
             if scrolls { 0.0 } else { frame[1] - area[1] },
             right(area) - right(frame),
-            if scrolls { 0.0 } else { bottom(area) - bottom(frame) },
+            if scrolls {
+                0.0
+            } else {
+                bottom(area) - bottom(frame)
+            },
         ];
         let worst = cut.iter().copied().fold(0.0, f32::max);
         if worst > OVERLAP_MIN {
-            let side = ["left", "top", "right", "bottom"][cut
-                .iter()
-                .position(|edge| *edge == worst)
-                .unwrap_or(0)];
+            let side = ["left", "top", "right", "bottom"]
+                [cut.iter().position(|edge| *edge == worst).unwrap_or(0)];
             out.push(cx.finding(
                 Rule::OutsideParent,
                 node,
@@ -1458,7 +1534,10 @@ fn shown_of(cx: &Context, text: &Node, frame: Box4) -> f32 {
     // is all that has to show.
     // Text that fades out where it ends (`fade_text`) is meant to show its beginning as well.
     if ellipsised(text) || component_above(cx, text, "FadeText").is_some() {
-        let glyphs = text.text.as_deref().map_or(1, |string| string.chars().count().max(1));
+        let glyphs = text
+            .text
+            .as_deref()
+            .map_or(1, |string| string.chars().count().max(1));
         needed = needed.min(ELLIPSIS_GLYPHS * needed / glyphs as f32);
     }
     let (mut left, mut edge) = (area[0], right(area));
@@ -1487,8 +1566,8 @@ fn visible_part(cx: &Context, node: &Node, ink: Box4) -> Option<Box4> {
     let mut seen = ink;
     let mut current = cx.parent_of(node);
     while let Some(clip) = current {
-        let clips = clip.props.as_ref().is_some_and(|props| props.clip)
-            || clip.a11y.role == "ScrollView";
+        let clips =
+            clip.props.as_ref().is_some_and(|props| props.clip) || clip.a11y.role == "ScrollView";
         if clips && let Some(frame) = border_box(clip) {
             seen = intersection(seen, frame)?;
         }
@@ -1622,7 +1701,11 @@ fn cut_of(cx: &Context, node: &Node) -> Cut {
         && plain(full) != plain(string)
     {
         return Cut::Part(
-            format!("The text is shortened to \"{}\" of \"{}\"", plain(string), plain(full)),
+            format!(
+                "The text is shortened to \"{}\" of \"{}\"",
+                plain(string),
+                plain(full)
+            ),
             vec![("width", width)],
         );
     }
@@ -1641,7 +1724,11 @@ fn cut_of(cx: &Context, node: &Node) -> Cut {
                     "The text needs {needed:.0} px, has {lines} line{} of {width:.0} px, and ends in an ellipsis",
                     if lines == 1 { "" } else { "s" }
                 ),
-                vec![("needed", needed), ("width", width), ("lines", lines as f32)],
+                vec![
+                    ("needed", needed),
+                    ("width", width),
+                    ("lines", lines as f32),
+                ],
             );
         }
     }
@@ -1660,9 +1747,10 @@ fn cut_of(cx: &Context, node: &Node) -> Cut {
                 // A box whose content is larger than it is (a page's viewport,
                 // a list) moves that content: what lies past its edge on that
                 // axis is scrolled out, not cut.
-                let (scrolls_x, scrolls_y) = clip.used.inner_sizes.map_or((false, false), |(w, h)| {
-                    (w > frame[2] + TOLERANCE, h > frame[3] + TOLERANCE)
-                });
+                let (scrolls_x, scrolls_y) =
+                    clip.used.inner_sizes.map_or((false, false), |(w, h)| {
+                        (w > frame[2] + TOLERANCE, h > frame[3] + TOLERANCE)
+                    });
                 let past_x = if scrolls_x {
                     0.0
                 } else {
@@ -1679,7 +1767,10 @@ fn cut_of(cx: &Context, node: &Node) -> Cut {
                 // label rule has it.
                 if past > CLIP_SLACK && seen.is_some() {
                     return Cut::Part(
-                        format!("{past:.0} px of the text lies outside {} that clips it", describe(cx.snapshot, Some(clip.id))),
+                        format!(
+                            "{past:.0} px of the text lies outside {} that clips it",
+                            describe(cx.snapshot, Some(clip.id))
+                        ),
                         vec![("outside", past), ("width", width)],
                     );
                 }
@@ -1704,7 +1795,9 @@ fn value_ellipsised(cx: &Context, out: &mut Vec<Finding>) {
             continue;
         }
         if let Cut::Part(what, numbers) = cut_of(cx, node) {
-            if component_above(cx, node, "Elided").is_some() || component_above(cx, node, "FadeText").is_some() {
+            if component_above(cx, node, "Elided").is_some()
+                || component_above(cx, node, "FadeText").is_some()
+            {
                 continue;
             }
             out.push(cx.finding(Rule::ValueEllipsised, node, what, numbers));
@@ -1718,7 +1811,13 @@ pub const ICON_CENTRE: f32 = 0.5;
 
 /// The components whose box is a slot an icon is centred in: the leading
 /// slot of a text field and the face of an icon button.
-const ICON_SLOTS: [&str; 5] = ["IconSlot", "IconButton", "IconMenuButton", "WindowControl", "TabClose"];
+const ICON_SLOTS: [&str; 5] = [
+    "IconSlot",
+    "IconButton",
+    "IconMenuButton",
+    "WindowControl",
+    "TabClose",
+];
 
 /// An icon in a slot sits at the slot's centre. The slot is the box of the
 /// component, and the icon is what paints inside it, so a margin on one side
@@ -1827,8 +1926,7 @@ mod tests {
         }
 
         fn fill(&mut self, id: u64) -> u64 {
-            self.at(id).props.as_mut().unwrap().background =
-                Some(0xFF28_2828_u32.into());
+            self.at(id).props.as_mut().unwrap().background = Some(0xFF28_2828_u32.into());
             id
         }
 
@@ -1847,7 +1945,13 @@ mod tests {
             id
         }
 
-        fn text(&mut self, parent: u64, text: &str, (x, y, w, h): (f32, f32, f32, f32), intrinsic: f32) -> u64 {
+        fn text(
+            &mut self,
+            parent: u64,
+            text: &str,
+            (x, y, w, h): (f32, f32, f32, f32),
+            intrinsic: f32,
+        ) -> u64 {
             let id = self.rect(Some(parent), (x, y, w, h));
             let node = self.at(id);
             node.kind = Kind::Label;
@@ -1953,7 +2057,12 @@ mod tests {
         let panel = tree.rect(Some(root), (0.0, 0.0, 400.0, 340.0));
         tree.fill(panel);
         tree.fixed_height(panel, 340.0);
-        let hint = tree.text(panel, "Passwords are case sensitive.", (16.0, 190.0, 300.0, 16.0), 300.0);
+        let hint = tree.text(
+            panel,
+            "Passwords are case sensitive.",
+            (16.0, 190.0, 300.0, 16.0),
+            300.0,
+        );
         let _ = hint;
         let findings = check(&tree.snapshot());
         let dead: Vec<_> = findings
@@ -1972,7 +2081,12 @@ mod tests {
         let panel = tree.rect(Some(root), (0.0, 0.0, 400.0, 222.0));
         tree.fill(panel);
         tree.fixed_height(panel, 222.0);
-        tree.text(panel, "Passwords are case sensitive.", (16.0, 190.0, 300.0, 16.0), 300.0);
+        tree.text(
+            panel,
+            "Passwords are case sensitive.",
+            (16.0, 190.0, 300.0, 16.0),
+            300.0,
+        );
         assert!(!rules(&tree.snapshot()).contains(&Rule::DeadSpace));
     }
 
@@ -2025,7 +2139,10 @@ mod tests {
             .collect();
         assert_eq!(unequal.len(), 1, "{findings:?}");
         assert_eq!(unequal[0].node, second);
-        assert_eq!(unequal[0].numbers, vec![("height", 32.0), ("tallest", 36.0)]);
+        assert_eq!(
+            unequal[0].numbers,
+            vec![("height", 32.0), ("tallest", 36.0)]
+        );
     }
 
     #[test]
@@ -2033,7 +2150,12 @@ mod tests {
         let mut clipped_tree = Tree::default();
         let panel = clipped_tree.rect(None, (0.0, 0.0, 200.0, 100.0));
         clipped_tree.at(panel).props.as_mut().unwrap().clip = true;
-        clipped_tree.text(panel, "Too long for the panel", (10.0, 10.0, 260.0, 16.0), 260.0);
+        clipped_tree.text(
+            panel,
+            "Too long for the panel",
+            (10.0, 10.0, 260.0, 16.0),
+            260.0,
+        );
         let findings = check(&clipped_tree.snapshot());
         assert_eq!(
             findings.iter().filter(|f| f.rule == Rule::Clipped).count(),
@@ -2124,7 +2246,10 @@ mod tests {
     }
 
     fn of(findings: &[Finding], rule: Rule) -> Vec<&Finding> {
-        findings.iter().filter(|finding| finding.rule == rule).collect()
+        findings
+            .iter()
+            .filter(|finding| finding.rule == rule)
+            .collect()
     }
 
     /// The 'Add a network' popup at its narrowest, as Kieran's screenshot
@@ -2139,7 +2264,14 @@ mod tests {
         let first = tree.rect(Some(group), (16.0, 16.0, 298.0, 56.0));
         tree.row(first);
         let name = if squeezed {
-            tree.broken_text(first, "Network name", (32.0, 16.0, 10.0, 140.0), 90.0, &[1; 12], 60.0)
+            tree.broken_text(
+                first,
+                "Network name",
+                (32.0, 16.0, 10.0, 140.0),
+                90.0,
+                &[1; 12],
+                60.0,
+            )
         } else {
             tree.text(first, "Network name", (32.0, 27.0, 90.0, 18.0), 90.0)
         };
@@ -2147,7 +2279,12 @@ mod tests {
         tree.fill(field);
         let second = tree.rect(Some(group), (16.0, 73.0, 298.0, 56.0));
         tree.row(second);
-        let auto = tree.text(second, "Connect automatically", (32.0, 92.0, 150.0, 18.0), 150.0);
+        let auto = tree.text(
+            second,
+            "Connect automatically",
+            (32.0, 92.0, 150.0, 18.0),
+            150.0,
+        );
         let check_box = tree.rect(Some(second), (274.0, 92.0, 20.0, 20.0));
         tree.fill(check_box);
         (tree.snapshot(), name, auto)
@@ -2160,7 +2297,11 @@ mod tests {
         let wrapped = of(&findings, Rule::Wrapped);
         assert_eq!(wrapped.len(), 1, "{findings:?}");
         assert_eq!(wrapped[0].node, name);
-        assert!(wrapped[0].what.starts_with("A letter to a line"), "{}", wrapped[0].what);
+        assert!(
+            wrapped[0].what.starts_with("A letter to a line"),
+            "{}",
+            wrapped[0].what
+        );
         assert!(wrapped[0].numbers.contains(&("shortest-line", 1.0)));
         let outside = of(&findings, Rule::OutsideParent);
         assert_eq!(outside.len(), 1, "{findings:?}");
@@ -2169,7 +2310,10 @@ mod tests {
         let collision = of(&findings, Rule::TextCollision);
         assert_eq!(collision.len(), 1, "{findings:?}");
         assert_eq!(collision[0].node, auto);
-        assert_eq!(collision[0].numbers, vec![("width", 10.0), ("height", 18.0)]);
+        assert_eq!(
+            collision[0].numbers,
+            vec![("width", 10.0), ("height", 18.0)]
+        );
     }
 
     #[test]
@@ -2193,19 +2337,37 @@ mod tests {
         let mut tree = Tree::default();
         let row = tree.rect(None, (0.0, 0.0, 300.0, 56.0));
         tree.row(row);
-        let text = tree.broken_text(row, "Network name", (0.0, 10.0, 10.0, 16.0), 96.0, &[12], 96.0);
+        let text = tree.broken_text(
+            row,
+            "Network name",
+            (0.0, 10.0, 10.0, 16.0),
+            96.0,
+            &[12],
+            96.0,
+        );
         let findings = check(&tree.snapshot());
         let wrapped = of(&findings, Rule::Wrapped);
         assert_eq!(wrapped.len(), 1, "{findings:?}");
         assert_eq!(wrapped[0].node, text);
-        assert!(wrapped[0].what.contains("less than two glyphs"), "{}", wrapped[0].what);
+        assert!(
+            wrapped[0].what.contains("less than two glyphs"),
+            "{}",
+            wrapped[0].what
+        );
     }
 
     #[test]
     fn a_word_split_in_the_middle_is_broken_text_unless_an_ellipsis_ends_it() {
         let mut split = Tree::default();
         let root = split.rect(None, (0.0, 0.0, 200.0, 80.0));
-        let text = split.broken_text(root, "Hotspot-Wi-Fi-network", (0.0, 0.0, 40.0, 54.0), 140.0, &[6, 6, 8], 80.0);
+        let text = split.broken_text(
+            root,
+            "Hotspot-Wi-Fi-network",
+            (0.0, 0.0, 40.0, 54.0),
+            140.0,
+            &[6, 6, 8],
+            80.0,
+        );
         let findings = check(&split.snapshot());
         let wrapped = of(&findings, Rule::Wrapped);
         assert_eq!(wrapped.len(), 1, "{findings:?}");
@@ -2214,7 +2376,14 @@ mod tests {
 
         let mut cut = Tree::default();
         let root = cut.rect(None, (0.0, 0.0, 200.0, 80.0));
-        let text = cut.broken_text(root, "Hotspot-Wi-Fi-network", (0.0, 0.0, 40.0, 54.0), 140.0, &[6, 6, 8], 80.0);
+        let text = cut.broken_text(
+            root,
+            "Hotspot-Wi-Fi-network",
+            (0.0, 0.0, 40.0, 54.0),
+            140.0,
+            &[6, 6, 8],
+            80.0,
+        );
         cut.at(text).used.text.as_mut().unwrap().wrap.ellipsis = true;
         assert!(of(&check(&cut.snapshot()), Rule::Wrapped).is_empty());
     }
@@ -2223,19 +2392,37 @@ mod tests {
     fn a_text_with_more_lines_than_it_may_have_is_broken_text() {
         let mut tree = Tree::default();
         let root = tree.rect(None, (0.0, 0.0, 300.0, 100.0));
-        let text = tree.broken_text(root, "A long caption that goes on", (0.0, 0.0, 200.0, 54.0), 260.0, &[10, 10, 7], 40.0);
+        let text = tree.broken_text(
+            root,
+            "A long caption that goes on",
+            (0.0, 0.0, 200.0, 54.0),
+            260.0,
+            &[10, 10, 7],
+            40.0,
+        );
         tree.at(text).used.text.as_mut().unwrap().wrap.max_lines = Some(2);
         let findings = check(&tree.snapshot());
         let wrapped = of(&findings, Rule::Wrapped);
         assert_eq!(wrapped.len(), 1, "{findings:?}");
-        assert!(wrapped[0].what.contains("3 lines but is allowed 2"), "{}", wrapped[0].what);
+        assert!(
+            wrapped[0].what.contains("3 lines but is allowed 2"),
+            "{}",
+            wrapped[0].what
+        );
     }
 
     #[test]
     fn normal_wrapping_at_word_boundaries_is_clean() {
         let mut tree = Tree::default();
         let root = tree.rect(None, (0.0, 0.0, 300.0, 100.0));
-        tree.broken_text(root, "Connect to the network", (0.0, 0.0, 120.0, 36.0), 170.0, &[15, 7], 52.0);
+        tree.broken_text(
+            root,
+            "Connect to the network",
+            (0.0, 0.0, 120.0, 36.0),
+            170.0,
+            &[15, 7],
+            52.0,
+        );
         assert!(of(&check(&tree.snapshot()), Rule::Wrapped).is_empty());
     }
 
@@ -2307,7 +2494,10 @@ mod tests {
         let sideways = of(&findings, Rule::HorizontalScroll);
         assert_eq!(sideways.len(), 2, "{findings:?}");
         assert_eq!(sideways[0].node, scroller);
-        assert_eq!(sideways[0].numbers, vec![("content", 520.0), ("view", 390.0)]);
+        assert_eq!(
+            sideways[0].numbers,
+            vec![("content", 520.0), ("view", 390.0)]
+        );
         assert_eq!(sideways[1].node, wide);
         assert_eq!(sideways[1].numbers, vec![("past", 110.0)]);
 
@@ -2328,7 +2518,12 @@ mod tests {
             tree.fill(button);
             tree.focusable(button);
             tree.clip(button);
-            tree.text(button, "Connect automatically", (at, 8.0, 150.0, 18.0), 150.0);
+            tree.text(
+                button,
+                "Connect automatically",
+                (at, 8.0, 150.0, 18.0),
+                150.0,
+            );
             (tree.snapshot(), button)
         };
         let (snapshot, button) = build(120.0);
@@ -2394,7 +2589,12 @@ mod tests {
         tree.inner(dialog, 276.0, 123.0);
         let message = tree.rect(Some(dialog), (12.0, 12.0, 276.0, 71.0));
         tree.pad(message, [12.0, 12.0, 12.0, 12.0]);
-        tree.text(message, "Update installed", (24.0, 24.0, 252.0, 21.0), 126.0);
+        tree.text(
+            message,
+            "Update installed",
+            (24.0, 24.0, 252.0, 21.0),
+            126.0,
+        );
         let buttons = tree.rect(Some(dialog), (12.0, 95.0, 276.0, 40.0));
         tree.fill(buttons);
         assert!(of(&check(&tree.snapshot()), Rule::UnevenPadding).is_empty());
@@ -2445,7 +2645,12 @@ mod tests {
         let row = tree.rect(None, (0.0, 0.0, 400.0, 36.0));
         tree.row(row);
         // Needs 560 px, has 100, and 300 are spare: still cut.
-        tree.text(row, "A very long network name", (0.0, 10.0, 100.0, 16.0), 560.0);
+        tree.text(
+            row,
+            "A very long network name",
+            (0.0, 10.0, 100.0, 16.0),
+            560.0,
+        );
         assert!(!rules(&tree.snapshot()).contains(&Rule::Truncated));
     }
 
@@ -2457,7 +2662,12 @@ mod tests {
         tree.fill(button);
         tree.focusable(button);
         tree.clip(button);
-        let label = tree.text(button, "Headphones connected", (0.0, 8.0, shown, 18.0), 150.0);
+        let label = tree.text(
+            button,
+            "Headphones connected",
+            (0.0, 8.0, shown, 18.0),
+            150.0,
+        );
         tree.at(label).used.text.as_mut().unwrap().wrap.ellipsis = ellipsis;
         tree.snapshot()
     }
@@ -2468,9 +2678,16 @@ mod tests {
     }
 
     #[test]
-    fn a_label_cut_to_a_third_with_no_ellipsis_is_hidden_and_one_with_no_room_is_hidden_either_way() {
-        assert_eq!(of(&check(&labelled_button(50.0, false)), Rule::HiddenLabel).len(), 1);
-        assert_eq!(of(&check(&labelled_button(4.0, true)), Rule::HiddenLabel).len(), 1);
+    fn a_label_cut_to_a_third_with_no_ellipsis_is_hidden_and_one_with_no_room_is_hidden_either_way()
+    {
+        assert_eq!(
+            of(&check(&labelled_button(50.0, false)), Rule::HiddenLabel).len(),
+            1
+        );
+        assert_eq!(
+            of(&check(&labelled_button(4.0, true)), Rule::HiddenLabel).len(),
+            1
+        );
     }
 
     /// A one-line text input holding a value of 1 100 px in a 400 px field,
@@ -2484,7 +2701,12 @@ mod tests {
         tree.at(field).a11y.role = role.into();
         let view = tree.rect(Some(field), (0.0, 0.0, 400.0, 36.0));
         tree.clip(view);
-        let value = tree.text(view, "A name far too long for the room it is given", (0.0, 8.0, 1100.0, 18.0), 1100.0);
+        let value = tree.text(
+            view,
+            "A name far too long for the room it is given",
+            (0.0, 8.0, 1100.0, 18.0),
+            1100.0,
+        );
         tree.at(value).used.text.as_mut().unwrap().measured = Some((1100.0, 18.0));
         tree.snapshot()
     }
@@ -2492,7 +2714,12 @@ mod tests {
     #[test]
     fn the_value_of_a_text_input_may_run_past_its_field() {
         let findings = check(&long_value_in_a_field("TextInput"));
-        for rule in [Rule::OutsideParent, Rule::HiddenLabel, Rule::Overflow, Rule::Wrapped] {
+        for rule in [
+            Rule::OutsideParent,
+            Rule::HiddenLabel,
+            Rule::Overflow,
+            Rule::Wrapped,
+        ] {
             assert!(of(&findings, rule).is_empty(), "{rule:?}: {findings:?}");
         }
     }
@@ -2500,7 +2727,10 @@ mod tests {
     #[test]
     fn the_same_text_in_a_control_that_is_not_an_input_is_still_found() {
         let findings = check(&long_value_in_a_field("Button"));
-        assert!(!of(&findings, Rule::OutsideParent).is_empty(), "{findings:?}");
+        assert!(
+            !of(&findings, Rule::OutsideParent).is_empty(),
+            "{findings:?}"
+        );
         assert!(!of(&findings, Rule::HiddenLabel).is_empty(), "{findings:?}");
     }
 
@@ -2526,7 +2756,13 @@ mod tests {
     #[test]
     fn a_value_cut_with_an_ellipsis_is_found_whatever_room_the_row_has() {
         // The known-bad fixture: 330 px of licence text in 184 px, ellipsised.
-        let findings = check(&info_row("Apache-2.0 AND MIT AND Zlib AND BSD-3-Clause", 1, 184.0, 330.0, true));
+        let findings = check(&info_row(
+            "Apache-2.0 AND MIT AND Zlib AND BSD-3-Clause",
+            1,
+            184.0,
+            330.0,
+            true,
+        ));
         let found = of(&findings, Rule::ValueEllipsised);
         assert_eq!(found.len(), 1, "{findings:?}");
         assert!(found[0].what.contains("330"), "{}", found[0].what);
@@ -2536,10 +2772,32 @@ mod tests {
     fn a_value_that_fits_or_that_wraps_in_full_is_clean() {
         // The clean fixture: it fits, and so does the same text wrapped to
         // three lines (each fully shown, nothing cut).
-        assert!(of(&check(&info_row("GPL-3.0-or-later", 1, 120.0, 120.0, false)), Rule::ValueEllipsised).is_empty());
-        let mut wrapped = info_row("Apache-2.0 AND MIT AND Zlib AND BSD-3-Clause", 1, 184.0, 330.0, false);
+        assert!(
+            of(
+                &check(&info_row("GPL-3.0-or-later", 1, 120.0, 120.0, false)),
+                Rule::ValueEllipsised
+            )
+            .is_empty()
+        );
+        let mut wrapped = info_row(
+            "Apache-2.0 AND MIT AND Zlib AND BSD-3-Clause",
+            1,
+            184.0,
+            330.0,
+            false,
+        );
         {
-            let text = wrapped.nodes.iter_mut().find(|node| node.kind == Kind::Label && node.text.as_deref().is_some_and(|t| t.starts_with("Apache"))).unwrap();
+            let text = wrapped
+                .nodes
+                .iter_mut()
+                .find(|node| {
+                    node.kind == Kind::Label
+                        && node
+                            .text
+                            .as_deref()
+                            .is_some_and(|t| t.starts_with("Apache"))
+                })
+                .unwrap();
             let used = text.used.text.as_mut().unwrap();
             used.lines = Some(2);
             used.wrap.max_lines = None;
@@ -2550,9 +2808,22 @@ mod tests {
 
     #[test]
     fn a_value_wrapped_to_its_line_limit_with_text_left_over_is_cut() {
-        let mut cut = info_row("a b c d e f g h i j k l m n o p q r s t u v w x y z", 2, 184.0, 600.0, true);
+        let mut cut = info_row(
+            "a b c d e f g h i j k l m n o p q r s t u v w x y z",
+            2,
+            184.0,
+            600.0,
+            true,
+        );
         {
-            let text = cut.nodes.iter_mut().find(|node| node.kind == Kind::Label && node.text.as_deref().is_some_and(|t| t.starts_with("a b"))).unwrap();
+            let text = cut
+                .nodes
+                .iter_mut()
+                .find(|node| {
+                    node.kind == Kind::Label
+                        && node.text.as_deref().is_some_and(|t| t.starts_with("a b"))
+                })
+                .unwrap();
             // 51 characters, 2 lines of 16 and 15 shown.
             text.used.text.as_mut().unwrap().wrap.line_chars = vec![16, 15];
         }
@@ -2582,10 +2853,29 @@ mod tests {
     fn a_path_shortened_by_design_with_its_tooltip_is_allowed_and_one_without_is_found() {
         let full = "/home/kieran/Documents/reports/final-report-2026.pdf";
         let shown = "/home/kieran/…/final-report-2026.pdf";
-        assert!(of(&check(&path_label(full, shown, true)), Rule::ValueEllipsised).is_empty());
-        assert_eq!(of(&check(&path_label(full, shown, false)), Rule::ValueEllipsised).len(), 1);
+        assert!(
+            of(
+                &check(&path_label(full, shown, true)),
+                Rule::ValueEllipsised
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            of(
+                &check(&path_label(full, shown, false)),
+                Rule::ValueEllipsised
+            )
+            .len(),
+            1
+        );
         // A path that was not shortened has nothing to declare.
-        assert!(of(&check(&path_label(full, full, false)), Rule::ValueEllipsised).is_empty());
+        assert!(
+            of(
+                &check(&path_label(full, full, false)),
+                Rule::ValueEllipsised
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -2606,7 +2896,12 @@ mod tests {
         let scroller = tree.rect(Some(root), (0.0, 0.0, 400.0, 100.0));
         tree.at(scroller).a11y.role = "ScrollView".into();
         tree.clip(scroller);
-        tree.text(scroller, "A line below the fold", (0.0, 120.0, 200.0, 20.0), 190.0);
+        tree.text(
+            scroller,
+            "A line below the fold",
+            (0.0, 120.0, 200.0, 20.0),
+            190.0,
+        );
         assert!(of(&check(&tree.snapshot()), Rule::ValueEllipsised).is_empty());
     }
 
@@ -2619,7 +2914,12 @@ mod tests {
         tree.at(scroller).a11y.role = "ScrollView".into();
         tree.clip(scroller);
         // A line that straddles the bottom edge of the window: its lower part is scrolled out.
-        tree.text(scroller, "A line on the fold", (0.0, 90.0, 200.0, 20.0), 190.0);
+        tree.text(
+            scroller,
+            "A line on the fold",
+            (0.0, 90.0, 200.0, 20.0),
+            190.0,
+        );
         let found = check(&tree.snapshot());
         assert!(of(&found, Rule::ValueEllipsised).is_empty(), "{found:?}");
     }
@@ -2635,7 +2935,12 @@ mod tests {
         if named {
             tree.at(fade).a11y.component = Some("FadeText".into());
         }
-        tree.text(fade, "A name far too long for the room it is given", (0.0, 5.0, 300.0, 20.0), 300.0);
+        tree.text(
+            fade,
+            "A name far too long for the room it is given",
+            (0.0, 5.0, 300.0, 20.0),
+            300.0,
+        );
         tree.snapshot()
     }
 
@@ -2656,7 +2961,12 @@ mod tests {
         let mut tree = Tree::default();
         let root = tree.rect(None, (0.0, 0.0, 400.0, 100.0));
         tree.rect(Some(root), (shape.0, 10.0, shape.1, 20.0));
-        tree.text(root, "The battery is low.", (text.0, 50.0, text.1, 20.0), text.1);
+        tree.text(
+            root,
+            "The battery is low.",
+            (text.0, 50.0, text.1, 20.0),
+            text.1,
+        );
         tree.snapshot()
     }
 
@@ -2694,8 +3004,16 @@ mod tests {
             let findings = check(&slot_with_icon(component, (8.0, 10.0)));
             let found = of(&findings, Rule::IconNotCentred);
             assert_eq!(found.len(), 1, "{component}: {findings:?}");
-            assert!(found[0].numbers.contains(&("off-x", -2.0)), "{:?}", found[0].numbers);
-            assert!(found[0].numbers.contains(&("off-y", 0.0)), "{:?}", found[0].numbers);
+            assert!(
+                found[0].numbers.contains(&("off-x", -2.0)),
+                "{:?}",
+                found[0].numbers
+            );
+            assert!(
+                found[0].numbers.contains(&("off-y", 0.0)),
+                "{:?}",
+                found[0].numbers
+            );
         }
         let high = check(&slot_with_icon("IconSlot", (10.0, 6.0)));
         assert_eq!(of(&high, Rule::IconNotCentred).len(), 1, "{high:?}");
@@ -2705,7 +3023,10 @@ mod tests {
     fn an_icon_centred_in_its_slot_is_clean_within_half_a_pixel() {
         for at in [(10.0, 10.0), (10.4, 9.6), (9.6, 10.4)] {
             let findings = check(&slot_with_icon("IconSlot", at));
-            assert!(of(&findings, Rule::IconNotCentred).is_empty(), "{at:?}: {findings:?}");
+            assert!(
+                of(&findings, Rule::IconNotCentred).is_empty(),
+                "{at:?}: {findings:?}"
+            );
         }
         // A box that is not a slot is not measured.
         let other = check(&slot_with_icon("Row", (8.0, 10.0)));

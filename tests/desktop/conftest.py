@@ -37,7 +37,24 @@ def pytest_addoption(parser):
     )
 
 
+# The stack a session test needs is its marker, and the default run leaves out the markers that name another stack (pytest.ini). A test
+# that takes one of these fixtures without the marker would run by default and skip, or fail, on a machine without that stack.
+STACK_FIXTURES = {
+    "needs_quickshell": {"desktop", "desktop_session", "stack"},
+    "needs_lock_build": {"lock_desktop", "start_lock"},
+}
+
+
 def pytest_collection_modifyitems(config, items):
+    unmarked = sorted(
+        f"{item.nodeid} takes {sorted(fixtures & set(item.fixturenames))} and is not marked {marker}"
+        for item in items
+        if item.path.parent.name == "session"
+        for marker, fixtures in STACK_FIXTURES.items()
+        if fixtures & set(item.fixturenames) and marker not in item.keywords
+    )
+    if unmarked:
+        raise pytest.UsageError("session tests with no marker for their stack:\n  " + "\n  ".join(unmarked))
     if config.getoption("--hardware"):
         return
     skip = pytest.mark.skip(reason="needs real hardware: run with --hardware on a machine that has it")

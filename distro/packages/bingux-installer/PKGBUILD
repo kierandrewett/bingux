@@ -4,7 +4,7 @@
 # The container build supplies bingux-installer-src.tar.xz: the installer/ tree
 # from distro/installer, shell/bingux and scripts/pack-shell.py (see
 # distro/container-build.sh).
-# shellcheck shell=bash disable=SC2034
+# shellcheck shell=bash disable=SC2034,SC2154
 pkgname=bingux-installer
 pkgver=0.1.0
 pkgrel=1

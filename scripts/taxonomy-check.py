@@ -47,9 +47,7 @@ REGISTRY = TAXONOMY / "src/registry.rs"
 ALLOWLIST = TAXONOMY / "coverage-allowlist.txt"
 DOCS = ROOT / "docs/bingux-ui.md"
 
-ITEM = re.compile(
-    r"^pub (?:const |async |unsafe )*(fn|struct|enum|trait|const|static|type) ([A-Za-z_][A-Za-z0-9_]*)"
-)
+ITEM = re.compile(r"^pub (?:const |async |unsafe )*(fn|struct|enum|trait|const|static|type) ([A-Za-z_][A-Za-z0-9_]*)")
 PUB_USE = re.compile(r"^pub use ([^;]*);", re.M | re.S)
 MOD = re.compile(r"^(pub(?:\(crate\))? )?mod ([a-z_0-9]+);", re.M)
 # `pub use` re-exports of items from other crates (bingux-files) are not
@@ -198,18 +196,14 @@ def main():
     # Covered but not exported.
     for item, entry_names in sorted(covered.items()):
         if item not in by_name:
-            failures.append(
-                f"unknown cover: `{item}` in entry {entry_names[0]!r} is not exported by bingux-ui"
-            )
+            failures.append(f"unknown cover: `{item}` in entry {entry_names[0]!r} is not exported by bingux-ui")
 
     # Allowlist hygiene.
     for name, (_reason, number) in names.items():
         if name not in by_name:
             failures.append(f"{ALLOWLIST.name}:{number}: `{name}` is not exported by bingux-ui")
         elif name in covered:
-            failures.append(
-                f"{ALLOWLIST.name}:{number}: `{name}` is covered by entry {covered[name][0]!r}; remove it"
-            )
+            failures.append(f"{ALLOWLIST.name}:{number}: `{name}` is covered by entry {covered[name][0]!r}; remove it")
     present = {file for _n, _k, file, _l in found}
     for file, (_reason, number) in files.items():
         if file not in present:
