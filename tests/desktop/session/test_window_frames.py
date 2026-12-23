@@ -180,10 +180,23 @@ def button_point(window: dict, frame: dict, at: int) -> tuple[int, int]:
 
 def wait_state(session: Session, client, check, what: str, timeout: float = 10.0) -> dict:
     """The window, with the state the compositor's window object does not list (`maximised`, `minimised`: the plugin reads them from
-    the tree), once `check` holds of it."""
-    return session.wait_until(
-        lambda: (lambda window: window if check(window) else None)(window_now(session, client)), timeout, what
-    )
+    the tree), once `check` holds of it. A wait that runs out says where the window was when it last looked."""
+    last: list[dict] = []
+
+    def poll() -> dict | None:
+        window = window_now(session, client)
+        last[:] = [window]
+        return window if check(window) else None
+
+    try:
+        return session.wait_until(poll, timeout, what)
+    except TimeoutError as error:
+        seen = (
+            f"at {rect(last[0])}, maximised={last[0]['maximised']}, minimised={last[0]['minimised']}"
+            if last
+            else "nowhere"
+        )
+        raise TimeoutError(f"{error}; the window was last seen {seen}") from None
 
 
 def pixel(shot, x: int, y: int) -> tuple[int, int, int]:
@@ -346,9 +359,14 @@ def test_a_press_and_drag_on_the_bar_moves_the_window_by_as_far_as_the_pointer_w
     window = window_now(session, client)
     start_at = bar_point(window, 120, 24)
     session.drag(start_at, (start_at[0] + 140, start_at[1] + 90), steps=10)
-    moved = wait_state(session, client, lambda w: abs(w["x"] - 300) > 100, "the window to follow the drag")
-    assert abs(moved["x"] - 440) <= 2 and abs(moved["y"] - 340) <= 2, (
-        f"moved by the pointer's 140 and 90, now at {rect(moved)}"
+    # The window follows the pointer through the compositor's turns, which a busy machine runs late: when the test has let go
+    # of the button the last motions may still be on their way, so the wait is for the place the whole drag leads to and not
+    # for the first sign of a move.
+    moved = wait_state(
+        session,
+        client,
+        lambda w: abs(w["x"] - 440) <= 2 and abs(w["y"] - 340) <= 2,
+        "the window to follow the pointer's 140 and 90 to (440, 340)",
     )
     assert rect(moved)[2:] == (500, 320), "a move does not resize"
     after = frame_of(session, client)
