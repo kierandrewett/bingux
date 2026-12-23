@@ -40,6 +40,7 @@
 //! `design/surfaces/capture.md` says what each part does.
 
 pub mod client;
+pub mod follow;
 pub mod layout;
 pub mod options;
 pub mod region;

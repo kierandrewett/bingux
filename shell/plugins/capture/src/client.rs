@@ -1,19 +1,17 @@
 //! The worker as a program: `bingux-shell-client` started through the compositor, which gives it the session's display and ends it
 //! with the session. A job that runs for long (a recording) says where it is in a state file, because the plugin cannot read a
-//! program's output before it ends.
+//! program's output before it ends; [`Follower`] reads that file off the plugin thread.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gnoblin::process::{Process, Signal, Stream};
-use gnoblin::{Host, LogLevel, Subscription};
+use gnoblin::{Host, LogLevel};
 
+use crate::follow::Follower;
 use crate::tool::Screen;
 use crate::worker::{Event, Found, Frozen, Job, Worker, parse_found, parse_frozen};
-
-/// How often the state file of a running job is read.
-const POLL_MS: u32 = 200;
 
 /// The worker started through `host`.
 pub struct Client {
@@ -89,7 +87,7 @@ impl Client {
     }
 
     /// What a worker that did not start is told to the user as, and logged.
-    fn not_started(&self, error: &gnoblin::Error) -> String {
+    fn not_started(&self, error: &dyn std::fmt::Display) -> String {
         let reason = format!("The capture worker could not be started: {error}");
         self.warn(&reason);
         reason
@@ -193,14 +191,15 @@ impl Worker for Client {
     fn start(&self, request: &str, heard: Box<dyn Fn(Event)>) -> Result<Box<dyn Job>, String> {
         std::fs::create_dir_all(&self.dir)
             .map_err(|error| format!("{}: {error}", self.dir.display()))?;
+        let id = self.next();
         let state = self
             .dir
-            .join(format!("job-{}-{}.json", std::process::id(), self.next()));
+            .join(format!("job-{}-{id}.json", std::process::id()));
         let _ = std::fs::remove_file(&state);
         let heard: Rc<dyn Fn(Event)> = Rc::from(heard);
         let last: Rc<RefCell<String>> = Rc::default();
         let ended = Rc::new(Cell::new(false));
-        let timer: Rc<RefCell<Option<Subscription>>> = Rc::default();
+        let follower: Rc<RefCell<Option<Follower>>> = Rc::default();
         // What the state file says, when it says something new.
         let read = {
             let (heard, last, ended) = (Rc::clone(&heard), Rc::clone(&last), Rc::clone(&ended));
@@ -221,7 +220,7 @@ impl Worker for Client {
         let exit_read = Rc::clone(&read);
         let exit_heard = Rc::clone(&heard);
         let exit_ended = Rc::clone(&ended);
-        let exit_timer = Rc::clone(&timer);
+        let exit_follower = Rc::clone(&follower);
         let exit_state = state.clone();
         let exit_notifier = Rc::clone(&self.notifier);
         let portal = serde_json::from_str::<serde_json::Value>(request)
@@ -236,9 +235,8 @@ impl Worker for Client {
             .stdout(Stream::Capture)
             .stderr(Stream::Inherit)
             .on_exit(move |_, exit| {
-                if let Some(subscription) = exit_timer.borrow_mut().take() {
-                    let _ = subscription.unsubscribe();
-                }
+                // Nothing follows a job that is over.
+                exit_follower.borrow_mut().take();
                 // The last event is the last line of the output; the state file may not have been read since it was written.
                 if let Some(line) = exit
                     .stdout
@@ -265,14 +263,8 @@ impl Worker for Client {
             })
             .spawn()
             .map_err(|error| format!("The capture worker could not be started: {error}"))?;
-        let poll_state = state.clone();
-        let poll_read = Rc::clone(&read);
-        match self.host.every(POLL_MS, move |_| {
-            if let Ok(text) = std::fs::read_to_string(&poll_state) {
-                poll_read(&text);
-            }
-        }) {
-            Ok(subscription) => *timer.borrow_mut() = Some(subscription),
+        match Follower::start(&self.host, id, state.clone(), read) {
+            Ok(started) => *follower.borrow_mut() = Some(started),
             Err(error) => self.warn(&format!("a running capture cannot be followed: {error}")),
         }
         Ok(Box::new(Running {
