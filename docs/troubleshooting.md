@@ -36,11 +36,11 @@ A failed unit usually names a missing QML module or a Qt mismatch (see above).
 Long-running helpers publish sockets that the shell reads. Each one has a
 user service and a socket path under `$XDG_RUNTIME_DIR`.
 
-| Data                       | Service                  | Socket                                                                                    |
-| -------------------------- | ------------------------ | ----------------------------------------------------------------------------------------- |
-| Search results             | `bingux-searchd.service` | `$XDG_RUNTIME_DIR/bingux/search-v1.sock`                                                  |
-| CPU, memory, network, OSD  | `bingux-statusd.service` | `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` and `$XDG_RUNTIME_DIR/bingux/osd-v2.sock`       |
-| Windows, workspaces, input | Gnoblin compositor       | `$XDG_RUNTIME_DIR/gnoblin/compositor-v1.sock`, or the path in `GNOBLIN_COMPOSITOR_SOCKET` |
+| Data                                          | Service                  | Socket                                                                                    |
+| --------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------- |
+| Search results                                | `bingux-searchd.service` | `$XDG_RUNTIME_DIR/bingux/search-v1.sock`                                                  |
+| CPU, memory, network, lock screen volume card | `bingux-statusd.service` | `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` and `$XDG_RUNTIME_DIR/bingux/osd-v2.sock`       |
+| Windows, workspaces, input                    | Gnoblin compositor       | `$XDG_RUNTIME_DIR/gnoblin/compositor-v1.sock`, or the path in `GNOBLIN_COMPOSITOR_SOCKET` |
 
 1. Check that the socket file exists: `ls "$XDG_RUNTIME_DIR/bingux"`.
 2. If it is missing, read the service log:

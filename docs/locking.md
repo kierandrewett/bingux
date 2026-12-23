@@ -92,7 +92,9 @@ keyboard layout selector, the cluster of network, volume and Bluetooth icons, an
 something: its label rolls to the new layout, a resting pointer brings a tooltip with the layout's name and "Super + Space to
 switch", and a press opens a menu (drawn inside the lock surface, because lock surfaces cannot parent popup windows) with the
 layout in use lit. The menu lists the layouts of `bingux-statusd` and runs `gnoblinctl input select`. Super+Space (with Shift,
-backwards) steps to the next layout with the menu up, and letting go of Super closes it. Everything else is shown and answers
+backwards) steps to the next layout with the menu up, and letting go of Super closes it. On Gnoblin 0.2 the layouts have no
+source a lock client can read and `gnoblinctl input select` does not exist, so the selector does not appear
+(`design/surfaces/session-lock.md`, "The keyboard layout selector"). Everything else is shown and answers
 the pointer with its hover layer.
 Nothing else opens from the lock: applications, search, tray menus, settings and notification content are not reachable.
 
@@ -112,9 +114,9 @@ handles these keys itself, as ordinary key presses on the lock surface:
 Raising or lowering the volume also unmutes the output. The lock screen stops at 100 percent. The desktop
 key binding has no such limit.
 
-A key press only changes the audio device. The card then comes from the same
-record that `bingux-statusd` publishes for the desktop OSD (see
-[desktop-shell.md](desktop-shell.md)), so a change made by any other means shows the card too. The card is centred on each output, between
+A key press only changes the audio device. The card then comes from the record that `bingux-statusd` publishes on `osd-v2.sock`
+for this screen (one for each output Gnoblin lists; see [desktop-shell.md](desktop-shell.md)), so a change made by any other
+means shows the card too. The card is centred on each output, between
 the clock and the password field, in the lock screen's own dark glass. A key that
 changes nothing, such as volume up at 100 percent, shows no card.
 
