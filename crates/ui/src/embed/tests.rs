@@ -2562,7 +2562,26 @@ fn graph_root() -> (EmbedRoot, Shared<f64>) {
     (root, end)
 }
 
-/// How many pixels of a frame are not the page's ground, which is what the graph is drawn in.
+/// The frame of the page `graph_root` draws its graph on, with no graph on it. It comes from a root of its own so that it holds the
+/// page and nothing else however quickly the graph's worker lands its first picture; a frame of the graph's own root taken before
+/// that picture lands holds the picture whenever the worker is quick.
+fn graph_ground() -> Vec<u8> {
+    let mut page = EmbedRoot::new(
+        || {
+            let tokens = use_tokens();
+            rect()
+                .expanded()
+                .tw(&tokens, &[bg(Paint::Bg)])
+                .into_element()
+        },
+        (200.0, 40.0),
+        1.0,
+        appearance(),
+    );
+    whole_frame(&mut page)
+}
+
+/// How many pixels of a frame differ from the page's ground, which is what the graph is drawn on.
 fn inked(pixels: &[u8], ground: &[u8]) -> usize {
     pixels
         .as_chunks::<4>()
@@ -2578,10 +2597,8 @@ fn inked(pixels: &[u8], ground: &[u8]) -> usize {
 /// new one lands, so the graph does not blink once a second: no frame after the first picture is an empty box.
 #[test]
 fn a_graph_keeps_its_last_picture_up_until_the_next_lands() {
+    let ground = graph_ground();
     let (mut root, end) = graph_root();
-    let mut ground = vec![0u8; root.pixel_buffer_len()];
-    root.tick(Instant::now());
-    root.render(&mut ground);
     let mut pixels = vec![0u8; root.pixel_buffer_len()];
     assert!(until_whole(&mut root), "the picture lands");
     root.tick(Instant::now());
