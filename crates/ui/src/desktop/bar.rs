@@ -21,6 +21,9 @@ use crate::style::desktop::space;
 use crate::style::*;
 use crate::surface::{is_activation_key, use_enabled, use_tokens};
 
+/// The side of a person's picture in a control: the glyph's box (`IconButton.qml:62-77`), 24 px.
+const PICTURE_SIDE: f32 = 24.0;
+
 /// What a bar control's face shows (`BarControlSurface.qml:4-7`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BarState {
@@ -566,23 +569,20 @@ impl Component for DeskIconButton {
             Some(path) => {
                 // `IconButton.qml:62-77`: 24 px, round, `PreserveAspectCrop`; the glyph is what shows until it is `Ready`.
                 let placeholder: Element = rect()
-                    .width(Size::px(24.0))
-                    .height(Size::px(24.0))
-                    .main_align(Alignment::Center)
-                    .cross_align(Alignment::Center)
+                    .tw(&tokens, &[w(Dim::Box6), h(Dim::Box6), center()])
                     .child(icon)
                     .into_element();
                 let error = placeholder.clone();
                 rect().scale(scale).child(
                     rect()
-                        .width(Size::px(24.0))
-                        .height(Size::px(24.0))
-                        .corner_radius(CornerRadius::new_all(12.0))
-                        .overflow(Overflow::Clip)
+                        .tw(
+                            &tokens,
+                            &[w(Dim::Box6), h(Dim::Box6), rounded(Radius::Control), clip()],
+                        )
                         .child(
                             ImageViewer::new(path.clone())
-                                .width(Size::px(24.0))
-                                .height(Size::px(24.0))
+                                .width(Size::px(PICTURE_SIDE))
+                                .height(Size::px(PICTURE_SIDE))
                                 .aspect_ratio(AspectRatio::Max)
                                 .image_cover(ImageCover::Center)
                                 .loading_placeholder(placeholder)

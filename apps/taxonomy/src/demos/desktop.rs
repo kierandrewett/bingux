@@ -980,7 +980,7 @@ pub const CONTROL_ROW: &[Spec] = &[
                         .chevron(),
                 )
                 .child(
-                    control_row("Do Not Disturb")
+                    control_row("Do not disturb")
                         .icon("notifications-disabled-symbolic")
                         .shape(RowShape::CompactTile)
                         .passive()

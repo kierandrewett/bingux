@@ -21,10 +21,6 @@ use crate::style::*;
 use crate::surface::{is_activation_key, use_enabled, use_tokens};
 use crate::typography::{Ink, TextStyle};
 
-/// The padding of a regular tile and of a compact one (`Theme.controlTilePadding`, `Theme.compactTilePadding`).
-const TILE_PAD: f32 = 16.0;
-const COMPACT_TILE_PAD: f32 = 12.0;
-
 /// The shape of a row (`ControlRow.tileLayout`, `compactTile`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RowShape {
@@ -267,13 +263,19 @@ impl Component for RowAction {
             enabled: true,
             focused: false,
         };
+        let label_width =
+            crate::controls::text_width(&self.label, DESK_CAPTION) + 2.0 * space::PAD.px();
         let face = rect()
             .expanded()
             .tw(
                 &tokens,
                 &[
                     rounded(Radius::Segment),
-                    fill(state_fill(&tokens, Color::TRANSPARENT, state)),
+                    fill(state_fill(
+                        &tokens,
+                        Paint::Transparent.color(&tokens),
+                        state,
+                    )),
                     center(),
                     px(space::PAD),
                 ],
@@ -286,10 +288,8 @@ impl Component for RowAction {
             .a11y_focusable(true)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.accessible.clone())
-            .width(Size::px(
-                crate::controls::text_width(&self.label, DESK_CAPTION) + 2.0 * 12.0,
-            ))
-            .height(Size::px(32.0))
+            .width(Size::px(label_width))
+            .tw(&tokens, &[h(Dim::Box8)])
             .on_pointer_enter(move |_| hovering.set(true))
             .on_pointer_leave(move |_| {
                 hovering.set(false);
@@ -348,7 +348,7 @@ impl Component for ControlRow {
         } else if self.destructive {
             DeskPaint::Danger.color(&tokens).with_af32(0.1)
         } else {
-            Color::TRANSPARENT
+            Paint::Transparent.color(&tokens)
         };
         let state = ControlState {
             hovered: interactive && hovering(),
@@ -360,7 +360,7 @@ impl Component for ControlRow {
         let surface_fill = if has_surface {
             state_fill(&tokens, base, state)
         } else {
-            Color::TRANSPARENT
+            Paint::Transparent.color(&tokens)
         };
         let ring = state.enabled && state.focused;
 
@@ -388,14 +388,20 @@ impl Component for ControlRow {
                     DeskPaint::Elevated.color(&tokens)
                 }
             } else {
-                Color::TRANSPARENT
+                Paint::Transparent.color(&tokens)
             };
             rect()
                 .width(Size::px(side))
                 .height(Size::px(side))
-                .corner_radius(CornerRadius::new_all(if tile { 7.0 } else { 10.0 }))
-                .tw(&tokens, &[center(), fill(badge_fill)])
-                .maybe(!tile, |it| it.margin((0.0, 0.0, 0.0, 12.0)))
+                .tw(
+                    &tokens,
+                    &[
+                        rounded_px(if tile { 7.0 } else { 10.0 }),
+                        center(),
+                        fill(badge_fill),
+                    ],
+                )
+                .maybe(!tile, |it| it.tw(&tokens, &[ml(space::PAD)]))
                 .child(inner)
                 .into_element()
         };
@@ -416,18 +422,17 @@ impl Component for ControlRow {
         };
         let title_style = TextStyle {
             ink: Ink::Desk(title_ink),
-            weight: if self.badge || tile {
-                FontWeight::MEDIUM
+            ..if self.badge || tile {
+                DESK_TEXT_MEDIUM
             } else {
-                FontWeight::NORMAL
-            },
-            ..DESK_TEXT
+                DESK_TEXT
+            }
         };
         let text = rect()
             .width(Size::flex(1.0))
-            .spacing(1.0)
+            .tw(&tokens, &[flex_col(), gap(space::TEXT_GAP)])
             .maybe(!tile && self.icon.is_empty(), |it| {
-                it.margin((0.0, 0.0, 0.0, 12.0))
+                it.tw(&tokens, &[ml(space::PAD)])
             })
             .child(
                 marquee_text(self.title.clone())
@@ -452,10 +457,15 @@ impl Component for ControlRow {
                 .paint(Paint::Accent)
         });
         let trailing = rect()
-            .horizontal()
-            .cross_align(Alignment::Center)
-            .spacing(if tile { 4.0 } else { 10.0 })
-            .maybe(!tile, |it| it.margin((0.0, 12.0, 0.0, 0.0)))
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    items(Align::Center),
+                    gap(if tile { S1 } else { space::ROW_GAP }),
+                ],
+            )
+            .maybe(!tile, |it| it.tw(&tokens, &[mr(space::PAD)]))
             .maybe_child(
                 (!self.value.is_empty())
                     .then(|| DESK_CAPTION.label(&tokens, self.value.clone()).max_lines(1)),
@@ -482,30 +492,34 @@ impl Component for ControlRow {
 
         let body: Element = if tile {
             let pad = if self.shape == RowShape::CompactTile {
-                COMPACT_TILE_PAD
+                space::TILE_COMPACT_PAD
             } else {
-                TILE_PAD
+                space::TILE_PAD
             };
             // `ControlRow.qml:87-130`: a grid from the top of the padded box, the icon and the controls on its first row and
             // the labels (title and subtitle, 1 px apart) on its second, 8 px below. The tile does not centre its content: a
             // taller face runs over the bottom padding.
             rect()
                 .expanded()
-                .padding(pad)
-                .spacing(8.0)
+                .tw(&tokens, &[p(pad), gap(S2)])
                 .child(
                     rect()
-                        .horizontal()
-                        .width(Size::fill())
-                        .cross_align(Alignment::Center)
-                        .main_align(Alignment::SpaceBetween)
+                        .tw(
+                            &tokens,
+                            &[
+                                flex_row(),
+                                w_full(),
+                                items(Align::Center),
+                                justify(Align::Between),
+                            ],
+                        )
                         .maybe_child(icon_element)
                         .child(trailing),
                 )
                 .child(
                     rect()
                         .width(Size::fill())
-                        .spacing(1.0)
+                        .tw(&tokens, &[flex_col(), gap(space::TEXT_GAP)])
                         .child(
                             marquee_text(self.title.clone())
                                 .style(title_style)
@@ -521,10 +535,15 @@ impl Component for ControlRow {
         } else {
             rect()
                 .expanded()
-                .horizontal()
-                .content(Content::Flex)
-                .cross_align(Alignment::Center)
-                .spacing(10.0)
+                .tw(
+                    &tokens,
+                    &[
+                        flex_row(),
+                        grow_children(),
+                        items(Align::Center),
+                        gap(space::ROW_GAP),
+                    ],
+                )
                 .maybe_child(icon_element)
                 .child(text)
                 .child(trailing)
@@ -551,8 +570,7 @@ impl Component for ControlRow {
             .a11y_alt(accessible)
             .width(Size::fill())
             .height(Size::px(self.line_height()))
-            .corner_radius(CornerRadius::new_all(self.radius()))
-            .tw(&tokens, &[fill(surface_fill)])
+            .tw(&tokens, &[rounded_px(self.radius()), fill(surface_fill)])
             .maybe(ring, |it| {
                 it.tw(&tokens, &[border(Line::Edge(Paint::Accent))])
             })
@@ -617,24 +635,19 @@ impl PartialEq for ListSection {
 impl Component for ListSection {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let style = TextStyle {
-            size: TextSize::Dense,
-            weight: FontWeight::MEDIUM,
-            ink: Ink::Desk(DeskPaint::Muted),
-            ..DESK_TEXT
-        };
+        let style = DESK_CAPTION_MEDIUM;
         rect()
             .component("ListSection")
             .width(Size::fill())
             .child(
                 rect()
-                    .margin((2.0, 0.0, 4.0, 4.0))
+                    .tw(&tokens, &[mt(S0_5), mb(S1), ml(S1)])
                     .child(style.label(&tokens, self.title.clone()).max_lines(1)),
             )
             .child(
                 rect()
                     .width(Size::fill())
-                    .spacing(2.0)
+                    .tw(&tokens, &[flex_col(), gap(S0_5)])
                     .children(self.rows.iter().cloned()),
             )
     }

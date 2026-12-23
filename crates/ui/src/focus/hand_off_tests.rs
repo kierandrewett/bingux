@@ -8,6 +8,7 @@ use freya::prelude::*;
 use crate::desktop::{desk_icon_button, desktop_scope};
 use crate::focus::provide_focus_hand_off;
 use crate::snapshot::Snapshot;
+use crate::style::*;
 use crate::theme::provide_tokens;
 
 #[derive(PartialEq)]
@@ -17,7 +18,7 @@ struct Buttons {
 
 impl Component for Buttons {
     fn render(&self) -> impl IntoElement {
-        let _ = provide_tokens();
+        let tokens = provide_tokens();
         let hand_off = provide_focus_hand_off();
         let hand_to = self.hand_to;
         use_hook(|| {
@@ -27,8 +28,7 @@ impl Component for Buttons {
         });
         desktop_scope(
             rect()
-                .horizontal()
-                .spacing(8.0)
+                .tw(&tokens, &[flex_row(), gap(S2)])
                 .child(desk_icon_button("go-previous-symbolic", "First", |()| {}))
                 .child(desk_icon_button("go-next-symbolic", "Second", |()| {}))
                 .child(desk_icon_button("go-next-symbolic", "Third", |()| {})),

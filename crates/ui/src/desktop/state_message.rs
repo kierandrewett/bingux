@@ -57,11 +57,7 @@ const TITLE: TextStyle = TextStyle {
 };
 
 /// The stacked title: 14 px semibold.
-const STACKED_TITLE: TextStyle = TextStyle {
-    size: TextSize::Md,
-    weight: FontWeight::SEMI_BOLD,
-    ..crate::style::desktop::DESK_TEXT
-};
+const STACKED_TITLE: TextStyle = crate::style::desktop::DESK_TEXT_STRONG;
 
 /// A compact message in `tone` with a glyph (a symbolic icon by name, none when the name is empty) and a title.
 pub fn state_message(
@@ -173,7 +169,7 @@ impl Component for StateMessage {
             text = text.child(
                 rect()
                     .tw(&tokens, &[mt(S1)])
-                    .maybe(stacked, |it| it.cross_align(Alignment::Center))
+                    .maybe(stacked, |it| it.tw(&tokens, &[items(Align::Center)]))
                     .child(desk_button(label.clone(), on_press.clone())),
             );
         }
@@ -221,8 +217,7 @@ impl Component for StateMessage {
         let layout = if stacked {
             rect()
                 .width(Size::fill())
-                .cross_align(Alignment::Center)
-                .spacing(8.0)
+                .tw(&tokens, &[flex_col(), items(Align::Center), gap(S2)])
                 .maybe_child(glyph)
                 .child(text)
         } else {
@@ -247,7 +242,8 @@ impl Component for StateMessage {
             .a11y_alt(accessible)
             .width(Size::fill())
             .maybe(self.fill, |it| {
-                it.height(Size::fill()).main_align(Alignment::Center)
+                it.height(Size::fill())
+                    .tw(&tokens, &[justify(Align::Center)])
             })
             .tw(&tokens, &[p(Space::new(inset, inset))])
             .child(layout)

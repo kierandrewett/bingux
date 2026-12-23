@@ -19,8 +19,24 @@ use crate::controls::press::use_press;
 use crate::media::{artwork, format_time};
 use crate::motion::Focusable;
 use crate::style::*;
-use crate::surface::{is_activation_key, use_tokens};
-use crate::typography::{Ink, TextStyle};
+use crate::surface::{is_activation_key, mix, use_tokens};
+use crate::typography::TextStyle;
+
+/// The artwork at the width the card has when its tile is opened: a click on the tile shows the picture whole.
+const ART_FULL: f32 = 360.0;
+
+/// The words of the card, kept together so a catalogue can replace them (the QML's own English).
+mod words {
+    pub const NOT_PLAYING: &str = "Not Playing";
+    pub const MUSIC_AND_AUDIO: &str = "Music and audio";
+    pub const POSITION: &str = "Position";
+    pub const PREVIOUS: &str = "Previous";
+    pub const NEXT: &str = "Next";
+    pub const PAUSE: &str = "Pause";
+    pub const PLAY: &str = "Play";
+    pub const PREVIOUS_PLAYER: &str = "Previous player";
+    pub const NEXT_PLAYER: &str = "Next player";
+}
 
 /// What the card asks of the player.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,22 +120,12 @@ impl Component for Round {
         let on_press = self.on_press.clone();
         let key_press = self.on_press.clone();
         let accent = Paint::Accent.color(&tokens);
-        let white = Color::from_rgb(255, 255, 255);
-        let mix = |top: Color, share: f32| {
-            let blend =
-                |a: u8, b: u8| (f32::from(a) * (1.0 - share) + f32::from(b) * share).round() as u8;
-            Color::from_argb(
-                255,
-                blend(top.r(), white.r()),
-                blend(top.g(), white.g()),
-                blend(top.b(), white.b()),
-            )
-        };
+        let light = DeskPaint::Highlight.color(&tokens);
         let face = if self.primary {
             if pressing() {
-                mix(accent, 0.08)
+                mix(accent, light, 0.08)
             } else if hovering() {
-                mix(accent, 0.16)
+                mix(accent, light, 0.16)
             } else {
                 accent
             }
@@ -128,7 +134,7 @@ impl Component for Round {
         } else if hovering() {
             DeskPaint::Hover.color(&tokens)
         } else {
-            Color::TRANSPARENT
+            Paint::Transparent.color(&tokens)
         };
         let ink = if self.primary {
             DeskPaint::Background
@@ -151,11 +157,11 @@ impl Component for Round {
             .a11y_alt(self.label.clone())
             .width(Size::px(self.side))
             .height(Size::px(self.side))
-            .corner_radius(CornerRadius::new_all(self.side / 2.0))
-            .background(face)
+            .tw(
+                &tokens,
+                &[rounded_px(self.side / 2.0), fill(face), center()],
+            )
             .opacity(if self.enabled { 1.0 } else { 0.4 })
-            .main_align(Alignment::Center)
-            .cross_align(Alignment::Center)
             .maybe(self.enabled, |button| {
                 button
                     .on_pointer_enter(move |_| hovering.set(true))
@@ -208,14 +214,14 @@ impl Component for CompactMediaCard {
         } else if !state.identity.is_empty() {
             state.identity.clone()
         } else {
-            "Not Playing".to_owned()
+            words::NOT_PLAYING.to_owned()
         };
         let artist = if !state.artist.is_empty() {
             state.artist.clone()
         } else if !state.identity.is_empty() {
             state.identity.clone()
         } else {
-            "Music and audio".to_owned()
+            words::MUSIC_AND_AUDIO.to_owned()
         };
         let send = |action: CompactMediaAction| {
             let on_action = self.on_action.clone();
@@ -230,13 +236,17 @@ impl Component for CompactMediaCard {
             on_press: EventHandler::new(send(action)),
         };
         let art = rect()
-            .width(Size::px(48.0))
-            .height(Size::px(48.0))
+            .tw(
+                &tokens,
+                &[
+                    w(Dim::Box12),
+                    h(Dim::Box12),
+                    rounded(Radius::Control),
+                    bg(Paint::Desk(DeskPaint::Bar)),
+                    center(),
+                ],
+            )
             .on_press(move |_| expanded.set(!expanded()))
-            .corner_radius(CornerRadius::new_all(12.0))
-            .background(DeskPaint::Bar.color(&tokens))
-            .main_align(Alignment::Center)
-            .cross_align(Alignment::Center)
             .child(if state.art.is_some() {
                 artwork(state.art.clone(), title.clone())
                     .side(48.0)
@@ -246,22 +256,23 @@ impl Component for CompactMediaCard {
                     .paint(Paint::Desk(DeskPaint::Text))
                     .into_element()
             });
-        let heading = TextStyle {
-            weight: FontWeight::SEMI_BOLD,
-            ink: Ink::Desk(DeskPaint::Text),
-            ..DESK_TEXT
-        };
+        let heading = DESK_TEXT_STRONG;
         let head = rect()
-            .horizontal()
-            .content(Content::Flex)
-            .width(Size::fill())
-            .cross_align(Alignment::Center)
-            .spacing(12.0)
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    grow_children(),
+                    w_full(),
+                    items(Align::Center),
+                    gap(space::PAD),
+                ],
+            )
             .child(art)
             .child(
                 rect()
                     .width(Size::flex(1.0))
-                    .spacing(1.0)
+                    .tw(&tokens, &[flex_col(), gap(space::TEXT_GAP)])
                     .child(marquee_text(title.clone()).style(heading))
                     .child(
                         DESK_CAPTION
@@ -279,7 +290,7 @@ impl Component for CompactMediaCard {
                     on_action.call(CompactMediaAction::Seek(value));
                 })
                 .range(0.0, length)
-                .label("Position")
+                .label(words::POSITION)
             });
         let time = |value: f64| {
             animated_count(value.max(0.0).round() as i64)
@@ -289,20 +300,25 @@ impl Component for CompactMediaCard {
         };
         let timed = state.length.is_some();
         let transport = rect()
-            .horizontal()
-            .content(Content::Flex)
-            .spacing(8.0)
-            .width(Size::fill())
-            .cross_align(Alignment::Center)
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    grow_children(),
+                    gap(S2),
+                    w_full(),
+                    items(Align::Center),
+                ],
+            )
             .child(
                 rect()
                     .width(Size::flex(1.0))
-                    .horizontal()
+                    .tw(&tokens, &[flex_row()])
                     .maybe_child(timed.then(|| time(state.position))),
             )
             .child(button(
                 "media-skip-backward-symbolic",
-                "Previous",
+                words::PREVIOUS,
                 CompactMediaAction::Previous,
                 state.can_previous,
             ))
@@ -313,7 +329,12 @@ impl Component for CompactMediaCard {
                     "media-playback-start-symbolic"
                 }
                 .to_owned(),
-                label: if state.playing { "Pause" } else { "Play" }.to_owned(),
+                label: if state.playing {
+                    words::PAUSE
+                } else {
+                    words::PLAY
+                }
+                .to_owned(),
                 side: 40.0,
                 primary: true,
                 enabled: state.can_play,
@@ -321,29 +342,33 @@ impl Component for CompactMediaCard {
             })
             .child(button(
                 "media-skip-forward-symbolic",
-                "Next",
+                words::NEXT,
                 CompactMediaAction::Next,
                 state.can_next,
             ))
             .child(
                 rect()
                     .width(Size::flex(1.0))
-                    .horizontal()
-                    .main_align(Alignment::End)
+                    .tw(&tokens, &[flex_row(), justify(Align::End)])
                     .maybe_child(state.length.map(time)),
             );
         let selector = (self.players > 1).then(|| {
             let ident = TextStyle { ..DESK_CAPTION };
             rect()
-                .horizontal()
-                .content(Content::Flex)
-                .width(Size::fill())
-                .height(Size::px(32.0))
-                .cross_align(Alignment::Center)
-                .spacing(8.0)
+                .tw(
+                    &tokens,
+                    &[
+                        flex_row(),
+                        grow_children(),
+                        w_full(),
+                        h(Dim::Box8),
+                        items(Align::Center),
+                        gap(S2),
+                    ],
+                )
                 .child(Round {
                     icon: "go-previous-symbolic".to_owned(),
-                    label: "Previous player".to_owned(),
+                    label: words::PREVIOUS_PLAYER.to_owned(),
                     side: 32.0,
                     primary: false,
                     enabled: true,
@@ -352,9 +377,7 @@ impl Component for CompactMediaCard {
                 .child(
                     rect()
                         .width(Size::flex(1.0))
-                        .horizontal()
-                        .main_align(Alignment::Center)
-                        .spacing(8.0)
+                        .tw(&tokens, &[flex_row(), justify(Align::Center), gap(S2)])
                         .child(ident.label(&tokens, state.identity.clone()).max_lines(1))
                         .child(
                             DESK_CAPTION
@@ -363,7 +386,7 @@ impl Component for CompactMediaCard {
                 )
                 .child(Round {
                     icon: "go-next-symbolic".to_owned(),
-                    label: "Next player".to_owned(),
+                    label: words::NEXT_PLAYER.to_owned(),
                     side: 32.0,
                     primary: false,
                     enabled: true,
@@ -372,17 +395,22 @@ impl Component for CompactMediaCard {
         });
         let big_art = expanded().then(|| {
             rect()
-                .width(Size::px(360.0))
-                .height(Size::px(360.0))
-                .child(artwork(state.art.clone(), title.clone()).side(360.0))
+                .width(Size::px(ART_FULL))
+                .height(Size::px(ART_FULL))
+                .child(artwork(state.art.clone(), title.clone()).side(ART_FULL))
         });
         rect()
             .component("CompactMediaCard")
             .width(Size::fill())
-            .padding(12.0)
-            .spacing(8.0)
-            .corner_radius(CornerRadius::new_all(16.0))
-            .background(DeskPaint::Elevated.color(&tokens))
+            .tw(
+                &tokens,
+                &[
+                    p(space::PAD),
+                    gap(S2),
+                    rounded(Radius::Card),
+                    bg(Paint::Desk(DeskPaint::Elevated)),
+                ],
+            )
             .maybe_child(selector)
             .maybe_child(big_art)
             .child(head)

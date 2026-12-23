@@ -17,13 +17,15 @@ use crate::controls::press::use_press;
 use crate::rows::{begin_row_touch, open_row_menu};
 use crate::shell::menu::MenuItem;
 use crate::shell::overlays::Overlays;
+use crate::style::desktop::space;
 use crate::style::*;
 use crate::surface::{is_activation_key, use_enabled, use_tokens};
 use crate::typography::{Ink, TextStyle};
 
-/// The height of the header and the radius of its plate and of a row.
+/// The height of the header.
 const HEADER_HEIGHT: f32 = 34.0;
-const RADIUS: f32 = 6.0;
+/// What a sort button tells the accessibility tree before the column's name.
+const SORT_BY: &str = "Sort by";
 
 /// One column of a [`table_header`].
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +96,7 @@ impl Component for TableHeader {
             let key = column.key.clone();
             HeaderButton {
                 label,
-                accessible: format!("Sort by {}", column.key),
+                accessible: format!("{SORT_BY} {}", column.key),
                 width: column.width,
                 sorted,
                 corners: (index == 0, index == last),
@@ -106,9 +108,14 @@ impl Component for TableHeader {
             .component("TableHeader")
             .width(Size::px(width))
             .height(Size::px(HEADER_HEIGHT))
-            .horizontal()
-            .corner_radius(CornerRadius::new_all(RADIUS))
-            .tw(&tokens, &[bg(Paint::Desk(DeskPaint::Elevated))])
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    rounded(Radius::Table),
+                    bg(Paint::Desk(DeskPaint::Elevated)),
+                ],
+            )
             .children(cells)
     }
 }
@@ -134,20 +141,23 @@ impl Component for HeaderButton {
         let on_press = self.on_press.clone();
         let key_press = self.on_press.clone();
         let lit = hovering() || focus() == Focus::Keyboard;
-        let (left, right) = self.corners;
-        let radius = |on: bool| if on { RADIUS } else { 0.0 };
+        let corners = match self.corners {
+            (true, true) => Corners::All,
+            (true, false) => Corners::Left,
+            (false, true) => Corners::Right,
+            (false, false) => Corners::None,
+        };
         let style = TextStyle {
             ink: Ink::Desk(if self.sorted {
                 DeskPaint::Text
             } else {
                 DeskPaint::Muted
             }),
-            weight: if self.sorted {
-                FontWeight::SEMI_BOLD
+            ..if self.sorted {
+                crate::style::DESK_CAPTION_STRONG
             } else {
-                FontWeight::NORMAL
-            },
-            ..crate::style::DESK_CAPTION
+                crate::style::DESK_CAPTION
+            }
         };
         rect()
             .a11y_id(a11y_id)
@@ -156,21 +166,18 @@ impl Component for HeaderButton {
             .a11y_alt(self.accessible.clone())
             .width(Size::px(self.width))
             .height(Size::px(HEADER_HEIGHT))
-            .main_align(Alignment::Center)
-            .padding((0.0, 6.0))
-            .corner_radius(CornerRadius::new(
-                radius(left),
-                radius(right),
-                radius(right),
-                radius(left),
-            ))
             .tw(
                 &tokens,
-                &[bg(if lit {
-                    Paint::Desk(DeskPaint::Hover)
-                } else {
-                    Paint::Transparent
-                })],
+                &[
+                    justify(Align::Center),
+                    px(space::TABLE_PAD),
+                    rounded_on(Radius::Table, corners, 0.0),
+                    bg(if lit {
+                        Paint::Desk(DeskPaint::Hover)
+                    } else {
+                        Paint::Transparent
+                    }),
+                ],
             )
             .on_pointer_enter(move |_| hovering.set(true))
             .on_pointer_leave(move |_| hovering.set(false))
@@ -223,8 +230,7 @@ impl Component for TableCell {
             .component("TableCell")
             .width(Size::px(self.width))
             .height(Size::fill())
-            .main_align(Alignment::Center)
-            .padding((0.0, 6.0))
+            .tw(&tokens, &[justify(Align::Center), px(space::TABLE_PAD)])
             .child(
                 style
                     .label(&tokens, self.text.clone())
@@ -336,8 +342,7 @@ impl Component for TableRow {
             .a11y_alt(self.label.clone())
             .width(Size::px(self.width))
             .height(Size::px(self.height))
-            .corner_radius(CornerRadius::new_all(RADIUS))
-            .tw(&tokens, &[bg(fill_paint)])
+            .tw(&tokens, &[rounded(Radius::Table), bg(fill_paint)])
             .maybe(focused, |row| {
                 row.tw(&tokens, &[border(Line::Edge(Paint::Accent))])
             })

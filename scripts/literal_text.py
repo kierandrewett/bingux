@@ -221,6 +221,20 @@ ALLOWED: list[tuple[str, str, str, str]] = [
     ),
     (
         "*",
+        r"^crates/ui/src/desktop/media_card\.rs$",
+        r".*",
+        "the words of the control centre's compact player card, as the shell's QML (MediaControls.qml) writes them: the control centre "
+        "plugin has no message catalogue yet, and the constants are the one place a catalogue replaces them",
+    ),
+    (
+        "*",
+        r"^crates/ui/src/desktop/table_parts\.rs$",
+        r"^Sort by$",
+        "the lead of a sort button's accessible name in the shell's tables: the shell's plugins have no message catalogue yet, "
+        "and the constant is the one place a catalogue replaces it",
+    ),
+    (
+        "*",
         r"^crates/ui/src/session_lock\.rs$",
         r"^(?:the [A-Za-z -]+|P6.*255.*)$",
         "diagnostics of the lock program, which draws no window to read them in: the step that failed, written in English "
