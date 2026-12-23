@@ -65,9 +65,12 @@ pub fn decode(kind: Kind, line: &str) -> (Vec<Event>, bool) {
     let name = message.get("event").and_then(Value::as_str).unwrap_or("");
     match (kind, name) {
         (Kind::Probe, "result") => (
-            vec![Event::Probed(Probe::from_data(
-                message.get("data").unwrap_or(&Value::Null),
-            ))],
+            vec![
+                match Probe::from_data(message.get("data").unwrap_or(&Value::Null)) {
+                    Ok(probe) => Event::Probed(probe),
+                    Err(why) => Event::ProbeFailed(why),
+                },
+            ],
             true,
         ),
         (Kind::Probe, "error") => {
@@ -299,6 +302,19 @@ mod tests {
         );
         assert!(terminal);
         assert!(matches!(&events[0], Event::Probed(probe) if probe.firmware == "uefi"));
+    }
+
+    #[test]
+    fn a_probe_result_that_does_not_parse_fails_the_probe_with_the_reason() {
+        let (events, terminal) = decode(
+            Kind::Probe,
+            r#"{"event":"result","ok":true,"data":{"disks":[{"path":"/dev/vda","size_bytes":"big"}]}}"#,
+        );
+        assert!(terminal);
+        assert!(
+            matches!(&events[0], Event::ProbeFailed(why) if why.contains("size_bytes")),
+            "{events:?}"
+        );
     }
 
     #[test]

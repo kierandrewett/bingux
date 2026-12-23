@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use crate::probe::{Capabilities, Disk, Probe};
+use crate::probe::{Disk, Probe};
 use crate::schema::{self, GIB, ManualEntry};
 
 /// A language: choosing it moves the keyboard and the time zone with it.
@@ -180,10 +180,6 @@ impl Default for InstallerState {
 }
 
 impl InstallerState {
-    pub fn capabilities(&self) -> &Capabilities {
-        &self.probe.capabilities
-    }
-
     /// True when the probe lists the choice; the pages offer only those.
     pub fn offers(&self, kind: &str, value: &str) -> bool {
         self.probe.capabilities.offers(kind, value)
@@ -353,7 +349,7 @@ mod tests {
 
     fn probed(capabilities: Value) -> InstallerState {
         let mut state = InstallerState::default();
-        state.take_probe(Probe::from_data(&json!({
+        state.take_probe(Probe::parsed(&json!({
             "firmware": "uefi",
             "disks": [{"path": "/dev/vda", "size_bytes": 20 * GIB, "partitions": []}],
             "capabilities": capabilities,
@@ -484,7 +480,7 @@ mod tests {
             disk_path: "/dev/gone".to_owned(),
             ..InstallerState::default()
         };
-        state.take_probe(Probe::from_data(&json!({
+        state.take_probe(Probe::parsed(&json!({
             "firmware": "bios",
             "capabilities": {"storage_modes": ["erase"], "filesystems": ["ext4"], "swap": ["none"],
                 "encryption": {"uefi": true, "bios": false}}
