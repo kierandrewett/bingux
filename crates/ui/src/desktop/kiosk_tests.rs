@@ -794,6 +794,69 @@ fn a_field_is_a_pill_with_a_caption_and_a_message() {
     }
 }
 
+fn type_text(shot: &mut Shot, text: &str) {
+    for character in text.chars() {
+        shot.shot.key(Key::Character(character.to_string()));
+    }
+}
+
+fn last_text() -> Option<String> {
+    TEXTS.with(|texts| texts.borrow().last().cloned())
+}
+
+/// `InstallerField.qml` is a Qt `TextField`: Ctrl+A selects all and typing replaces the selection, Ctrl+Backspace removes a word,
+/// Home and End move to the ends, Delete removes forward.
+#[test]
+fn a_field_takes_the_editing_keys_of_a_text_field() {
+    TEXTS.with(|texts| texts.borrow_mut().clear());
+    let mut shot = render(
+        "kiosk-field-keys",
+        field,
+        (440.0, 240.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tree = shot.tree();
+    let input = tree
+        .nodes
+        .iter()
+        .filter_map(|node| node.area)
+        .find(|area| (area.height() - 69.0).abs() < 0.5 && area.width() > 380.0)
+        .expect("an input 69 px high");
+    shot.press(input.min_x() + 100.0, input.min_y() + 20.0);
+    shot.release(input.min_x() + 100.0, input.min_y() + 20.0);
+    shot.shot
+        .key_with(Key::Character("a".to_owned()), Modifiers::CONTROL);
+    type_text(&mut shot, "one two");
+    assert_eq!(
+        last_text().as_deref(),
+        Some("one two"),
+        "typing over a selected-all text replaces it"
+    );
+    shot.shot
+        .key_with(Key::Named(NamedKey::Backspace), Modifiers::CONTROL);
+    assert_eq!(
+        last_text().as_deref(),
+        Some("one "),
+        "Ctrl+Backspace removes the word before the caret"
+    );
+    shot.shot.key(Key::Named(NamedKey::Home));
+    shot.shot.key(Key::Named(NamedKey::Delete));
+    assert_eq!(
+        last_text().as_deref(),
+        Some("ne "),
+        "Home, then Delete removes the first letter"
+    );
+    shot.shot.key(Key::Named(NamedKey::End));
+    type_text(&mut shot, "x");
+    assert_eq!(
+        last_text().as_deref(),
+        Some("ne x"),
+        "End moves past the last letter"
+    );
+}
+
 fn scroll_body(rows: usize) -> Element {
     let column = rect().width(Size::fill()).children((0..rows).map(|row| {
         rect()
