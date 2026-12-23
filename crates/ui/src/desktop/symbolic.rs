@@ -58,8 +58,19 @@ const ALIASES: &[(&str, &str)] = &[
 
 /// What an unknown name draws.
 const FALLBACK: &str = "application-x-executable-symbolic";
-/// The files of the capture tool (`capture-*.svg`) are line icons: they have a stroke and no fill.
-const LINE_PREFIX: &str = "capture-";
+
+/// Whether an icon is drawn with a line: its root element sets `fill="none"` and a `stroke`, so the tint goes to the stroke. The
+/// glyphs of the set are single filled paths and are tinted by their fill.
+fn is_line_icon(svg: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(svg) else {
+        return false;
+    };
+    let Some(start) = text.find("<svg") else {
+        return false;
+    };
+    let root = text[start..].split('>').next().unwrap_or_default();
+    root.contains("fill=\"none\"") && root.contains(" stroke=\"")
+}
 
 static INDEX: LazyLock<HashMap<&'static str, &'static [u8]>> =
     LazyLock::new(|| SET.iter().copied().collect());
@@ -156,8 +167,8 @@ impl Component for SymbolicIcon {
         let viewer = SvgViewer::new(ImageSource::from((bytes.as_ptr() as usize, bytes)))
             .width(Size::px(edge))
             .height(Size::px(edge));
-        // The capture tool's icons are drawn with a line and no fill: the tint is the line's.
-        let viewer = if self.name.starts_with(LINE_PREFIX) {
+        // A line icon (a stroke and no fill) is tinted by its line, a glyph by its fill.
+        let viewer = if is_line_icon(bytes) {
             viewer.stroke(colour)
         } else {
             viewer.fill(colour)
@@ -169,6 +180,31 @@ impl Component for SymbolicIcon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file is a line icon when its own root says so, whatever it is called: the capture tool's files are, and no other is.
+    #[test]
+    fn only_files_that_draw_a_line_without_a_fill_are_line_icons() {
+        let mut lines: Vec<&str> = symbolic_names()
+            .filter(|name| is_line_icon(symbolic_bytes(name).expect("a file of the set")))
+            .collect();
+        lines.sort_unstable();
+        let mut capture: Vec<&str> = symbolic_names()
+            .filter(|name| name.starts_with("capture-"))
+            .collect();
+        capture.sort_unstable();
+        assert!(!capture.is_empty());
+        assert_eq!(lines, capture);
+        assert!(is_line_icon(
+            br#"<?xml version="1.0"?><svg viewBox="0 0 8 8" fill="none" stroke="#fff"><path d="M0 0h8"/></svg>"#
+        ));
+        assert!(!is_line_icon(
+            br#"<svg viewBox="0 0 8 8" fill="none"><path stroke="#fff" d="M0 0h8"/></svg>"#
+        ));
+        assert!(!is_line_icon(
+            br#"<svg viewBox="0 0 8 8"><path d="M0 0h8v8z"/></svg>"#
+        ));
+        assert!(!is_line_icon(b"not an svg"));
+    }
 
     /// The directory and the table list the same files.
     #[test]
