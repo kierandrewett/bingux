@@ -45,8 +45,9 @@ pub mod tool;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use bingux_shell_host::panels;
 use bingux_shell_host::{Anchor, Band, Outputs, Size, SurfaceSpec};
-use gnoblin::{Client, FocusFilter, Gnoblin, LogLevel, Val};
+use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::options::Options;
 use crate::region::Region;
@@ -74,16 +75,10 @@ struct Events {
 
 impl Outside for Events {
     fn panel(&self, open: bool) {
-        let name = if open {
-            "bingux.panel.opened"
+        if open {
+            panels::opened(&self.host, "capture");
         } else {
-            "bingux.panel.closed"
-        };
-        if let Err(error) = self
-            .host
-            .emit_event(name, &[Val::Text("capture".to_owned())])
-        {
-            self.warn(&format!("capture: {name} could not be sent: {error}"));
+            panels::closed(&self.host, "capture");
         }
     }
 
@@ -340,12 +335,12 @@ fn listen(g: &Gnoblin, core: &Rc<Core>) -> gnoblin::Result<()> {
     }
     {
         let core = Rc::clone(core);
-        host.on_event("bingux.panel.opened", move |args| {
-            if arg_text(args, 0) != "capture" {
-                core.close();
-            }
-            Ok(())
-        })?;
+        panels::listen(
+            host,
+            "capture",
+            |panel| panel == "capture",
+            move |_| core.close(),
+        );
     }
     Ok(())
 }

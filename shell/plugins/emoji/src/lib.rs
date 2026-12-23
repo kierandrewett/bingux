@@ -35,6 +35,7 @@ pub mod surface;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use bingux_shell_host::panels;
 use bingux_shell_host::{Anchor, Band, Outputs, Size, SurfaceSpec};
 use gnoblin::{Gnoblin, LogLevel, Val};
 
@@ -48,13 +49,6 @@ const KEY: &str = "Super+period";
 
 /// The size of the carrier surface: it draws nothing and takes nothing, so it is as small as a surface can be.
 const CARRIER: u32 = 8;
-
-fn arg_text(args: &[Val], at: usize) -> String {
-    match args.get(at) {
-        Some(Val::Text(text)) => text.clone(),
-        _ => String::new(),
-    }
-}
 
 /// What the picker tells the rest of the shell and the log.
 struct Events {
@@ -74,13 +68,10 @@ impl Outside for Events {
     }
 
     fn panel(&self, open: bool) {
-        let name = if open {
-            "bingux.panel.opened"
+        if open {
+            panels::opened(&self.host, "emoji");
         } else {
-            "bingux.panel.closed"
-        };
-        if let Err(error) = self.host.emit_event(name, &[Val::Text("emoji".to_owned())]) {
-            self.warn(&format!("emoji: {name} could not be sent: {error}"));
+            panels::closed(&self.host, "emoji");
         }
     }
 
@@ -212,12 +203,12 @@ fn listen(g: &Gnoblin, core: &Rc<Core>) -> gnoblin::Result<()> {
     }
     {
         let core = Rc::clone(core);
-        host.on_event("bingux.panel.opened", move |args| {
-            if arg_text(args, 0) != "emoji" {
-                core.close();
-            }
-            Ok(())
-        })?;
+        panels::listen(
+            host,
+            "emoji",
+            |panel| panel == "emoji",
+            move |_| core.close(),
+        );
     }
     Ok(())
 }
