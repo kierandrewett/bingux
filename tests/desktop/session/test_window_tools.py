@@ -33,6 +33,7 @@ import pytest
 from bxdesktop import Session
 from bxdesktop.imaging import Box, Screenshot, Word, centre, ocr_available
 from bxdesktop.kdl import Block, SessionConfig, native_plugin, shipped_plugin
+from PIL import Image
 
 pytestmark = [
     pytest.mark.needs_gnoblin,
@@ -70,7 +71,9 @@ def start(request, plugin_stack, artifact_root, binary):
     """A function that starts a session with the window tools; every session it made is stopped afterwards."""
     sessions: list[Session] = []
 
-    def start(files: dict[str, bytes | str] | None = None, env: dict[str, str] | None = None) -> Session:
+    def start(
+        files: dict[str, bytes | str] | None = None, env: dict[str, str] | None = None, workspaces: bool = False
+    ) -> Session:
         frames = plugin_stack.shell_plugin("bingux-shell-window-frames")
         if frames is None:
             pytest.skip(
@@ -83,6 +86,7 @@ def start(request, plugin_stack, artifact_root, binary):
                 # the one `bingux-window-frames` draws, started with the block `gnoblin/bingux.kdl` gives it.
                 shipped_plugin("bingux-window-frames", frames),
                 Block("window-management", (("check-alive-timeout", 1500),)),
+                *((workspace_block(),) if workspaces else ()),
                 native_plugin("window-tools", binary),
             ),
         )
@@ -105,12 +109,28 @@ def start(request, plugin_stack, artifact_root, binary):
             session.wait_until(
                 lambda name=name: plugin_state(session, name) == "running", 30, f"the {name} plugin to run"
             )
+        if workspaces:
+            session.wait_until(
+                lambda: len(session._gnoblin_json("workspace", "list").get("objects", [])) >= 3, 20, "three workspaces"
+            )
         return session
 
     yield start
     for session in sessions:
         session.stop()
         assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+def workspace_block() -> Block:
+    """Gnoblin's bundled workspace switcher with three workspaces: `Super+1` to `Super+3` show them."""
+    return Block(
+        "workspace-switcher",
+        children=(
+            Block('workspace "one"', (("name", "Main"),)),
+            Block('workspace "two"', (("name", "Mail"),)),
+            Block('workspace "three"', (("name", "Chat"),)),
+        ),
+    )
 
 
 def plugin_state(session: Session, name: str = "window-tools") -> str | None:
@@ -139,17 +159,24 @@ def open_terminal(session: Session, name: str = "files"):
         10,
         f"{name} to take focus",
     )
-    # The title bar is `bingux-window-frames`'s: the window has none until the plugin has made its frame, which waits for the
-    # plugin's fonts on a busy machine. Clicking where it will be would press on the terminal.
+    # The title bar is `bingux-window-frames`'s: the window has none until the plugin has made its frame and its bar's root has been
+    # laid out, which waits for the plugin's fonts on a busy machine. Clicking where it will be would press on the terminal, or on
+    # the desktop above it.
     session.wait_until(lambda: framed(session, client), 60, f"the frame of {name}")
     time.sleep(0.5)
     return client
 
 
 def framed(session: Session, client) -> bool:
-    """Whether `bingux-window-frames` holds a frame for the window (its `window-frames::status` lists one per window)."""
+    """Whether `bingux-window-frames` holds a frame for the window and has put its bar above the window's content. Its
+    `window-frames::status` lists a frame as soon as it is made, but the bar of a root that was made while the plugin's fonts were
+    still loading has no height until the root has been laid out, and its node is placed when it has."""
     frames = json.loads(call(session, "window-frames::status")).get("frames", [])
-    return any(frame["app_id"] == client.window["app_id"] for frame in frames)
+    frame = next((frame for frame in frames if frame["app_id"] == client.window["app_id"]), None)
+    if frame is None or not frame["bar"]:
+        return False
+    chrome, bar = frame["chrome"], frame["bar"]
+    return chrome > 0 and bar["y"] == -chrome and bar["height"] == chrome
 
 
 def window_now(session: Session, client) -> dict:
@@ -220,12 +247,17 @@ class Card:
     box: Box
     before: Screenshot
     region: Box
+    # Tesseract's page segmentation mode for the card's words: 11 finds scattered words, 6 reads a block of lines, which is how a
+    # card of two short lines in light grey on dark grey reads best.
+    psm: int = 11
+    # How far round the card the crop that is read reaches: a margin of the flat screen round a mid-grey card hides its words from Tesseract.
+    pad: int = 6
     _words: list[Word] | None = field(default=None, repr=False)
 
     @property
     def words(self) -> list[Word]:
         if self._words is None:
-            self._words = self.shot.words(grown(self.box, self.shot), scale=4)
+            self._words = self.shot.words(grown(self.box, self.shot, self.pad), scale=4, psm=self.psm)
         return self._words
 
     @property
@@ -310,7 +342,12 @@ class Card:
 
 
 def appear(
-    session: Session, before: Screenshot, wanted: list[str], region: Box | None = None, timeout: float = 20.0
+    session: Session,
+    before: Screenshot,
+    wanted: list[str],
+    region: Box | None = None,
+    timeout: float = 20.0,
+    psm: int = 11,
 ) -> Card:
     """The card that has come up over `before`, once it holds still and every phrase of `wanted` is read on it.
 
@@ -326,7 +363,7 @@ def appear(
         previous, seen[0] = seen[0], box
         if box is None or box != previous:
             return None
-        card = Card(shot, box, before, region)
+        card = Card(shot, box, before, region, psm)
         return card if all(card.has(phrase) for phrase in wanted) else None
 
     try:
@@ -334,7 +371,7 @@ def appear(
     except TimeoutError as error:
         shot = session.screenshot("never-read")
         box = shot.changed_box(before, region)
-        read = Card(shot, box, before, region).reads() if box else "no card at all"
+        read = Card(shot, box, before, region, psm).reads() if box else "no card at all"
         raise AssertionError(f"{error}; the card at {box} read {read!r}") from error
 
 
@@ -653,6 +690,151 @@ def test_a_label_goes_by_itself_after_five_seconds(start):
     card = appear(session, before, [name], middle(session, 400, 300), timeout=20)
     session.wait_until(lambda: card.gone(session), 15, "the label to go on its own")
     assert time.monotonic() - asked >= 5.0, "it stays the 5 s the QML holds it (IdentifyState.qml holdDuration)"
+
+
+# ---- the workspace change label ------------------------------------------------------------------------------------------------
+
+# The card is 360 px wide (`Theme.osdWidth`) and stands 104 px of dock, 8 px of dock padding less 8, and 2 x 8 px of gap above the
+# bottom of the output: its bottom edge is 120 px up (`WorkspaceChangeSurface.qml`, `dock-clearance` 104 + 16).
+CHANGE_WIDTH = 360
+CHANGE_BOTTOM = 120
+
+
+def change_region(session: Session) -> Box:
+    """Where the label can be: the bottom third of the output, clear of nothing else (no dock runs in these sessions)."""
+    width, height = session.size[2], session.size[3]
+    return 0, height * 2 // 3, width, height
+
+
+def switch_to(session: Session, number: int) -> float:
+    """Shows workspace `number` as a person does, and says when the key was pressed."""
+    pressed = time.monotonic()
+    session.key("Super_L", str(number), settle=0.0)
+    return pressed
+
+
+@dataclass
+class Frame:
+    """One capture of the output while the label may be up: when it was taken and the box of what differs from the screen before."""
+
+    at: float
+    shot: Screenshot
+    box: Box | None
+
+
+def watch(
+    session: Session, before: Screenshot, until: float | None = None, timeout: float = 12.0, region: Box | None = None
+) -> list[Frame]:
+    """Captures the output back to back, with nothing else between the captures: the label is up for 1.2 s and a capture takes
+    about 0.1 s, while reading a card's words takes longer than the label stays. Stops once a card has been seen and is gone, or at
+    `until` (a `time.monotonic()` value), whichever is first."""
+    region = region or change_region(session)
+    frames: list[Frame] = []
+    seen = False
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and (until is None or time.monotonic() < until):
+        shot = session.capture()
+        box = shot.changed_box(before, region)
+        frames.append(Frame(time.monotonic(), shot, box))
+        seen = seen or box is not None
+        if seen and box is None and until is None:
+            break
+    return frames
+
+
+def card_of(frames: list[Frame], before: Screenshot, region: Box, after: float = 0.0) -> Card:
+    """The card from the frame (taken at or after `after`) that differs from the screen before it in the most pixels: the one where
+    it is fully faded in. Its words are read from that frame alone, whenever the label has gone."""
+    seen = [f for f in frames if f.box is not None and f.at >= after]
+    assert seen, "the label was never on the screen"
+    best = max(
+        seen, key=lambda f: int((np.abs(f.shot.pixels.astype(int) - before.pixels.astype(int)).max(axis=2) > 25).sum())
+    )
+    return Card(best.shot, best.box, before, region, psm=6, pad=0)
+
+
+def test_changing_workspace_shows_a_label_over_the_bottom_of_the_output(start):
+    session = start(workspaces=True)
+    time.sleep(2.0)
+    assert session.capture().is_blank(), "no label comes up at the start, only when a person changes workspace"
+    before = blank(session)
+    pressed = switch_to(session, 2)
+    frames = watch(session, before)
+    card = card_of(frames, before, change_region(session))
+    Image.fromarray(card.shot.pixels).save(session.artefacts / "workspace-change.png")
+    assert card.has("Workspace 2") and card.has("Mail"), f"the label names the workspace: {card.reads()!r}"
+    width, height = session.size[2], session.size[3]
+    assert frames[0].at - pressed < 1.0, "the label comes up as soon as the workspace is shown"
+    assert abs((card.box[0] + card.box[2]) / 2 - width / 2) <= 2, f"the label is centred along the bottom: {card.box}"
+    assert abs((card.box[2] - card.box[0]) - CHANGE_WIDTH) <= 4, f"the label is 360 px wide: {card.box}"
+    assert abs(card.box[3] - (height - CHANGE_BOTTOM)) <= 2, (
+        f"its bottom edge is the dock's top (104) and 16 px up: {card.box} on {height}"
+    )
+    assert 60 <= card.box[3] - card.box[1] <= 90, f"two lines and 16 px of padding: {card.box}"
+
+
+def test_the_label_goes_by_itself_after_the_hold(start):
+    session = start(workspaces=True)
+    before = blank(session)
+    pressed = switch_to(session, 2)
+    frames = watch(session, before)
+    shown = [f for f in frames if f.box is not None]
+    assert shown, "the label never came up"
+    assert frames[-1].box is None, "the label went by itself"
+    last = shown[-1].at - pressed
+    assert last >= 1.1, (
+        f"it stays 1200 ms (`WorkspaceChangeState.qml` holdDuration): last seen {last:.2f} s after the key"
+    )
+    assert last <= 3.0, f"and goes soon after, with its 180 ms fade: last seen {last:.2f} s after the key"
+
+
+def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start):
+    session = start(workspaces=True)
+    before = blank(session)
+    first = switch_to(session, 2)
+    early = watch(session, before, until=first + 0.7)
+    assert any(f.box is not None for f in early), "the first change showed a label"
+    second = switch_to(session, 3)
+    late = watch(session, before)
+    card = card_of(late, before, change_region(session), after=second + 0.15)
+    assert card.has("Workspace 3") and card.has("Chat"), f"the new change replaced the words: {card.reads()!r}"
+    assert not card.has("Mail"), f"nothing of the first change is left beside it: {card.reads()!r}"
+    last = [f for f in late if f.box is not None][-1].at
+    assert last - first >= 1.2 + 0.4, (
+        f"the second change restarted the hold: last seen {last - first:.2f} s after the first key"
+    )
+    assert last - second >= 1.1, f"and it ran its own 1200 ms: last seen {last - second:.2f} s after the second key"
+
+
+def focused(session: Session, client) -> bool:
+    return bool(window_now(session, client).get("focused"))
+
+
+def test_the_label_takes_no_click_and_not_the_keyboard(start):
+    session = start(workspaces=True)
+    width, height = session.size[2], session.size[3]
+    # One window sits where the label comes up, another elsewhere and last, so that one has the keyboard.
+    session.place("under", width // 2 - 200, height - 300, 400, 260)
+    session.place("other", 20, 60, 400, 300)
+    under = open_terminal(session, "under")
+    other = open_terminal(session, "other")
+    session.wait_until(lambda: focused(session, other), 10, "the second window to hold the keyboard")
+    # The label's middle: it is centred along the bottom, 120 px up, 72 px tall; the first window lies under it.
+    point = (width // 2, height - CHANGE_BOTTOM - 36)
+    window = window_now(session, under)
+    assert (
+        window["x"] < point[0] < window["x"] + window["width"]
+        and window["y"] < point[1] < window["y"] + window["height"]
+    ), f"the first window is under the label: {window} {point}"
+    # Away and back: the label of the way back is over the first window. The click comes well inside its 1200 ms.
+    switch_to(session, 2)
+    time.sleep(3.0)
+    pressed = switch_to(session, 1)
+    time.sleep(0.3)
+    assert focused(session, other), "the label did not take the keyboard from the window that had it"
+    session.click(*point, settle=0.0)
+    assert time.monotonic() - pressed < 1.1, "the click was made while the label was up"
+    session.wait_until(lambda: focused(session, under), 10, "the window under the label to take the click")
 
 
 # ---- the first-login card ------------------------------------------------------------------------------------------------------

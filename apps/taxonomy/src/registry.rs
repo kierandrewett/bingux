@@ -3374,6 +3374,19 @@ pub static ENTRIES: &[Entry] = &[
         body: Body::States(desktop::LABEL),
     },
     Entry {
+        name: "Workspace change card",
+        category: Category::Containers,
+        page: "Desktop surfaces",
+        api: "workspace_change_card(number, name).width(px).draw(ChromeDraw).on_size(f): WorkspaceChangeSurface.qml, \"Workspace N\" over the workspace's name on one short card",
+        doc: "desktop-components",
+        covers: &[
+            "CHANGE_MARGIN",
+            "WorkspaceChangeCard",
+            "workspace_change_card",
+        ],
+        body: Body::States(desktop::WORKSPACE_CHANGE),
+    },
+    Entry {
         name: "Desktop scope",
         category: Category::Containers,
         page: "Desktop surfaces",

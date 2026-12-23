@@ -165,9 +165,13 @@ child process, the bus, the disk). The line also carries the kernel's counts for
 faults that went to disk). An `asleep_us` of tens of milliseconds with `voluntary_switches=0` and `major_faults=0` is time the machine
 took from a thread that never blocked (a virtual machine whose host is busy takes it from a running thread, and it shows in neither
 `cpu_us` nor `runnable_wait_us`): it is not a wait in the code. With `BINGUX_SHELL_TIMING=1` a watchdog thread of the host looks at the
-plugin thread while such a callback is still running: after 250 ms (`BINGUX_SHELL_STALL_MS`, which reaches every session of a test run)
-it logs `shell: stalled callback` with the thread's state, the kernel function it sleeps in, the system call it is inside and the return
-addresses on its stack, and `tests/desktop/stall-stacks.py <log or directory>` turns those into function names and source lines with
+plugin thread every 2 ms while a callback runs and counts the samples that find it asleep by the kernel function it sleeps in: the
+`slow callback` line then ends in `slept_in=[S:futex_do_wait=12 D:lock_mm_and_find_vma=3] sample_ms=2`. A sleep that has lasted 8 ms
+logs `shell: slept in callback` with the thread's state, the kernel function, the system call it is inside and the return addresses on
+its stack (at most 8 a callback), and `blocked=` names the other threads that were then in uninterruptible sleep (reading the disk,
+waiting for the address space's lock) with their stacks. A callback that is still running after 250 ms (`BINGUX_SHELL_STALL_MS`, which
+reaches every session of a test run) gets `shell: stalled callback` with the same facts, again every 500 ms.
+`tests/desktop/stall-stacks.py <log or directory>` turns the addresses of either line into function names and source lines with
 `addr2line`.
 
 The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through `log_report().assert_clean()`, when a callback's
@@ -544,6 +548,10 @@ that was running. `allowed` is expected in this sandbox and carries its reason (
 display); it is counted, not dropped. `known` is a real defect that is understood: it does not fail the run, every
 run lists it, and an entry that stops matching is reported as stale. There is no rule without a reason.
 
+To see what the compositor and the plugins do in a failing test, run the suite with `GNOBLIN_LOG=debug` (a level for every component, or
+`component:level` pairs: Gnoblin's `docs/guides/logging.md`): the variable reaches every session of the run, like `RUST_BACKTRACE` and
+`BINGUX_SHELL_TIMING`, and the session's `logs/gnoblin.log` then holds the debug lines.
+
 ## Coverage
 
 Status is what the suites do today. "Covered" names the tests; "partly" says what is missing; "not yet" is work
@@ -555,7 +563,7 @@ that can be done with this framework; "hardware" can only be verified on a real 
 | Shell panels (bar popups)     | IPC status, screenshot change                               | `desktop`                           | Partly             | `session/test_search.py`, `test_top_bar.py` (calendar, metrics, keyboard menu, tray) and `test_notifications.py` (history) open and close theirs; the control centre is `test_control_centre.py` once its plugin merges |
 | Dock                          | IPC list, screenshot of the dock strip                      | `desktop`, `launch`                 | Partly             | `session/test_dock.py`: icon appears, windows counted, icon leaves. Pinning, folders, menus, media, badges, launch errors not yet (legacy `dock-*`)                                                                     |
 | Search                        | IPC status, keys                                            | `desktop`                           | Partly             | `session/test_search.py`: Super opens it, Escape closes it, results from a stand-in `bingux-searchd`                                                                                                                    |
-| Bar and dock over fullscreen  | Screenshots, clicks logged by foot                          | `start` of `test_shell_desktop.py`  | Covered            | `session/test_shell_desktop.py`: the bar and dock stay over a fullscreen window, search opens over it, the first click reaches it. The window starts at y=60 under `safe-areas` (strict xfail)                          |
+| Bar and dock over fullscreen  | Screenshots, clicks logged by foot                          | `start` of `test_shell_desktop.py`  | Covered            | `session/test_shell_desktop.py`: the bar and dock stay over a fullscreen window, search opens over it, the first click reaches it. It can open at y=60 under `safe-areas` (gnoblin#898, a race: non-strict xfail)       |
 | Settings, in the desktop      | OCR of page text, click, screenshot diff                    | `plugin_stack`, `launch`, fakes     | Partly             | `session/test_settings.py` (plugins desktop with the dock): opens on Network with a dock tile, a row opens the Wi-Fi subpage, Back returns. Other pages, values and saving not yet                                      |
 | Settings, headless            | Frame sequences, layout probes                              | `settings_binary` (`--snapshot`)    | Partly             | `apps/`: scroll continuity runs by default; layout stability and page slides are `slow`; the rest of `scripts/` (layout-lint, overflow, state, pixel, copy, focus ring, tooltip) is run by `make check`, not by pytest  |
 | Files, Taxonomy               | Same probes as Settings                                     | `--snapshot` binaries               | Not yet            | Covered only by `make check` through `scripts/`                                                                                                                                                                         |

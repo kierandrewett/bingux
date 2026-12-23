@@ -25,7 +25,6 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use bingux_preview_core::{Loaded, PreviewSource};

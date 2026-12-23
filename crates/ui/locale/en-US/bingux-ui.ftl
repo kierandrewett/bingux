@@ -1363,18 +1363,6 @@ ui-files-error-not-folder-title = Not a folder
 ui-files-error-unresponsive-title = Drive not responding
 ui-files-error-open-title = Cannot open folder
 
-## Search with no results.
-
-ui-files-search-invalid-title = Cannot search
-ui-files-search-searching-title = Searching
-ui-files-search-searching-description = Nothing has matched yet.
-ui-files-search-none-title = Nothing found
-# $place (String) - the folder searched, such as "Home"
-ui-files-search-none-all-description = Nothing in { $place } fits these filters.
-# $place (String) - the folder searched, such as "Home"
-# $words (String) - what the person typed
-ui-files-search-none-words-description = No name in { $place } matches “{ $words }”.
-
 ## The status line under a folder: what is on show, selected and free.
 
 ui-files-cancel = Cancel
@@ -2614,6 +2602,10 @@ ui-osd-action-unavailable = Action unavailable
 ui-osd-unavailable = { $action } unavailable
 # Under the title when the sound is muted.
 ui-osd-muted = Muted
+# The first line of the card that names the workspace a person has just changed to. $number (Integer) - its place in the list, counted from 1.
+ui-workspace-change-number = Workspace { NUMBER($number, useGrouping: "false") }
+# What a screen reader says of that card. $number (Integer) - the workspace's place in the list; $name (Text) - what it is called.
+ui-workspace-change-spoken = Workspace { NUMBER($number, useGrouping: "false") }: { $name }
 # The level of the on-screen display. $value (Integer) - the level in percent; it can pass 100.
 ui-osd-percent = { NUMBER($value, useGrouping: "false") }%
 

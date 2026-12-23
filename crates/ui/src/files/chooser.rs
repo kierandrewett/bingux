@@ -299,8 +299,6 @@ struct Session {
     draft: OmniDraft,
     /// The listing the rows on show index into, as this render computed it.
     shown: Option<Arc<Listing>>,
-    /// Bumped to give the keyboard back to the list.
-    focus: State<u32>,
     /// Counts changes to the bookmarks, so the places load again.
     places_rev: State<u32>,
     choices: State<Vec<(String, String)>>,
@@ -912,7 +910,6 @@ impl Component for ChooserBody {
             filter,
             draft,
             shown: shown.as_ref().map(|shown| shown.listing.clone()),
-            focus,
             places_rev,
             choices,
             stopping,

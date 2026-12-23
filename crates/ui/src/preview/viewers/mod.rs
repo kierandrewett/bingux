@@ -100,11 +100,6 @@ impl Stage {
         self.depth() == Depth::Dedicated
     }
 
-    /// Whether this is a docked pane, which follows a list's selection.
-    pub fn pane(&self) -> bool {
-        self.mode == Mode::Pane
-    }
-
     /// The card of the source: its icon, facts and the reasons a better viewer
     /// did not show it.
     pub fn card(&self) -> Card {

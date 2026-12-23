@@ -45,7 +45,7 @@ pub struct WindowFrame {
     /// The bar's node, once the host has made it.
     pub node: Rc<Cell<Option<Nid>>>,
     /// Properties of the bar's node written before the node existed, written when it does.
-    pub pending: Rc<RefCell<Vec<(&'static str, bool)>>>,
+    pub pending: Rc<RefCell<Vec<(&'static str, Prop)>>>,
     /// The resize handles, in the order of [`Handle::ALL`].
     pub handles: Vec<Node>,
     pub model: FrameModel,
@@ -138,20 +138,20 @@ fn build(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<Windo
     );
     let chrome = f64::from(bar.chrome());
     let node = Rc::new(Cell::new(None));
-    let pending: Rc<RefCell<Vec<(&'static str, bool)>>> = Rc::default();
+    let pending: Rc<RefCell<Vec<(&'static str, Prop)>>> = Rc::default();
     let mut spec = MountSpec::new("titlebar", Nid(id.0), (window.get_f64("width")?, chrome));
-    // The bar is a frame node from the start: it sits above the window's content, never over it.
+    // The bar is a frame node from the start: it sits above the window's content, never over it. Its top is the model's to write
+    // (`Part::Bar`): the chrome may not be known yet.
     spec.set = vec![
         ("placement", StageVal::from("frame")),
         ("x", StageVal::Num(0.0)),
-        ("y", StageVal::Num(-chrome)),
     ];
     {
         let (node, pending, host) = (Rc::clone(&node), Rc::clone(&pending), host.clone());
         spec.on_node = Some(Rc::new(move |made| {
             node.set(Some(made));
             for (key, value) in pending.borrow_mut().drain(..) {
-                if let Err(error) = host.node(NodeId(made.0)).set(key, value) {
+                if let Err(error) = write(&host.node(NodeId(made.0)), key, &value) {
                     host.log(&format!(
                         "window-frames: the bar's {key} was not written: {error}"
                     ));
@@ -280,15 +280,23 @@ fn apply(
         match (part, value) {
             (Part::Handle(at), Prop::Num(number)) => frame.handle_node(*at).set(key, *number)?,
             (Part::Handle(at), Prop::Bool(flag)) => frame.handle_node(*at).set(key, *flag)?,
-            (Part::Bar, Prop::Bool(flag)) => match frame.node.get() {
-                Some(node) => host.node(NodeId(node.0)).set(key, *flag)?,
-                None => frame.pending.borrow_mut().push((key, *flag)),
+            (Part::Bar, value) => match frame.node.get() {
+                Some(node) => write(&host.node(NodeId(node.0)), key, value)?,
+                None => frame.pending.borrow_mut().push((key, value.clone())),
             },
-            (Part::Bar, Prop::Num(_)) => {}
         }
     }
     if let Some(size) = update.bar {
         handle.resize_mount(frame.mount, size);
+    }
+    Ok(())
+}
+
+/// Writes `value` to the property `key` of `node`.
+fn write(node: &Node, key: &str, value: &Prop) -> gnoblin::Result<()> {
+    match value {
+        Prop::Num(number) => node.set(key, *number)?,
+        Prop::Bool(flag) => node.set(key, *flag)?,
     }
     Ok(())
 }

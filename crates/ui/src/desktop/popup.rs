@@ -119,6 +119,15 @@ impl PopupChrome {
         }
     }
 
+    /// The chrome of the workspace change card (`WorkspaceChangeSurface.qml:46-70`): radius 24 on the popup's fill with both
+    /// outlines, and neither shadow nor blur; the content 16 px in (`Theme.osdPadding`).
+    pub fn workspace_change(tokens: &Tokens) -> Self {
+        Self {
+            padding: space::POPUP_PAD.fixed_px(),
+            ..Self::display_label(tokens)
+        }
+    }
+
     /// How far out of the card's box its shadow reaches, in px: what a buffer drawn with the
     /// shadow must add on every side.
     pub fn shadow_reach(&self) -> f32 {

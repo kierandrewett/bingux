@@ -195,13 +195,6 @@ impl ColumnLayout {
         self.slot_mut(id).width = Some(clamp_width(px, min));
     }
 
-    /// Forgets a column's own width, so it takes its definition's again.
-    pub fn reset_width(&mut self, id: &str) {
-        if let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == id) {
-            slot.width = None;
-        }
-    }
-
     /// Moves column `id` to just before column `before`, or to the end when
     /// `before` is `None`. `specs` give the order the columns start from.
     pub fn move_before(&mut self, specs: &[ColumnSpec], id: &str, before: Option<&str>) {
@@ -262,6 +255,7 @@ pub struct Plan {
 }
 
 impl Plan {
+    #[cfg(test)]
     pub fn total(&self) -> f32 {
         self.columns.iter().map(|placed| placed.width).sum()
     }

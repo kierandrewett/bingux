@@ -16,10 +16,15 @@
 use freya::prelude::*;
 
 use super::set::{Closed, Tab, TabContent, TabSet};
+#[cfg(feature = "winit")]
 use super::tearoff;
-use super::windows::{self, TabWindow};
-use crate::controls::{Detach, TabItem, TabStrip, tab_strip};
-use crate::shell::{CANCEL_ID, DialogIcon, MenuItem, Overlays, ResponseKind, dialog, menu_item};
+#[cfg(feature = "winit")]
+use super::windows;
+use super::windows::TabWindow;
+#[cfg(feature = "winit")]
+use crate::controls::Detach;
+use crate::controls::{TabItem, TabStrip, tab_strip};
+use crate::shell::{CANCEL_ID, DialogIcon, Overlays, ResponseKind, dialog};
 use crate::window::{Window, WindowLike};
 
 /// Why closing the window now would lose something: an application's answer

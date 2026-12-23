@@ -48,10 +48,6 @@ impl Moment {
     pub fn plus_seconds(self, seconds: i64) -> Moment {
         Moment::from_unix(self.unix_seconds().saturating_add(seconds))
     }
-
-    pub(crate) fn timestamp(self) -> Timestamp {
-        self.0
-    }
 }
 
 impl From<SystemTime> for Moment {

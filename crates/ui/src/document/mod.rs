@@ -57,6 +57,7 @@ pub use documents::{
 pub use drafts::{Draft, DraftMeta, Drafts};
 pub use io::OpenError;
 pub use scene::{SceneDocument, SceneState, use_scene_state};
+#[cfg(feature = "winit")]
 pub(crate) use scene::{loaded_window_size, preload as preload_scene};
 pub use stamp::Stamp;
 pub use watch::{FileChange, FileWatch};

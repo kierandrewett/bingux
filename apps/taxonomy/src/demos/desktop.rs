@@ -2771,3 +2771,20 @@ pub const LABEL: &[Spec] = &[
         on_flat_stage(display_label(2, "DP-1").draw(ChromeDraw::Tree))
     }),
 ];
+
+pub const WORKSPACE_CHANGE: &[Spec] = &[
+    Spec::forced("A number over the workspace's name", || {
+        on_stage(workspace_change_card(2, "Work").draw(ChromeDraw::Tree))
+    }),
+    Spec::forced("A long name is cut short", || {
+        on_stage(
+            workspace_change_card(12, "A workspace whose name is far too long for its card")
+                // ui-lint: allow(the specimen fits the page's column)
+                .width(280.0)
+                .draw(ChromeDraw::Tree),
+        )
+    }),
+    Spec::forced("Flat palette: opaque, no shadow", || {
+        on_flat_stage(workspace_change_card(1, "Main").draw(ChromeDraw::Tree))
+    }),
+];

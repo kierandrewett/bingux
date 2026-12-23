@@ -112,8 +112,10 @@ The frames are drawn on the compositor's one plugin thread, shared with every ot
 - A root made while the font warm-up still runs (a window that opens in the first moments of the plugin, on a busy machine: the warm-up
   took 1.4 s with the load at three times the cores) builds nothing until the text engine is handed over, so it has no layout to read
   and the bar's chrome is 0. The bar reads it in the host's first tick after the root builds and tells its sink (`Sink::laid_out`),
-  which places the frame again: the bar's node takes its height, the handles move and the window gets its room (`ClientState.inset`).
-  Until then the window has no bar and no room for one.
+  which places the frame again: the bar's node takes its height and its top (the chrome above the window's content: `FrameModel`
+  writes the bar's `y` whenever the chrome changes, not once when the node is made), the handles move and the window gets its room
+  (`ClientState.inset`). Until then the window has no bar and no room for one. A bar whose top was fixed when the node was made would
+  stay over the top of the window's content when the chrome came late, and a press above the content would reach nothing.
 - A bar at rest paints nothing and asks for no frame; a resize or a scale change repaints that bar only, and the host writes the
   picture once with its damage. A window that did not change is not touched.
 - Each outermost callback of the plugin is timed on the thread's CPU time (`turns.rs`); one over 5 ms logs `shell: slow turn`. The

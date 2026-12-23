@@ -32,39 +32,6 @@ impl Part {
             muted: false,
         }
     }
-
-    pub(super) fn muted(text: impl Into<String>) -> Part {
-        Part {
-            text: text.into(),
-            emphasis: false,
-            muted: true,
-        }
-    }
-
-    /// `name` with the bytes of `matched` heavier and `after` muted behind it.
-    pub(super) fn matched(name: &str, matched: std::ops::Range<usize>, after: &str) -> Vec<Part> {
-        let mut parts = Vec::new();
-        if matched.start > 0 {
-            parts.push(Part::plain(&name[..matched.start]));
-        }
-        if !matched.is_empty() {
-            parts.push(Part {
-                text: name[matched.clone()].to_string(),
-                emphasis: true,
-                muted: false,
-            });
-        }
-        if matched.end < name.len() {
-            parts.push(Part::plain(&name[matched.end..]));
-        }
-        if parts.is_empty() {
-            parts.push(Part::plain(name));
-        }
-        if !after.is_empty() {
-            parts.push(Part::muted(after));
-        }
-        parts
-    }
 }
 
 /// What stands before a row's name: a file or folder, drawn by
