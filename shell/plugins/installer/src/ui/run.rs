@@ -13,7 +13,8 @@ use bingux_ui::surface::use_tokens;
 
 use super::{Cx, GAP, column, row};
 use crate::schema::{self, PHASES};
-use crate::wizard::{BEFORE_COMMIT, InstallState, Msg};
+use crate::state::Storage;
+use crate::wizard::{InstallState, Msg};
 
 fn white(alpha: f32) -> Color {
     Color::WHITE.with_af32(alpha)
@@ -37,17 +38,18 @@ pub fn summary(cx: &Cx) -> Element {
                 disk.map_or("the disk", |d| d.path.as_str())
             )
         },
-        !w.confirmed_disk.is_empty() && w.confirmed_disk == w.state.disk_path,
+        w.consented(),
         cx.ui,
         cx.send_with(Msg::Consent),
     )
-    .note(
-        if !w.confirmed_disk.is_empty() && w.confirmed_disk == w.state.disk_path {
-            ""
-        } else {
-            "Turn this on to continue."
-        },
-    );
+    .note(if !w.layout_ok() {
+        // Rebuilt every render from the same state; the sentence is the layout's first problem.
+        "Go back and fix the partitions."
+    } else if w.consented() {
+        ""
+    } else {
+        "Turn this on to continue."
+    });
 
     let mut cards = rect()
         .width(Size::px(width))
@@ -118,6 +120,14 @@ pub fn summary(cx: &Cx) -> Element {
             )
         });
     }
+    if !w.layout_ok() {
+        scrolling = scrolling.child(kiosk_notice(
+            KioskTone::Danger,
+            "The partitions do not fit the other choices",
+            w.layout_problem(),
+            cx.ui,
+        ));
+    }
     scrolling = scrolling.child(cards);
     rect()
         .width(Size::fill())
@@ -177,11 +187,11 @@ impl Component for Track {
 /// One step of the list: done, active or pending.
 fn step(cx: &Cx, index: usize, phase: &str) -> Element {
     let w = &cx.w;
-    let active = PHASES.iter().position(|name| *name == w.install.phase);
     let mode = if w.install.state == InstallState::Done {
         0
     } else {
-        match active {
+        // `step` is the last phase of the list the daemon named: an unknown phase leaves it, and the steps before it, as they were.
+        match w.install.step {
             None => 2,
             Some(at) if index < at => 0,
             Some(at) if index == at => 1,
@@ -219,13 +229,15 @@ fn step(cx: &Cx, index: usize, phase: &str) -> Element {
                 .corner_radius(mark / 4.0)
                 .background(accent)
         }));
-    let mut label = kiosk_text(schema::phase_label(phase).unwrap_or(phase), cx.ui)
-        .size(19.0)
-        .tone(if mode == 2 {
-            KioskTone::Muted
-        } else {
-            KioskTone::Text
-        });
+    let words = match phase {
+        "shrink" => format!("Shrinking {}", w.state.shrink_partition),
+        _ => schema::phase_label(phase).unwrap_or(phase).to_owned(),
+    };
+    let mut label = kiosk_text(words, cx.ui).size(19.0).tone(if mode == 2 {
+        KioskTone::Muted
+    } else {
+        KioskTone::Text
+    });
     if mode == 1 {
         label = label.semibold();
     }
@@ -291,6 +303,14 @@ pub fn progress(cx: &Cx) -> Element {
     if !install.message.is_empty() {
         status = status.child(kiosk_text(install.message.clone(), cx.ui));
     }
+    if !w.cancel_note.is_empty() {
+        status = status.child(kiosk_notice(
+            KioskTone::Warning,
+            "Cancel was not accepted",
+            w.cancel_note.clone(),
+            cx.ui,
+        ));
+    }
     if install.state == InstallState::Running && !w.cancellable() {
         status = status.child(kiosk_notice(
             KioskTone::Warning,
@@ -301,6 +321,10 @@ pub fn progress(cx: &Cx) -> Element {
     }
     let mut steps = column(cx.sc(2.0)).width(Size::px(right));
     for (index, phase) in PHASES.iter().enumerate() {
+        // The shrink step belongs to an install alongside only.
+        if *phase == "shrink" && w.state.storage != Storage::Alongside {
+            continue;
+        }
         steps = steps.child(step(cx, index, phase));
     }
     let mut body = column(cx.sc(18.0))
@@ -334,9 +358,6 @@ fn badge(cx: &Cx) -> Element {
         success.b()
     );
     let size = cx.sc(140.0);
-    let bytes: std::sync::Arc<[u8]> = svg.into_bytes().into();
-    let key = bytes.as_ptr() as usize;
-    let _ = key;
     rect()
         .width(Size::fill())
         .main_align(Alignment::Center)
@@ -349,7 +370,7 @@ fn badge(cx: &Cx) -> Element {
                     success.g(),
                     success.b()
                 ),
-                Bytes::from(bytes.to_vec()),
+                Bytes::from(svg.into_bytes()),
             ))
             .width(Size::px(size))
             .height(Size::px(size)),
@@ -390,6 +411,14 @@ pub fn finished(cx: &Cx) -> Element {
             .tone(KioskTone::Text),
         );
     }
+    if !cx.w.start_error.is_empty() {
+        body = body.child(kiosk_notice(
+            KioskTone::Danger,
+            "That did not work",
+            cx.w.start_error.clone(),
+            cx.ui,
+        ));
+    }
     kiosk_scroll(body, cx.ui).into_element()
 }
 
@@ -399,7 +428,7 @@ pub fn error(cx: &Cx) -> Element {
     let install = &w.install;
     let width = cx.sc(220.0);
     let height = cx.sc(60.0);
-    let before = BEFORE_COMMIT.contains(&install.error_code.as_str());
+    let before = w.disk_untouched() == Some(true);
     let message = if install.error_message.is_empty() {
         "The installation did not finish.".to_owned()
     } else {
@@ -437,6 +466,9 @@ pub fn error(cx: &Cx) -> Element {
         body = body.child(
             kiosk_text(format!("Log saved to {}", w.saved_path), cx.ui).tone(KioskTone::Success),
         );
+    }
+    if !w.save_error.is_empty() {
+        body = body.child(kiosk_text(w.save_error.clone(), cx.ui).tone(KioskTone::Danger));
     }
     if w.show_log {
         body = body.child(kiosk_log(install.log.clone(), cx.ui, cx.sc(260.0)));

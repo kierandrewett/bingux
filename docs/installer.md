@@ -191,13 +191,14 @@ unmount the target and close the encryption mapping before the error appears.
 
 - **View log** shows the installer log, one line per event.
 - **Save log** writes the log to `/tmp/bingux-installer-<timestamp>.log` and shows
-  the path on the page. Attach it to a bug report. Passwords and the passphrase
+  the path on the page, or why it could not write the file. Attach it to a bug report. Passwords and the passphrase
   are not written to it.
-- The main button depends on why the install stopped. **Try again** runs the same
-  plan again after a failure that trying again can fix. **Choose another disk**
-  returns to the Disk page when the disk was the problem (too small, not found, it
-  holds the installer or another system). **Review settings** returns to the
-  summary when the installer refused the plan. When a required tool is missing,
+- The main button depends on why the install stopped. **Try again** returns to the
+  summary after a failure that trying again can fix; the install runs only once you
+  agree there again. **Choose another disk** returns to the Disk page when the disk
+  was the problem (too small, not found, no free space, no GPT table, a partition
+  that cannot shrink, it holds the installer or another system). **Review settings**
+  returns to the summary when the installer refused the plan. When a required tool is missing,
   trying again cannot help, so the page offers only the log.
 
 ### Finished

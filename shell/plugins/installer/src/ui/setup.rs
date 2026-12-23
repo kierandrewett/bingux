@@ -1,7 +1,8 @@
 //! The Storage page and the Account page (`InstallerStoragePage.qml`, `InstallerAccountPage.qml`).
 
 use bingux_ui::desktop::{
-    KioskTone, desk_button, kiosk_field, kiosk_option, kiosk_scroll, kiosk_switch_row, kiosk_text,
+    KioskTone, desk_button, kiosk_field, kiosk_notice, kiosk_option, kiosk_scroll,
+    kiosk_switch_row, kiosk_text,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::style::{DeskPaint, Paint};
@@ -174,12 +175,20 @@ pub fn storage(cx: &Cx) -> Element {
                 .on_submit(cx.send(Msg::Primary)),
             );
     }
-    let body = column(cx.sc(14.0)).child(
+    let mut body = column(cx.sc(14.0)).child(
         row(GAP * 2.0)
             .child(fs_column)
             .child(swap)
             .child(encryption),
     );
+    if !w.layout_ok() {
+        body = body.child(kiosk_notice(
+            KioskTone::Danger,
+            "The partitions do not fit this choice",
+            w.layout_problem(),
+            cx.ui,
+        ));
+    }
     kiosk_scroll(body, cx.ui).into_element()
 }
 

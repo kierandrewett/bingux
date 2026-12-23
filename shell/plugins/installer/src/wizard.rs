@@ -11,9 +11,8 @@ use crate::client::Event;
 use crate::network::{Network, Scanned};
 use crate::partitions;
 use crate::probe::{Disk, Partition};
-use crate::schema::{self, GIB, MIN_DISK_BYTES, format_bytes};
+use crate::schema::{self, GIB, MIN_DISK_BYTES, PHASES, format_bytes};
 use crate::state::{AVATARS, InstallerState, KEYMAPS, LOCALES, ProbeState, Storage};
-use crate::timezones;
 
 /// The pages, in the order the code goes through them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -68,6 +67,9 @@ pub enum InstallState {
 pub struct Install {
     pub state: InstallState,
     pub phase: String,
+    /// The last phase of [`PHASES`] the daemon named: a phase the list does not know leaves it where it was, so the steps before it
+    /// stay done.
+    pub step: Option<usize>,
     /// The percent, none while it is not known.
     pub percent: Option<f64>,
     pub message: String,
@@ -87,6 +89,7 @@ impl Install {
         Self {
             state: InstallState::Idle,
             phase: String::new(),
+            step: None,
             percent: None,
             message: String::new(),
             log: Rc::new(Vec::new()),
@@ -122,35 +125,15 @@ pub enum ErrorAction {
     Disk,
     /// Back to the summary.
     Settings,
-    /// Run the same plan again.
+    /// Back to the summary, where the person says yes again: nothing runs a plan twice on one answer.
     Retry,
     /// Nothing can change the result.
     None,
 }
 
-/// The codes the daemon sends before its first destructive write.
-pub const BEFORE_COMMIT: [&str; 13] = [
-    "bad_request",
-    "not_permitted",
-    "busy",
-    "invalid_plan",
-    "unsupported",
-    "disk_not_found",
-    "disk_is_live_medium",
-    "disk_too_small",
-    "other_os_present",
-    "missing_tool",
-    "cancelled",
-    "no_install",
-    "cancel_refused_after_commit",
-];
-/// The codes that happen after the commit point, or can happen after it.
-pub const AFTER_COMMIT: [&str; 4] = [
-    "storage_failed",
-    "config_failed",
-    "bootloader_failed",
-    "payload_failed",
-];
+/// The phases a failure may arrive in with nothing written yet: the daemon plans the layout in `preflight`, and its first write
+/// follows the `begin_commit` that comes after it (`install.py`).
+const UNTOUCHED_PHASES: [&str; 3] = ["", "validate", "preflight"];
 
 /// A program the wizard starts and does not wait for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,8 +156,8 @@ pub enum Effect {
         ssid: String,
         password: Option<String>,
     },
+    /// Write the log to a file named for the time (the worker names it).
     SaveLog {
-        path: String,
         text: String,
     },
 }
@@ -250,9 +233,16 @@ pub struct Wizard {
     pub password_confirm: String,
     pub root_confirm: String,
     pub passphrase_confirm: String,
-    pub confirmed_disk: String,
+    /// The plan the person agreed to erase for; consent holds only for the plan it was given to.
+    pub confirmed: Option<Value>,
     pub show_log: bool,
     pub saved_path: String,
+    /// Why the log could not be saved; empty when it could, or was not tried.
+    pub save_error: String,
+    /// Why `bingux-live-switch` or `systemctl reboot` did not run; empty when they did.
+    pub start_error: String,
+    /// What the daemon said to a Cancel it refused.
+    pub cancel_note: String,
 }
 
 impl Default for Wizard {
@@ -274,9 +264,12 @@ impl Wizard {
             password_confirm: String::new(),
             root_confirm: String::new(),
             passphrase_confirm: String::new(),
-            confirmed_disk: String::new(),
+            confirmed: None,
             show_log: false,
             saved_path: String::new(),
+            save_error: String::new(),
+            start_error: String::new(),
+            cancel_note: String::new(),
         }
     }
 
@@ -296,7 +289,6 @@ impl Wizard {
     fn activate(&mut self) -> Vec<Effect> {
         match self.page {
             Page::Network => {
-                self.network.begin_scan();
                 vec![Effect::Scan]
             }
             Page::Disk => {
@@ -525,24 +517,36 @@ impl Wizard {
 
     pub fn error_action(&self) -> ErrorAction {
         match self.install.error_code.as_str() {
-            "disk_too_small" | "disk_not_found" | "disk_is_live_medium" | "other_os_present" => {
-                ErrorAction::Disk
-            }
+            "disk_too_small"
+            | "disk_not_found"
+            | "disk_is_live_medium"
+            | "other_os_present"
+            | "no_free_space"
+            | "not_gpt"
+            | "cannot_shrink" => ErrorAction::Disk,
             "invalid_plan" | "unsupported" => ErrorAction::Settings,
             "missing_tool" => ErrorAction::None,
             _ => ErrorAction::Retry,
         }
     }
 
+    /// Whether the failure arrived before the daemon wrote anything: `Some(true)` for one in the planning phases, `Some(false)` for
+    /// one after them, none when the connection was lost or the daemon failed inside itself, where the phase says nothing.
+    pub fn disk_untouched(&self) -> Option<bool> {
+        match self.install.error_code.as_str() {
+            "unavailable" | "internal" => None,
+            _ => Some(UNTOUCHED_PHASES.contains(&self.install.phase.as_str())),
+        }
+    }
+
     /// What the Error page says about the disk.
     pub fn error_hint(&self) -> &'static str {
-        let code = self.install.error_code.as_str();
-        if BEFORE_COMMIT.contains(&code) {
-            "Nothing on the disk was changed."
-        } else if AFTER_COMMIT.contains(&code) {
-            "The disk may be partly written. Run the install again to start over."
-        } else {
-            "If the install reached the partition step, the disk may be partly written. Check the log before you trust the disk."
+        match self.disk_untouched() {
+            Some(true) => "Nothing on the disk was changed.",
+            Some(false) => "The disk may be partly written. Run the install again to start over.",
+            None => {
+                "If the install reached the partition step, the disk may be partly written. Check the log before you trust the disk."
+            }
         }
     }
 
@@ -563,6 +567,30 @@ impl Wizard {
         self.state.storage == Storage::Erase || !self.manual_formats().is_empty()
     }
 
+    /// A manual layout still fits the choices made after it (encryption turned on at Storage, say); any other mode has no rows.
+    pub fn layout_ok(&self) -> bool {
+        self.state.storage != Storage::Manual || self.state.manual_problems().is_empty()
+    }
+
+    /// The person agreed to erase for exactly the plan that would run now.
+    pub fn consented(&self) -> bool {
+        self.confirmed.as_ref() == Some(&self.state.plan())
+    }
+
+    /// Why Continue is off on the Storage and Summary pages although the layout page let the person pass: the first problem of the
+    /// manual layout; empty when there is none.
+    pub fn layout_problem(&self) -> String {
+        if self.layout_ok() {
+            String::new()
+        } else {
+            self.state
+                .manual_problems()
+                .into_iter()
+                .next()
+                .unwrap_or_default()
+        }
+    }
+
     fn primary_enabled(&self) -> bool {
         match self.page {
             Page::Hostname => self.hostname_error().is_empty(),
@@ -575,9 +603,10 @@ impl Wizard {
             }),
             Page::Partitions => self.disk().is_some() && self.state.manual_problems().is_empty(),
             Page::Storage => {
-                !self.state.encryption
-                    || (self.passphrase_error().is_empty()
-                        && self.passphrase_confirm_error().is_empty())
+                self.layout_ok()
+                    && (!self.state.encryption
+                        || (self.passphrase_error().is_empty()
+                            && self.passphrase_confirm_error().is_empty()))
             }
             Page::Account => {
                 !self.state.username.is_empty()
@@ -588,9 +617,7 @@ impl Wizard {
                     && self.root_error().is_empty()
                     && self.root_confirm_error().is_empty()
             }
-            Page::Summary => {
-                !self.confirmed_disk.is_empty() && self.confirmed_disk == self.state.disk_path
-            }
+            Page::Summary => self.layout_ok() && self.consented(),
             Page::Error => self.install.state != InstallState::Running,
             _ => true,
         }
@@ -691,7 +718,7 @@ impl Wizard {
                 chrome.secondary_visible = true;
             }
             Page::Error => {
-                let lead = if BEFORE_COMMIT.contains(&self.install.error_code.as_str()) {
+                let lead = if self.disk_untouched() == Some(true) {
                     "The installation did not start. Read the notice, then keep the log if you need it."
                 } else {
                     "The installation stopped. Read the notice, then try again or keep the log."
@@ -739,11 +766,7 @@ impl Wizard {
             Page::Error => match self.error_action() {
                 ErrorAction::Disk => self.go(Page::Disk),
                 ErrorAction::Settings => self.go(Page::Summary),
-                ErrorAction::Retry => {
-                    let mut effects = self.replace(Page::Progress);
-                    effects.extend(self.start_install());
-                    effects
-                }
+                ErrorAction::Retry => self.go(Page::Summary),
                 ErrorAction::None => Vec::new(),
             },
         }
@@ -760,6 +783,7 @@ impl Wizard {
     fn start_install(&mut self) -> Vec<Effect> {
         let plan = self.state.plan();
         self.install.reset();
+        self.cancel_note.clear();
         self.install.state = InstallState::Running;
         self.install.append(format!(
             "Installing to {} with {}.",
@@ -785,6 +809,9 @@ impl Wizard {
                 percent,
                 message,
             } => {
+                if let Some(at) = PHASES.iter().position(|name| *name == phase) {
+                    self.install.step = Some(self.install.step.map_or(at, |step| step.max(at)));
+                }
                 self.install.phase = phase;
                 self.install.percent = percent;
                 self.install.message = message;
@@ -795,6 +822,7 @@ impl Wizard {
                 Vec::new()
             }
             Event::CancelNote(line) => {
+                self.cancel_note.clone_from(&line);
                 self.install.append(line);
                 Vec::new()
             }
@@ -816,6 +844,7 @@ impl Wizard {
                 self.install.append(format!("Failed ({code}): {message}"));
                 self.install.error_code = code;
                 self.install.error_message = message;
+                self.confirmed = None;
                 self.replace(Page::Error)
             }
         }
@@ -826,9 +855,33 @@ impl Wizard {
         self.network.scanned(scanned);
     }
 
+    /// The log was written to `path`, or `error` says why not.
+    pub fn on_saved(&mut self, path: String, error: Option<String>) {
+        match error {
+            None => {
+                self.saved_path = path;
+                self.save_error.clear();
+            }
+            Some(error) => {
+                self.saved_path.clear();
+                self.save_error = format!("The log could not be saved to {path}: {error}");
+            }
+        }
+    }
+
+    /// `bingux-live-switch` or `systemctl reboot` ended: `error` says why it did not work.
+    pub fn on_started(&mut self, program: Program, error: Option<String>) {
+        self.start_error = error.map_or_else(String::new, |error| {
+            let what = match program {
+                Program::LiveSwitch => "The live desktop could not be started",
+                Program::Reboot => "The computer could not be restarted",
+            };
+            format!("{what}: {error}")
+        });
+    }
+
     pub fn on_joined(&mut self, ok: bool) -> Vec<Effect> {
         self.network.joined(ok);
-        self.network.begin_scan();
         vec![Effect::Scan]
     }
 
@@ -849,7 +902,6 @@ impl Wizard {
                 }
             }
             Msg::Refresh => {
-                self.network.begin_scan();
                 return vec![Effect::Scan];
             }
             Msg::SelectNetwork(ssid) => self.network.select(ssid),
@@ -864,6 +916,7 @@ impl Wizard {
             Msg::Ntp(on) => self.state.ntp = on,
             Msg::Hostname(text) => self.state.hostname = text,
             Msg::ChooseDisk(path) => {
+                self.state.other_os_allow = false;
                 self.state.disk_path = path;
                 self.state.storage = Storage::Erase;
                 self.state.shrink_partition.clear();
@@ -947,18 +1000,13 @@ impl Wizard {
             Msg::RootPassword(text) => self.state.root_password = text,
             Msg::RootConfirm(text) => self.root_confirm = text,
             Msg::Consent(on) => {
-                self.confirmed_disk = if on {
-                    self.state.disk_path.clone()
-                } else {
-                    String::new()
-                };
+                self.confirmed = on.then(|| self.state.plan());
             }
             Msg::ToggleLog => self.show_log = !self.show_log,
             Msg::SaveLog => {
-                let path = format!("/tmp/bingux-installer-{}.log", schema::now_stamp());
-                self.saved_path.clone_from(&path);
+                self.saved_path.clear();
+                self.save_error.clear();
                 return vec![Effect::SaveLog {
-                    path,
                     text: format!("{}\n", self.install.text()),
                 }];
             }
@@ -1141,13 +1189,6 @@ impl Wizard {
             ("Account", account),
         ]
     }
-
-    /// The zone the time zone page shows as chosen, if it is one of the map's.
-    pub fn chosen_zone(&self) -> Option<&'static timezones::Zone> {
-        timezones::zones()
-            .iter()
-            .find(|zone| zone.zone == self.state.timezone)
-    }
 }
 
 #[cfg(test)]
@@ -1158,7 +1199,7 @@ mod tests {
 
     fn probed() -> Wizard {
         let mut wizard = Wizard::new();
-        wizard.on_event(Event::Probed(Probe::from_data(&json!({
+        wizard.on_event(Event::Probed(Probe::parsed(&json!({
             "firmware": "uefi",
             "disks": [
                 {"path": "/dev/vda", "size_bytes": 40 * GIB, "model": "QEMU", "partition_table": "gpt",
@@ -1308,6 +1349,11 @@ mod tests {
         walk_to_summary(&mut wizard);
         wizard.update(Msg::Consent(true));
         wizard.update(Msg::Primary);
+        wizard.on_event(Event::Progress {
+            phase: "partition".to_owned(),
+            percent: None,
+            message: "erasing".to_owned(),
+        });
         wizard.on_event(Event::Failed {
             code: "storage_failed".to_owned(),
             message: "nope".to_owned(),
@@ -1320,7 +1366,13 @@ mod tests {
         );
         assert!(wizard.chrome().back);
         assert_eq!(wizard.chrome().primary, "Try again");
-        // Try again runs the same plan on the progress page.
+        // Try again goes back to the summary and asks again: the answer to the first run is spent.
+        let effects = wizard.update(Msg::Primary);
+        assert!(effects.is_empty(), "nothing runs without a new yes");
+        assert_eq!(wizard.page, Page::Summary);
+        assert!(!wizard.chrome().primary_enabled);
+        assert!(wizard.update(Msg::Primary).is_empty());
+        wizard.update(Msg::Consent(true));
         let effects = wizard.update(Msg::Primary);
         assert!(matches!(effects.last(), Some(Effect::Install(_))));
         assert_eq!(wizard.page, Page::Progress);
@@ -1364,7 +1416,186 @@ mod tests {
             message: String::new(),
         });
         assert_eq!(wizard.chrome().title, "Installation failed");
-        assert_eq!(wizard.chrome().primary, "Try again");
+        assert_eq!(wizard.chrome().primary, "Choose another disk");
+        assert_eq!(wizard.error_hint(), "Nothing on the disk was changed.");
+    }
+
+    fn fail(wizard: &mut Wizard, phase: &str, code: &str) {
+        wizard.install.state = InstallState::Running;
+        wizard.install.phase = phase.to_owned();
+        wizard.on_event(Event::Failed {
+            code: code.to_owned(),
+            message: String::new(),
+        });
+    }
+
+    #[test]
+    fn the_disk_state_comes_from_the_phase_the_failure_arrived_in() {
+        let mut wizard = probed();
+        for code in [
+            "no_free_space",
+            "not_gpt",
+            "cannot_shrink",
+            "payload_failed",
+            "storage_failed",
+        ] {
+            fail(&mut wizard, "preflight", code);
+            assert_eq!(
+                wizard.error_hint(),
+                "Nothing on the disk was changed.",
+                "{code} in preflight"
+            );
+            assert!(
+                wizard
+                    .chrome()
+                    .lead
+                    .starts_with("The installation did not start"),
+                "{code}"
+            );
+        }
+        for phase in ["partition", "copy", "bootloader", "shrink"] {
+            fail(&mut wizard, phase, "payload_failed");
+            assert!(wizard.error_hint().contains("partly written"), "{phase}");
+            assert!(
+                wizard.chrome().lead.starts_with("The installation stopped"),
+                "{phase}"
+            );
+        }
+        // A lost connection says nothing of the disk: the daemon goes on without the plugin.
+        fail(&mut wizard, "preflight", "unavailable");
+        assert!(
+            wizard
+                .error_hint()
+                .starts_with("If the install reached the partition step")
+        );
+        for (code, action) in [
+            ("no_free_space", ErrorAction::Disk),
+            ("cannot_shrink", ErrorAction::Disk),
+            ("not_gpt", ErrorAction::Disk),
+        ] {
+            fail(&mut wizard, "preflight", code);
+            assert_eq!(wizard.error_action(), action, "{code}");
+        }
+    }
+
+    #[test]
+    fn consent_belongs_to_the_plan_it_was_given_for() {
+        let mut wizard = probed();
+        walk_to_summary(&mut wizard);
+        wizard.update(Msg::Consent(true));
+        assert!(wizard.chrome().primary_enabled);
+        // Back to the disk page, another mode, and forward again: the yes was for the erase.
+        wizard.update(Msg::Back);
+        wizard.update(Msg::Back);
+        wizard.update(Msg::Back);
+        assert_eq!(wizard.page, Page::Disk);
+        wizard.update(Msg::ChooseMode(Storage::FreeSpace));
+        wizard.update(Msg::Primary);
+        wizard.update(Msg::Primary);
+        wizard.update(Msg::Primary);
+        assert_eq!(wizard.page, Page::Summary);
+        assert!(
+            !wizard.consented(),
+            "another storage choice is another plan"
+        );
+        assert!(!wizard.chrome().primary_enabled);
+    }
+
+    #[test]
+    fn the_other_system_may_be_erased_only_on_the_disk_it_was_allowed_for() {
+        let mut wizard = probed();
+        wizard.update(Msg::ChooseDisk("/dev/vda".to_owned()));
+        wizard.update(Msg::OtherOs(true));
+        wizard.update(Msg::ChooseDisk("/dev/sda".to_owned()));
+        assert!(!wizard.state.other_os_allow);
+    }
+
+    #[test]
+    fn turning_encryption_on_after_a_bios_layout_without_boot_blocks_storage_and_summary() {
+        let mut wizard = Wizard::new();
+        wizard.on_event(Event::Probed(Probe::parsed(&json!({
+            "firmware": "bios",
+            "disks": [{"path": "/dev/vda", "size_bytes": 40 * GIB, "partition_table": "gpt", "free_bytes": 40 * GIB, "partitions": []}],
+            "capabilities": {"storage_modes": ["erase", "manual"]},
+        }))));
+        wizard.update(Msg::ChooseDisk("/dev/vda".to_owned()));
+        wizard.update(Msg::ChooseMode(Storage::Manual));
+        wizard.page = Page::Disk;
+        wizard.update(Msg::Primary);
+        assert_eq!(wizard.page, Page::Partitions);
+        assert!(
+            wizard.chrome().primary_enabled,
+            "the default BIOS layout is fine unencrypted"
+        );
+        wizard.update(Msg::Primary);
+        assert_eq!(wizard.page, Page::Storage);
+        wizard.update(Msg::Encryption(true));
+        wizard.update(Msg::Passphrase("long passphrase".to_owned()));
+        wizard.update(Msg::PassphraseConfirm("long passphrase".to_owned()));
+        assert!(!wizard.layout_ok());
+        assert!(!wizard.chrome().primary_enabled);
+        assert_eq!(
+            wizard.layout_problem(),
+            "BIOS with encryption needs a /boot partition."
+        );
+        wizard.page = Page::Summary;
+        wizard.update(Msg::Consent(true));
+        assert!(!wizard.chrome().primary_enabled);
+    }
+
+    #[test]
+    fn the_step_list_keeps_earlier_steps_done_when_a_phase_is_unknown() {
+        let mut wizard = probed();
+        let progress = |phase: &str| Event::Progress {
+            phase: phase.to_owned(),
+            percent: None,
+            message: String::new(),
+        };
+        wizard.on_event(progress("shrink"));
+        assert_eq!(wizard.install.step, Some(2));
+        wizard.on_event(progress("something-new"));
+        assert_eq!(
+            wizard.install.step,
+            Some(2),
+            "an unknown phase leaves the step where it was"
+        );
+        wizard.on_event(progress("preflight"));
+        assert_eq!(wizard.install.step, Some(2), "a step never goes back");
+        wizard.on_event(progress("copy"));
+        assert_eq!(wizard.install.step, Some(5));
+    }
+
+    #[test]
+    fn a_refused_cancel_is_kept_for_the_progress_page() {
+        let mut wizard = probed();
+        wizard.start_install();
+        wizard.on_event(Event::CancelNote("Cancel: too late".to_owned()));
+        assert_eq!(wizard.cancel_note, "Cancel: too late");
+        wizard.start_install();
+        assert!(wizard.cancel_note.is_empty());
+    }
+
+    #[test]
+    fn the_results_of_the_programs_are_said() {
+        let mut wizard = probed();
+        wizard.on_saved("/tmp/a.log".to_owned(), None);
+        assert_eq!(wizard.saved_path, "/tmp/a.log");
+        wizard.on_saved(
+            "/tmp/b.log".to_owned(),
+            Some("Permission denied".to_owned()),
+        );
+        assert!(wizard.saved_path.is_empty());
+        assert_eq!(
+            wizard.save_error,
+            "The log could not be saved to /tmp/b.log: Permission denied"
+        );
+        wizard.on_started(Program::Reboot, Some("systemctl exit status: 1".to_owned()));
+        assert_eq!(
+            wizard.start_error,
+            "The computer could not be restarted: systemctl exit status: 1"
+        );
+        wizard.on_started(Program::Reboot, None);
+        assert!(wizard.start_error.is_empty());
     }
 
     #[test]
@@ -1390,7 +1621,7 @@ mod tests {
     #[test]
     fn choosing_a_partition_to_shrink_starts_at_20_gib_left_or_the_most_it_can_give() {
         let mut wizard = Wizard::new();
-        wizard.on_event(Event::Probed(Probe::from_data(&json!({
+        wizard.on_event(Event::Probed(Probe::parsed(&json!({
             "firmware": "uefi",
             "disks": [{"path": "/dev/vda", "size_bytes": 200 * GIB, "partition_table": "gpt", "partitions": [
                 {"path": "/dev/vda1", "fstype": "ntfs", "size_bytes": 100 * GIB, "shrinkable": true, "min_bytes": 30 * GIB}
@@ -1443,15 +1674,16 @@ mod tests {
     }
 
     #[test]
-    fn saving_the_log_names_a_file_in_tmp() {
+    fn saving_the_log_asks_for_a_write_and_claims_nothing_until_it_is_done() {
         let mut wizard = probed();
         wizard.install.append("one");
         let effects = wizard.update(Msg::SaveLog);
-        let Effect::SaveLog { path, text } = &effects[0] else {
-            panic!("a save");
-        };
-        assert!(path.starts_with("/tmp/bingux-installer-") && path.ends_with(".log"));
-        assert_eq!(text, "one\n");
-        assert_eq!(&wizard.saved_path, path);
+        assert_eq!(
+            effects,
+            [Effect::SaveLog {
+                text: "one\n".to_owned()
+            }]
+        );
+        assert!(wizard.saved_path.is_empty());
     }
 }
