@@ -6785,12 +6785,14 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
             "the rows move with the headings"
         );
         shot.show("sideways");
-        // As far as it goes: 900 px of columns in 600 px.
+        // As far as it goes: 900 px of columns in the width the table has (the specimen's margins take some of the 600).
+        let viewport = area_of(&shot.tree(), Some("DeskTable"), None).width();
         wheel(&mut shot, -50.0, 0.0, 30);
         let end = heading - left_of(&mut shot, "Alpha");
         assert!(
-            (end - 300.0).abs() < 1.0,
-            "it stops at the far edge, 300 px along: {end}"
+            (end - (900.0 - viewport)).abs() < 1.0,
+            "it stops at the far edge, {} px along: {end}",
+            900.0 - viewport
         );
         // And back to the origin.
         wheel(&mut shot, 50.0, 0.0, 40);
