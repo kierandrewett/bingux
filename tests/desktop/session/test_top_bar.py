@@ -23,6 +23,7 @@ import pytest
 from bxdesktop import Session
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from bxdesktop.metricsfeed import MetricsFeed
+from bxdesktop.session import slowed_programs
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -56,7 +57,13 @@ class Launcher:
         self.sessions: list[Session] = []
         self.feeds: list[MetricsFeed] = []
 
-    def start(self, label: str, files: dict[str, bytes | str] | None = None, scale: float = 1) -> Session:
+    def start(
+        self,
+        label: str,
+        files: dict[str, bytes | str] | None = None,
+        scale: float = 1,
+        programs: dict[str, str] | None = None,
+    ) -> Session:
         bar, peer = self.binaries
         session = Session(
             self.stack,
@@ -74,6 +81,7 @@ class Launcher:
             ),
             services=(),
             home_files=files or {},
+            programs=programs or {},
         )
         self.sessions.append(session)
         session.start()
@@ -390,6 +398,18 @@ def test_the_control_of_a_panel_another_plugin_opened_looks_selected_until_it_cl
     peer(session, "closed", "notifications")
     after = session.settled(bar_box(session), quiet=0.6)
     assert after.changed_fraction(before, control_box(session, "bell", 16)) < 0.005
+    session.log_report().assert_clean()
+
+
+def test_a_slow_fontconfig_does_not_hold_the_plugin_thread(start):
+    """`fc-list` takes 1.5 s each time it runs, as it does on a loaded machine with a cold cache. The bar's first build measures text,
+    which names the interface and the monospace family. The warm-up thread waits for the child that finds them; the plugin thread,
+    which every plugin shares, must not wait for it, and the log has no callback that was asleep (`bxdesktop.logs`)."""
+    session = start(programs=slowed_programs("fc-list:1500"))
+    session.screenshot("slow-fontconfig")
+    assert "ran past its" not in session.tail("gnoblin.log", 1_000_000), (
+        "a callback of the plugin thread ran past its budget"
+    )
     session.log_report().assert_clean()
 
 

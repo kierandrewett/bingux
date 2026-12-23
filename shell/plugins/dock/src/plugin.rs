@@ -1719,6 +1719,9 @@ fn export_control(host: &Host) -> gnoblin::Result<()> {
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    // Before the sound meter is started (`start_workers`, ahead of the shell's own start): the program is found under the prefix the
+    // block names, and the prefix is read here.
+    bingux_shell_host::install::init(g);
     let host = g.host().clone();
     let mut steps = EntrySteps::begin();
     let prefs = match read_prefs() {

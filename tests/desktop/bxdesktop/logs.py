@@ -14,6 +14,11 @@ three classes:
   green while the defect is open, but every run lists it. Remove the entry
   when the defect is fixed: an entry that stops matching is reported as stale.
 
+One more line fails a run with no pattern of its own: a `shell: slow callback` line of the shell host whose `asleep_us` passes
+ASLEEP_LIMIT_US. Every native plugin's callbacks run on the compositor's one plugin thread, so a callback that sleeps (on a lock, a
+join, a child, the bus or the disk) holds every plugin, whatever the load of the machine: the host times its CPU time and its time
+in the run queue apart from the rest (`bingux_shell_host::timing::Meter`), and only the rest counts.
+
 A rule is a regular expression and a reason. There is no blanket "ignore
 warnings" and no rule without a reason; add the narrowest pattern that works.
 """
@@ -68,6 +73,11 @@ ALLOWED = [
         "no RealtimeKit, PipeWire or FUSE in the sandbox",
     ),
 ]
+
+# A callback of a shell plugin that sleeps this long (in microseconds) fails the run (see the module's text).
+ASLEEP_LIMIT_US = 100_000
+
+ASLEEP = re.compile(r"shell: slow callback\b.*?\basleep_us=(\d+)")
 
 KNOWN_DEFECTS: list[tuple[re.Pattern, str]] = [
     (
@@ -124,8 +134,25 @@ class LogReport:
         )
 
 
+def asleep_finding(line: str, source: str) -> Finding | None:
+    """An error finding for a `shell: slow callback` line whose callback was asleep for more than ASLEEP_LIMIT_US."""
+    match = ASLEEP.search(line)
+    if not match or int(match.group(1)) <= ASLEEP_LIMIT_US:
+        return None
+    return Finding(
+        "error",
+        source,
+        line,
+        f"a plugin callback was asleep for {int(match.group(1)) / 1000:.0f} ms (limit {ASLEEP_LIMIT_US // 1000} ms): "
+        "it waited on something other than a CPU while it held the plugin thread of every plugin",
+    )
+
+
 def classify(line: str, source: str) -> Finding | None:
     """The finding for one line, or None when the line is not a candidate."""
+    asleep = asleep_finding(line, source)
+    if asleep:
+        return asleep
     if not any(pattern.search(line) for pattern in FAILING):
         # Allowed and known rules may name lines the failing patterns miss (a plain warning).
         for pattern, reason in KNOWN_DEFECTS:

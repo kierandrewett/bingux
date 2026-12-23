@@ -1778,6 +1778,28 @@ fn preparing_the_thread_is_harmless_to_repeat_and_to_follow_with_a_root() {
     assert!(prepare_thread());
 }
 
+/// A root that builds right after the hand-over measures text, and the families of that text include the monospace family. The
+/// warm-up has made it by then: a thread that found it unmade would run `fc-list` itself, and on the plugin thread that is a wait.
+#[test]
+fn the_monospace_family_is_made_before_the_text_engine_is_handed_over() {
+    let mut parts = Vec::new();
+    warm_process_caches_with(|part| parts.push(part));
+    let at = |name: &str| {
+        parts
+            .iter()
+            .position(|part| *part == name)
+            .unwrap_or_else(|| panic!("the warm-up has a part called {name}: {parts:?}"))
+    };
+    assert!(
+        at("monospace family") < at("hand-over"),
+        "the roots are woken after: {parts:?}"
+    );
+    assert!(
+        at("interface font") < at("hand-over"),
+        "and the interface font: {parts:?}"
+    );
+}
+
 /// The interface font's typefaces are made on the warm-up thread and only registered by the thread that lays text out.
 #[test]
 fn typefaces_made_on_another_thread_lay_text_out_on_this_one() {

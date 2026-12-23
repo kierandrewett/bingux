@@ -50,6 +50,24 @@ TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
 # The variables of the run's own environment that reach every session in it.
 RUN_VARIABLES = ("RUST_BACKTRACE", "BINGUX_SHELL_TIMING")
 RENDERERS = ("software", "gles", "vulkan")
+
+
+def slowed_programs(setting: str | None = None) -> dict[str, str]:
+    """The scripts for the programs `BINGUX_TEST_SLOW_PROGRAMS` (`name:milliseconds,...`) slows down.
+
+    Each script waits and then runs the real program, as that program runs on a machine whose CPUs and disk are busy: a child
+    process a callback of the plugin thread waits for takes that long, and the session's log shows the wait as time the callback
+    was asleep. A name that is not installed is left out.
+    """
+    slowed: dict[str, str] = {}
+    for item in (os.environ.get("BINGUX_TEST_SLOW_PROGRAMS", "") if setting is None else setting).split(","):
+        name, _, milliseconds = item.strip().partition(":")
+        real = shutil.which(name, path="/usr/local/bin:/usr/bin:/bin") if name else None
+        if real and milliseconds.isdigit():
+            slowed[name] = f'#!/bin/sh\nsleep {int(milliseconds) / 1000}\nexec {real} "$@"\n'
+    return slowed
+
+
 # How long `stop` lets the session end after asking (SIGTERM) before it kills what is left.
 STOP_GRACE = 10.0
 REST_POINTER = (1100, 450)
@@ -262,6 +280,9 @@ class Session:
     env: dict[str, str] = field(default_factory=dict)  # extra variables for everything in the session
     # Files to put in the session's home before anything starts, by path relative to it (`.config/bingux/bingux.toml`).
     home_files: dict[str, bytes | str] = field(default_factory=dict)
+    # Programs to put first on the session's PATH (its `/tmp/bin`), by name, as the text of a shell script: a program a test slows
+    # down, or replaces with one that records its calls.
+    programs: dict[str, str] = field(default_factory=dict)
 
     root: Path = field(init=False)
     display: str = field(init=False, default="")  # the Wayland socket Gnoblin made, once it exists
@@ -439,6 +460,10 @@ class Session:
             launcher = self.root / "tmp" / "bin" / command
             launcher.write_text(f'#!/bin/sh\nexec "$BINGUX_QUICKSHELL" -p "$BINGUX_CONFIG_PATH{entry}" "$@"\n')
             launcher.chmod(0o755)
+        for name, script in {**slowed_programs(), **self.programs}.items():
+            program = self.root / "tmp" / "bin" / name
+            program.write_text(script)
+            program.chmod(0o755)
         services = self.root / "dbus-services"
         services.mkdir()
         host_services = Path("/usr/share/dbus-1/services")

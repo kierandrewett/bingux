@@ -198,7 +198,7 @@ fn warm_up_in_flight() -> bool {
 /// itself: the plugin thread serves every plugin of the compositor, and finding the interface font (`fc-list`, reading its file,
 /// starting fontconfig) takes seconds on a loaded machine with a cold cache, all of it a wait for a child process or the disk. The
 /// root mounts at once and draws its first frame in the turn the engine is made, which wakes it. The warm-up's later stages
-/// (the monospace family, the fonts of other scripts) take longer still and nothing waits for them. A host that never calls this
+/// (the system fonts, the fonts of other scripts) take longer still and nothing waits for them. A host that never calls this
 /// (an application, a test) has roots that make the fonts themselves, as they always did.
 pub fn expect_warm_up() {
     EXPECTED.store(true, Ordering::Release);
@@ -396,11 +396,14 @@ pub(crate) fn shared_collection(make: bool) -> Option<FontCollection> {
 /// stages.
 ///
 /// The first is what a root cannot draw without, and it is the only one a root waits for: the localiser's bundles (parsing the
-/// catalogue of the interface language), the interface font's file and typefaces (which run `fc-list` and read the file), and a
-/// text engine with them in which the styles of the desktop's Latin text are laid out. The engine is handed to the first thread that
-/// asks ([`complete_shared_fonts`]) and the roots that waited for it are woken.
+/// catalogue of the interface language), the interface font's file and typefaces (which run `fc-list` and read the file), the
+/// monospace family (`fc-list` again: the families of the first text any root measures include it, because a label's families are
+/// chosen before its style is known to be monospace) and a text engine with them in which the styles of the desktop's Latin text are
+/// laid out. The engine is handed to the first thread that asks ([`complete_shared_fonts`]) and the roots that waited for it are
+/// woken. Nothing a root's first build asks the process for is made after the hand-over: a thread that found it unmade would make it
+/// itself, which for a child process is a wait, and the plugin thread is the one thread that may not wait.
 ///
-/// The second is what only some text needs, and takes as long as the disk takes: the monospace family (`fc-list` again), the system
+/// The second is what only some text needs, and takes as long as the disk takes: the system
 /// font manager (fontconfig reads its configuration and the cache of every installed font the first time it is asked for a family,
 /// a style or a fallback for a character) and the fonts of other scripts, which a layout of Japanese and Arabic text opens: a
 /// large file read cold. It runs in an engine of its own that no root holds, so that what it makes (the text libraries' tables for
@@ -432,6 +435,10 @@ pub fn warm_process_caches_with(mut done: impl FnMut(&'static str)) {
     // which is whichever thread builds the first root.
     let _ = interface_faces();
     done("interface font");
+    // The monospace family: `fc-list` for Adwaita Mono, or `fc-match` when it is not installed. A root that builds right after the
+    // hand-over measures text, and the families it names include this one, so it would run these on the plugin thread.
+    let _ = crate::typography::mono_family();
+    done("monospace family");
     let engine = SharedFonts::new();
     done("text engine");
     warm_latin(&engine);
@@ -444,8 +451,6 @@ pub fn warm_process_caches_with(mut done: impl FnMut(&'static str)) {
     done("hand-over");
 
     crate::computed::diagnostic_pause_late();
-    let _ = crate::typography::mono_family();
-    done("monospace family");
     let system = FontMgr::default();
     let _ = system.count_families();
     let _ = system.match_family("sans-serif").count();
