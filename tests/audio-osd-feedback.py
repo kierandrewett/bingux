@@ -3,8 +3,9 @@
 
 Gnoblin raises no OSD event for volume or microphone keys, so bingux-statusd
 watches the default output and input itself. The fake `pactl` serves scripted
-state and prints a subscribe event whenever that state changes. The test
-checks what a shell client reads from osd-v2.sock.
+state and prints a subscribe event whenever that state changes. The fake
+`gnoblinctl` lists the outputs the card appears on. The test checks what a
+shell client reads from osd-v2.sock, and that the daemon logs no Gnoblin error.
 """
 
 import json
@@ -13,18 +14,15 @@ import socket
 import stat
 import subprocess
 import tempfile
-import threading
 import time
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MONITORS = [
-    {"id": "DP-1", "index": 0, "output_names": ["DP-1"]},
-    {"id": "HDMI-1", "index": 1, "output_names": ["HDMI-1", "HDMI-2"]},
-]
+# `gnoblinctl --json output list` of the fake compositor: one output is off and has no card.
+OUTPUTS = ["DP-1", "HDMI-A-1"]
 
-FAKE_PACTL = r'''#!/usr/bin/env python3
+FAKE_PACTL = r"""#!/usr/bin/env python3
 import json, os, sys, time
 
 state_path = os.environ["FAKE_PACTL_STATE"]
@@ -59,7 +57,24 @@ elif args == ["-f", "json", "list", "source-outputs"]:
     print("[]")
 else:
     sys.exit("unexpected pactl arguments: %r" % args)
-'''
+"""
+
+FAKE_GNOBLINCTL = r"""#!/usr/bin/env python3
+import json, sys, time
+
+args = sys.argv[1:]
+if args == ["--json", "output", "list"]:
+    outputs = [
+        {"id": 6, "type": "gnoblin.output", "properties": {"name": "DP-1", "enabled": True}},
+        {"id": 7, "type": "gnoblin.output", "properties": {"name": "HDMI-A-2", "enabled": False}},
+        {"id": 8, "type": "gnoblin.output", "properties": {"name": "HDMI-A-1", "enabled": True}},
+    ]
+    print(json.dumps({"objects": outputs}))
+elif args == ["--json", "session", "watch"]:
+    time.sleep(3600)
+else:
+    sys.exit("unexpected gnoblinctl arguments: %r" % args)
+"""
 
 
 def device(name, description, percent, muted=False):
@@ -76,36 +91,6 @@ def write_state(path, state):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(state))
     os.replace(temporary, path)
-
-
-def send_record(connection, record):
-    connection.sendall(json.dumps(record, separators=(",", ":")).encode() + b"\n")
-
-
-def compositor_peer(listener, stop, errors):
-    try:
-        listener.settimeout(5)
-        connection, _ = listener.accept()
-        connection.settimeout(5)
-        with connection:
-            reader = connection.makefile("rb")
-            send_record(
-                connection,
-                {
-                    "event": "hello",
-                    "api_major": 1,
-                    "api_minor": 73,
-                    "events": ["gnoblin.osd.requested", "gnoblin.session.lock-requested", "gnoblin.privacy.changed"],
-                    "methods": ["input.sources", "input.current_source", "privacy.state"],
-                },
-            )
-            for _ in range(5):
-                reader.readline()
-            send_record(connection, {"event": "monitors", "monitors": MONITORS})
-            stop.wait()
-    except Exception as error:  # surfaced in the test thread
-        if not stop.is_set():
-            errors.append(error)
 
 
 class Records:
@@ -141,14 +126,14 @@ class Records:
 
 
 def expect_pair(records, icon, label, level):
-    """One record per monitor, in monitor order, each with that monitor's connectors."""
+    """One record per output that is on, in the order Gnoblin lists them, each naming only its own connector."""
     received = [records.next(), records.next()]
-    for record, monitor in zip(received, MONITORS):
+    for index, (record, name) in enumerate(zip(received, OUTPUTS)):
         expected_keys = {
             "protocolVersion": 2,
             "type": "osd",
-            "monitorIndex": monitor["index"],
-            "outputNames": monitor["output_names"],
+            "monitorIndex": index,
+            "outputNames": [name],
             "icon": icon,
             "label": label,
             "maxLevel": 1.0,
@@ -200,15 +185,9 @@ def main():
         }
         write_state(state_path, state)
 
-        gnoblin_directory = runtime_directory / "gnoblin"
-        gnoblin_directory.mkdir(mode=0o700)
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(str(gnoblin_directory / "compositor-v1.sock"))
-        listener.listen(1)
-        stop = threading.Event()
-        peer_errors = []
-        peer = threading.Thread(target=compositor_peer, args=(listener, stop, peer_errors), daemon=True)
-        peer.start()
+        gnoblinctl = fake_bin / "gnoblinctl"
+        gnoblinctl.write_text(FAKE_GNOBLINCTL)
+        gnoblinctl.chmod(gnoblinctl.stat().st_mode | stat.S_IXUSR)
 
         environment = os.environ.copy()
         environment.update(
@@ -227,8 +206,10 @@ def main():
         try:
             wait_until(osd_path.exists, process, "the OSD socket")
             wait_until(
-                lambda: log_path.read_text().splitlines().count("-f json list sources") >= 2
-                and "subscribe" in log_path.read_text().splitlines(),
+                lambda: (
+                    log_path.read_text().splitlines().count("-f json list sources") >= 2
+                    and "subscribe" in log_path.read_text().splitlines()
+                ),
                 process,
                 "the first audio snapshot",
             )
@@ -236,7 +217,7 @@ def main():
             client.connect(str(osd_path))
             with client:
                 records = Records(client)
-                # The compositor's monitor list and the first snapshot are in by now.
+                # The first snapshot is in by now.
                 time.sleep(0.5)
                 records.expect_silence(0.5)
 
@@ -278,11 +259,7 @@ def main():
                 state["sinks"][1] = device(headset, "Headset", 10)
                 write_state(state_path, state)
                 expect_pair(records, "audio-volume-low-symbolic", "Headset", 0.10)
-
-            if peer_errors:
-                raise AssertionError(f"fake compositor failed: {peer_errors[0]}")
         finally:
-            stop.set()
             process.terminate()
             try:
                 process.wait(timeout=2)
@@ -290,10 +267,13 @@ def main():
                 process.kill()
                 process.wait(timeout=2)
             stderr = process.stderr.read().decode(errors="replace") if process.stderr else ""
-            listener.close()
-            peer.join(timeout=1)
             if process.returncode not in (-15, 0):
                 raise AssertionError(f"bingux-statusd exited with {process.returncode}:\n{stderr}")
+        # The daemon talks to the compositor only through `gnoblinctl`, and nothing it asked failed: it logs the two sockets
+        # it opened and nothing else.
+        unexpected = [line for line in stderr.splitlines() if "socket ready" not in line]
+        if unexpected:
+            raise AssertionError("bingux-statusd logged: " + "\n".join(unexpected))
 
     print("AUDIO_OSD_FEEDBACK_PASSED")
 

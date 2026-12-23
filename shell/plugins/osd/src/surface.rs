@@ -405,10 +405,11 @@ impl Content for OsdContent {
         }
         self.hub.state.borrow_mut().sweep(now);
         self.inner.tick(now);
-        if self.held.is_some() && self.inner.root_mut().is_whole() {
-            if let Some(play) = self.held.take() {
-                self.play(play);
-            }
+        if self.held.is_some()
+            && self.inner.root_mut().is_whole()
+            && let Some(play) = self.held.take()
+        {
+            self.play(play);
         }
     }
 

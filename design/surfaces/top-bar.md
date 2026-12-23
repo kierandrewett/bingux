@@ -76,7 +76,8 @@ the layout is the default one.
 | Bluetooth                                    | `bingux-system` (BlueZ)                                     | change events, and every 30 s                                | no adapter or powered off: hidden                                                                                      |
 | VPN, do not disturb, night light, power mode | `bingux-system`, `gsettings`                                | every 5 s                                                    | the row is hidden or reads "Unavailable"                                                                               |
 | Tray                                         | `bingux-sni` on the session bus                             | change events, and every 30 s                                | no tray                                                                                                                |
-| Metrics, hardware, keyboard layouts          | `bingux-statusd`, `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` | one record a second; reconnect after 250 ms, doubling to 5 s | a record that breaks the contract or a feed silent for 5 s drops the connection; the readout shows "Usage unavailable" |
+| Metrics, hardware                            | `bingux-statusd`, `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` | one record a second; reconnect after 250 ms, doubling to 5 s | a record that breaks the contract or a feed silent for 5 s drops the connection; the readout shows "Usage unavailable" |
+| Keyboard layouts                             | none (see "Gnoblin gaps")                                   |                                                              | the selector is not drawn, as the QML does while the desktop state is unavailable                                      |
 | Calendar events                              | `org.gnome.Shell.CalendarServer` on the session bus         | signals after `SetTimeRange`                                 | "Calendar service unavailable"                                                                                         |
 
 Blocking calls run on worker threads that hand their findings to the plugin thread through a queue drained every 250 ms.
@@ -91,10 +92,23 @@ the bubble measures itself, 8 px under the control and kept 8 px inside the outp
 
 A row of the Processes or Services table has a tooltip of its own (`ProcessTable.qml`): the bubble hangs centred 3 px over the row (under it when there is no room above), 640 px wide at most for a process and 320 for a unit. A process says its name, its application, its command line and its pid; a unit its name and what it describes. A unit's bubble goes by itself after 8 s, a process's stays while the pointer rests.
 
-## Blocked on Gnoblin
+## Gnoblin gaps
 
-- Switching keyboard layouts needs the seat's input sources, which the pinned SDK lacks. The layout names and the current
-  layout are read from the metrics feed; with `bingux-statusd` not running the selector is hidden.
+- Keyboard layouts: the bar cannot list, read or switch the session's layouts, so the selector is not drawn (the QML hides it
+  while the compositor's input state is unavailable, `StatusBar.qml:205`). Gnoblin 0.1 offered them on its control socket, which
+  `bingux-statusd` read and forwarded in its metrics record; Gnoblin 0.2 has no such socket, the pinned SDK's `seat` node has no
+  member for them, and the layouts of `config.kdl`'s `input-sources` are read by the compositor alone. The bar needs three
+  members of the main seat: a read-only list property of the layouts the session switches between, one `kind:id` item each in the
+  configuration's order (`xkb:us`, `xkb:gb+dvorak`); a read-only integer property with the index of the layout in use, with a
+  change event, which also moves when a per-window layout is restored on a focus change; and a method that switches to the layout
+  at an index and that the plugin host may call. Gnoblin's open pull request 878 (branch `js-SeatInputSources`) adds exactly
+  `input_sources`, `active_input_source` and `select_input_source(index)`. After it merges the bar needs the pinned `gnoblin`
+  revision in `shell/Cargo.toml` and the build box's Gnoblin prefix moved past it; `Keyboard` (`available`, `sources`,
+  `current`) filled in `sources.rs` from the property and its change event; `Plugin::select_keyboard` calling the method and
+  setting `Keyboard.error` when the call fails; Super+Space and Super+Shift+Space bound to cycle (`InputSourceSelector.qml:121-143`);
+  and each layout's two names, which the id does not carry: the short label (`US`) and the name the menu shows ("English (US)")
+  come from XKB's registry (`xkeyboard-config`'s `base.xml`). The session test then presses Super+Space and checks that the label
+  and the keysyms of typed keys change.
 - Screen sharing, recordings by other applications and location need a capture list the SDK lacks. Their indicators and
   stop actions are not drawn.
 
@@ -127,8 +141,8 @@ Not done: parity, QML removal. The calendar, the metrics popup, the keyboard lay
   entry is left out, a separator is a line, an entry with children is a page under a Back button, a tick marks a checked entry,
   and a menu with nothing to choose is not opened. Choosing an entry tells the item (`Event` with `clicked`). The layouts menu
   is a compact list 260 px wide: the heading "Keyboard layout", a row for each layout with a tick on the one in use, and under
-  them "Could not change keyboard layout" in amber after a choice that failed. A choice always fails for now (see "Blocked on
-  Gnoblin"): the menu opens again with that line, which is what the QML shows when its command fails. The layout in use is
+  them "Could not change keyboard layout" in amber after a choice that failed. Nothing sets `Keyboard.available` yet (see
+  "Gnoblin gaps"), so the menu never opens and `Plugin::select_keyboard` only logs a call that arrives. The layout in use is
   lit with the selection fill when the menu opens and the arrows go on from it (`DeskMenu::choice`, the QML's selection
   rectangle); the yellow line is a fixed colour as in the QML. The bar's root hears the right and middle buttons too (the host
   forwards them to it), which is how a tray item gets its menu and its secondary action.

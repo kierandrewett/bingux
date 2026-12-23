@@ -46,7 +46,7 @@ impl LookSource {
 }
 
 /// The running reader. Dropping it stops the listeners and, once its channel closes, the thread.
-pub(super) struct Follower {
+pub(crate) struct Follower {
     asks: Sender<()>,
     _watch: Option<AppearanceWatch>,
 }
@@ -54,14 +54,14 @@ pub(super) struct Follower {
 impl Follower {
     /// Says that the appearance may have changed, so it is read again. Bursts are read once.
     #[cfg(test)]
-    pub(super) fn changed(&self) {
+    pub(crate) fn changed(&self) {
         let _ = self.asks.send(());
     }
 }
 
 /// Starts the listeners and the reader. `deliver` receives the first appearance read and every later one that differs from the
 /// one before it, on the reader's thread.
-pub(super) fn start(source: LookSource, deliver: impl Fn(Appearance) + Send + 'static) -> Follower {
+pub(crate) fn start(source: LookSource, deliver: impl Fn(Appearance) + Send + 'static) -> Follower {
     let (asks, heard) = channel::<()>();
     let LookSource { read, listen } = source;
     let spawned = std::thread::Builder::new()
@@ -92,7 +92,7 @@ pub(super) fn start(source: LookSource, deliver: impl Fn(Appearance) + Send + 's
 }
 
 /// The scheme and the accent of `live` in `current`; everything else of `current` stays.
-pub(super) fn take_followed(current: &mut Appearance, live: &Appearance) -> bool {
+pub(crate) fn take_followed(current: &mut Appearance, live: &Appearance) -> bool {
     if current.scheme == live.scheme && current.accent == live.accent {
         return false;
     }

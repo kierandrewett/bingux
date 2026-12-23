@@ -114,9 +114,13 @@ osd {
 
 ## Not ported yet
 
-- The compositor's own OSD requests (`gnoblin.osd.requested`, `gnoblin.rs:621-656`) have no Gnoblin equivalent in the SDK, so the
-  plugin never shows them. Which Mutter actions raised them was never established.
-- Brightness has no producer, as in the QML (`docs/desktop-shell.md:127-128`). The card supports it and `osd::show` accepts it.
+- The compositor's own OSD requests have no Gnoblin 0.2 equivalent in the SDK, so the plugin never shows them. Gnoblin 0.1
+  raised `gnoblin.osd.requested` on its control socket, `bingux-statusd` forwarded it, and which Mutter actions raised it was never
+  established; the daemon no longer subscribes. A request would need an event of the compositor with an icon name, a label, an
+  optional level and the output it is for.
+- Volume and microphone cards need nothing from the daemon: the plugin follows the default output and input of Gnoblin's audio
+  service (`service.rs`, `audio.rs`). The daemon's `osd-v2.sock` now serves only the lock screen's copy of the card.
+- Brightness has no producer, as in the QML (`docs/desktop-shell.md`, "OSD socket protocol v2"). The card supports it and `osd::show` accepts it.
 - The sidebar's inset waits for the sidebar plugin, and a dock that changes height waits for the dock plugin: both are one number the
   OSD takes (`dock-clearance` now). Until then the card does not follow them.
 - `SessionOsd` (the lock screen's copy: centred in the lock surface, white palette, volume keys that change the sink) belongs to the

@@ -1,7 +1,7 @@
 //! Private, synthetic record-encoding checks: no sampler, socket or audio server.
 use super::record_json;
 use bingux_statusd::{
-    DesktopState, InputSource, Metrics,
+    Metrics,
     extra::ExtraMetrics,
     hardware::Process,
     microphone::{Capture, CaptureSnapshot},
@@ -116,24 +116,23 @@ fn metrics(processes: usize) -> Metrics {
     }
 }
 
-fn encode(metrics: &Metrics, desktop: &DesktopState, microphone: &CaptureSnapshot) -> String {
-    record_json(metrics, desktop, microphone).unwrap()
+fn encode(metrics: &Metrics, microphone: &CaptureSnapshot) -> String {
+    record_json(metrics, microphone).unwrap()
 }
 
 #[test]
 fn record_encoding_allocation_budget() {
-    let desktop = DesktopState::default();
     let microphone = CaptureSnapshot::default();
     let mut maximum_calls = 0;
     for processes in [0, 1, 512] {
         let metrics = metrics(processes);
-        let (record, allocations) = measured(|| encode(&metrics, &desktop, &microphone));
+        let (record, allocations) = measured(|| encode(&metrics, &microphone));
         maximum_calls = maximum_calls.max(allocations.calls);
         let mut timings = Vec::new();
         for _ in 0..7 {
             let start = Instant::now();
             for _ in 0..64 {
-                black_box(encode(black_box(&metrics), &desktop, &microphone));
+                black_box(encode(black_box(&metrics), &microphone));
             }
             timings.push(start.elapsed().as_nanos() / 64);
         }
@@ -164,10 +163,9 @@ fn record_encoding_allocation_budget() {
 fn record_encoding_preserves_cached_metrics_and_argv() {
     let metrics = metrics(2);
     let before = metrics.clone();
-    let desktop = DesktopState::default();
     let microphone = CaptureSnapshot::default();
-    let first = encode(&metrics, &desktop, &microphone);
-    assert_eq!(first, encode(&metrics, &desktop, &microphone));
+    let first = encode(&metrics, &microphone);
+    assert_eq!(first, encode(&metrics, &microphone));
     assert_eq!(metrics, before);
     assert_eq!(first.lines().count(), 1);
     assert!(first.ends_with('\n'));
@@ -183,27 +181,9 @@ fn record_encoding_preserves_cached_metrics_and_argv() {
 }
 
 #[test]
-fn record_encoding_uses_new_desktop_state_with_the_same_sample() {
+fn record_encoding_uses_new_captures_with_the_same_sample() {
     let metrics = metrics(1);
-    let before = encode(
-        &metrics,
-        &DesktopState::default(),
-        &CaptureSnapshot::default(),
-    );
-    let source = InputSource {
-        source_type: "xkb".into(),
-        id: "gb".into(),
-        short_name: "en".into(),
-        display_name: "English \"United Kingdom\"".into(),
-    };
-    let mut desktop = DesktopState {
-        available: true,
-        input_sources: vec![source.clone()],
-        current_input_source: Some(source),
-        ..Default::default()
-    };
-    desktop.privacy.microphone_available = true;
-    desktop.privacy.microphone_in_use = true;
+    let before = encode(&metrics, &CaptureSnapshot::default());
     let microphone = CaptureSnapshot {
         available: true,
         captures: vec![Capture {
@@ -213,44 +193,25 @@ fn record_encoding_uses_new_desktop_state_with_the_same_sample() {
             muted: true,
         }],
     };
-    let after = encode(&metrics, &desktop, &microphone);
+    let after = encode(&metrics, &microphone);
     let before_value: serde_json::Value = serde_json::from_str(&before).unwrap();
     let after: serde_json::Value = serde_json::from_str(&after).unwrap();
     assert_eq!(before_value["extra"], after["extra"]);
-    assert_eq!(
-        after["inputSources"],
-        serde_json::to_value(&desktop.input_sources).unwrap()
-    );
-    assert_eq!(after["currentInputSource"], after["inputSources"][0]);
-    assert_eq!(after["microphoneInUse"], true);
     assert_eq!(after["microphoneCapturesAvailable"], true);
     assert_eq!(
         after["microphoneCaptures"],
         serde_json::to_value(&microphone.captures).unwrap()
     );
-    assert_eq!(
-        encode(
-            &metrics,
-            &DesktopState::default(),
-            &CaptureSnapshot::default()
-        ),
-        before
-    );
+    assert_eq!(encode(&metrics, &CaptureSnapshot::default()), before);
 }
 
 #[test]
 fn record_encoding_omits_default_extra() {
     let mut metrics = metrics(0);
     metrics.extra = ExtraMetrics::default();
-    let record = encode(
-        &metrics,
-        &DesktopState::default(),
-        &CaptureSnapshot::default(),
-    );
+    let record = encode(&metrics, &CaptureSnapshot::default());
     let value: serde_json::Value = serde_json::from_str(&record).unwrap();
     assert!(value.get("extra").is_none());
-    assert_eq!(value["desktopStateAvailable"], false);
-    assert!(value["currentInputSource"].is_null());
     assert_eq!(value["microphoneCapturesAvailable"], false);
     assert_eq!(value["microphoneCaptures"], serde_json::json!([]));
 }

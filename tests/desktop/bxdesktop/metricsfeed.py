@@ -1,7 +1,7 @@
 """A stand-in for the status daemon's metrics feed (`$XDG_RUNTIME_DIR/bingux/metrics-v1.sock`).
 
-It serves one JSON record a second to whoever connects, with the keyboard layouts and the hardware lists the shell reads from
-the same feed. `values` can be changed while it runs; the next record carries the change.
+It serves one JSON record a second to whoever connects, with the hardware lists the shell reads from the same feed. `values`
+can be changed while it runs; the next record carries the change.
 """
 
 from __future__ import annotations
@@ -11,12 +11,6 @@ import socket
 import threading
 import time
 from pathlib import Path
-
-LAYOUTS = [
-    {"type": "xkb", "id": "us", "shortName": "US", "displayName": "English (US)"},
-    {"type": "xkb", "id": "gb", "shortName": "UK", "displayName": "English (UK)"},
-    {"type": "xkb", "id": "de", "shortName": "DE", "displayName": "German"},
-]
 
 GIB = 1 << 30
 
@@ -58,8 +52,6 @@ class MetricsFeed(threading.Thread):
             "total": 8 * GIB,
             "receive": 0,
             "send": 0,
-            "current": 0,
-            "layouts": True,
         }
         self.listener: socket.socket | None = None
 
@@ -74,12 +66,6 @@ class MetricsFeed(threading.Thread):
             "memoryUsedBytes": v["used"],
             "networkReceiveBytesPerSecond": v["receive"],
             "networkTransmitBytesPerSecond": v["send"],
-            "desktopStateAvailable": bool(v["layouts"]),
-            "inputSources": LAYOUTS if v["layouts"] else [],
-            "currentInputSource": LAYOUTS[v["current"]] if v["layouts"] else None,
-            "screenSharing": False,
-            "microphoneInUse": False,
-            "locationInUse": False,
             "extra": {
                 "sampledAtMs": self.sample,
                 "logicalCpus": 4,

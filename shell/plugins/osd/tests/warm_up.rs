@@ -32,12 +32,9 @@ fn fading(rig: &Rig, node: Nid) -> Vec<f64> {
                 node: n,
                 key,
                 seconds: Some(_),
-                value,
+                value: MirrorValue::Double(to),
                 ..
-            } if n == node.0 && key == "opacity" => match value {
-                MirrorValue::Double(to) => Some(to),
-                _ => None,
-            },
+            } if n == node.0 && key == "opacity" => Some(to),
             _ => None,
         })
         .collect()
