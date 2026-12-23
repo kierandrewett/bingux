@@ -33,7 +33,12 @@ where
             tv_sec: i64::try_from(timeout.as_secs()).unwrap_or(i64::MAX),
             tv_nsec: i64::from(timeout.subsec_nanos()),
         };
-        let ready = poll(&mut fds, Some(&wait)).map_err(|error| broken(&error))?;
+        // A signal (the stop of a recording is one) ends the wait early: nothing has arrived, and the caller looks again.
+        let ready = match poll(&mut fds, Some(&wait)) {
+            Ok(ready) => ready,
+            Err(rustix::io::Errno::INTR) => 0,
+            Err(error) => return Err(broken(&error)),
+        };
         let readable = ready > 0 && fds[0].revents().contains(PollFlags::IN);
         if readable {
             match guard.read() {
