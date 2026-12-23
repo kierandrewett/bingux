@@ -406,16 +406,14 @@ impl KioskCard {
                         .height(Size::px((pad * 0.6).round())),
                 )
                 .child(
+                    // The room under the body (the gap and the footer) is the wrapper's own padding: a flex child sized next to a
+                    // spacer sibling takes the spacer's room too, and the page ran over the buttons.
                     rect()
                         .width(Size::px(inner_width))
                         .height(Size::flex(1.0))
+                        // ui-lint: allow(the gap over the footer is 0.6 of the card's measured padding)
+                        .padding(Gaps::new(0.0, 0.0, (pad * 0.6).round() + footer, 0.0))
                         .child(self.body.clone()),
-                )
-                .child(
-                    rect()
-                        .width(Size::px(inner_width))
-                        // ui-lint: allow(the gap under the title is 0.6 of the card's measured padding)
-                        .height(Size::px((pad * 0.6).round() + footer)),
                 )
         } else {
             let (body_width, body_height) = metrics.body(false, 0.0);
