@@ -51,6 +51,14 @@ A name containing `muted` adds the detail "Muted"; otherwise a label that differ
 `round(max(0, level) * 100)`, not scaled by the maximum, so 1.25 reads "125%". A `maximum` of 0 counts as 1. A negative level or
 maximum is a status: no bar and no number, and the card keeps its height. A screen reader gets the title and the percentage.
 
+**A card shows whole.** The icon is a raster made on a worker, and the QML's card has its icon in its first frame. Before its first
+record the plugin's root draws `osd_idle`, which rasterises the icons the desktop's senders ask for (the audio service's volume and
+microphone icons, brightness, an action that is unavailable) in the tints the card draws them in, so the first card finds its icon in the
+cache. A card whose icon is not there yet (a name nobody warmed) is drawn at once and shown when the root says it is whole
+(`EmbedRoot::is_whole`: its tree is built and every picture in it has landed): the node stays transparent and the entrance, and the
+spoken label, wait for it. Without this a card of the software renderer under reduced motion showed up to a few frames without its icon,
+which `test_reduced_motion_shows_the_card_whole_at_once` caught in one run of 20.
+
 ## Motion
 
 The compositor plays what moves the whole card, with the QML curves sampled. The card repaints what moves inside it.
@@ -86,6 +94,14 @@ The compositor plays what moves the whole card, with the QML curves sampled. The
 
 `bingux-statusd` sent a record per logical monitor, each listing that monitor's outputs. Audio feedback is for every output, so the
 plugin sends one record that names them all, which is the same picture.
+
+The 1500 ms is from the moment the record is read, except for a card that cannot be drawn yet. The QML's card was always ready; a native
+card is a root that waits for the process's text engine (the host's font warm-up reads the interface font from the disk, which on a
+busy machine with a cold page cache takes seconds) and then for its icon, which a worker rasterises. A record that aged meanwhile would
+expire before its card was ever seen, so while a card waits its record's clock is restarted at each of the card's turns
+(`State::postpone`), and the card is on show for its 1.5 s from the moment it can be seen. The wait is the first stage of the warm-up
+only (`design/shell.md`, "Native plugins"): the text engine is handed over as soon as the interface font is in it, and nothing a card
+needs waits for the rest of the warm-up.
 
 Configuration (`config.kdl`):
 

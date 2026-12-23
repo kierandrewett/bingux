@@ -146,16 +146,14 @@ impl Live {
         };
         windows
             .iter()
-            .filter_map(|window| {
-                Some(Window {
-                    id: WindowId(window.id().0),
-                    toplevel_id: window.get_text("toplevel_id").unwrap_or_default(),
-                    app_id: window.get_text("app_id").unwrap_or_default(),
-                    title: window.get_text("title").unwrap_or_default(),
-                    focused: window.get_bool("focused").unwrap_or(false),
-                    minimised: window.get_bool("minimised").unwrap_or(false),
-                    child: window.get_node("parent_window").ok().flatten().is_some(),
-                })
+            .map(|window| Window {
+                id: WindowId(window.id().0),
+                toplevel_id: window.get_text("toplevel_id").unwrap_or_default(),
+                app_id: window.get_text("app_id").unwrap_or_default(),
+                title: window.get_text("title").unwrap_or_default(),
+                focused: window.get_bool("focused").unwrap_or(false),
+                minimised: window.get_bool("minimised").unwrap_or(false),
+                child: window.get_node("parent_window").ok().flatten().is_some(),
             })
             .collect()
     }

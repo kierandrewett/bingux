@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::popups::{MenuAction, Menus};
 use bingux_shell_host::embed::EmbedContent;
+use bingux_shell_host::panels;
 use bingux_shell_host::ready::Ready;
 use bingux_shell_host::sound::Sound;
 use bingux_shell_host::{
@@ -423,7 +424,7 @@ impl Plugin {
                 && pointer.0 <= place.x + place.width
                 && pointer.1 >= place.y
                 && pointer.1 <= place.y + place.height;
-            inside.then(|| (pointer.0 - place.x, pointer.1 - place.y))
+            inside.then_some((pointer.0 - place.x, pointer.1 - place.y))
         });
         match over {
             Some((x, y)) => {
@@ -462,6 +463,23 @@ impl Plugin {
             self.dock.borrow_mut().menu_closed();
             self.settle(now);
         }
+    }
+
+    /// Another plugin's panel opened: the dock's menus, its folder card and its tooltip go (`closeMenus()` of the QML dock, which
+    /// the shell called whenever a panel opened).
+    pub fn other_panel_opened(self: &Rc<Self>) {
+        let now = Instant::now();
+        {
+            let mut dock = self.dock.borrow_mut();
+            dock.dismiss_tooltip(now);
+            dock.menu_closed();
+            dock.close_folder();
+        }
+        // Whichever menu is up closes the way Escape closes it: an app menu, a window's or a folder's.
+        if let Some(menus) = self.menus.borrow_mut().as_mut() {
+            menus.close();
+        }
+        self.settle(now);
     }
 
     /// What the rows of the menus asked for is done, on the plugin's own turn.
@@ -1408,7 +1426,7 @@ type Workers = Vec<Worker>;
 fn start_workers(host: &Host) -> (Workers, Sound) {
     let mut workers = Workers::new();
     let poster = host.poster();
-    let preferences_poster = poster.clone();
+    let preferences_poster = poster;
     match Worker::spawn(
         "dock-preferences",
         || {},
@@ -1447,7 +1465,7 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
             &format!("dock: the preferences cannot be watched: {error}"),
         ),
     }
-    let applications_poster = poster.clone();
+    let applications_poster = poster;
     match Worker::spawn(
         "dock-applications",
         || {},
@@ -1482,7 +1500,6 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
     // The notifications plugin's per-app export: asked for now and again on each change it tells. A session without that
     // plugin has no export and no badges.
     {
-        let poster = poster.clone();
         bingux_shell_host::notifications::follow(host, "dock", move |text| {
             let notifications = crate::feeds::parse_apps(text);
             let _ = poster.post(move |_| {
@@ -1645,6 +1662,18 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         drop(sound);
         drop(workers);
     });
+    panels::listen(
+        &host,
+        "dock",
+        // The dock opens no panel the others close for: a press on it tells search through `bingux.dock.interacted`.
+        |_| false,
+        |_| {
+            if let Some(plugin) = active() {
+                plugin.other_panel_opened();
+            }
+        },
+    );
+    steps.lap("panels");
     let installed = Rc::clone(&plugin);
     let started = bingux_shell_host::start(g, move |shell| installed.install(shell));
     steps.lap("start");

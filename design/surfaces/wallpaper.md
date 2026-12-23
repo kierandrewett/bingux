@@ -89,6 +89,11 @@ The menu is the shell's menu component (`bingux_ui::desktop::desk_menu`, list la
 opened with `show_desk_menu` at `DeskMenuAt::Desktop` through the host's popup backend: a card node over an outside-click catcher
 at the overlay band, closed by Escape, an outside press or a row. The keyboard goes to the card while it is open and back after.
 
+The menu goes when another plugin's panel opens (`bingux.panel.opened`; `design/shell.md`, "Decisions"): each output's catcher
+dismisses its menu on its next turn, as an outside press does. The desktop menu emits no panel event itself. The QML's
+`DesktopMenu` did not close the other panels either, and a press on the bare desktop outside a plugin's card is already an
+outside press for that card.
+
 | Fact      | Value                                                                                                                                                                                                                                                          | QML                                                    |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | Card      | as wide as its widest label wants and at least 220 px (222 px with Adwaita Sans), 174 px high: four rows of 38 px, 2 px apart, inside 8 px of inset                                                                                                            | `TrayMenu.qml:24-37,221,292`                           |

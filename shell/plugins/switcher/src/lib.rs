@@ -32,6 +32,7 @@ use std::rc::{Rc, Weak};
 
 use gnoblin::{Gnoblin, LogLevel, Val};
 
+use bingux_shell_host::panels;
 use bingux_shell_host::sound::Sound;
 
 use crate::apps::{AppInfo, Apps};
@@ -39,6 +40,9 @@ use crate::badges::{Badges, Sender, Stream};
 use crate::chords::Chords;
 use crate::desktop::gnoblin_desktop::Live;
 use crate::switcher::{Switcher, Wiring};
+
+/// The switcher's name in `bingux.panel.*` events.
+pub const PANEL: &str = "switcher";
 
 thread_local! {
     /// The switcher of this plugin: every native plugin shares one thread, but each library has its own thread-locals, so what the lookup thread answers to is a thread-local.
@@ -160,6 +164,16 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                     chords.end();
                 }
             }),
+            panel: {
+                let host = g.host().clone();
+                Box::new(move |up| {
+                    if up {
+                        panels::opened(&host, PANEL);
+                    } else {
+                        panels::closed(&host, PANEL);
+                    }
+                })
+            },
             reduced_motion: reduced_motion_env(),
         };
         // A card's press reaches the switcher through this, which is filled in once the switcher exists.
@@ -203,6 +217,16 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
 /// Everything the switcher hears: the windows and the preferences file.
 fn listen(g: &Gnoblin, switcher: &Rc<Switcher>) -> gnoblin::Result<()> {
     let host = g.host();
+    {
+        // Another plugin's panel opened: the strip goes, as every popup does (`design/shell.md`, "Decisions").
+        let switcher = Rc::clone(switcher);
+        panels::listen(
+            host,
+            "switcher",
+            |panel| panel == PANEL,
+            move |_| switcher.close(),
+        );
+    }
     {
         let switcher = Rc::clone(switcher);
         host.on_node_destroyed("window", move |_, _| switcher.refresh())?;

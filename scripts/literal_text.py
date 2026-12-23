@@ -206,6 +206,13 @@ ALLOWED: list[tuple[str, str, str, str]] = [
     ),
     (
         "*",
+        r"^crates/ui/src/embed/core\.rs$",
+        r"^\u65e5\u672c\u8a9e \u0627\u0644$",
+        "a sample of Japanese and Arabic text the font warm-up lays out off screen so the system fallback fonts load early; "
+        "nobody reads it",
+    ),
+    (
+        "*",
         r"^apps/taxonomy/src/demos/",
         r".*",
         "specimen content of the taxonomy: sample labels, rows and sentences that show how a component lays out "

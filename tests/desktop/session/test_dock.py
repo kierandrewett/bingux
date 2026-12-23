@@ -16,7 +16,6 @@ the QML shell".
 
 from __future__ import annotations
 
-import os
 import shutil
 import stat
 import time
@@ -129,9 +128,6 @@ def start(request, plugin_stack, artifact_root, dock_binary):
             services=(),
             env={
                 "BINGUX_APP_LAUNCHER_HELPER": "/tmp/bin/launch-app",
-                # The session inherits nothing: a backtrace for a panic in the dock, and the host's turn log (`shell-turn`,
-                # `shell-entry`, `docs/desktop-testing.md`, "The turn budget"), are asked for by the run, not the session.
-                **{key: os.environ[key] for key in ("RUST_BACKTRACE", "BINGUX_SHELL_TIMING") if key in os.environ},
                 **(env or {}),
             },
             home_files=files,

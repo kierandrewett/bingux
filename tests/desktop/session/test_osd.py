@@ -34,8 +34,9 @@ import time
 
 import numpy as np
 import pytest
-from bxdesktop import Session
+from bxdesktop import Session, backdrop
 from bxdesktop.kdl import SessionConfig, native_plugin
+from bxdesktop.load import ColdBusyMachine, fontconfig_files
 from PIL import Image
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -58,10 +59,15 @@ def osd_binary(plugin_stack):
 def start(request, plugin_stack, artifact_root, osd_binary):
     sessions: list[Session] = []
 
-    def start(env: dict[str, str] | None = None, name: str = "", **settings) -> Session:
+    def start(env: dict[str, str] | None = None, name: str = "", wallpaper: bool = False, **settings) -> Session:
+        """With `wallpaper`, the desktop behind the card is a bright solid picture, so a card that draws black around itself
+        shows (the compositor's own background is black)."""
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(native_plugin("osd", osd_binary, **settings),),
+            plugins=(
+                *((backdrop.plugin(plugin_stack),) if wallpaper else ()),
+                native_plugin("osd", osd_binary, **settings),
+            ),
         )
         label = f"osd-{request.node.name}{name}"
         session = Session(
@@ -73,10 +79,13 @@ def start(request, plugin_stack, artifact_root, osd_binary):
             config=config,
             services=(),
             env=env or {},
+            home_files=backdrop.HOME_FILES if wallpaper else {},
         )
         sessions.append(session)
         session.start()
         session.wait_until(lambda: plugin_state(session) == "running", 30, "the osd plugin to run")
+        if wallpaper:
+            backdrop.show(session)
         return session
 
     yield start
@@ -167,6 +176,57 @@ def test_the_first_card_after_a_cold_start_is_as_quick_as_the_next(start):
     assert first <= second + 0.75, f"the first card took {first:.2f} s, the second {second:.2f} s"
 
 
+def test_the_first_card_does_not_wait_for_the_second_stage_of_the_font_warm_up(start):
+    """What a card needs is made first, and the rest of the warm-up (the monospace family, the system fonts, the fonts of other
+    scripts: a large file read cold) is held here for 8 s, as it is for as long as the disk takes on a busy machine."""
+    session = start(env={"BINGUX_WARM_UP_LATE_DELAY_MS": "8000"})
+    blank = session.settled().pixels.copy()
+    first = seconds_to_the_card(session, blank, "audio-volume-medium-symbolic", "Speakers", 0.63, 1.0)
+    session.wait_until(
+        lambda: changed_box(blank, session.capture().pixels) is None, 8, "the first card to go", interval=0.3
+    )
+    time.sleep(9.0)  # the second stage ends
+    second = seconds_to_the_card(session, blank, "audio-volume-medium-symbolic", "Speakers", 0.4, 1.0)
+    print(
+        f"first card {first:.2f} s while the warm-up's second stage was held, second card {second:.2f} s after it ended"
+    )
+    assert first <= second + 0.75, f"the first card took {first:.2f} s, the second {second:.2f} s"
+    log = session.tail("gnoblin.log", 1_000_000)
+    assert "ran past its" not in log, "a callback of the plugin thread ran past its budget"
+
+
+def test_the_first_card_on_a_cold_and_busy_machine_comes_up_and_stays_its_time(
+    start, osd_binary, plugin_stack, artifact_root
+):
+    """The plugin's library, the compositor's, the fonts and fontconfig are out of the page cache and the disk and CPUs are busy
+    (every read of the interface font, which the card needs, waits in the disk's queue). The card is asked for as soon as the
+    session is up. It comes up when its fonts are made, whole, and it is on show for its 1.5 s from then: a record that aged
+    while its card waited would have gone before it was ever drawn."""
+    cold = [osd_binary, plugin_stack.gnoblin_prefix, *fontconfig_files()]
+    with ColdBusyMachine(artifact_root / "load", cold=cold):
+        session = start(env={"BINGUX_REDUCED_MOTION": "1"})
+        blank = session.settled().pixels.copy()
+        asked = time.monotonic()
+        show(session, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
+
+        def up():
+            shot = session.capture().pixels.copy()
+            return [shot] if changed_box(blank, shot) is not None else None
+
+        first = session.wait_until(up, 10, "the card to appear", interval=0.05)[0]
+        appeared = time.monotonic()
+        time.sleep(0.06)
+        assert changed_box(first, session.capture().pixels.copy()) is None, "the card is whole when it first shows"
+        session.wait_until(
+            lambda: changed_box(blank, session.capture().pixels) is None, 6, "the card to go", interval=0.1
+        )
+        gone = time.monotonic()
+    print(f"card up {appeared - asked:.2f} s after the call, on show for {gone - appeared:.2f} s")
+    assert gone - appeared >= 1.2, f"the card was on show for only {gone - appeared:.2f} s"
+    log = session.tail("gnoblin.log", 1_000_000)
+    assert "ran past its" not in log, "a callback of the plugin thread ran past its budget"
+
+
 def test_a_volume_card_appears_at_the_bottom_centre_and_goes(start):
     session = start()
     blank = session.settled().pixels.copy()
@@ -182,6 +242,20 @@ def test_a_volume_card_appears_at_the_bottom_centre_and_goes(start):
     assert abs(y1 - (height - BOTTOM_GAP)) <= 2, f"{BOTTOM_GAP} px up from the bottom: {box}"
     # It is gone 1.5 s + 180 ms later.
     session.wait_until(lambda: changed_box(blank, session.capture().pixels) is None, 6, "the card to go", interval=0.3)
+    session.log_report().assert_clean()
+
+
+def test_a_card_leaves_the_desktop_showing_outside_its_rounded_corners(start):
+    """The card is a buffer of its own size over the desktop: the pixels outside its rounded corners are clear, so the picture
+    behind it shows there and nowhere in or around the card is black."""
+    session = start(wallpaper=True)
+    blank = session.settled().pixels.copy()
+    shot, box = card_box(session, blank, "audio-volume-medium-symbolic", "Speakers", 0.63, 1.0)
+    session.screenshot("volume-over-wallpaper")
+    assert box is not None, "a card was drawn"
+    x0, y0, x1, y1 = box
+    black = backdrop.black_pixels(shot, (x0 - 8, y0 - 8, x1 + 8, y1 + 8))
+    assert not black, f"{len(black)} black pixels in and around the card: {black[:6]}"
     session.log_report().assert_clean()
 
 

@@ -405,6 +405,10 @@ pub enum Dim {
     NavIcon,
     /// The header bar: 48 px.
     Header,
+    /// The header bar that holds only its title and the window buttons ([`HeaderBar::slim`](crate::shell::HeaderBar::slim)): 32 px,
+    /// the height of a window button's target, so a 24 px circle has 4 px above and below it. At compact density the buttons'
+    /// target is 44 px (the touch minimum), and the bar is as tall as it, so the bar never holds less than the control in it.
+    TitleBar,
     /// A window button (minimise, maximise, close): a 24 px circle in a
     /// 32 px target, 44 px at compact density.
     WindowControl,
@@ -748,6 +752,7 @@ impl Dim {
                 | Dim::NavItem
                 | Dim::RowButton
                 | Dim::Header
+                | Dim::TitleBar
         )
     }
 
@@ -781,6 +786,7 @@ impl Dim {
             Dim::MenuSeparator
             | Dim::NavIcon
             | Dim::Header
+            | Dim::TitleBar
             | Dim::WindowControl
             | Dim::Field
             | Dim::FieldWide
@@ -925,6 +931,7 @@ impl Dim {
             Dim::NavItem => (40.0, 56.0),
             Dim::NavIcon => same(24.0),
             Dim::Header => (48.0, 56.0),
+            Dim::TitleBar => (32.0, TOUCH_MIN),
             Dim::WindowControl => same(24.0),
             Dim::WindowControlTarget => (32.0, TOUCH_MIN),
             Dim::Field => (240.0, 168.0),
@@ -1658,6 +1665,18 @@ mod touch_tests {
         assert!(Dim::WindowControlTarget.is_touch_target());
         assert!(HEADER_BUTTON.px_in(SizeClass::Compact) >= TOUCH_MIN);
         assert!(Dim::WindowControlTarget.px_in(SizeClass::Compact) >= TOUCH_MIN);
+    }
+
+    #[test]
+    fn the_title_bar_holds_the_window_button_and_its_target_at_every_density() {
+        for class in [SizeClass::Regular, SizeClass::Compact] {
+            assert!(
+                Dim::TitleBar.px_in(class) >= Dim::WindowControlTarget.px_in(class),
+                "the slim bar is as tall as a window button's target at {class:?}"
+            );
+            assert!(Dim::TitleBar.px_in(class) <= Dim::Header.px_in(class));
+        }
+        assert_eq!(Dim::TitleBar.px_in(SizeClass::Regular), 32.0);
     }
 
     #[test]

@@ -1,29 +1,27 @@
 //! `window-frames`: the titlebar and resize handles of every window the compositor frames, drawn with bingux-ui, as one native
 //! Gnoblin plugin (`design/surfaces/window-frames.md`).
 //!
-//! A window whose frame the compositor leaves to a plugin (`decoration` `server`) gets the frame bar of bingux-ui
-//! ([`bingux_ui::shell::FrameBar`]): the look of the titlebar a bingux-ui window draws for itself, in the desktop's colour scheme,
-//! at the output's scale. A window whose node carries the tag `frameless` stays bare (the bundled `window-rules` sets it for a
-//! rule's `decoration "none"`).
+//! A window whose frame the compositor leaves to a plugin (`decoration` `server`) gets the header bar of bingux-ui, live: one
+//! bingux-ui root for the window, as wide as the window, that mounts `HeaderBar::new(title)` with `WindowControls` in a `Screen`
+//! as an application mounts them for a title-only window ([`bar`]). Hover, press, focus and the dim of a window that does not have
+//! the keyboard are those components' own. A window whose node carries the tag `frameless` stays bare (the bundled `window-rules`
+//! sets it for a rule's `decoration "none"`).
 //!
 //! - A press on the bar moves the window (std `WindowState.begin_frame_move`); a double, middle or right click does what std's
 //!   `WindowState.titlebar_double_click`, `titlebar_middle_click` and `titlebar_right_click` say (the bundled `window-state`
-//!   plugin sets them from its block of `config.kdl`).
-//! - The buttons minimise, maximise (on a maximised window, restore: its node's `label` is then `window-restore-symbolic`) and
-//!   close; close fades the window out over 180 ms, then asks it to close, and fades it back in when it is still there 1.5 s later
-//!   (a client that asks "save changes?"). A button shows the pointer over it and held on it.
+//!   plugin sets them from its block of `config.kdl`). The root says which press is on the bar and which click is which, as
+//!   [`bingux_ui::embed::WindowRequest`]s; the gesture is [`gesture`]'s.
+//! - The buttons minimise, maximise (on a maximised window, restore) and close; close fades the window out over 180 ms, then asks
+//!   it to close, and fades it back in when it is still there 1.5 s later (a client that asks "save changes?").
 //! - The eight handles round the window start a resize (std `WindowState.begin_frame_resize`). They reach outside the window and
 //!   give way to windows (`yield_to_windows`): over another window's content or frame a press is that window's, and only over the
 //!   desktop, a wallpaper or a panel does it start a resize.
-//! - The room the bar takes above the window is std's `ClientState.inset`: the bar and the hairline under it, 49 logical pixels.
-//! - A window that does not have the keyboard is drawn with its title and glyphs in the muted ink.
+//! - The room the bar takes above the window is std's `ClientState.inset`: the height the root's layout gave the header and the
+//!   hairline under it. The plugin states no height.
+//! - A window that does not have the keyboard has its title and glyphs dimmed, as any bingux-ui window does.
 //!
-//! **Nodes.** Under each window: a `buffer` node named `titlebar` for the bar (its `label` is the window's title and its picture
-//! the fill, one pixel wide and stretched over the bar), a `buffer` named `title` and three named `window-button` (each `label` is
-//! its glyph's icon name, and its `tags` say `hover` and `pressed`) on the bar, and eight `node`s named `resize-handle`.
-//!
-//! **Pictures.** The plugin draws nothing itself ([`painter`]): each part is a [`bingux_ui::shell::FramePart`] drawn once for its
-//! look and shared by every window that shows it. A resize, a hover seen before and a title another window has paint nothing.
+//! **Nodes.** Under each window: a `buffer` node for the bar, which the shell host makes and paints (`placement` `frame`, `label`
+//! the window's title), and eight `node`s named `resize-handle`.
 //!
 //! Its block of `config.kdl` sets how far the handles reach outside the window's edges (`resize-reach`, 20 logical pixels by
 //! default); a saved change moves the handles of every frame (`g.on_config`). Gnoblin's own `window-frames` does the same job
@@ -37,27 +35,23 @@
 //! }
 //! ```
 
+pub mod bar;
 pub mod config;
 pub mod frame;
 pub mod gesture;
 pub mod input;
 pub mod model;
-pub mod painter;
 pub mod turns;
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use bingux_shell_host::{GnoblinStage, Shell, follow};
-use bingux_ui::embed::Appearance;
-use bingux_ui::shell::FrameMetrics;
+use bingux_shell_host::{GnoblinStage, Shell};
 use gnoblin::stdlib::ObjectsStdExt;
 use gnoblin::tree::{Node, NodeId};
 use gnoblin::{Gnoblin, Host, LogLevel, Val};
 
 use crate::frame::{FOLLOWED, Frames, Shared, forget, sync, write_inset};
-use crate::painter::Painter;
 use crate::turns::Turns;
 
 /// The name of the node each running generation keeps in the tree. Gnoblin's own `window-frames` keeps the same one: whichever
@@ -80,7 +74,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     failed.map_or(Ok(()), Err)
 }
 
-/// Makes the painter and the frames' state and listens to the windows.
+/// Makes the frames' state and listens to the windows.
 fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> {
     let host = g.host().clone();
     let (settings, problems) = config::read(&g.config()?);
@@ -91,16 +85,11 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
     let turns = Rc::new(Turns::from_env(Box::new(move |warn, line| {
         log.log_at(if warn { LogLevel::Warn } else { LogLevel::Info }, line);
     })));
-    let metrics = FrameMetrics::desktop();
-    let mut painter = Painter::new(follow::overlay(Appearance::default()));
-    // The root, the fonts and the icons are made now, when the plugin loads, and not in the callback that shows the first frame.
-    painter.warm(&metrics);
     let shared: Shared = Rc::new(std::cell::RefCell::new(Frames {
         g: g.clone(),
         std: g.objects()?.std()?,
-        painter,
+        host: shell.handle(),
         frames: HashMap::new(),
-        metrics,
         reach: settings.resize_reach,
         turns,
     }));
@@ -143,13 +132,6 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
             Ok(Val::Text(frame::status(&shared, &reader)))
         })?;
     }
-    {
-        // The desktop's colour scheme and accent are read off the plugin thread; the host wakes the turn that takes them.
-        let shared = Rc::clone(&shared);
-        let g = g.clone();
-        let seen = Cell::new(0);
-        shell.on_wake(move || restyle(&shared, &g, &seen));
-    }
     for window in host.windows()? {
         sync(&shared, &host, window.id())?;
     }
@@ -174,34 +156,6 @@ fn reconfigure(shared: &Shared, g: &Gnoblin, block: &gnoblin::config::Block) {
         if let Err(error) = sync(shared, g.host(), id) {
             g.log(&format!(
                 "window-frames: a frame's handles were not moved: {error}"
-            ));
-        }
-    }
-}
-
-/// The desktop's appearance changed: every picture is drawn again with the colour scheme and accent it says now.
-fn restyle(shared: &Shared, g: &Gnoblin, seen: &Cell<u64>) {
-    let Some((generation, live)) = follow::since(seen.get()) else {
-        return;
-    };
-    seen.set(generation);
-    let ids: Vec<NodeId> = {
-        let mut frames = shared.borrow_mut();
-        let mut next = frames.painter.appearance().clone();
-        next.scheme = live.scheme;
-        next.accent = live.accent;
-        if !frames.painter.set_appearance(next) {
-            return;
-        }
-        for frame in frames.frames.values_mut() {
-            frame.model.forget_pictures();
-        }
-        frames.frames.keys().copied().collect()
-    };
-    for id in ids {
-        if let Err(error) = sync(shared, g.host(), id) {
-            g.log(&format!(
-                "window-frames: a frame was not drawn again: {error}"
             ));
         }
     }

@@ -40,6 +40,36 @@ fn setup(rig: &mut Rig) -> Osd {
     osd
 }
 
+/// Shows `reading` on `targets` and takes turns, in real time, until the cards on `outputs` are up. A card waits for its icon, which a
+/// worker rasterises, before it fades in, so the turn that shows it is not the turn that plays its entrance.
+fn show_and_wait(
+    rig: &mut Rig,
+    osd: &Osd,
+    targets: Targets,
+    reading: OsdReading,
+    outputs: &[&str],
+) {
+    osd.show(0, targets, reading, rig.now);
+    let nodes: Vec<Nid> = outputs
+        .iter()
+        .map(|name| rig.node(&format!("bingux-osd {name}")))
+        .collect();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        rig.turn();
+        if nodes.iter().all(|node| {
+            rig.comp.number(node.0, "opacity") == 1.0 || !timed(rig, *node, "opacity").is_empty()
+        }) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < end,
+            "the cards on {outputs:?} never came up"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// The timed writes of one property of a node, as (value, seconds, samples).
 fn timed(rig: &Rig, node: Nid, key: &str) -> Vec<(Vec<f64>, f64, Vec<f64>)> {
     rig.comp
@@ -152,8 +182,13 @@ fn a_record_fades_and_scales_in_over_160_ms_along_out_cubic() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
     rig.comp.clear_sent();
-    osd.show(0, Targets::All, volume(0.63), rig.now);
-    rig.turn();
+    show_and_wait(
+        &mut rig,
+        &osd,
+        Targets::All,
+        volume(0.63),
+        &["DP-1", "HDMI-A-1"],
+    );
     for name in ["DP-1", "HDMI-A-1"] {
         let node = rig.node(&format!("bingux-osd {name}"));
         let fade = timed(&rig, node, "opacity");
@@ -201,8 +236,7 @@ fn a_record_fades_and_scales_in_over_160_ms_along_out_cubic() {
 fn a_card_says_what_it_shows() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    osd.show(0, Targets::All, volume(0.63), rig.now);
-    rig.turn();
+    show_and_wait(&mut rig, &osd, Targets::All, volume(0.63), &["DP-1"]);
     let node = rig.node("bingux-osd DP-1");
     assert_eq!(
         text(&rig, node, "label"),
@@ -214,8 +248,7 @@ fn a_card_says_what_it_shows() {
 fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    osd.show(0, Targets::All, volume(0.63), rig.now);
-    rig.turn();
+    show_and_wait(&mut rig, &osd, Targets::All, volume(0.63), &["DP-1"]);
     rig.advance(Duration::from_millis(1400));
     let node = rig.node("bingux-osd DP-1");
     rig.comp.clear_sent();
@@ -241,8 +274,7 @@ fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
 fn a_newer_record_restarts_the_clock_and_plays_no_entrance() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    osd.show(0, Targets::All, volume(0.2), rig.now);
-    rig.turn();
+    show_and_wait(&mut rig, &osd, Targets::All, volume(0.2), &["DP-1"]);
     rig.advance(Duration::from_millis(1000));
     let node = rig.node("bingux-osd DP-1");
     rig.comp.clear_sent();
@@ -261,8 +293,7 @@ fn a_newer_record_restarts_the_clock_and_plays_no_entrance() {
 fn a_record_during_the_fade_brings_the_card_back_without_an_entrance() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    osd.show(0, Targets::All, volume(0.2), rig.now);
-    rig.turn();
+    show_and_wait(&mut rig, &osd, Targets::All, volume(0.2), &["DP-1"]);
     rig.advance(Duration::from_millis(1500));
     let node = rig.node("bingux-osd DP-1");
     rig.comp.clear_sent();
@@ -280,13 +311,13 @@ fn a_record_names_its_outputs_by_connector() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
     rig.comp.clear_sent();
-    osd.show(
-        1,
+    show_and_wait(
+        &mut rig,
+        &osd,
         Targets::Named(vec!["HDMI-A-1".to_owned()]),
         volume(0.5),
-        rig.now,
+        &["HDMI-A-1"],
     );
-    rig.turn();
     let named = rig.node("bingux-osd HDMI-A-1");
     let other = rig.node("bingux-osd DP-1");
     assert_eq!(timed(&rig, named, "opacity").len(), 1);
@@ -302,8 +333,7 @@ fn reduced_motion_plays_everything_at_once_on_the_software_renderer() {
     let mut rig = Rig::with_kinds(&two_outputs(), &SOFTWARE_KINDS);
     let osd = setup(&mut rig);
     rig.comp.clear_sent();
-    osd.show(0, Targets::All, volume(0.63), rig.now);
-    rig.turn();
+    show_and_wait(&mut rig, &osd, Targets::All, volume(0.63), &["DP-1"]);
     let node = rig.node("bingux-osd DP-1");
     let fade = timed(&rig, node, "opacity");
     assert!(
@@ -317,13 +347,13 @@ fn reduced_motion_plays_everything_at_once_on_the_software_renderer() {
 fn a_status_card_is_a_card_with_no_level() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    osd.show(
-        0,
+    show_and_wait(
+        &mut rig,
+        &osd,
         Targets::All,
         OsdReading::status("display-brightness-symbolic", ""),
-        rig.now,
+        &["DP-1"],
     );
-    rig.turn();
     let node = rig.node("bingux-osd DP-1");
     assert_eq!(
         text(&rig, node, "label"),

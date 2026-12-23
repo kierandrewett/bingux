@@ -6,7 +6,8 @@
 //! in Settings shows the icon the dock shows: the theme the desktop names
 //! ([`crate::platform::appearance::icon_theme`]) and the themes it inherits,
 //! then `hicolor`, then `/usr/share/pixmaps`. A name that is an absolute path
-//! is used as it is. An icon that cannot be found is drawn as a tile with the
+//! is used as it is, and a name of the bundled symbolic set is drawn from the set,
+//! tinted, before the theme is asked. An icon that cannot be found is drawn as a tile with the
 //! generic application glyph, never as an empty gap.
 
 use std::collections::HashMap;
@@ -328,7 +329,7 @@ fn use_resolved(name: &str, size: u32) -> Option<Option<IconFile>> {
     let key = (name.to_string(), size);
     let found = use_state::<Option<((String, u32), Option<IconFile>)>>(|| None);
     use_side_effect_with_deps(&key, move |key: &(String, u32)| {
-        if cached(&key.0, key.1).is_some() {
+        if key.0.is_empty() || cached(&key.0, key.1).is_some() {
             return;
         }
         let mut found = found;
@@ -425,8 +426,19 @@ impl Component for AppIcon {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let size = self.edge.unwrap_or_else(|| self.size.px());
+        // A name of the bundled symbolic set (a notification's `dialog-error-symbolic`, a service's own glyph) is drawn from the
+        // set, before and without the theme: the theme's file for it is a fixed dark fill that vanishes on a dark card, and a
+        // theme that has none leaves a blank slot. It is tinted like every symbolic icon (`BinguxIcons.source`).
+        let bundled = crate::desktop::symbolic_bytes(&self.name).is_some();
+        // The hook runs for every name, so its count does not change when the name does; a bundled one looks nothing up.
+        let looked_up = if bundled { "" } else { self.name.as_str() };
         // Ask for twice the size so the icon stays sharp on a HiDPI output.
-        let found = use_resolved(&self.name, (size * 2.0).ceil() as u32);
+        let found = use_resolved(looked_up, (size * 2.0).ceil() as u32);
+        if bundled {
+            return crate::desktop::symbolic_icon(self.name.clone())
+                .edge(size)
+                .into_element();
+        }
         let found = if slot_of(&self.name, &found) == IconSlot::Generic {
             Some(None)
         } else {

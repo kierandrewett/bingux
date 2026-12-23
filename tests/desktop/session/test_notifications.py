@@ -25,7 +25,7 @@ import time
 
 import numpy as np
 import pytest
-from bxdesktop import Session
+from bxdesktop import Session, backdrop
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from PIL import Image
 
@@ -61,10 +61,21 @@ def start(request, plugin_stack, artifact_root, binary, emitter):
     """A function that starts a session with the plugin (and the test-only emitter of `bingux.panel.request`)."""
     sessions: list[Session] = []
 
-    def start(name: str = "", files: dict[str, bytes | str] | None = None, reduced_motion: bool = True) -> Session:
+    def start(
+        name: str = "",
+        files: dict[str, bytes | str] | None = None,
+        reduced_motion: bool = True,
+        wallpaper: bool = False,
+    ) -> Session:
+        """With `wallpaper`, the desktop behind the cards is a bright solid picture, so a card that draws black around itself
+        shows (the compositor's own background is black)."""
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(native_plugin(PLUGIN, binary), native_plugin(EMITTER, emitter)),
+            plugins=(
+                *((backdrop.plugin(plugin_stack),) if wallpaper else ()),
+                native_plugin(PLUGIN, binary),
+                native_plugin(EMITTER, emitter),
+            ),
             blocks=(Block("notification-toasts", switch=False),),
         )
         label = f"notifications-{request.node.name}{name}"
@@ -77,7 +88,7 @@ def start(request, plugin_stack, artifact_root, binary, emitter):
             config=config,
             services=(),
             env={"BINGUX_REDUCED_MOTION": "1"} if reduced_motion else {},
-            home_files=files or {},
+            home_files={**(backdrop.HOME_FILES if wallpaper else {}), **(files or {})},
         )
         sessions.append(session)
         session.start()
@@ -86,6 +97,8 @@ def start(request, plugin_stack, artifact_root, binary, emitter):
         session.gnoblinctl("output", "call", str(output), "apply", f"mode={WIDTH}x{HEIGHT}@60.000", "scale=1")
         session.relayout()
         time.sleep(1.0)
+        if wallpaper:
+            backdrop.show(session)
         session.wait_until(lambda: serving(session), 30, "Gnoblin to serve the notification name")
         session.move(WIDTH // 2, HEIGHT - 20)  # the pointer well away from every card
         return session
@@ -124,6 +137,7 @@ def notify(
     body: str = "",
     *,
     app: str = "test",
+    icon: str = "",
     actions: tuple[str, ...] = (),
     timeout_ms: int = 0,
     urgency: int = 1,
@@ -137,7 +151,7 @@ def notify(
     )
     reply = session.run(
         ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", OBJECT, "--method", f"{NOTIFICATIONS}.Notify", "--",
-         app, str(replaces), "", summary, body, listing, hints, str(timeout_ms)]
+         app, str(replaces), icon, summary, body, listing, hints, str(timeout_ms)]
     ).stdout  # fmt: skip
     return int(reply.strip().strip("(),").split()[-1].rstrip(","))
 
@@ -290,6 +304,28 @@ def test_a_notification_is_a_toast_at_the_top_right(start):
     assert abs((right - left) - CARD) <= 3, boxes
     assert 70 <= bottom - top <= 140, boxes
     assert shot.changed_fraction(base, (0, 0, 1460, HEIGHT)) < 0.001, "nothing is drawn left of the toast's column"
+    session.log_report().assert_clean()
+
+
+def test_a_notification_of_the_shell_itself_shows_its_glyph_in_the_icon_slot(start):
+    """The shell's own failures (a missing program, a failed launch) name `dialog-error-symbolic`: a glyph of the bundled set,
+    which the card draws in the text colour and not a theme's dark file or a blank slot."""
+    session = start()
+    base = baseline(session)
+    notify(
+        session,
+        "Could not open Terminal",
+        "Install a terminal that provides xdg-terminal-exec.",
+        app="Bingux",
+        icon="dialog-error-symbolic",
+    )
+    shot, boxes = wait_cards(session, base, 1, name="toast")
+    session.screenshot("shell-toast")
+    left, top, _, _ = boxes[0]
+    # The icon slot is 32 px square, one padding in from the card's corner; the glyph fills it, so its body is light on the card.
+    slot = shot.pixels[top : top + 56, left : left + 56, :3].astype(int)
+    light = int((slot.min(axis=2) > 190).sum())
+    assert light > 250, f"the 32 px error glyph is light on the card, {light} light pixels in the slot"
     session.log_report().assert_clean()
 
 
@@ -606,6 +642,35 @@ def test_an_empty_history_says_so(start):
     assert shot.changed_fraction(base, text, tolerance=30) > 0.02, "the text is drawn"
     assert shot.changed_fraction(base, button, tolerance=12) > 0.3, "the Clear all button is drawn"
     assert shot.changed_fraction(base, COLUMN, tolerance=12) < 0.02, "there is no card behind them"
+    session.log_report().assert_clean()
+
+
+def test_the_history_draws_no_panel_of_its_own_over_the_desktop(start):
+    """`NotificationHistoryPopup.qml` has no surface: the empty history is its text and one button, and a full one is its cards,
+    each with the desktop showing around it. Over a bright wallpaper a panel behind them would be black."""
+    session = start(wallpaper=True)
+    wallpaper = session.settled(COLUMN)
+    for count in (0, 2):
+        for number in range(count):
+            notify(session, f"Message {number}", "kept in the history", app=f"App {number}")
+        wait_count(session, count)
+        time.sleep(0.6)
+        if count:
+            toasts = session.settled(COLUMN)
+            save(toasts, session, "toasts-over-wallpaper")
+            black = backdrop.black_pixels(toasts, (COLUMN[0], 34, COLUMN[2], COLUMN[3]))
+            assert not black, f"{len(black)} black pixels around the toasts: {black[:6]}"
+        request(session, "open")
+        session.wait_until(lambda: history(session)["open"], 20, "the history to open")
+        shot = session.settled(COLUMN)
+        save(shot, session, f"history-over-wallpaper-{count}")
+        black = backdrop.black_pixels(shot, (COLUMN[0], 34, COLUMN[2], COLUMN[3]))
+        assert not black, f"{len(black)} black pixels in the history with {count} cards: {black[:6]}"
+        # Beside the cards (the column's left strip, 60 px clear of the 384 px cards) the desktop is what it was.
+        strip = (COLUMN[0], 40, COLUMN[0] + 40, 1000)
+        assert shot.changed_fraction(wallpaper, strip, tolerance=4) < 0.01, "the desktop shows beside the history"
+        close_history(session)
+        time.sleep(0.6)
     session.log_report().assert_clean()
 
 

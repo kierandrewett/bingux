@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
+use bingux_shell_host::panels::{Dismissal, Dismissals};
 use bingux_shell_host::{
     Attach, Caps, Content, Curve, Damage, Frame, Input, Nid, OutputInfo, PopupMotion, Waker,
 };
@@ -46,6 +47,8 @@ pub struct Shared {
     pub attach: Attach,
     pending: RefCell<Option<MenuRequest>>,
     waker: RefCell<Option<Waker>>,
+    /// Asked when another plugin's panel opens: the menu goes.
+    dismissal: Rc<Dismissal>,
 }
 
 impl Shared {
@@ -156,6 +159,15 @@ impl Carrier {
         self.root = Some(root);
     }
 
+    /// Puts the menu away when another panel's opening asked for it.
+    fn take_dismissal(&mut self) {
+        if self.shared.dismissal.take()
+            && let Some(popups) = self.popups.as_ref()
+        {
+            popups.dismiss_all();
+        }
+    }
+
     /// Takes a waiting request: the root is pressed at its middle, and opens the menu.
     fn take_request(&mut self) {
         let Some(request) = self.shared.pending.borrow_mut().take() else {
@@ -206,6 +218,7 @@ impl Content for Carrier {
     }
 
     fn tick(&mut self, now: Instant) {
+        self.take_dismissal();
         self.take_request();
         if let Some(root) = self.root.as_mut() {
             root.tick(now);
@@ -213,7 +226,7 @@ impl Content for Carrier {
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
-        if self.shared.pending.borrow().is_some() {
+        if self.shared.pending.borrow().is_some() || self.shared.dismissal.pending() {
             return Some(Instant::now());
         }
         self.root.as_ref().and_then(Content::next_frame_due)
@@ -228,6 +241,7 @@ impl Content for Carrier {
 
     fn set_waker(&mut self, waker: Waker) {
         *self.shared.waker.borrow_mut() = Some(waker.clone());
+        self.shared.dismissal.set_waker(waker.clone());
         if let Some(root) = self.root.as_mut() {
             root.set_waker(waker);
         }
@@ -235,11 +249,17 @@ impl Content for Carrier {
 }
 
 /// The content for the surface of the output `attach` describes, registered in `carriers`.
-pub fn content(attach: &Attach, carriers: &Carriers, changed: Rc<dyn Fn()>) -> Box<dyn Content> {
+pub fn content(
+    attach: &Attach,
+    carriers: &Carriers,
+    dismissals: &Dismissals,
+    changed: Rc<dyn Fn()>,
+) -> Box<dyn Content> {
     let shared = Rc::new(Shared {
         attach: attach.clone(),
         pending: RefCell::new(None),
         waker: RefCell::new(None),
+        dismissal: dismissals.register(),
     });
     carriers
         .borrow_mut()

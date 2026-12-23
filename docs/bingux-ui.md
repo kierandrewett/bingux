@@ -1028,23 +1028,31 @@ Every loop reads its position from `motion::use_cycle(ms)`: a phase from 0 to 1 
 
 `controls/progress_tests.rs` holds the checks. It steps the animation clock and reads where the segment is laid out and what the renderer draws on each step: the segment starts off the left edge, moves on every step, reaches the right edge and starts again from the left, stays inside the track, goes on from where it was after the page draws again, a determinate bar has none, a bar and a spinner under reduced motion still change on every step, and `use_cycle` runs 0 to 1 and starts over. `scripts/loop-check.py` is the same check on the taxonomy's rendered pages, and the taxonomy's Progress bar and Spinner pages hold the live specimens, with a dialog and a popup that carry an indeterminate bar and a reduced-motion one of each.
 
-### Frame bar
+### Header bar and its window
 
-`bingux_ui::shell::FrameBar` is the titlebar of a window the compositor frames, for a program that has no bingux-ui tree of its own
-(a terminal, a Qt program): the look of a `HeaderBar` with `WindowControls` on the chrome tone, 48 px tall with the hairline of a
-`Screen` under it (49 px; `FrameMetrics::height`), the title in `EMPHASIS` centred on the bar and cut with an ellipsis, three
-24 px circles (`Dim::WindowControl`) in 32 px targets, the hover and press layers of a header's buttons and the danger fill for
-close. A window that does not have the keyboard is drawn with its title and glyphs in the muted ink: a header bar of an application
-does not dim, because only the compositor knows which window has the keyboard.
+A `HeaderBar` with `WindowControls` is the titlebar of a bingux-ui window, in an application and in an embed root alike. What it
+needs of its window it asks of the host (`host.rs`): the window buttons and a press on the bar are `WindowRequest`s (`Minimize`,
+`ToggleMaximize`, `Close`, `DragMove`), and the three clicks that are not a button are `WindowRequest::Titlebar { click, at }`.
 
-A host that places nodes (the `bingux-window-frames` plugin) uses the parts, not the whole tree.
-`FrameMetrics::desktop().layout(width, natural)` says where the title and the buttons are on a bar of any width, with no renderer;
-`FramePart::{Fill, Title, Button}`
-is one picture of the bar as an element that fills the box it is given. The pictures of equal parts are equal, so a host draws each
-once for a colour scheme and a scale and shares it between windows, and a resize moves the pictures and draws none (the fill is one
-pixel wide and is stretched over the bar). `window_control_face` and `header_title` are the two drawing functions `HeaderBar` and
-`WindowControls` and the frame bar both use, so a change to either shows in both; `shell/frame_bar_tests.rs` holds the frame bar to a
-real header, pixel by pixel, in both schemes at 1x and 2x, for the rest state and every hover and pressed state.
+- **A press away from the controls** asks to move the window (`DragMove`). Two presses of the primary button within
+  `TITLEBAR_DOUBLE_CLICK` (400 ms) and `TITLEBAR_DOUBLE_CLICK_REACH` (4 px) of each other are a double click: the second asks for
+  `Titlebar { click: Double }` and no move, and both presses are spent, so a third starts a new pair. A middle or secondary
+  press asks for `Titlebar { click: Middle }` or `Right`. An application window maximises or restores on a double click, shows the
+  window menu on a right click and does nothing on a middle click; an embed host decides, as a compositor's settings do. A press
+  on a window button belongs to the button: it asks for no move and no titlebar action.
+- **A window that is not active** has its title and its window glyphs dimmed (`Ink::Muted`, `Paint::Muted`); the fill and the rest
+  do not change. An application window is active while winit says it has focus. An embed root is active until its host says
+  otherwise (`EmbedRoot::set_window_active`), because a surface of the shell is drawn whether or not a window has the keyboard and
+  a titlebar the compositor frames belongs to a window whose focus only the compositor knows.
+- **A maximised window** shows Restore on the maximise button. An application window follows winit; an embed root follows
+  `EmbedRoot::set_maximized`.
+- **The bar's height** is `Dim::Header`, and the hairline under it is the one a `Screen` draws. A host that frames a window
+  reads the room the chrome takes from the layout (`EmbedRoot::components(name)` returns where the components with that name
+  (`ComponentName::component`) are laid out, with their accessible labels), not from a number of its own: change the token and
+  every window follows.
+
+`shell/window_chrome_tests.rs` holds this in an embed root, in both schemes at 1x and 2x: the dim of an inactive window, the restore
+button, the bar's height against the token, and the requests each press asks for.
 
 ### Tab strip
 
@@ -3588,6 +3596,7 @@ values are:
 | `Dim::MenuItem`                     | 36 px           | 52 px           |
 | `Dim::NavItem`                      | 40 px           | 56 px           |
 | `Dim::Header`                       | 48 px           | 56 px           |
+| `Dim::TitleBar`                     | 32 px           | 44 px           |
 | `HEADER_BUTTON` (`Dim::Control`)    | 36 px           | 44 px           |
 | `Dim::SwitchWidth` x `SwitchHeight` | 36 x 20 px      | 48 x 28 px      |
 | `Dim::SliderThumb`                  | 16 px           | 22 px           |
@@ -3810,6 +3819,10 @@ caller its limit and nothing more.
 `app_icon` finds an icon by the Icon Theme Specification from the theme files
 (no GTK, no GIO), in the theme `appearance::icon_theme()` names, the themes it
 inherits, `hicolor` and `/usr/share/pixmaps`.
+
+A name of the bundled symbolic set (`dialog-error-symbolic`, the glyphs the shell's own notifications name) is drawn from
+the set before the theme is asked, tinted like every symbolic icon. The theme's file for such a name is a fixed dark fill that
+disappears on a dark card, and a theme without one would leave the slot blank.
 
 A tab torn off a window is carried with the standard `xdg_toplevel.move`. Where
 the compositor can be asked where windows are (sway's IPC, Gnoblin 0.1's
@@ -6425,7 +6438,9 @@ the host forwards its input to it.
 Every root is a desktop root at the desktop's regular density and a mouse, whatever its width: a card or
 a menu's popup is narrower than a phone, and its width never makes it read as one (its 14 px text stays 14 px).
 `EmbedRoot` provides that once for the root and the popups that grow from it, so a plugin does not have to wrap its tree in
-`desktop_scope` to get it (it still does, for the palette).
+`desktop_scope` to get it (it still does, for the palette). The pin is the root's window held at a forced density (`force_density`,
+as a device preview holds one), so the window host under it, and every component the app builds, read the regular class and a
+mouse: a `Screen` and its `HeaderBar` in a 420 px root are 48 px tall (a slim bar 32 px), not the 56 px (44 px) of a phone.
 
 State the host owns reaches the tree through `embed::Shared<T>`: the host keeps one and `set`s it, the root's `app`
 closure holds a clone and reads it with `use_value()` (a hook, called on every render), and the next `tick` renders the root
@@ -6480,7 +6495,7 @@ That build links no winit, glutin or ash (`cargo tree -e normal -i winit` finds 
   has no way yet to connect it to the system clipboard, so nothing copied in a root reaches another
   program and nothing from another program can be pasted into it.
 - A tree's requests to its window (`Title`, `Minimize`, `ToggleMaximize`, `Resize`, `DragMove`,
-  `Close`) are collected for the host (`EmbedRoot::take_requests`); an input method's area
+  `Titlebar`, `Close`) are collected for the host (`EmbedRoot::take_requests`); an input method's area
   (a view that draws its own caret) is `EmbedRoot::ime_area`.
 - Popups go to the host's `PopupBackend` (below). Dialogs, sheets and the text edit bar stay in
   their root, as they do in a window.
@@ -6509,7 +6524,7 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
 ```
 
 - **Buffers.** Premultiplied RGBA8, rows packed at `width * 4`, top left first: what Gnoblin's
-  `Pixels` takes. A shell surface is cleared to transparent. Sizes and pointer positions are
+  `Pixels` takes. A shell surface is cleared to transparent and paints nothing but what its page draws: the window's own backdrop (`Paint::Backdrop`, black behind a window's page) is not painted in an embed root, so the pixels a tooltip, a toast or a popup card leaves bare stay clear and the desktop shows through them. Sizes and pointer positions are
   logical pixels; the buffer is `size * scale` rounded (`pixel_size`).
 - **Damage.** Freya repaints the whole tree each frame, so `render` compares the frame with the
   last one in 64 x 64 pixel tiles and returns the changed tiles merged into `[x, y, w, h]`
@@ -6527,6 +6542,12 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
   text and the modifiers; the modifiers of the last key event are what a press handler reads as
   held (Alt-click, Ctrl-click), so send an event for each modifier key too. `focus_out`
   releases the keys still held.
+- **State the host tells the tree.** `set_window_active(bool)` says whether the window the root is in has the keyboard (a header bar
+  in the tree dims its title and window buttons while it has not; a root starts active), and `set_maximized(bool)` whether it fills
+  its output (the maximise button shows Restore). A host that frames a window with a root of its own sets both from the window.
+- **What the layout came to.** `components(name)` gives where the components with a `ComponentName::component` name are laid out
+  (logical pixels of the root, with their accessible labels), so a host reads the room a header and its hairline took from the layout
+  and states no height of its own: the `window-frames` plugin reads `ClientState.inset` from where its `Screen`'s content began.
 - **State the host reads.** `cursor()` is a CSS cursor name (`"pointer"`, `"text"`) and whether to
   show it; `wants_keyboard()` is true while a text field has the focus or a menu, dialog or
   popup is open, for a host that gives the keyboard to a bar only then.
