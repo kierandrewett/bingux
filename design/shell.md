@@ -255,8 +255,12 @@ the numbers do not show. The rules instead:
       string again at each turn (about 45 ms of a search turn). The interface language's messages are built first by the warm-up, since
       any text the plugin thread asks for before it ends is built there. What the warm-up makes (the font files and family names, the
       typefaces) is a `Computed` (`crates/ui/src/computed.rs`), not a `OnceLock`: a thread that finds it unmade makes it itself and the
-      first to finish publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took. Only a host
-      that never announces a warm-up (an application, a test) has roots that make the fonts themselves; `prepare_thread` does nothing
+      first to finish publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took. Making it
+      itself is a wait of its own when the value comes from a child process, so a root's first build must find everything made: the
+      monospace family is part of the first stage, since the families of the first text any root measures include it (with it in the
+      second stage and `fc-list` taking 1.5 s, the bar's first build was asleep for 1.5 s on the plugin thread; `slowed_programs` in
+      `tests/desktop/bxdesktop/session.py` and `test_a_slow_fontconfig_does_not_hold_the_plugin_thread` hold `fc-list` that long).
+      Only a host that never announces a warm-up (an application, a test) has roots that make the fonts themselves; `prepare_thread` does nothing
       until the warm-up has ended (Skia's font manager and the FreeType lock are held in it). With `BINGUX_SHELL_TIMING=1` the host logs `shell-warm-up ...` (info): the warm-up's wall and CPU time, how long roots waited (its first stage) and each part's time. It logs `shell: slow
 callback` (warn) for any plugin callback that held the thread that long, split into CPU time, time runnable in the run queue
       (`runnable_wait_us`, the machine's load) and time asleep (`asleep_us`, a wait): only the last is a defect of the code.

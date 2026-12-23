@@ -64,8 +64,8 @@ pub(crate) fn diagnostic_pause() {
 }
 
 /// On the warm-up thread, sleeps for `BINGUX_WARM_UP_LATE_DELAY_MS` milliseconds when that is set, between the warm-up's two stages:
-/// the second stage (the monospace family, the system fonts and the fonts of other scripts) is as slow as it is on a busy machine,
-/// to show that nothing a root needs waits for it.
+/// the second stage (the system fonts and the fonts of other scripts) is as slow as it is on a busy machine, to show that nothing a
+/// root needs waits for it.
 pub(crate) fn diagnostic_pause_late() {
     static DELAY: LazyLock<Duration> = LazyLock::new(|| delay_from("BINGUX_WARM_UP_LATE_DELAY_MS"));
     pause(*DELAY);
