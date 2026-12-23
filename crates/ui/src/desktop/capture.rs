@@ -7,7 +7,7 @@
 //! knows), and hands the face what to draw ([`CaptureOverlayView`], [`CaptureToolbarView`], [`CaptureGuideView`]). The toolbar's
 //! buttons are the tree's own and report through [`CaptureToolbarActions`].
 //!
-//! - **Selector** ([`capture_overlay`]): fills one output. The window shade over every output that is not the active one and over
+//! - **Selector** ([`capture_overlay`]): fills one output. The frozen picture of the output, when the owner has one; the window shade over every output that is not the active one and over
 //!   a window target, or four region shades round the selection (`captureRegionShade`); the selection's 1 px white border (inset
 //!   4 px and 12 px round for a screen, 2 px round for a region); eight markers (corners 10 px round, edges 28 by 4) that turn to
 //!   the accent over 100 ms while the pointer is on one, with a 2 px accent line along an edge handle; the size label, 28 px high,
@@ -162,6 +162,9 @@ pub struct CaptureOverlayView {
     /// The handle the pointer is on or holds, in the order `Handle::ALL` of the capture plugin lists them: the four corners (top
     /// left, top right, bottom left, bottom right), then the top and bottom edges, then the left and right ones.
     pub handle: Option<usize>,
+    /// The frozen picture of the output, a file the capture worker wrote when the selector opened, drawn under the shades so the
+    /// desktop stands still while a region is chosen (`CaptureTool.qml:686-699`). `None` shows the live desktop.
+    pub picture: Option<std::path::PathBuf>,
 }
 
 /// The selector over one output.
@@ -449,9 +452,17 @@ impl Component for CaptureOverlay {
                 )
         });
 
+        // The picture fills the output; the shades and the rest are drawn over it.
+        let picture = view.picture.clone().map(|path| {
+            ImageViewer::new(path)
+                .width(Size::px(width))
+                .height(Size::px(height))
+                .aspect_ratio(AspectRatio::None)
+        });
         rect()
             .component("CaptureOverlay")
             .expanded()
+            .maybe_child(picture)
             .maybe_child(window_shade)
             .children(region_shades.into_iter().flatten())
             .maybe_child(highlight)
@@ -467,7 +478,8 @@ impl Component for CaptureOverlay {
 pub struct CaptureGuideView {
     /// The output's size.
     pub size: (f32, f32),
-    /// The recorded region on this output, as it is in the output's own pixels (it may pass its edges).
+    /// The recorded region on this output, as it is in the output's own pixels (it may pass its edges). A size of zero is an output the
+    /// region is not on: it gets the shade alone.
     pub region: CaptureRect,
 }
 
@@ -571,12 +583,19 @@ impl Component for CaptureGuide {
                 )
                 .into_element()
         });
+        // An output the region is not on has the shade and nothing else.
+        let on_output = sel.width > 0.0 && sel.height > 0.0;
         rect()
             .component("CaptureGuide")
             .expanded()
             .children(rects.into_iter().map(|area| shade(area).into_element()))
-            .child(frame)
-            .children(parked)
+            .maybe_child(on_output.then_some(frame))
+            .children(
+                on_output
+                    .then(|| parked.collect::<Vec<_>>())
+                    .into_iter()
+                    .flatten(),
+            )
     }
 }
 

@@ -1325,6 +1325,7 @@ fn capture_view(target: CaptureTarget) -> CaptureOverlayView {
         top: 0.0,
         message: String::new(),
         handle: None,
+        picture: None,
     }
 }
 
