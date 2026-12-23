@@ -8,7 +8,8 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use bingux_shell_control_centre::model::{Hub, Model, Page, SessionAction};
+use bingux_shell_control_centre::bsm::Event;
+use bingux_shell_control_centre::model::{Hub, Manager, Model, Page, SessionAction};
 use bingux_shell_control_centre::plugin::Plugin;
 use bingux_shell_control_centre::ui::Actions;
 use bingux_shell_host::Rect;
@@ -358,4 +359,198 @@ fn the_card_keeps_clear_of_the_dock_the_dock_reports_also_while_it_is_open() {
     rig.turn();
     assert_eq!(rig.shell.popup_rect(popups[0]), Some(back));
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+/// A stand-in for `bsmctl`: it writes each command line to `calls` beside it and answers what the test says. `request` is its
+/// answer to a request (a JSON line, with the exit status of `status`), `events` what `monitor` prints before it waits.
+fn stand_in_bsmctl(request: &str, status: u8, events: &str) -> (tempfile::TempDir, String) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("a directory");
+    let program = directory.path().join("bsmctl");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\n\
+         if [ \"$1\" = monitor ]; then\ncat <<'EVENTS'\n{events}\nEVENTS\nsleep 3\nexit 0\nfi\n\
+         cat <<'ANSWER'\n{request}\nANSWER\nexit {status}\n"
+    );
+    std::fs::write(&program, script).expect("the script");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let path = program.to_str().expect("a path").to_owned();
+    (directory, path)
+}
+
+fn calls(directory: &tempfile::TempDir) -> Vec<String> {
+    std::fs::read_to_string(directory.path().join("calls"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn hosted_view(hub: &Hub) -> (Manager, bool, String) {
+    let view = hub.model.view.peek();
+    (
+        view.session.manager,
+        view.session.busy,
+        view.session.error.clone(),
+    )
+}
+
+#[test]
+fn a_hosted_session_asks_the_session_manager_and_draws_no_fade_of_its_own() {
+    let (mut rig, plugin, hub) = setup(&one_output());
+    let (directory, program) = stand_in_bsmctl("{\"operation_id\": 4}", 0, "");
+    plugin.use_bsm(true, &program);
+    assert_eq!(
+        hosted_view(&hub).0,
+        Manager::Hosted { phase: "" },
+        "no request is open: no label"
+    );
+    Actions::session_choose(plugin.as_ref(), Some(SessionAction::SwitchUser));
+    Actions::session_run(plugin.as_ref(), SessionAction::SwitchUser);
+    assert!(
+        hosted_view(&hub).1,
+        "the page is busy from the moment the request is made"
+    );
+    assert!(deliver_until(&plugin, || !calls(&directory).is_empty()
+        && hosted_view(&hub).1));
+    assert_eq!(calls(&directory), ["switch-user --json"]);
+    rig.turn();
+    let node = rig.node("bingux-session-fade DP-1");
+    assert!(
+        !rig.comp.ops().into_iter().any(|op| matches!(
+            op,
+            TxOp::Set { node: n, ref key, seconds: Some(_), .. } if n == node.0 && key == "opacity"
+        )),
+        "the session manager composes the fade; the card plays none"
+    );
+    // An accepted request is not a success: the page is busy until the monitor says how it ended.
+    assert!(hosted_view(&hub).1);
+    plugin.bsm_event(&Event::Transition {
+        id: "4".to_owned(),
+        phase: "authorising".to_owned(),
+        reason: String::new(),
+    });
+    assert_eq!(
+        hosted_view(&hub).0,
+        Manager::Hosted {
+            phase: "Checking permission"
+        }
+    );
+    plugin.bsm_event(&Event::Finished {
+        id: "4".to_owned(),
+        success: true,
+        reason: String::new(),
+    });
+    let (_, busy, error) = hosted_view(&hub);
+    assert!(!busy && error.is_empty());
+    assert_eq!(
+        hub.model.view.peek().session.pending,
+        None,
+        "the question is closed"
+    );
+}
+
+#[test]
+fn a_hosted_request_that_is_refused_or_fails_shows_the_managers_reason() {
+    let (_rig, plugin, hub) = setup(&one_output());
+    let (directory, program) = stand_in_bsmctl(
+        "{\"error\":{\"code\":\"inhibited\",\"message\":\"x\"}}",
+        1,
+        "",
+    );
+    plugin.use_bsm(true, &program);
+    Actions::session_choose(plugin.as_ref(), Some(SessionAction::Reboot));
+    Actions::session_run(plugin.as_ref(), SessionAction::Reboot);
+    assert!(deliver_until(&plugin, || !hosted_view(&hub).1));
+    assert_eq!(calls(&directory), ["reboot --json"]);
+    assert_eq!(
+        hosted_view(&hub).2,
+        "Another application is blocking this. Close it and try again. (inhibited)"
+    );
+    assert_eq!(hub.model.view.peek().session.pending, None);
+}
+
+#[test]
+fn a_hosted_session_without_bsmctl_says_the_manager_is_unavailable() {
+    let (_rig, plugin, hub) = setup(&one_output());
+    plugin.use_bsm(true, "/nonexistent/bsmctl");
+    Actions::session_run(plugin.as_ref(), SessionAction::Suspend);
+    assert!(deliver_until(&plugin, || !hosted_view(&hub).1));
+    assert_eq!(
+        hosted_view(&hub).2,
+        "The session manager is not available. (unavailable)"
+    );
+}
+
+#[test]
+fn the_list_stays_pressable_and_cancel_works_while_a_hosted_request_runs() {
+    let (_rig, plugin, hub) = setup(&one_output());
+    let (_directory, program) = stand_in_bsmctl("{\"operation_id\": 8}", 0, "");
+    plugin.use_bsm(true, &program);
+    Actions::session_choose(plugin.as_ref(), Some(SessionAction::Logout));
+    Actions::session_run(plugin.as_ref(), SessionAction::Logout);
+    assert!(hosted_view(&hub).1);
+    Actions::session_choose(plugin.as_ref(), None);
+    assert_eq!(
+        hub.model.view.peek().session.pending,
+        None,
+        "Cancel closes the question"
+    );
+    Actions::session_choose(plugin.as_ref(), Some(SessionAction::Suspend));
+    assert_eq!(
+        hub.model.view.peek().session.pending,
+        Some(SessionAction::Suspend)
+    );
+    // Only the action itself waits for the request that is open.
+    Actions::session_run(plugin.as_ref(), SessionAction::Suspend);
+    plugin.retire();
+}
+
+#[test]
+fn the_lock_button_of_a_hosted_session_asks_the_session_manager_and_closes_the_card() {
+    let (mut rig, plugin, hub) = setup(&one_output());
+    let (directory, program) = stand_in_bsmctl("{\"operation_id\": 2}", 0, "");
+    plugin.use_bsm(true, &program);
+    plugin.open_on(OUTPUT, None);
+    rig.turn();
+    Actions::lock(plugin.as_ref());
+    assert!(deliver_until(&plugin, || !calls(&directory).is_empty()));
+    assert_eq!(calls(&directory), ["lock --json"]);
+    assert!(!plugin.is_open(), "the card closes");
+    assert!(hosted_view(&hub).1, "the lock is followed like any request");
+}
+
+#[test]
+fn the_monitor_is_followed_for_the_life_of_the_plugin_and_a_lost_one_fails_an_open_request() {
+    let (_rig, plugin, hub) = setup(&one_output());
+    let events = "{\"event\":\"transition\",\"operation_id\":6,\"phase\":\"animating\"}";
+    let (directory, program) = stand_in_bsmctl("{\"operation_id\": 6}", 0, events);
+    plugin.use_bsm(true, &program);
+    plugin.start_monitor();
+    Actions::session_choose(plugin.as_ref(), Some(SessionAction::Poweroff));
+    Actions::session_run(plugin.as_ref(), SessionAction::Poweroff);
+    assert!(
+        deliver_until(&plugin, || {
+            hosted_view(&hub).0 == Manager::Hosted { phase: "Working" }
+        }),
+        "the monitor's event reached the page"
+    );
+    assert!(calls(&directory).contains(&"monitor --json".to_owned()));
+    // The stand-in's monitor ends after three seconds: the request that is still open fails, as `bsmctl` is lost.
+    assert!(deliver_until(&plugin, || !hosted_view(&hub).1));
+    assert_eq!(
+        hosted_view(&hub).2,
+        "Lost contact with the session manager. The request may still complete. (monitor_lost)"
+    );
+    plugin.retire();
+}
+
+#[test]
+fn a_session_without_the_session_manager_is_not_hosted() {
+    let (_rig, plugin, hub) = setup(&one_output());
+    assert_eq!(hosted_view(&hub).0, Manager::Standalone);
+    assert_eq!(SessionAction::ALL.len(), 4, "no Switch User");
+    plugin.start_monitor();
+    assert_eq!(hosted_view(&hub).0, Manager::Standalone);
 }

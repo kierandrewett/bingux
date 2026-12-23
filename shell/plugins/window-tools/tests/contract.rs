@@ -29,11 +29,26 @@ const TWO: u64 = 31;
 #[derive(Default)]
 struct Focus {
     centre: Cell<Option<(f64, f64)>>,
+    /// The one window `info` knows.
+    window: Cell<Option<u64>>,
 }
 
 impl Desktop for Focus {
-    fn info(&self, _id: u64) -> Option<Info> {
-        None
+    fn info(&self, id: u64) -> Option<Info> {
+        (self.window.get() == Some(id)).then(|| Info {
+            id,
+            title: "Terminal".to_owned(),
+            app_id: "terminal".to_owned(),
+            facts: bingux_shell_window_tools::rows::Facts {
+                minimised: false,
+                maximised: false,
+                above: false,
+                workspace: None,
+                workspaces: 1,
+                output: None,
+            },
+            outputs: Vec::new(),
+        })
     }
     fn act(&self, _id: u64, _action: Action) -> bool {
         false
@@ -400,4 +415,66 @@ fn the_card_stands_over_the_dock_edge_the_dock_reports() {
         (rect.y + rect.height - (1080.0 - 120.0)).abs() <= 1.0,
         "{rect:?}"
     );
+}
+fn a_window_menu_request_opens_the_menu_of_the_named_window_at_the_point() {
+    let mut h = harness();
+    h.focus.window.set(Some(7));
+    let said = h
+        .tools
+        .request_menu(r#"{"menu_type":"wm","window_id":"7","x":400,"y":300,"menu_context":"c1"}"#);
+    assert_eq!(said, r#"{"ok":true}"#);
+    h.rig.turn();
+    h.rig.turn();
+    assert!(
+        !h.rig.shell.open_popups().is_empty(),
+        "the menu is up as a popup"
+    );
+}
+
+#[test]
+fn a_window_menu_request_that_cannot_be_met_says_why_and_opens_nothing() {
+    let mut h = harness();
+    h.focus.window.set(Some(7));
+    let error = |payload: &str| -> String {
+        let said: serde_json::Value =
+            serde_json::from_str(&h.tools.request_menu(payload)).expect("JSON");
+        assert_eq!(said["ok"], false, "{payload}");
+        said["error"].as_str().expect("text").to_owned()
+    };
+    assert_eq!(error("nonsense"), "The window-menu request is not JSON");
+    assert_eq!(
+        error(r#"{"menu_type":"other","window_id":"7","x":1,"y":1}"#),
+        "Invalid window-menu request"
+    );
+    assert_eq!(
+        error(r#"{"menu_type":"wm","window_id":7,"x":1,"y":1}"#),
+        "Invalid window-menu request",
+        "the window id is text"
+    );
+    assert_eq!(
+        error(r#"{"menu_type":"wm","window_id":"7","x":"1","y":1}"#),
+        "Invalid window-menu request"
+    );
+    assert_eq!(
+        error(r#"{"menu_type":"wm","window_id":"8","x":1,"y":1}"#),
+        "The requested window no longer exists"
+    );
+    assert_eq!(
+        error(r#"{"menu_type":"wm","window_id":"7","x":-500,"y":-500}"#),
+        "The requested window-menu screen is no longer available"
+    );
+    h.rig.turn();
+    assert!(h.rig.shell.open_popups().is_empty());
+}
+
+#[test]
+fn an_application_menu_request_opens_no_window_menu() {
+    let mut h = harness();
+    h.focus.window.set(Some(7));
+    assert_eq!(
+        h.tools.request_menu(r#"{"menu_type":"app"}"#),
+        r#"{"ok":true}"#
+    );
+    h.rig.turn();
+    assert!(h.rig.shell.open_popups().is_empty());
 }

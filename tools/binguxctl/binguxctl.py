@@ -113,13 +113,16 @@ def parser():
     media.add_argument("--player", default="", help="Exact player ID from media list")
     for name, actions in (
         ("dock", ["list", "pin", "unpin", "move", "launch", "activate"]),
-        ("windows", ["list", "activate", "minimize", "restore", "close"]),
+        ("windows", ["list", "activate", "minimize", "restore", "close", "menu"]),
     ):
         control = commands.add_parser(name, help=f"Control {name} by ID")
         control.add_argument("action", nargs="?", default="list", choices=actions)
         control.add_argument("id", nargs="?")
         if name == "dock":
             control.add_argument("position", nargs="?", type=int)
+        if name == "windows":
+            control.add_argument("x", nargs="?", type=float, help="menu: the global x of the point the menu opens at")
+            control.add_argument("y", nargs="?", type=float, help="menu: the global y of the point the menu opens at")
     search = commands.add_parser("search", help="Control search or set its query")
     search.add_argument("action", nargs="?", default="open", choices=["open", "close", "toggle", "status", "query"])
     search.add_argument("text", nargs="*")
@@ -448,6 +451,17 @@ def window_records(session):
             }
         )
     return records
+
+
+def menu_window(session, window_id):
+    """The id the window menu takes for the window `gnoblinctl window` calls `window_id`: the compositor's own id of the window, as
+    the dock lists it, found by app id and title. `None` when the window is gone or has no single match."""
+    record = next((record for record in window_records(session) if record["id"] == window_id), None)
+    if record is None or not session.has("dock::windows"):
+        return None
+    known = session.call_json("dock::windows")["windows"]
+    matches = [window for window in known if (window["appId"], window["title"]) == (record["appId"], record["title"])]
+    return matches[0]["id"] if len(matches) == 1 else None
 
 
 def window_command(session, args):
@@ -811,6 +825,16 @@ def run_command(session, args, cli):
     if command == "windows":
         if (action == "list") != (args.id is None):
             cli.error("An item ID is required for actions and omitted for list")
+        if action == "menu":
+            if args.x is None or args.y is None:
+                cli.error("windows menu requires the window ID and the global X and Y of the point it opens at")
+            window = menu_window(session, args.id)
+            if window is None:
+                return refuse("Window no longer exists, or the dock does not know it; refresh the window list")
+            payload = {"menu_type": "wm", "window_id": window, "x": args.x, "y": args.y}
+            return session.call_json("window-tools::menu", json.dumps(payload))
+        if args.x is not None or args.y is not None:
+            cli.error("Only windows menu takes a position")
         return window_command(session, args)
     if command == "dock":
         if (action == "list") != (args.id is None):
@@ -932,6 +956,10 @@ LEGACY_IPC = {
     ("shortcuts", "requestShortcuts"): ("window-tools::shortcuts", ["request"], True),
     ("shortcuts", "requestResult"): ("window-tools::shortcuts", ["result"], True),
     ("shortcuts", "cancelRequest"): ("window-tools::shortcuts", ["cancel"], True),
+    # The layout the session runs with, as the Quickshell shell's `shell layoutSnapshot` answered it.
+    ("shell", "layoutSnapshot"): ("controls::layout-snapshot", [], True),
+    # The window menu for a JSON request: menu_type, window_id, x, y and menu_context.
+    ("shell", "windowMenu"): ("window-tools::menu", [], True),
 }
 
 

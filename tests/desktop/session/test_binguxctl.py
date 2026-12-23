@@ -41,6 +41,7 @@ PLUGINS = {
     "window-tools": ("window-tools", "bingux-shell-window-tools"),
     "switcher": ("switcher", "bingux-shell-switcher"),
     "dock": ("dock", "bingux-shell-dock"),
+    "control-centre": ("control-centre", "bingux-shell-control-centre"),
 }
 
 LAUNCHER = """#!/bin/sh
@@ -91,7 +92,7 @@ def start(request, plugin_stack, artifact_root):
             env={"BINGUX_REDUCED_MOTION": "1", "BINGUX_APP_LAUNCHER_HELPER": "/tmp/bin/launch-app"},
             home_files={
                 **(EXISTING_USER if files is None else files),
-                **({".config/bingux/bingux.toml": PINNED} if "dock" in names else {}),
+                **({".config/bingux/bingux.toml": PINNED} if "dock" in names and files is None else {}),
                 **{f".local/share/applications/{app}.desktop": desktop_entry(app) for app in APPS},
             },
         )
@@ -368,6 +369,41 @@ def test_the_introduction_the_settings_page_reopens_is_shown_and_dismissed(start
 
 def toml(session: Session) -> dict:
     return tomllib.loads((session.root / "home" / ".config" / "bingux" / "bingux.toml").read_text())
+
+
+# ---- the layout import and snapshot -------------------------------------------------------------------------------------------
+
+# A person whose layout only the Quickshell shell saved: the dock's pins in its own file, the sidebar's edge in its own file, the
+# bar's order in its own file, and nothing in bingux.toml.
+OLD_SHELL_USER = {
+    ".config/bingux/bingux.toml": "[desktop]\n",
+    ".config/gnoblin/dock.ini": "[dock]\npinnedApps=alpha, beta\norder=beta, alpha\n",
+    ".config/bingux/sidebar.ini": "[General]\nedge=left\n",
+    ".config/bingux/top-bar.ini": '[General]\norder="tray,capture"\n',
+}
+
+
+def test_the_layout_the_old_shell_saved_is_written_to_bingux_toml_once(start):
+    session = start("dock", "sidebar", "control-centre", files=OLD_SHELL_USER)
+    session.wait_until(lambda: toml(session)["desktop"].get("layout_version") == 1, 60, "the layout to be imported")
+    desktop = toml(session)["desktop"]
+    assert desktop["dock_apps"]["pinned_apps"] == ["alpha", "beta"], desktop
+    assert desktop["dock_apps"]["order"] == ["beta", "alpha"], desktop
+    assert desktop["sidebar_edge"] == "left", desktop
+    assert desktop["layout"]["top-right"][:2] == ["tray", "capture"], desktop["layout"]
+    assert desktop["layout"]["sidebar"] == ["terminal", "notes", "monitor", "calendar", "media", "tasks"]
+    assert set(desktop["control_centre"]) == {"vpn", "dnd", "night_light", "power", "awake"}
+    assert "control-centre" in desktop["control_layout"]["groups"]
+    assert (session.root / "home" / ".config" / "bingux" / "layout-before-import.json").is_file()
+    # The snapshot the session answers is the layout it runs with: what `binguxctl ipc shell layoutSnapshot` prints.
+    snapshot = ok(session, "ipc", "shell", "layoutSnapshot")
+    assert snapshot["version"] == 1 and snapshot["controlCentreReady"] is True, snapshot
+    assert snapshot["dock"]["pinnedApps"] == ["alpha", "beta"], snapshot["dock"]
+    assert snapshot["sidebar"]["edge"] == "left", snapshot["sidebar"]
+    # Imported once: the file stays as the import left it.
+    written = (session.root / "home" / ".config" / "bingux" / "bingux.toml").read_text()
+    time.sleep(1.5)
+    assert (session.root / "home" / ".config" / "bingux" / "bingux.toml").read_text() == written
 
 
 def window_of(session: Session, app: str) -> dict | None:

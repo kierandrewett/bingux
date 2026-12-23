@@ -600,6 +600,72 @@ fn every_page_renders_in_both_looks_at_both_scales() {
     }
 }
 
+#[test]
+fn a_hosted_power_page_lists_switch_user_and_says_what_the_session_manager_is_doing() {
+    let power = |manager: Manager, busy: bool, pending: Option<SessionAction>| {
+        let mut view = View {
+            page: Some(Page::Session),
+            ..View::default()
+        };
+        view.session.manager = manager;
+        view.session.busy = busy;
+        view.session.pending = pending;
+        view
+    };
+    for look in &LOOKS {
+        for scale in [1.0, 2.0] {
+            let plain = frame(
+                reference(),
+                power(Manager::Standalone, false, None),
+                look,
+                scale,
+            );
+            let hosted = frame(
+                reference(),
+                power(Manager::Hosted { phase: "" }, false, None),
+                look,
+                scale,
+            );
+            let working = frame(
+                reference(),
+                power(
+                    Manager::Hosted {
+                        phase: "Checking permission",
+                    },
+                    true,
+                    None,
+                ),
+                look,
+                scale,
+            );
+            let asking = frame(
+                reference(),
+                power(
+                    Manager::Hosted { phase: "Working" },
+                    true,
+                    Some(SessionAction::SwitchUser),
+                ),
+                look,
+                scale,
+            );
+            assert!(
+                hosted.card_height() > plain.card_height(),
+                "Switch User is a fifth row: {} against {}",
+                hosted.card_height(),
+                plain.card_height()
+            );
+            assert!(
+                working.card_height() > hosted.card_height(),
+                "the phase label is a line under the list"
+            );
+            assert!(asking.card_height() > 100.0, "the question draws");
+            hosted.save("power-options-hosted", look);
+            working.save("power-options-hosted-working", look);
+            asking.save("power-options-hosted-switch-user", look);
+        }
+    }
+}
+
 /// A Tailscale network of four machines, one of them a provider's location, with the flags the daemon reports.
 fn tailscale() -> Data {
     let node = |id: &str, name: &str, os: &str, ip: &str, online: bool| Node {

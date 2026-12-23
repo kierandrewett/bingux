@@ -201,10 +201,10 @@ impl Tools {
         }
     }
 
-    /// The output holding the global point (`x`, `y`), else the first.
-    fn output_at(&self, x: f64, y: f64) -> Option<Rc<crate::carrier::Shared>> {
-        let carriers = self.carriers.borrow();
-        carriers
+    /// The output holding the global point (`x`, `y`).
+    fn output_holding(&self, x: f64, y: f64) -> Option<Rc<crate::carrier::Shared>> {
+        self.carriers
+            .borrow()
             .values()
             .find(|carrier| {
                 let output = carrier.output();
@@ -213,20 +213,40 @@ impl Tools {
                     && x < output.x + output.width
                     && y < output.y + output.height
             })
-            .or_else(|| carriers.values().next())
             .cloned()
+    }
+
+    /// The output holding the global point (`x`, `y`), else the first.
+    fn output_at(&self, x: f64, y: f64) -> Option<Rc<crate::carrier::Shared>> {
+        self.output_holding(x, y)
+            .or_else(|| self.carriers.borrow().values().next().cloned())
     }
 
     // ---- the window menu ------------------------------------------------------------------------------------------------
 
-    /// The compositor asked for the menu of `window` at the global point (`x`, `y`).
+    /// The compositor asked for the menu of `window` at the global point (`x`, `y`): a point off every output takes the first.
     pub fn open_menu(&self, window: u64, x: f64, y: f64) {
-        let Some(info) = self.desktop.info(window) else {
-            return;
-        };
-        let Some(carrier) = self.output_at(x, y) else {
-            return;
-        };
+        let carrier = self
+            .output_holding(x, y)
+            .or_else(|| self.carriers.borrow().values().next().cloned());
+        if let Some(carrier) = carrier {
+            let _ = self.show_menu(window, x, y, &carrier);
+        }
+    }
+
+    /// Opens the menu of `window` at the global point (`x`, `y`) on `carrier`, or says why it cannot
+    /// (`WindowMenu.openNativeRequest`).
+    fn show_menu(
+        &self,
+        window: u64,
+        x: f64,
+        y: f64,
+        carrier: &Rc<crate::carrier::Shared>,
+    ) -> Result<(), &'static str> {
+        let info = self
+            .desktop
+            .info(window)
+            .ok_or("The requested window no longer exists")?;
         let rows = rows::rows(&info.facts, &info.outputs);
         let tools = self.me();
         let output = carrier.output().clone();
@@ -236,6 +256,42 @@ impl Tools {
             rows,
             choose: Rc::new(move |action| tools.chosen(window, action)),
         });
+        Ok(())
+    }
+
+    /// `window-tools::menu PAYLOAD`: the window menu for a JSON request, as the compositor's own request is made
+    /// (`WindowMenu.openNativeRequest`, `shell.qml:407`). The payload has `menu_type` (`wm`; `app` closes the menu and opens
+    /// none), `window_id` (the compositor's id, as text), `x` and `y` (the global point) and, optionally, `menu_context`.
+    /// Answers `{"ok":true}` or `{"ok":false,"error":TEXT}`.
+    pub fn request_menu(&self, payload: &str) -> String {
+        let fail = |error: &str| serde_json::json!({ "ok": false, "error": error }).to_string();
+        let Ok(request) = serde_json::from_str::<serde_json::Value>(payload) else {
+            return fail("The window-menu request is not JSON");
+        };
+        match request["menu_type"].as_str() {
+            Some("app") => {
+                // The compositor's own request for an application's menu: no window menu, and none stays open.
+                self.close_menu();
+                return serde_json::json!({ "ok": true }).to_string();
+            }
+            Some("wm") => {}
+            _ => return fail("Invalid window-menu request"),
+        }
+        let window = request["window_id"]
+            .as_str()
+            .and_then(|id| id.parse::<u64>().ok());
+        let (Some(window), Some(x), Some(y)) =
+            (window, request["x"].as_f64(), request["y"].as_f64())
+        else {
+            return fail("Invalid window-menu request");
+        };
+        let Some(carrier) = self.output_holding(x, y) else {
+            return fail("The requested window-menu screen is no longer available");
+        };
+        match self.show_menu(window, x, y, &carrier) {
+            Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+            Err(error) => fail(error),
+        }
     }
 
     /// Another plugin's panel opened: the window menu goes.

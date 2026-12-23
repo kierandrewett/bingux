@@ -729,3 +729,21 @@ fn a_script_lists_the_windows_the_dock_follows_with_their_state() {
     assert_eq!(windows[1]["id"], "2");
     assert_eq!(windows[1]["minimized"], true);
 }
+
+#[test]
+fn a_script_reads_the_layout_the_dock_holds() {
+    let rig = Rig::new(&["files", "terminal"], vec![window(1, "browser", false)]);
+    let layout = rig.dock.control_layout();
+    assert_eq!(layout["ready"], true);
+    assert_eq!(
+        layout["pinnedApps"],
+        serde_json::json!(["files", "terminal"])
+    );
+    let applications = layout["applications"].as_array().expect("a list");
+    assert_eq!(
+        applications.len(),
+        2,
+        "the browser is open but not pinned, so it is not in the layout"
+    );
+    assert_eq!(applications[0]["id"], "files");
+}
