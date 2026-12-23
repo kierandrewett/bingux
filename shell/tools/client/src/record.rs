@@ -6,7 +6,7 @@
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -26,7 +26,8 @@ const FINALISE: Duration = Duration::from_secs(15);
 /// The encoders in the order they are tried.
 const ENCODERS: [&str; 4] = ["vah264enc", "nvh264enc", "x264enc", "openh264enc"];
 
-fn run_for(mut command: Command, limit: Duration) -> bool {
+/// Runs `command` for at most `limit`, and ends it early when `stop` is set. Whether it ran and succeeded.
+fn run_for(mut command: Command, limit: Duration, stop: Option<&AtomicBool>) -> bool {
     let Ok(mut child) = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
         return false;
     };
@@ -34,7 +35,12 @@ fn run_for(mut command: Command, limit: Duration) -> bool {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
-            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None)
+                if Instant::now() < until
+                    && !stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -44,8 +50,57 @@ fn run_for(mut command: Command, limit: Duration) -> bool {
     }
 }
 
-/// Whether the encoder `name` encodes a few synthetic frames: a registered plugin is not proof of a usable driver.
-fn works(name: &str) -> bool {
+/// Where what was found of the encoders is kept for the login: the runtime directory, which only the user can open. A probe takes
+/// seconds (the first run of GStreamer scans its plugins) and a worker lives for one capture, so the answer outlives the worker.
+fn cache_path() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("bingux-capture-encoders"))
+}
+
+/// What an earlier probe found of `name` (`works`, or not), from the lines `NAME ok` and `NAME no` of `cache`.
+fn cached(cache: &Path, name: &str) -> Option<bool> {
+    std::fs::read_to_string(cache)
+        .ok()?
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let (found, answer) = line.split_once(' ')?;
+            (found == name).then_some(answer == "ok")
+        })
+}
+
+/// Keeps what a probe found of `name`.
+fn remember(cache: &Path, name: &str, works: bool) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(cache)
+    {
+        let _ = writeln!(file, "{name} {}", if works { "ok" } else { "no" });
+    }
+}
+
+/// What the choice of an encoder came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Chosen {
+    /// This one works.
+    Encoder(&'static str),
+    /// None of those allowed does.
+    None,
+    /// The capture was stopped while they were tried, which is not a failure to report.
+    Stopped,
+}
+
+/// Whether the encoder `name` encodes a few synthetic frames: a registered plugin is not proof of a usable driver. `None` when `stop`
+/// came before it was known (what a killed probe says is nothing about the encoder, so it is not kept).
+fn works(name: &str, cache: Option<&Path>, stop: &AtomicBool) -> Option<bool> {
+    if let Some(known) = cache.and_then(|cache| cached(cache, name)) {
+        return Some(known);
+    }
     let format = if name == "vah264enc" { "NV12" } else { "I420" };
     let mut command = Command::new("gst-launch-1.0");
     // One argument for each word: a whole description in one argument is read as one element's name.
@@ -56,15 +111,32 @@ fn works(name: &str) -> bool {
         .split_whitespace(),
     );
     // The first run of GStreamer in a session scans every plugin, which takes many seconds.
-    run_for(command, Duration::from_secs(30))
+    let found = run_for(command, Duration::from_secs(30), Some(stop));
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
+    if let Some(cache) = cache {
+        remember(cache, name, found);
+    }
+    Some(found)
 }
 
-/// The first encoder that works, among those `mode` allows.
-fn choose_encoder(mode: Encoder) -> Option<&'static str> {
-    ENCODERS
+/// The first encoder that works, among those `mode` allows. `stop` is looked at before each probe and ends the one that runs.
+fn choose_encoder(mode: Encoder, cache: Option<&Path>, stop: &AtomicBool) -> Chosen {
+    for name in ENCODERS
         .into_iter()
         .filter(|name| mode == Encoder::Auto || matches!(*name, "x264enc" | "openh264enc"))
-        .find(|name| works(name))
+    {
+        if stop.load(Ordering::Relaxed) {
+            return Chosen::Stopped;
+        }
+        match works(name, cache, stop) {
+            Some(true) => return Chosen::Encoder(name),
+            Some(false) => {}
+            None => return Chosen::Stopped,
+        }
+    }
+    Chosen::None
 }
 
 fn audio_branches(audio: Audio) -> Result<String, String> {
@@ -162,7 +234,7 @@ fn trim(path: &Path, seconds: f64) -> Result<(), String> {
             "+faststart",
         ])
         .arg(&temporary);
-    let done = run_for(command, Duration::from_secs(120))
+    let done = run_for(command, Duration::from_secs(120), None)
         && std::fs::metadata(&temporary).is_ok_and(|metadata| metadata.len() > 0);
     let result = if done {
         std::fs::rename(&temporary, path).map_err(|error| error.to_string())
@@ -214,12 +286,19 @@ pub fn record(request: &Request, events: &Events, stop: &AtomicBool) -> bool {
         return false;
     }
     events.named("starting", json!({"target": request.target}));
-    let Some(encoder) = choose_encoder(request.encoder) else {
-        events.named(
-            "error",
-            json!({"message": "No working H.264 encoder; install GStreamer's x264 or OpenH264 plugin for CPU encoding", "partial": ""}),
-        );
-        return false;
+    let encoder = match choose_encoder(request.encoder, cache_path().as_deref(), stop) {
+        Chosen::Encoder(encoder) => encoder,
+        Chosen::Stopped => {
+            events.named("cancelled", json!({}));
+            return false;
+        }
+        Chosen::None => {
+            events.named(
+                "error",
+                json!({"message": "No working H.264 encoder; install GStreamer's x264 or OpenH264 plugin for CPU encoding", "partial": ""}),
+            );
+            return false;
+        }
     };
     let output = match paths::reserve(request.kind, request.format, &request.directory, false) {
         Ok(output) => output,
@@ -479,6 +558,42 @@ mod tests {
             r#"{{"kind":"recording","target":"screen","screen":"A","screens":[{{"name":"A","x":0,"y":0,"width":1920,"height":1080}}]{extra}}}"#
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn a_probe_ends_when_the_capture_is_stopped_and_nothing_is_kept_of_it() {
+        let stop = AtomicBool::new(true);
+        let started = Instant::now();
+        let mut slow = Command::new("sleep");
+        slow.arg("30");
+        assert!(!run_for(slow, Duration::from_secs(30), Some(&stop)));
+        assert!(started.elapsed() < Duration::from_secs(5), "it was killed");
+        let cache =
+            std::env::temp_dir().join(format!("bingux-encoders-stop-{}", std::process::id()));
+        let _ = std::fs::remove_file(&cache);
+        assert_eq!(
+            choose_encoder(Encoder::Auto, Some(&cache), &stop),
+            Chosen::Stopped,
+            "a stop before the probes tries none"
+        );
+        assert!(!cache.exists(), "and keeps nothing");
+    }
+
+    #[test]
+    fn what_a_probe_found_is_kept_for_the_next_recording() {
+        let cache = std::env::temp_dir().join(format!("bingux-encoders-{}", std::process::id()));
+        let _ = std::fs::remove_file(&cache);
+        assert_eq!(cached(&cache, "x264enc"), None);
+        remember(&cache, "vah264enc", false);
+        remember(&cache, "x264enc", true);
+        assert_eq!(cached(&cache, "x264enc"), Some(true));
+        assert_eq!(cached(&cache, "vah264enc"), Some(false));
+        assert_eq!(cached(&cache, "openh264enc"), None);
+        // A kept answer is used without a probe.
+        let stop = AtomicBool::new(false);
+        assert_eq!(works("x264enc", Some(&cache), &stop), Some(true));
+        assert_eq!(works("vah264enc", Some(&cache), &stop), Some(false));
+        let _ = std::fs::remove_file(&cache);
     }
 
     #[test]
