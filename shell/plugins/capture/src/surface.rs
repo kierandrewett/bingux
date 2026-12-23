@@ -1539,22 +1539,35 @@ impl Core {
                     (at.x, at.y),
                     (at.x + f64::from(x), at.y + f64::from(y)),
                 )));
+                // The pointer is heard by the selector under the toolbar until the press ends (`drag_to`).
+                if let Some(overlay) = self.overlays.borrow().get(index) {
+                    self.handle.grab_popup_pointer(overlay.card);
+                }
             }
-            CaptureDrag::Move(x, y) => {
-                let Some((start, origin)) = self.grab.get() else {
-                    return;
-                };
-                let now = self.clock();
-                let current = self.bar.borrow().as_ref().map(|b| b.at.get()).unwrap_or(at);
-                let point = (current.x + f64::from(x), current.y + f64::from(y));
-                self.moved.set(Some((
-                    start.0 + point.0 - origin.0,
-                    start.1 + point.1 - origin.1,
-                )));
-                self.step(now);
-            }
-            CaptureDrag::End => self.grab.set(None),
+            CaptureDrag::Move(..) => {}
+            CaptureDrag::End => self.drag_end(),
         }
+    }
+
+    /// The toolbar follows the pointer as the selector under it hears it, on the output of the toolbar. The toolbar's own events
+    /// give the pointer's place in the card, and the card is the thing that moves: an event made before the compositor has
+    /// moved the card is read against the old place and the card overshoots, so they are not used.
+    fn drag_to(self: &Rc<Self>, screen: usize, x: f64, y: f64) {
+        let Some((start, origin)) = self.grab.get() else {
+            return;
+        };
+        if self.bar.borrow().as_ref().map(|bar| bar.output) != Some(screen) {
+            return;
+        }
+        self.moved
+            .set(Some((start.0 + x - origin.0, start.1 + y - origin.1)));
+        self.step(self.clock());
+    }
+
+    /// The press that dragged the toolbar ended: the pointer goes back to being heard where it is.
+    fn drag_end(&self) {
+        self.grab.set(None);
+        self.handle.release_pointer();
     }
 
     /// A key went down in the toolbar: whether the tool took it.
@@ -1773,6 +1786,26 @@ impl Content for OverlayContent {
     }
 
     fn input(&mut self, input: &Input) {
+        // A toolbar that is being dragged has the pointer given to the selector under it (`Core::drag`): what the selector hears is
+        // a place on the output, which a card that moves under the pointer cannot give.
+        if self.core.grab.get().is_some() {
+            match input {
+                Input::PointerMove { x, y } | Input::PointerEnter { x, y } => {
+                    self.core.drag_to(self.screen, *x, *y);
+                }
+                Input::PointerButton {
+                    x,
+                    y,
+                    button: Button::Left,
+                    pressed: false,
+                } => {
+                    self.core.drag_to(self.screen, *x, *y);
+                    self.core.drag_end();
+                }
+                _ => {}
+            }
+            return;
+        }
         match input {
             Input::PointerMove { x, y } | Input::PointerEnter { x, y } => self.pointer(*x, *y),
             Input::PointerLeave => {

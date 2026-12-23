@@ -131,7 +131,10 @@ pointer is the chosen one; a click chooses it. Every rule is in `src/region.rs` 
 `bingux_ui::desktop::capture_toolbar` on its own host card (`popup_card(..).draw(ChromeDraw::Host)` on `DeskPaint::Panel`, the card's
 radius 20, outline, outer stroke and blur from the host). 320 by 176 with the compact page; 360 by the settings height with the
 settings page; 24 px above the bottom of the output and centred until it is dragged, then held 24 px inside the output
-(`CaptureTool.qml:1061-1089`, `src/layout.rs`).
+(`CaptureTool.qml:1061-1089`, `src/layout.rs`). A press on its background starts the drag and the pointer is then given to the selector
+under it (`Handle::grab_popup_pointer`): the selector's place on the output does not move, so the drag reads the pointer there. The
+toolbar's own pointer events are in the card's coordinates, and the card is what moves: an event made before the compositor has moved
+the card is read against its old place, and under load the card overshot the pointer (6 of 10 runs of the session test on a GPU renderer).
 
 | Part             | Value                                                                                                                                                                                                                                       | QML                         |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
