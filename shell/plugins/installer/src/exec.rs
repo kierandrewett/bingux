@@ -17,6 +17,16 @@ use crate::wizard::Program;
 pub enum Done {
     Scanned(Scanned),
     Joined(bool),
+    /// The log was written to `path`, or `error` says why not.
+    Saved {
+        path: String,
+        error: Option<String>,
+    },
+    /// A program ended: `error` says why it did not work (it did not start, or it exited with a failure).
+    Started {
+        program: Program,
+        error: Option<String>,
+    },
 }
 
 /// The programs by name: each a command and the arguments before the wizard's own.
@@ -49,14 +59,24 @@ pub struct Commands {
     runs: Vec<Run>,
 }
 
-/// What `nmcli` printed, and whether it succeeded.
-fn run(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program)
+/// What `nmcli` printed, and whether it succeeded; `input` is written to its stdin (nothing a person typed goes on a command line).
+fn run(program: &str, args: &[&str], input: Option<&str>) -> Option<String> {
+    let mut child = Command::new(program)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .spawn()
         .ok()?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // A program that exits before it reads its input closes the pipe: its exit status says what happened.
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    let output = child.wait_with_output().ok()?;
     output
         .status
         .success()
@@ -114,6 +134,7 @@ impl Commands {
             let devices = run(
                 &nmcli,
                 &["--terse", "--fields", "DEVICE,TYPE,STATE", "device"],
+                None,
             );
             let wifi = run(
                 &nmcli,
@@ -129,6 +150,7 @@ impl Commands {
                     "--rescan",
                     "auto",
                 ],
+                None,
             );
             Some(Done::Scanned(Scanned { devices, wifi }))
         });
@@ -138,15 +160,18 @@ impl Commands {
     pub fn join(&mut self, ssid: String, password: Option<String>) {
         let nmcli = self.programs.nmcli.clone();
         self.spawn("installer-join", move || {
-            let mut args = vec!["--wait", "30", "device", "wifi", "connect", ssid.as_str()];
-            if let Some(password) = &password {
-                args.extend(["password", password.as_str()]);
+            // `--ask` makes nmcli read the password from its stdin: on the command line any process could read it.
+            let mut args = vec!["--wait", "30"];
+            if password.is_some() {
+                args.push("--ask");
             }
-            Some(Done::Joined(run(&nmcli, &args).is_some()))
+            args.extend(["device", "wifi", "connect", ssid.as_str()]);
+            let input = password.map(|password| format!("{password}\n"));
+            Some(Done::Joined(run(&nmcli, &args, input.as_deref()).is_some()))
         });
     }
 
-    /// Starts a program and does not wait for its answer.
+    /// Starts a program on a worker and reports how it ended.
     pub fn start(&mut self, program: Program) {
         let command = match program {
             Program::LiveSwitch => self.programs.live_switch.clone(),
@@ -154,31 +179,116 @@ impl Commands {
         };
         self.spawn("installer-start", move || {
             let (name, args) = command.split_first()?;
-            match Command::new(name)
+            let error = match Command::new(name)
                 .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .spawn()
+                .status()
             {
-                Ok(mut child) => {
-                    let _ = child.wait();
-                }
-                Err(error) => eprintln!("installer: {name} did not start: {error}"),
-            }
-            None
+                Ok(status) if status.success() => None,
+                Ok(status) => Some(format!("{name} {status}")),
+                Err(error) => Some(format!("{name} did not start: {error}")),
+            };
+            Some(Done::Started { program, error })
         });
     }
 
-    /// Writes the log to `path`.
-    pub fn save_log(&mut self, path: String, text: String) {
+    /// Writes the log to a file in `/tmp` named for the time, and reports where it went or why it did not.
+    pub fn save_log(&mut self, text: String) {
         self.spawn("installer-save", move || {
-            let written =
-                std::fs::File::create(&path).and_then(|mut file| file.write_all(text.as_bytes()));
-            if let Err(error) = written {
-                eprintln!("installer: the log could not be saved to {path}: {error}");
-            }
-            None
+            let path = format!(
+                "/tmp/bingux-installer-{}.log",
+                jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
+            );
+            let error = std::fs::File::create(&path)
+                .and_then(|mut file| file.write_all(text.as_bytes()))
+                .err()
+                .map(|error| error.to_string());
+            Some(Done::Saved { path, error })
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_goes_to_the_program_s_stdin_and_not_to_its_arguments() {
+        let out = run(
+            "sh",
+            &["-c", "read word; echo \"got $word\""],
+            Some("secret\n"),
+        );
+        assert_eq!(out.as_deref(), Some("got secret\n"));
+        assert_eq!(run("sh", &["-c", "exit 3"], None), None);
+    }
+
+    fn wait_for(commands: &Commands) -> Done {
+        for _ in 0..400 {
+            if let Some(done) = commands.take().pop() {
+                return done;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("nothing finished");
+    }
+
+    #[test]
+    fn a_program_that_fails_or_is_missing_reports_why() {
+        let programs = Programs {
+            nmcli: "nmcli".to_owned(),
+            live_switch: vec!["sh".to_owned(), "-c".to_owned(), "exit 1".to_owned()],
+            reboot: vec!["/nonexistent/reboot".to_owned()],
+        };
+        let mut commands = Commands::new(programs, LateWaker::new());
+        commands.start(Program::LiveSwitch);
+        assert!(matches!(
+            wait_for(&commands),
+            Done::Started { program: Program::LiveSwitch, error: Some(error) } if error.contains("exit status: 1")
+        ));
+        commands.start(Program::Reboot);
+        assert!(matches!(
+            wait_for(&commands),
+            Done::Started { program: Program::Reboot, error: Some(error) } if error.contains("did not start")
+        ));
+    }
+
+    #[test]
+    fn a_program_that_works_reports_no_error() {
+        let programs = Programs {
+            nmcli: "nmcli".to_owned(),
+            live_switch: vec!["true".to_owned()],
+            reboot: vec!["true".to_owned()],
+        };
+        let mut commands = Commands::new(programs, LateWaker::new());
+        commands.start(Program::Reboot);
+        assert_eq!(
+            wait_for(&commands),
+            Done::Started {
+                program: Program::Reboot,
+                error: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_written_says_so_and_one_that_can_names_its_file() {
+        let mut commands = Commands::new(Programs::default(), LateWaker::new());
+        commands.save_log("one\n".to_owned());
+        let Done::Saved { path, error } = wait_for(&commands) else {
+            panic!("a save");
+        };
+        assert!(
+            path.starts_with("/tmp/bingux-installer-") && path.ends_with(".log"),
+            "{path}"
+        );
+        assert_eq!(error, None);
+        assert_eq!(
+            std::fs::read_to_string(&path).ok().as_deref(),
+            Some("one\n")
+        );
+        let _ = std::fs::remove_file(path);
     }
 }

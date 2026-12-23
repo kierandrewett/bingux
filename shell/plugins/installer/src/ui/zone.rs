@@ -70,7 +70,6 @@ impl Component for ZonePage {
         let chosen = zones.iter().position(|zone| zone.zone == self.timezone);
 
         // The map and the line under it.
-        let bus = self.bus.clone();
         let press_bus = self.bus.clone();
         let dots = zones.iter().map(|zone| {
             let (x, y) = zone.at(map_width, map_height);
@@ -297,7 +296,6 @@ impl Component for ZonePage {
                         .note("Uses systemd-timesyncd."),
                     ),
             );
-        let _ = bus;
         rect()
             .component("TimezonePage")
             .width(Size::fill())

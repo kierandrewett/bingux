@@ -17,6 +17,14 @@ pub fn welcome(cx: &Cx) -> Element {
     let fit = ((height - (count - 1.0) * 4.0) / count).floor();
     let row_height = 40.0_f32.max(cx.sc(64.0).min(fit));
     let mut rows = column(4.0);
+    if !cx.w.start_error.is_empty() {
+        rows = rows.child(kiosk_notice(
+            KioskTone::Danger,
+            "That did not work",
+            cx.w.start_error.clone(),
+            cx.ui,
+        ));
+    }
     for (index, choice) in LOCALES.iter().enumerate() {
         let selected = cx.w.state.locale == choice.locale;
         rows = rows.child(
@@ -129,7 +137,7 @@ pub fn network(cx: &Cx) -> Element {
     );
     if !network.status.is_empty() {
         body = body.child(kiosk_text(network.status.clone(), cx.ui).tone(
-            if network.status_is_error() {
+            if network.status_error {
                 KioskTone::Danger
             } else {
                 KioskTone::Text

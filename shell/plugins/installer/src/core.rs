@@ -44,8 +44,14 @@ impl Core {
         }
     }
 
-    /// The first probe, as the QML sends it when it starts.
+    /// The first probe, as the QML sends it when it starts, and the time zone list read ahead.
     pub fn start(&mut self) {
+        // The time zone list is parsed once, on first use: do it here, off the plugin thread, so the page's first draw finds it.
+        let _ = std::thread::Builder::new()
+            .name("installer-zones".to_owned())
+            .spawn(|| {
+                let _ = crate::timezones::zones();
+            });
         let effects = self.wizard.start();
         self.run(effects);
         self.publish();
@@ -77,7 +83,7 @@ impl Core {
                 Effect::Start(program) => self.commands.start(program),
                 Effect::Scan => self.commands.scan(),
                 Effect::Join { ssid, password } => self.commands.join(ssid, password),
-                Effect::SaveLog { path, text } => self.commands.save_log(path, text),
+                Effect::SaveLog { text } => self.commands.save_log(text),
             }
         }
     }
@@ -113,6 +119,14 @@ impl Core {
                     Vec::new()
                 }
                 Done::Joined(ok) => self.wizard.on_joined(ok),
+                Done::Saved { path, error } => {
+                    self.wizard.on_saved(path, error);
+                    Vec::new()
+                }
+                Done::Started { program, error } => {
+                    self.wizard.on_started(program, error);
+                    Vec::new()
+                }
             };
             self.run(effects);
             changed = true;

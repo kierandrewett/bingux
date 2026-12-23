@@ -196,7 +196,6 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let commands = Commands::new(config.programs.clone(), late.clone());
     let core = Rc::new(RefCell::new(Core::new(client, commands, metrics)));
     let kept = Rc::clone(&core);
-    bingux_shell_host::on_shutdown(|| {});
     g.host().log_at(
         LogLevel::Info,
         &format!("installer: the daemon is at {}", config.socket.display()),

@@ -47,6 +47,8 @@ pub struct Network {
     pub selected: String,
     pub password: String,
     pub busy: bool,
+    /// The status reports a failure: drawn red.
+    pub status_error: bool,
 }
 
 /// The wired line from `nmcli device`: the first ethernet device, connected or not.
@@ -122,10 +124,8 @@ impl Network {
         self.selected = ssid;
         self.password.clear();
         self.status.clear();
+        self.status_error = false;
     }
-
-    /// A scan starts. The status of an earlier one stays until the answer replaces it.
-    pub fn begin_scan(&mut self) {}
 
     /// Takes what a scan printed. A failed Wi-Fi list says so, as the QML's status does until the person selects a network.
     pub fn scanned(&mut self, scanned: Scanned) {
@@ -136,7 +136,10 @@ impl Network {
             Some(text) => {
                 self.networks = parse_wifi(&text);
             }
-            None => self.status = NO_WIFI.to_owned(),
+            None => {
+                self.status = NO_WIFI.to_owned();
+                self.status_error = true;
+            }
         }
     }
 
@@ -147,6 +150,7 @@ impl Network {
         }
         self.busy = true;
         self.status = format!("Joining {}\u{2026}", self.selected);
+        self.status_error = false;
         let password = self.needs_password().then(|| self.password.clone());
         Some((self.selected.clone(), password))
     }
@@ -154,6 +158,7 @@ impl Network {
     pub fn joined(&mut self, ok: bool) {
         self.busy = false;
         self.password.clear();
+        self.status_error = !ok;
         self.status = if ok {
             format!("Connected to {}.", self.selected)
         } else {
@@ -162,11 +167,6 @@ impl Network {
                 self.selected
             )
         };
-    }
-
-    /// The status is an error: red.
-    pub fn status_is_error(&self) -> bool {
-        self.status.starts_with("Could not") || self.status.contains("not available")
     }
 }
 
@@ -233,7 +233,7 @@ mod tests {
         assert!(network.busy && network.status == "Joining CoffeeShop\u{2026}");
         assert!(!network.can_join(), "busy");
         network.joined(false);
-        assert!(network.status_is_error());
+        assert!(network.status_error);
         network.select("OpenAir".to_owned());
         assert_eq!(network.begin_join(), Some(("OpenAir".to_owned(), None)));
         network.select("HomeNet".to_owned());
@@ -248,7 +248,7 @@ mod tests {
             wifi: None,
         });
         assert_eq!(network.status, NO_WIFI);
-        assert!(network.status_is_error());
+        assert!(network.status_error);
         network.select("x".to_owned());
         assert_eq!(network.status, "", "selecting a network clears the status");
     }

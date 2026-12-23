@@ -5,12 +5,12 @@ use bingux_ui::desktop::{
     session_slider,
 };
 use bingux_ui::embed::view::*;
-use bingux_ui::style::{DeskPaint, Paint};
+use bingux_ui::style::Paint;
 
 use super::{Cx, GAP, column, row, space};
 use crate::partitions;
 use crate::probe::Disk;
-use crate::schema::{self, MIN_DISK_BYTES, format_bytes, role_name};
+use crate::schema::{MIN_DISK_BYTES, format_bytes, role_name};
 use crate::state::Storage;
 use crate::wizard::{Msg, Wizard};
 
@@ -747,6 +747,5 @@ pub fn partitions(cx: &Cx) -> Element {
     for problem in problems {
         body = body.child(kiosk_text(problem, cx.ui).tone(KioskTone::Danger));
     }
-    let _ = (DeskPaint::Text, schema::GIB);
     kiosk_scroll(body, cx.ui).into_element()
 }
