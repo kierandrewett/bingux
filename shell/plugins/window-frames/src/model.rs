@@ -8,7 +8,7 @@
 /// The nodes of a frame that this model places.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
-    /// The bar's node: only its visibility is written here, its size is the host's to follow.
+    /// The bar's node: its visibility and its top are written here, its size is the host's to follow.
     Bar,
     /// One of the eight resize handles, in the order of [`Handle::ALL`].
     Handle(usize),
@@ -161,6 +161,12 @@ impl FrameModel {
         };
         if before.is_none_or(|before| before.fullscreen != now.fullscreen) {
             put(Part::Bar, "visible", Prop::Bool(!now.fullscreen));
+        }
+        // The bar's top is the chrome above the window's content. The root's layout may give the chrome after the bar was made (a root
+        // made while the fonts warm waits for them), so the place is written whenever the chrome changes, not once from what was known
+        // when the bar's node was made.
+        if before.is_none_or(|before| before.chrome != now.chrome) {
+            put(Part::Bar, "y", Prop::Num(-now.chrome));
         }
         for (at, handle) in Handle::ALL.into_iter().enumerate() {
             let rect = handle.rect(now.width, now.height, -now.chrome, now.reach);
