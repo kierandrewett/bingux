@@ -6723,7 +6723,7 @@ fn wheel_table(width: f32) -> Element {
         })
         .collect();
     desk_table(
-        Rc::new(vec!["r1".to_owned(), "r2".to_owned()]),
+        std::rc::Rc::new(vec!["r1".to_owned(), "r2".to_owned()]),
         columns,
         |row: &String| row.clone(),
         |row, _| {
