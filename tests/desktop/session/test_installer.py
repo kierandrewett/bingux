@@ -586,7 +586,11 @@ def test_without_a_daemon_the_disk_page_says_the_service_is_not_reachable(start)
 
 
 def select_all_and_type(session: Session, text: str) -> None:
-    session.key("Control_L", "a")
+    """Ctrl+A, then the text. Control goes down as a key of its own: a surface of the shell learns which modifiers are held from the
+    modifier keys' events, and `wtype -M ctrl` sets the modifier state without sending one."""
+    session.key_down("Control_L")
+    session.key_tap("a")
+    session.key_up("Control_L")
     session.type(text)
 
 
