@@ -202,12 +202,14 @@ fn viewport(ctx: &Ctx, face: &Face) -> Element {
         let slot = if shown {
             rect().width(Size::fill()).height(Size::fill())
         } else {
-            // Kept, not shown: no room, and clipped to none, so nothing draws and nothing is hit (a body is not told to
-            // lay itself out in no width: it would wrap into a column of one letter and draw it).
+            // Kept, not shown: no room, clipped to none and fully transparent, so nothing draws and nothing is hit (a body is
+            // not told to lay itself out in no width: it would wrap into a column of one letter). The software path did not
+            // honour the clip to no size, and drew that column at the viewport's edge; the opacity hides it on every path.
             rect()
                 .width(Size::px(0.0))
                 .height(Size::px(0.0))
                 .overflow(Overflow::Clip)
+                .opacity(0.0)
         };
         area = area.child(slot.key(panel.id()).child(body));
     }
