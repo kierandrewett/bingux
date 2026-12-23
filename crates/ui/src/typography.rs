@@ -102,6 +102,15 @@ impl TextStyle {
         Self { ink, ..self }
     }
 
+    /// The same style with its lines `factor` times as far apart as the face's natural line height: what a proportional
+    /// `lineHeight` does in QML (`lineHeight: 1.2` is `line_spacing(1.2)`), as opposed to a multiple of the font size.
+    pub const fn line_spacing(self, factor: f32) -> Self {
+        Self {
+            leading: self.leading * factor,
+            ..self
+        }
+    }
+
     /// The same style at the regular weight.
     pub const fn regular(self) -> Self {
         Self {

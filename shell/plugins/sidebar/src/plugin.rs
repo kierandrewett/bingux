@@ -309,6 +309,9 @@ const TOP_RIGHT: Anchor = Anchor {
     left: false,
 };
 
+/// What makes a surface's content once the surface is attached.
+type MakeContent = Box<dyn Fn(&Attach) -> Box<dyn Content>>;
+
 /// Makes the sidebar's surfaces on `shell` and wires the controller to them.
 pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, bodies: Rc<dyn Bodies>) {
     let handle = shell.handle();
@@ -328,20 +331,19 @@ pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, bodies:
     });
     core.borrow_mut().attach(handle.clone(), cards);
 
-    let mut add =
-        |part: Part, spec: SurfaceSpec, make: Box<dyn Fn(&Attach) -> Box<dyn Content>>| {
-            let node_parts = Rc::clone(&parts);
-            let id = shell.add_surface(
-                spec,
-                Box::new(move |attach: &Attach| {
-                    node_parts.set_node(part, attach.node);
-                    make(attach)
-                }),
-            );
-            parts.set_surface(part, id);
-            // Nothing shows until the controller says so.
-            handle.set_surface_visible(id, false);
-        };
+    let mut add = |part: Part, spec: SurfaceSpec, make: MakeContent| {
+        let node_parts = Rc::clone(&parts);
+        let id = shell.add_surface(
+            spec,
+            Box::new(move |attach: &Attach| {
+                node_parts.set_node(part, attach.node);
+                make(attach)
+            }),
+        );
+        parts.set_surface(part, id);
+        // Nothing shows until the controller says so.
+        handle.set_surface_visible(id, false);
+    };
 
     // The panel: the bar's glass over a blur, clipped to its output (below the bar for the top edge).
     let panel_core = Rc::clone(core);

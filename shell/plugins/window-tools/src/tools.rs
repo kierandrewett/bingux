@@ -40,7 +40,17 @@ struct LabelsUp {
 }
 
 /// Runs a closure on the plugin's thread after a delay.
-type After = Rc<dyn Fn(Duration, Box<dyn FnOnce()>)>;
+pub type After = Rc<dyn Fn(Duration, Box<dyn FnOnce()>)>;
+
+/// What the tools ask of the plugin around them.
+pub struct Callbacks {
+    /// Tells the other plugins that this plugin's panel opened, so they close theirs.
+    pub menu_opened: Rc<dyn Fn()>,
+    /// What the renderer draws.
+    pub caps: Rc<dyn Fn() -> Caps>,
+    /// Runs a closure on the plugin's thread later.
+    pub after: After,
+}
 
 /// The window tools.
 pub struct Tools {
@@ -66,17 +76,20 @@ pub struct Tools {
 }
 
 impl Tools {
-    /// The tools of a plugin. `caps` reads what the renderer draws, `after` runs a closure on the plugin's thread later.
+    /// The tools of a plugin, with what they ask of it in `callbacks`.
     pub fn new(
         handle: Handle,
         waker: Waker,
         desktop: Rc<dyn Desktop>,
         carriers: Carriers,
         dismissals: Dismissals,
-        menu_opened: Rc<dyn Fn()>,
-        caps: Rc<dyn Fn() -> Caps>,
-        after: After,
+        callbacks: Callbacks,
     ) -> Rc<Self> {
+        let Callbacks {
+            menu_opened,
+            caps,
+            after,
+        } = callbacks;
         Rc::new_cyclic(|me| Self {
             me: me.clone(),
             handle,

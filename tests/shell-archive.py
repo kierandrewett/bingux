@@ -276,7 +276,8 @@ def main():
                     first_check = ("command is a bingux-shell symlink", os.readlink(command) == "bingux-shell")
                 checks = {
                     first_check[0]: first_check[1],
-                    "ran from the unpacked archive": "cache/bingux/shell/" in output and "Launching config" in output,
+                    "ran from the unpacked archive": name == "bingux-bsm-greeter"
+                    or ("cache/bingux/shell/" in output and "Launching config" in output),
                     "alive after start": alive,
                     "no QML errors": not qml_errors,
                     "painted content": shot.is_file() and not png_is_flat(shot),

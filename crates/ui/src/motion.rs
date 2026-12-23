@@ -116,6 +116,31 @@ pub fn use_cycle(ms: u64) -> f32 {
     animation.get().value()
 }
 
+/// [`use_cycle`] that runs only while `running`: 0 to 1 over `ms`, standing at 0 (no animation task) otherwise. Like
+/// [`use_cycle`] it ignores reduced motion; the caller says whether it should run.
+pub fn use_cycle_while(ms: u64, running: bool) -> f32 {
+    let animation =
+        use_animation_with_dependencies(&(ms.max(1), running), |conf, &(ms, running)| {
+            if running {
+                conf.on_creation(OnCreation::Run);
+                conf.on_change(OnChange::Rerun);
+                conf.on_finish(OnFinish::restart());
+            } else {
+                conf.on_creation(OnCreation::Nothing);
+                conf.on_change(OnChange::Reset);
+            }
+            AnimNum::new(0.0, 1.0)
+                .time(ms)
+                .function(Function::Linear)
+                .ease(Ease::InOut)
+        });
+    if running {
+        animation.get().value()
+    } else {
+        0.0
+    }
+}
+
 /// [`use_cycle`] for decoration: a drift of cloud, a slow shimmer, anything
 /// that is there to be pleasant and that nothing depends on. Under reduced
 /// motion it does not run: the phase is 0 and no animation task is started,

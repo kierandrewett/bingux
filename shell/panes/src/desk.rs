@@ -17,7 +17,7 @@ use bingux_ui::platform::apps::DesktopEntry;
 use gnoblin::{Host, LogLevel};
 
 use crate::calendar_state::View;
-use crate::model::{Hub, Model, ServicesView, Source};
+use crate::model::{Hub, Model, ServicesView};
 use crate::ui::{CalendarCommand, MetricsCommand, ServicesCommand, metrics};
 use crate::{calendar, metrics as feed, process_action, services};
 
@@ -40,16 +40,11 @@ pub fn now_ms() -> i64 {
         .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0))
 }
 
-/// The keyboard sources a metrics record carried and the one in use.
-pub type Input = (Vec<Source>, Option<usize>);
-
 /// What a [`Desk::drain`] found that the plugin must act on.
 #[derive(Debug, Default)]
 pub struct Drained {
     /// A service action was confirmed: drain again after [`STATUS_SHOWN`] so the confirmation goes.
     pub confirmed: bool,
-    /// The newest keyboard sources of a record (the top bar's selector; the sidebar ignores them).
-    pub input: Option<Input>,
 }
 
 /// The calendar application to start.
@@ -105,10 +100,9 @@ impl Desk {
         self.drain_applications();
         self.drain_calendar();
         self.drain_process_actions();
-        let input = self.drain_metrics(now_ms);
+        self.drain_metrics(now_ms);
         Drained {
             confirmed: self.drain_services(),
-            input,
         }
     }
 
@@ -151,10 +145,8 @@ impl Desk {
         }
     }
 
-    /// Writes the messages of the metrics worker into the model (`Metrics.qml`: `ingest`, `armFreshnessTimeout`); the keyboard
-    /// sources of the newest record come back.
-    fn drain_metrics(&self, now_ms: i64) -> Option<Input> {
-        let mut input = None;
+    /// Writes the messages of the metrics worker into the model (`Metrics.qml`: `ingest`, `armFreshnessTimeout`).
+    fn drain_metrics(&self, now_ms: i64) {
         for message in self.metrics.drain() {
             let mut state = self.hub.model.metrics;
             let mut next = state.peek().clone();
@@ -174,9 +166,6 @@ impl Desk {
                     if record.hardware.is_some() {
                         next.hardware = record.hardware.clone();
                     }
-                    if record.input.is_some() {
-                        input = record.input.clone();
-                    }
                 }
             }
             if next != *state.peek() {
@@ -184,7 +173,6 @@ impl Desk {
             }
             self.hub.wake();
         }
-        input
     }
 
     /// Takes what the services worker found, and drops a confirmation that has been up four seconds; `true` when a finished

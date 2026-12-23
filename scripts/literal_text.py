@@ -221,9 +221,9 @@ ALLOWED: list[tuple[str, str, str, str]] = [
     ),
     (
         "*",
-        r"^crates/ui/src/session_lock\.rs$",
+        r"^crates/ui/src/(?:session_lock|layer_surface|output_client)\.rs$",
         r"^(?:the [A-Za-z -]+|P6.*255.*)$",
-        "diagnostics of the lock program, which draws no window to read them in: the step that failed, written in English "
+        "diagnostics of the lock and layer-shell client paths, which draw no window to read them in: the step that failed, written in English "
         "to the program's log like any log line, and the header of a test frame's PPM file",
     ),
     (
