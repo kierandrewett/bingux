@@ -1205,6 +1205,11 @@
     "zone": "Australia/Sydney"
   },
   {
+    "lat": 52.3667,
+    "lon": 4.9,
+    "zone": "Europe/Amsterdam"
+  },
+  {
     "lat": 42.5,
     "lon": 1.5167,
     "zone": "Europe/Andorra"

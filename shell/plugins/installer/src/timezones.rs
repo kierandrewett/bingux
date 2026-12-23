@@ -1,4 +1,4 @@
-//! The cities of the time zone page: one dot on the map for each line of `zone1970.tab` (`assets/timezones.json`), and the map's
+//! The cities of the time zone page: one dot on the map for each line of `zone1970.tab`, and the extra zones `make-assets.py` adds (`assets/timezones.json`), and the map's
 //! own geometry (an equirectangular Natural Earth land layer, latitude 85 to -60).
 
 use std::sync::OnceLock;
@@ -90,6 +90,18 @@ mod tests {
     fn the_file_holds_the_zones_with_places() {
         assert!(zones().len() > 300);
         assert!(zones().iter().any(|zone| zone.zone == "Europe/London"));
+    }
+
+    #[test]
+    fn every_language_s_default_zone_is_on_the_map() {
+        for choice in crate::state::LOCALES {
+            assert!(
+                zones().iter().any(|zone| zone.zone == choice.timezone),
+                "{} has no marker for {}",
+                choice.locale,
+                choice.timezone
+            );
+        }
     }
 
     #[test]

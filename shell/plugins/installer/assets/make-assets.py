@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Regenerate the installer's map and timezone assets from public-domain sources.
 
-    make-assets.py --land ne_110m_land.geojson --zone1970 /usr/share/zoneinfo/zone1970.tab
+    make-assets.py --land ne_110m_land.geojson --zone1970 /usr/share/zoneinfo/zone1970.tab --zone-tab /usr/share/zoneinfo/zone.tab
 
 Writes world-map.svg (equirectangular land, lat 85 to -60) and timezones.json (one entry per
-zone in zone1970.tab with its lat/lon). See SOURCES.md for licences. Output is deterministic.
+zone in zone1970.tab with its lat/lon, plus the zones of EXTRA_ZONES from zone.tab). See SOURCES.md for licences. Output is deterministic.
 """
 
 from __future__ import annotations
@@ -70,8 +70,18 @@ def coordinates(text: str) -> tuple[float, float]:
     return dms(match.group(1)), dms(match.group(2))
 
 
-def timezones_json(zone_tab: pathlib.Path) -> list[dict[str, object]]:
+# Zones that zone1970.tab folds into a neighbour but a locale of the installer defaults to: the map would show no marker for them.
+# They are read from zone.tab, which lists every zone with its own coordinates.
+EXTRA_ZONES = ("Europe/Amsterdam",)
+
+
+def timezones_json(zone_tab: pathlib.Path, zone_tab_full: pathlib.Path) -> list[dict[str, object]]:
     zones = []
+    for line in zone_tab_full.read_text(encoding="utf-8").splitlines():
+        columns = line.split("\t")
+        if len(columns) >= 3 and columns[2] in EXTRA_ZONES:
+            lat, lon = coordinates(columns[1])
+            zones.append({"zone": columns[2], "lat": round(lat, 4), "lon": round(lon, 4)})
     for line in zone_tab.read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#"):
             continue
@@ -87,11 +97,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--land", required=True, type=pathlib.Path)
     parser.add_argument("--zone1970", required=True, type=pathlib.Path)
+    parser.add_argument("--zone-tab", required=True, type=pathlib.Path)
     parser.add_argument("--out", type=pathlib.Path, default=HERE)
     args = parser.parse_args()
     (args.out / "world-map.svg").write_text(world_svg(args.land), encoding="utf-8")
     (args.out / "timezones.json").write_text(
-        json.dumps(timezones_json(args.zone1970), indent=1, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(timezones_json(args.zone1970, args.zone_tab), indent=1, sort_keys=True) + "\n", encoding="utf-8"
     )
 
 
