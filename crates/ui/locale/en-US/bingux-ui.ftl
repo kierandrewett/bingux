@@ -2683,3 +2683,6 @@ ui-greeter-power-ask = { $action }?
 ui-greeter-power-warning = Everyone who is signed in will be signed out.
 # The button that withdraws a power request, and the row that leaves the question.
 ui-greeter-cancel = Cancel
+
+## The kiosk card of a full-screen flow (a login, a first-run setup, the installer).
+ui-kiosk-back = Back

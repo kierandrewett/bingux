@@ -113,6 +113,8 @@ pub struct DeskButton {
     auto_focus: bool,
     compact: bool,
     height: Option<f32>,
+    width: Option<f32>,
+    name: Option<String>,
     short: bool,
     padding: Space,
     wrap_to: Option<f32>,
@@ -135,6 +137,8 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         auto_focus: false,
         compact: false,
         height: None,
+        width: None,
+        name: None,
         short: false,
         padding: space::PAD,
         wrap_to: None,
@@ -184,6 +188,25 @@ impl DeskButton {
     /// (`ShellDialogCard.focusDefault`).
     pub fn auto_focus(mut self, auto_focus: bool) -> Self {
         self.auto_focus = auto_focus;
+        self
+    }
+
+    /// A height of `px` logical pixels, for a button whose height is measured at run time (a card that scales its footer), with
+    /// the corner of any button.
+    pub fn height_px(mut self, px: f32) -> Self {
+        self.height = Some(px);
+        self
+    }
+
+    /// The name assistive technology reads, for a button that has no text (a back arrow).
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// A width of `px` logical pixels, for a button whose width is measured at run time.
+    pub fn width_px(mut self, px: f32) -> Self {
+        self.width = Some(px);
         self
     }
 
@@ -352,7 +375,7 @@ impl Component for DeskButton {
             .a11y_enabled(enabled)
             .a11y_role(AccessibilityRole::Button)
             .a11y_auto_focus(self.auto_focus && enabled)
-            .a11y_alt(self.text.clone())
+            .a11y_alt(self.name.clone().unwrap_or_else(|| self.text.clone()))
             // `ActionButton.qml:28-29`: at least 36 px wide, 12 px of padding, 36 px high.
             .maybe(wrapped.is_none(), |button| match self.height {
                 Some(height) => button.height(Size::px(height)),
@@ -433,6 +456,10 @@ impl Component for DeskButton {
                 )
             })
             .maybe(self.wide, |button| button.tw(&tokens, &[w_full()]))
+            // ui-lint: allow(a width measured at run time by the card that holds the button)
+            .maybe(self.width.is_some(), |button| {
+                button.width(Size::px(self.width.unwrap_or_default()))
+            })
             .child(content)
             .focusable_inside(ring)
     }
