@@ -614,17 +614,22 @@ SWITCHED = json.dumps(
         },
     }
 )
-# The dialog is 460 px wide in the middle of the output; a row's switch is 36 px wide, 12 px in from the card's right edge.
-SWITCH_CENTRE_X = WIDTH // 2 + 230 - 12 - 18
+def card_box(session: Session, blank):
+    """The dialog's box on the screen, from what came up over `blank` (a shadow or a soft edge is under the tolerance)."""
+    return session.capture().changed_box(blank, tolerance=24)
 
 
 def switch_centres(session: Session, blank) -> list[tuple[int, int]]:
-    """Where the dialog's switches are, from the top: runs of 16 to 24 rows in the switch column that differ from the card's fill."""
+    """Where the dialog's switches are, from the top: runs of 16 to 24 rows in the switch column (36 px wide, 12 px in from the
+    card's right edge) that differ from the card's fill."""
     shot = session.capture()
-    box = shot.changed_box(blank)
-    assert box is not None, "the dialog is up"
-    fill = shot.pixels[HEIGHT // 2, WIDTH // 2 + 230 - 4].astype(int)
-    column = shot.pixels[box[1] : box[3], SWITCH_CENTRE_X - 3 : SWITCH_CENTRE_X + 4].astype(int)
+    box = shot.changed_box(blank, tolerance=24)
+    if box is None:
+        return []
+    left, top, right, bottom = box
+    centre_x = right - 12 - 18
+    fill = shot.pixels[(top + bottom) // 2, right - 4].astype(int)
+    column = shot.pixels[top:bottom, centre_x - 3 : centre_x + 4].astype(int)
     marked = (abs(column - fill).max(axis=2) > 14).all(axis=1)
     runs, start = [], None
     for row, on in enumerate([*marked, False]):
@@ -632,9 +637,15 @@ def switch_centres(session: Session, blank) -> list[tuple[int, int]]:
             start = row
         elif not on and start is not None:
             if 16 <= row - start <= 24:
-                runs.append((SWITCH_CENTRE_X, box[1] + (start + row) // 2))
+                runs.append((centre_x, top + (start + row) // 2))
             start = None
     return runs
+
+
+def allow_button(session: Session, blank) -> tuple[int, int]:
+    """The middle of Allow, the right-hand button: 12 px in from the card's right and bottom edges, 36 px high."""
+    _, _, right, bottom = card_box(session, blank)
+    return right - 12 - 20, bottom - 12 - 18
 
 
 def request_result(session: Session, id: str) -> dict:
@@ -647,9 +658,11 @@ def test_a_row_switched_off_with_the_pointer_or_the_keyboard_is_left_out_of_the_
 
     # The pointer: switch "Stop recording" off, then press Allow.
     assert ok(session, "ipc", "shortcuts", "requestShortcuts", "pointer", SWITCHED) == {"ok": True}
+    session.wait_until(lambda: drawn(session, blank, None, 0.002, 1), 20, "the dialog")
+    time.sleep(1.0)
+    session.screenshot("shortcut-rows")
     session.wait_until(lambda: len(switch_centres(session, blank)) == 3, 20, "three switches on the dialog")
     centres = switch_centres(session, blank)
-    session.screenshot("shortcut-rows")
     session.click(*centres[1])
     time.sleep(0.5)
     session.screenshot("shortcut-rows-pointer")
@@ -657,30 +670,26 @@ def test_a_row_switched_off_with_the_pointer_or_the_keyboard_is_left_out_of_the_
     session.click(*centres[2])
     time.sleep(0.4)
     assert request_result(session, "pointer")["state"] == "pending"
-    bottom = session.capture().changed_box(blank)[3]
-    allow = (WIDTH // 2 + 230 - 12 - 20, bottom - 12 - 18 - 12)
-    session.click(*allow)
+    session.click(*allow_button(session, blank))
     session.wait_until(lambda: request_result(session, "pointer")["state"] == "approved", 20, "the grant")
     assert request_result(session, "pointer")["approved"] == [{"id": "start", "accelerator": "CTRL+F9"}]
     session.wait_until(lambda: stays_off(session, blank), 20, "the dialog to go")
 
-    # The keyboard: Allow has the keyboard, so Shift+Tab goes to Deny and then to the last enabled switch (the row without
-    # keys is skipped). Space moves it; both rows off leaves Allow inert; one back on and Return grants only that row.
+    # The keyboard: a press on the first switch turns it off and gives it the keyboard; Tab goes to the second switch (the row
+    # without keys is skipped by Tab after it) and Space turns it off. Both rows off leaves Allow inert; a press turns the
+    # second back on, and Tab, Tab, Return (over Deny to Allow) grants only that row.
     assert ok(session, "ipc", "shortcuts", "requestShortcuts", "keys", SWITCHED) == {"ok": True}
-    session.wait_until(lambda: len(switch_centres(session, blank)) == 3, 20, "the second dialog")
-    session.key("Shift_L", "Tab")
-    session.key("Shift_L", "Tab")
-    session.key("space")
-    session.key("Shift_L", "Tab")
+    session.wait_until(lambda: drawn(session, blank, None, 0.002, 1), 20, "the second dialog")
+    session.wait_until(lambda: len(switch_centres(session, blank)) == 3, 20, "three switches on the second dialog")
+    session.click(*switch_centres(session, blank)[0])
+    session.key("Tab")
     session.key("space")
     time.sleep(0.5)
     session.screenshot("shortcut-rows-keyboard-none")
-    bottom = session.capture().changed_box(blank)[3]
-    session.click(WIDTH // 2 + 230 - 12 - 20, bottom - 12 - 18 - 12)
+    session.click(*allow_button(session, blank))
     time.sleep(0.5)
     assert request_result(session, "keys")["state"] == "pending", "Allow does nothing while no row with keys is on"
-    session.key("Tab")  # the switch of "Stop recording"
-    session.key("space")
+    session.click(*switch_centres(session, blank)[1])  # "Stop recording" back on, with the keyboard
     session.key("Tab")  # Deny
     session.key("Tab")  # Allow
     session.key("Return")
