@@ -285,6 +285,12 @@ impl Client {
         self.state.frame.take()
     }
 
+    /// The `wl_output.transform` the compositor says it applied to the frame that was last asked for (0 is none), for a reader of
+    /// [`Capture::read`] who wants the picture the output shows: [`Frame::untransformed`].
+    pub fn transform(&self) -> u32 {
+        self.state.transform
+    }
+
     /// One frame of `source`, now.
     pub fn grab(&mut self, source: Source<'_>, cursor: bool) -> Result<Frame, String> {
         let mut capture = self.open(source, cursor)?;

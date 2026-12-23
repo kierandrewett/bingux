@@ -56,6 +56,8 @@ struct Script {
     /// The folder chooser answers when the test says so, not at once.
     defer_folder: bool,
     folder_pending: Option<FolderAnswer>,
+    /// The answers a newer request replaced: the choosers that are still up of selectors that were closed.
+    folder_older: Vec<FolderAnswer>,
     folders: usize,
 }
 
@@ -100,7 +102,9 @@ impl Worker for Scripted {
         let mut script = self.0.borrow_mut();
         script.folders += 1;
         if script.defer_folder {
-            script.folder_pending = Some(done);
+            if let Some(older) = script.folder_pending.replace(done) {
+                script.folder_older.push(older);
+            }
             return;
         }
         let answer = script.folder.take().unwrap_or(Ok(None));

@@ -344,7 +344,8 @@ pub fn record(request: &Request, events: &Events, stop: &AtomicBool) -> bool {
         let first = loop {
             if let Some(result) = client.take_result() {
                 result.map_err(failure)?;
-                break capture.read()?;
+                // The picture the output shows, as a screenshot of it is: the transform the compositor applied is undone.
+                break capture.read()?.untransformed(client.transform());
             }
             if started.elapsed() > Duration::from_secs(10) {
                 return Err("The compositor did not answer for the first frame".to_owned());
@@ -429,7 +430,10 @@ pub fn record(request: &Request, events: &Events, stop: &AtomicBool) -> bool {
             pending = false;
             match result {
                 Ok(()) => match capture.read() {
-                    Ok(frame) => latest = cut(&frame).fitted(width, height),
+                    Ok(frame) => {
+                        latest =
+                            cut(&frame.untransformed(client.transform())).fitted(width, height);
+                    }
                     Err(message) => {
                         problem = Some(message);
                         break;
