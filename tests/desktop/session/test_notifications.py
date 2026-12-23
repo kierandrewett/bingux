@@ -124,6 +124,7 @@ def notify(
     body: str = "",
     *,
     app: str = "test",
+    icon: str = "",
     actions: tuple[str, ...] = (),
     timeout_ms: int = 0,
     urgency: int = 1,
@@ -137,7 +138,7 @@ def notify(
     )
     reply = session.run(
         ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", OBJECT, "--method", f"{NOTIFICATIONS}.Notify", "--",
-         app, str(replaces), "", summary, body, listing, hints, str(timeout_ms)]
+         app, str(replaces), icon, summary, body, listing, hints, str(timeout_ms)]
     ).stdout  # fmt: skip
     return int(reply.strip().strip("(),").split()[-1].rstrip(","))
 
@@ -290,6 +291,28 @@ def test_a_notification_is_a_toast_at_the_top_right(start):
     assert abs((right - left) - CARD) <= 3, boxes
     assert 70 <= bottom - top <= 140, boxes
     assert shot.changed_fraction(base, (0, 0, 1460, HEIGHT)) < 0.001, "nothing is drawn left of the toast's column"
+    session.log_report().assert_clean()
+
+
+def test_a_notification_of_the_shell_itself_shows_its_glyph_in_the_icon_slot(start):
+    """The shell's own failures (a missing program, a failed launch) name `dialog-error-symbolic`: a glyph of the bundled set,
+    which the card draws in the text colour and not a theme's dark file or a blank slot."""
+    session = start()
+    base = baseline(session)
+    notify(
+        session,
+        "Could not open Terminal",
+        "Install a terminal that provides xdg-terminal-exec.",
+        app="Bingux",
+        icon="dialog-error-symbolic",
+    )
+    shot, boxes = wait_cards(session, base, 1, name="toast")
+    session.screenshot("shell-toast")
+    left, top, _, _ = boxes[0]
+    # The icon slot is 32 px square, one padding in from the card's corner; the glyph fills it, so its body is light on the card.
+    slot = shot.pixels[top : top + 56, left : left + 56, :3].astype(int)
+    light = int((slot.min(axis=2) > 190).sum())
+    assert light > 250, f"the 32 px error glyph is light on the card, {light} light pixels in the slot"
     session.log_report().assert_clean()
 
 
