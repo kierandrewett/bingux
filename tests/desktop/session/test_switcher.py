@@ -600,10 +600,10 @@ def check_strip_follows_windows(session: Session) -> None:
             f"{name}: the picture is {right - left}x{bottom - top}, the QML's is {width}x{height}"
             f" for a window of {windows[name]['width']}x{windows[name]['height']}"
         )
-    # The box is what the strip paints: its fill, which stops 1 px inside the outline, and the outline where it differs enough from
-    # what is behind it to count, so it is the strip's width less 2 px (fill only) or the whole of it.
-    assert abs((box[2] - box[0]) - (strip_width - 1)) <= 2, (
-        f"the strip is {box[2] - box[0]} px wide without its outline or with it, the QML's is {strip_width}"
+    # The box is what the strip paints: its fill, which stops 1 px inside the outline, and each outline ring where it differs enough
+    # from what is behind it to count: the strip's width less 3 px up to 2 px more (both rings, on the flat renderer).
+    assert -3 <= (box[2] - box[0]) - strip_width <= 2, (
+        f"the strip's box is {box[2] - box[0]} px wide, the QML's strip is {strip_width}"
     )
 
 
