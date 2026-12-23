@@ -243,6 +243,11 @@ a shell surface that dismisses itself when a panel opens does it after the pixel
 `$XDG_RUNTIME_DIR/bingux-capture`, which only the user can open; it goes when the selector closes, or when the capture that was given it
 ends, and the folder is emptied when the plugin starts.
 
+The QML's `Image` read the file before its window was shown, so the picture was on the first frame. The cards here read it on a worker,
+so they are made invisible (opacity 0) and shown together, in one write, when every card with a picture reports that its tree is built
+and its picture has landed (`EmbedRoot::is_whole`). A picture that has not landed 750 ms after the first card was ticked is not waited
+for. A selector with no frozen picture is not held.
+
 ## Not done
 
 - The recording guide is a component (`capture_guide`) that nothing shows: the selector's shade is gone while a region is recorded, and no

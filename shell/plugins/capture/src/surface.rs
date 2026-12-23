@@ -164,6 +164,18 @@ type Grab = ((f64, f64), (f64, f64));
 const REQUEST_KEPT: std::time::Duration = std::time::Duration::from_secs(600);
 const REQUESTS_KEPT: usize = 15;
 
+/// The longest the selector is held back for its pictures: a picture that has not landed by then is not waited for.
+const VEIL_LIMIT: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// What holds the selector back while the frozen pictures are read, until all of them are on their cards (`Image` loaded the
+/// file before the QML's window was shown, so the picture was there on its first frame).
+struct Veil {
+    /// When its first card was ticked: the time it is held back from.
+    since: Option<Instant>,
+    /// Per output, whether its card has its picture, or has none to wait for.
+    whole: Vec<bool>,
+}
+
 /// The tool: model, cards and files.
 pub struct Core {
     handle: Handle,
@@ -492,14 +504,80 @@ impl Core {
         self.publish();
     }
 
-    /// The selector card over each output and the toolbar on the active one.
+    /// The selector card over each output and the toolbar on the active one. Over a frozen picture they stay invisible until every
+    /// card has its picture (`card_tick`), so the picture is on the first frame the user sees.
     fn open_cards(self: &Rc<Self>, outputs: &[OutputInfo]) {
+        let set = self.cards.get() + 1;
+        self.cards.set(set);
         let mut overlays = Vec::new();
+        let mut whole = Vec::new();
         for (index, output) in outputs.iter().enumerate() {
-            overlays.push(self.open_overlay(index, output));
+            let (overlay, pictured) = self.open_overlay(index, output, set);
+            overlays.push(overlay);
+            whole.push(!pictured);
         }
         *self.overlays.borrow_mut() = overlays;
         self.open_bar(outputs);
+        if whole.iter().all(|whole| *whole) {
+            return;
+        }
+        *self.veil.borrow_mut() = Some(Veil { since: None, whole });
+        for overlay in self.overlays.borrow().iter() {
+            self.handle.set_popup_number(overlay.card, "opacity", 0.0);
+        }
+        if let Some(bar) = self.bar.borrow().as_ref() {
+            self.handle.set_popup_number(bar.card, "opacity", 0.0);
+            self.handle.set_popup_number(bar.close, "opacity", 0.0);
+        }
+    }
+
+    /// A selector card was ticked. `whole` is whether its tree and its picture are in it; the cards are shown when all are, or
+    /// when the pictures have been waited for long enough.
+    fn card_tick(&self, set: u64, index: usize, whole: bool, now: Instant) {
+        if set != self.cards.get() {
+            return;
+        }
+        {
+            let mut veil = self.veil.borrow_mut();
+            let Some(veil) = veil.as_mut() else {
+                return;
+            };
+            if let Some(slot) = veil.whole.get_mut(index) {
+                *slot |= whole;
+            }
+            let since = *veil.since.get_or_insert(now);
+            if !veil.whole.iter().all(|whole| *whole)
+                && now.saturating_duration_since(since) < VEIL_LIMIT
+            {
+                return;
+            }
+        }
+        self.lift_veil();
+    }
+
+    /// When the veil gives up waiting for the pictures, once its first card has been ticked.
+    fn veil_deadline(&self) -> Option<Instant> {
+        self.veil
+            .borrow()
+            .as_ref()
+            .and_then(|veil| veil.since)
+            .map(|since| since + VEIL_LIMIT)
+    }
+
+    /// Shows the cards that were held back.
+    fn lift_veil(&self) {
+        if self.veil.borrow_mut().take().is_none() {
+            return;
+        }
+        for overlay in self.overlays.borrow().iter() {
+            self.handle.set_popup_number(overlay.card, "opacity", 1.0);
+        }
+        if let Some(bar) = self.bar.borrow().as_ref() {
+            // A press that came before the cards showed has dimmed the toolbar: it stays dim.
+            let to = if self.dimmed.get() { 0.25 } else { 1.0 };
+            self.handle.set_popup_number(bar.card, "opacity", to);
+            self.handle.set_popup_number(bar.close, "opacity", to);
+        }
     }
 
     /// Closes the selector and the toolbar.
@@ -522,6 +600,7 @@ impl Core {
 
     /// Takes the selector's cards and the toolbar down, with what a press on them was doing.
     fn drop_cards(&self) {
+        *self.veil.borrow_mut() = None;
         for overlay in self.overlays.borrow_mut().drain(..) {
             self.handle.close_popup(overlay.card);
         }
@@ -541,8 +620,13 @@ impl Core {
         appearance
     }
 
-    /// The selector card over `output`.
-    fn open_overlay(self: &Rc<Self>, index: usize, output: &OutputInfo) -> Overlay {
+    /// The selector card over `output`, and whether it has a frozen picture to wait for. `set` is the set of cards it is of.
+    fn open_overlay(
+        self: &Rc<Self>,
+        index: usize,
+        output: &OutputInfo,
+        set: u64,
+    ) -> (Overlay, bool) {
         let rect = Rect::new(output.x, output.y, output.width, output.height);
         let mut spec = PopupSpec::new("bingux-capture", rect, (rect.width, rect.height));
         spec.rect = Some(rect);
@@ -550,7 +634,9 @@ impl Core {
         spec.keyboard = false;
         spec.grab = false;
         spec.close_on_escape = false;
-        let face = Shared::new(self.overlay_view(index));
+        let view = self.overlay_view(index);
+        let pictured = view.picture.is_some();
+        let face = Shared::new(view);
         let reader = face.clone();
         let flat = !(self.caps)().program;
         let (width, height) = (output.width as f32, output.height as f32);
@@ -576,9 +662,11 @@ impl Core {
             core: Rc::clone(self),
             screen: index,
             at: None,
+            set,
+            waiting: pictured,
         };
         let card = self.handle.open_popup(spec, Box::new(content));
-        Overlay { card, face }
+        (Overlay { card, face }, pictured)
     }
 
     /// The toolbar and its close button on `outputs[output]`.
@@ -1919,6 +2007,10 @@ struct OverlayContent {
     inner: EmbedContent,
     core: Rc<Core>,
     screen: usize,
+    /// The set of cards it is of.
+    set: u64,
+    /// Whether it still has to tell the tool its picture has landed.
+    waiting: bool,
     /// Where the pointer last was on the card, for the cursor.
     at: Option<(f64, f64)>,
 }
@@ -1998,10 +2090,24 @@ impl Content for OverlayContent {
 
     fn tick(&mut self, now: Instant) {
         self.inner.tick(now);
+        if self.waiting {
+            let whole = self.inner.root_mut().is_whole();
+            self.waiting = !whole;
+            self.core.card_tick(self.set, self.screen, whole, now);
+        }
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
-        self.inner.next_frame_due()
+        // A card that still waits for its picture is ticked again when the veil would give up on it, whatever else is due.
+        let deadline = if self.waiting {
+            self.core.veil_deadline()
+        } else {
+            None
+        };
+        [self.inner.next_frame_due(), deadline]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
