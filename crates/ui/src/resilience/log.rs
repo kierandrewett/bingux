@@ -212,6 +212,7 @@ pub fn report_text() -> String {
 
 /// The next failure from another thread, waiting for one. For the window's
 /// own task, which shows it as a toast.
+#[cfg(feature = "winit")]
 pub(crate) async fn next_thread_failure() -> Option<Arc<ErrorRecord>> {
     LISTENING.store(true, Ordering::Release);
     THREAD_FAILURES.next().await
