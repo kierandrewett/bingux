@@ -4,8 +4,13 @@ import Quickshell
 import Quickshell.Io
 
 ShellRoot {
-    NotificationState { id: notifications }
-    NotificationSurface { id: notificationSurface; state: notifications }
+    NotificationState {
+        id: notifications
+    }
+    NotificationSurface {
+        id: notificationSurface
+        state: notifications
+    }
     Timer {
         id: finish
         interval: 200
@@ -52,7 +57,10 @@ ShellRoot {
             dock.launch(group, false);
             tryVerify(() => !!dock.launchFailures[id], 10000);
             const dialog = findChild(dock, "launchErrorDialog");
-            report.setText("FAIL: notification delivery " + JSON.stringify(notifications.allEntries.map(entry => ({summary:entry.summary, body:entry.body}))) + "\n");
+            report.setText("FAIL: notification delivery " + JSON.stringify(notifications.allEntries.map(entry => ({
+                        summary: entry.summary,
+                        body: entry.body
+                    }))) + "\n");
             verify(dialog === null, "Launch errors must not create a modal popup");
             tryVerify(() => notifications.allEntries.some(entry => entry.summary === "Could not open Launch test"), 5000);
             const notice = notifications.allEntries.find(entry => entry.summary === "Could not open Launch test");
