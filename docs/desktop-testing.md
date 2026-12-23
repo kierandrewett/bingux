@@ -544,6 +544,10 @@ that was running. `allowed` is expected in this sandbox and carries its reason (
 display); it is counted, not dropped. `known` is a real defect that is understood: it does not fail the run, every
 run lists it, and an entry that stops matching is reported as stale. There is no rule without a reason.
 
+To see what the compositor and the plugins do in a failing test, run the suite with `GNOBLIN_LOG=debug` (a level for every component, or
+`component:level` pairs: Gnoblin's `docs/guides/logging.md`): the variable reaches every session of the run, like `RUST_BACKTRACE` and
+`BINGUX_SHELL_TIMING`, and the session's `logs/gnoblin.log` then holds the debug lines.
+
 ## Coverage
 
 Status is what the suites do today. "Covered" names the tests; "partly" says what is missing; "not yet" is work
