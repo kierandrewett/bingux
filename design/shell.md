@@ -248,8 +248,15 @@ the numbers do not show. The rules instead:
       picture 66 to 105 ms, on a busy machine, software and GLES. The warm-up thread now makes the faces and the cell metrics in the
       engine the plugin thread takes (`terminal::warm_fonts`, called from `warm_latin` in a build that has the `terminal` feature):
       the build is 3 ms and the first picture 4 ms of CPU on software; on GLES the two share one turn of 34 ms (60 and 66 ms in two
-      turns before). What is left in the turn that opens the sidebar is about 33 ms of CPU that no part of the host's split names
-      (`other_us`), and the first picture of a panel on a cold process.
+      turns before). That turn's 34 ms is wall time. Measured again, one panel opened in a fresh session at a time, on a build box at
+      three to five times its cores in load: the turn that opens the sidebar on its default panel is 5.4 to 6.4 ms of CPU on software
+      (13.9 ms in one noisy run) and 5.5 to 8.8 ms on GLES, of which 1.4 to 3.4 ms (software) and 2.2 to 4.5 ms (GLES) is the picture
+      write, which the budget does not count: 2.9 to 4.5 ms against the 5 ms. `other_us` is the turn's wall time less the parts the
+      split names, so on a loaded machine it is the time the thread sat runnable in the run queue (one turn of 94 ms had 5.3 ms of CPU
+      and 89 ms of `runnable_wait_us`), not CPU; and the host's per-call split of a turn named only the picture write as a call of
+      more than 0.3 ms. The CPU that is over the budget is the first picture of a panel on a cold process: the Calendar's is 8 to
+      11 ms, the System panel's first turns are 4 to 7 ms, and opening the System panel was one or two plugin callbacks of 25 to
+      29 ms of CPU each (logged as `shell: slow callback`, not as turns) in three of four cold opens, on both renderers.
     - The plugin thread never waits for the warm-up thread, and never does its work. Everything the warm-up makes (the font files and
       family names, the typefaces, fontconfig, the localiser) takes a child process (`fc-list`, `fc-match`) and disk reads, which on a
       loaded machine with a cold page cache are seconds of waiting (measured: the warm-up thread takes 6 to 9 s of wall time and 0.16 s
