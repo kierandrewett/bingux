@@ -359,7 +359,7 @@ BLOCKING_ALLOWED: dict[str, str] = {
     "crates/ui/src/files/compress.rs": "load_names reads the destination folder inside a use_resource loader, on a worker, never in render",
     "crates/ui/src/task.rs": "the worker pool: its threads sleep and spawn by design",
     "crates/ui/src/theme.rs": "reads fonts and the font family before the window exists (Application::run), never in render",
-    "crates/ui/src/computed.rs": "diagnostic_pause sleeps on the font warm-up thread only, and only when BINGUX_WARM_UP_DELAY_MS is set by a session test; never on a window or plugin thread",
+    "crates/ui/src/computed.rs": "diagnostic_pause and diagnostic_pause_late sleep on the font warm-up thread only, and only when BINGUX_WARM_UP_DELAY_MS or BINGUX_WARM_UP_LATE_DELAY_MS is set by a session test; never on a window or plugin thread",
     "crates/ui/src/typography.rs": "the monospace family is asked once, at start-up, before the window exists",
     "crates/ui/src/app.rs": "the single-instance socket and its listener thread",
     "crates/ui/src/app/single_instance.rs": "hand_off and claim run in Application::run before the window exists and before mark_ui_thread; Owner::drop removes the socket when the event loop has ended; the listener has a thread of its own",

@@ -229,7 +229,7 @@ impl Timing {
         let other =
             wall.saturating_sub(tally.render + stage + tally.parts.iter().sum::<Duration>());
         let line = format!(
-            "total_us={} cpu_us={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} write_cpu_us={} stage_us={} stage_calls={} events_us={} reconcile_us={} deadlines_us={} requests_us={} tick_us={} build_us={} apply_us={} fonts_us={} measure_us={} other_us={}{} painted={} pixels={}",
+            "total_us={} cpu_us={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} write_cpu_us={} stage_us={} stage_calls={} events_us={} reconcile_us={} deadlines_us={} requests_us={} tick_us={} build_us={} apply_us={} fonts_us={} measure_us={} tasks_us={} input_us={} access_us={} root_globals_us={} root_fonts_us={} root_pump_us={} other_us={}{} painted={} pixels={}",
             micros(wall),
             micros(cpu),
             micros(tally.render),
@@ -249,6 +249,12 @@ impl Timing {
             ms(pump[1]),
             ms(pump[2]),
             ms(pump[3]),
+            ms(pump[4]),
+            ms(pump[5]),
+            ms(pump[6]),
+            ms(pump[7]),
+            ms(pump[8]),
+            ms(pump[9]),
             micros(other),
             components_text,
             tally.painted,
@@ -311,6 +317,87 @@ pub fn thread_cpu() -> Duration {
     Duration::new(now.tv_sec.unsigned_abs(), now.tv_nsec.unsigned_abs() as u32)
 }
 
+/// A callback that holds the plugin thread for this long in wall time is logged, whatever it spent its CPU time on: the thread
+/// serves every plugin of the compositor, and Gnoblin strikes a callback at 2 s.
+pub const SLOW_CALLBACK: Duration = Duration::from_millis(100);
+
+/// How long the calling thread has waited runnable for a CPU so far: the second field of its `schedstat`, in nanoseconds.
+fn runnable_wait() -> Duration {
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|text| text.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .map_or(Duration::ZERO, Duration::from_nanos)
+}
+
+/// A stopwatch for one stretch of the plugin thread that tells waiting for a CPU from waiting for something else.
+///
+/// The CPU budget of a turn is judged on the thread's own CPU time, so a loaded machine cannot fail it; a wall time that is
+/// far longer than the CPU time is either the thread sitting runnable in the run queue (contention: the machine's, not the
+/// plugin's) or it sleeping, which is a wait the code chose or was made to take (a lock, a channel, a file, a child, a call to
+/// the compositor). [`Spent`] says which.
+#[derive(Clone, Copy, Debug)]
+pub struct Meter {
+    wall: Instant,
+    cpu: Duration,
+    runnable_wait: Duration,
+}
+
+/// What a [`Meter`] saw.
+#[derive(Clone, Copy, Debug)]
+pub struct Spent {
+    /// Wall time.
+    pub wall: Duration,
+    /// The thread's CPU time.
+    pub cpu: Duration,
+    /// Time the thread was runnable but had no CPU: the run queue.
+    pub runnable_wait: Duration,
+}
+
+impl Meter {
+    /// Starts counting at this thread, now.
+    pub fn start() -> Self {
+        Self {
+            wall: Instant::now(),
+            cpu: thread_cpu(),
+            runnable_wait: runnable_wait(),
+        }
+    }
+
+    /// The wall time since [`Meter::start`].
+    pub fn wall(&self) -> Duration {
+        self.wall.elapsed()
+    }
+
+    /// What has passed since [`Meter::start`].
+    pub fn spent(&self) -> Spent {
+        Spent {
+            wall: self.wall.elapsed(),
+            cpu: thread_cpu().saturating_sub(self.cpu),
+            runnable_wait: runnable_wait().saturating_sub(self.runnable_wait),
+        }
+    }
+}
+
+impl Spent {
+    /// The part of the wall time spent neither on a CPU nor waiting for one: asleep, blocked on something.
+    pub fn asleep(&self) -> Duration {
+        self.wall
+            .saturating_sub(self.cpu)
+            .saturating_sub(self.runnable_wait)
+    }
+
+    /// `key=value` fields for a log line.
+    pub fn line(&self) -> String {
+        format!(
+            "wall_us={} cpu_us={} runnable_wait_us={} asleep_us={}",
+            self.wall.as_micros(),
+            self.cpu.as_micros(),
+            self.runnable_wait.as_micros(),
+            self.asleep().as_micros(),
+        )
+    }
+}
+
 /// Starts the content library's own stage timers (layout, paint, comparison), when there is one.
 pub fn time_stages() {
     #[cfg(feature = "embed")]
@@ -318,7 +405,7 @@ pub fn time_stages() {
 }
 
 /// The passes of the content library's pumps since the last call, in milliseconds: building the tree, applying it, fonts, layout.
-pub fn take_pump() -> [f64; 4] {
+pub fn take_pump() -> [f64; 10] {
     #[cfg(feature = "embed")]
     {
         let stages = bingux_ui::embed::take_pump_stages();
@@ -327,10 +414,16 @@ pub fn take_pump() -> [f64; 4] {
             stages.apply_ms,
             stages.fonts_ms,
             stages.measure_ms,
+            stages.tasks_ms,
+            stages.events_ms,
+            stages.access_ms,
+            stages.root_globals_ms,
+            stages.root_fonts_ms,
+            stages.root_pump_ms,
         ]
     }
     #[cfg(not(feature = "embed"))]
-    [0.0; 4]
+    [0.0; 10]
 }
 
 /// How long each component's own render took on this thread since the last call: `(type name, milliseconds, renders)`, longest first.

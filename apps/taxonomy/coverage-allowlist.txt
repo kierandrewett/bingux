@@ -117,4 +117,7 @@ file:embed/mod.rs                # EmbedRoot, Appearance, the input and frame ty
 file:embed/shared.rs             # Shared: a value the host owns and writes, which renders the root that reads it again: the host's API, no pixels of its own
 prepare_thread                   # builds a thread's shared interface fonts and text engine before its first root, so a plugin's first menu or toast does not build them inside an input turn: no pixels of its own
 warm_process_caches              # reads the system font list through fontconfig and builds the localiser's bundles once for the process, on a thread of the host's, so the first root's first layout does not: no pixels of its own
+warm_process_caches_with         # the same warm-up, telling its caller as each part ends (the host logs where the time went): no pixels of its own
+expect_warm_up                   # a host says it runs the font warm-up on a thread of its own, so a root mounted before it ends waits for the fonts instead of making them on the host's thread: no pixels of its own
+abandon_warm_up                  # a host says the warm-up it announced will not run, so roots stop waiting for it: no pixels of its own
 set_window_radius                # sets the corner radius a host rounds its surfaces to (the Radius::Window token): a number, no pixels of its own

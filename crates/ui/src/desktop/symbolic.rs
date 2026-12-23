@@ -81,6 +81,20 @@ pub fn symbolic_names() -> impl Iterator<Item = &'static str> {
     SET.iter().map(|(name, _)| *name)
 }
 
+/// Rasterises the icon `name` names, `edge` logical px square in `colour`, on a worker into the cache a [`SymbolicIcon`] of that
+/// size and tint reads, so the first frame that draws it finds it there. Call it from a render, for the icons a surface draws
+/// first; one that is cached or on its way costs nothing.
+pub(crate) fn warm_symbolic(name: &str, edge: f32, colour: Color) {
+    let bytes = symbolic_bytes(name)
+        .or_else(|| symbolic_bytes(FALLBACK))
+        .unwrap_or(&[]);
+    warm_svg(
+        ImageSource::from((bytes.as_ptr() as usize, bytes)),
+        edge,
+        colour,
+    );
+}
+
 /// An icon of the set by name, drawn `IconSize::Control` (16 px) in the text colour until
 /// told otherwise. An unknown name draws the executable glyph.
 pub fn symbolic_icon(name: impl Into<String>) -> SymbolicIcon {

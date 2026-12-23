@@ -2432,3 +2432,198 @@ fn an_embed_root_with_an_empty_page_is_clear() {
         pixels.len() / 4
     );
 }
+
+/// A root that shows an on-screen display card once `shown` is set, and until then the idle face: nothing, or `osd_idle`.
+fn osd_root(warm: bool) -> (EmbedRoot, Shared<bool>) {
+    use crate::desktop::{ChromeDraw, OsdReading, desktop_scope, osd_card, osd_idle};
+    let shown = Shared::new(false);
+    let reader = shown.clone();
+    let root = EmbedRoot::new(
+        move || {
+            if reader.use_value() {
+                desktop_scope(
+                    osd_card(OsdReading::new(
+                        "audio-volume-high-symbolic",
+                        "Speakers",
+                        0.8,
+                        1.0,
+                    ))
+                    .draw(ChromeDraw::Host),
+                )
+                .into_element()
+            } else if warm {
+                desktop_scope(osd_idle()).into_element()
+            } else {
+                rect().into_element()
+            }
+        },
+        (360.0, 100.0),
+        1.0,
+        appearance(),
+    );
+    (root, shown)
+}
+
+/// Ticks until the root is whole (its tree built and its pictures in it), for at most five seconds.
+fn until_whole(root: &mut EmbedRoot) -> bool {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        root.tick(Instant::now());
+        if root.is_whole() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    false
+}
+
+/// The frame of a root that is whole.
+fn whole_frame(root: &mut EmbedRoot) -> Vec<u8> {
+    assert!(until_whole(root), "the root becomes whole");
+    let mut pixels = vec![0u8; root.pixel_buffer_len()];
+    root.tick(Instant::now());
+    root.render(&mut pixels);
+    pixels
+}
+
+/// A root that says it is whole draws its picture: whatever the worker's speed, the first frame after `is_whole` is the frame with the
+/// icon in it, the one a root whose icons were rasterised ahead draws.
+#[test]
+fn a_card_that_is_whole_has_its_icon_in_the_frame() {
+    let (mut warm, warm_shown) = osd_root(true);
+    assert!(until_whole(&mut warm), "the idle root's icons land");
+    assert!(warm_shown.set(true));
+    let expected = whole_frame(&mut warm);
+
+    let (mut cold, shown) = osd_root(false);
+    assert!(until_whole(&mut cold), "an idle root is whole");
+    assert!(shown.set(true));
+    let mut pixels = vec![0u8; cold.pixel_buffer_len()];
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        cold.tick(Instant::now());
+        if cold.is_whole() {
+            break;
+        }
+        assert!(Instant::now() < end, "the card becomes whole");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    cold.render(&mut pixels);
+    assert_eq!(
+        pixels, expected,
+        "the frame of a card that says it is whole has the icon the warm card has"
+    );
+}
+
+#[test]
+fn a_card_whose_icons_were_rasterised_while_it_was_idle_is_whole_at_once() {
+    let (mut root, shown) = osd_root(true);
+    assert!(until_whole(&mut root), "the idle root's icons land");
+    assert!(shown.set(true));
+    root.tick(Instant::now());
+    assert!(
+        root.is_whole(),
+        "the card's icon was in the cache before the card was built"
+    );
+}
+
+/// A root showing a metric graph of the points up to `end`, a value the host writes.
+fn graph_root() -> (EmbedRoot, Shared<f64>) {
+    use crate::desktop::{GraphSeries, metric_graph};
+    let end = Shared::new(40_000.0);
+    let reader = end.clone();
+    let points: Rc<Vec<(f64, Option<f64>)>> = Rc::new(
+        (0..60)
+            .map(|second| {
+                (
+                    f64::from(second) * 1000.0,
+                    Some(50.0 + 40.0 * (f64::from(second) / 4.0).sin()),
+                )
+            })
+            .collect(),
+    );
+    let root = EmbedRoot::new(
+        move || {
+            let tokens = use_tokens();
+            rect().expanded().tw(&tokens, &[bg(Paint::Bg)]).child(
+                metric_graph([GraphSeries::new(points.clone()).filled()])
+                    .end(reader.use_value())
+                    // ui-lint: allow(a test graph of a fixed size)
+                    .height(40.0)
+                    // ui-lint: allow(a test graph of a fixed size)
+                    .width(200.0)
+                    .detailed(true),
+            )
+        },
+        (200.0, 40.0),
+        1.0,
+        appearance(),
+    );
+    (root, end)
+}
+
+/// How many pixels of a frame are not the page's ground, which is what the graph is drawn in.
+fn inked(pixels: &[u8], ground: &[u8]) -> usize {
+    pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(ground.as_chunks::<4>().0)
+        .filter(|(pixel, ground)| pixel != ground)
+        .count()
+}
+
+/// A graph is a new picture at every reading. It is rasterised on a worker (the turn that gets a reading costs the plugin thread a
+/// string and not the milliseconds of a rasteriser: a popup of sixteen was 183 ms), and the picture that was up stays up until the
+/// new one lands, so the graph does not blink once a second: no frame after the first picture is an empty box.
+#[test]
+fn a_graph_keeps_its_last_picture_up_until_the_next_lands() {
+    let (mut root, end) = graph_root();
+    let mut ground = vec![0u8; root.pixel_buffer_len()];
+    root.tick(Instant::now());
+    root.render(&mut ground);
+    let mut pixels = vec![0u8; root.pixel_buffer_len()];
+    assert!(until_whole(&mut root), "the picture lands");
+    root.tick(Instant::now());
+    root.render(&mut pixels);
+    let first = inked(&pixels, &ground);
+    assert!(first > 200, "the graph is drawn: {first} pixels differ");
+
+    for step in 1..=5 {
+        assert!(
+            end.set(40_000.0 + f64::from(step) * 1000.0),
+            "a new reading shifts the window"
+        );
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            root.tick(Instant::now());
+            root.render(&mut pixels);
+            assert!(
+                inked(&pixels, &ground) > first / 2,
+                "step {step}: the graph is never an empty box while the next picture is made"
+            );
+            if root.is_whole() {
+                break;
+            }
+            assert!(Instant::now() < until, "the picture lands");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// A plugin that measures text in its own turn (a list that cuts each path to the room it has) does it outside any root. It measures
+/// with the engine its roots draw with, which the warm-up has made ready, and remembers the widths: with the system's own collection,
+/// cold, and nothing remembered, each turn that rebuilt the list measured every string again (45 ms of a search turn). The style is
+/// one whose size does not depend on the window's size class, as the search list's captions are: such a size needs no root to read.
+#[test]
+fn text_measured_outside_a_root_uses_the_roots_engine_and_is_remembered() {
+    let _root = EmbedRoot::new(|| rect().into_element(), (10.0, 10.0), 1.0, appearance());
+    let text = "/home/user/a path no other test has measured 0123456789";
+    assert!(!crate::controls::path_label::remembered(text, DESK_CAPTION));
+    let width = crate::controls::text_width(text, DESK_CAPTION);
+    assert!(width > 100.0, "the text has a width: {width}");
+    assert!(
+        crate::controls::path_label::remembered(text, DESK_CAPTION),
+        "the width is remembered, so the next turn that measures it costs a lookup"
+    );
+}

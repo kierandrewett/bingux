@@ -500,7 +500,7 @@ pub fn terminal_family() -> &'static str {
 pub fn mono_family() -> &'static str {
     static FAMILY: crate::computed::Computed<String> = crate::computed::Computed::new();
     FAMILY.get_or_compute(|| {
-        if !crate::theme::font_files("Adwaita Mono", 1).is_empty() {
+        if crate::theme::has_font_files("Adwaita Mono") {
             return "Adwaita Mono".to_string();
         }
         std::process::Command::new("fc-match")

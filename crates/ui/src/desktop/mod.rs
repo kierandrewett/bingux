@@ -107,7 +107,7 @@ pub use notification_history::{HistoryGroup, NotificationHistory, notification_h
 pub use notification_list::{
     NOTIFICATION_LIST_MAX, NotificationList, notification_list, notification_list_height,
 };
-pub use osd::{OsdCard, OsdReading, osd_card};
+pub use osd::{OsdCard, OsdIdle, OsdReading, osd_card, osd_idle};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use search_input::{

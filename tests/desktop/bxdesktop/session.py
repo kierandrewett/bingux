@@ -46,6 +46,9 @@ from .stack import Stack
 # A slow or busy machine (a CI runner, a developer machine under a build) needs longer waits, not
 # different tests: BINGUX_TEST_TIMEOUT_SCALE=3 triples every `wait_until`.
 TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
+
+# The variables of the run's own environment that reach every session in it.
+RUN_VARIABLES = ("RUST_BACKTRACE", "BINGUX_SHELL_TIMING")
 RENDERERS = ("software", "gles", "vulkan")
 # How long `stop` lets the session end after asking (SIGTERM) before it kills what is left.
 STOP_GRACE = 10.0
@@ -366,6 +369,9 @@ class Session:
             found = stack.binary(program)
             if found:
                 env[variable] = str(found)
+        # What a run asks of every session (a backtrace for a panic, the shell host's turn log: `docs/desktop-testing.md`, "The turn
+        # budget"): the session inherits nothing else.
+        env.update({name: os.environ[name] for name in RUN_VARIABLES if name in os.environ})
         env.update(self.env)
         return env
 
@@ -523,6 +529,13 @@ class Session:
         ):
             if optional:
                 read_only.append(optional)
+        # The host's fontconfig cache, which the package that installed the fonts made, as on any machine. Without it the first
+        # program that asks for a font (`fc-list`, Skia's font manager) reads the header of every installed font file to make one,
+        # which is 9 to 16 s with a large font set, and every program that asks meanwhile does the same: a session would spend its
+        # first seconds on what no real session does.
+        fontconfig_cache = Path("/var/cache/fontconfig")
+        if fontconfig_cache.is_dir():
+            read_only.append(fontconfig_cache)
         read_only = sorted({p.resolve() for p in read_only}, key=lambda p: len(p.parts))
         # Quickshell's directory is only needed when it lives outside /usr.
         read_only = [p for p in read_only if not str(p).startswith(("/usr/bin", "/usr/local/bin"))]
