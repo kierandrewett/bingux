@@ -16,7 +16,7 @@ use bingux_shell_emoji::model::Picker;
 use bingux_shell_emoji::store::Store;
 use bingux_shell_emoji::surface::{Core, Outside};
 use bingux_shell_host::stage::Stage;
-use bingux_shell_host::{Caps, Nid};
+use bingux_shell_host::{Caps, Chores, Nid};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{GPU_KINDS, Rig, SOFTWARE_KINDS};
 
@@ -83,6 +83,7 @@ fn setup(kinds: &[&str], name: &str) -> Setup {
         rig.shell.handle(),
         Picker::new(Some(Rc::new(catalogue)), Vec::new(), 0),
         Some(Store::new(state.clone())),
+        Chores::inline(),
         Box::new(move || outputs.clone()),
         Box::new(move || {
             let names: Vec<&str> = kinds.iter().map(String::as_str).collect();

@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, menu_look};
 use bingux_shell_host::{
-    Attach, Caps, Content, Curve, Damage, Frame, Handle, Input, OutputInfo, PopupId, PopupMotion,
-    PopupSpec, Rect, Waker, Zoom,
+    Attach, Caps, Chores, Content, Curve, Damage, Frame, Handle, Input, OutputInfo, PopupId,
+    PopupMotion, PopupSpec, Rect, Waker, Zoom,
 };
 use bingux_ui::desktop::{
     ChromeDraw, EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EmojiActions, EmojiView, desktop_scope,
@@ -22,6 +22,7 @@ use bingux_ui::embed::view::{EventHandler, IntoElement};
 use bingux_ui::embed::{Appearance, Shared};
 use bingux_ui::style::{Desk, DeskMotion};
 
+use crate::catalogue::Catalogue;
 use crate::model::{Held, Picker, Verdict};
 use crate::store::Store;
 
@@ -75,6 +76,8 @@ pub struct Core {
     picker: RefCell<Picker>,
     face: Shared<EmojiView>,
     store: Option<Store>,
+    /// The thread that writes the recents and the skin tone.
+    chores: Chores,
     outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
     caps: Box<dyn Fn() -> Caps>,
     outside: Box<dyn Outside>,
@@ -91,6 +94,7 @@ impl Core {
         handle: Handle,
         picker: Picker,
         store: Option<Store>,
+        chores: Chores,
         outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
         caps: Box<dyn Fn() -> Caps>,
         outside: Box<dyn Outside>,
@@ -101,6 +105,7 @@ impl Core {
             picker: RefCell::new(picker),
             face,
             store,
+            chores,
             outputs,
             caps,
             outside,
@@ -349,28 +354,52 @@ impl Core {
         }
     }
 
+    /// Keeps the recents: the file is written on the chores' thread, from a copy of the list.
     fn save_recent(&self) {
-        let Some(store) = &self.store else {
+        let Some(store) = self.store.clone() else {
             return;
         };
-        if let Err(error) = store.save_recent(self.picker.borrow().recent()) {
-            self.outside.warn(&format!(
-                "emoji: the recents could not be saved in {}: {error}",
-                store.dir().display()
-            ));
-        }
+        let recent = self.picker.borrow().recent().to_vec();
+        self.chores.run(move || {
+            store.save_recent(&recent).map_err(|error| {
+                format!(
+                    "emoji: the recents could not be saved in {}: {error}",
+                    store.dir().display()
+                )
+            })
+        });
     }
 
+    /// Keeps the skin tone, as the recents are.
     fn save_tone(&self) {
-        let Some(store) = &self.store else {
+        let Some(store) = self.store.clone() else {
             return;
         };
-        if let Err(error) = store.save_tone(self.picker.borrow().tone()) {
-            self.outside.warn(&format!(
-                "emoji: the skin tone could not be saved in {}: {error}",
-                store.dir().display()
-            ));
+        let tone = self.picker.borrow().tone();
+        self.chores.run(move || {
+            store.save_tone(tone).map_err(|error| {
+                format!(
+                    "emoji: the skin tone could not be saved in {}: {error}",
+                    store.dir().display()
+                )
+            })
+        });
+    }
+
+    /// The catalogue was parsed on its own thread: the picker has it, and shows what it finds.
+    pub fn catalogue_ready(&self, catalogue: Result<Catalogue, String>) {
+        match catalogue {
+            Ok(catalogue) => self
+                .picker
+                .borrow_mut()
+                .set_catalogue(Some(Rc::new(catalogue))),
+            Err(error) => {
+                self.outside
+                    .warn(&format!("emoji: the catalogue could not be read: {error}"));
+                self.picker.borrow_mut().set_catalogue(None);
+            }
         }
+        self.publish();
     }
 }
 

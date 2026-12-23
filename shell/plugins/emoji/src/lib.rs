@@ -35,7 +35,8 @@ pub mod model;
 pub mod store;
 pub mod surface;
 
-use std::rc::Rc;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 
 use bingux_shell_host::panels;
 
@@ -114,6 +115,52 @@ fn status(core: &Core) -> String {
     .to_string()
 }
 
+thread_local! {
+    /// The picker the catalogue's thread answers to, and that thread. Every native plugin shares one thread, but each library has its
+    /// own thread-locals, so what a post reaches is looked up here; both go when the generation retires.
+    static LOADING: RefCell<Option<(Weak<Core>, bingux_shell_host::Worker)>> = const { RefCell::new(None) };
+}
+
+/// Parses the bundled catalogue (526 KB of JSON, folded and lower-cased) on a thread of its own, and gives it to `core` on the plugin
+/// thread when it is done: the plugin's start and the first opening never wait for it.
+fn load_catalogue(host: &gnoblin::Host, core: &Rc<Core>) {
+    let poster = host.poster();
+    let spawned = bingux_shell_host::Worker::spawn(
+        "emoji-catalogue",
+        || {},
+        move |_| {
+            let catalogue = Catalogue::bundled();
+            let _ = poster.post(move |g| {
+                bingux_shell_host::watch(g, "emoji-catalogue", || {
+                    let core = LOADING.with(|loading| {
+                        loading
+                            .borrow()
+                            .as_ref()
+                            .and_then(|(core, _)| core.upgrade())
+                    });
+                    if let Some(core) = core {
+                        core.catalogue_ready(catalogue);
+                    }
+                });
+            });
+        },
+    );
+    match spawned {
+        Ok(worker) => {
+            LOADING.with(|loading| *loading.borrow_mut() = Some((Rc::downgrade(core), worker)));
+            bingux_shell_host::on_shutdown(|| LOADING.with(|loading| *loading.borrow_mut() = None));
+        }
+        Err(error) => {
+            // No thread: read it here, once.
+            host.log_at(
+                LogLevel::Warn,
+                &format!("emoji: the catalogue is read on the plugin thread, no thread could be started: {error}"),
+            );
+            core.catalogue_ready(Catalogue::bundled());
+        }
+    }
+}
+
 /// The plugin: installs the chord and the exports, and runs the shell until the compositor stops the plugin.
 ///
 /// # Errors
@@ -124,17 +171,6 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let g = g.clone();
     bingux_shell_host::start(&setup, move |shell| {
         let host = g.host().clone();
-
-        let catalogue = match Catalogue::bundled() {
-            Ok(catalogue) => Some(Rc::new(catalogue)),
-            Err(error) => {
-                host.log_at(
-                    LogLevel::Warn,
-                    &format!("emoji: the catalogue could not be read: {error}"),
-                );
-                None
-            }
-        };
         let store = Store::from_env();
         let (recent, tone) = store.as_ref().map_or((Vec::new(), 0), |store| {
             (store.load_recent(), store.load_tone())
@@ -143,8 +179,9 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         let caps_handle = handle.clone();
         let core = Core::new(
             handle,
-            Picker::new(catalogue, recent, tone),
+            Picker::loading(recent, tone),
             store,
+            bingux_shell_host::Chores::start(&host, "emoji-chores"),
             Box::new({
                 let host = host.clone();
                 move || bingux_shell_host::outputs(&host)
@@ -158,6 +195,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 ),
             }),
         );
+        load_catalogue(&host, &core);
         if let Err(error) = listen(&g, &core) {
             host.log_at(
                 LogLevel::Warn,

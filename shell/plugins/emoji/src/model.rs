@@ -80,6 +80,25 @@ impl Picker {
         picker
     }
 
+    /// A picker whose catalogue is still being read on another thread: it shows no emoji and no error until
+    /// [`set_catalogue`](Self::set_catalogue) says what became of it.
+    pub fn loading(recent: Vec<String>, tone: usize) -> Self {
+        let mut picker = Self::new(None, recent, tone);
+        picker.error.clear();
+        picker
+    }
+
+    /// The catalogue arrived (`Some`) or could not be read (`None`, which the grid and the footer say), and the results follow it.
+    pub fn set_catalogue(&mut self, catalogue: Option<Rc<Catalogue>>) {
+        self.error = if catalogue.is_none() {
+            LOAD_ERROR.to_owned()
+        } else {
+            String::new()
+        };
+        self.catalogue = catalogue;
+        self.recompute();
+    }
+
     /// `showPicker`: an empty query, all emoji, the first chosen, the keyboard in the field.
     pub fn open(&mut self) {
         self.query.clear();
@@ -576,6 +595,21 @@ mod tests {
         let view = picker.view();
         assert!(view.cells.is_empty());
         assert_eq!(view.error, LOAD_ERROR);
+    }
+
+    #[test]
+    fn a_catalogue_that_is_still_being_read_shows_nothing_and_then_what_arrived_or_the_error() {
+        let mut picker = Picker::loading(Vec::new(), 0);
+        picker.open();
+        let view = picker.view();
+        assert!(view.cells.is_empty());
+        assert_eq!(view.error, "", "nothing is wrong yet");
+        picker.set_catalogue(Some(Rc::new(Catalogue::bundled().unwrap())));
+        assert!(picker.count() > 1000, "the emoji are there once it arrives");
+        assert_eq!(picker.view().error, "");
+        picker.set_catalogue(None);
+        assert_eq!(picker.view().error, LOAD_ERROR);
+        assert_eq!(picker.count(), 0);
     }
 
     #[test]

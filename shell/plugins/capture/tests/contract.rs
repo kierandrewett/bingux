@@ -19,7 +19,7 @@ use bingux_shell_capture::surface::{BUSY, Core, NO_CHANGE, NO_WINDOW, Outside};
 use bingux_shell_capture::tool::{TakeRequest, Tool, Window};
 use bingux_shell_capture::worker::{Event, Found, Frozen, Job, Worker};
 use bingux_shell_host::stage::Stage;
-use bingux_shell_host::{Caps, Modifiers, Nid};
+use bingux_shell_host::{Caps, Chores, Modifiers, Nid};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{GPU_KINDS, Rig, SOFTWARE_KINDS};
 
@@ -200,6 +200,7 @@ fn setup_with(kinds: &[&str], outputs: &[Spec<'_>], store: Option<Store>) -> Set
         Box::new(Listener(Rc::clone(&told))),
         Box::new(Scripted(Rc::clone(&script))),
         Some("/usr/libexec/bingux/bingux-image-clipboard".to_owned()),
+        Chores::inline(),
     );
     // What the first opening would learn: the recorder is there.
     core.refresh_capabilities();

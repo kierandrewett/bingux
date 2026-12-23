@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use bingux_shell_host::Chores;
 use gnoblin::process::{Process, Signal, Stream};
 use gnoblin::{Host, LogLevel};
 
@@ -20,6 +21,8 @@ pub struct Client {
     dir: PathBuf,
     jobs: Cell<u64>,
     notifier: Rc<Notifier>,
+    /// Removes what a job leaves, off the plugin thread.
+    chores: Chores,
 }
 
 /// Tells the user that a capture failed, as the QML tool did (`notifyError`: `ShellNotifications.send("Capture failed", detail)`).
@@ -55,7 +58,7 @@ impl Notifier {
 
 impl Client {
     /// A worker that runs `program`, keeping its files in `dir`.
-    pub fn new(host: Host, program: String, dir: PathBuf) -> Self {
+    pub fn new(host: Host, program: String, dir: PathBuf, chores: Chores) -> Self {
         Self {
             notifier: Rc::new(Notifier {
                 host: host.clone(),
@@ -65,6 +68,7 @@ impl Client {
             host,
             program,
             dir,
+            chores,
             jobs: Cell::new(0),
         }
     }
@@ -223,6 +227,7 @@ impl Worker for Client {
         let exit_follower = Rc::clone(&follower);
         let exit_state = state.clone();
         let exit_notifier = Rc::clone(&self.notifier);
+        let exit_chores = self.chores.clone();
         let portal = serde_json::from_str::<serde_json::Value>(request)
             .is_ok_and(|request| request["portal"].as_bool() == Some(true));
         let spawned = self
@@ -258,8 +263,12 @@ impl Worker for Client {
                         partial: String::new(),
                     });
                 }
-                let _ = std::fs::remove_file(&exit_state);
-                let _ = std::fs::remove_file(exit_state.with_extension("stop"));
+                let gone = exit_state.clone();
+                exit_chores.run(move || {
+                    let _ = std::fs::remove_file(gone.with_extension("stop"));
+                    let _ = std::fs::remove_file(&gone);
+                    Ok(())
+                });
             })
             .spawn()
             .map_err(|error| format!("The capture worker could not be started: {error}"))?;

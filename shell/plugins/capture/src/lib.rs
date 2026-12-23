@@ -300,6 +300,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let g = g.clone();
     bingux_shell_host::start(&setup, move |shell| {
         let host = g.host().clone();
+        let chores = bingux_shell_host::Chores::start(&host, "capture-chores");
 
         let dir = crate::client::Client::default_dir();
         // What a plugin that crashed left: frozen pictures and the state of jobs that are over.
@@ -312,8 +313,12 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             "BINGUX_IMAGE_CLIPBOARD",
             "bingux-image-clipboard",
         );
-        let worker: Box<dyn Worker> =
-            Box::new(crate::client::Client::new(host.clone(), program, dir));
+        let worker: Box<dyn Worker> = Box::new(crate::client::Client::new(
+            host.clone(),
+            program,
+            dir,
+            chores.clone(),
+        ));
         let store = Store::from_env();
         let options = store.as_ref().map_or_else(Options::default, Store::load);
         let handle = shell.handle();
@@ -332,6 +337,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Box::new(Events { host: host.clone() }),
             worker,
             Some(clipboard),
+            chores,
         );
         core.refresh_capabilities();
         if let Err(error) = listen(&g, &core) {

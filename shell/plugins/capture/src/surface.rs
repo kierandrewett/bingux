@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, chrome_look, menu_look, menu_tokens};
 use bingux_shell_host::{
-    Attach, Button, Caps, Content, Cursor, Damage, Frame, Handle, Input, Modifiers, Motion,
+    Attach, Button, Caps, Chores, Content, Cursor, Damage, Frame, Handle, Input, Modifiers, Motion,
     OutputInfo, PopupId, PopupSpec, Rect, TouchPhase, Waker,
 };
 use bingux_ui::desktop::{
@@ -180,6 +180,8 @@ pub struct Core {
     worker: Box<dyn Worker>,
     /// The program that owns the clipboard for an image, for the worker's request.
     clipboard: Option<String>,
+    /// The thread that writes the preferences and removes pictures.
+    chores: Chores,
     store: Option<Store>,
     /// The running capture, and the pictures it was given.
     job: RefCell<Option<Box<dyn Job>>>,
@@ -232,6 +234,7 @@ impl Core {
         outside: Box<dyn Outside>,
         worker: Box<dyn Worker>,
         clipboard: Option<String>,
+        chores: Chores,
     ) -> Rc<Self> {
         let now = Instant::now();
         let height = f64::from(capture_settings_height(&options_view(&tool)));
@@ -244,6 +247,7 @@ impl Core {
             outside,
             worker,
             clipboard,
+            chores,
             store,
             job: RefCell::new(None),
             progress: RefCell::new(Progress::default()),
@@ -436,7 +440,7 @@ impl Core {
                     || core.tool.borrow().state() != State::Preparing
                 {
                     // The selector was closed while the pictures were taken.
-                    remove(&frozen);
+                    core.remove_later(frozen);
                     return;
                 }
                 core.finish_open(frozen);
@@ -488,7 +492,7 @@ impl Core {
         // A picture that is still being taken is not wanted any more.
         self.preparing.set(self.preparing.get() + 1);
         self.tool.borrow_mut().close();
-        remove(&std::mem::take(&mut *self.frozen.borrow_mut()));
+        self.remove_later(std::mem::take(&mut *self.frozen.borrow_mut()));
         if !self.tool.borrow().state().busy() {
             self.finish_request("cancelled", "", "");
         }
@@ -1045,16 +1049,29 @@ impl Core {
         self.publish();
     }
 
+    /// Keeps the preferences: the file is written on the chores' thread, from a copy of what is held now, so the toolbar never waits
+    /// for the disk.
     fn save(&self) {
-        let Some(store) = &self.store else {
+        let Some(store) = self.store.clone() else {
             return;
         };
-        if let Err(error) = store.save(&self.tool.borrow().options) {
-            self.outside.warn(&format!(
-                "capture: the preferences could not be saved in {}: {error}",
-                store.path().display()
-            ));
-        }
+        let options = self.tool.borrow().options.clone();
+        self.chores.run(move || {
+            store.save(&options).map_err(|error| {
+                format!(
+                    "capture: the preferences could not be saved in {}: {error}",
+                    store.path().display()
+                )
+            })
+        });
+    }
+
+    /// Removes the files of frozen pictures on the chores' thread.
+    fn remove_later(&self, frozen: Frozen) {
+        self.chores.run(move || {
+            remove(&frozen);
+            Ok(())
+        });
     }
 
     /// The settings toggle, and Escape from the page.
@@ -1254,7 +1271,7 @@ impl Core {
         }
         if event.is_last() {
             self.job.borrow_mut().take();
-            remove(&std::mem::take(&mut *self.held.borrow_mut()));
+            self.remove_later(std::mem::take(&mut *self.held.borrow_mut()));
         }
         self.phase();
     }

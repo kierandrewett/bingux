@@ -21,6 +21,7 @@
 
 pub mod args;
 pub mod blur;
+pub mod chores;
 pub mod content;
 pub mod curve;
 #[cfg(feature = "embed")]
@@ -48,6 +49,7 @@ pub mod timing;
 pub mod worker;
 
 pub use blur::Blur;
+pub use chores::Chores;
 pub use content::{Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase};
 pub use curve::Curve;
 pub use gnoblin_stage::GnoblinStage;
