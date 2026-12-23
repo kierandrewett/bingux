@@ -2875,7 +2875,7 @@ mod phone_trailing {
     fn a_long_title_on_a_phone_keeps_its_floor_and_the_status_goes_under_it() {
         for width in [390.0, 320.0] {
             let (title, status) = shot((width, 600.0));
-            let line = BODY.size.px_in(SizeClass::Compact) * BODY.leading;
+            let line = BODY.line_at(BODY.size.px_in(SizeClass::Compact));
             assert!(
                 title.height() <= 2.0 * line + 1.0,
                 "{width}: the title is {} px tall, more than two lines of {line}",

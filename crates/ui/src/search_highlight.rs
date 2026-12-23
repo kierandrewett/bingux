@@ -51,7 +51,7 @@ pub fn paragraph(style: TextStyle, tokens: &Tokens, text: &str) -> Element {
     match marked(style, tokens, text) {
         None => SelectableText::new()
             .span(style.span(tokens, text))
-            .line_height(style.leading)
+            .line_height(style.leading_at(style.size.px()))
             .a11y_focusable(false)
             .into(),
         Some(paragraph) => paragraph.into(),

@@ -288,7 +288,7 @@ fn digit_advance(style: TextStyle) -> f32 {
 
 /// The height of one line of `style`: the clip window of a column.
 fn line_height(style: TextStyle) -> f32 {
-    style.size.px() * style.leading
+    style.line()
 }
 
 /// A number that rolls to `value`, digit by digit, as the shell's clock does.

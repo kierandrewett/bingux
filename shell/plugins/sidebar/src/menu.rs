@@ -17,7 +17,7 @@ use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::DESK_CAPTION_STRONG;
-use bingux_ui::style::{DeskPaint, Paint, S1, TextSize};
+use bingux_ui::style::{DeskPaint, Paint, S1};
 
 use crate::face::{Face, SharedActions};
 use crate::geometry::Edge;
@@ -37,7 +37,7 @@ const LABEL_MARGIN: f32 = 2.0;
 
 /// The height of the label's line.
 fn label_height() -> f32 {
-    TextSize::Dense.px() * DESK_CAPTION_STRONG.leading + 2.0 * LABEL_MARGIN
+    DESK_CAPTION_STRONG.line() + 2.0 * LABEL_MARGIN
 }
 
 /// The card's height with `rows` rows: the rows, a rule, the label, the control and the rule after it, 2 px apart, in the inset.

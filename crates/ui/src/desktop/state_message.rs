@@ -128,7 +128,12 @@ impl StateMessage {
     /// The height the compact message takes with one line of title and no detail or button: the text's own height and the
     /// inset twice. A host sizes a card with it before the message is drawn.
     pub fn bare_height() -> f32 {
-        TITLE.size.px() * TITLE.leading + STATE_MESSAGE_INSET * 2.0
+        TITLE.line() + STATE_MESSAGE_INSET * 2.0
+    }
+
+    /// What a line of detail adds to a compact message: the gap above it and its own line.
+    pub fn detail_height() -> f32 {
+        S1.px() + DESK_CAPTION.line()
     }
 }
 

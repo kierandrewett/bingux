@@ -33,8 +33,7 @@ use crate::layers;
 use crate::motion::{use_cycle, use_cycle_while, use_tween_eased, use_tween_with};
 use crate::shell::overlays::use_overlays;
 use crate::style::desktop::{
-    CLOCK_LINE_SCALE, LINE_ASCENT, SessionLook, SessionPalette, avatar_lifted, mix_colour,
-    outlined_frame,
+    CLOCK_LINE_SCALE, SessionLook, SessionPalette, avatar_lifted, mix_colour, outlined_frame,
 };
 pub use crate::style::desktop::{CLOCK_TIME, monogram_colours, monogram_hue};
 use crate::style::*;
@@ -291,7 +290,7 @@ impl ClockFace {
 }
 
 /// The date's style (`AuthClock.qml:341-345`): 20 px semibold.
-const CLOCK_DATE: TextStyle = TextStyle {
+pub(super) const CLOCK_DATE: TextStyle = TextStyle {
     size: TextSize::Lead,
     ..DESK_TEXT_STRONG
 };
@@ -332,7 +331,7 @@ impl Component for SessionClock {
             .label_filled(&tokens, face.time.clone(), palette.ink)
             .max_lines(1);
         // The time stays centred; the period hangs off its right edge on the same baseline (`AuthClock.qml:337-368`).
-        let period_drop = (CLOCK_TIME.size.px() - CLOCK_PERIOD.size.px()) * LINE_ASCENT;
+        let period_drop = CLOCK_TIME.ascent() - CLOCK_PERIOD.ascent();
         let time_box = rect()
             .width(Size::px(time_width))
             .height(Size::px(time_line))

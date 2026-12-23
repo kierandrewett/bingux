@@ -13,9 +13,7 @@ use bingux_ui::desktop::{
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_overlays;
-use bingux_ui::style::{
-    Align, DESK_CAPTION, S1, S2, TextSize, Tw, flex_col, justify, px, py, w_full,
-};
+use bingux_ui::style::{Align, DESK_CAPTION, S1, S2, Tw, flex_col, justify, px, py, w_full};
 use bingux_ui::surface::tokens_now;
 
 use super::{Actions, Ctx};
@@ -132,7 +130,7 @@ pub fn tray_rows(entries: &[MenuItem], key: &str, actions: &Rc<dyn Actions>) -> 
 fn note(text: String, amber: bool) -> (Element, f32) {
     let tokens = tokens_now();
     let style = DESK_CAPTION;
-    let height = TextSize::Dense.px() * style.leading + 8.0;
+    let height = style.line() + 8.0;
     let label = if amber {
         style.label_filled(&tokens, text, warning())
     } else {
