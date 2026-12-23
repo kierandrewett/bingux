@@ -13,8 +13,7 @@ it was built with. `make doctor` prints both versions and the executable path.
 2. To use a different build, set `BINGUX_QUICKSHELL` to its path.
 3. Run `make doctor` again. A clean run prints no Qt mismatch line.
 
-`BINGUX_QUICKSHELL` is honoured by the installed launchers, by `binguxctl`
-(`--quickshell` overrides it for one command) and by the desktop menu.
+`BINGUX_QUICKSHELL` is honoured by the installed launchers and by the desktop menu.
 
 ## The bar, dock or panels do not appear
 

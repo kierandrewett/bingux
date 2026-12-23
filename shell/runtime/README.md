@@ -27,9 +27,9 @@ not ordered correctly by the Makefile generator). The Makefile sets
 - Invoked as `bingux`, `bingux-greeter`, ... (the installed
   symlinks) the binary reads argv[0] and picks the matching mode.
 - `bingux-shell -p FILE.qml ...` is plain Quickshell with the Bingux
-  environment applied; tests and `binguxctl ... ipc` use it.
+  environment applied; tests use it.
 - `bingux-shell --shell-dir` prints the directory the installed archive was
-  unpacked into. `binguxctl` uses it as `BINGUX_CONFIG_PATH`.
+  unpacked into.
 - The archive (`<libdir>/bingux/bingux-shell.sxa`) is a tar.xz with
   `manifest.json` and the `shell/` tree. It is unpacked once per content
   hash into `$XDG_CACHE_HOME/bingux/shell/<id>/`, or `/tmp/bingux-shell-<uid>`

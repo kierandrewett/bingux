@@ -407,3 +407,69 @@ Why this and not the alternatives:
 - **Reading the owner's files**: a plugin never reads another's files; the export is the one channel.
 
 Nothing polls. A reader sleeps until an event, and the meter's thread sleeps in the kernel on its pipe.
+
+## binguxctl on the plugin session
+
+`binguxctl` (`tools/binguxctl`, documented in `docs/binguxctl.md`) is the shell's public command. Its callers (Settings' Identify
+action and the first-login reopen, the desktop portal's Screenshot request, the media keys, scripts) keep the command line and the
+JSON they parse; what it talks to is Gnoblin. It reaches a plugin only through `gnoblinctl plugin call`, never through a
+private channel, and finds the answers it needs in the exports of this page. An export that answers plain text (`ok`) is checked
+and prints nothing, as the old command did; the ones that answer JSON print it.
+
+| Command                                                         | Plugin session                                                                                     | Export it needs that is not there yet                                                           |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `status`                                                        | one call of each panel's status export below, `null` for a plugin that is not running              | none                                                                                            |
+| `reload`                                                        | `gnoblinctl config reload`                                                                         | none                                                                                            |
+| `list`                                                          | `gnoblinctl plugin list`: every export                                                             | none                                                                                            |
+| `search open\|close\|toggle\|status`, `search query TEXT`       | `search::open`, `close`, `toggle`, `status`, `query` (`status` is new)                             | none                                                                                            |
+| `calendar`, `metrics`, `keyboard` `open\|close\|toggle\|status` | `top-bar::panel NAME ACTION` (new)                                                                 | none                                                                                            |
+| `notifications open\|close\|toggle\|status`                     | `notifications::history ACTION`                                                                    | none                                                                                            |
+| `notifications list`, `clear`                                   | `notifications::list`, `notifications::clear` (new)                                                | none                                                                                            |
+| `notifications dismiss ID`, `invoke ID ACTION`                  | `bingux.notifications.dismiss`, `bingux.notifications.invoke`                                      | none                                                                                            |
+| `dnd on\|off\|toggle\|status`                                   | `notifications::dnd ACTION`                                                                        | none                                                                                            |
+| `sidebar open\|close\|toggle\|select\|edge\|status`             | `sidebar::open`, `hide`, `toggle`, `select`, `edge`, `status`                                      | none (`popout` and `dock` say the plugin has none)                                              |
+| `switcher status\|close`                                        | `switcher::status`, `switcher::close`                                                              | none                                                                                            |
+| `identify show CONNECTOR...`, `identify hide`                   | `window-tools::identify JSON`, `window-tools::identify-hide`                                       | none                                                                                            |
+| `ipc introduction show\|dismiss\|status`                        | `window-tools::intro show\|dismiss\|status`                                                        | none                                                                                            |
+| `ipc TARGET METHOD ARG...`                                      | the export `TARGET::METHOD`                                                                        | none                                                                                            |
+| `dock list\|pin\|unpin\|move\|launch\|activate`                 | `dock::list`, `pin`, `unpin`, `move`, `launch`, `activate` (new)                                   | none                                                                                            |
+| `apps list [TEXT]`                                              | the desktop files of `XDG_DATA_DIRS`, as a menu lists them                                         | none                                                                                            |
+| `apps launch ID [--new-window]`                                 | `dock::launch_app ID NEW_WINDOW` (new): the dock's launch feedback, for any installed app          | none                                                                                            |
+| `windows list`                                                  | `dock::windows` (new), else `gnoblinctl window list`                                               | none                                                                                            |
+| `windows activate\|minimize\|restore\|close ID`                 | `gnoblinctl window call ID focus\|set_minimized\|close`                                            | none                                                                                            |
+| `audio status\|volume\|up\|down\|mute\|unmute\|toggle`          | `wpctl get-volume`, `set-volume`, `set-mute` on the default sink, or source with `--input`         | none                                                                                            |
+| `audio devices`, `audio select ID`                              | `pw-dump` (sinks, sources, the default) and `wpctl set-default`                                    | none                                                                                            |
+| `media list\|status\|play\|pause\|toggle\|next\|previous\|seek` | the session bus: `org.mpris.MediaPlayer2.*` players through `busctl`                               | none                                                                                            |
+| `settings [ADDRESS]`                                            | starts `bingux-settings` detached (no IPC)                                                         | none                                                                                            |
+| `controls open\|close\|toggle\|status`                          | `controls::panel ACTION`                                                                           | on `sp/control-centre`, not on `feat`                                                           |
+| `controls page NAME [--input]`                                  | `controls::page NAME [--input]`                                                                    | on `sp/control-centre`, not on `feat`                                                           |
+| `capture open\|show\|status\|options\|configure\|stop`          | `capture::open`, `show`, `status`, `options`, `configure`, `stop`                                  | on `sp/capture-emoji`, not on `feat`                                                            |
+| `capture toggle`, `capture cancel`                              | the shortcut's rule from `capture::status`, then `capture::stop`, `close` or `open`                | on `sp/capture-emoji`, not on `feat`                                                            |
+| `capture take`                                                  | none                                                                                               | `capture::take` (capture)                                                                       |
+| `capture request\|result\|cancel-request ID`                    | `capture::request_interactive`, `request_desktop`, `request_result`, `request_cancel` (the portal) | the four `capture::request_*` (capture)                                                         |
+| `emoji open\|close\|status`                                     | `emoji::open`, `close`, `status`                                                                   | on `sp/capture-emoji`, not on `feat`                                                            |
+| `network`, `vpn`, `bluetooth`, `power`, `night-light`, `awake`  | none                                                                                               | `controls::network`, `vpn`, `bluetooth`, `power`, `night_light`, `awake` (control-centre)       |
+| `controls list\|show\|hide`                                     | none                                                                                               | `controls::visibility` (control-centre)                                                         |
+| `keyboard list\|select\|next\|previous`                         | none (the bar reads the sources, but a plugin cannot select one)                                   | `top-bar::keyboard`, and Gnoblin input-source selection                                         |
+| `privacy status`                                                | none                                                                                               | `top-bar::privacy`                                                                              |
+| `ipc shortcuts ...`                                             | none                                                                                               | `window-tools::shortcuts` (the approval dialog the portal's global-shortcuts provider asks for) |
+| `ipc extensions ...`                                            | none: QML shell extensions are not ported                                                          | none                                                                                            |
+
+The exports marked new are the plugins' own, each with a contract or scenario test in its crate and a session scenario in
+`tests/desktop/session/test_binguxctl.py`:
+
+- **`top-bar::panel NAME ACTION`** (`calendar`, `metrics` or `keyboard`; `open`, `close`, `toggle` or `status`) presses the bar's
+  control as a pointer does and answers `{"open":BOOL}` for `status`, `{"ok":true,"open":BOOL}` for an action, and
+  `{"ok":false,"error":TEXT}` when the panel could not come up (its control is not on the bar, or the keyboard has no sources).
+- **`search::status`** answers `{"open":BOOL,"query":TEXT}`.
+- **`notifications::list`** answers every card of the history, newest first, as `{"notifications":[{"id","app","summary","body",
+"actions":[{"id","text"}]}]}`; `id` is the number `bingux.notifications.dismiss` and `invoke` take. **`notifications::clear`**
+  dismisses them all and answers the history status.
+- **`dock::list`** answers `{"apps":[{"id","name","index","pinned","windows"}]}`; **`dock::pin ID`**, **`dock::unpin ID`**,
+  **`dock::move ID POSITION`**, **`dock::launch ID`** and **`dock::activate ID`** answer `{"ok":true}` or `{"ok":false,"error":TEXT}`;
+  **`dock::launch_app DESKTOP_ID NEW_WINDOW`** starts any installed application with the dock's launch feedback and answers
+  `{"ok":true,"pending":true,"id":ID}`; **`dock::windows`** answers `{"windows":[{"id","appId","title","active","minimized"}]}`
+  with the compositor's window ids.
+
+A value that `gnoblinctl plugin call` would read as a number or a flag (`search query 2024`) is sent in quotes so the plugin reads
+text, and an export that takes a name reads a number as the digits it came in.
