@@ -429,14 +429,18 @@ pub fn attach(g: &Gnoblin, live: &Rc<Live>, hub: &Rc<Hub>) -> gnoblin::Result<()
 pub mod dnd {
     use std::io::{BufRead, BufReader};
     use std::process::{Child, Command, Stdio};
-    use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::Instant;
+    use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+    use std::time::{Duration, Instant};
 
-    use bingux_shell_host::Worker;
+    use bingux_shell_host::{Pending, Worker};
     use gnoblin::Gnoblin;
 
     const SCHEMA: &str = "org.gnome.desktop.notifications";
     const KEY: &str = "show-banners";
+
+    /// The writes of the key that are still being made. The thread that makes one dies with the process, and the session's end
+    /// ends the process as soon as the plugin thread has returned, so the plugin's shutdown hook waits for these ([`finish_within`]).
+    static WRITES: LazyLock<Pending> = LazyLock::new(Pending::default);
 
     /// Writes the key: banners are shown when Do Not Disturb is off. `gsettings` is a child process, and the caller is a callback of
     /// the plugin thread, which every plugin shares: a thread of its own waits for the child, and the call returns at once.
@@ -444,15 +448,29 @@ pub mod dnd {
         write_with("gsettings", banners);
     }
 
+    /// Waits up to `within` until every write of the key that was started has ended; answers whether it has. For the plugin's
+    /// shutdown hook: it returns at once when no write is running.
+    pub fn finish_within(within: Duration) -> bool {
+        WRITES.finished_within(within)
+    }
+
     /// [`write`] with the program to run, so that a test can hand it one that is slow.
     pub(super) fn write_with(program: impl Into<String>, banners: bool) {
+        write_counted(&WRITES, program, banners);
+    }
+
+    /// [`write_with`] counting the write in `writes`.
+    pub(super) fn write_counted(writes: &Pending, program: impl Into<String>, banners: bool) {
         let program = program.into();
+        // Counted here, on the caller's thread, before the thread exists: a wait that starts right after sees it.
+        let started = writes.begin();
         let _ = std::thread::Builder::new()
             .name("notifications-dnd-write".to_owned())
             .spawn(move || {
                 let _ = Command::new(program)
                     .args(["set", SCHEMA, KEY, if banners { "true" } else { "false" }])
                     .status();
+                drop(started);
             });
     }
 
@@ -581,6 +599,45 @@ mod tests {
         assert_eq!(
             said.trim(),
             "set org.gnome.desktop.notifications show-banners false"
+        );
+    }
+
+    /// The session's end waits for a write still being made, once, and for no longer than the bound: the program has made its file when
+    /// the wait returns, and a program that is still going when the bound is over is left.
+    #[test]
+    fn the_shutdown_waits_for_a_write_of_the_key_that_is_still_being_made() {
+        use bingux_shell_host::Pending;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a directory");
+        let done = dir.path().join("done");
+        let program = dir.path().join("slow-gsettings");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\nsleep 1\necho \"$@\" > '{}'\n", done.display()),
+        )
+        .expect("the script");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("executable");
+        let writes = Pending::default();
+        assert!(
+            writes.finished_within(std::time::Duration::from_secs(30)),
+            "nothing in flight, nothing to wait for"
+        );
+
+        dnd::write_counted(&writes, program.display().to_string(), true);
+        assert!(!done.exists(), "the program is still running");
+        assert!(
+            !writes.finished_within(std::time::Duration::from_millis(50)),
+            "a write still going when the bound is over is not waited for"
+        );
+        assert!(
+            writes.finished_within(std::time::Duration::from_secs(60)),
+            "the write ended within the bound"
+        );
+        let said = std::fs::read_to_string(&done).expect("the program had made its file by then");
+        assert_eq!(
+            said.trim(),
+            "set org.gnome.desktop.notifications show-banners true"
         );
     }
 }

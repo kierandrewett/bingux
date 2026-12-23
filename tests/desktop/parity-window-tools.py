@@ -51,8 +51,6 @@ def main() -> int:
     config = SessionConfig(
         renderer=args.renderer,
         plugins=(
-            Block("window-menu", switch=False),
-            Block("alerts", switch=False),
             Block("window-management", (("check-alive-timeout", 1500),)),
             native_plugin("window-tools", plugin),
         ),

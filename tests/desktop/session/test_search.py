@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bxdesktop import Session, backdrop
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from bxdesktop.session import processes_in_namespace
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -204,8 +204,6 @@ def start(request, plugin_stack, artifact_root, library):
                 *((backdrop.plugin(plugin_stack),) if wallpaper else ()),
                 native_plugin("search", library, bar_height=BAR, dock_clearance=DOCK),
             ),
-            # The bundled overview opens on the same bare Super tap: search is what answers it here.
-            blocks=(Block("overview", switch=False),),
         )
         label = f"search-{request.node.name}{name}"
         helper = {"BINGUX_PREVIEW_HELPER": "/tmp/bin/preview-helper"}

@@ -22,6 +22,11 @@ required-features = ["embed"]
 name = "host_measure"
 required-features = ["embed"]
 
+# Reads where malloc put a picture's pixels, which depends on how many threads a binary has made: it is the only test in its binary.
+[[test]]
+name = "pixel_arena"
+required-features = ["embed"]
+
 [features]
 default = ["winit"]
 # Windows: Freya's winit driver (GPU and software renderers, AccessKit), borderless window

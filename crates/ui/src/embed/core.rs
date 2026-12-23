@@ -889,6 +889,24 @@ impl Core {
                 .run_in(|| AssetCacher::try_get().is_none_or(|cacher| cacher.loading() == 0))
     }
 
+    /// Where the pixels of each picture in the asset cache are (icons and graphs rasterised on a worker): what the cache holds is the
+    /// pictures a tree shows, and a test looks at who made their buffers.
+    pub(crate) fn picture_addresses(&self) -> Vec<usize> {
+        self.runner.run_in(|| {
+            AssetCacher::try_get().map_or_else(Vec::new, |cacher| {
+                cacher
+                    .cached()
+                    .iter()
+                    .filter_map(|asset| {
+                        asset.downcast_ref::<freya_core::elements::image::ImageHandle>()
+                    })
+                    .filter_map(|handle| handle.image.peek_pixels())
+                    .map(|pixels| pixels.addr() as usize)
+                    .collect()
+            })
+        })
+    }
+
     /// Runs `run` in the runtime of this core (states written outside a component).
     pub(crate) fn run_in<T>(&self, run: impl FnOnce() -> T) -> T {
         self.runner.run_in(run)
