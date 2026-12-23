@@ -131,6 +131,7 @@ pub trait PopupBackend {
 }
 
 /// Records a popup in the window stack, above its parent.
+#[cfg(any(feature = "winit", test))]
 pub(super) fn register(token: Token, parent: Parent) {
     crate::layers::with_stack(|stack| {
         let parent_id = match parent {
@@ -160,6 +161,7 @@ pub(super) fn register(token: Token, parent: Parent) {
 
 /// A popup's id in the window stack: popups are not winit windows until they open, so they are
 /// numbered apart from them.
+#[cfg(any(feature = "winit", test))]
 pub(super) fn stack_id(token: Token) -> u64 {
     (1 << 62) | token
 }

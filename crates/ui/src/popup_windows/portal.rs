@@ -239,6 +239,7 @@ pub(crate) fn use_native_popup() -> NativePopup {
 
 /// The root of a popup window: the contexts of the window it came from, then what the panel
 /// published, in a boundary of its own so a failing menu row closes nothing but itself.
+#[cfg(feature = "winit")]
 pub(crate) fn popup_root(
     content: &PopupContent,
     contexts: &ContextSnapshot,

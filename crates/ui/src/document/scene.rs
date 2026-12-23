@@ -40,7 +40,9 @@ const FORMAT: u32 = 1;
 /// How long a change waits for the next one before it is written.
 const WRITE_DELAY: Duration = Duration::from_millis(500);
 /// The smallest and the largest window the scene brings back, in logical px.
+#[cfg(any(feature = "winit", test))]
 const SMALLEST: f32 = 240.0;
+#[cfg(any(feature = "winit", test))]
 const LARGEST: f32 = 16_000.0;
 
 /// One document of the scene.
@@ -124,6 +126,7 @@ impl SceneData {
     /// The scene a file holds, or `None` when it is not a scene this build can
     /// read (it does not parse, it has another format number, or it is
     /// empty). A size that is absurd is dropped, not the rest.
+    #[cfg(any(feature = "winit", test))]
     pub fn from_json(bytes: &[u8]) -> Option<SceneData> {
         let stored: Stored = serde_json::from_slice(bytes).ok()?;
         if stored.format != FORMAT {
@@ -165,6 +168,7 @@ impl SceneData {
 }
 
 /// The scene file of the app `app_id`.
+#[cfg(any(feature = "winit", test))]
 fn file_of(app_id: &str) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("BINGUX_SCENE_FILE") {
         return Some(PathBuf::from(path));
@@ -207,6 +211,7 @@ fn with_global<R>(use_it: impl FnOnce(&mut Global) -> R) -> R {
 /// Reads the scene of `app_id`. Called by `Application::run` before the first
 /// window exists, so that the window opens at its old size and a root finds
 /// the old scene in its first render with no read of its own.
+#[cfg(any(feature = "winit", test))]
 pub(crate) fn preload(app_id: &str) {
     let path = file_of(app_id);
     let loaded = path
