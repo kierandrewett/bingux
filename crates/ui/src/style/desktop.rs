@@ -44,7 +44,7 @@ use freya::prelude::*;
 use super::{Space, TextSize};
 use crate::surface::over;
 use crate::theme::{Tokens, rgba};
-use crate::typography::{Ink, TextStyle};
+use crate::typography::{Ink, Leading, TextStyle};
 
 /// The desktop's own spaces, fixed at every density (`Theme.qml:152-156, 163-173, 204-206`).
 /// An app space that is the same at both classes is reused instead (`S1` is `spaceSmall`,
@@ -736,14 +736,14 @@ impl SessionPalette {
     }
 }
 
-/// The lock clock's time (`AuthClock.qml:350-353`): 120 px Light, letters 3 px closer. Its line is the font's natural one
-/// (1.21); Qt's `lineHeight: 0.85` shortens the box ([`CLOCK_LINE_SCALE`]) and leaves the glyphs where the full line puts them,
+/// The lock clock's time (`AuthClock.qml:350-353`): 120 px Light, letters 3 px closer. Its line is the font's natural one;
+/// Qt's `lineHeight: 0.85` shortens the box ([`CLOCK_LINE_SCALE`]) and leaves the glyphs where the full line puts them,
 /// so the label keeps the natural line and the box around it is the short one.
 pub const CLOCK_TIME: TextStyle = TextStyle {
     size: TextSize::Clock,
     weight: FontWeight::LIGHT,
     ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21,
+    leading: Leading::NATURAL,
     tracking: -3.0,
     tabular: false,
     mono: false,
@@ -751,10 +751,6 @@ pub const CLOCK_TIME: TextStyle = TextStyle {
 
 /// How much of its natural line the lock clock's time box keeps (`AuthClock.qml:354`, `lineHeight: 0.85`).
 pub(crate) const CLOCK_LINE_SCALE: f32 = 0.85;
-
-/// How far a baseline sits below the top of a natural line, as a fraction of the size: the shell face's ascent over its em
-/// (Adwaita Sans: 1984 over 2048). The lock clock hangs its period on the time's baseline.
-pub(crate) const LINE_ASCENT: f32 = 0.96875;
 
 /// `rect` lifted off the lock screen by the avatar's shadow (`UserAvatar.qml:322-330`): 6 px down, an 18 px blur.
 pub(crate) fn avatar_lifted(rect: Rect, palette: &SessionPalette) -> Rect {
@@ -830,7 +826,7 @@ pub const DESK_TEXT: TextStyle = TextStyle {
     size: TextSize::Md,
     weight: FontWeight::NORMAL,
     ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21,
+    leading: Leading::NATURAL,
     tracking: 0.0,
     tabular: false,
     mono: false,

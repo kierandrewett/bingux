@@ -227,9 +227,7 @@ impl Component for AnimatedCount {
         let direction = if coming >= shown { 1.0 } else { -1.0 };
         let (shown_text, coming_text) = (self.text(shown), self.text(coming));
         let width = text_width(&shown_text, self.style).max(text_width(&coming_text, self.style));
-        let height = IconSize::Control
-            .px()
-            .max(self.style.size.px() * self.style.leading);
+        let height = IconSize::Control.px().max(self.style.line());
         let line = |text: String, offset: f32, opacity: f32| {
             rect()
                 .position(Position::new_absolute().top(offset).left(0.0))

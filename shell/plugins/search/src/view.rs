@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use bingux_ui::desktop::{MarqueeRun, RowIcon, RowKind, RowPreview, StateTone};
+use bingux_ui::desktop::{MarqueeRun, RowIcon, RowKind, RowPreview, StateMessage, StateTone};
 use bingux_ui::style::{DESK_CAPTION, DESK_TEXT_MEDIUM};
 
 use crate::groups;
@@ -29,9 +29,9 @@ pub struct BodyView {
 impl BodyView {
     /// How tall the message is: 12 px inside, a 13 px title, a 12 px detail 4 px under it, and a 36 px button 4 px under that.
     pub fn height(&self) -> f64 {
-        let mut height = 24.0 + 13.0 * 1.21;
+        let mut height = f64::from(StateMessage::bare_height());
         if !self.detail.is_empty() {
-            height += 4.0 + 12.0 * 1.21;
+            height += f64::from(StateMessage::detail_height());
         }
         if self.action.is_some() {
             height += 4.0 + 36.0;

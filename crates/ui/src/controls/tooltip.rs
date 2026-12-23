@@ -630,7 +630,7 @@ impl Component for HoverTip {
         let room = room(window.width);
         let text = self.text.clone();
         // A one line bubble is the box of one line of caption.
-        let one_line = CAPTION.size.px() * CAPTION.leading + 2.0 * S1.px();
+        let one_line = CAPTION.line() + 2.0 * S1.px();
         let probe = slot(
             room,
             bubble(&tokens, &self.text, false)

@@ -30,14 +30,14 @@ use crate::style::desktop::{
 };
 use crate::style::*;
 use crate::surface::{is_activation_key, use_tokens};
-use crate::typography::{Ink, TextStyle};
+use crate::typography::{Ink, Leading, TextStyle};
 
 fn label_style(size: TextSize, weight: FontWeight) -> TextStyle {
     TextStyle {
         size,
         weight,
         ink: Ink::Desk(DeskPaint::Text),
-        leading: 1.21,
+        leading: Leading::NATURAL,
         tracking: 0.0,
         tabular: false,
         mono: false,

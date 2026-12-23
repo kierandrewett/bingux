@@ -124,7 +124,7 @@ impl Component for Readout {
         // Quarter pixels, as `label_scaled` rounds, so the size does not
         // wander with every pixel of the window.
         let size = (self.style.size.px() * scale * 4.0).round() / 4.0;
-        let line = self.style.leading * self.style.size.px() * scale;
+        let line = self.style.line_at(size);
         let shown = self.text.clone();
         let spoken = self.spoken.clone().unwrap_or_else(|| self.text.clone());
         let copy = self.copy.clone().unwrap_or_else(|| self.text.clone());
@@ -135,7 +135,7 @@ impl Component for Readout {
         let text = SelectableText::new()
             // ui-lint: allow(the size is the style's, scaled to the measured width of the text)
             .span(self.style.span(&tokens, shown.clone()).font_size(size))
-            .line_height(self.style.leading)
+            .line_height(self.style.leading_at(size))
             .text_align(self.align)
             .highlight_color(Paint::Selection.color(&tokens))
             .a11y_focusable(false)

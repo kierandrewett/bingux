@@ -717,5 +717,5 @@ impl DeskMenu {
 
 /// A section header's text height: the desktop's small text at its leading (`fontSmall` 12 px).
 pub(crate) fn section_height() -> f32 {
-    crate::style::TextSize::Dense.px() * crate::style::desktop::DESK_TEXT.leading
+    crate::style::desktop::DESK_SMALL.line()
 }

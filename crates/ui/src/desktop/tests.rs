@@ -2860,8 +2860,8 @@ fn a_dock_menu_is_a_stack_with_a_ring_for_the_keyboard_and_buttons_on_a_window_r
             !close(shot.at(M + 110.0, top + 3.75), card, 1),
             "the stack's separator is drawn"
         );
-        // The section's text is 12 px at 1.21 and 4 px more; the window row follows it.
-        let row = top + 8.0 + 2.0 + 12.0 * 1.21 + 4.0 + 2.0;
+        // The section's text is a 12 px line (15 px, as Qt sets it) and 4 px more; the window row follows it.
+        let row = top + 8.0 + 2.0 + DESK_SMALL.line() + 4.0 + 2.0;
         // The close button ends the window row, 4 px from its edge: a 28 px box in its middle.
         let (bx, by) = (M + 280.0 - 8.0 - 4.0 - 14.0, row + 19.0);
         shot.hover(bx, by);
@@ -3016,7 +3016,7 @@ fn the_keyboard_is_shown_as_each_kind_of_menu_shows_it_and_an_unfocused_row_show
             flat,
         );
         // The window row follows two rows, a separator of 8 and the section header.
-        let row = top(2.0) + 8.0 + 2.0 + 12.0 * 1.21 + 4.0 + 2.0;
+        let row = top(2.0) + 8.0 + 2.0 + DESK_SMALL.line() + 4.0 + 2.0;
         let (bx, by) = (M + 280.0 - 8.0 - 4.0 - 14.0, row + 19.0);
         shot.show("dock-button");
         // Read the ring off the pixels along a line through where it must be: the accent's share
@@ -6116,8 +6116,10 @@ fn the_lock_clocks_time_sits_where_the_full_line_puts_it() {
         2,
         "the date and the time are two bands of ink: {runs:?}"
     );
-    // The date's line is 20 * 1.21 high and the gap 2; the baselines are an ascent (0.96875 of the size) below each line's top.
-    let wanted = 20.0 * 1.21 + 2.0 + 120.0 * 0.96875 - 20.0 * 0.96875;
+    // The date's line is a 20 px line (25 px, as Qt sets it) and the gap 2; the baselines are the face's ascent below each
+    // line's top.
+    let wanted =
+        session::CLOCK_DATE.line() + 2.0 + CLOCK_TIME.ascent() - session::CLOCK_DATE.ascent();
     let found = runs[1].1 - runs[0].1;
     assert!(
         (found - wanted).abs() <= 2.0,
