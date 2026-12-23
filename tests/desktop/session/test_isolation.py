@@ -125,15 +125,15 @@ def test_the_runtime_directory_and_session_bus_are_the_sessions_own(plugin_idle)
     assert "org.freedesktop.DBus" in names  # the session's own bus answers, and no host service is on it:
     for host_service in ("org.freedesktop.NetworkManager", "org.freedesktop.login1"):
         assert host_service not in names, f"{host_service} is on the session's bus"
-    # Gnoblin answers to the GNOME Shell's name itself, for the programs that look for it: what matters is who owns it.
+    # Gnoblin (and Xwayland, which asks it) answer to the GNOME Shell's name for the programs that look for it: what matters is
+    # that the owner is a process of this session, whose PID is a PID of its own namespace.
     if "org.gnome.Shell" in names:
         owner = desktop.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
                              "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.GetConnectionUnixProcessID",
                              "org.gnome.Shell"]).stdout  # fmt: skip
         pid = int(re.search(r"\d+", owner).group())
-        assert inside(desktop, "cat", f"/proc/{pid}/comm").strip().startswith("gnoblin"), (
-            "org.gnome.Shell is not Gnoblin's"
-        )
+        owner_comm = inside(desktop, "cat", f"/proc/{pid}/comm").strip()
+        assert owner_comm.startswith(("gnoblin", "Xwayland")), f"org.gnome.Shell is owned by {owner_comm}"
 
 
 def test_the_host_home_is_not_visible(plugin_idle):
