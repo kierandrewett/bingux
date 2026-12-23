@@ -500,12 +500,12 @@ The exports marked new are the plugins' own, each with a contract or scenario te
   `recording` and `elapsed` keys are not answered.
 - **`window-tools::shortcuts request ID JSON`**, **`result ID`** and **`cancel ID`** are the approval of global shortcuts that
   `services/portal` asks for. `request` opens a dialog (`Allow shortcuts for NAME`, or `Change shortcuts for NAME` for mode
-  `configure`) that lists each shortcut's keys and description, and answers `{"ok":true}` or `{"ok":false,"error":...}` (one
-  request at a time; an ID is used once). Allow approves every shortcut that has keys, Deny or Escape refuses, and a card
-  that goes without an answer is a refusal. `result` answers
+  `configure`) that lists each shortcut as a row, its description over its keys with a switch (a row without keys has a
+  switch that cannot be moved), and answers `{"ok":true}` or `{"ok":false,"error":...}` (one request at a time; an ID is
+  used once). Allow approves the rows that are switched on (all that have keys, to start with) and is disabled while none
+  is, Deny or Escape refuses, and a card that goes without an answer is a refusal. `result` answers
   `{"id","state":"pending|approved|denied|cancelled|unknown","approved":[{"id","accelerator"}]}`; a finished request is kept
-  120 s. `cancel` ends the pending request. The rows cannot be switched off one by one as the old dialog allowed:
-  `desk_dialog` has no switch row yet.
+  120 s. `cancel` ends the pending request.
 
 `gnoblinctl plugin call` types a bare argument (a whole number, a decimal, `true` or `false`, else text) and reads no quotes, so
 `binguxctl` sends what it was given and an export that takes text reads any scalar as the characters it was typed with

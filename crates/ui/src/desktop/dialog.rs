@@ -9,7 +9,8 @@
 
 use freya::prelude::*;
 
-use super::{ButtonTone, ChromeDraw, desk_button, paint};
+use super::{ButtonTone, ChromeDraw, control_switch, desk_button, paint};
+use crate::a11y::Semantics;
 use crate::component::ComponentName;
 use crate::style::desktop::{DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, card_frame, space};
 use crate::style::*;
@@ -28,6 +29,11 @@ const BODY: TextStyle = TextStyle {
     ink: Ink::Desk(DeskPaint::Muted),
     ..DESK_TEXT
 };
+/// The line under a switch row's title: one step under the body (`Theme.fontSize - 1`, 13 px), muted (`ShortcutHost.qml:249-253`).
+const DETAIL: TextStyle = TextStyle {
+    size: TextSize::Sm,
+    ..BODY
+};
 
 /// A dialog of `title` and `body`; either may be empty and is then left out.
 pub fn desk_dialog(title: impl Into<String>, body: impl Into<String>) -> DeskDialog {
@@ -41,6 +47,7 @@ pub fn desk_dialog(title: impl Into<String>, body: impl Into<String>) -> DeskDia
         focus_primary: None,
         content: None,
         rows: Vec::new(),
+        switch_rows: Vec::new(),
         width: DIALOG_WIDTH,
         draw: ChromeDraw::Host,
         on_dismiss: EventHandler::new(|_: ()| {}),
@@ -60,6 +67,7 @@ pub struct DeskDialog {
     focus_primary: Option<bool>,
     content: Option<Element>,
     rows: Vec<(String, String)>,
+    switch_rows: Vec<DeskDialogSwitchRow>,
     width: f32,
     draw: ChromeDraw,
     on_dismiss: EventHandler<()>,
@@ -122,6 +130,13 @@ impl DeskDialog {
             .into_iter()
             .map(|(keys, text)| (keys.into(), text.into()))
             .collect();
+        self
+    }
+
+    /// A list of choices under the rows, one [`desk_dialog_switch_row`] each: the person switches each on or off before the
+    /// primary button decides.
+    pub fn switch_rows(mut self, rows: impl IntoIterator<Item = DeskDialogSwitchRow>) -> Self {
+        self.switch_rows = rows.into_iter().collect();
         self
     }
 
@@ -207,6 +222,15 @@ impl Component for DeskDialog {
                         desk_dialog_row(keys.clone(), text.clone()).into_element()
                     }))
             }))
+            .maybe_child((!self.switch_rows.is_empty()).then(|| {
+                rect()
+                    .tw(&tokens, &[w_full(), flex_col(), gap(S2)])
+                    .children(
+                        self.switch_rows
+                            .iter()
+                            .map(|row| row.clone().into_element()),
+                    )
+            }))
             .maybe_child(buttons);
         let card = rect()
             .component("DeskDialog")
@@ -274,6 +298,82 @@ impl Component for DeskDialogRow {
                 rect()
                     .width(Size::flex(1.0))
                     .child(BODY.paragraph(&tokens, self.text.clone())),
+            )
+    }
+}
+
+/// One choice of a dialog's list: a title over a muted line of detail, and a switch at the right, 8 px apart
+/// (`ShortcutHost.qml:107-260`). A disabled row has a switch that cannot be moved.
+pub fn desk_dialog_switch_row(
+    title: impl Into<String>,
+    detail: impl Into<String>,
+    on: bool,
+    on_toggle: impl Into<EventHandler<bool>>,
+) -> DeskDialogSwitchRow {
+    DeskDialogSwitchRow {
+        title: title.into(),
+        detail: detail.into(),
+        on,
+        enabled: true,
+        on_toggle: on_toggle.into(),
+    }
+}
+
+/// See [`desk_dialog_switch_row`].
+#[derive(Clone, PartialEq)]
+pub struct DeskDialogSwitchRow {
+    title: String,
+    detail: String,
+    on: bool,
+    enabled: bool,
+    on_toggle: EventHandler<bool>,
+}
+
+impl DeskDialogSwitchRow {
+    /// Whether the switch can be moved: on by default.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
+impl Component for DeskDialogSwitchRow {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        rect()
+            .component("DeskDialogSwitchRow")
+            .tw(
+                &tokens,
+                &[
+                    w_full(),
+                    flex_row(),
+                    grow_children(),
+                    items(Align::Center),
+                    gap(S2),
+                ],
+            )
+            .child(
+                rect()
+                    .width(Size::flex(1.0))
+                    .tw(&tokens, &[flex_col(), gap(S0_5)])
+                    .child(
+                        DESK_TEXT
+                            .paragraph(&tokens, self.title.clone())
+                            .text_overflow(TextOverflow::Ellipsis),
+                    )
+                    .child(
+                        DETAIL
+                            .paragraph(&tokens, self.detail.clone())
+                            .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis),
+                    ),
+            )
+            .child(
+                rect().child(
+                    control_switch(self.on, self.on_toggle.clone())
+                        .enabled(self.enabled)
+                        .semantics(Semantics::new().label(self.title.clone())),
+                ),
             )
     }
 }
