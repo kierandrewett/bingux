@@ -134,6 +134,7 @@ impl<A: LayerApp> Role for LayerRole<A> {
         app.outputs(outputs, control);
     }
 
+    #[cfg(feature = "session-lock")]
     fn unlock(_: &mut Core<Self>) {}
 
     fn root(app: &mut A, output: &Output, poster: &Poster<A::Message>) -> Box<dyn Fn() -> Element> {

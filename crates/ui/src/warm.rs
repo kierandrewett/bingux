@@ -30,6 +30,7 @@ use crate::typography::{BODY, CODE, HERO, NUMERIC, PAGE_TITLE, SECTION, TextStyl
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Turns the warm-up on for the windows of this process.
+#[cfg(feature = "winit")]
 pub(crate) fn enable() {
     ENABLED.store(true, Ordering::Relaxed);
 }

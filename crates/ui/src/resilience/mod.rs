@@ -26,6 +26,7 @@
 
 mod boundary;
 mod log;
+#[cfg(feature = "winit")]
 mod relaunch;
 #[cfg(all(test, feature = "testing"))]
 mod tests;
@@ -38,8 +39,10 @@ pub use log::{
 };
 
 pub(crate) use boundary::window_boundary;
+#[cfg(feature = "winit")]
 pub(crate) use relaunch::note_location;
 
+#[cfg(feature = "winit")]
 use freya::prelude::*;
 
 /// Install the panic hook and the failure observer for this process. Idempotent.
@@ -51,22 +54,26 @@ pub fn install() {
     ONCE.call_once(|| {
         freya_core::guard::install_panic_hook();
         freya_core::guard::set_observer(log::record);
-        freya_core::guard::set_unrecoverable_handler(|failure| {
-            relaunch::relaunch(failure);
-        });
     });
 }
 
-/// [`install`], plus what only a real process needs: the relaunch plan and its
-/// `SIGABRT` handler. Call before any other thread starts.
+/// [`install`], plus what only an application that owns its process needs: the
+/// relaunch on an unrecoverable failure, its plan and its `SIGABRT` handler. A
+/// window hosted inside another process never restarts that process. Call
+/// before any other thread starts.
+#[cfg(feature = "winit")]
 pub(crate) fn install_for_app() {
     install();
+    freya_core::guard::set_unrecoverable_handler(|failure| {
+        relaunch::relaunch(failure);
+    });
     relaunch::install();
 }
 
 /// The window's task for what happens off the UI thread: it shows the toast
 /// for a worker thread's failure, and one for why this copy of the app was
 /// restarted. Call from the window root; it uses a hook.
+#[cfg(feature = "winit")]
 pub(crate) fn use_window_notices() {
     use_hook(|| {
         let restarted = relaunch::take_restart_reason();
@@ -89,6 +96,7 @@ pub(crate) fn use_window_notices() {
     });
 }
 
+#[cfg(feature = "winit")]
 fn toast(text: String) {
     if let Some(overlays) = crate::nav::try_router().and_then(|router| router.overlays_handle()) {
         overlays.toast(text);

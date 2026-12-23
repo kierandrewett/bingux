@@ -906,3 +906,43 @@ fn alignment_key(alignment: &Alignment) -> &'static str {
         Alignment::SpaceAround => "space-around",
     }
 }
+
+/// The node's accessible name, trimmed; `None` if it has none or it is blank.
+#[cfg(any(feature = "winit", feature = "testing"))]
+pub(super) fn accessible_name(node: &Node) -> Option<&str> {
+    node.a11y
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+/// `node`'s description for a reader: the component that built it (else its
+/// role), its id, and its name or text.
+#[cfg(any(feature = "winit", feature = "testing"))]
+pub(super) fn describe(snapshot: &Snapshot, id: Option<u64>) -> String {
+    let Some(id) = id else {
+        return "Application window".into();
+    };
+    let Some(node) = snapshot.node(id) else {
+        return format!("Element #{id}");
+    };
+    let label = accessible_name(node).or_else(|| {
+        node.text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    });
+    match label {
+        Some(label) => {
+            let shown: String = label.chars().take(40).collect();
+            let ellipsis = if label.chars().count() > 40 {
+                "…"
+            } else {
+                ""
+            };
+            format!("{} #{id} \"{shown}{ellipsis}\"", node.title())
+        }
+        None => format!("{} #{id}", node.title()),
+    }
+}

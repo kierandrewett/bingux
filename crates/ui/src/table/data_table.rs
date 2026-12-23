@@ -7,7 +7,6 @@ use std::rc::Rc;
 use freya::prelude::*;
 
 use super::batch::{BatchAction, BatchBar};
-use super::column::Column;
 use super::ctx::{CellEdit, CellIds, Columns, Ctx, Latest, MenuFn, Order};
 use super::header::TableHeader;
 use super::model::{
@@ -305,7 +304,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> DataTable<T, K> {
     }
 
     /// Told when the person finishes editing the text of a cell of a column
-    /// made with [`Column::editable`].
+    /// made with [`Column::editable`](super::column::Column::editable).
     pub fn on_edit(mut self, handler: impl Into<EventHandler<CellEdit<K>>>) -> Self {
         self.on_edit = handler.into();
         self

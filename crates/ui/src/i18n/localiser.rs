@@ -51,6 +51,7 @@ impl Localiser {
     }
 
     /// What the bundles were built under (see [`Holder`]'s `key`).
+    #[cfg(test)]
     pub(super) fn key(&self) -> Key {
         self.key
     }
