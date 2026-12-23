@@ -3,7 +3,7 @@
 # initial_session, so the live image boots straight into the installer.
 #
 # The loop runs one Gnoblin compositor at a time: the installer
-# (installer.lua) or the normal live desktop. bingux-live-switch records the
+# (installer.kdl) or the normal live desktop. bingux-live-switch records the
 # next mode in $XDG_RUNTIME_DIR/bingux-live/next and stops the running
 # compositor. With no next mode the compositor's exit ends the login, and
 # greetd shows the greeter as usual.
@@ -43,7 +43,7 @@ state="$runtime/bingux-live"
 socket="$runtime/gnoblin/compositor-v1.sock"
 fallback="$runtime/gnoblin/config-fallback"
 GNOBLIN="${BINGUX_LIVE_COMPOSITOR:-gnoblin}"
-INSTALLER_LUA="${BINGUX_INSTALLER_CONFIG:-/usr/share/bingux/installer/gnoblin.lua}"
+INSTALLER_CONFIG="${BINGUX_INSTALLER_CONFIG:-/usr/share/bingux/installer/gnoblin.kdl}"
 MAX_ATTEMPTS="${BINGUX_LIVE_MAX_ATTEMPTS:-3}"
 START_WINDOW="${BINGUX_LIVE_START_WINDOW:-120}"
 WATCH="${BINGUX_LIVE_WATCH:-60}"
@@ -67,8 +67,11 @@ now() {
 # failed": the compositor stays up with no configuration and no installer).
 # The note is the state on one line and the message after it.
 fell_back() {
-    mark= text=
-    { read -r mark; read -r text; } 2>/dev/null <"$fallback" || true
+    mark='' text=''
+    {
+        read -r mark
+        read -r text
+    } 2>/dev/null <"$fallback" || true
     case $mark in
         defaults | last-good) return 0 ;;
     esac
@@ -126,7 +129,7 @@ while :; do
     fi
     launched=$(now)
     case $mode in
-        installer) "$GNOBLIN" --config "$INSTALLER_LUA" & ;;
+        installer) "$GNOBLIN" --config "$INSTALLER_CONFIG" & ;;
         live) "$GNOBLIN" & ;;
     esac
     pid=$!

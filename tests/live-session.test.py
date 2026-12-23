@@ -19,8 +19,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SESSION = REPO / "distro/installer/session"
-INSTALLER_LUA = REPO / "distro/installer/gnoblin/installer.lua"
-FIXTURE_LUA = "/fixture/installer.lua"
+INSTALLER_CONFIG = REPO / "distro/installer/gnoblin/installer.kdl"
+FIXTURE_CONFIG = "/fixture/installer.kdl"
 
 FAKE_COMPOSITOR = """#!/bin/sh
 echo "$*" >>"$FAKE_LOG"
@@ -94,7 +94,7 @@ class SessionCase(unittest.TestCase):
             XDG_RUNTIME_DIR=str(self.runtime),
             FAKE_LOG=str(self.log),
             BINGUX_LIVE_COMPOSITOR=str(fake),
-            BINGUX_INSTALLER_CONFIG=FIXTURE_LUA,
+            BINGUX_INSTALLER_CONFIG=FIXTURE_CONFIG,
             BINGUX_LIVE_JOURNAL="0",
         )
         self.session = None
@@ -162,7 +162,7 @@ class LiveSessionTest(SessionCase):
     def test_installer_is_the_default_mode(self):
         self.start()
         self.wait_for_launch(1)
-        self.assertEqual(self.launches(), [f"--config {FIXTURE_LUA}"])
+        self.assertEqual(self.launches(), [f"--config {FIXTURE_CONFIG}"])
 
     def test_switch_moves_between_installer_and_live(self):
         self.start()
@@ -180,7 +180,7 @@ class LiveSessionTest(SessionCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.wait_for_launch(3)
         self.wait_for_new_pid(second)
-        self.assertEqual(self.launches()[2], f"--config {FIXTURE_LUA}")
+        self.assertEqual(self.launches()[2], f"--config {FIXTURE_CONFIG}")
 
     def test_compositor_exit_without_switch_ends_the_session(self):
         self.start("live")
@@ -210,17 +210,17 @@ class LiveSessionTest(SessionCase):
             with self.subTest(name=name):
                 self.assertTrue(os.access(SESSION / name, os.X_OK))
 
-    def test_installer_config_wires_the_installer_ui(self):
-        text = INSTALLER_LUA.read_text()
-        self.assertIn('"bingux-greeter"] = { name = "bingux-greeter", enable = false }', text)
-        self.assertIn('command = { "/usr/bin/bingux-installer-ui" }', text)
-
-    def test_installer_config_is_valid_lua(self):
-        luac = shutil.which("luac")
-        if luac is None:
-            self.skipTest("luac is not installed")
-        result = subprocess.run([luac, "-p", str(INSTALLER_LUA)], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_installer_config_starts_the_installer_plugin(self):
+        # `gnoblinctl config validate` checks the file against the schema (tests/desktop/session/test_installer.py); this is
+        # what the live session depends on: the plugin is in the file, with the daemon's socket, and the compositor's own
+        # surfaces that would answer the same keys are off.
+        text = INSTALLER_CONFIG.read_text()
+        self.assertIn("installer {\n", text)
+        self.assertIn('path "/usr/lib/bingux/plugins/libbingux_shell_installer.so"', text)
+        self.assertIn('socket "/run/bingux-installer.sock"', text)
+        for name in ("overview", "launcher", "lock-screen", "window-switcher"):
+            with self.subTest(name=name):
+                self.assertIn(f"\n{name} false\n", text)
 
 
 class StartRetryTest(SessionCase):
@@ -233,7 +233,7 @@ class StartRetryTest(SessionCase):
         self.wait_for_launch(2)
         self.assertTrue(wait_for(lambda: (self.runtime / "gnoblin/compositor-v1.sock").exists()))
         self.assertIsNone(self.session.poll(), "the session ended after the second try came up")
-        self.assertEqual(self.launches(), [f"--config {FIXTURE_LUA}"] * 2)
+        self.assertEqual(self.launches(), [f"--config {FIXTURE_CONFIG}"] * 2)
 
     def test_repeated_failure_ends_the_session_with_the_error_status(self):
         self.plan("fail")
@@ -268,8 +268,10 @@ class StartRetryTest(SessionCase):
         self.wait_for_launch(2)
         self.assertTrue(
             wait_for(
-                lambda: (self.runtime / "gnoblin/compositor-v1.sock").exists()
-                and not (self.runtime / "gnoblin/config-fallback").exists()
+                lambda: (
+                    (self.runtime / "gnoblin/compositor-v1.sock").exists()
+                    and not (self.runtime / "gnoblin/config-fallback").exists()
+                )
             )
         )
         self.assertEqual(len(self.launches()), 2)
@@ -282,8 +284,10 @@ class StartRetryTest(SessionCase):
         self.wait_for_launch(2)
         self.assertTrue(
             wait_for(
-                lambda: (self.runtime / "gnoblin/compositor-v1.sock").exists()
-                and not (self.runtime / "gnoblin/config-fallback").exists()
+                lambda: (
+                    (self.runtime / "gnoblin/compositor-v1.sock").exists()
+                    and not (self.runtime / "gnoblin/config-fallback").exists()
+                )
             )
         )
         self.assertEqual(len(self.launches()), 2)
