@@ -6425,6 +6425,7 @@ again. An equal value renders nothing. The OSD plugin feeds its card this way.
 | `winit`        | **On by default.** Freya's window driver: `Application::run`, native popup windows (`xdg_popup`), drag and drop and the typed clipboard over the window's Wayland connection, window chrome, the inspector window. |
 | `embed`        | `bingux_ui::embed`: `EmbedRoot`, the popup backend trait, the window requests of a tree. Needs no window.                                                                                                          |
 | `session-lock` | `bingux_ui::session_lock`: a client that takes an `ext-session-lock-v1` lock and draws an `EmbedRoot` on every output (see below). Implies `embed`.                                                                |
+| `layer-shell`  | `bingux_ui::layer_surface`: a client that makes an overlay `zwlr_layer_shell_v1` surface on every output and draws an `EmbedRoot` on each (see below). Implies `embed`.                                            |
 | `testing`      | `Snapshot` and the headless harness. Implies `embed`.                                                                                                                                                              |
 | `terminal`     | `bingux_ui::terminal`: a program on a pseudo-terminal and the view that draws it. Adds `rio-vt` and `portable-pty`; see "Terminal".                                                                                |
 
@@ -6459,6 +6460,27 @@ The scale is the compositor's preferred fractional scale for the surface when it
 `wp_viewporter` (the buffer is made for that scale, attached at scale 1, and the viewport maps it to the surface's logical
 size), and the output's integer scale otherwise. A surface is drawn again when the output's size or scale changes. A program
 that ends while the lock is held leaves the session locked: nothing here unlocks except `Control::unlock`.
+
+### A layer-shell client
+
+`bingux_ui::layer_surface` (feature `layer-shell`) is the client path of a program that is a screen of its own: the login
+greeter of the session manager's compositor. `layer_surface::run(app, appearance, namespace)` makes one `zwlr_layer_shell_v1`
+overlay surface per output (also for an output that appears later), anchored to every edge with an exclusive zone of -1, draws a
+root on each with the renderer of `EmbedRoot`, and runs the app until it quits. The per-output root, the scale, the input and the
+timers are one `output_client` core shared with `session_lock`, so scale, `Poster`, `Control::after`, key handling and the
+frame dump (`run_with`, a directory of `OUTPUT-SEQUENCE.ppm` files) behave the same on both.
+
+- The first output's surface takes the keyboard exclusively and the others take none; when the first goes, the next is
+  promoted, and `LayerApp::keyboard_focus(output, ..)` reports where the keyboard is.
+- `LayerApp::outputs(names, ..)` lists the outputs in the order they came (`output-N` when the compositor gives no name).
+- `root`, `start`, `key` and `message` are the `LockApp` methods. A program that exits leaves the compositor to show whatever
+  it shows without a client.
+- A popup of a layer surface is not composed by every compositor, so a menu is drawn inside the root (the greeter's power
+  panel and account sheet are).
+
+The greeter's components are in `bingux_ui::desktop` (`greeter_screen`, `account_sheet`, `power_panel`, `session_progress`,
+`session_button`, `session_network_pill`, `session_gesture`), built on the lock screen's.
+
 That build links no winit, glutin or ash (`cargo tree -e normal -i winit` finds nothing). Without
 `winit`, what a window owns has a real alternative and not a stub:
 
