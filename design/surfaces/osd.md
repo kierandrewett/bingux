@@ -95,6 +95,14 @@ The compositor plays what moves the whole card, with the QML curves sampled. The
 `bingux-statusd` sent a record per logical monitor, each listing that monitor's outputs. Audio feedback is for every output, so the
 plugin sends one record that names them all, which is the same picture.
 
+The 1500 ms is from the moment the record is read, except for a card that cannot be drawn yet. The QML's card was always ready; a native
+card is a root that waits for the process's text engine (the host's font warm-up reads the interface font from the disk, which on a
+busy machine with a cold page cache takes seconds) and then for its icon, which a worker rasterises. A record that aged meanwhile would
+expire before its card was ever seen, so while a card waits its record's clock is restarted at each of the card's turns
+(`State::postpone`), and the card is on show for its 1.5 s from the moment it can be seen. The wait is the first stage of the warm-up
+only (`design/shell.md`, "Native plugins"): the text engine is handed over as soon as the interface font is in it, and nothing a card
+needs waits for the rest of the warm-up.
+
 Configuration (`config.kdl`):
 
 ```kdl

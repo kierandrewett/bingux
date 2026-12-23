@@ -370,6 +370,11 @@ impl Content for OsdContent {
     fn input(&mut self, _input: &Input) {}
 
     fn tick(&mut self, now: Instant) {
+        // A card that cannot be drawn yet (its fonts are being made, its icon is being rasterised) is not on show: its record keeps
+        // its time, which counts from the moment the card can be seen.
+        if self.held.is_some() || self.inner.root_mut().waits_for_fonts() {
+            self.hub.state.borrow_mut().postpone(&self.connector, now);
+        }
         let request = {
             let state = self.hub.state.borrow();
             state

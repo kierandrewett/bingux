@@ -25,7 +25,9 @@
 //! - **The compositor's own OSD requests** (`gnoblin.osd.requested`): Gnoblin has no equivalent event, so they are not shown.
 //!
 //! A record is on show for 1.5 s from the moment it is read; a newer one for the same monitor replaces it and restarts the
-//! clock.
+//! clock. A card that cannot be drawn yet (the host's font warm-up has not made the text engine, or the card's icon is not
+//! rasterised) is not on show, so its record's time counts from the moment the card can be seen: a card asked for as the session
+//! starts, on a busy machine with a cold disk, still appears and stays its 1.5 s.
 //!
 //! [`OsdCard`]: bingux_ui::desktop::OsdCard
 
