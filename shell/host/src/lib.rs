@@ -19,6 +19,7 @@
 //!
 //! The crate names no Freya type and no Skia type: a renderer arrives as a [`Content`].
 
+pub mod args;
 pub mod blur;
 pub mod content;
 pub mod curve;

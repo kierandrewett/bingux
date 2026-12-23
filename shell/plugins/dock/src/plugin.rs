@@ -1647,17 +1647,9 @@ impl EntrySteps {
     }
 }
 
-/// A text of a call's arguments: a number reads as its digits, since `gnoblinctl plugin call` types a bare value and an app
-/// named by digits is still a name.
+/// A text of a call's arguments (see `bingux_shell_host::args`): an app named by digits is still a name.
 fn arg_text(args: &[gnoblin::services::Val], at: usize) -> String {
-    use gnoblin::services::Val;
-    match args.get(at) {
-        Some(Val::Text(text)) => text.clone(),
-        Some(Val::Int(number)) => number.to_string(),
-        Some(Val::Uint(number)) => number.to_string(),
-        Some(Val::Double(number)) => number.to_string(),
-        _ => String::new(),
-    }
+    bingux_shell_host::args::text_or_empty(args, at)
 }
 
 /// Runs one operation of [`crate::control`] on the live dock and answers its JSON: the operation's own, or
