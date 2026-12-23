@@ -61,4 +61,4 @@ pub use shell::{
     PopupSpec, Shell, SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
 };
 pub use stage::{Nid, OutputInfo, Rgba, Stage};
-pub use worker::{JOIN_WAIT, Stop, Worker, join_within};
+pub use worker::{Pending, SHUTDOWN_WAIT, Started, Stop, Worker};

@@ -297,10 +297,17 @@ callback` (warn) for any plugin callback that held the thread that long, split i
       `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go
       with it. The library stays mapped and Gnoblin refuses the 33rd retired library with a message to restart the session, so each
       reload costs about 40 MB of address space until then (`docs/desktop-shell.md` tells a plugin developer how to restart). Threads that a
-      plugin starts are `bingux_shell_host::Worker`s: stopped and joined by `on_shutdown`, which runs on the plugin thread when the
-      generation retires and before its registrations go. A thread that cannot be interrupted (a decode) is given 1.5 s and then left
-      to finish alone; that cannot run unmapped code because the library is never unmapped, and its `Poster` refuses work once the
-      generation has retired.
+      plugin starts are `bingux_shell_host::Worker`s: told to stop by `on_shutdown`, which runs on the plugin thread when the
+      generation retires and before its registrations go. A drop sets the thread's stop flag and runs its wake-up (kill the child,
+      close the channel) and never waits for the thread: a thread that is mid-decode or mid-write ends alone when that is done, which
+      cannot run unmapped code because the library is never unmapped, and its `Poster` refuses work once the generation has retired.
+      **The end of the session** is not a reload: the compositor runs every plugin's shutdown hooks on the plugin thread, then ends the
+      process as soon as that thread returns (`InProcPlugin::stop` gives it two seconds and then abandons it), and a thread still
+      writing dies with the process. A plugin counts the writes it has queued (`bingux_shell_host::Pending`: an atomic add on the plugin
+      thread, no wait), and its hook waits for them, once and for `SHUTDOWN_WAIT` (600 ms) at most: the sidebar's store (a note typed
+      just before logout is in its file) and the Do Not Disturb write of the notifications plugin (a `gsettings` child that a detached
+      thread has not yet started). A hook that finds nothing queued returns at once; a reload runs the same hook, which then waits
+      only as long as the write that is under way.
 
 **Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
 `panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin
@@ -499,12 +506,12 @@ The exports marked new are the plugins' own, each with a contract or scenario te
   `recording` and `elapsed` keys are not answered.
 - **`window-tools::shortcuts request ID JSON`**, **`result ID`** and **`cancel ID`** are the approval of global shortcuts that
   `services/portal` asks for. `request` opens a dialog (`Allow shortcuts for NAME`, or `Change shortcuts for NAME` for mode
-  `configure`) that lists each shortcut's keys and description, and answers `{"ok":true}` or `{"ok":false,"error":...}` (one
-  request at a time; an ID is used once). Allow approves every shortcut that has keys, Deny or Escape refuses, and a card
-  that goes without an answer is a refusal. `result` answers
+  `configure`) that lists each shortcut as a row, its description over its keys with a switch (a row without keys has a
+  switch that cannot be moved), and answers `{"ok":true}` or `{"ok":false,"error":...}` (one request at a time; an ID is
+  used once). Allow approves the rows that are switched on (all that have keys, to start with) and is disabled while none
+  is, Deny or Escape refuses, and a card that goes without an answer is a refusal. `result` answers
   `{"id","state":"pending|approved|denied|cancelled|unknown","approved":[{"id","accelerator"}]}`; a finished request is kept
-  120 s. `cancel` ends the pending request. The rows cannot be switched off one by one as the old dialog allowed:
-  `desk_dialog` has no switch row yet.
+  120 s. `cancel` ends the pending request.
 
 `gnoblinctl plugin call` types a bare argument (a whole number, a decimal, `true` or `false`, else text) and reads no quotes, so
 `binguxctl` sends what it was given and an export that takes text reads any scalar as the characters it was typed with

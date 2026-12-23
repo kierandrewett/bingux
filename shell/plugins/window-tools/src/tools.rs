@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use bingux_shell_host::panels::Dismissals;
 use bingux_shell_host::{Caps, Handle, PopupId, Waker};
-use bingux_ui::desktop::{desk_dialog, display_label};
+use bingux_ui::desktop::{desk_dialog, desk_dialog_switch_row, display_label};
+use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::IntoElement;
 
 use crate::cards::{self, Card, Kind, Place};
@@ -546,6 +547,18 @@ impl Tools {
         answer.to_string()
     }
 
+    /// A row's switch moved: the request keeps the answer and the card shows it.
+    fn set_shortcut_row(&self, index: usize, on: bool, shown: &Shared<Vec<bool>>) {
+        let checked = {
+            let mut requests = self.shortcuts.borrow_mut();
+            requests.set_checked(index, on);
+            requests.active().map(|request| request.checked.clone())
+        };
+        if let Some(checked) = checked {
+            shown.set(checked);
+        }
+    }
+
     /// "Allow".
     fn allow_shortcuts(&self) {
         if self.shortcuts.borrow_mut().approve(Instant::now()) {
@@ -579,24 +592,27 @@ impl Tools {
             return;
         };
         let tools = self.me();
-        let rows: Vec<(String, String)> = request
+        // The rows' text, and which rows have keys: the card reads the switches from `checked`, which the model owns.
+        let rows: Vec<(String, String, bool)> = request
             .shortcuts
             .iter()
             .map(|shortcut| {
-                let keys = if shortcut.accelerator.is_empty() {
-                    "No shortcut suggested".to_owned()
-                } else {
+                let has_keys = !shortcut.accelerator.is_empty();
+                let detail = if has_keys {
                     shortcut.accelerator.clone()
+                } else {
+                    "No shortcut suggested".to_owned()
                 };
                 let text = if shortcut.description.is_empty() {
                     shortcut.id.clone()
                 } else {
                     shortcut.description.clone()
                 };
-                (keys, text)
+                (text, detail, has_keys)
             })
             .collect();
-        let (title, approvable) = (request.title(), request.approvable());
+        let checked = Shared::new(request.checked.clone());
+        let title = request.title();
         let popup = cards::open(
             &self.handle,
             &(self.caps)(),
@@ -607,18 +623,37 @@ impl Tools {
                 name: "bingux-shortcuts",
             },
             self.on_card_gone(),
-            move |size| {
-                let (allow, deny, escape) =
-                    (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
-                desk_dialog(title.clone(), SHORTCUTS_BODY)
-                    .width(460.0)
-                    .rows(rows.clone())
-                    .secondary("Deny", move |()| deny.deny_shortcuts())
-                    .primary("Allow", move |()| allow.allow_shortcuts())
-                    .primary_enabled(approvable)
-                    .on_dismiss(move |()| escape.deny_shortcuts())
-                    .on_size(move |measured: (f32, f32)| size(measured))
-                    .into_element()
+            {
+                let checked = checked.clone();
+                move |size| {
+                    let on = checked.use_value();
+                    let (allow, deny, escape) =
+                        (Rc::clone(&tools), Rc::clone(&tools), Rc::clone(&tools));
+                    let approvable = rows
+                        .iter()
+                        .zip(&on)
+                        .any(|((_, _, has_keys), on)| *on && *has_keys);
+                    desk_dialog(title.clone(), SHORTCUTS_BODY)
+                        .width(460.0)
+                        .switch_rows(rows.iter().enumerate().map(
+                            |(index, (text, detail, has_keys))| {
+                                let (toggle, checked) = (Rc::clone(&tools), checked.clone());
+                                desk_dialog_switch_row(
+                                    text.clone(),
+                                    detail.clone(),
+                                    on.get(index).copied().unwrap_or(false),
+                                    move |now: bool| toggle.set_shortcut_row(index, now, &checked),
+                                )
+                                .enabled(*has_keys)
+                            },
+                        ))
+                        .secondary("Deny", move |()| deny.deny_shortcuts())
+                        .primary("Allow", move |()| allow.allow_shortcuts())
+                        .primary_enabled(approvable)
+                        .on_dismiss(move |()| escape.deny_shortcuts())
+                        .on_size(move |measured: (f32, f32)| size(measured))
+                        .into_element()
+                }
             },
         );
         *self.shortcut_dialog.borrow_mut() = Some(popup);

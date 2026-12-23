@@ -12,7 +12,7 @@ import time
 
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin, shipped_switches
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -37,6 +37,16 @@ def test_gnoblin_runs_the_plugin(plugin_desktop):
     plugin_desktop.wait_until(lambda: hello_state() == "running", 30, "the hello plugin to be running")
     state = hello_state()
     assert state == "running", f"hello is {state}:\n{plugin_desktop.tail('gnoblin.log')}"
+
+
+def test_a_session_of_plugins_starts_with_the_installed_sessions_bundled_plugins_off(plugin_desktop):
+    """The bundled plugins `gnoblin/bingux.kdl` switches off (a Bingux surface replaces each) are off in every session of plugins, so a
+    test never runs one the real session does not."""
+    rows = {row["name"]: row for row in plugin_desktop._gnoblin_json("plugin", "list")}
+    switched = [block.name for block in shipped_switches()]
+    assert switched, "the shipped file switches some bundled plugins off"
+    for name in switched:
+        assert rows.get(name, {}).get("state") == "disabled", f"{name}: {rows.get(name)}"
 
 
 def spread(region):

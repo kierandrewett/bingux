@@ -248,6 +248,15 @@ impl AssetCacher {
             .count()
     }
 
+    /// The values of the cached assets, for a host or a test that looks at what the cache holds.
+    pub fn cached(&self) -> Vec<Rc<dyn Any>> {
+        self.registry
+            .peek()
+            .values()
+            .filter_map(|asset_state| asset_state.asset.try_get().cloned())
+            .collect()
+    }
+
     /// Read the number of successfully cached assets.
     pub fn cached_size(&self) -> usize {
         self.registry

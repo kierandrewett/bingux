@@ -51,6 +51,8 @@ pub struct Request {
     /// The application's name.
     pub name: String,
     pub shortcuts: Vec<Shortcut>,
+    /// One flag for each shortcut: whether its row is switched on. A row starts on when it has keys; one without keys is never on.
+    pub checked: Vec<bool>,
     pub state: State,
     /// The shortcuts allowed, as `(id, accelerator)`.
     pub approved: Vec<(String, String)>,
@@ -68,11 +70,16 @@ impl Request {
         format!("{verb}{}", self.name)
     }
 
-    /// Whether a person can say Allow: at least one shortcut has keys.
-    pub fn approvable(&self) -> bool {
+    /// Whether the row of shortcut `index` can be switched: it has keys.
+    pub fn switchable(&self, index: usize) -> bool {
         self.shortcuts
-            .iter()
-            .any(|shortcut| !shortcut.accelerator.is_empty())
+            .get(index)
+            .is_some_and(|shortcut| !shortcut.accelerator.is_empty())
+    }
+
+    /// Whether a person can say Allow: at least one row that is on has keys.
+    pub fn approvable(&self) -> bool {
+        (0..self.shortcuts.len()).any(|index| self.checked[index] && self.switchable(index))
     }
 }
 
@@ -169,6 +176,10 @@ impl Requests {
             id: id.to_owned(),
             mode,
             name,
+            checked: shortcuts
+                .iter()
+                .map(|shortcut| !shortcut.accelerator.is_empty())
+                .collect(),
             shortcuts,
             state: State::Pending,
             approved: Vec::new(),
@@ -196,7 +207,22 @@ impl Requests {
         json!({ "id": id, "state": record.state.name(), "approved": approved })
     }
 
-    /// The active request ends in `state`; the shortcuts with keys are the approved ones when it is approved.
+    /// Switches the row `index` of the active request on or off. A row without keys stays off. Returns whether a row changed.
+    pub fn set_checked(&mut self, index: usize, on: bool) -> bool {
+        let Some(id) = self.active.as_ref() else {
+            return false;
+        };
+        let Some(record) = self.records.iter_mut().find(|record| &record.id == id) else {
+            return false;
+        };
+        if !record.switchable(index) || record.checked[index] == on {
+            return false;
+        }
+        record.checked[index] = on;
+        true
+    }
+
+    /// The active request ends in `state`; the rows that are on, which have keys, are the approved ones when it is approved.
     fn finish(&mut self, state: State, now: Instant) {
         let Some(id) = self.active.take() else {
             return;
@@ -207,15 +233,16 @@ impl Requests {
                 record.approved = record
                     .shortcuts
                     .iter()
-                    .filter(|shortcut| !shortcut.accelerator.is_empty())
-                    .map(|shortcut| (shortcut.id.clone(), shortcut.accelerator.clone()))
+                    .zip(&record.checked)
+                    .filter(|(shortcut, on)| **on && !shortcut.accelerator.is_empty())
+                    .map(|(shortcut, _)| (shortcut.id.clone(), shortcut.accelerator.clone()))
                     .collect();
             }
             record.finished = Some(now);
         }
     }
 
-    /// "Allow". Nothing happens when no shortcut has keys. Returns whether the request ended.
+    /// "Allow". Nothing happens when no row with keys is on. Returns whether the request ended.
     pub fn approve(&mut self, now: Instant) -> bool {
         if !self.active().is_some_and(Request::approvable) {
             return false;
@@ -259,8 +286,23 @@ mod tests {
         .to_string()
     }
 
+    fn three() -> String {
+        json!({
+            "mode": "bind",
+            "request": {
+                "name": "Recorder",
+                "shortcuts": [
+                    { "id": "start", "description": "Start", "accelerator": "CTRL+F9" },
+                    { "id": "stop", "description": "Stop", "accelerator": "CTRL+F10" },
+                    { "id": "pause", "accelerator": "" },
+                ],
+            },
+        })
+        .to_string()
+    }
+
     #[test]
-    fn a_request_is_pending_until_a_person_allows_it_and_the_keys_it_has_are_approved() {
+    fn a_request_is_pending_until_a_person_allows_it_and_the_rows_that_are_on_are_approved() {
         let now = Instant::now();
         let mut requests = Requests::default();
         assert_eq!(
@@ -280,6 +322,41 @@ mod tests {
             json!([{ "id": "start", "accelerator": "CTRL+F9" }])
         );
         assert!(requests.active().is_none());
+    }
+
+    #[test]
+    fn only_the_rows_that_are_on_are_approved_and_allow_needs_one() {
+        let now = Instant::now();
+        let mut requests = Requests::default();
+        requests.begin("r1", &three(), now);
+        assert_eq!(
+            requests.active().expect("on screen").checked,
+            [true, true, false],
+            "rows with keys start on, a row without keys is off"
+        );
+        assert!(
+            !requests.set_checked(2, true),
+            "a row without keys cannot be switched on"
+        );
+        assert!(!requests.set_checked(9, true), "no such row");
+        assert!(!requests.set_checked(0, true), "already on");
+        assert!(requests.set_checked(0, false));
+        assert!(requests.active().expect("on screen").approvable());
+        assert!(requests.set_checked(1, false));
+        assert!(
+            !requests.active().expect("on screen").approvable(),
+            "no row with keys is on"
+        );
+        assert!(!requests.approve(now), "Allow does nothing");
+        assert_eq!(requests.result("r1", now)["state"], "pending");
+        assert!(requests.set_checked(1, true));
+        assert!(requests.approve(now));
+        assert_eq!(
+            requests.result("r1", now)["approved"],
+            json!([{ "id": "stop", "accelerator": "CTRL+F10" }]),
+            "the row switched off is left out"
+        );
+        assert!(!requests.set_checked(0, true), "nothing is on screen");
     }
 
     #[test]

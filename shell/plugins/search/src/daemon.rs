@@ -66,7 +66,7 @@ struct Shared {
 pub struct Daemon {
     shared: Arc<Shared>,
     state: State,
-    /// The reader thread, stopped and joined when the daemon is dropped, which is when the plugin's generation retires.
+    /// The reader thread, told to stop when the daemon is dropped, which is when the plugin's generation retires.
     _reader: Option<Worker>,
 }
 

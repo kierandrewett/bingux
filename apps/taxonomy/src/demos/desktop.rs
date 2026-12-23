@@ -2717,6 +2717,22 @@ pub const DIALOG: &[Spec] = &[
             .draw(ChromeDraw::Tree),
         )
     }),
+    Spec::forced("Switch rows: one on, one off, one without keys", || {
+        on_stage(
+            desk_dialog("Allow shortcuts for Recorder", "")
+                .switch_rows([
+                    desk_dialog_switch_row("Start recording", "CTRL+F9", true, |_: bool| {}),
+                    desk_dialog_switch_row("Stop recording", "CTRL+F10", false, |_: bool| {}),
+                    desk_dialog_switch_row("Pause", "No shortcut suggested", false, |_: bool| {})
+                        .enabled(false),
+                ])
+                .secondary("Deny", |()| {})
+                .primary("Allow", |()| {})
+                // ui-lint: allow(the specimen fits the page's column)
+                .width(DIALOG_SPECIMEN_WIDTH)
+                .draw(ChromeDraw::Tree),
+        )
+    }),
     Spec::forced(
         "A title and a body and no buttons: the move and resize hint",
         || {

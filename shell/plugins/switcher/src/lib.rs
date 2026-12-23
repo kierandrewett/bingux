@@ -47,7 +47,7 @@ pub const PANEL: &str = "switcher";
 thread_local! {
     /// The switcher of this plugin: every native plugin shares one thread, but each library has its own thread-locals, so what the lookup thread answers to is a thread-local.
     static ACTIVE: RefCell<Option<Rc<Switcher>>> = const { RefCell::new(None) };
-    /// The sound: dropped when the generation retires, which kills the audio meter and joins its thread if this plugin owns it.
+    /// The sound: dropped when the generation retires, which kills the audio meter and tells its thread to end if this plugin owns it.
     static SOUND: RefCell<Option<Sound>> = const { RefCell::new(None) };
     /// The chords and the key filter, which the switcher tells when it ends.
     static CHORDS: RefCell<Option<Rc<Chords>>> = const { RefCell::new(None) };

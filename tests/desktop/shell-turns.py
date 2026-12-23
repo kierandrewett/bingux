@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
 from bxdesktop import Session, Stack  # noqa: E402
-from bxdesktop.kdl import Block, SessionConfig, native_plugin  # noqa: E402
+from bxdesktop.kdl import SessionConfig, native_plugin  # noqa: E402
 from PIL import Image  # noqa: E402
 
 PLUGINS = {
@@ -174,9 +174,6 @@ def main() -> int:
     config = SessionConfig(
         renderer=args.renderer,
         plugins=(
-            Block("window-switcher", switch=False),
-            Block("window-menu", switch=False),
-            Block("alerts", switch=False),
             *plugins,
             *([native_plugin("panel-emitter", emitter)] if emitter else ()),
         ),

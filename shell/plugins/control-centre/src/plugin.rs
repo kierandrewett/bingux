@@ -21,6 +21,7 @@ use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::{DeskPaint, Paint, Tw, bg, clip};
 use gnoblin::services::Val;
+use gnoblin::services::audio::AudioDevice;
 use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
 
 use bingux_shell_host::panels;
@@ -856,6 +857,35 @@ impl Plugin {
             );
         }
     }
+
+    /// Writes to the default device of one direction. A card with no device to write to, and a write the service refuses, leave a
+    /// line in the log: the card shows the asked level at once, so nothing on the screen says the sound did not follow.
+    fn write_device(
+        &self,
+        input: bool,
+        what: &str,
+        write: impl FnOnce(&AudioDevice) -> gnoblin::Result<()>,
+    ) {
+        let direction = if input { "input" } else { "output" };
+        let Some(device) = self.services.borrow().default_device(input) else {
+            self.warn(&format!(
+                "control-centre: the {what} was not written: there is no default {direction} device"
+            ));
+            return;
+        };
+        if let Err(error) = write(&device) {
+            self.warn(&format!(
+                "control-centre: the {direction} {what} was not written: {error}"
+            ));
+        }
+    }
+
+    /// A line of the compositor's log at warning level.
+    fn warn(&self, line: &str) {
+        if let Some(host) = &self.host {
+            host.log_at(LogLevel::Warn, line);
+        }
+    }
 }
 
 impl Actions for Plugin {
@@ -925,10 +955,8 @@ impl Actions for Plugin {
     fn volume(&self, input: bool, value: f64) {
         let maximum = if input { 1.0 } else { 1.5 };
         let value = value.clamp(0.0, maximum);
-        if let Some(device) = self.services.borrow().default_device(input) {
-            let _ = device.set_volume(value);
-            let _ = device.set_muted(false);
-        }
+        self.write_device(input, "volume", |device| device.set_volume(value));
+        self.write_device(input, "mute", |device| device.set_muted(false));
         self.change_data(|data| {
             let level = if input {
                 &mut data.input
@@ -949,9 +977,7 @@ impl Actions for Plugin {
                 data.output.muted
             }
         };
-        if let Some(device) = self.services.borrow().default_device(input) {
-            let _ = device.set_muted(!muted);
-        }
+        self.write_device(input, "mute", |device| device.set_muted(!muted));
         self.change_data(|data| {
             let level = if input {
                 &mut data.input

@@ -2,8 +2,8 @@
 
 Each test starts its own headless Gnoblin with the switcher plugin (a native plugin: its input filter owns the chords) and
 three terminals that fill their windows with one colour each, so a picture of a window in the strip is told from the others by
-its colour alone. Gnoblin's bundled `window-switcher`, `window-menu` and `alerts` are switched off in `config.kdl`: two of each
-would answer one chord. Input is real: a virtual keyboard that holds Alt between commands (`tests/lib/virtual-keyboard.c`) and
+its colour alone. As in the installed session, Gnoblin's bundled `window-switcher`, `window-menu` and `alerts` are switched off
+(`gnoblin/bingux.kdl`, which the harness reads): two of each would answer one chord. Input is real: a virtual keyboard that holds Alt between commands (`tests/lib/virtual-keyboard.c`) and
 the virtual pointer.
 
 What is checked is read from screenshots and from the compositor: the strip is drawn centred with one card per window, the
@@ -24,7 +24,7 @@ import time
 import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -73,9 +73,6 @@ def start(request, plugin_stack, artifact_root, binaries):
         notifications_first: bool = False,
     ) -> Session:
         plugins = [
-            Block("window-switcher", switch=False),
-            Block("window-menu", switch=False),
-            Block("alerts", switch=False),
             native_plugin("switcher", plugin),
         ]
         if notifications:
@@ -86,7 +83,6 @@ def start(request, plugin_stack, artifact_root, binaries):
                 )
             # The order of the config is the order the plugins start in: the switcher asks for the export before it exists, or after.
             plugins.insert(0 if notifications_first else len(plugins), native_plugin("bingux-notifications", toasts))
-            plugins.append(Block("notification-toasts", switch=False))
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins))
         label = f"switcher-{request.node.name}{name}"
         session = Session(

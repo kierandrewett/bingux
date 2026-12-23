@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 
 FRAME = 33
 CASES = [(scale, count) for scale in (1.0, 2.0) for count in (1, 5, 20)]
@@ -105,10 +105,7 @@ def case(stack: Stack, out: Path, renderer: str, scale: float, count: int) -> di
         raise SystemExit(
             "bingux-shell-window-frames is not built (release): cargo build --release -p bingux-shell-window-frames"
         )
-    config = SessionConfig(
-        renderer=renderer,
-        plugins=(Block("window-frames", switch=False), native_plugin("bingux-window-frames", plugin)),
-    )
+    config = SessionConfig(renderer=renderer, plugins=(native_plugin("bingux-window-frames", plugin),))
     name = f"perf-{scale:g}x-{count}"
     session = Session(
         stack,

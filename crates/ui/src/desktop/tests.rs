@@ -4388,6 +4388,188 @@ fn a_dialog_is_420_wide_with_a_secondary_button_and_a_tinted_danger_primary() {
     }
 }
 
+thread_local! {
+    /// What the switch rows of [`switch_dialog`] said, as `(row, on)`, for the tests that press them.
+    static SWITCHED: std::cell::RefCell<Vec<(usize, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn switched() -> Vec<(usize, bool)> {
+    SWITCHED.with(|said| said.borrow().clone())
+}
+
+/// A dialog of three switch rows that keeps its own state: the first on, the second off, the third on and disabled, and Allow
+/// enabled while one enabled-and-checked row is left (`ShortcutHost.qml`).
+#[derive(PartialEq)]
+struct SwitchDialog;
+
+impl Component for SwitchDialog {
+    fn render(&self) -> impl IntoElement {
+        let checked = use_state(|| [true, false, true]);
+        let rows = [
+            ("Start recording", "CTRL+F9", true),
+            ("Stop recording", "CTRL+F10", true),
+            ("Pause", "No shortcut suggested", false),
+        ];
+        let allow = checked.read()[0] || checked.read()[1];
+        let dialog = desk_dialog("Allow shortcuts for Recorder", "")
+            .draw(ChromeDraw::Tree)
+            .switch_rows(
+                rows.iter()
+                    .enumerate()
+                    .map(|(index, (title, detail, enabled))| {
+                        let mut checked = checked;
+                        desk_dialog_switch_row(
+                            *title,
+                            *detail,
+                            checked.read()[index],
+                            move |on: bool| {
+                                SWITCHED.with(|said| said.borrow_mut().push((index, on)));
+                                checked.write()[index] = on;
+                            },
+                        )
+                        .enabled(*enabled)
+                    }),
+            );
+        dialog
+            .secondary("Deny", |()| {})
+            .primary("Allow", |()| {})
+            .primary_enabled(allow)
+            .into_element()
+    }
+}
+
+fn switch_dialog() -> Element {
+    SWITCHED.with(|said| said.borrow_mut().clear());
+    SwitchDialog.into_element()
+}
+
+/// The area of every switch in the frame, from the top: `(x, y, width, height)` in logical pixels.
+fn switches(shot: &mut Shot) -> Vec<(f32, f32, f32, f32)> {
+    let mut found: Vec<_> = shot
+        .tree()
+        .nodes
+        .iter()
+        .filter(|node| node.a11y.role == "Switch")
+        .filter_map(|node| node.area)
+        .map(|area| (area.min_x(), area.min_y(), area.width(), area.height()))
+        .collect();
+    found.sort_by(|a, b| a.1.total_cmp(&b.1));
+    found
+}
+
+/// `ShortcutHost.qml:226-260`: a row is a title over a muted line, 2 px apart, and a 36 x 20 switch at the right edge of the
+/// card's 12 px of padding, centred on the text; a row without keys has a switch that is dimmed and cannot be pressed.
+#[test]
+fn a_switch_row_has_its_switch_at_the_right_and_a_disabled_one_cannot_be_pressed() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "dialog-switch",
+            switch_dialog,
+            (520.0, 300.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let found = switches(&mut shot);
+        assert_eq!(found.len(), 3, "a switch for each row: {found:?}");
+        for (x, _, width, height) in &found {
+            assert_eq!((*width, *height), (36.0, 20.0), "the switch is 36 x 20");
+            assert!(
+                (M + 420.0 - 12.0 - (x + width)).abs() <= 1.0,
+                "12 px from the card's right edge: {found:?}"
+            );
+        }
+        let rows = found[1].1 - found[0].1;
+        assert!(
+            (rows - found[2].1 + found[1].1).abs() <= 0.5,
+            "the rows are evenly spaced: {found:?}"
+        );
+        let tokens = shot.tokens();
+        let fill = on_stage(&tokens, DeskPaint::Bar);
+        let accent = Paint::Accent.color(&tokens);
+        let on_track = shot.at(found[0].0 + 6.0, found[0].1 + 10.0);
+        assert_close("an on switch is the accent", on_track, accent);
+        let dimmed = shot.at(found[2].0 + 6.0, found[2].1 + 10.0);
+        assert!(
+            !close(dimmed, accent, 6) && !close(dimmed, fill, 2),
+            "the disabled switch is the accent dimmed over the card: {}",
+            colour_to_hex(dimmed)
+        );
+        // A press on the disabled switch says nothing; one on the second switch turns it on.
+        let (x, y, width, height) = found[2];
+        shot.press(x + width / 2.0, y + height / 2.0);
+        shot.release(x + width / 2.0, y + height / 2.0);
+        assert_eq!(switched(), vec![], "a disabled switch stays as it is");
+        let (x, y, width, height) = found[1];
+        shot.press(x + width / 2.0, y + height / 2.0);
+        shot.release(x + width / 2.0, y + height / 2.0);
+        assert_eq!(switched(), vec![(1, true)], "the pointer turns a switch on");
+        shot.show("switch-rows");
+    }
+}
+
+/// A press on a switch gives it the keyboard; Space then moves it. (Moving between switches by Tab is the session test's.)
+#[test]
+fn the_keyboard_reaches_a_switch_and_space_moves_it() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[1], LOOKS[2], LOOKS[3]] {
+        let mut shot = render(
+            "dialog-switch-keys",
+            switch_dialog,
+            (520.0, 300.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let found = switches(&mut shot);
+        let (x, y, width, height) = found[1];
+        shot.press(x + width / 2.0, y + height / 2.0);
+        shot.release(x + width / 2.0, y + height / 2.0);
+        assert_eq!(
+            switched(),
+            vec![(1, true)],
+            "the press turns the second switch on"
+        );
+        shot.shot.key(Key::Character(" ".to_owned()));
+        shot.shot.settle(Duration::from_millis(300));
+        assert_eq!(
+            switched(),
+            vec![(1, true), (1, false)],
+            "Space turns the switch that has the keyboard off again"
+        );
+        shot.show("switch-keys");
+    }
+}
+
+/// With no row on that has keys, Allow is greyed.
+#[test]
+fn allow_is_greyed_while_no_row_with_keys_is_on() {
+    for (scheme, flat, scale) in [LOOKS[0], LOOKS[2]] {
+        let mut shot = render(
+            "dialog-allow",
+            switch_dialog,
+            (520.0, 300.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let enabled = |shot: &mut Shot| {
+            shot.tree()
+                .nodes
+                .iter()
+                .find(|node| {
+                    node.a11y.role == "Button" && node.a11y.name.as_deref() == Some("Allow")
+                })
+                .map(|node| !node.a11y.disabled)
+        };
+        assert_eq!(enabled(&mut shot), Some(true), "one row with keys is on");
+        let first = switches(&mut shot)[0];
+        shot.press(first.0 + first.2 / 2.0, first.1 + first.3 / 2.0);
+        shot.release(first.0 + first.2 / 2.0, first.1 + first.3 / 2.0);
+        assert_eq!(switched(), vec![(0, false)]);
+        assert_eq!(enabled(&mut shot), Some(false), "no row with keys is on");
+    }
+}
+
 /// `ShellDialogCard.focusDefault` gives the default button active focus when the card opens (a danger dialog focuses the
 /// secondary one), and `ActionButton.qml:37` draws its 2 px ring for active focus whatever caused it: the ring is on the
 /// first frame, with no key pressed.

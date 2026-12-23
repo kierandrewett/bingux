@@ -228,6 +228,15 @@ colour)` rasterises an SVG on a worker into the asset cache under the key an
   of rasterising the same icon again. Bingux's `icons::warm` uses it to have
   the sidebar and header icons ready for the first frame.
 
+- `freya-components/src/svg_viewer.rs`, `cache.rs`: **an SVG raster's pixels are made, and freed, by the thread that shows
+  it.** Upstream makes the raster on the worker (`raster_n32_premul` inside the `thread` closure) and hands the finished
+  `SkImage` back, so its pixel buffer is in the worker's malloc arena and the thread that drops the picture (in a
+  compositor, the plugin thread every plugin shares) frees it there: `free` takes that arena's lock, and sleeps on it for as
+  long as the thread holding it is not running. Here the viewer allocates the buffer on its own thread before it starts the
+  worker, the worker draws into it (`wrap_pixels`) and returns it, and the picture is an `ImageHandle::from_rgba` over it,
+  freed on the thread that made it. What the worker allocates for itself is freed by the worker. `AssetCacher::cached()`
+  lists the cached values, so a test can look at what the cache holds (`crates/ui/tests/pixel_arena.rs`).
+
 - `freya-animation/src/hook.rs`: an animation tick adds at most 34 ms to the
   animation's clock, and the first tick adds nothing. Upstream adds the whole
   wall time since the animation started, which includes the frame that

@@ -1,8 +1,8 @@
 """The window tools in a real Gnoblin session (design/surfaces/window-tools.md): the window menu, the not-responding dialog, the
 display labels, the move and resize hint and the first-login card.
 
-Each test starts its own headless Gnoblin with only the `window-tools` plugin of the Bingux shell (Gnoblin's bundled `window-menu`
-and `alerts` are switched off in `config.kdl`: two of each would answer one request) and, unless it is about the introduction, a
+Each test starts its own headless Gnoblin with only the `window-tools` plugin of the Bingux shell (as in the installed session, Gnoblin's bundled
+`window-menu` and `alerts` are switched off, from `gnoblin/bingux.kdl`: two of each would answer one request) and, unless it is about the introduction, a
 `bingux.toml` in the home, which makes the person an existing user for whom the first-login card never shows.
 
 What each test checks is read from screenshots and from the compositor. A card is found as what came up over a screenshot taken
@@ -32,7 +32,7 @@ import numpy as np
 import pytest
 from bxdesktop import Session
 from bxdesktop.imaging import Box, Screenshot, Word, centre, ocr_available
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin, shipped_plugin
 
 pytestmark = [
     pytest.mark.needs_gnoblin,
@@ -71,11 +71,17 @@ def start(request, plugin_stack, artifact_root, binary):
     sessions: list[Session] = []
 
     def start(files: dict[str, bytes | str] | None = None, env: dict[str, str] | None = None) -> Session:
+        frames = plugin_stack.shell_plugin("bingux-shell-window-frames")
+        if frames is None:
+            pytest.skip(
+                "bingux-shell-window-frames is not built: `cargo build --manifest-path shell/Cargo.toml -p bingux-shell-window-frames`"
+            )
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(
-                Block("window-menu", switch=False),
-                Block("alerts", switch=False),
+                # These tests right-click the title bar of a window and read the menu that comes up: the title bar the person gets is
+                # the one `bingux-window-frames` draws, started with the block `gnoblin/bingux.kdl` gives it.
+                shipped_plugin("bingux-window-frames", frames),
                 Block("window-management", (("check-alive-timeout", 1500),)),
                 native_plugin("window-tools", binary),
             ),
@@ -94,7 +100,11 @@ def start(request, plugin_stack, artifact_root, binary):
         )
         sessions.append(session)
         session.start()
-        session.wait_until(lambda: plugin_state(session) == "running", 30, "the window-tools plugin to run")
+        # The frames plugin frames the windows that map after it runs: a terminal opened before it is up has no title bar to click.
+        for name in ("bingux-window-frames", "window-tools"):
+            session.wait_until(
+                lambda name=name: plugin_state(session, name) == "running", 30, f"the {name} plugin to run"
+            )
         return session
 
     yield start
@@ -103,9 +113,9 @@ def start(request, plugin_stack, artifact_root, binary):
         assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
 
 
-def plugin_state(session: Session) -> str | None:
+def plugin_state(session: Session, name: str = "window-tools") -> str | None:
     rows = session._gnoblin_json("plugin", "list")
-    return next((row for row in rows if row["name"] == "window-tools"), {}).get("state")
+    return next((row for row in rows if row["name"] == name), {}).get("state")
 
 
 def call(session: Session, name: str, *args: str) -> str:
@@ -129,8 +139,17 @@ def open_terminal(session: Session, name: str = "files"):
         10,
         f"{name} to take focus",
     )
+    # The title bar is `bingux-window-frames`'s: the window has none until the plugin has made its frame, which waits for the
+    # plugin's fonts on a busy machine. Clicking where it will be would press on the terminal.
+    session.wait_until(lambda: framed(session, client), 60, f"the frame of {name}")
     time.sleep(0.5)
     return client
+
+
+def framed(session: Session, client) -> bool:
+    """Whether `bingux-window-frames` holds a frame for the window (its `window-frames::status` lists one per window)."""
+    frames = json.loads(call(session, "window-frames::status")).get("frames", [])
+    return any(frame["app_id"] == client.window["app_id"] for frame in frames)
 
 
 def window_now(session: Session, client) -> dict:

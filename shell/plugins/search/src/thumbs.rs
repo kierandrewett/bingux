@@ -51,8 +51,8 @@ impl Shared {
 /// The picture finder: its threads and what they have settled.
 pub struct Thumbs {
     shared: Arc<Shared>,
-    /// The threads, stopped and joined when the finder is dropped, which is when the plugin's generation retires. A thumbnailer
-    /// that is still running is given the join wait and then left to finish alone (its own timeout is [`TIMEOUT`]).
+    /// The threads, told to stop when the finder is dropped, which is when the plugin's generation retires. A thumbnailer
+    /// that is still running ends alone after the drop (its own timeout is [`TIMEOUT`]).
     _threads: Vec<Worker>,
     /// What the threads settled and the card has taken: the picture of a file, or `None` for a file that has none.
     known: HashMap<PathBuf, Option<PathBuf>>,

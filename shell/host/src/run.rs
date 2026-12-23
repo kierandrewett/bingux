@@ -45,7 +45,7 @@ struct Running {
     host: Host,
     timer: Option<Timer>,
     prepared: Prepared,
-    /// Warms the process's font manager and localiser off the plugin thread (`embed` builds); dropped, and joined, with the generation.
+    /// Warms the process's font manager and localiser off the plugin thread (`embed` builds); told to stop with the generation.
     _fonts: Option<crate::worker::Worker>,
     /// Looks at the plugin thread while a callback holds it too long (`BINGUX_SHELL_TIMING=1`, [`stall`]).
     _stall: Option<crate::worker::Worker>,
