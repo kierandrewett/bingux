@@ -17,8 +17,7 @@ use bingux_shell_host::stage::Level;
 use bingux_shell_host::{
     Align, Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Curve, Damage, Edge,
     Frame, Handle, Input, Look, Margin, Motion, MountSpec, Nid, OutputInfo, Outputs, PopupMotion,
-    PopupSpec,
-    Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
+    PopupSpec, Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
 };
 use gnoblin_testkit::compositor::ROOT;
 use gnoblin_tree_client::tree_mirror::{EventFields, MirrorValue, TreeEvent, TreeIncoming, TxOp};
