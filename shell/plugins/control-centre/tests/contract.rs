@@ -360,9 +360,8 @@ fn a_hosted_session_asks_the_session_manager_and_draws_no_fade_of_its_own() {
     plugin.use_bsm(true, &program);
     assert_eq!(
         hosted_view(&hub).0,
-        Manager::Hosted {
-            phase: "Waiting for the session manager"
-        }
+        Manager::Hosted { phase: "" },
+        "no request is open: no label"
     );
     Actions::session_choose(plugin.as_ref(), Some(SessionAction::SwitchUser));
     Actions::session_run(plugin.as_ref(), SessionAction::SwitchUser);
