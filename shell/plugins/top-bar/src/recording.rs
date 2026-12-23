@@ -248,8 +248,7 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(with_hover(&held, finalizing).hover, None);
-        let mut idle = Capture::default();
-        idle.hover = None;
+        let idle = Capture::default();
         let again = recording(true);
         assert_eq!(
             with_hover(&idle, again).hover,
