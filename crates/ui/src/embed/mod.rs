@@ -839,6 +839,20 @@ impl EmbedRoot {
         self.core.invalidate();
     }
 
+    /// The boxes the last frame painted, `[left, top, right, bottom]` in pixels, or `None` when it painted all of the tree. For
+    /// a test that checks a small change repaints a small part.
+    #[cfg(feature = "testing")]
+    pub fn last_repaint(&self) -> Option<&[[i32; 4]]> {
+        self.core.repainted.as_deref()
+    }
+
+    /// What made the last frame paint what it did: the nodes that differed from the frame before, and how. For a test that
+    /// looks for what grew a small change into a large repaint.
+    #[cfg(feature = "testing")]
+    pub fn last_repaint_report(&self) -> &str {
+        &self.core.report
+    }
+
     /// Paints every frame twice, in the parts that changed and whole, and compares the two (a root of a test does this
     /// already, and `BINGUX_UI_PAINT_CHECK=1` does it for every root). A difference is said on stderr, and the whole painting
     /// is the picture. For finding a node whose picture the repaint of a changed part does not account for.

@@ -647,8 +647,11 @@ pub(crate) struct Core {
     /// Every frame painted in parts is painted whole as well and the two compared ([`set_paint_check`](Core::set_paint_check)).
     check: bool,
     /// The parts the last frame painted (tests): `None` when it painted all of the tree.
-    #[cfg(test)]
+    #[cfg(feature = "testing")]
     pub(super) repainted: Option<Vec<PaintBox>>,
+    /// Why the last frame painted what it did (tests): see [`PaintRecord::explain`].
+    #[cfg(feature = "testing")]
+    pub(super) report: String,
     last_render: Option<Instant>,
     clock: Instant,
     /// The background the buffer is cleared to; transparent for a shell surface.
@@ -773,8 +776,10 @@ impl Core {
             last: Vec::new(),
             record: None,
             check: paint_mode().check,
-            #[cfg(test)]
+            #[cfg(feature = "testing")]
             repainted: None,
+            #[cfg(feature = "testing")]
+            report: String::new(),
             last_render: None,
             clock: Instant::now(),
             // ui-lint: allow(the buffer's clear colour, not a box: a shell surface is transparent)
@@ -1429,6 +1434,15 @@ impl Core {
             PaintDamage::Whole => None,
             PaintDamage::Boxes(boxes) => Some(boxes),
         };
+        #[cfg(feature = "testing")]
+        {
+            self.report = match (&record, &self.record) {
+                (Some(now), Some(last)) if !full => {
+                    now.explain(last, &[0, 0, width as i32, height as i32])
+                }
+                _ => "the whole tree".to_owned(),
+            };
+        }
         if !self.paint(pixels, (width, height), record.as_ref(), boxes) {
             return Vec::new();
         }
@@ -1466,7 +1480,7 @@ impl Core {
             }
             _ => super::damage::compare(&mut self.last, pixels, w, h, full),
         };
-        #[cfg(test)]
+        #[cfg(feature = "testing")]
         {
             self.repainted = boxes.map(<[PaintBox]>::to_vec);
         }

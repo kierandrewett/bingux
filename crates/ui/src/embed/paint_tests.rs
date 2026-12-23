@@ -98,6 +98,8 @@ struct Rig {
     clock: Shared<u32>,
     level: Shared<i64>,
     lift: Shared<bool>,
+    /// What made the first frame after the last change paint what it did.
+    report: String,
 }
 
 const SIZE: (f32, f32) = (360.0, 300.0);
@@ -121,6 +123,7 @@ impl Rig {
             clock,
             level,
             lift,
+            report: String::new(),
         };
         rig.settle();
         rig
@@ -157,7 +160,7 @@ impl Rig {
     fn repainted(&self) -> f64 {
         let (width, height) = self.root.pixel_size();
         let whole = f64::from(width) * f64::from(height);
-        match &self.root.core.repainted {
+        match self.root.last_repaint() {
             None => 1.0,
             Some(parts) => {
                 parts
@@ -172,6 +175,7 @@ impl Rig {
     /// Settles after `act` and returns the least a frame repainted, as a share of the frame.
     fn after(&mut self, act: impl FnOnce(&mut Self)) -> f64 {
         act(self);
+        self.report.clear();
         let mut least = 1.0_f64;
         let mut quiet = 0;
         for _ in 0..120 {
@@ -182,6 +186,13 @@ impl Rig {
                 }
             } else {
                 quiet = 0;
+                if self.report.is_empty() {
+                    self.report = format!(
+                        "first frame after the change: {:?}\n{}",
+                        self.root.last_repaint(),
+                        self.root.last_repaint_report()
+                    );
+                }
                 least = least.min(self.repainted());
             }
             std::thread::sleep(FRAME);
@@ -199,7 +210,8 @@ fn a_frame_repaints_a_part_of_the_picture_and_not_the_page_when_a_row_lights_und
     }
     assert!(
         least < 0.25,
-        "a hover repainted {least:.2} of the frame at the least"
+        "a hover repainted {least:.2} of the frame at the least\n{}",
+        rig.report
     );
 }
 
@@ -210,7 +222,11 @@ fn a_clock_that_ticks_repaints_the_clock() {
         let shown = rig.after(|rig| {
             rig.clock.set(second * 61);
         });
-        assert!(shown < 0.2, "a new time repainted {shown:.2} of the frame");
+        assert!(
+            shown < 0.2,
+            "a new time repainted {shown:.2} of the frame\n{}",
+            rig.report
+        );
     }
 }
 
@@ -263,7 +279,11 @@ fn a_wheel_over_a_list_that_scrolls_repaints_the_list() {
             );
         }));
     }
-    assert!(least < 0.5, "a wheel repainted {least:.2} of the frame");
+    assert!(
+        least < 0.5,
+        "a wheel repainted {least:.2} of the frame\n{}",
+        rig.report
+    );
 }
 
 #[test]
@@ -286,7 +306,11 @@ fn text_typed_into_a_field_and_deleted_again_repaints_the_field() {
             rig.root.key(&KeyEvent::up("BackSpace"));
         });
     }
-    assert!(least < 0.5, "a letter repainted {least:.2} of the frame");
+    assert!(
+        least < 0.5,
+        "a letter repainted {least:.2} of the frame\n{}",
+        rig.report
+    );
 }
 
 #[test]
@@ -297,7 +321,8 @@ fn a_new_scale_a_new_size_and_a_new_scheme_are_followed_by_frames_that_repaint_a
         let hover = rig.after(|rig| rig.root.pointer_move(100.0, 60.0));
         assert!(
             hover < 0.5,
-            "at {scale}x a hover repainted {hover:.2} of the frame"
+            "at {scale}x a hover repainted {hover:.2} of the frame\n{}",
+            rig.report
         );
     }
     rig.after(|rig| rig.root.resize((300.0, 280.0)));

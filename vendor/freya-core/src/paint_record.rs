@@ -469,6 +469,63 @@ impl PaintRecord {
             .is_some_and(|stamp| intersects(&stamp.bounds, within))
     }
 
+    /// Why `damage_since` gives what it gives, for a test that finds out what grew a small change into a large repaint: the
+    /// nodes that differ from `last` and how, with the box each can draw in and what a box cutting it does.
+    pub fn explain(&self, last: &PaintRecord, frame: &PaintBox) -> String {
+        let mut lines = format!("{:?}", self.damage_since(last, frame));
+        let mut moved = 0;
+        for (node_id, stamp) in &self.stamps {
+            let Some(before) = last.stamps.get(node_id) else {
+                lines.push_str(&format!("\n  new {node_id:?} bounds={:?}", stamp.bounds));
+                continue;
+            };
+            let mut why = Vec::new();
+            if !same(&stamp.element, &before.element) {
+                why.push("element");
+            }
+            if stamp.layout != before.layout {
+                why.push("layout");
+            }
+            if !same_option(&stamp.layout.data, &before.layout.data) {
+                why.push("data");
+            }
+            if stamp.effect != before.effect {
+                why.push("effect");
+            }
+            if stamp.text_style != before.text_style {
+                why.push("text");
+            }
+            if !same_option(&stamp.state, &before.state) {
+                why.push("state");
+            }
+            if stamp.shape != before.shape {
+                why.push("shape");
+            }
+            if why.is_empty() {
+                continue;
+            }
+            moved += 1;
+            if moved <= 16 {
+                let curve = match &stamp.curve {
+                    Curve::None => "-",
+                    Curve::Whole(_) => "whole",
+                    Curve::Corners { .. } => "corners",
+                };
+                lines.push_str(&format!(
+                    "\n  {node_id:?} {why:?} bounds={:?} area={:?} curve={curve}",
+                    stamp.bounds, stamp.layout.area
+                ));
+            }
+        }
+        for (node_id, before) in &last.stamps {
+            if !self.stamps.contains_key(node_id) {
+                lines.push_str(&format!("\n  gone {node_id:?} bounds={:?}", before.bounds));
+            }
+        }
+        lines.push_str(&format!("\n  {moved} nodes differ of {}", self.order.len()));
+        lines
+    }
+
     /// What a paint of `self` must repaint on top of the picture `last` painted, in a frame of `frame` pixels
     /// (`[0, 0, width, height]`).
     pub fn damage_since(&self, last: &PaintRecord, frame: &PaintBox) -> PaintDamage {
