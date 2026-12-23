@@ -88,6 +88,112 @@ struct Stamp {
     bounds: PaintBox,
     /// What the nodes drawn through this one are drawn through.
     shape: Shape,
+    /// What a box that cuts through the node can do to its picture.
+    curve: Curve,
+}
+
+/// What a node draws that Skia rasterises differently when a box cuts through it than when it is drawn whole: a ring that
+/// follows a rounded corner (a border, an inset shadow) differs by a pixel along the cut, and what a callback draws is not
+/// known. Such a node is repainted with the part of it a box would cut.
+enum Curve {
+    None,
+    /// All of it, when the box meets it.
+    Whole(PaintBox),
+    /// Each corner square, when the box meets it.
+    Corners {
+        area: PaintBox,
+        reach: i32,
+    },
+}
+
+fn contains(outer: &PaintBox, inner: &PaintBox) -> bool {
+    outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
+}
+
+/// Grows `damage` to hold `part` when it meets it and does not hold it. Whether it grew.
+fn grow_over(damage: &mut PaintBox, part: &PaintBox) -> bool {
+    if intersects(damage, part) && !contains(damage, part) {
+        *damage = union(damage, part);
+        true
+    } else {
+        false
+    }
+}
+
+impl Curve {
+    /// Grows `damage` over what it cuts of the node. Whether it grew.
+    fn cover(&self, damage: &mut PaintBox) -> bool {
+        match self {
+            Curve::None => false,
+            Curve::Whole(all) => grow_over(damage, all),
+            Curve::Corners { area, reach } => {
+                let [left, top, right, bottom] = *area;
+                let reach = *reach;
+                [
+                    [left, top, left + reach, top + reach],
+                    [right - reach, top, right, top + reach],
+                    [left, bottom - reach, left + reach, bottom],
+                    [right - reach, bottom - reach, right, bottom],
+                ]
+                .iter()
+                .fold(false, |grew, corner| grow_over(damage, corner) | grew)
+            }
+        }
+    }
+}
+
+fn curve_of(
+    element: &Rc<dyn ElementExt>,
+    layout: &LayoutNode,
+    text_style: &TextStyleState,
+    effect: Option<&EffectState>,
+    bounds: PaintBox,
+    scale: f32,
+) -> Curve {
+    let style = element.style();
+    let drawn = style.background.render_callback().is_some()
+        || text_style.color.render_callback().is_some();
+    let ring = style.borders.iter().any(|border| border.is_visible())
+        || style.shadows.iter().any(|shadow| {
+            shadow.position == ShadowPosition::Inset && shadow.color != Color::TRANSPARENT
+        });
+    let transformed =
+        effect.is_some_and(|effect| !effect.scales.is_empty() || !effect.rotations.is_empty());
+    // A blurred shadow is made from the shape's mask, and a box that cuts it changes the mask's edge by a level or two.
+    let shadowed = style.shadows.iter().any(|shadow| {
+        shadow.position == ShadowPosition::Normal && shadow.color != Color::TRANSPARENT
+    });
+    if drawn || shadowed || (ring && transformed) {
+        return Curve::Whole(bounds);
+    }
+    let corner = style.corner_radius;
+    let radius = corner
+        .top_left()
+        .max(corner.top_right())
+        .max(corner.bottom_right())
+        .max(corner.bottom_left());
+    if !ring || radius <= 0.0 {
+        return Curve::None;
+    }
+    let smoothing = if corner.smoothing() > 0.0 { 1.7 } else { 1.0 };
+    let width = style
+        .borders
+        .iter()
+        .map(|border| {
+            let width = border.width;
+            width.top.max(width.right).max(width.bottom).max(width.left)
+        })
+        .fold(0.0_f32, f32::max);
+    let visible = layout.visible_area();
+    Curve::Corners {
+        area: [
+            visible.min_x().floor() as i32,
+            visible.min_y().floor() as i32,
+            visible.max_x().ceil() as i32,
+            visible.max_y().ceil() as i32,
+        ],
+        reach: ((radius * smoothing + width) * scale).ceil() as i32 + 2,
+    }
 }
 
 /// What a node does to the nodes inside it: where its clip is and how round, the fade of its edges, how it scales and turns what
@@ -270,6 +376,7 @@ impl PaintRecord {
                         text_style: hasher.finish(),
                         state: element.render_state(),
                         shape: Shape::of(element, layout, text_style, effect),
+                        curve: curve_of(element, layout, text_style, effect, bounds, scale),
                         bounds,
                     },
                 );
@@ -422,7 +529,8 @@ impl PaintRecord {
                 boxes.push(before.bounds);
             }
         }
-        // What a node draws from what is under it is drawn again whole when anything under it is.
+        // What a node draws from what is under it is drawn again whole when anything under it is. A shape that Skia rasterises
+        // differently when a box cuts through it than when it is drawn whole is drawn whole too, or by its corners (`Curve`).
         let scale = self.scale_factor as f32;
         let mut blurs: Vec<PaintBox> = self
             .stamps
@@ -434,11 +542,30 @@ impl PaintRecord {
                 Some([left - reach, top - reach, right + reach, bottom + reach])
             })
             .collect();
-        while let Some(at) = blurs
-            .iter()
-            .position(|blur| boxes.iter().any(|damage| intersects(damage, blur)))
-        {
-            boxes.push(blurs.swap_remove(at));
+        let curves: Vec<&Curve> = self
+            .stamps
+            .values()
+            .map(|stamp| &stamp.curve)
+            .filter(|curve| !matches!(curve, Curve::None))
+            .collect();
+        loop {
+            let mut grew = false;
+            blurs.retain(|blur| {
+                let hit = boxes.iter().any(|damage| intersects(damage, blur));
+                if hit {
+                    boxes.push(*blur);
+                    grew = true;
+                }
+                !hit
+            });
+            for damage in &mut boxes {
+                for curve in &curves {
+                    grew |= curve.cover(damage);
+                }
+            }
+            if !grew {
+                break;
+            }
         }
         Self::merge(boxes, frame)
     }
