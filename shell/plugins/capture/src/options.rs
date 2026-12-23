@@ -263,12 +263,8 @@ impl Options {
             if let Some(section) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
                 inside = section == "capture";
             } else if inside && let Some((key, value)) = line.split_once('=') {
-                let value = value.trim();
-                let value = value
-                    .strip_prefix('"')
-                    .and_then(|v| v.strip_suffix('"'))
-                    .unwrap_or(value);
-                let _ = options.set(key.trim(), value);
+                let value = unquote(value.trim());
+                let _ = options.set(key.trim(), &value);
             }
         }
         options
@@ -295,7 +291,7 @@ impl Options {
         for key in Self::KEYS {
             let value = self.get(key).unwrap_or_default();
             if key == "directory" && !value.is_empty() {
-                out.push_str(&format!("{key}=\"{}\"\n", value.replace('"', "\\\"")));
+                out.push_str(&format!("{key}={}\n", quote(&value)));
             } else {
                 out.push_str(&format!("{key}={value}\n"));
             }
@@ -316,6 +312,48 @@ impl Options {
             Some(config.join("bingux").join("capture.ini"))
         })
     }
+}
+
+/// A value as the file holds it when it must be quoted: in double quotes, with a backslash, a quote and a line break escaped.
+fn quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// What [`quote`] made it from: a value in double quotes has its escapes undone, any other is taken as it stands.
+fn unquote(value: &str) -> String {
+    let Some(inner) = value
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    else {
+        return value.to_owned();
+    };
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 /// A request to `configure`: the settings and a region to change, each checked before any is applied (`CaptureOptions.validate`).
@@ -440,5 +478,26 @@ mod tests {
         let region = Region::new(1900.0, 0.0, 100.0, 100.0);
         let refused = validate(&options, &[], Some(region), output).unwrap_err();
         assert!(refused.0.starts_with("Region must fit"));
+    }
+
+    #[test]
+    fn a_folder_with_quotes_and_backslashes_comes_back_as_it_was() {
+        for directory in [
+            r#"/home/a"b"#,
+            r"/home/a\b",
+            r#"/home/"q"/x\"#,
+            "/home/two\nlines",
+            r#"/home/\"already"#,
+            "/home/plain",
+        ] {
+            let mut options = Options::default();
+            options.set("directory", directory).unwrap();
+            let text = options.into_ini("");
+            assert_eq!(
+                Options::from_ini(&text).get("directory").as_deref(),
+                Some(directory),
+                "{text}"
+            );
+        }
     }
 }
