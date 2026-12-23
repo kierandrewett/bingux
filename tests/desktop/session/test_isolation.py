@@ -132,8 +132,10 @@ def test_the_runtime_directory_and_session_bus_are_the_sessions_own(plugin_idle)
                              "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.GetConnectionUnixProcessID",
                              "org.gnome.Shell"]).stdout  # fmt: skip
         pid = int(re.search(r"\d+", owner).group())
-        owner_comm = inside(desktop, "cat", f"/proc/{pid}/comm").strip()
-        assert owner_comm.startswith(("gnoblin", "Xwayland")), f"org.gnome.Shell is owned by {owner_comm}"
+        # The program, not the name in /proc/PID/comm: that is a thread's name, and Gnoblin names its threads (one is
+        # `xwayland-output`), so the comm of the owner's PID can be the name of a thread of Gnoblin.
+        owner_program = os.path.basename(inside(desktop, "readlink", f"/proc/{pid}/exe").strip())
+        assert owner_program.startswith(("gnoblin", "Xwayland")), f"org.gnome.Shell is owned by {owner_program}"
 
 
 def test_the_host_home_is_not_visible(plugin_idle):
