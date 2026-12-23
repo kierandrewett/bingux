@@ -13,7 +13,8 @@
 //! - **The move and resize hint** says what the arrow keys do while a window is moved or resized with them (the menu's Move and
 //!   Resize, `Alt+F7` and `Alt+F8`), until the mode ends.
 //! - **The workspace change label** ([`workspace`]) names the workspace a person has just changed to, on the output of the focused
-//!   window, for 1.2 s. Like the OSD it sits `dock-clearance` (the dock's top from the bottom of the output) and 16 pixels up.
+//!   window, for 1.2 s. Like the OSD it stands 16 pixels over the dock's top edge and its padding, which the dock publishes
+//!   (`bingux_shell_host::dock_edge`).
 //! - **The first-login card** ([`intro`]) shows once; `window-tools::intro` (`show`, `dismiss` or `status`) opens or closes it.
 //!
 //! Gnoblin's bundled `window-menu` and `alerts` do the same jobs and bind the same keys, so turn them off when this runs:
@@ -23,11 +24,8 @@
 //! alerts false
 //! window-tools {
 //!     path "/path/to/libbingux_shell_window_tools.so"
-//!     dock-clearance 104   // logical pixels from the bottom edge to the top of the dock, default 104
 //! }
 //! ```
-//!
-//! `dock-clearance` is the same key as the OSD's and the search's: where the workspace change label stands over the dock.
 
 pub mod cards;
 pub mod carrier;
@@ -46,6 +44,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use bingux_shell_host::dock_edge;
 use bingux_shell_host::panels::{self, Dismissals};
 use bingux_shell_host::{Anchor, Band, Caps, Size, SurfaceSpec};
 use gnoblin::stdlib::{ObjectsStdExt, Repositioning};
@@ -64,21 +63,6 @@ const RESIZE_KEY: &str = "Alt+F8";
 /// The window menu's name in `bingux.panel.*` events.
 pub const PANEL: &str = "window-menu";
 
-/// The distance from the bottom edge to the top of the dock when the config says nothing: the dock's surface of 88 pixels, plus its
-/// padding of 8 and the 8 pixels the QML adds (`dockTopFromBottom + dockPadding`). The OSD and the search have the same default.
-pub const DOCK_CLEARANCE: u32 = 104;
-
-/// A config setting that is a whole number.
-fn whole(block: &gnoblin::config::Block, name: &str, default: u32) -> u32 {
-    block
-        .get(name)
-        .ok()
-        .flatten()
-        .and_then(|node| node.int().ok())
-        .and_then(|number| u32::try_from(number).ok())
-        .unwrap_or(default)
-}
-
 /// The size of an output's carrier surface: it draws nothing, so it is as small as a root can be.
 const CARRIER: u32 = 8;
 
@@ -92,7 +76,6 @@ fn arg_text(args: &[Val], at: usize) -> String {
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
-    let dock_clearance = f64::from(whole(&g.config()?, "dock-clearance", DOCK_CLEARANCE));
     let setup = g.clone();
     let g = g.clone();
     bingux_shell_host::start(&setup, move |shell| {
@@ -147,7 +130,6 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Rc::clone(&desktop) as Rc<dyn Desktop>,
             carriers,
             dismissals,
-            dock_clearance,
             Callbacks {
                 menu_opened: Rc::new(move || panels::opened(&opened_host, PANEL)),
                 caps: Rc::new(move || -> Caps { caps_handle.caps() }),
@@ -161,6 +143,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 }),
             },
         );
+        let following = Rc::clone(&tools);
+        dock_edge::follow(&host, "window-tools", move |edge| {
+            following.follow_dock(&edge)
+        });
         *tools_slot.borrow_mut() = Some(Rc::clone(&tools));
         if let Err(error) = listen(&g, &tools, desktop.as_ref()) {
             host.log_at(
