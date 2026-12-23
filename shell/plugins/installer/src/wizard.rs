@@ -131,6 +131,58 @@ pub enum ErrorAction {
     None,
 }
 
+/// What a person said yes to: the plan, and the disk it is for as the probe found it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Consent {
+    plan: Value,
+    disk: Option<DiskFingerprint>,
+}
+
+/// What the install depends on in a disk: its identity and what is on it. Usage figures of the file systems are left out, they
+/// move while the live system runs.
+#[derive(Clone, Debug, PartialEq)]
+struct DiskFingerprint {
+    path: String,
+    size_bytes: Option<u64>,
+    table: Option<String>,
+    free_bytes: Option<u64>,
+    other_os: Vec<String>,
+    partitions: Vec<PartitionFingerprint>,
+}
+
+/// What the install depends on in one partition of a disk.
+#[derive(Clone, Debug, PartialEq)]
+struct PartitionFingerprint {
+    path: String,
+    fstype: Option<String>,
+    size_bytes: Option<u64>,
+    os: Option<String>,
+    mountpoint: Option<String>,
+}
+
+impl DiskFingerprint {
+    fn of(disk: &Disk) -> Self {
+        Self {
+            path: disk.path.clone(),
+            size_bytes: disk.size_bytes,
+            table: disk.partition_table.clone(),
+            free_bytes: disk.free_bytes,
+            other_os: disk.other_os.clone(),
+            partitions: disk
+                .partitions
+                .iter()
+                .map(|part| PartitionFingerprint {
+                    path: part.path.clone(),
+                    fstype: part.fstype.clone(),
+                    size_bytes: part.size_bytes,
+                    os: part.os.clone(),
+                    mountpoint: part.mountpoint.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The phases a failure may arrive in with nothing written yet: the daemon plans the layout in `preflight`, and its first write
 /// follows the `begin_commit` that comes after it (`install.py`).
 const UNTOUCHED_PHASES: [&str; 3] = ["", "validate", "preflight"];
@@ -234,7 +286,7 @@ pub struct Wizard {
     pub root_confirm: String,
     pub passphrase_confirm: String,
     /// The plan the person agreed to erase for; consent holds only for the plan it was given to.
-    pub confirmed: Option<Value>,
+    pub confirmed: Option<Consent>,
     pub show_log: bool,
     pub saved_path: String,
     /// Why the log could not be saved; empty when it could, or was not tried.
@@ -572,9 +624,18 @@ impl Wizard {
         self.state.storage != Storage::Manual || self.state.manual_problems().is_empty()
     }
 
-    /// The person agreed to erase for exactly the plan that would run now.
+    /// What a yes is given for: the plan and what the probe found on its disk.
+    fn consent(&self) -> Consent {
+        Consent {
+            plan: self.state.plan(),
+            disk: self.disk().map(DiskFingerprint::of),
+        }
+    }
+
+    /// The person agreed to erase for exactly the plan that would run now, on the disk as the probe found it then: a re-probe that
+    /// finds another system or other partitions asks again.
     pub fn consented(&self) -> bool {
-        self.confirmed.as_ref() == Some(&self.state.plan())
+        self.confirmed.as_ref() == Some(&self.consent())
     }
 
     /// Why Continue is off on the Storage and Summary pages although the layout page let the person pass: the first problem of the
@@ -1000,7 +1061,7 @@ impl Wizard {
             Msg::RootPassword(text) => self.state.root_password = text,
             Msg::RootConfirm(text) => self.root_confirm = text,
             Msg::Consent(on) => {
-                self.confirmed = on.then(|| self.state.plan());
+                self.confirmed = on.then(|| self.consent());
             }
             Msg::ToggleLog => self.show_log = !self.show_log,
             Msg::SaveLog => {
@@ -1476,6 +1537,38 @@ mod tests {
             fail(&mut wizard, "preflight", code);
             assert_eq!(wizard.error_action(), action, "{code}");
         }
+    }
+
+    #[test]
+    fn a_probe_that_finds_other_partitions_asks_for_consent_again() {
+        let mut wizard = probed();
+        walk_to_summary(&mut wizard);
+        wizard.update(Msg::Consent(true));
+        assert!(wizard.consented());
+        // The same disk found again: the yes stands.
+        wizard.on_event(Event::Probed(Probe::parsed(&json!({
+            "firmware": "uefi",
+            "disks": [
+                {"path": "/dev/vda", "size_bytes": 40 * GIB, "model": "QEMU", "partition_table": "gpt",
+                 "free_bytes": 10 * GIB, "partitions": []},
+                {"path": "/dev/sda", "size_bytes": 4 * GIB, "partitions": []},
+            ],
+            "capabilities": {"storage_modes": ["erase", "free_space", "alongside", "manual"]},
+        }))));
+        assert!(wizard.consented(), "nothing changed on the disk");
+        // A system appears on it: the plan is the same and the yes is not.
+        wizard.on_event(Event::Probed(Probe::parsed(&json!({
+            "firmware": "uefi",
+            "disks": [
+                {"path": "/dev/vda", "size_bytes": 40 * GIB, "model": "QEMU", "partition_table": "gpt",
+                 "free_bytes": 10 * GIB, "other_os": ["Windows 11"],
+                 "partitions": [{"path": "/dev/vda1", "fstype": "ntfs", "size_bytes": 30 * GIB, "os": "Windows 11"}]},
+                {"path": "/dev/sda", "size_bytes": 4 * GIB, "partitions": []},
+            ],
+            "capabilities": {"storage_modes": ["erase", "free_space", "alongside", "manual"]},
+        }))));
+        assert!(!wizard.consented(), "the disk holds something it did not");
+        assert!(!wizard.chrome().primary_enabled);
     }
 
     #[test]
