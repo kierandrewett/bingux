@@ -499,6 +499,13 @@ Assert on what a person would see or what the shell reports, not on pixel values
 Compare a region with a screenshot taken before (`changed_fraction`), read text with `find_text`, and keep
 coordinates out of tests where a text or a layer geometry can name the place.
 
+A shell card is translucent glass on a GPU renderer (`gles`, `vulkan`) and flat and opaque on the software one, and a card draws no
+backdrop of its own: what is behind it shows through. A test that finds a card, or tells it from the screen under it, must
+hold on both: do not look for the card's grey fill or its edge against a window that was behind it (the window and the card
+differ by a few levels), and do not take a colour seen through the glass for the colour of something the card draws (a window
+behind the switcher's strip is tinted, not painted over). Find a card by what differs from the screen before it came, tell the
+shadow (the old colour scaled down) from the card, and read a card's text, which is light on both.
+
 Two things the harness has learned the hard way, both handled in `Session` and worth knowing:
 
 - Mutter drops the first few key events of a new RemoteDesktop session. The harness sends four harmless Shift taps
