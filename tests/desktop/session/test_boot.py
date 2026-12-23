@@ -6,7 +6,9 @@ import pytest
 
 from bxdesktop.imaging import OcrUnavailable
 
-pytestmark = pytest.mark.needs_gnoblin
+# needs_quickshell: the desktop here is the QML shell. qml_removal: its bar, dock, wallpaper and introduction card are the top-bar, dock,
+# wallpaper and window-tools plugins now (test_top_bar, test_dock, test_wallpaper, test_window_tools); this file goes with shell/bingux.
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_quickshell, pytest.mark.qml_removal]
 
 WIDTH, HEIGHT = 1280, 720
 
