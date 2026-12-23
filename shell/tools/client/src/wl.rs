@@ -47,8 +47,8 @@ const ANSWER: Duration = Duration::from_secs(10);
 pub enum Source<'a> {
     /// The output with this name.
     Output(&'a str),
-    /// The window with this id in the compositor's tree.
-    Window(u64),
+    /// The window with this identifier on the toplevel list.
+    Window(&'a str),
 }
 
 /// What the compositor has said, written by the dispatch functions below.
@@ -209,11 +209,10 @@ impl Client {
                     .ok_or_else(|| format!("The output {name:?} is gone"))?;
                 Ok(self.outputs.create_source(&output, &self.qh, ()))
             }
-            Source::Window(id) => {
+            Source::Window(identifier) => {
                 let manager = self.toplevel_sources.clone().ok_or_else(|| {
                     missing("ext_foreign_toplevel_image_capture_source_manager_v1")
                 })?;
-                let identifier = format!("gnoblin-{id:016x}");
                 self.queue
                     .roundtrip(&mut self.state)
                     .map_err(|error| format!("The compositor did not answer: {error}"))?;
@@ -221,7 +220,7 @@ impl Client {
                     .state
                     .toplevels
                     .iter()
-                    .find(|(_, known)| *known == identifier)
+                    .find(|(_, known)| known.as_str() == identifier)
                     .map(|(handle, _)| handle.clone())
                     .ok_or_else(|| "The selected window is no longer available".to_owned())?;
                 Ok(manager.create_source(&handle, &self.qh, ()))

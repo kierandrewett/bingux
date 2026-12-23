@@ -169,7 +169,7 @@ fn desktop_picture(request: &Request) -> Result<Frame, String> {
 /// The picture a request asks for: a window, an output or a region of one.
 pub fn picture(request: &Request) -> Result<Frame, String> {
     if request.target == Target::Window {
-        let window = request.window.ok_or("Select a window first")?;
+        let window = request.window.as_deref().ok_or("Select a window first")?;
         return Client::connect()?.grab(Source::Window(window), request.cursor);
     }
     if request.portal && request.target == Target::Screen && request.screen.is_empty() {

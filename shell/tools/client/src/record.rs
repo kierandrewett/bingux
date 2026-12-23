@@ -48,10 +48,15 @@ fn run_for(mut command: Command, limit: Duration) -> bool {
 fn works(name: &str) -> bool {
     let format = if name == "vah264enc" { "NV12" } else { "I420" };
     let mut command = Command::new("gst-launch-1.0");
-    command.arg("-q").arg(format!(
-        "videotestsrc num-buffers=3 ! video/x-raw,width=640,height=360,framerate=15/1 ! videoconvert ! video/x-raw,format={format} ! {name} ! fakesink"
-    ));
-    run_for(command, Duration::from_secs(5))
+    // One argument for each word: a whole description in one argument is read as one element's name.
+    command.arg("-q").args(
+        format!(
+            "videotestsrc num-buffers=3 ! video/x-raw,width=640,height=360,framerate=15/1 ! videoconvert ! video/x-raw,format={format} ! {name} ! fakesink"
+        )
+        .split_whitespace(),
+    );
+    // The first run of GStreamer in a session scans every plugin, which takes many seconds.
+    run_for(command, Duration::from_secs(30))
 }
 
 /// The first encoder that works, among those `mode` allows.
@@ -60,10 +65,6 @@ fn choose_encoder(mode: Encoder) -> Option<&'static str> {
         .into_iter()
         .filter(|name| mode == Encoder::Auto || matches!(*name, "x264enc" | "openh264enc"))
         .find(|name| works(name))
-}
-
-fn quote(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn audio_branches(audio: Audio) -> Result<String, String> {
@@ -80,10 +81,7 @@ fn audio_branches(audio: Audio) -> Result<String, String> {
             .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
             .filter(|sink| !sink.is_empty())
             .ok_or("Recording the system sound needs pactl and a default sink")?;
-        sources.push(format!(
-            "pulsesrc device={}",
-            quote(&format!("{sink}.monitor"))
-        ));
+        sources.push(format!("pulsesrc device={sink}.monitor"));
     }
     if matches!(audio, Audio::Microphone | Audio::Both) {
         sources.push("pulsesrc".to_owned());
@@ -98,7 +96,9 @@ fn audio_branches(audio: Audio) -> Result<String, String> {
     ))
 }
 
-/// The pipeline: raw frames on standard input, an MP4 at `output`.
+/// The pipeline as `gst-launch-1.0` takes it, one argument for each word: raw frames on standard input, an MP4 at `output`. A
+/// whole description in one argument is read as one element's name; the file's name, which may have spaces, is one argument, and
+/// gst-launch escapes it.
 pub fn pipeline(
     encoder: &str,
     request: &Request,
@@ -106,7 +106,7 @@ pub fn pipeline(
     size: (u32, u32),
     audio: &str,
     output: &Path,
-) -> String {
+) -> Vec<String> {
     let format = if encoder == "vah264enc" {
         "NV12"
     } else {
@@ -119,18 +119,22 @@ pub fn pipeline(
         "openh264enc" => format!("bitrate={} complexity=0 rate-control=1", kbps * 1000),
         _ => format!("bitrate={kbps}"),
     };
-    format!(
+    let description = format!(
         "fdsrc fd=0 ! rawvideoparse format=bgrx width={} height={} framerate={}/1 ! queue max-size-buffers=4 max-size-bytes=0 max-size-time=0 \
          ! videoconvert ! videoscale ! capsfilter caps=video/x-raw,format={format},width={},height={},framerate={}/1 \
-         ! {encoder} {settings} ! h264parse ! queue ! mux. {audio} mp4mux name=mux faststart=true ! filesink location={}",
-        source.0,
-        source.1,
-        request.fps,
-        size.0,
-        size.1,
-        request.fps,
-        quote(&output.to_string_lossy()),
-    )
+         ! {encoder} {settings} ! h264parse ! queue ! mux. {audio} mp4mux name=mux faststart=true ! filesink location=@OUTPUT@",
+        source.0, source.1, request.fps, size.0, size.1, request.fps,
+    );
+    description
+        .split_whitespace()
+        .map(|word| {
+            if word == "location=@OUTPUT@" {
+                format!("location={}", output.display())
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect()
 }
 
 fn epoch() -> f64 {
@@ -230,7 +234,9 @@ pub fn record(request: &Request, events: &Events, stop: &AtomicBool) -> bool {
     let setup = (|| -> Result<_, String> {
         let screen = request.screen().ok().cloned();
         let source = match request.target {
-            Target::Window => Source::Window(request.window.ok_or("Select a window first")?),
+            Target::Window => {
+                Source::Window(request.window.as_deref().ok_or("Select a window first")?)
+            }
             _ => Source::Output(
                 &screen
                     .as_ref()
@@ -295,7 +301,7 @@ pub fn record(request: &Request, events: &Events, stop: &AtomicBool) -> bool {
     // because it has the end of the video to write.
     let spawned = Command::new("gst-launch-1.0")
         .args(["-q", "-e"])
-        .arg(&description)
+        .args(&description)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -476,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pipeline_reads_raw_frames_and_writes_an_mp4_with_the_quoted_name() {
+    fn the_pipeline_reads_raw_frames_and_writes_an_mp4_named_in_one_argument() {
         let description = pipeline(
             "x264enc",
             &request(""),
@@ -485,20 +491,23 @@ mod tests {
             "",
             Path::new("/home/ada/My Videos/.bingux-capture-1.mp4"),
         );
-        assert!(description.starts_with(
+        let text = description.join(" ");
+        assert!(text.starts_with(
             "fdsrc fd=0 ! rawvideoparse format=bgrx width=1920 height=1080 framerate=30/1"
         ));
-        assert!(description.contains(
+        assert!(text.contains(
             "capsfilter caps=video/x-raw,format=I420,width=1280,height=720,framerate=30/1"
         ));
         assert!(
-            description.contains("x264enc bitrate=2667 speed-preset=3"),
-            "{description}"
+            text.contains("x264enc bitrate=2667 speed-preset=3"),
+            "{text}"
         );
-        assert!(
-            description
-                .ends_with("filesink location=\"/home/ada/My Videos/.bingux-capture-1.mp4\"")
+        assert_eq!(
+            description.last().map(String::as_str),
+            Some("location=/home/ada/My Videos/.bingux-capture-1.mp4"),
+            "the name is one argument, spaces and all"
         );
+        assert_eq!(description[2], "!", "every `!` is an argument of its own");
     }
 
     #[test]
@@ -511,7 +520,8 @@ mod tests {
             (640, 360),
             "",
             Path::new("/x.mp4"),
-        );
+        )
+        .join(" ");
         assert!(hardware.contains("format=NV12") && hardware.contains("rate-control=4"));
         let open = pipeline(
             "openh264enc",
@@ -520,16 +530,12 @@ mod tests {
             (640, 360),
             "",
             Path::new("/x.mp4"),
-        );
+        )
+        .join(" ");
         assert!(
             open.contains("bitrate=667000 complexity=0 rate-control=1"),
             "{open}"
         );
-    }
-
-    #[test]
-    fn a_quote_in_a_name_is_escaped_for_the_pipeline() {
-        assert_eq!(quote("a\"b\\c"), "\"a\\\"b\\\\c\"");
     }
 
     #[test]

@@ -165,9 +165,9 @@ pub struct Request {
     pub screens: Vec<Screen>,
     #[serde(default)]
     pub region: Option<Rect>,
-    /// The window, for the window target: its id in the compositor's tree.
+    /// The window, for the window target: the identifier it has on `ext_foreign_toplevel_list_v1` (`gnoblin-` and sixteen hex digits).
     #[serde(default)]
-    pub window: Option<u64>,
+    pub window: Option<String>,
     #[serde(default)]
     pub frozen: Option<Frozen>,
     #[serde(default)]
@@ -297,7 +297,7 @@ mod tests {
     fn a_window_capture_needs_a_window_and_a_portal_request_does_not_take_one() {
         let text = r#"{"kind":"screenshot","target":"window"}"#;
         assert_eq!(Request::parse(text).unwrap_err(), "Select a window first");
-        let text = r#"{"kind":"screenshot","target":"window","window":4,"portal":true}"#;
+        let text = r#"{"kind":"screenshot","target":"window","window":"gnoblin-0000000000000004","portal":true}"#;
         assert!(
             Request::parse(text)
                 .unwrap_err()
