@@ -12,6 +12,9 @@
 //! - **Space is reserved** with `desks.reserve`, summed over this plugin's surfaces per output.
 //! - **A frame is painted only when something asked for one**: input arrived, the content's `next_frame_due` passed, it was
 //!   woken from another thread, or its size or scale changed. The picture is written only with damage.
+//! - **A content can be mounted on a node under any node of the tree** ([`Handle::mount`]): the titlebar of a window the
+//!   compositor frames is a buffer node under the window. The shell makes the node, paints the content into it, follows its scale,
+//!   and gives it the pointer; the plugin places it and says how big it is.
 //! - **A popup is a buffer node over an outside-click catcher** at the overlay band. It takes the keyboard (and, if it asks,
 //!   the keyboard grab) when it opens and gives both back when the last popup closes, only if they are still its own.
 
@@ -36,6 +39,12 @@ pub const SETTLE: Duration = Duration::from_millis(30);
 
 /// How long past its motion a closing popup waits for the compositor's `track_ended` before it is removed anyway.
 const CLOSE_GRACE: Duration = Duration::from_millis(250);
+
+/// How much later than the turn's instant a content's frame may be due and still be painted in that turn. A content that is
+/// animating answers [`Content::next_frame_due`] with "now", read when the shell asks, which is after the turn began: against the
+/// turn's own instant that frame is never due, and the content waited for some other event to turn (a badge that fades in stayed at
+/// 0 until the pointer moved). A frame 2 ms early is not seen; a frame that never comes is.
+const DUE_SLACK: Duration = Duration::from_millis(2);
 
 /// The most damage rectangles one write carries (`BUFFER_MAX_DAMAGE`).
 const MOST_DAMAGE: usize = 64;
@@ -147,6 +156,39 @@ pub struct SurfaceId(pub u32);
 /// A popup's identity, chosen when it is opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PopupId(pub u32);
+
+/// A mounted content's identity, chosen when it is mounted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MountId(pub u32);
+
+/// Where a content is mounted: a `buffer` node under a node the compositor or another plugin owns, which the shell makes, sizes
+/// and paints. A window's titlebar is one.
+pub struct MountSpec {
+    /// The node's name, which the shell scopes to the plugin.
+    pub name: String,
+    /// The node it goes under: any node of the tree.
+    pub parent: Nid,
+    /// The content's size in logical pixels. [`Handle::resize_mount`] changes it.
+    pub size: (f64, f64),
+    /// Properties written before the node is inserted: what places it in its parent (`placement`, `x`, `y`).
+    pub set: Vec<(&'static str, Val)>,
+    /// Called once, in the host's turn, with the node when it is in the tree: what a plugin needs to write other properties
+    /// of it later (`visible`).
+    pub on_node: Option<Rc<dyn Fn(Nid)>>,
+}
+
+impl MountSpec {
+    /// A mount of `size` under `parent`.
+    pub fn new(name: &str, parent: Nid, size: (f64, f64)) -> Self {
+        Self {
+            name: name.to_owned(),
+            parent,
+            size,
+            set: Vec::new(),
+            on_node: None,
+        }
+    }
+}
 
 /// A motion of a popup's node when it opens or closes.
 ///
@@ -360,6 +402,16 @@ enum Request {
     },
     ClosePopup(PopupId),
     CloseAllPopups,
+    Mount {
+        id: MountId,
+        spec: Box<MountSpec>,
+        content: Box<dyn Content>,
+    },
+    ResizeMount {
+        id: MountId,
+        size: (f64, f64),
+    },
+    Unmount(MountId),
     /// A popup whose surface and content `build` makes, in the host's turn: for an opener (a toolkit's popup backend)
     /// that must not build the popup's root inside the call that asked for it.
     OpenPopupWith {
@@ -386,6 +438,14 @@ enum Request {
         surface: SurfaceId,
         zone: Option<u32>,
     },
+    SetSurface {
+        surface: SurfaceId,
+        size: Option<Size>,
+        margin: Option<Margin>,
+    },
+    GrabPointer(Nid),
+    GrabPopupPointer(PopupId),
+    ReleasePointer,
     Repaint(Nid),
     Set {
         node: Nid,
@@ -431,6 +491,7 @@ type QueueWake = (Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>);
 struct Queue {
     requests: Vec<Request>,
     next_popup: u32,
+    next_mount: u32,
     /// Asks the plugin thread for a turn when a request is queued outside one (from a timer or an event callback): the flag
     /// coalesces asks and the shell clears it when it has served the queue.
     wake: Option<QueueWake>,
@@ -457,6 +518,7 @@ impl Handle {
             queue: Rc::new(RefCell::new(Queue {
                 requests: Vec::new(),
                 next_popup: 1,
+                next_mount: 1,
                 wake: None,
                 outputs: Vec::new(),
             })),
@@ -518,6 +580,33 @@ impl Handle {
         id
     }
 
+    /// Mounts `content` on a node under `spec.parent`; it appears in the host's next turn. The id is for
+    /// [`resize_mount`](Self::resize_mount) and [`unmount`](Self::unmount). The node goes with its parent when the parent goes.
+    pub fn mount(&self, spec: MountSpec, content: Box<dyn Content>) -> MountId {
+        let id = {
+            let mut queue = self.queue.borrow_mut();
+            let id = MountId(queue.next_mount);
+            queue.next_mount += 1;
+            id
+        };
+        self.push(Request::Mount {
+            id,
+            spec: Box::new(spec),
+            content,
+        });
+        id
+    }
+
+    /// Gives a mounted content a new size, in logical pixels: its node and its picture follow.
+    pub fn resize_mount(&self, id: MountId, size: (f64, f64)) {
+        self.push(Request::ResizeMount { id, size });
+    }
+
+    /// Takes a mounted content and its node away.
+    pub fn unmount(&self, id: MountId) {
+        self.push(Request::Unmount(id));
+    }
+
     /// The output named `connector` as it is now: its size and scale change with a mode or scale change, which a content made
     /// before it cannot see in the [`Attach`](crate::Attach) it was given.
     pub fn output(&self, connector: &str) -> Option<OutputInfo> {
@@ -562,6 +651,37 @@ impl Handle {
     /// Overrides the room a surface reserves (a dock that hides reserves 0); `None` goes back to what its size says.
     pub fn set_reserved(&self, surface: SurfaceId, zone: Option<u32>) {
         self.push(Request::SetZone { surface, zone });
+    }
+
+    /// Gives a surface a new size and margin, on every output it is on: a dock whose width follows its tiles, or one aligned
+    /// to the other side. `None` leaves that part as it is. The node moves and resizes, its picture is made again for the new
+    /// size, and the room it reserves follows.
+    pub fn set_surface(&self, surface: SurfaceId, size: Option<Size>, margin: Option<Margin>) {
+        self.push(Request::SetSurface {
+            surface,
+            size,
+            margin,
+        });
+    }
+
+    /// Takes the pointer for `node`'s content until [`release_pointer`](Self::release_pointer): while a button is held on a
+    /// surface and the pointer leaves it (a tile dragged out of its dock), the content goes on hearing the pointer's motion and
+    /// the release, in the node's own coordinates, which then lie outside it. Without it the content stops hearing the pointer
+    /// at the edge of its node. One grab at a time on the seat; a request made while the seat's pointer is taken is logged and
+    /// dropped.
+    pub fn grab_pointer(&self, node: Nid) {
+        self.push(Request::GrabPointer(node));
+    }
+
+    /// As [`grab_pointer`](Self::grab_pointer), for the content of a popup: an app dragged out of a card goes on being heard
+    /// where the card ends. Nothing happens when the popup is not open.
+    pub fn grab_popup_pointer(&self, id: PopupId) {
+        self.push(Request::GrabPopupPointer(id));
+    }
+
+    /// Gives the pointer back (see [`grab_pointer`](Self::grab_pointer)). Nothing happens when it is not held.
+    pub fn release_pointer(&self) {
+        self.push(Request::ReleasePointer);
     }
 
     /// Asks for a paint of the content on `node` in the host's next turn, as if input had arrived.
@@ -674,6 +794,8 @@ struct Slot {
     rect: Rect,
     /// The output's own scale, last seen.
     output_scale: f64,
+    /// The output as the content last heard of it ([`Content::output_changed`]).
+    output: OutputInfo,
 }
 
 struct SurfaceState {
@@ -771,6 +893,8 @@ enum Answer {
 struct Focus {
     keyboard: Keyboard,
     grab: Option<(GrabId, Nid)>,
+    /// The pointer a content asked to keep ([`Handle::grab_pointer`]).
+    pointer: Option<(GrabId, Nid)>,
     /// The token of the next [`Stage::when_answered`].
     next_token: u64,
 }
@@ -791,6 +915,8 @@ pub struct Shell<S: Stage> {
     surfaces: Vec<SurfaceState>,
     next_surface: u32,
     panes: BTreeMap<Nid, Pane>,
+    /// The node of each mounted content.
+    mounts: BTreeMap<MountId, Nid>,
     popups: Vec<PopupState>,
     layers: BTreeMap<Nid, Layer>,
     cards: BTreeMap<Nid, Cards>,
@@ -827,6 +953,7 @@ impl<S: Stage> Shell<S> {
             surfaces: Vec::new(),
             next_surface: 1,
             panes: BTreeMap::new(),
+            mounts: BTreeMap::new(),
             popups: Vec::new(),
             layers: BTreeMap::new(),
             cards: BTreeMap::new(),
@@ -839,6 +966,7 @@ impl<S: Stage> Shell<S> {
             focus: Focus {
                 keyboard: Keyboard::Free,
                 grab: None,
+                pointer: None,
                 next_token: 0,
             },
             deadlines: Vec::new(),
@@ -1095,7 +1223,16 @@ impl<S: Stage> Shell<S> {
                 self.settle.get_or_insert(now + SETTLE);
             }
             Event::BufferScale(node) => {
-                if self.panes.contains_key(&node) {
+                if self.mounts.values().any(|mounted| *mounted == node) {
+                    // A mounted content has no output to wait out a burst of changes for: it follows its node's scale.
+                    let scale = self.scale_of(node, 1.0);
+                    if let Some(pane) = self.panes.get_mut(&node)
+                        && (pane.requested - scale).abs() > 1e-9
+                    {
+                        let size = pane.logical;
+                        configure(pane, size, scale, &self.caps);
+                    }
+                } else if self.panes.contains_key(&node) {
                     self.settle.get_or_insert(now + SETTLE);
                 }
             }
@@ -1252,6 +1389,7 @@ impl<S: Stage> Shell<S> {
             return;
         }
         if self.panes.contains_key(&node) {
+            self.mounts.retain(|_, mounted| *mounted != node);
             self.drop_pane(node);
         }
     }
@@ -1469,6 +1607,7 @@ impl<S: Stage> Shell<S> {
             let node = slot.node;
             let moved = slot.rect != rect;
             let rescaled = (slot.output_scale - output.scale).abs() > f64::EPSILON;
+            let changed = slot.output != *output;
             if moved {
                 self.place_node(node, rect);
             }
@@ -1476,11 +1615,16 @@ impl<S: Stage> Shell<S> {
             if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
                 slot.rect = rect;
                 slot.output_scale = output.scale;
+                slot.output.clone_from(output);
             }
-            if let Some(pane) = self.panes.get_mut(&node)
-                && (moved || rescaled || (pane.requested - scale).abs() > 1e-9)
-            {
-                configure(pane, (rect.width, rect.height), scale, &self.caps);
+            if let Some(pane) = self.panes.get_mut(&node) {
+                if moved || rescaled || (pane.requested - scale).abs() > 1e-9 {
+                    configure(pane, (rect.width, rect.height), scale, &self.caps);
+                }
+                if changed {
+                    pane.content.output_changed(output);
+                    pane.ask();
+                }
             }
             return;
         }
@@ -1559,6 +1703,7 @@ impl<S: Stage> Shell<S> {
                 tiles: Vec::new(),
                 rect,
                 output_scale: output.scale,
+                output: output.clone(),
             },
         );
     }
@@ -1586,6 +1731,9 @@ impl<S: Stage> Shell<S> {
     }
 
     fn drop_pane(&mut self, node: Nid) {
+        if self.focus.pointer.is_some_and(|(_, held)| held == node) {
+            self.release_pointer();
+        }
         self.panes.remove(&node);
         self.input.forget_node(node);
         if self.hover == Some(node) {
@@ -1628,6 +1776,7 @@ impl<S: Stage> Shell<S> {
                     .all(|(tile, rect)| tile.rect == *rect);
             if same {
                 let (frame, layer, moved) = (slot.node, slot.layer, slot.rect != rect);
+                let changed = slot.output != *output;
                 let nodes: Vec<Nid> = slot.tiles.iter().map(|tile| tile.node).collect();
                 if moved {
                     self.place_node(frame, rect);
@@ -1644,10 +1793,15 @@ impl<S: Stage> Shell<S> {
                     if (pane.requested - scale).abs() > 1e-9 {
                         configure(pane, (width, height), scale, &self.caps);
                     }
+                    if changed {
+                        pane.content.output_changed(output);
+                        pane.ask();
+                    }
                 }
                 if let Some(slot) = self.surfaces[index].slots.get_mut(&output.id) {
                     slot.rect = rect;
                     slot.output_scale = output.scale;
+                    slot.output.clone_from(output);
                 }
                 return;
             }
@@ -1770,6 +1924,7 @@ impl<S: Stage> Shell<S> {
                 tiles,
                 rect,
                 output_scale: output.scale,
+                output: output.clone(),
             },
         );
     }
@@ -1830,6 +1985,13 @@ impl<S: Stage> Shell<S> {
                 Request::OpenPopup { id, spec, content } => self.open_popup(id, spec, content),
                 Request::ClosePopup(id) => self.close_popup(id, now),
                 Request::CloseAllPopups => self.close_all_popups(now),
+                Request::Mount { id, spec, content } => self.mount(id, *spec, content),
+                Request::ResizeMount { id, size } => self.resize_mount(id, size),
+                Request::Unmount(id) => {
+                    if let Some(node) = self.mounts.remove(&id) {
+                        self.drop_pane(node);
+                    }
+                }
                 Request::OpenPopupWith { id, build } => {
                     if let Some((spec, content)) = build() {
                         self.open_popup(id, Box::new(spec), content);
@@ -1854,6 +2016,23 @@ impl<S: Stage> Shell<S> {
                         self.outputs.iter().filter(|o| o.enabled).cloned().collect();
                     self.reserve(&live);
                 }
+                Request::SetSurface {
+                    surface,
+                    size,
+                    margin,
+                } => self.set_surface(surface, size, margin),
+                Request::GrabPointer(node) => self.grab_pointer(node),
+                Request::GrabPopupPointer(id) => {
+                    if let Some(node) = self
+                        .popups
+                        .iter()
+                        .find(|popup| popup.id == id && popup.is_open())
+                        .map(|popup| popup.node)
+                    {
+                        self.grab_pointer(node);
+                    }
+                }
+                Request::ReleasePointer => self.release_pointer(),
                 Request::Repaint(node) => {
                     if let Some(pane) = self.panes.get_mut(&node) {
                         pane.ask();
@@ -1932,6 +2111,57 @@ impl<S: Stage> Shell<S> {
         any
     }
 
+    /// Changes a surface's size or margin and puts its nodes where that says.
+    fn set_surface(&mut self, surface: SurfaceId, size: Option<Size>, margin: Option<Margin>) {
+        let Some(index) = self.surfaces.iter().position(|s| s.id == surface) else {
+            return;
+        };
+        {
+            let spec = &mut self.surfaces[index].spec;
+            if let Some(size) = size {
+                spec.size = size;
+            }
+            if let Some(margin) = margin {
+                spec.margin = margin;
+            }
+        }
+        let live: Vec<OutputInfo> = self
+            .outputs
+            .iter()
+            .filter(|o| o.enabled && o.width > 0.0 && o.height > 0.0)
+            .cloned()
+            .collect();
+        let on: Vec<Nid> = self.surfaces[index].slots.keys().copied().collect();
+        for output in live.iter().filter(|output| on.contains(&output.id)) {
+            self.ensure_slot(index, output);
+        }
+        self.reserve(&live);
+    }
+
+    /// Takes the seat's pointer for `node`.
+    fn grab_pointer(&mut self, node: Nid) {
+        if self.focus.pointer.is_some_and(|(_, held)| held == node) {
+            return;
+        }
+        self.release_pointer();
+        if !self.panes.contains_key(&node) {
+            return;
+        }
+        match self.stage.grab(node, GrabScope::Pointer) {
+            Ok(grab) => self.focus.pointer = Some((grab, node)),
+            Err(error) => self.log(
+                Level::Warn,
+                &format!("shell: the pointer could not be taken: {error}"),
+            ),
+        }
+    }
+
+    fn release_pointer(&mut self) {
+        if let Some((grab, _)) = self.focus.pointer.take() {
+            self.stage.release(grab);
+        }
+    }
+
     /// Whether `node` is one the shell has made and not taken away: a request that names another (a surface that was made again
     /// between the request and the turn that serves it) is dropped.
     fn is_ours(&self, node: Nid) -> bool {
@@ -1989,6 +2219,81 @@ impl<S: Stage> Shell<S> {
                 Level::Warn,
                 &format!("shell: a scale could not be animated: {error}"),
             );
+        }
+    }
+
+    // ---- mounted contents -------------------------------------------------------------------------------------------
+
+    /// Makes the node of a mounted content under its parent and paints the content into it.
+    fn mount(&mut self, id: MountId, spec: MountSpec, mut content: Box<dyn Content>) {
+        let name = format!("{}#{}", spec.name, id.0);
+        let node = match self.stage.create_buffer(&name) {
+            Ok(node) => node,
+            Err(error) => {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: {name} could not be made: {error}"),
+                );
+                return;
+            }
+        };
+        let mut made = Ok(());
+        for (property, value) in spec.set {
+            made = made.and_then(|()| self.stage.set(node, property, value));
+        }
+        let made = made
+            .and_then(|()| self.stage.set(node, "width", Val::Num(spec.size.0)))
+            .and_then(|()| self.stage.set(node, "height", Val::Num(spec.size.1)))
+            .and_then(|()| self.stage.insert_into(node, spec.parent));
+        if let Err(error) = made {
+            self.log(
+                Level::Warn,
+                &format!("shell: {name} could not be set up: {error}"),
+            );
+            let _ = self.stage.destroy(node);
+            return;
+        }
+        content.set_waker(self.waker());
+        let scale = self.scale_of(node, 1.0);
+        let mut pane = Pane {
+            content,
+            requested: scale,
+            scale,
+            frame: Frame::new(1, 1),
+            owed: Owed::Whole,
+            label: String::new(),
+            draws: true,
+            logical: spec.size,
+            rested: false,
+        };
+        configure(&mut pane, spec.size, scale, &self.caps);
+        self.panes.insert(node, pane);
+        self.mounts.insert(id, node);
+        if let Some(on_node) = spec.on_node {
+            on_node(node);
+        }
+    }
+
+    /// Gives a mounted content's node and picture a new size.
+    fn resize_mount(&mut self, id: MountId, size: (f64, f64)) {
+        let Some(&node) = self.mounts.get(&id) else {
+            return;
+        };
+        let Some(pane) = self.panes.get_mut(&node) else {
+            return;
+        };
+        if pane.logical == size {
+            return;
+        }
+        let scale = pane.requested;
+        configure(pane, size, scale, &self.caps);
+        for (property, value) in [("width", size.0), ("height", size.1)] {
+            if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: a mounted node could not be resized: {error}"),
+                );
+            }
         }
     }
 
@@ -2303,6 +2608,8 @@ impl<S: Stage> Shell<S> {
         let made = self
             .stage
             .set(group, "band", Val::from(Band::Overlay.name()))
+            // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
+            // tests its children, which is what lets the pointer reach what is under and beside a card.
             .and_then(|()| self.stage.set(group, "clip", Val::Bool(true)))
             // The group covers the output, so it takes no pointer itself: the pick skips a node with `input` off and still
             // tests its children, which is what lets the pointer reach what is under and beside a card.
@@ -2817,7 +3124,11 @@ impl<S: Stage> Shell<S> {
             .iter()
             .filter(|(_, pane)| {
                 pane.owed != Owed::Nothing
-                    || (scheduled && pane.content.next_frame_due().is_some_and(|due| due <= now))
+                    || (scheduled
+                        && pane
+                            .content
+                            .next_frame_due()
+                            .is_some_and(|due| due <= now + DUE_SLACK))
             })
             .map(|(node, _)| *node)
             .collect();

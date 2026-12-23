@@ -30,6 +30,11 @@
 //! | `bingux.notifications.archived` | event out | a toast went to the history, for the badge's echo          |
 //! | `bingux.notifications.apps`   | export | none; the senders of the history as JSON (the dock's badges and menu cards, [`senders`]) |
 //! | `bingux.notifications.changed` | event out | none; what `bingux.notifications.apps` would answer changed   |
+//! | `bingux.notifications.dismiss` | export | a card's id; `ok`, or why not (the dock's close button on a card)           |
+//! | `bingux.notifications.invoke` | export | a card's id and a button's key or `default`; `ok`, or why not                |
+
+/// The history's name in `bingux.panel.*` events.
+pub const PANEL: &str = "notifications";
 
 pub mod apps;
 pub mod clock;
@@ -44,6 +49,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use bingux_shell_host::panels;
 use bingux_shell_host::{Caps, Rect, Worker};
 use bingux_ui::embed::Appearance;
 use gnoblin::{Gnoblin, LogLevel, Val};
@@ -122,6 +128,15 @@ fn arg_text(args: &[Val], at: usize) -> String {
     }
 }
 
+/// The card a call names: its id as a number, or as the text of one.
+fn arg_card(args: &[Val], at: usize) -> Option<i64> {
+    match args.get(at) {
+        Some(Val::Int(id)) => Some(*id),
+        Some(Val::Text(text)) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
 fn status(hub: &Hub) -> String {
     format!(
         "{{\"count\":{},\"open\":{},\"doNotDisturb\":{}}}",
@@ -167,9 +182,46 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
         Ok(Val::Text(status(&hub)))
     })?;
     g.host().export(senders::EXPORT, move |_| {
-        Ok(Val::Text(
-            active().map_or_else(|| senders::answer(&[]), |hub| hub.senders()),
-        ))
+        Ok(Val::Text(active().map_or_else(
+            || senders::answer(&[], &|_| false),
+            |hub| hub.senders(),
+        )))
+    })?;
+    g.host().export(senders::DISMISS, move |args| {
+        let Some(hub) = active() else {
+            return Ok(Val::Text("not running".to_owned()));
+        };
+        let Some(id) = arg_card(args, 0) else {
+            return Ok(Val::Text(
+                "no card: the first argument is a card's id".to_owned(),
+            ));
+        };
+        Ok(Val::Text(if hub.dismiss_card(id, Instant::now()) {
+            "ok".to_owned()
+        } else {
+            format!("no card {id}")
+        }))
+    })?;
+    g.host().export(senders::INVOKE, move |args| {
+        let Some(hub) = active() else {
+            return Ok(Val::Text("not running".to_owned()));
+        };
+        let Some(id) = arg_card(args, 0) else {
+            return Ok(Val::Text(
+                "no card: the first argument is a card's id".to_owned(),
+            ));
+        };
+        let action = arg_text(args, 1);
+        if action.is_empty() {
+            return Ok(Val::Text(
+                "no action: the second argument is a button's key, or default".to_owned(),
+            ));
+        }
+        Ok(Val::Text(if hub.invoke_card(id, &action, Instant::now()) {
+            "ok".to_owned()
+        } else {
+            format!("card {id} cannot do {action}")
+        }))
     })?;
     // A dock that asked before the export existed got no answer and waits for this.
     if let Err(error) = g.host().emit_event(senders::CHANGED, &[]) {
@@ -180,8 +232,8 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
             ),
         );
     }
-    g.host().on_event("bingux.panel.request", move |args| {
-        if arg_text(args, 0) != "notifications" {
+    g.host().on_event(panels::REQUEST, move |args| {
+        if arg_text(args, 0) != PANEL {
             return Ok(());
         }
         let Some(hub) = active() else {
@@ -195,14 +247,16 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
         }
         Ok(())
     })?;
-    g.host().on_event("bingux.panel.opened", move |args| {
-        if arg_text(args, 0) != "notifications"
-            && let Some(hub) = active()
-        {
-            hub.close_history(Instant::now());
-        }
-        Ok(())
-    })?;
+    panels::listen(
+        g.host(),
+        "notifications",
+        |panel| panel == PANEL,
+        |_| {
+            if let Some(hub) = active() {
+                hub.close_history(Instant::now());
+            }
+        },
+    );
     Ok(())
 }
 
@@ -229,14 +283,14 @@ pub fn emit(g: &gnoblin::Host, out: &Out) {
             &[Val::Int(i64::try_from(*count).unwrap_or(0))],
         ),
         Out::Archived => g.emit_event("bingux.notifications.archived", &[]),
-        Out::History(true) => g.emit_event(
-            "bingux.panel.opened",
-            &[Val::Text("notifications".to_owned())],
-        ),
-        Out::History(false) => g.emit_event(
-            "bingux.panel.closed",
-            &[Val::Text("notifications".to_owned())],
-        ),
+        Out::History(true) => {
+            panels::opened(g, PANEL);
+            Ok(())
+        }
+        Out::History(false) => {
+            panels::closed(g, PANEL);
+            Ok(())
+        }
         Out::DoNotDisturb(_) => Ok(()),
         Out::SendersChanged => g.emit_event(senders::CHANGED, &[]),
     };

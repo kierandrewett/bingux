@@ -55,6 +55,8 @@ pub mod status_page;
 pub(crate) mod tooltip_place;
 pub(crate) mod type_ahead;
 pub mod window;
+#[cfg(all(test, feature = "testing"))]
+mod window_chrome_tests;
 
 pub use back_button::{BackButton, ForwardButton, history_menu, history_menu_with};
 pub use banner::{Banner, BannerKind, banner};
@@ -79,4 +81,7 @@ pub use screen::{Pane, Screen, use_chrome_inset};
 pub use status_page::{StatusPage, status_page};
 #[cfg(feature = "winit")]
 pub use window::with_window;
-pub use window::{HeaderBar, InertControls, WindowControls, drag_on_pointer_down};
+pub use window::{
+    HeaderBar, InactiveWindow, InertControls, TITLEBAR_DOUBLE_CLICK, TITLEBAR_DOUBLE_CLICK_REACH,
+    WindowControls, drag_on_pointer_down,
+};

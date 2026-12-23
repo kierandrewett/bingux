@@ -41,7 +41,18 @@ OS_USER_UNITS = (
 # dashes as underscores) and installed beside the QML directory, in `lib/bingux/plugins`. A plugin runs only when gnoblin/bingux.kdl
 # has its block with its `path`: a plugin added here gets its block there in the same change (tests/standalone-install.py fails on
 # one without the other). `hello` is the host's worked example and ships nowhere.
-SHELL_PLUGINS = ("control-centre", "notifications", "osd", "search", "switcher", "top-bar", "wallpaper", "window-tools")
+SHELL_PLUGINS = (
+    "control-centre",
+    "dock",
+    "notifications",
+    "osd",
+    "search",
+    "switcher",
+    "top-bar",
+    "wallpaper",
+    "window-frames",
+    "window-tools",
+)
 
 # The lines the user's config.kdl gets. Gnoblin reads `conf.d/*.kdl` beside the file that includes it, which is where the installer
 # links bingux.kdl and where a user's own drop-ins go. The include stands at the top of config.kdl so that a line of the user's own,
@@ -202,7 +213,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         build / "bingux-shell.sxa": qml.parent / "bingux-shell.sxa",
         build / "bingux-audio-meter": prefix / "bin/bingux-audio-meter",
         build / "bingux-image-clipboard": prefix / "libexec/bingux/bingux-image-clipboard",
-        build / "bingux-frame": prefix / "libexec/bingux/bingux-frame",
         cargo / "release/bingux-config": prefix / "bin/bingux-config",
         cargo / "release/bingux-helper": prefix / "bin/bingux-helper",
         cargo / "release/bingux-searchd": prefix / "bin/bingux-searchd",
@@ -324,7 +334,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             or destination
             in (
                 prefix / "libexec/bingux/bingux-image-clipboard",
-                prefix / "libexec/bingux/bingux-frame",
                 prefix / "libexec/bingux/xdg-desktop-portal-bingux",
                 prefix / "libexec/bingux/bingux-global-shortcuts",
             )
@@ -338,6 +347,10 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             # The file names the packaged locations: the plugin libraries and the programs Gnoblin starts. GDM does not
             # necessarily include the user's command-link folder in PATH, so this install's own paths are written in.
             generated = path.read_text()
+            # The `prefix` of the blocks of plugins that start programs: this install's own, written as the setting says.
+            generated = re.sub(
+                r'(?m)^(\s+prefix )"/usr"$', lambda match: match.group(1) + json.dumps(str(prefix)), generated
+            )
             generated = generated.replace("/usr/lib/bingux/plugins/", str(plugin_dir(qml)) + "/")
             generated = generated.replace("/usr/libexec/bingux/", str(prefix / "libexec/bingux") + "/")
             generated = generated.replace("/usr/bin/", str(prefix / "bin") + "/")
@@ -406,7 +419,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         + 'exec "$BINGUX_PYTHON" '
         + shlex.quote(str(prefix / "libexec/bingux/binguxctl.py"))
         + ' "$@"\n',
-        "bingux-frame": "exec " + shlex.quote(str(prefix / "libexec/bingux/bingux-frame")) + ' "$@"\n',
     }
     if managed:
         wrappers["bingux-uninstall"] = (
@@ -498,7 +510,6 @@ def integration_paths(prefix, managed=False):
         "bingux-lock",
         "bingux-search-service",
         "binguxctl",
-        "bingux-frame",
     )
     if managed:
         names += ("bingux-uninstall",)

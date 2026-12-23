@@ -157,6 +157,19 @@ pub const PAGE_HEAD: &[Spec] = &[
     }),
 ];
 
+/// The slim bar drawn as a window without the keyboard draws it.
+#[derive(PartialEq)]
+struct InactiveSlim;
+
+impl Component for InactiveSlim {
+    fn render(&self) -> impl IntoElement {
+        use_provide_context(|| bingux_ui::shell::InactiveWindow);
+        HeaderBar::new("Terminal")
+            .slim(true)
+            .trailing(WindowControls)
+    }
+}
+
 pub const HEADER_BAR: &[Spec] = &[
     Spec::live(
         "Title, leading and trailing controls, window buttons",
@@ -193,6 +206,16 @@ pub const HEADER_BAR: &[Spec] = &[
                 .trailing(WindowControls)
                 .into_element()
         },
+    ),
+    Spec::forced("Slim bar: a title and the window buttons, 32 px", || {
+        HeaderBar::new("Terminal")
+            .slim(true)
+            .trailing(WindowControls)
+            .into_element()
+    }),
+    Spec::forced(
+        "Slim bar of a window that is not the active one: the title and glyphs dim",
+        || InactiveSlim.into_element(),
     ),
     Spec::forced("Busy", || {
         HeaderBar::new("Saving")

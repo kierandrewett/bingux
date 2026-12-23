@@ -721,6 +721,12 @@ where
         self.get_image_data().blur = blur;
         self
     }
+
+    /// Draw the image more or less saturated: from -1 (grey) to 1 (twice as saturated), 0 as it is.
+    fn saturation(mut self, saturation: f32) -> Self {
+        self.get_image_data().saturation = saturation;
+        self
+    }
 }
 
 /// Methods for describing an element in the accessibility tree.

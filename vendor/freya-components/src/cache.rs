@@ -239,6 +239,15 @@ impl AssetCacher {
         }
     }
 
+    /// How many assets are being made or have yet to be: a host that shows a picture only once it is whole waits for this to be 0.
+    pub fn loading(&self) -> usize {
+        self.registry
+            .peek()
+            .values()
+            .filter(|asset_state| matches!(&asset_state.asset, Asset::Loading | Asset::Pending))
+            .count()
+    }
+
     /// Read the number of successfully cached assets.
     pub fn cached_size(&self) -> usize {
         self.registry

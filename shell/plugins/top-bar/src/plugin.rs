@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
+use bingux_shell_host::panels;
 use bingux_shell_host::{
     Anchor, Attach, Band, Content, Edge, LateWaker, Outputs, Rect, Size, SurfaceSpec,
 };
@@ -549,7 +550,7 @@ impl Plugin {
         }
         let output = self.output.borrow().clone();
         if let Err(error) = self.host.emit_event(
-            events::REQUEST,
+            panels::REQUEST,
             &events::request(panel, Action::Toggle, anchor, &output),
         ) {
             self.host.log_at(
@@ -800,17 +801,13 @@ impl Notify for Notifier {
     fn opened(&self, panel: Panel) {
         let mut open = self.model.open;
         open.set(vec![panel]);
-        let _ = self
-            .host
-            .emit_event(events::OPENED, &[Val::Text(panel_name(panel).to_owned())]);
+        panels::opened(&self.host, panel_name(panel));
     }
 
     fn closed(&self, panel: Panel) {
         let mut open = self.model.open;
         open.set(Vec::new());
-        let _ = self
-            .host
-            .emit_event(events::CLOSED, &[Val::Text(panel_name(panel).to_owned())]);
+        panels::closed(&self.host, panel_name(panel));
     }
 }
 
@@ -948,19 +945,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Ok(())
         })?;
         let for_opened = plugin.clone();
-        host.on_event(events::OPENED, move |args| {
-            if let Some(panel) = events::panel_of(args)
-                && !is_own(panel)
-            {
-                for_opened.popups.close();
-                for_opened.close_menu();
-                let mut open = open;
-                open.set(panel_named(panel).into_iter().collect());
-            }
-            Ok(())
-        })?;
-        host.on_event(events::CLOSED, move |args| {
-            if events::panel_of(args).is_some_and(|panel| !is_own(panel)) {
+        panels::listen(&host, "top-bar", is_own, move |panel| {
+            for_opened.popups.close();
+            for_opened.close_menu();
+            let mut open = open;
+            open.set(panel_named(panel).into_iter().collect());
+        });
+        host.on_event(panels::CLOSED, move |args| {
+            if panels::panel_of(args).is_some_and(|panel| !is_own(panel)) {
                 let mut open = open;
                 open.set(Vec::new());
             }

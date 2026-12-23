@@ -7,7 +7,7 @@
 //! second thread make the value too: the first to finish publishes it and the other's copy is dropped. Work is repeated only in
 //! that race, which is what a wait would have cost at least.
 
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 /// See the module's documentation.
@@ -55,22 +55,32 @@ pub(crate) fn warming() -> impl Drop {
 }
 
 /// On the warm-up thread, sleeps for `BINGUX_WARM_UP_DELAY_MS` milliseconds when that is set: a diagnostic that makes the slow
-/// parts of the warm-up (reading the font files) as slow as they are when the machine is busy, to see what waits for them. A test
-/// of the session sets it to show that the plugin thread, which does that work itself in normal time when it needs it, does not
-/// wait for the warm-up thread.
+/// parts of the warm-up's first stage (reading the font files) as slow as they are when the machine is busy, to see what waits for
+/// them. A test of the session sets it to show that the plugin thread, which does that work itself in normal time when it needs
+/// it, does not wait for the warm-up thread.
 pub(crate) fn diagnostic_pause() {
-    if !WARMING.with(std::cell::Cell::get) {
-        return;
-    }
-    static DELAY: OnceLock<Duration> = OnceLock::new();
-    let delay = DELAY.get_or_init(|| {
-        std::env::var("BINGUX_WARM_UP_DELAY_MS")
-            .ok()
-            .and_then(|text| text.parse::<u64>().ok())
-            .map_or(Duration::ZERO, Duration::from_millis)
-    });
-    if !delay.is_zero() {
-        std::thread::sleep(*delay);
+    static DELAY: LazyLock<Duration> = LazyLock::new(|| delay_from("BINGUX_WARM_UP_DELAY_MS"));
+    pause(*DELAY);
+}
+
+/// On the warm-up thread, sleeps for `BINGUX_WARM_UP_LATE_DELAY_MS` milliseconds when that is set, between the warm-up's two stages:
+/// the second stage (the monospace family, the system fonts and the fonts of other scripts) is as slow as it is on a busy machine,
+/// to show that nothing a root needs waits for it.
+pub(crate) fn diagnostic_pause_late() {
+    static DELAY: LazyLock<Duration> = LazyLock::new(|| delay_from("BINGUX_WARM_UP_LATE_DELAY_MS"));
+    pause(*DELAY);
+}
+
+fn delay_from(variable: &str) -> Duration {
+    std::env::var(variable)
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .map_or(Duration::ZERO, Duration::from_millis)
+}
+
+fn pause(delay: Duration) {
+    if !delay.is_zero() && WARMING.with(std::cell::Cell::get) {
+        std::thread::sleep(delay);
     }
 }
 

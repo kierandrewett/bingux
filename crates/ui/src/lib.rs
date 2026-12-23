@@ -75,12 +75,15 @@ pub(crate) mod popup_windows;
 pub mod preview;
 pub mod reorder;
 pub mod resilience;
+pub mod rich_editor;
 pub mod rows;
 pub mod runtime;
 pub mod saved;
 pub mod search;
 pub mod search_highlight;
 pub mod selection;
+#[cfg(feature = "session-lock")]
+pub mod session_lock;
 pub mod shell;
 #[cfg(feature = "testing")]
 pub mod snapshot;
@@ -93,6 +96,8 @@ pub mod surface;
 pub mod table;
 pub mod tabs;
 pub mod task;
+#[cfg(feature = "terminal")]
+pub mod terminal;
 pub mod text_editor;
 pub mod theme;
 pub mod toolbar;

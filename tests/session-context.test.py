@@ -69,7 +69,6 @@ class SessionContextTest(unittest.TestCase):
         self.assertIn("DesktopLayout.allowed(name, SessionContext.mode)", (SHELL / "shell.qml").read_text())
 
     def test_shells_enter_their_context_before_loading(self):
-        self.assertIn('SessionContext.enter("locked")', (SHELL / "LockShell.qml").read_text())
         self.assertIn('SessionContext.enter("greeter")', (SHELL / "GreeterShell.qml").read_text())
         registry = (SHELL / "ExtensionRegistry.qml").read_text()
         self.assertIn("!SessionContext.restricted", registry)

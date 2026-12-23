@@ -16,8 +16,8 @@ use bingux_shell_host::Stage as _;
 use bingux_shell_host::stage::Level;
 use bingux_shell_host::{
     Align, Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Curve, Damage, Edge,
-    Frame, Handle, Input, Look, Margin, Motion, Nid, Outputs, PopupMotion, PopupSpec, Rect, Rgba,
-    Shadow, Side, Size, SurfaceSpec,
+    Frame, Handle, Input, Look, Margin, Motion, MountSpec, Nid, OutputInfo, Outputs, PopupMotion,
+    PopupSpec, Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
 };
 use gnoblin_testkit::compositor::ROOT;
 use gnoblin_tree_client::tree_mirror::{EventFields, MirrorValue, TreeEvent, TreeIncoming, TxOp};
@@ -31,6 +31,7 @@ const FRAME: Duration = Duration::from_millis(16);
 #[derive(Default)]
 struct Seen {
     resizes: Vec<(f64, f64, f64, Caps)>,
+    outputs: Vec<OutputInfo>,
     inputs: Vec<Input>,
     ticks: usize,
     renders: usize,
@@ -40,6 +41,8 @@ struct Seen {
     damage: Option<Vec<[u32; 4]>>,
     /// A frame is due at this time without any input.
     due: Option<Instant>,
+    /// A frame is due "now", as a content that is animating says it: the instant of each look.
+    due_now: bool,
     /// The next render burns this much CPU time first, as a slow paint would.
     spin: Option<Duration>,
     /// Each time the content was told where its node is: the node, the output's connector, the node's origin, the number of
@@ -77,6 +80,10 @@ impl Content for Probe {
         self.first = true;
     }
 
+    fn output_changed(&mut self, output: &OutputInfo) {
+        self.seen.borrow_mut().outputs.push(output.clone());
+    }
+
     fn input(&mut self, input: &Input) {
         self.seen.borrow_mut().inputs.push(input.clone());
         if let Some(on_input) = self.on_input.as_mut() {
@@ -97,7 +104,11 @@ impl Content for Probe {
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
-        self.seen.borrow().due
+        let seen = self.seen.borrow();
+        if seen.due_now {
+            return Some(Instant::now());
+        }
+        seen.due
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
@@ -343,6 +354,79 @@ fn bars_and_docks_reserve_room_summed_per_output() {
 }
 
 #[test]
+fn a_surface_that_changes_size_and_margin_moves_and_resizes_its_node_and_its_reserved_room_follows()
+{
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut dock = SurfaceSpec::new(
+        "dock",
+        Band::Top,
+        Anchor::BOTTOM,
+        Size {
+            width: 100,
+            height: 64,
+        },
+    );
+    dock.exclusive = Some(Edge::Bottom);
+    dock.outputs = Outputs::Primary;
+    let dock = rig.shell.add_surface(dock, probe_factory(&seen));
+    rig.start();
+    let node = rig.node("dock DP-1");
+    assert_eq!(rect_of(&rig, node), (910.0, 1016.0, 100.0, 64.0));
+    assert_eq!(reserve_of(&rig, DP1), [0.0, 0.0, 64.0, 0.0]);
+
+    // Its row grew, and it moved up: the node is as wide as the new size and sits at the new margin.
+    rig.shell.handle().set_surface(
+        dock,
+        Some(Size {
+            width: 400,
+            height: 64,
+        }),
+        Some(Margin {
+            bottom: 8,
+            ..Margin::default()
+        }),
+    );
+    rig.turn();
+    let resizes = seen.borrow().resizes.last().copied().expect("a resize");
+    assert_eq!((resizes.0, resizes.1), (400.0, 64.0), "the content is told");
+    assert_eq!(rect_of(&rig, node), (760.0, 1008.0, 400.0, 64.0));
+    assert_eq!(
+        reserve_of(&rig, DP1),
+        [0.0, 0.0, 72.0, 0.0],
+        "the room is the new height and margin"
+    );
+}
+
+#[test]
+fn a_content_can_keep_the_pointer_and_give_it_back() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    assert!(rig.comp.claimed().is_empty());
+
+    rig.shell.handle().grab_pointer(node);
+    rig.turn();
+    assert_eq!(rig.comp.claimed(), ["pointer"], "one pointer grab");
+    assert_eq!(
+        rig.comp.borrow().claims[0].second,
+        i64::try_from(node.0).expect("an id"),
+        "for the surface's node"
+    );
+
+    // Asking again for the same node holds the one grab.
+    rig.shell.handle().grab_pointer(node);
+    rig.turn();
+    assert_eq!(rig.comp.claimed(), ["pointer"]);
+
+    rig.shell.handle().release_pointer();
+    rig.turn();
+    assert!(rig.comp.claimed().is_empty(), "given back");
+}
+
+#[test]
 fn an_output_that_appears_gets_its_node_after_the_settle_and_one_that_goes_loses_it() {
     let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
     let seen = Rc::new(RefCell::new(Seen::default()));
@@ -420,6 +504,60 @@ fn a_burst_of_output_changes_moves_the_node_once() {
         (size.width, size.height),
         (2560, 64),
         "repainted at the new scale"
+    );
+}
+
+#[test]
+fn a_content_is_told_once_when_its_output_changes_after_it_was_made() {
+    let mut rig = Rig::new(&[
+        (DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
+        (HDMI, "HDMI-A-1", (1920.0, 0.0, 1280.0, 720.0), 1.0),
+    ]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    assert!(
+        seen.borrow().outputs.is_empty(),
+        "a content made on an output has it in its Attach, and is not told again: {:?}",
+        seen.borrow().outputs
+    );
+
+    // A mode switch resizes and rescales the output in two batches, as a burst: the content hears the settled output once.
+    rig.comp
+        .external_set(DP1, "width", MirrorValue::Double(1280.0));
+    rig.turn();
+    rig.advance(Duration::from_millis(10));
+    rig.comp
+        .external_set(DP1, "output_scale", MirrorValue::Double(2.0));
+    rig.advance(Duration::from_millis(9));
+    assert!(
+        seen.borrow().outputs.is_empty(),
+        "nothing is told before the settle"
+    );
+    rig.advance(Duration::from_millis(30));
+    {
+        let seen = seen.borrow();
+        assert_eq!(seen.outputs.len(), 1, "{:?}", seen.outputs);
+        let output = &seen.outputs[0];
+        assert_eq!(output.connector, "DP-1");
+        assert_eq!((output.width, output.height), (1280.0, 1080.0));
+        assert_eq!(output.scale, 2.0);
+    }
+
+    // The other output did not change and is not told; an idle shell tells nobody.
+    rig.advance(Duration::from_millis(500));
+    assert_eq!(seen.borrow().outputs.len(), 1);
+
+    // The content is painted afterwards, so it can show what it did with the news.
+    let renders = seen.borrow().renders;
+    rig.comp
+        .external_set(DP1, "height", MirrorValue::Double(720.0));
+    rig.turn();
+    rig.advance(Duration::from_millis(40));
+    assert_eq!(seen.borrow().outputs.len(), 2);
+    assert!(
+        seen.borrow().renders > renders,
+        "the host asks for a frame after the news"
     );
 }
 
@@ -888,6 +1026,36 @@ impl Popups {
     fn layer(&self) -> Option<Nid> {
         self.rig.comp.named("bingux-popups DP-1").map(Nid)
     }
+}
+
+#[test]
+fn the_content_of_a_popup_can_keep_the_pointer_and_give_it_back() {
+    let mut popups = with_popup(plain_popup);
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    assert!(rig.comp.claimed().is_empty());
+
+    rig.shell.handle().grab_popup_pointer(id);
+    rig.turn();
+    assert_eq!(rig.comp.claimed(), ["pointer"], "one pointer grab");
+    assert_eq!(
+        rig.comp.borrow().claims[0].second,
+        i64::try_from(node.0).expect("an id"),
+        "for the popup's node"
+    );
+
+    rig.shell.handle().release_pointer();
+    rig.turn();
+    assert!(rig.comp.claimed().is_empty(), "given back");
+
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    rig.shell.handle().grab_popup_pointer(id);
+    rig.turn();
+    assert!(
+        rig.comp.claimed().is_empty(),
+        "a popup that is not open is not grabbed"
+    );
 }
 
 #[test]
@@ -2493,5 +2661,177 @@ fn the_keyboard_is_written_again_when_the_compositor_answers_without_holding_it(
     assert!(
         warnings[0].contains("did not keep the keyboard"),
         "{warnings:?}"
+    );
+}
+
+// ---- mounted contents ----------------------------------------------------------------------------------------------------
+
+const WINDOW: u64 = 60;
+
+fn titlebar_spec(rig: &Rig) -> MountSpec {
+    let mut spec = MountSpec::new("titlebar", Nid(WINDOW), (400.0, 33.0));
+    spec.set = vec![
+        ("placement", bingux_shell_host::stage::Val::from("frame")),
+        ("x", bingux_shell_host::stage::Val::Num(0.0)),
+        ("y", bingux_shell_host::stage::Val::Num(-33.0)),
+    ];
+    let _ = rig;
+    spec
+}
+
+#[test]
+fn a_content_is_mounted_on_a_node_under_a_node_the_host_does_not_own() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    rig.comp.create_window(WINDOW, "Terminal", "term");
+    rig.start();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let made: Rc<RefCell<Option<Nid>>> = Rc::default();
+    let mut spec = titlebar_spec(&rig);
+    let told = Rc::clone(&made);
+    spec.on_node = Some(Rc::new(move |node| *told.borrow_mut() = Some(node)));
+    let handle = rig.shell.handle();
+    handle.mount(spec, Box::new(Probe::new(&seen)));
+    rig.turn();
+
+    let node = made
+        .borrow()
+        .unwrap_or_else(|| panic!("the plugin was told the node: {:?}", rig.warnings()));
+    assert_eq!(rig.comp.parent_of(node.0), Some(WINDOW), "under the window");
+    assert_eq!(text(&rig, node, "placement"), "frame");
+    assert_eq!(rect_of(&rig, node), (0.0, -33.0, 400.0, 33.0));
+    let picture = picture(&mut rig, node);
+    assert_eq!((picture.width, picture.height), (400, 33));
+    assert_eq!(
+        seen.borrow()
+            .resizes
+            .first()
+            .map(|(w, h, s, _)| (*w, *h, *s)),
+        Some((400.0, 33.0, 1.0))
+    );
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+    let writes = rig.stage().picture_writes(node);
+    rig.advance(Duration::from_millis(100));
+    assert_eq!(
+        rig.stage().picture_writes(node),
+        writes,
+        "a mounted content at rest writes nothing"
+    );
+}
+
+#[test]
+fn a_mounted_content_hears_the_pointer_follows_its_nodes_scale_and_is_resized_by_its_plugin() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    rig.comp.create_window(WINDOW, "Terminal", "term");
+    rig.start();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let made: Rc<RefCell<Option<Nid>>> = Rc::default();
+    let mut spec = titlebar_spec(&rig);
+    let told = Rc::clone(&made);
+    spec.on_node = Some(Rc::new(move |node| *told.borrow_mut() = Some(node)));
+    let handle = rig.shell.handle();
+    let id = handle.mount(spec, Box::new(Probe::new(&seen)));
+    rig.turn();
+    let node = made
+        .borrow()
+        .unwrap_or_else(|| panic!("the node: {:?}", rig.warnings()));
+
+    pointer(&rig, node, "press", 12.0, 6.0, 0x110);
+    rig.turn();
+    assert_eq!(
+        seen.borrow().inputs.last(),
+        Some(&Input::PointerButton {
+            x: 12.0,
+            y: 6.0,
+            button: Button::Left,
+            pressed: true
+        })
+    );
+
+    rig.comp
+        .external_set(node.0, "buffer_scale", MirrorValue::Double(2.0));
+    rig.turn();
+    assert_eq!(
+        picture(&mut rig, node).width,
+        800,
+        "the picture follows the node's scale at once"
+    );
+    assert_eq!(
+        seen.borrow().resizes.last().map(|(_, _, s, _)| *s),
+        Some(2.0)
+    );
+
+    handle.resize_mount(id, (620.0, 33.0));
+    rig.turn();
+    assert_eq!(
+        rect_of(&rig, node),
+        (0.0, -33.0, 620.0, 33.0),
+        "the node is as wide as the plugin said"
+    );
+    let after = picture(&mut rig, node);
+    assert_eq!((after.width, after.height), (1240, 66));
+    assert_eq!(
+        seen.borrow()
+            .resizes
+            .last()
+            .map(|(w, h, s, _)| (*w, *h, *s)),
+        Some((620.0, 33.0, 2.0))
+    );
+}
+
+#[test]
+fn a_mounted_content_goes_with_its_parent_and_when_the_plugin_unmounts_it() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    rig.comp.create_window(WINDOW, "Terminal", "term");
+    rig.comp.create_window(WINDOW + 1, "Other", "other");
+    rig.start();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let handle = rig.shell.handle();
+    let kept = handle.mount(
+        MountSpec::new("kept", Nid(WINDOW + 1), (100.0, 20.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    handle.mount(
+        MountSpec::new("lost", Nid(WINDOW), (100.0, 20.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    rig.turn();
+    assert_eq!(rig.warnings(), Vec::<String>::new(), "the mounts were made");
+    let (kept_node, lost_node) = (rig.node("kept#1"), rig.node("lost#2"));
+    rig.comp.destroy(WINDOW);
+    rig.turn();
+    assert!(
+        rig.comp.named("lost#2").is_none(),
+        "the node went with its window"
+    );
+    assert_eq!(
+        rect_of(&rig, kept_node).2,
+        100.0,
+        "the other mount is untouched"
+    );
+    handle.unmount(kept);
+    rig.turn();
+    assert!(
+        rig.comp.named("kept#1").is_none(),
+        "an unmounted content's node is destroyed"
+    );
+    let _ = lost_node;
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_content_that_says_a_frame_is_due_now_is_ticked_in_the_turn_that_asks() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    rig.turn();
+    let ticks = seen.borrow().ticks;
+    // The turn's instant is taken before the content is asked, so the instant the content answers is later than it.
+    seen.borrow_mut().due_now = true;
+    rig.now = Instant::now();
+    rig.turn();
+    assert!(
+        seen.borrow().ticks > ticks,
+        "a content that animates was not ticked: its frame was due only at the instant of the look"
     );
 }

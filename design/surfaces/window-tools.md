@@ -57,6 +57,10 @@ window-tools {
 | Display labels       | export `window-tools::identify` (JSON array of connectors), `identify-hide`                | `display_label`, a free card in the middle of each named output                       |
 | First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`       | `desk_dialog(..).rows(..)`, 480 px wide                                               |
 
+The window menu is a panel: when a request opens it the plugin emits `bingux.panel.opened` with `window-menu` (`shell.qml:409`),
+and the menu goes when another plugin's panel opens. The carrier of each output asks the popup backend to dismiss the menu
+(`EmbedPopups::dismiss_all`) on its next turn. The dialogs, the hint, the labels and the card are not panels: they stay up.
+
 The carrier is a small invisible surface on each output: the menu's popups need a root to grow from, and the outputs come from it.
 
 Move and Resize use the std library's keyboard mode (`move_with_keys`, `resize_with_keys`), which the hint card explains. The QML

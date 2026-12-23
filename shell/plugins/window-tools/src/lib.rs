@@ -41,6 +41,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use bingux_shell_host::panels::{self, Dismissals};
 use bingux_shell_host::{Anchor, Band, Caps, Size, SurfaceSpec};
 use gnoblin::stdlib::{ObjectsStdExt, Repositioning};
 use gnoblin::tree::WindowRequest;
@@ -55,6 +56,8 @@ const MENU_KEY: &str = "Alt+space";
 /// The chords that move and resize the focused window with the arrow keys.
 const MOVE_KEY: &str = "Alt+F7";
 const RESIZE_KEY: &str = "Alt+F8";
+/// The window menu's name in `bingux.panel.*` events.
+pub const PANEL: &str = "window-menu";
 
 /// The size of an output's carrier surface: it draws nothing, so it is as small as a root can be.
 const CARRIER: u32 = 8;
@@ -79,6 +82,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         let waker = shell.waker();
         let carriers: carrier::Carriers = Rc::new(RefCell::new(BTreeMap::new()));
         let tools_slot: Rc<RefCell<Option<Rc<Tools>>>> = Rc::new(RefCell::new(None));
+        let dismissals = Dismissals::default();
 
         let mut spec = SurfaceSpec::new(
             "bingux-window-tools",
@@ -96,6 +100,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         spec.input = false;
         let changed = Rc::clone(&tools_slot);
         let factory_carriers = Rc::clone(&carriers);
+        let factory_dismissals = dismissals.clone();
         shell.add_surface(
             spec,
             Box::new(move |attach| {
@@ -103,6 +108,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 carrier::content(
                     attach,
                     &factory_carriers,
+                    &factory_dismissals,
                     Rc::new(move || {
                         if let Some(tools) = changed.borrow().as_ref() {
                             tools.outputs_changed();
@@ -116,11 +122,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         let caps_handle = handle.clone();
         let host = g.host().clone();
         let after_host = host.clone();
+        let opened_host = host.clone();
         let tools = Tools::new(
             handle,
             waker,
             Rc::clone(&desktop) as Rc<dyn Desktop>,
             carriers,
+            dismissals,
+            Rc::new(move || panels::opened(&opened_host, PANEL)),
             Rc::new(move || -> Caps { caps_handle.caps() }),
             Rc::new(move |wait: Duration, run: Box<dyn FnOnce()>| {
                 let mut run = Some(run);
@@ -172,6 +181,17 @@ fn listen(g: &Gnoblin, tools: &Rc<Tools>, desktop: &dyn Desktop) -> gnoblin::Res
         {
             tools.responsiveness(id, true);
         }
+    }
+
+    {
+        // Another plugin's panel opened: the window menu goes.
+        let tools = Rc::clone(tools);
+        panels::listen(
+            host,
+            "window-tools",
+            |panel| panel == PANEL,
+            move |_| tools.close_menu(),
+        );
     }
 
     let std = g.objects()?.std()?;

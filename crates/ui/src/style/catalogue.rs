@@ -65,6 +65,7 @@ const DIMS: &[(&str, Dim)] = &[
     ("Ring", Dim::Ring),
     ("DashHeight", Dim::DashHeight),
     ("SpinnerMedium", Dim::SpinnerMedium),
+    ("MarkStroke", Dim::MarkStroke),
     ("SignalBar", Dim::SignalBar),
     ("CalendarHour", Dim::CalendarHour),
     ("CalendarGutter", Dim::CalendarGutter),
@@ -119,6 +120,7 @@ const DIMS: &[(&str, Dim)] = &[
     ("PreviewTitleBar", Dim::PreviewTitleBar),
     ("Box11", Dim::Box11),
     ("Header", Dim::Header),
+    ("TitleBar", Dim::TitleBar),
     ("SpeakerButton", Dim::SpeakerButton),
     ("Row", Dim::Row),
     ("RowSubtitle", Dim::RowSubtitle),
@@ -173,8 +175,10 @@ const DIMS: &[(&str, Dim)] = &[
     ("Box1", Dim::Box1),
     ("Box6", Dim::Box6),
     ("Box8", Dim::Box8),
+    ("Box10", Dim::Box10),
     ("Box12", Dim::Box12),
     ("Box14", Dim::Box14),
+    ("Box16", Dim::Box16),
     ("Box18", Dim::Box18),
     ("Box22", Dim::Box22),
     ("Box2", Dim::Box2),
@@ -324,6 +328,7 @@ pub const PAINTS: &[(&str, Paint)] = &[
         "Desk(SearchRowSeparator)",
         Paint::Desk(DeskPaint::SearchRowSeparator),
     ),
+    ("Desk(NoteQuote)", Paint::Desk(DeskPaint::NoteQuote)),
     (
         "Desk(SearchSelectionOutline)",
         Paint::Desk(DeskPaint::SearchSelectionOutline),
@@ -347,6 +352,8 @@ pub const PAINTS: &[(&str, Paint)] = &[
         "Desk(CaptureHighlight)",
         Paint::Desk(DeskPaint::CaptureHighlight),
     ),
+    ("Desk(Highlight)", Paint::Desk(DeskPaint::Highlight)),
+    ("Desk(BadgeInk)", Paint::Desk(DeskPaint::BadgeInk)),
     ("Desk(Stage)", Paint::Desk(DeskPaint::Stage)),
 ];
 
@@ -394,6 +401,7 @@ pub const LINES: &[(&str, Line)] = &[
     ("Outline", Line::Outline),
     ("Edge(Accent)", Line::Edge(Paint::Accent)),
     ("Ring(Accent)", Line::Ring(Paint::Accent)),
+    ("Quote(MutedFaint)", Line::Quote(Paint::MutedFaint)),
 ];
 
 pub fn space(name: &str) -> Option<Space> {

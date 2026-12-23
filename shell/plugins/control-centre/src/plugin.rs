@@ -23,6 +23,8 @@ use bingux_ui::style::{DeskPaint, Paint, Tw, bg, clip};
 use gnoblin::services::Val;
 use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
 
+use bingux_shell_host::panels;
+
 use crate::events::{self, Action};
 use crate::model::{Hub, Model, Page, SessionAction};
 use crate::placement;
@@ -265,14 +267,9 @@ impl Plugin {
         self.open.borrow().is_some()
     }
 
-    fn emit(&self, name: &str) {
+    fn emit(&self, announce: fn(&Host, &str)) {
         let Some(host) = &self.host else { return };
-        if let Err(error) = host.emit_event(name, &events::own()) {
-            host.log_at(
-                LogLevel::Warn,
-                &format!("control-centre: an event could not be sent: {error}"),
-            );
-        }
+        announce(host, events::PANEL);
     }
 
     /// The output whose rectangle holds the point, else the primary one.
@@ -419,7 +416,7 @@ impl Plugin {
             rect,
         });
         self.entered();
-        self.emit(events::OPENED);
+        self.emit(panels::opened);
     }
 
     /// The card is up: the services behind it are read at once, and again on a timer while it stays up.
@@ -611,7 +608,7 @@ impl Plugin {
                 view.session = session;
             }
         });
-        self.emit(events::CLOSED);
+        self.emit(panels::closed);
     }
 
     /// Opens, closes or toggles the card.
@@ -1515,21 +1512,23 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             move |_| polling.poll_link(),
         )?;
     }
-    host.on_event(events::REQUEST, move |args| {
+    host.on_event(panels::REQUEST, move |args| {
         let (Some(request), Some(plugin)) = (events::parse(args), active()) else {
             return Ok(());
         };
         plugin.request(request.action, rect_of(args), &request.output);
         Ok(())
     })?;
-    host.on_event(events::OPENED, move |args| {
-        if events::panel_of(args) != events::PANEL
-            && let Some(plugin) = active()
-        {
-            plugin.other_opened();
-        }
-        Ok(())
-    })?;
+    panels::listen(
+        &host,
+        "control-centre",
+        |panel| panel == events::PANEL,
+        |_| {
+            if let Some(plugin) = active() {
+                plugin.other_opened();
+            }
+        },
+    );
     host.export("controls::panel", move |args| {
         let Some(plugin) = active() else {
             return Ok(Val::Text("not running".to_owned()));

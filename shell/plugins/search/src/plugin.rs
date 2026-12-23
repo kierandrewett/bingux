@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use bingux_shell_host::panels;
 use bingux_shell_host::{Content, Handle, LateWaker, Nid, OutputInfo, Shell, Stage};
 use gnoblin::config::Block;
 use gnoblin::hooks::{InputKind, Verdict};
@@ -134,10 +135,8 @@ impl Search {
     }
 
     /// Another plugin's panel opened: this one goes.
-    pub fn other_opened(&self, panel: &str) {
-        if panel != events::PANEL {
-            self.close();
-        }
+    pub fn other_opened(&self) {
+        self.close();
     }
 }
 
@@ -154,6 +153,8 @@ fn text(args: &[Val], at: usize) -> Option<&str> {
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    // The preview worker is made below, before `start`: the install it is found from must be known first.
+    bingux_shell_host::install::init(g);
     let block = g.config()?;
     let mut config = Config {
         bar_height: f64::from(whole(&block, "bar-height", 32)),
@@ -258,7 +259,7 @@ fn install_tap(g: &Gnoblin) {
 /// so none holds it past the generation.
 fn wire(g: &Gnoblin) -> gnoblin::Result<()> {
     let host = g.host();
-    host.on_event(events::REQUEST, move |args| {
+    host.on_event(panels::REQUEST, move |args| {
         if text(args, 0) == Some(events::PANEL)
             && let Some(search) = active()
         {
@@ -267,14 +268,16 @@ fn wire(g: &Gnoblin) -> gnoblin::Result<()> {
         }
         Ok(())
     })?;
-    host.on_event(events::OPENED, move |args| {
-        if let Some(panel) = text(args, 0)
-            && let Some(search) = active()
-        {
-            search.other_opened(panel);
-        }
-        Ok(())
-    })?;
+    panels::listen(
+        host,
+        "search",
+        |panel| panel == events::PANEL,
+        |_| {
+            if let Some(search) = active() {
+                search.other_opened();
+            }
+        },
+    );
     host.on_event(events::DOCK_INTERACTED, move |_| {
         if let Some(search) = active() {
             search.close();

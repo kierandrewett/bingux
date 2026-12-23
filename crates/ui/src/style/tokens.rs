@@ -279,6 +279,10 @@ pub enum TextSize {
     Metric,
     /// A number set large on a card of its own (`Theme.fontDisplay`, the display label's number): 96 px.
     Banner,
+    /// The lock screen's time (`AuthClock.qml:350`): 120 px.
+    Clock,
+    /// The lock screen's AM or PM beside a 12 hour time (`AuthClock.qml:364`): 32 px.
+    ClockPeriod,
 }
 
 impl TextSize {
@@ -313,6 +317,8 @@ impl TextSize {
             TextSize::Metric => (26.0, 26.0),
             TextSize::Answer => (23.0, 23.0),
             TextSize::Banner => (96.0, 96.0),
+            TextSize::Clock => (120.0, 120.0),
+            TextSize::ClockPeriod => (32.0, 32.0),
         }
     }
 }
@@ -399,6 +405,10 @@ pub enum Dim {
     NavIcon,
     /// The header bar: 48 px.
     Header,
+    /// The header bar that holds only its title and the window buttons ([`HeaderBar::slim`](crate::shell::HeaderBar::slim)): 32 px,
+    /// the height of a window button's target, so a 24 px circle has 4 px above and below it. At compact density the buttons'
+    /// target is 44 px (the touch minimum), and the bar is as tall as it, so the bar never holds less than the control in it.
+    TitleBar,
     /// A window button (minimise, maximise, close): a 24 px circle in a
     /// 32 px target, 44 px at compact density.
     WindowControl,
@@ -492,12 +502,14 @@ pub enum Dim {
     /// More square boxes by Tailwind step, for the desktop's fixed sizes: 24 (the OSD glyph,
     /// a dock badge), 32 (the bar, a bar control, a notification's glyph and header), 48
     /// (the OSD's glyph tile, a dismiss swipe), 56 (a dock icon), 72 (a dock tile) and
-    /// 88 px (the dock).
+    /// 88 px (the dock), and 40 and 64 (a player card's transport button and its album art).
     Box1,
     Box6,
     Box8,
+    Box10,
     Box12,
     Box14,
+    Box16,
     Box18,
     Box22,
     /// More square boxes by Tailwind step: 8 (a spacer, a gap the width of `S2`), 12 (a gap between a row's picture and its
@@ -647,6 +659,8 @@ pub enum Dim {
     Track,
     /// The ring of a medium spinner: 3 px.
     SpinnerMedium,
+    /// The outline of a small mark that holds a state, a task's box in a note: 1.5 px.
+    MarkStroke,
     /// A radio dot and a checkbox's mixed-state dash length: 8 px.
     Dot,
     /// The thickness of a checkbox's mixed-state dash: 2 px.
@@ -736,6 +750,7 @@ impl Dim {
                 | Dim::NavItem
                 | Dim::RowButton
                 | Dim::Header
+                | Dim::TitleBar
         )
     }
 
@@ -769,6 +784,7 @@ impl Dim {
             Dim::MenuSeparator
             | Dim::NavIcon
             | Dim::Header
+            | Dim::TitleBar
             | Dim::WindowControl
             | Dim::Field
             | Dim::FieldWide
@@ -809,8 +825,10 @@ impl Dim {
             | Dim::Box1
             | Dim::Box6
             | Dim::Box8
+            | Dim::Box10
             | Dim::Box12
             | Dim::Box14
+            | Dim::Box16
             | Dim::Box18
             | Dim::Box22
             | Dim::Box2
@@ -867,6 +885,7 @@ impl Dim {
             | Dim::Check
             | Dim::Track
             | Dim::SpinnerMedium
+            | Dim::MarkStroke
             | Dim::Dot
             | Dim::DashHeight
             | Dim::IconRow
@@ -909,6 +928,7 @@ impl Dim {
             Dim::NavItem => (40.0, 56.0),
             Dim::NavIcon => same(24.0),
             Dim::Header => (48.0, 56.0),
+            Dim::TitleBar => (32.0, TOUCH_MIN),
             Dim::WindowControl => same(24.0),
             Dim::WindowControlTarget => (32.0, TOUCH_MIN),
             Dim::Field => (240.0, 168.0),
@@ -949,8 +969,10 @@ impl Dim {
             Dim::Box1 => same(4.0),
             Dim::Box6 => same(24.0),
             Dim::Box8 => same(32.0),
+            Dim::Box10 => same(40.0),
             Dim::Box12 => same(48.0),
             Dim::Box14 => same(56.0),
+            Dim::Box16 => same(64.0),
             Dim::Box18 => same(72.0),
             Dim::Box22 => same(88.0),
             Dim::Box2 => same(8.0),
@@ -1026,6 +1048,7 @@ impl Dim {
             Dim::Check => same(18.0),
             Dim::Track => same(6.0),
             Dim::SpinnerMedium => same(3.0),
+            Dim::MarkStroke => same(1.5),
             Dim::Dot => same(8.0),
             Dim::DashHeight => same(2.0),
             Dim::IconRow => IconSize::Row.sizes(),
@@ -1387,6 +1410,8 @@ pub enum Line {
     Edge(Paint),
     /// A 2 px ring in a paint: the selected swatch or preview card.
     Ring(Paint),
+    /// A 3 px bar down the leading edge in a paint: the rule beside a quotation.
+    Quote(Paint),
 }
 
 /// A drop shadow, by how high the box floats.
@@ -1636,6 +1661,18 @@ mod touch_tests {
         assert!(Dim::WindowControlTarget.is_touch_target());
         assert!(HEADER_BUTTON.px_in(SizeClass::Compact) >= TOUCH_MIN);
         assert!(Dim::WindowControlTarget.px_in(SizeClass::Compact) >= TOUCH_MIN);
+    }
+
+    #[test]
+    fn the_title_bar_holds_the_window_button_and_its_target_at_every_density() {
+        for class in [SizeClass::Regular, SizeClass::Compact] {
+            assert!(
+                Dim::TitleBar.px_in(class) >= Dim::WindowControlTarget.px_in(class),
+                "the slim bar is as tall as a window button's target at {class:?}"
+            );
+            assert!(Dim::TitleBar.px_in(class) <= Dim::Header.px_in(class));
+        }
+        assert_eq!(Dim::TitleBar.px_in(SizeClass::Regular), 32.0);
     }
 
     #[test]

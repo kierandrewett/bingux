@@ -10,16 +10,20 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
 
 use crate::gnoblin_stage::GnoblinStage;
 use crate::shell::Shell;
+use crate::timing::{self, Meter, SLOW_CALLBACK};
 
 /// The shortest wait the timer is armed for, in milliseconds: a content that is always due is painted once per millisecond
 /// at most, never in a tight loop.
 const SHORTEST_WAIT_MS: u32 = 1;
+
+/// How long an idle plugin waits between turns that prepare the thread's text engine.
+const PREPARE_RETRY: Duration = Duration::from_millis(50);
 
 struct Timer {
     at: Instant,
@@ -42,8 +46,6 @@ struct Running {
     prepared: Prepared,
     /// Warms the process's font manager and localiser off the plugin thread (`embed` builds); dropped, and joined, with the generation.
     _fonts: Option<crate::worker::Worker>,
-    /// The wake that asks for a turn to prepare the text engine, while it is not prepared.
-    retry: Option<Subscription>,
 }
 
 thread_local! {
@@ -52,6 +54,25 @@ thread_local! {
     static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
     /// What the plugin asked to be run when its generation retires, last registered first.
     static SHUTDOWN: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `work`, a callback of the plugin on the plugin thread, and logs `shell: slow callback` with where its wall time went (on a
+/// CPU, in the run queue or asleep) when it held the thread for [`SLOW_CALLBACK`] or more.
+pub fn watch<R>(host: &Host, what: &str, work: impl FnOnce() -> R) -> R {
+    let meter = Meter::start();
+    let result = work();
+    let spent = meter.spent();
+    if spent.wall >= SLOW_CALLBACK {
+        host.log_at(
+            LogLevel::Warn,
+            &format!(
+                "shell: slow callback {what} (wall time over {} ms; the compositor strikes one at 2000 ms): {}",
+                SLOW_CALLBACK.as_millis(),
+                spent.line()
+            ),
+        );
+    }
+    result
 }
 
 /// Runs `hook` on the plugin thread when the plugin's generation retires (a reload, the plugin turned off, the compositor
@@ -88,40 +109,27 @@ fn turn() {
         let Some(running) = running.as_mut() else {
             return;
         };
+        let whole = Meter::start();
         running.shell.pump(Instant::now());
+        let pumped = whole.wall();
         arm(running);
+        let armed = whole.wall();
         prepare(running);
-        wait_to_prepare(running);
+        let spent = whole.spent();
+        if spent.wall >= SLOW_CALLBACK {
+            running.host.log_at(
+                LogLevel::Warn,
+                &format!(
+                    "shell: slow callback (wall time over {} ms; the compositor strikes one at 2000 ms): {} pump_us={} arm_us={} prepare_us={}",
+                    SLOW_CALLBACK.as_millis(),
+                    spent.line(),
+                    pumped.as_micros(),
+                    armed.saturating_sub(pumped).as_micros(),
+                    spent.wall.saturating_sub(armed).as_micros(),
+                ),
+            );
+        }
     });
-}
-
-/// How long a plugin with nothing to paint waits before a turn that prepares the thread's text engine, in milliseconds. The
-/// warm-up thread usually has finished by then; a turn that finds it has not asks again.
-const PREPARE_EVERY_MS: u32 = 250;
-
-/// Makes sure a turn will come to [`prepare`] the text engine. A plugin that has surfaces takes turns of its own, but one that
-/// only opens a popup on request (the control centre) takes none until the request, and its first root would then make the
-/// fonts inside the turn that opens it.
-fn wait_to_prepare(running: &mut Running) {
-    if running.prepared == Prepared::Done || running.retry.is_some() {
-        return;
-    }
-    match running.host.after(PREPARE_EVERY_MS, |_| {
-        RUNNING.with(|running| {
-            if let Ok(mut running) = running.try_borrow_mut()
-                && let Some(running) = running.as_mut()
-            {
-                running.retry = None;
-            }
-        });
-        turn();
-    }) {
-        Ok(subscription) => running.retry = Some(subscription),
-        Err(error) => running.host.log_at(
-            LogLevel::Warn,
-            &format!("shell: the text engine could not be prepared later: {error}"),
-        ),
-    }
 }
 
 /// Makes the thread's shared fonts and text engine once, from the second turn on: the first turn is the one that shows the plugin's
@@ -144,9 +152,16 @@ fn prepare(running: &mut Running) {
     }
 }
 
-/// Arms the one timer for the shell's next wake, or removes it when there is none.
+/// Arms the one timer for the shell's next wake, or removes it when there is none. While the thread's text engine is not prepared
+/// ([`prepare`]) the timer is armed for a retry at the latest, so a plugin that has no content of its own to draw (a frame plugin
+/// that waits for its first window) still gets the turns that prepare it, and the first root it makes finds the fonts ready
+/// instead of building them inside its callback.
 fn arm(running: &mut Running) {
-    let wake = running.shell.next_wake();
+    let mut wake = running.shell.next_wake();
+    if running.prepared != Prepared::Done {
+        let retry = Instant::now() + PREPARE_RETRY;
+        wake = Some(wake.map_or(retry, |at| at.min(retry)));
+    }
     if let (Some(at), Some(timer)) = (wake, running.timer.as_ref())
         && timer.at == at
     {
@@ -182,20 +197,89 @@ fn arm(running: &mut Running) {
 }
 
 /// Starts the thread that initialises fontconfig and the localiser for the process, so no turn does (`embed` builds).
-fn warm_fonts() -> Option<crate::worker::Worker> {
+fn warm_fonts(host: &Host) -> Option<crate::worker::Worker> {
     #[cfg(feature = "embed")]
     {
-        crate::worker::Worker::spawn(
+        // Said before the thread starts, so that a root mounted in the meantime waits for it, and said again if it never does.
+        bingux_ui::embed::expect_warm_up();
+        let poster = host.poster();
+        let spawned = crate::worker::Worker::spawn(
             "bingux-fonts",
             || {},
-            |_| bingux_ui::embed::warm_process_caches(),
+            move |_| {
+                let meter = Meter::start();
+                let mut lap = Meter::start();
+                let mut parts = Vec::new();
+                let mut roots_waited = std::time::Duration::ZERO;
+                bingux_ui::embed::warm_process_caches_with(|part| {
+                    let spent = lap.spent();
+                    parts.push(format!(
+                        "{part}: wall_us={} cpu_us={}",
+                        spent.wall.as_micros(),
+                        spent.cpu.as_micros()
+                    ));
+                    if part == "hand-over" {
+                        roots_waited = meter.wall();
+                    }
+                    lap = Meter::start();
+                });
+                let spent = meter.spent();
+                // With `BINGUX_SHELL_TIMING=1`, a line with where the warm-up's time went. Roots wait for the first stage only, up to the
+                // hand-over of the text engine; the rest is time nothing waits for. A start is not a warning, so with no timing asked
+                // for the host says nothing: the session tests fail on a `shell:` line.
+                if timing::mode_from_env() == timing::Mode::Every {
+                    let _ = poster.post(move |host| {
+                        host.log_at(
+                            LogLevel::Info,
+                            &format!(
+                                "shell-warm-up {} roots_waited_us={} parts=[{}]",
+                                spent.line(),
+                                roots_waited.as_micros(),
+                                parts.join(", ")
+                            ),
+                        );
+                    });
+                }
+            },
         )
-        .ok()
+        .ok();
+        if spawned.is_none() {
+            bingux_ui::embed::abandon_warm_up();
+        }
+        spawned
     }
     #[cfg(not(feature = "embed"))]
     {
+        let _ = host;
         None
     }
+}
+
+/// Runs `entry`, the callback Gnoblin makes on the plugin thread when it loads the plugin `plugin`, and holds it to the budget of a
+/// turn on the thread's CPU clock ([`timing::BUDGET`]): the entry is a turn like any other, and every plugin that loads after this
+/// one waits for it. Over the budget it logs `shell: slow turn (...): entry of <plugin>` as a turn does, which the session tests
+/// fail on; with `BINGUX_SHELL_TIMING=1` each entry logs `shell-entry plugin=<plugin> cpu_us=<n>` at info level.
+pub fn timed_entry<T>(g: &Gnoblin, plugin: &str, entry: impl FnOnce() -> T) -> T {
+    let before = timing::thread_cpu();
+    let result = entry();
+    let cpu = timing::thread_cpu().saturating_sub(before);
+    let budget = timing::budget_from_env();
+    if cpu > budget {
+        g.host().log_at(
+            LogLevel::Warn,
+            &format!(
+                "shell: slow turn (budget {} us of cpu, writes apart): entry of {plugin}: cpu_us={}",
+                budget.as_micros(),
+                cpu.as_micros()
+            ),
+        );
+    } else if timing::mode_from_env() == timing::Mode::Every {
+        g.host().log_at(
+            LogLevel::Info,
+            &format!("shell-entry plugin={plugin} cpu_us={}", cpu.as_micros()),
+        );
+    }
+    result
 }
 
 /// Starts the shell of a native plugin: `build` adds the surfaces, then they appear on every output and the loop runs
@@ -208,10 +292,13 @@ pub fn start<F>(g: &Gnoblin, build: F) -> gnoblin::Result<()>
 where
     F: FnOnce(&mut Shell<GnoblinStage>),
 {
+    crate::install::init(g);
     let host = g.host().clone();
     let _ = host.on_shutdown(|_| shutdown())?;
     let stage = GnoblinStage::new(g, Rc::new(turn))?;
     let mut shell = Shell::new(stage);
+    // Before anything builds a root: a root made while this runs waits for it.
+    let fonts = warm_fonts(&host);
     let poster = host.poster();
     shell.set_notify(Arc::new(move || {
         let _ = poster.post(|_| turn());
@@ -225,8 +312,7 @@ where
             host,
             timer: None,
             prepared: Prepared::After(1),
-            retry: None,
-            _fonts: warm_fonts(),
+            _fonts: fonts,
         })
     });
     RUNNING.with(|running| {
@@ -234,7 +320,6 @@ where
         if let Some(running) = running.as_mut() {
             running.shell.start(Instant::now());
             arm(running);
-            wait_to_prepare(running);
         }
     });
     Ok(())

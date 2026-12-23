@@ -83,6 +83,16 @@ impl State {
         );
     }
 
+    /// Restarts the clock of the records that name `connector`, from `now`: they are not on show while the card that would show them
+    /// cannot be drawn (its fonts are still being made, its icon is not rasterised yet), so they must not age. Nothing is shortened.
+    pub fn postpone(&mut self, connector: &str, now: Instant) {
+        for request in self.requests.values_mut() {
+            if request.record.targets.includes(connector) {
+                request.expires = request.expires.max(now + HOLD);
+            }
+        }
+    }
+
     /// How many records were shown so far.
     pub fn serial(&self) -> u64 {
         self.serial
@@ -138,6 +148,40 @@ mod tests {
         assert_eq!(state.next_expiry(), Some(start + HOLD));
         state.sweep(start + HOLD);
         assert_eq!(state.next_expiry(), None);
+    }
+
+    #[test]
+    fn a_record_does_not_age_while_its_card_cannot_be_drawn() {
+        let mut state = State::new();
+        let start = Instant::now();
+        state.show(record(0, Targets::Named(vec!["DP-1".into()]), 0.5), start);
+        state.show(
+            record(1, Targets::Named(vec!["HDMI-A-1".into()]), 0.3),
+            start,
+        );
+        // The card of DP-1 waits for its fonts for ten seconds, asking again whenever its clock would have run out.
+        let mut now = start;
+        let mut last = start;
+        while now < start + Duration::from_secs(10) {
+            state.postpone("DP-1", now);
+            assert!(state.request_for("DP-1", now).is_some(), "still on show");
+            last = now;
+            now += Duration::from_millis(1400);
+        }
+        // Then it is drawn, and the record has its whole time from the last moment it waited.
+        assert!(
+            state
+                .request_for("DP-1", last + Duration::from_millis(1499))
+                .is_some()
+        );
+        assert!(state.request_for("DP-1", last + HOLD).is_none());
+        // A record for another output is not held by it.
+        assert!(
+            state
+                .request_for("HDMI-A-1", start + Duration::from_millis(1499))
+                .is_some()
+        );
+        assert!(state.request_for("HDMI-A-1", start + HOLD).is_none());
     }
 
     #[test]

@@ -25,9 +25,9 @@ def library_name(plugin):
 
 
 def block_name(plugin):
-    """The name of a plugin's block in config.kdl, which is the plugin's name to Gnoblin. `notifications` is Gnoblin's own section
-    for its notification service, so the plugin of that name is `bingux-notifications`."""
-    return "bingux-notifications" if plugin == "notifications" else plugin
+    """The name of a plugin's block in config.kdl, which is the plugin's name to Gnoblin. `notifications` and `window-frames` are
+    the names of Gnoblin's own sections, so the plugins of those names are `bingux-notifications` and `bingux-window-frames`."""
+    return {"notifications": "bingux-notifications", "window-frames": "bingux-window-frames"}.get(plugin, plugin)
 
 
 # Every build output the installer copies, as placeholder files.
@@ -37,7 +37,6 @@ BUILD_OUTPUTS = (
     "wayland-sync/libbinguxwaylandsync.so",
     "bingux-audio-meter",
     "bingux-image-clipboard",
-    "bingux-frame",
     "bingux-shell/quickshell/src/bingux-shell",
     "bingux-shell.sxa",
     "cargo/release/bingux-searchd",
@@ -99,6 +98,16 @@ class InstallTest(unittest.TestCase):
             sorted(name for name, body in blocks.items() if "    path " in body),
             sorted(block_name(name) for name in SHELL_PLUGINS),
         )
+        # The plugins that start a Bingux program say the prefix they are installed under (the plugin cannot learn it itself).
+        prefix = bin_dir.removesuffix("/bin")
+        starting = ("wallpaper", "top-bar", "switcher", "window-tools", "search")
+        self.assertEqual(
+            sorted(name for name, body in blocks.items() if "    prefix " in body),
+            sorted(starting),
+            "which blocks name a prefix",
+        )
+        for name in starting:
+            self.assertIn(f'    prefix "{prefix}"\n', blocks[name])
         openers = re.findall(r"^([a-z][a-z0-9-]*) \{$", kdl, re.M)
         self.assertEqual(len(openers), len(set(openers)), "a block is written twice")
         # The bundled plugins a Bingux surface replaces are off, each with the reason beside it.
@@ -205,7 +214,7 @@ class InstallTest(unittest.TestCase):
                 ],
                 check=True,
             )
-            for name in ("binguxctl", "bingux-frame"):
+            for name in ("binguxctl",):
                 launcher = stage / "usr/bin" / name
                 self.assertTrue(launcher.stat().st_mode & 0o111)
                 subprocess.run(["sh", "-n", str(launcher)], check=True)
@@ -510,9 +519,6 @@ class InstallTest(unittest.TestCase):
             launcher = home / ".local/bin/bingux"
             self.assertTrue(launcher.is_symlink())
             self.assertEqual(launcher.resolve(), (prefix / "bin/bingux").resolve())
-            frame_command = home / ".local/bin/bingux-frame"
-            self.assertTrue(frame_command.is_symlink())
-            self.assertEqual(frame_command.resolve(), (prefix / "bin/bingux-frame").resolve())
             self.assertTrue((home / ".local/bin/bingux-uninstall").is_symlink())
             unit = config / "systemd/user/bingux.service"
             self.assertTrue(unit.is_symlink())
@@ -533,7 +539,6 @@ class InstallTest(unittest.TestCase):
             )
             self.assertFalse(prefix.exists())
             self.assertFalse(launcher.exists())
-            self.assertFalse(frame_command.exists())
             self.assertFalse((home / ".local/bin/bingux-uninstall").exists())
             self.assertFalse(unit.exists())
             self.assertFalse((config / "bingux").exists())
@@ -645,6 +650,18 @@ class InstallTest(unittest.TestCase):
             self.assertIn('"plugins/' + name + '"', members)
         kdl = (ROOT / "gnoblin/bingux.kdl").read_text()
         self.check_session_file(kdl, "/usr/lib/bingux/plugins", "/usr/bin", "/usr/libexec/bingux")
+
+    def test_the_bingux_os_skeleton_is_kdl_and_includes_the_session_file_and_the_accounts_drop_ins(self):
+        package = ROOT / "distro/packages/bingux-os"
+        self.assertEqual(sorted(path.name for path in package.glob("*.lua")), [], "the skeleton ships no Lua")
+        skeleton = [line for line in (package / "config.kdl").read_text().splitlines() if not line.startswith("//")]
+        self.assertEqual(skeleton, ['include "/usr/share/gnoblin/conf.d/*.kdl"', install_shell.GNOBLIN_INCLUDE])
+        pkgbuild = (package / "PKGBUILD").read_text()
+        self.assertIn('install -Dm644 config.kdl "$pkgdir/etc/skel/.config/gnoblin/config.kdl"', pkgbuild)
+        self.assertNotIn(".lua", pkgbuild)
+        seeding = (package / "bingux-os.install").read_text()
+        self.assertIn("skel=/etc/skel/.config/gnoblin/config.kdl", seeding)
+        self.assertNotIn(".lua", seeding.replace("init.lua gnoblin.toml", ""))
 
     def test_user_install_does_not_take_over_unmanaged_directory(self):
         with tempfile.TemporaryDirectory() as name:

@@ -1,0 +1,22 @@
+[package]
+name = "bingux-pam"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+description = "A PAM conversation on a thread of its own, for programs that ask a person for credentials (the lock screen)."
+
+[dependencies]
+# The system's PAM library is opened when a conversation starts, so a build needs no PAM headers and no `libpam.so` link name.
+libloading = "0.8"
+# A typed secret is wiped when it is dropped.
+zeroize = "1"
+libc = "0.2"
+
+# This is the only crate of the lock screen that has unsafe code: calls into libpam and the conversation callback it makes.
+# Every block says what it relies on.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

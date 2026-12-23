@@ -92,6 +92,11 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
+    /// The height of one line of this style: its size times its leading.
+    pub fn line(self) -> f32 {
+        self.size.px() * self.leading
+    }
+
     /// The same style in another colour.
     pub const fn in_ink(self, ink: Ink) -> Self {
         Self { ink, ..self }
@@ -141,6 +146,24 @@ impl TextStyle {
     pub fn label_scaled(self, tokens: &Tokens, text: impl Into<String>, scale: f32) -> Label {
         let size = (self.size.px() * scale * 4.0).round() / 4.0;
         self.label(tokens, text).font_size(size)
+    }
+
+    /// A span in this style with the font size scaled by `scale`, rounded to the nearest quarter pixel as
+    /// [`Self::label_scaled`] does: the runs of a view that zooms its text.
+    pub fn span_scaled(
+        self,
+        tokens: &Tokens,
+        text: impl Into<String>,
+        scale: f32,
+    ) -> Span<'static> {
+        let size = (self.size.px() * scale * 4.0).round() / 4.0;
+        self.span(tokens, text).font_size(size)
+    }
+
+    /// A paragraph in this style at `scale` with no text, for a view that adds the runs itself
+    /// ([`Self::span_scaled`]) and hangs its own handlers and highlights on the paragraph.
+    pub fn bare_paragraph(self, tokens: &Tokens, scale: f32) -> Paragraph {
+        self.scale_paragraph(self.paragraph_base(tokens), scale)
     }
 
     /// A paragraph of this style with the font size scaled by `scale`,
@@ -465,12 +488,19 @@ pub const CODE: TextStyle = TextStyle {
     mono: true,
 };
 
+/// The terminal's face: DejaVu Sans Mono, which the sidebar terminal has always been set in. Its cells are measured in this
+/// face, so a terminal keeps its columns whatever the shell's own monospace face is; [`mono_family`] stays the face of
+/// everything else.
+pub fn terminal_family() -> &'static str {
+    "DejaVu Sans Mono"
+}
+
 /// The monospace family name, for [`TextStyle::mono`] text: Adwaita Mono, the shell's own, or the fontconfig monospace default when
 /// Adwaita Mono is not installed.
 pub fn mono_family() -> &'static str {
     static FAMILY: crate::computed::Computed<String> = crate::computed::Computed::new();
     FAMILY.get_or_compute(|| {
-        if !crate::theme::font_files("Adwaita Mono", 1).is_empty() {
+        if crate::theme::has_font_files("Adwaita Mono") {
             return "Adwaita Mono".to_string();
         }
         std::process::Command::new("fc-match")

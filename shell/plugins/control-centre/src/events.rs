@@ -8,10 +8,6 @@
 
 use gnoblin::services::Val;
 
-pub const REQUEST: &str = "bingux.panel.request";
-pub const OPENED: &str = "bingux.panel.opened";
-pub const CLOSED: &str = "bingux.panel.closed";
-
 /// The panel this plugin owns.
 pub const PANEL: &str = "controls";
 
@@ -68,16 +64,6 @@ pub fn parse(args: &[Val]) -> Option<Request> {
         ],
         output: text(args.get(6)),
     })
-}
-
-/// The panel an `opened` or `closed` names.
-pub fn panel_of(args: &[Val]) -> String {
-    text(args.first())
-}
-
-/// The arguments of an `opened` or `closed` of this panel.
-pub fn own() -> Vec<Val> {
-    vec![Val::Text(PANEL.to_owned())]
 }
 
 #[cfg(test)]

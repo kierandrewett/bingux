@@ -96,7 +96,7 @@ impl Default for Config {
 }
 
 /// The keys the block takes.
-const KNOWN: [&str; 4] = ["path", "clock-seconds", "metrics", "controls"];
+const KNOWN: [&str; 5] = ["path", "prefix", "clock-seconds", "metrics", "controls"];
 
 impl Config {
     /// The settings of `block`, with `env` read for the variables. A key that is wrong is ignored and its problem returned, so

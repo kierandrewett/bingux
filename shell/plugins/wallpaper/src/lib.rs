@@ -45,6 +45,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use bingux_shell_host::panels::{self, Dismissals};
 use bingux_shell_host::ready::Ready;
 use bingux_shell_host::{Anchor, Attach, Band, Content, Nid, Shell, Size, SurfaceSpec};
 use gnoblin::{Gnoblin, LogLevel};
@@ -74,10 +75,7 @@ impl Env {
         Self {
             continuing: flag("BINGUX_CONTINUING"),
             reduced_motion: flag("BINGUX_REDUCED_MOTION"),
-            settings: std::env::var("BINGUX_SETTINGS_BIN")
-                .ok()
-                .filter(|program| !program.is_empty())
-                .unwrap_or_else(|| "bingux-settings".to_owned()),
+            settings: bingux_shell_host::install::program("BINGUX_SETTINGS_BIN", "bingux-settings"),
         }
     }
 }
@@ -98,6 +96,8 @@ pub struct Wallpaper {
     base: Settings,
     entries: Rc<Vec<Entry>>,
     launcher: Rc<dyn Launcher>,
+    /// The desktop menus, which another plugin's panel closes.
+    menus: Dismissals,
     /// What the session manager is told, when it hosts the session.
     ready: Option<Ready>,
 }
@@ -125,8 +125,14 @@ impl Wallpaper {
             },
             entries: Rc::new(entries(&env.settings)),
             launcher,
+            menus: Dismissals::default(),
             ready,
         }
+    }
+
+    /// Another plugin's panel opened: the desktop menu goes.
+    pub fn close_menu(&self) {
+        self.menus.ask();
     }
 
     /// The shared state of the output `attach` is on, made when the output first has a tile.
@@ -192,6 +198,7 @@ impl Wallpaper {
         );
         spec.draws = false;
         let (entries, launcher) = (Rc::clone(&self.entries), Rc::clone(&self.launcher));
+        let menus = self.menus.clone();
         shell.add_surface(
             spec,
             Box::new(move |attach: &Attach| -> Box<dyn Content> {
@@ -199,6 +206,7 @@ impl Wallpaper {
                     attach,
                     Rc::clone(&entries),
                     Rc::clone(&launcher),
+                    menus.register(),
                 ))
             }),
         );
@@ -284,6 +292,7 @@ pub(crate) fn decoded(ticket: Ticket, result: Result<Arc<Decoded>, String>, now:
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    bingux_shell_host::install::init(g);
     let host = g.host();
     let env = Env::from_process();
     let workers = match worker::Workers::start(host.poster()) {
@@ -301,6 +310,17 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     ACTIVE.with(|active| *active.borrow_mut() = Some(wallpaper.clone()));
     // The workers stop with the wallpaper that owns them.
     bingux_shell_host::on_shutdown(|| ACTIVE.with(|active| *active.borrow_mut() = None));
+    // The desktop menu opens by a press on the bare desktop and no other plugin's panel stays up under it.
+    panels::listen(
+        host,
+        "wallpaper",
+        |_| false,
+        |_| {
+            if let Some(wallpaper) = active() {
+                wallpaper.close_menu();
+            }
+        },
+    );
     bingux_shell_host::start(g, move |shell| wallpaper.install(shell))
 }
 

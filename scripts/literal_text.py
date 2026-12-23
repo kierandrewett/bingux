@@ -194,10 +194,37 @@ NOT_TEXT_CALLS = re.compile(
 ALLOWED: list[tuple[str, str, str, str]] = [
     (
         "*",
+        r"^crates/ui/src/typography\.rs$",
+        r"^DejaVu Sans Mono$",
+        "a font family name in the typography tokens (the terminal's face), a name that is the same in every language",
+    ),
+    (
+        "*",
+        r"^crates/ui/src/embed/core\.rs$",
+        r"^\u65e5\u672c\u8a9e \u0627\u0644$",
+        "a sample of Japanese and Arabic text the font warm-up lays out off screen so the system fallback fonts load early; "
+        "nobody reads it",
+    ),
+    (
+        "*",
         r"^apps/taxonomy/src/demos/",
         r".*",
         "specimen content of the taxonomy: sample labels, rows and sentences that show how a component lays out "
         "(long, CJK, empty, error); the taxonomy's own chrome (switcher, search, toasts, About) is in its catalogue",
+    ),
+    (
+        "*",
+        r"^crates/ui/src/desktop/cards\.rs$",
+        r".*",
+        "the words of a player's card, as the shell's QML (MediaControls.qml) writes them: the dock plugin has no message catalogue "
+        "yet, and the constants are the one place a catalogue replaces them",
+    ),
+    (
+        "*",
+        r"^crates/ui/src/session_lock\.rs$",
+        r"^(?:the [A-Za-z -]+|P6.*255.*)$",
+        "diagnostics of the lock program, which draws no window to read them in: the step that failed, written in English "
+        "to the program's log like any log line, and the header of a test frame's PPM file",
     ),
     (
         "*",

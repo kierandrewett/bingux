@@ -440,6 +440,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-dock"
+version = "0.1.0"
+dependencies = [
+ "bingux-config",
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bingux-shell-hello"
 version = "0.1.0"
 dependencies = [
@@ -458,6 +473,7 @@ dependencies = [
  "gnoblin-testkit",
  "gnoblin-tree-client",
  "rustix 1.1.6",
+ "serde_json",
 ]
 
 [[package]]
@@ -552,6 +568,16 @@ dependencies = [
  "image",
  "tempfile",
  "url",
+]
+
+[[package]]
+name = "bingux-shell-window-frames"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "serde_json",
 ]
 
 [[package]]

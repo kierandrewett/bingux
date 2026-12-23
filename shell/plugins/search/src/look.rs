@@ -36,3 +36,43 @@ pub fn menu_motion(appearance: &Appearance, caps: &Caps) -> Option<PopupMotion> 
         close: Some((chrome.close_ms as f64 / 1000.0, Curve::OutCubic)),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GPU: Caps = Caps {
+        shadow: true,
+        inset_shadow: true,
+        border: true,
+        background: true,
+        program: true,
+        reduced_motion: false,
+    };
+
+    /// `SearchOverlay.qml:940-943`: a `BackgroundEffect` on the card with the card's radius, which `BackgroundEffect.qml` turns
+    /// on whenever the renderer is not the software one. The card blurs the wallpaper behind its translucent fill.
+    #[test]
+    fn the_card_blurs_the_backdrop_under_its_corners_on_a_gpu_renderer() {
+        let look = card(&Appearance::default(), &GPU);
+        assert!(
+            look.blur.is_some(),
+            "the card asks the compositor to blur behind it"
+        );
+        assert_eq!(
+            look.radius, 18.0,
+            "the blur is masked by the card's own corners"
+        );
+        assert!(!look.is_flat(&GPU));
+        assert_eq!(look.shadows.len(), 3, "and casts the popup shadow");
+    }
+
+    /// `BackgroundEffect.qml:15`: `enabled: requested && !Theme.softwareRendering`, and the card takes the flat palette.
+    #[test]
+    fn the_card_has_no_blur_and_no_shadow_on_the_software_renderer() {
+        let software = Caps::default();
+        let look = card(&Appearance::default(), &software);
+        assert!(look.blur.is_none());
+        assert!(look.shadows.is_empty());
+    }
+}

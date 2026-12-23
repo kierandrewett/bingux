@@ -25,6 +25,11 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   went) is reported once as `Event::NodeGone`, and a write the compositor refuses as `no such node` is told the same way. The
   host then stops writing to it: a surface's slot is made again at the next settle, a popup is closed and its opener is told
   (`Hooks::on_close`), and nothing is retried on every frame.
+- Nothing polls. A content that must follow its output (the dock's margins and the place of its menus) is told: after a mode,
+  scale, place or role change has settled, the host calls `Content::output_changed` once with the output as it is, then paints
+  the content. A content that counts the popups it opened (`EmbedPopups::open_count_of`) is woken when one goes (`Hooks::on_close`
+  and `EmbedPopups::set_waker`), and one that must act at a time (a menu's opener root leaving after its fade) names that time
+  in `next_frame_due`; a wake that is always "a moment from now" never comes.
 - A popup cannot outlive the root that opened it. A popup's root reads the opener's tokens and state, which go with the opener's
   root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
   popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
@@ -38,33 +43,34 @@ the QML for a surface is removed once its plugin passes the parity checks below.
 
 ## Crates
 
-| Crate or folder                    | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/ui` (`bingux-ui`)          | The `embed` feature: a bingux-ui root rendered into a caller-owned RGBA buffer with forwarded input, tile damage and a next-frame time, no window; the popup backend as a trait a host provides; the element and hook re-exports a plugin needs so it never names Freya. The `desktop` components the shell is built from (bar controls, pills, popup cards, notification and OSD cards, dock tiles), with taxonomy entries. `winit` becomes a default feature, so apps keep working.                                                                                                       |
-| `shell/host` (`bingux-shell-host`) | A surface on Gnoblin: one `buffer` node per output in its band, reserved space, popups as their own buffer nodes, each in a frame group whose middle is the card's top edge (so one scale track grows a card about its top edge), over an outside-click catcher, input from `NodeEvent`, cursor shape, node effects for corners, shadows, borders and backdrop blur, compositor-side motion, the native plugin's turn loop with its time budget, and the threads that end with the plugin's generation (`Worker`). It depends on `gnoblin` and on `bingux-ui` with `embed`, never on Freya. |
-| `crates/system` (`bingux-system`)  | System backends shared by Settings and the shell (network, VPN, Bluetooth, sound, power, display, brightness), moved out of `apps/settings` so the two cannot drift.                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `crates/sni`                       | The system tray: StatusNotifierItem host and `com.canonical.dbusmenu`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `shell/plugins/<surface>`          | One Gnoblin plugin per surface. A plugin wires services to `desktop` components and a surface; it holds no styling of its own. One Cargo workspace at `shell/Cargo.toml` holds the host and the plugins.                                                                                                                                                                                                                                                                                                                                                                                    |
+| Crate or folder                    | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `crates/ui` (`bingux-ui`)          | The `embed` feature: a bingux-ui root rendered into a caller-owned RGBA buffer with forwarded input, tile damage and a next-frame time, no window; the popup backend as a trait a host provides; the element and hook re-exports a plugin needs so it never names Freya. The `desktop` components the shell is built from (bar controls, pills, popup cards, notification and OSD cards, dock tiles), with taxonomy entries. `winit` becomes a default feature, so apps keep working.                                                                                                                                                                                                      |
+| `shell/host` (`bingux-shell-host`) | A surface on Gnoblin: one `buffer` node per output in its band, reserved space, popups as their own buffer nodes, each in a frame group whose middle is the card's top edge (so one scale track grows a card about its top edge), over an outside-click catcher, a content mounted on a node under any node of the tree (`Handle::mount`: a window's titlebar), input from `NodeEvent`, cursor shape, node effects for corners, shadows, borders and backdrop blur, compositor-side motion, the native plugin's turn loop with its time budget, and the threads that end with the plugin's generation (`Worker`). It depends on `gnoblin` and on `bingux-ui` with `embed`, never on Freya. |
+| `crates/system` (`bingux-system`)  | System backends shared by Settings and the shell (network, VPN, Bluetooth, sound, power, display, brightness), moved out of `apps/settings` so the two cannot drift.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `crates/sni`                       | The system tray: StatusNotifierItem host and `com.canonical.dbusmenu`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `shell/plugins/<surface>`          | One Gnoblin plugin per surface. A plugin wires services to `desktop` components and a surface; it holds no styling of its own. One Cargo workspace at `shell/Cargo.toml` holds the host and the plugins.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## Surfaces
 
-| Plugin           | Reference QML (`shell/bingux`)                                                                                                                                                                                                                                                                                                  | Quickshell process today |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `wallpaper`      | Wallpaper, WallpaperShell, DesktopMenu                                                                                                                                                                                                                                                                                          | `wallpaper`              |
-| `top-bar`        | `shell.qml` top bar, Bar\*, Pill, Tray, TrayMenu, SystemIndicators, StatusIndicator, NotificationIndicator, PrivacyIndicators, RecordingIndicator, BatteryStatus, WorkspaceWidget, InputSourceSelector, SystemMetrics, MediaControls, BarTooltip, CalendarPopup and Calendar\*, ApplicationLauncher (the calendar's app button) | `desktop`                |
-| `control-centre` | ControlCentre and ControlCentre\*, ControlRow, ControlSwitch, ControlGroupPreview, SessionPower (the power options page), HardwareDetails, ProcessorDetails, ServicesPanel, TailscalePage, SystemMetricsPopup, SystemPerformance, MetricGraph, ApplicationCatalog, FilterField                                                  | `desktop`                |
-| `dock`           | Dock and Dock\*, AppIcon, IconAccent, LaunchFeedback                                                                                                                                                                                                                                                                            | `desktop`                |
-| `notifications`  | NotificationState, NotificationStack, NotificationSurface, NotificationHistoryPopup, ShellNotifications, ShellNotice, SessionActivity (idle state that keeps notifications while away)                                                                                                                                          | `desktop`                |
-| `osd`            | OsdSurface, removed (OsdCard, OsdState and SessionOsd stay for the lock screen's copy until `lock` is ported)                                                                                                                                                                                                                   | `desktop`, `lock`        |
-| `search`         | SearchOverlay, SearchHost, SearchShell, SearchResult, SearchPreview, SearchSocket, SearchLaunchEffect, SearchGroups.js, Preview\*, DocumentPreviewRequest                                                                                                                                                                       | `popouts`                |
-| `switcher`       | WindowSwitcher, SwitcherHost, SwitcherShell                                                                                                                                                                                                                                                                                     | `popouts`                |
-| `lock`           | LockShell, LockAuthentication, SessionScreen, StatusBar (the lock screen's bar), `auth/` (its AuthCard uses SessionLink for "Try again")                                                                                                                                                                                        | `lock`                   |
-| `sidebar`        | TerminalSidebar, Sidebar\*, NotesContextMenu, NotesSlashMenu                                                                                                                                                                                                                                                                    | `desktop`                |
-| `capture`        | CaptureShell, CaptureTool, CaptureHost, CaptureOptions, CaptureOptionRow, CaptureRegionMarker, RecordingRegion                                                                                                                                                                                                                  | `popouts`                |
-| `emoji`          | EmojiPicker, EmojiHost, EmojiShell                                                                                                                                                                                                                                                                                              | `popouts`                |
-| `window-tools`   | SnapAssist, WindowMenu, WorkspaceChangeSurface, NotRespondingDialog, ShellDialog, IdentifySurface, PadHelpSurface, FirstLoginIntro                                                                                                                                                                                              | `desktop`, `popouts`     |
-| `greeter`        | GreeterShell, Greeter\*, Kiosk\*, Bsm\*, SessionRow and SessionLink (used by the greeter screen and the bsm power menu)                                                                                                                                                                                                         | `greeter` (OS image)     |
-| `installer`      | `distro/installer/shell/*.qml` (InstallerShell and its pages), on the same Quickshell runtime; it also uses SessionRow and SessionSlider                                                                                                                                                                                        | installer (OS image)     |
+| Plugin           | Reference QML (`shell/bingux`)                                                                                                                                                                                                                                                                                                  | Quickshell process today              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `wallpaper`      | Wallpaper, WallpaperShell, DesktopMenu                                                                                                                                                                                                                                                                                          | `wallpaper`                           |
+| `top-bar`        | `shell.qml` top bar, Bar\*, Pill, Tray, TrayMenu, SystemIndicators, StatusIndicator, NotificationIndicator, PrivacyIndicators, RecordingIndicator, BatteryStatus, WorkspaceWidget, InputSourceSelector, SystemMetrics, MediaControls, BarTooltip, CalendarPopup and Calendar\*, ApplicationLauncher (the calendar's app button) | `desktop`                             |
+| `control-centre` | ControlCentre and ControlCentre\*, ControlRow, ControlSwitch, ControlGroupPreview, SessionPower (the power options page), HardwareDetails, ProcessorDetails, ServicesPanel, TailscalePage, SystemMetricsPopup, SystemPerformance, MetricGraph, ApplicationCatalog, FilterField                                                  | `desktop`                             |
+| `dock`           | Dock and Dock\*, AppIcon, IconAccent, LaunchFeedback                                                                                                                                                                                                                                                                            | `desktop`                             |
+| `notifications`  | NotificationState, NotificationStack, NotificationSurface, NotificationHistoryPopup, ShellNotifications, ShellNotice, SessionActivity (idle state that keeps notifications while away)                                                                                                                                          | `desktop`                             |
+| `osd`            | OsdSurface, OsdCard, OsdState and SessionOsd, all removed (the lock screen's copy is `session_osd` of `bingux_ui::desktop`)                                                                                                                                                                                                     | `desktop`, `lock`                     |
+| `search`         | SearchOverlay, SearchHost, SearchShell, SearchResult, SearchPreview, SearchSocket, SearchLaunchEffect, SearchGroups.js, Preview\*, DocumentPreviewRequest                                                                                                                                                                       | `popouts`                             |
+| `switcher`       | WindowSwitcher, SwitcherHost, SwitcherShell                                                                                                                                                                                                                                                                                     | `popouts`                             |
+| `lock`           | LockShell, LockAuthentication, SessionScreen, all removed; `StatusBar` (the lock screen's bar) and `auth/` stay for the desktop and the bsm greeter; it is a client, `shell/lock`, not a plugin: see "Decisions"                                                                                                                | `lock`                                |
+| `sidebar`        | TerminalSidebar, Sidebar\*, NotesContextMenu, NotesSlashMenu                                                                                                                                                                                                                                                                    | `desktop`                             |
+| `capture`        | CaptureShell, CaptureTool, CaptureHost, CaptureOptions, CaptureOptionRow, CaptureRegionMarker, RecordingRegion                                                                                                                                                                                                                  | `popouts`                             |
+| `emoji`          | EmojiPicker, EmojiHost, EmojiShell                                                                                                                                                                                                                                                                                              | `popouts`                             |
+| `window-tools`   | SnapAssist, WindowMenu, WorkspaceChangeSurface, NotRespondingDialog, ShellDialog, IdentifySurface, PadHelpSurface, FirstLoginIntro                                                                                                                                                                                              | `desktop`, `popouts`                  |
+| `window-frames`  | none in `shell/bingux`: Gnoblin's bundled `window-frames` plugin is the reference for behaviour, and the header bar of bingux-ui (`crates/ui/src/shell/window.rs`), mounted live in an embed root for each window, for the look. The GTK helper `helpers/frame` it replaces is removed                                          | none (the compositor's plugin thread) |
+| `greeter`        | GreeterShell, Greeter\*, Kiosk\*, Bsm\*, SessionRow and SessionLink (used by the greeter screen and the bsm power menu)                                                                                                                                                                                                         | `greeter` (OS image)                  |
+| `installer`      | `distro/installer/shell/*.qml` (InstallerShell and its pages), on the same Quickshell runtime; it also uses SessionRow and SessionSlider                                                                                                                                                                                        | installer (OS image)                  |
 
 The table is the starting map; each surface's agent reads its QML in full and corrects the table.
 
@@ -91,8 +97,8 @@ The table is the starting map; each surface's agent reads its QML in full and co
 
 - Plugin boundaries follow surfaces: each surface in the table that runs in the desktop session is its own Gnoblin
   plugin with its own `config.kdl` block. A plugin's surface code is a library that is also its own `cdylib`: the crate
-  builds as `["cdylib", "rlib"]` and its `lib.rs` holds the `#[gnoblin::main]` entry. `greeter` and `installer` are the
-  exception: they are bingux-ui Wayland clients, not plugins (see below).
+  builds as `["cdylib", "rlib"]` and its `lib.rs` holds the `#[gnoblin::main]` entry. `greeter`, `installer` and `lock` are
+  the exceptions: they are bingux-ui Wayland clients, not plugins (see below).
 - Plugins are native plugins: libraries the compositor loads into its own process ("Native plugins" below). A surface that
   needs a compositor-thread hook (the switcher's input filter for the Alt release, a dialog provider) has it in the same plugin;
   there is no forwarding plugin. What stays a program, and why, is listed in "Native plugins".
@@ -104,7 +110,14 @@ The table is the starting map; each surface's agent reads its QML in full and co
   (`notifications`, `controls`, `search`), an action (`toggle`, `open`, `close`), the rectangle of the control in global
   logical pixels and the output's connector; the plugin that owns the panel opens it under that rectangle. A plugin whose
   panel opened emits `bingux.panel.opened` with the panel's name, and every other plugin closes the popups it holds (the
-  old `closePanelsExcept`); `bingux.panel.closed` says it closed, so the control drops its selected look. State a control
+  old `closePanelsExcept`); `bingux.panel.closed` says it closed, so the control drops its selected look. The names are
+  `search`, `notifications`, `calendar`, `metrics`, `keyboard`, `overflow`, `tray`, `controls`, `switcher` (the window strip)
+  and `window-menu`. The contract is one module, `bingux_shell_host::panels`: `opened` and `closed` say it, `listen` calls
+  a plugin's closure for each name that is not its own, and a content that cannot be reached from an event handler takes a
+  `Dismissal` and looks at it in its next turn (a bingux-ui menu is put away with `EmbedPopups::dismiss_all`, which tells its
+  opener as an outside click does). A plugin that holds a popup closes it on `opened` of another panel: the dock (its menus,
+  folder card and tooltip), the wallpaper's desktop menu, the window menu, the switcher's strip, search and the notification
+  history. State a control
   shows comes the same way: the notifications plugin emits `bingux.notifications.count` (the history's size) and
   `bingux.notifications.archived` (a toast was archived), and exports actions for shortcuts (`notifications::history`,
   `notifications::dnd`; `design/surfaces/notifications.md` has the exact lists). The arguments are booleans, numbers and
@@ -119,8 +132,10 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - Buffers stay tight to the card they draw. Corners, shadows, borders and backdrop blur are node effects, so hit
   tests stay on the card and blur works on the GPU. When the renderer lacks `program` effects, surfaces use the
   flat palette, as the QML does in software mode. A shadow that comes from a token (`POPUP_SHADOW`) goes to the compositor
-  through one conversion, `bingux_shell_host::embed::token_shadow` (opacity x 0.55, blur x 0.6: the node shadow draws the QML's
-  numbers stronger and wider than Qt's `RectangularShadow`), which `chrome_look` applies to every card built from a popup chrome.
+  through one conversion, `bingux_shell_host::embed::token_shadow` (opacity x 0.83, blur x 1.36, spread lowered by 0.59 x blur:
+  Qt's `RectangularShadow` casts from a rectangle shrunk by 0.8 x blur and falls off as a squared smoothstep over 2.1 x blur, the node
+  shadow from the rectangle grown by the spread as a plain smoothstep; the constants are fitted to Qt's profile, which a test holds),
+  which `chrome_look` applies to every card built from a popup chrome.
 - A surface that must cover a whole output (the wallpaper, full-screen overlays) splits its picture into tiles,
   each its own `buffer` node, when one picture would pass Gnoblin's limits (32 MiB of pixels or 8192 pixels on a
   side): a 5K output at scale 1, or 4K at scale 2, needs several tiles. Tiles are drawn at full resolution; nothing
@@ -132,6 +147,10 @@ The table is the starting map; each surface's agent reads its QML in full and co
   of the port.
 - A card that floats over the desktop (a toast) is a free card of the host: its own node, with no click catcher under it,
   moved and animated by id. A menu is a popup with a catcher.
+- A pointer press that starts a drag keeps the pointer for the node that took it, so the drag goes on outside the node
+  (`Handle::grab_pointer` for a surface's node, `Handle::grab_popup_pointer` for a popup's, `Handle::release_pointer` to give
+  it back): the content hears the motion and the release in its own coordinates, which then lie outside it. One grab at a
+  time on the seat. The dock's tiles use the first, an app carried out of a folder's card the second.
 - Every surface follows the desktop's colour scheme and accent live, as `Theme.qml` does, and a plugin does nothing for it.
   `bingux-shell-host`'s `follow` (started by `start`) reads the two keys at start-up and again each time
   `gsettings monitor org.gnome.desktop.interface`, the portal or `bingux.toml` says one may have changed (listeners
@@ -154,6 +173,15 @@ The table is the starting map; each surface's agent reads its QML in full and co
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
+- The lock is a client, `shell/lock`, built on `bingux_ui::session_lock`, the general path that draws a bingux-ui root into
+  the `ext-session-lock-v1` surface of each output. Gnoblin's own lock model has the plugin that draws the screen hand a typed
+  password to the compositor, which checks it against a fixed PAM service and answers yes or no. That cannot carry what the
+  Bingux lock does: the prompts a PAM stack writes (a password change, a one-time code with echo, a message such as an account
+  lock), a second fingerprint conversation beside the password one, and the stack's own limit of tries. The client owns the
+  PAM conversation, so a typed password never leaves the process that checks it, and the compositor keeps what only it can:
+  covering every output, stopping other input, refusing capture and staying locked when the client ends. The unlock waits for
+  the exit motion and for the sync that proves the compositor processed it. `lock-screen false` turns Gnoblin's bundled lock
+  screen off so that the client is the one that draws.
 - The greeter runs under the OS session manager's compositor, and the OS installer runs in its own session; neither
   runs under the desktop's Gnoblin. Both become bingux-ui Wayland clients in a later stage, and the Quickshell
   runtime (`shell/runtime`, `shell/quickshell-patches`) is removed only after both have moved. The sidebar terminal
@@ -206,15 +234,40 @@ the numbers do not show. The rules instead:
       font's typefaces, which the plugin thread decoded itself in `prepare_thread` (60 ms). Measurement now uses the labels' own
       families, the typefaces are made on the warm-up thread and only registered by the plugin thread, and a turn that has used
       its 3 ms slice by the time a pane has ticked leaves that pane's first frame to the next turn.
-    - The plugin thread never waits for the warm-up thread. Everything the warm-up makes (the font files and family names, the
-      typefaces) is a `Computed` (`crates/ui/src/computed.rs`): a thread that finds it unmade makes it itself and the first to finish
-      publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took on a loaded
-      machine (the plugin host cut such a post off at its 2 s budget). `prepare_thread` does nothing until the warm-up has
-      ended (Skia's font manager and the FreeType lock are held in it), and a root built before that makes its fonts itself.
-    - A plugin with no surface of its own (the control centre opens a popup on request and paints nothing between) takes no turn
-      that could prepare the text engine, so its first root made the fonts itself: 35 to 70 ms of CPU inside the turn that opened
-      the card, in `requests`. The host now asks for a turn every 250 ms until the engine is prepared (`run.rs`,
-      `wait_to_prepare`), so the first open finds it ready.
+    - A plugin's entry is held to the same 5 ms (`timed_entry`). The dock's took 0.85 s of CPU time (measured by `dock-laps entry`:
+      0.85 s of it in the first root, built inside the entry before the warm-up thread had finished the process's fonts). Its pill
+      is now a `LazyDock` that makes the root on the first turn after `prepare_thread` says the fonts are ready, and shows nothing
+      until then; the model, the renderer's caps and the output are known at once.
+    - The plugin thread never waits for the warm-up thread, and never does its work. Everything the warm-up makes (the font files and
+      family names, the typefaces, fontconfig, the localiser) takes a child process (`fc-list`, `fc-match`) and disk reads, which on a
+      loaded machine with a cold page cache are seconds of waiting (measured: the warm-up thread takes 6 to 9 s of wall time and 0.16 s
+      of CPU there). The host announces the warm-up before it starts it (`bingux_ui::embed::expect_warm_up`), and a root mounted
+      before it ends has built nothing: it draws nothing, asks for no frame, keeps the input it is given, and the end of the warm-up
+      wakes it (`Core::fonts_ready`), when it takes its text engine, builds its tree and replays the input. Where a root used to make
+      the fonts itself on the plugin thread, the compositor struck the callback (`post ran past its 2s budget`: 2.6 to 13.6 s in 12 of
+      12 runs with a cold cache, a loaded disk and four busy loops, none in 12 runs after). The text engine itself (the font collection with
+      the interface font registered in it, and the paragraph and shaping caches that laying out every size and weight of the desktop's
+      text, and the digits of a calendar, fills) is made by the warm-up thread and handed to the first thread that asks
+      (`complete_shared_fonts`): taking it costs a pointer, so no turn of a plugin builds fonts. When the thread completed the engine
+      itself, the first root's turn carried `root_fonts_us=39485` and the toasts of the notifications plugin went from 8 ms of CPU to 36.
+      Text a plugin measures outside a root (a list that cuts its paths to the room they have, in the plugin's own turn) is laid out in
+      that engine and remembered (`controls::path_label::measure_with`); with the system's own collection it was cold and measured every
+      string again at each turn (about 45 ms of a search turn). The interface language's messages are built first by the warm-up, since
+      any text the plugin thread asks for before it ends is built there. What the warm-up makes (the font files and family names, the
+      typefaces) is a `Computed` (`crates/ui/src/computed.rs`), not a `OnceLock`: a thread that finds it unmade makes it itself and the
+      first to finish publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took. Only a host
+      that never announces a warm-up (an application, a test) has roots that make the fonts themselves; `prepare_thread` does nothing
+      until the warm-up has ended (Skia's font manager and the FreeType lock are held in it). With `BINGUX_SHELL_TIMING=1` the host logs `shell-warm-up ...` (info): the warm-up's wall and CPU time, how long roots waited (its first stage) and each part's time. It logs `shell: slow
+callback` (warn) for any plugin callback that held the thread that long, split into CPU time, time runnable in the run queue
+      (`runnable_wait_us`, the machine's load) and time asleep (`asleep_us`, a wait): only the last is a defect of the code.
+    - Pictures that change are made on a worker. A metric graph is a new SVG at every reading, and rasterising one on the plugin thread
+      was 11 ms: the metrics popup's sixteen were one turn of 183 ms of CPU. They are rasterised on a worker now, the last picture
+      stays up until the next lands (`SvgViewer::keep_previous`), and each goes when nothing shows it. A day of the calendar renders
+      when what it shows changes: a cell that compared the handler it was given (a new one at each render of the grid) rendered 126
+      times, three passes of 42 cells, when the popup opened (62 ms of layout); it renders 42 times.
+    - A card that has an icon shows whole: the OSD root draws `osd_idle` before its first record (the icons the desktop's senders ask for,
+      rasterised ahead in the tints the card uses), and an entrance waits until `EmbedRoot::is_whole` says the tree is built and every
+      picture in it has landed (`design/surfaces/osd.md`).
     - The wallpaper's whole-picture write (30 ms at 4K) is covered by the tiles and the pacing above, and has its own budget.
       **Reload and shutdown.** Gnoblin never unmaps a retired plugin library (`gnoblin-plugin-host`, `native.rs`, `retire.rs`:
       `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go
@@ -247,13 +300,15 @@ a common library the plugins link dynamically; that is not done, and the memory 
 - `bingux-searchd`: a daemon with its own index and socket that outlives the shell; a plugin only asks it.
 - the preview worker: renders documents for the search preview with untrusted file parsers, so a fault ends the worker, not the compositor.
 - `bingux-statusd`: the metrics and state feed other programs read over its sockets; it runs whether or not the shell does.
-- `bingux-audio-meter`: a child program that listens to the sound server and prints streams; the switcher starts it and kills it on retire.
+- `bingux-audio-meter`: a child program that listens to the sound server and prints streams. One plugin of the session starts it and tells the others the lists ("The audio meter" below); it kills it on retire.
 - the `gsettings monitor` children: `gsettings` has no library API without GLib in the compositor; the notifications plugin starts one and kills it on retire.
 
 ## Notifications
 
-The notifications plugin owns the history. A plugin that shows what is in it (the dock's badges and its menu cards) reads it
-through one export and one event, never from `history.json`.
+The notifications plugin owns the history. A plugin that shows what is in it (the dock's badges and its menu cards, the
+switcher's counts) reads it through one export and one event, never from `history.json`, and acts on a card of it through two
+more exports. `bingux_shell_host::notifications::follow` is the reader's half: it listens first, asks second, and calls the reader
+with the answer now and after each event.
 
 - **Export `bingux.notifications.apps`** takes no arguments and answers one JSON text. Ask it with `Host::call_export`: a
   plugin that starts after the notifications plugin asks once when it starts, and events are not replayed to late
@@ -263,6 +318,16 @@ through one export and one event, never from `history.json`.
   restored. A change that leaves the answer as it was (a toast going to the history, an expiry that keeps the card) emits
   nothing. The plugin emits it once more right after it registered the export, for a reader that asked before the export
   existed. A reader calls the export again on each one.
+- **Export `bingux.notifications.dismiss`** takes a card's `id` (a number, or the text of one) and dismisses that card as
+  the card's close button does: the sender is told, the card leaves the history, and `bingux.notifications.changed` is
+  emitted. The export answers the text `ok`, or `no card <id>` when the history holds no card with that id (a card that has
+  just been dismissed included).
+- **Export `bingux.notifications.invoke`** takes a card's `id` and an action: the `key` of one of the card's `actions`, or
+  `default` for a click on the card. A button's key is passed to the sender, which must still hold the notification. The
+  `default` action raises a window of the card's application, or starts the application, and calls the sender's own default
+  action, as a click on a toast does. The export answers `ok`, or `card <id> cannot do <action>` for an unknown card, for a
+  `default` that does nothing (no window, no application and no default action), and for a button of a card the sender no
+  longer holds (a card restored from an earlier session).
 
 ```json
 {
@@ -278,7 +343,14 @@ through one export and one event, never from `history.json`.
                     "summary": "Re: lunch",
                     "body": "Sure, 1pm.",
                     "icon": "mail-unread",
-                    "time_ms": 1766300000000
+                    "time_ms": 1766300000000,
+                    "app_name": "Mail",
+                    "time": "13:06",
+                    "time_spoken": "Sat 20 Dec, 13:06",
+                    "image": null,
+                    "large_image": false,
+                    "actions": [{ "key": "reply", "label": "Reply" }],
+                    "clickable": true
                 }
             ]
         }
@@ -294,7 +366,10 @@ through one export and one event, never from `history.json`.
 - `latest` holds at most 5 cards of the group, newest first: `id` (the notification service's id while it holds the
   notification; a card restored from an earlier session has a number of at least 2^32 made from its key, the same for the
   card's life), `summary` and `body` as plain text as stored (no markup), `icon` (an icon name, an absolute path or `""`)
-  and `time_ms` (Unix milliseconds).
+  and `time_ms` (Unix milliseconds). The rest is what the card of the dock's menu draws: `app_name` (the header: the sender's
+  name, else its desktop entry), `time` (`HH:mm` in local time) and `time_spoken` (what a screen reader says), `image` (a file
+  or `null`) and `large_image` (drawn wide under the text), `actions` (the sender's buttons as `key` and `label`, without its
+  default action) and `clickable` (a click on the card does something, so the `default` action of `invoke` is offered).
 - Groups are ordered by their newest card, newest first. An empty history answers `{"version":1,"groups":[]}`.
 - A reader ignores keys it does not know. The plugin adds keys under the same `version` and raises it before it removes or
   retypes one.
@@ -302,3 +377,33 @@ through one export and one event, never from `history.json`.
 The history centre is open (`notifications::history status` says `"open":true`) only once its popup is made and the compositor
 has given it the keyboard (`Hooks::on_keyboard`), so a key sent after the status says open is heard; a request to open it is
 served in the host's next turn.
+
+## The audio meter
+
+The dock's tiles and the switcher's cards both show which application plays sound, and both need the lists `bingux-audio-meter`
+prints. The session runs one meter, whichever of the two plugins are loaded: one plugin owns it and the others read it through one
+export and two events, as the notifications are shared (`bingux_shell_host::sound` holds it, so no plugin writes it again).
+
+- **Export `bingux.audio.streams`** takes no arguments and answers the meter's last list, as the meter printed it: a JSON array of
+  `{"id", "properties": {"application.id", "application.desktop", "application.process.binary", "application.name",
+"node.name"}}`, `[]` before the first. The plugin that holds the export owns the meter.
+- **Event `bingux.audio.changed`** takes no arguments. The owner emits it after each change of the list, the end of the meter
+  included (the list is `[]` until it is started again, three seconds later). A reader calls the export again on each one.
+- **Event `bingux.audio.released`** takes no arguments. The owner emits it when it lets go (its plugin was turned off or reloaded),
+  after it killed the meter and gave up the export.
+
+A plugin that starts (`Sound::start`) listens to both events, then asks for the export. An answer makes it a reader. No answer
+makes it the owner: it starts the meter on a `Worker`, exports the list and emits `bingux.audio.changed` for every change. Plugins
+start one after another on the one plugin thread, so the second always finds the first's export: there is no moment with two
+meters, in either load order and with either plugin turned off. A reader that hears `bingux.audio.released` asks again and, with
+nobody answering, becomes the owner.
+
+Why this and not the alternatives:
+
+- **One plugin always owns it** (say the switcher, with the dock reading it): the dock then does not work with the switcher turned
+  off, which the dock must. Ownership that falls to whichever plugin is there needs the export and the release event above anyway.
+- **A meter that several readers connect to** (a socket the meter serves): a program that outlives the shell and has to be
+  started, found and cleaned up by something. The compositor's export table already finds the owner and ends it with its plugin.
+- **Reading the owner's files**: a plugin never reads another's files; the export is the one channel.
+
+Nothing polls. A reader sleeps until an event, and the meter's thread sleeps in the kernel on its pipe.

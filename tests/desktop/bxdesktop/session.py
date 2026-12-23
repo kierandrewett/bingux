@@ -46,6 +46,9 @@ from .stack import Stack
 # A slow or busy machine (a CI runner, a developer machine under a build) needs longer waits, not
 # different tests: BINGUX_TEST_TIMEOUT_SCALE=3 triples every `wait_until`.
 TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
+
+# The variables of the run's own environment that reach every session in it.
+RUN_VARIABLES = ("RUST_BACKTRACE", "BINGUX_SHELL_TIMING")
 RENDERERS = ("software", "gles", "vulkan")
 # How long `stop` lets the session end after asking (SIGTERM) before it kills what is left.
 STOP_GRACE = 10.0
@@ -254,6 +257,8 @@ class Session:
     # What `gnoblin` runs. The default is the compositor with its bundled plugins and, for the QML shell, its autostart.
     config: SessionConfig = field(default_factory=SessionConfig)
     services: tuple[str, ...] = ("bingux-statusd",)
+    # PipeWire and WirePlumber with one null sink, started before the compositor as a login has them, for what follows the audio graph.
+    audio: bool = False
     env: dict[str, str] = field(default_factory=dict)  # extra variables for everything in the session
     # Files to put in the session's home before anything starts, by path relative to it (`.config/bingux/bingux.toml`).
     home_files: dict[str, bytes | str] = field(default_factory=dict)
@@ -364,6 +369,9 @@ class Session:
             found = stack.binary(program)
             if found:
                 env[variable] = str(found)
+        # What a run asks of every session (a backtrace for a panic, the shell host's turn log: `docs/desktop-testing.md`, "The turn
+        # budget"): the session inherits nothing else.
+        env.update({name: os.environ[name] for name in RUN_VARIABLES if name in os.environ})
         env.update(self.env)
         return env
 
@@ -406,13 +414,18 @@ class Session:
         autostart = Block(
             "autostart", children=tuple(Block(name, (("command", (command,)),)) for name, command in entries)
         )
-        return SessionConfig(self.config.renderer, (autostart, *self.config.plugins), self.config.blocks)
+        return SessionConfig(
+            self.config.renderer, (autostart, *self.config.plugins), self.config.blocks, self.config.drop_ins
+        )
 
     def _prepare(self) -> None:
         home = self.root / "home"
         config = home / ".config" / "gnoblin"
         config.mkdir(parents=True)
         (config / "config.kdl").write_text(self._config().render())
+        for drop_in in self.config.drop_ins:
+            (config / "conf.d").mkdir(exist_ok=True)
+            (config / "conf.d" / drop_in.name).write_bytes(drop_in.read_bytes())
         for relative, content in self.home_files.items():
             target = home / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -434,7 +447,28 @@ class Session:
             if source.is_file():
                 shutil.copy2(source, services / source.name)
         (self.root / "tmp" / "dbus.conf").write_text(self._dbus_config(services))
+        if self.audio:
+            self._write_audio_config()
         (self.root / "tmp" / "init.sh").write_text(self._init_script())
+
+    def _write_audio_config(self) -> None:
+        """The config of the session's PipeWire (one null sink, `test-speakers`) and WirePlumber, under its `/tmp`."""
+        tmp = self.root / "tmp"
+        (tmp / "pwconf/pipewire.conf.d").mkdir(parents=True)
+        (tmp / "wpconf/wireplumber/wireplumber.conf.d").mkdir(parents=True)
+        for name in ("pipewire.conf", "client.conf"):
+            source = Path("/usr/share/pipewire") / name
+            if source.is_file():
+                shutil.copy(source, tmp / "pwconf" / name)
+        (tmp / "pwconf/pipewire.conf.d/90-test.conf").write_text(
+            "context.objects = [\n"
+            "  { factory = adapter args = { factory.name = support.null-audio-sink node.name = test-speakers"
+            " media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true } }\n]\n"
+        )
+        (tmp / "wpconf/wireplumber/wireplumber.conf.d/90-test.conf").write_text(
+            "wireplumber.profiles = { main = { support.dbus = disabled monitor.alsa = disabled monitor.alsa-midi = disabled"
+            " monitor.bluez = disabled monitor.libcamera = disabled monitor.v4l2 = disabled } }\n"
+        )
 
     def _install_app_icons(self, home: Path) -> None:
         """The Bingux applications' icons, where `make install` puts them (`scripts/install-shell.py`): the hicolor theme's
@@ -471,7 +505,16 @@ class Session:
             'mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"\n'
             "dbus-daemon --config-file=/tmp/dbus.conf --nofork --print-address=1 >/logs/dbus.log 2>&1 &\n"
             f'for _ in $(seq 1 100); do [ -S "{self.runtime}/bus" ] && break; sleep 0.1; done\n'
-            "unset WAYLAND_DISPLAY DISPLAY\n"
+            + (
+                "PIPEWIRE_CONFIG_DIR=/tmp/pwconf pipewire >/logs/pipewire.log 2>&1 &\n"
+                f'for _ in $(seq 1 100); do [ -S "{self.runtime}/pipewire-0" ] && break; sleep 0.1; done\n'
+                "XDG_CONFIG_HOME=/tmp/wpconf wireplumber >/logs/wireplumber.log 2>&1 &\n"
+                "for _ in $(seq 1 100); do pw-cli ls Node 2>/dev/null | grep -q test-speakers && break; sleep 0.1; done\n"
+                "sleep 1\n"
+                if self.audio
+                else ""
+            )
+            + "unset WAYLAND_DISPLAY DISPLAY\n"
             f'exec gnoblin --config "{self.home}/.config/gnoblin/config.kdl" >/logs/gnoblin.log 2>&1\n'
         )
 
@@ -486,6 +529,13 @@ class Session:
         ):
             if optional:
                 read_only.append(optional)
+        # The host's fontconfig cache, which the package that installed the fonts made, as on any machine. Without it the first
+        # program that asks for a font (`fc-list`, Skia's font manager) reads the header of every installed font file to make one,
+        # which is 9 to 16 s with a large font set, and every program that asks meanwhile does the same: a session would spend its
+        # first seconds on what no real session does.
+        fontconfig_cache = Path("/var/cache/fontconfig")
+        if fontconfig_cache.is_dir():
+            read_only.append(fontconfig_cache)
         read_only = sorted({p.resolve() for p in read_only}, key=lambda p: len(p.parts))
         # Quickshell's directory is only needed when it lives outside /usr.
         read_only = [p for p in read_only if not str(p).startswith(("/usr/bin", "/usr/local/bin"))]

@@ -1,4 +1,4 @@
-use std::{rc::Rc, sync::LazyLock};
+use std::{cell::RefCell, rc::Rc, sync::LazyLock};
 
 use anyhow::Context;
 use async_lock::Semaphore;
@@ -153,6 +153,7 @@ pub struct SvgViewer {
     style: SvgStyle,
     show_loader: bool,
     async_rasterization: bool,
+    keep_previous: bool,
 
     children: Vec<Element>,
     error_renderer: Option<Callback<String, Element>>,
@@ -179,6 +180,7 @@ impl SvgViewer {
             style: SvgStyle::default(),
             show_loader: true,
             async_rasterization: false,
+            keep_previous: false,
             children: Vec::new(),
             error_renderer: None,
             key: DiffKey::None,
@@ -195,6 +197,14 @@ impl SvgViewer {
     /// Remote sources always do.
     pub fn async_rasterization(mut self, async_rasterization: bool) -> Self {
         self.async_rasterization = async_rasterization;
+        self
+    }
+
+    /// Whether to go on drawing the last picture that was ready while a new one (the same viewer with another source or size) is
+    /// being rasterized, rather than an empty box. For a picture that changes often and is rasterized in the background (a live
+    /// graph): without it the picture is blank from each change until the new raster lands. Defaults to `false`.
+    pub fn keep_previous(mut self, keep_previous: bool) -> Self {
+        self.keep_previous = keep_previous;
         self
     }
 
@@ -352,32 +362,15 @@ impl Component for SvgViewer {
         let asset = asset_cacher
             .read_asset(&asset_config)
             .expect("Asset should exist by now");
+        let last = use_hook(|| Rc::new(RefCell::new(None::<ImageHandle>)));
 
-        match asset {
-            Asset::Cached(asset) => {
-                let handle = asset.downcast_ref::<ImageHandle>().unwrap().clone();
-                image(handle)
-                    .accessibility(self.accessibility.clone())
-                    .layout(layout)
-                    .image_data(self.image_data.clone())
-                    .effect(self.effect.clone())
-                    .children(self.children.clone())
-                    .event_handlers(self.event_handlers.clone())
-                    .on_sized(move |event: Event<SizedEventData>| {
-                        measured.set_if_modified(Some(event.visible_area.size));
-                    })
-                    .on_styled(move |event: Event<StyledEventData>| {
-                        let color = event.text_style.color.as_color().unwrap_or(Color::BLACK);
-                        inherited_color.set_if_modified(Some(color));
-                    })
-                    .into_element()
-            }
-            Asset::Error(err) => match &self.error_renderer {
-                Some(renderer) => renderer.call(err),
-                None => err.into(),
-            },
-            Asset::Pending | Asset::Loading => rect()
-                .layout(layout)
+        let picture = |handle: ImageHandle| -> Element {
+            image(handle)
+                .accessibility(self.accessibility.clone())
+                .layout(layout.clone())
+                .image_data(self.image_data.clone())
+                .effect(self.effect.clone())
+                .children(self.children.clone())
                 .event_handlers(self.event_handlers.clone())
                 .on_sized(move |event: Event<SizedEventData>| {
                     measured.set_if_modified(Some(event.visible_area.size));
@@ -386,11 +379,46 @@ impl Component for SvgViewer {
                     let color = event.text_style.color.as_color().unwrap_or(Color::BLACK);
                     inherited_color.set_if_modified(Some(color));
                 })
-                .center()
-                .maybe(self.show_loader, |loading| {
-                    loading.child(CircularLoader::new())
-                })
-                .into_element(),
+                .into_element()
+        };
+
+        match asset {
+            Asset::Cached(asset) => {
+                let handle = asset.downcast_ref::<ImageHandle>().unwrap().clone();
+                if self.keep_previous {
+                    *last.borrow_mut() = Some(handle.clone());
+                }
+                picture(handle)
+            }
+            Asset::Error(err) => match &self.error_renderer {
+                Some(renderer) => renderer.call(err),
+                None => err.into(),
+            },
+            Asset::Pending | Asset::Loading => {
+                let previous = if self.keep_previous {
+                    last.borrow().clone()
+                } else {
+                    None
+                };
+                match previous {
+                    Some(handle) => picture(handle),
+                    None => rect()
+                        .layout(layout.clone())
+                        .event_handlers(self.event_handlers.clone())
+                        .on_sized(move |event: Event<SizedEventData>| {
+                            measured.set_if_modified(Some(event.visible_area.size));
+                        })
+                        .on_styled(move |event: Event<StyledEventData>| {
+                            let color = event.text_style.color.as_color().unwrap_or(Color::BLACK);
+                            inherited_color.set_if_modified(Some(color));
+                        })
+                        .center()
+                        .maybe(self.show_loader, |loading| {
+                            loading.child(CircularLoader::new())
+                        })
+                        .into_element(),
+                }
+            }
         }
     }
 

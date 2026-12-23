@@ -34,14 +34,24 @@ One popup of the host at the overlay band, centred on the focused window's outpu
 - Picture frame: 120 px tall at the window's aspect, at most 320 wide and at most the wrap width less 16; 16:9 for a window with no size (`:241-252`).
 - Card: `max(124, picture width + 16)` by `picture height + 44`; 8 px padding, a 24 px header, 4 px between header and picture (`:253-258,593-600`).
 - Cards go in order into rows that wrap at the wrap width; rows are centred on each other, 4 px apart; the strip is the widest row and the rows plus 8 px on every side (`:259-300,531-532`).
+- So the strip's width is what the windows' shapes make it: three 16:9 windows (or windows that report no size) are three 213 px pictures,
+  229 px cards and a 711 px strip at 1920 px; three windows of 1000 x 640 are 188 px pictures and a 636 px strip.
 
 ## Look
 
 - Strip: `DeskPaint::Overlay` fill, radius 20, a 1 px inner outline, a 1 px black stroke outside it, three shadow layers and a backdrop blur on a GPU renderer; flat, opaque and without shadow or blur on the software one (`:523-542`). The host draws these as node effects (`PopupChrome::overlay`, `bingux_shell_host::embed::chrome_look`).
+- The strip's shadow is the popup shadow, the same `PopupShadow.qml` layers as every card with the same node conversion
+  (`token_shadow`); the QML gives the strip no shadow of its own, so none is set per surface.
 - Selection plate: `DeskPaint::Hover`, radius 12, opacity 0 to 1 over 80 ms out cubic, only while the strip is shown and motion is on (`:570-592`). The QML passes a `selectedColor` that never draws; the port does not either.
 - Header: the application's 24 px icon, 8 px gap, the window's title (or the application's name) in 14 px text, cut with an ellipsis (`:597-627`).
 - Picture frame: radius 5 on `DeskPaint::Background`, with a `view` node of the window over it, cropped to the window's size and clipped to the frame's corners (`:629-654`). The application's icon at 36 px and 30 % opacity stands in only when the window reports no size.
 - Fade: the strip is whole at once and fades out over 100 ms out cubic; instant under reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's `reduced-motion`, or a renderer with no program effects) (`:102-117`).
+
+## Panels
+
+When the strip is shown the plugin emits `bingux.panel.opened` with `switcher`, and `bingux.panel.closed` when the session ends
+(`shell.qml:256-257` closed every other panel and the dock's menus when the strip showed). It closes the strip, as Escape does,
+when another plugin's panel opens (`bingux_shell_host::panels::listen`; `design/shell.md`, "Decisions").
 
 ## Differences from the QML that remain
 
@@ -58,14 +68,19 @@ One popup of the host at the overlay band, centred on the focused window's outpu
 The sound badge and the notification count on a card's icon are the QML's (`AppIcon.qml:29-34`, `MediaMatch.js`), from
 `shell/plugins/switcher/src/badges.rs`:
 
-- Sound: the plugin runs `bingux-audio-meter` (`BINGUX_AUDIO_METER` names another program), which prints one JSON array of the
-  playing streams per line, and starts it again three seconds after it ends. A stream belongs to the application it names by
-  `application.id`, else by the program that plays it, else by its name.
-- Notifications: the count of the entries in the notification history (`$XDG_STATE_HOME/bingux/notifications/history.json`, read
-  again when the file changes) that name the application by desktop entry, or, with none, by exactly its name.
+- Sound: the lists of `bingux-audio-meter` (`BINGUX_AUDIO_METER` names another program), which prints one JSON array of the
+  playing streams per line. One meter serves the session: the dock reads the same lists, and whichever of the two plugins starts
+  first runs the meter and tells the other (`design/shell.md`, "The audio meter"; `bingux_shell_host::sound`). With the dock
+  turned off the switcher runs it. A stream belongs to the application it names by `application.id`, else by the program that
+  plays it, else by its name.
+- Notifications: the sum of `unread` of every sender in the notifications plugin's answer (`bingux.notifications.apps`, asked for
+  when the switcher starts and again on each `bingux.notifications.changed`; `design/shell.md`, "Notifications") that names the
+  application by desktop entry, or, with none, by exactly its name. The plugin owns the history: this one never reads
+  `history.json`, and with no notifications plugin the cards show no count.
 - An application is known by its window's application id, its entry's id and its entry's `StartupWMClass`.
 
-The dock needs the same two answers; it should take them from here rather than run a second meter.
+The dock shows the same two answers on its tiles, from the same two sources: the shared meter for the sound and the notifications
+plugin's export for the counts (`bingux_shell_host::notifications::follow` is the reader's half of that exchange).
 
 ## Chords
 

@@ -45,6 +45,14 @@ def test_the_host_is_visible_only_through_usr_etc_and_the_named_read_only_paths(
     assert writable == {f"/var/tmp/bingux-desktop-x/{name}" for name in ("run", "tmp", "logs", "home")}
 
 
+def test_a_read_only_path_under_var_is_mounted_over_the_empty_var():
+    argv = bwrap_argv(spec(read_only=(Path("/srv/checkout"), Path("/var/cache/fontconfig"))))
+    assert ("/var",) in pairs(argv, "--tmpfs")
+    var = argv.index("/var")
+    cache = argv.index("/var/cache/fontconfig")
+    assert argv[cache - 1] == "--ro-bind" and cache > var, "the cache is mounted after the tmpfs that would hide it"
+
+
 def test_no_host_autostart_entry_is_visible():
     argv = bwrap_argv(spec())
     assert ("/etc/xdg",) in pairs(argv, "--tmpfs")

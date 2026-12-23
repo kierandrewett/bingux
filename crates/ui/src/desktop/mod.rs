@@ -27,11 +27,15 @@
 //! [`Tokens::flat_desktop`]: crate::theme::Tokens::flat_desktop
 //! [`Tokens::desktop`]: crate::theme::Tokens::desktop
 
+mod accent;
 mod bar;
 mod capped_scroll;
+mod cards;
 mod control;
 mod count;
 mod dialog;
+mod dock;
+mod folder;
 mod graph;
 mod icon_burst;
 mod label;
@@ -40,6 +44,7 @@ mod media_card;
 pub(crate) mod menu;
 mod notification;
 mod notification_history;
+mod notification_list;
 mod osd;
 mod popup;
 mod rich_text;
@@ -48,6 +53,7 @@ mod scope;
 mod search_input;
 mod search_preview;
 mod search_row;
+mod session;
 mod slider;
 mod spinner;
 mod state_message;
@@ -63,16 +69,29 @@ mod tooltip;
 #[cfg(all(test, feature = "testing"))]
 mod tests;
 
+pub use accent::{IconAccent, icon_accent, prefetch_icon_accent};
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
 pub use capped_scroll::{CappedScroll, capped_scroll};
+pub use cards::{
+    MEDIA_HEIGHT, MENU_CARD_WIDTH, MediaAction, MediaCard, MediaView, media_card, time_label,
+};
 pub use control::{
     ButtonTone, ControlState, DeskButton, control_surface, control_switch, desk_button,
     segment_rail, state_fill,
 };
 pub use count::{AnimatedCount, animated_count};
 pub use dialog::{DIALOG_WIDTH, DeskDialog, DeskDialogRow, desk_dialog, desk_dialog_row};
+pub use dock::{
+    AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, Indicators, LoadingPill, Mini,
+    Plate, Tile, dock_strip, filled_dock_strip,
+};
+pub use folder::{
+    COLUMNS as FOLDER_COLUMNS, CardCell, CardGeometry, CardIcon, CardPage, CardRect, CellPlate,
+    FolderCardView, FolderChrome, OptionsTarget, PAGE_SIZE as FOLDER_PAGE_SIZE,
+    RADIUS as FOLDER_RADIUS, Rename, folder_card,
+};
 pub use graph::{
     GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
     metric_graph, rate_maximum,
@@ -88,10 +107,13 @@ pub use menu::{
 };
 pub use notification::{
     CARD_WIDTH, CardAction, CardData, CardFill, DISMISS_DISTANCE, GroupToggle, NotificationCard,
-    Swipe, notification_card,
+    Swipe, menu_card_height, notification_card,
 };
 pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
-pub use osd::{OsdCard, OsdReading, osd_card};
+pub use notification_list::{
+    NOTIFICATION_LIST_MAX, NotificationList, notification_list, notification_list_height,
+};
+pub use osd::{OsdCard, OsdIdle, OsdReading, osd_card, osd_idle};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
 pub use row::{ControlRow, ListSection, RowShape, control_row, list_section};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
@@ -103,6 +125,15 @@ pub use search_preview::{
 };
 pub use search_row::{
     CARD_INSET, EDGE_INSET, PREVIEW_RESERVE, RowIcon, RowKind, RowPreview, SearchRow, search_row,
+};
+pub use session::{
+    AVATAR_SIZE, BarView, CLOCK_TIME, CardView, ClockFace, FIELD_HEIGHT, FIELD_WIDTH,
+    FieldBackdrop, FieldText, FieldView, LayoutChoice, LayoutView, SESSION_CARD_WIDTH, ScreenView,
+    SessionAvatar, SessionBackground, SessionBar, SessionCard, SessionClock, SessionField,
+    SessionLayoutPill, SessionLink, SessionOsd, SessionScreen, SessionScrim, initials,
+    monogram_colours, monogram_hue, pulse_opacity, session_avatar, session_background, session_bar,
+    session_card, session_clock, session_field, session_layout_pill, session_link, session_osd,
+    session_screen, session_scrim, shake_offset,
 };
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use spinner::{DeskSpinner, desk_spinner};

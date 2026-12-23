@@ -22,21 +22,21 @@ disk and account values are placeholders.
 The installer goes through these pages in order. Use **Back** to change an
 earlier answer before the install starts.
 
-| Page | What you choose |
-| --- | --- |
-| Welcome | The language for the installer and the installed system, or **Try Bingux** to use the live desktop without touching a disk. |
-| Keyboard | The keyboard layout. |
-| Network | Whether the machine is online. |
-| Timezone | The timezone for the clock. |
-| Disk | The disk, and how to use it. |
-| Partitions | Manual partitioning only: keep, format or create each partition. |
-| Storage | Root file system, swap and encryption. |
-| Account | Your account, an optional root password and automatic login. |
-| Hostname | The machine name. |
-| Summary | Every choice, and the confirm toggle for the erase. |
-| Progress | The install phases as they run. |
-| Error | Why an install stopped, with the log. |
-| Finished | **Keep trying Bingux** or **Restart**. |
+| Page       | What you choose                                                                                                             |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Welcome    | The language for the installer and the installed system, or **Try Bingux** to use the live desktop without touching a disk. |
+| Keyboard   | The keyboard layout.                                                                                                        |
+| Network    | Whether the machine is online.                                                                                              |
+| Timezone   | The timezone for the clock.                                                                                                 |
+| Disk       | The disk, and how to use it.                                                                                                |
+| Partitions | Manual partitioning only: keep, format or create each partition.                                                            |
+| Storage    | Root file system, swap and encryption.                                                                                      |
+| Account    | Your account, an optional root password and automatic login.                                                                |
+| Hostname   | The machine name.                                                                                                           |
+| Summary    | Every choice, and the confirm toggle for the erase.                                                                         |
+| Progress   | The install phases as they run.                                                                                             |
+| Error      | Why an install stopped, with the log.                                                                                       |
+| Finished   | **Keep trying Bingux** or **Restart**.                                                                                      |
 
 ### Welcome
 
@@ -78,7 +78,7 @@ Under **How to use the disk** there are three choices:
   page warns that everything on the disk will be erased.
 - **Use free space** and **Install alongside another system** keep the existing
   partitions. When the installer on this computer does not offer them, the row says
-  *Not available on this computer* and cannot be selected. See [dual boot](#dual-boot).
+  _Not available on this computer_ and cannot be selected. See [dual boot](#dual-boot).
 - **Partition by hand** lists the disk's partitions and sets what happens to
   each one. It needs a GPT disk. See [Partitions](#partitions).
 
@@ -115,11 +115,11 @@ role, and no partition used twice. A mounted partition cannot be formatted.
 
 **Swap.** One of these choices:
 
-| Choice | Effect |
-| --- | --- |
-| No swap | No swap space. |
-| zram | Compressed swap in RAM, with no disk writes. |
-| Swap file | A file `/swapfile` on the root file system. |
+| Choice         | Effect                                                                   |
+| -------------- | ------------------------------------------------------------------------ |
+| No swap        | No swap space.                                                           |
+| zram           | Compressed swap in RAM, with no disk writes.                             |
+| Swap file      | A file `/swapfile` on the root file system.                              |
 | Swap partition | A separate partition. With encryption it uses a random key on each boot. |
 
 In manual mode the swap partition comes from the Partitions list. A swap row
@@ -219,10 +219,10 @@ that uses `manual` partitioning. Test that on a disk you can afford to lose.
 
 ## Firmware
 
-| Firmware | Erase | Encryption | Notes |
-| --- | --- | --- | --- |
-| UEFI | yes | yes (LUKS2) | systemd-boot. The recommended path. |
-| BIOS | yes | yes (LUKS2) | GRUB, with an unencrypted `ext4` `/boot`. Tested in QEMU only. |
+| Firmware | Erase | Encryption  | Notes                                                          |
+| -------- | ----- | ----------- | -------------------------------------------------------------- |
+| UEFI     | yes   | yes (LUKS2) | systemd-boot. The recommended path.                            |
+| BIOS     | yes   | yes (LUKS2) | GRUB, with an unencrypted `ext4` `/boot`. Tested in QEMU only. |
 
 Secure Boot and TPM-based unlocking are not tested, so this page makes no claim
 about them.
@@ -234,25 +234,23 @@ from a terminal, which is how the automated tests drive the installer:
 
 ```json
 {
-  "version": 2,
-  "disk": "/dev/vda",
-  "confirm_erase": "/dev/vda",
-  "storage": {"mode": "erase"},
-  "firmware": "auto",
-  "filesystem": "btrfs",
-  "encryption": {"enabled": true, "passphrase": "correct horse battery"},
-  "swap": "zram",
-  "other_os": "refuse",
-  "hostname": "bingux-box",
-  "timezone": "Europe/London",
-  "locale": "en_GB.UTF-8",
-  "keymap": "uk",
-  "ntp": true,
-  "root_password": null,
-  "autologin": null,
-  "users": [
-    {"name": "kieran", "password": "correct horse", "admin": true, "full_name": "Kieran"}
-  ]
+    "version": 2,
+    "disk": "/dev/vda",
+    "confirm_erase": "/dev/vda",
+    "storage": { "mode": "erase" },
+    "firmware": "auto",
+    "filesystem": "btrfs",
+    "encryption": { "enabled": true, "passphrase": "correct horse battery" },
+    "swap": "zram",
+    "other_os": "refuse",
+    "hostname": "bingux-box",
+    "timezone": "Europe/London",
+    "locale": "en_GB.UTF-8",
+    "keymap": "uk",
+    "ntp": true,
+    "root_password": null,
+    "autologin": null,
+    "users": [{ "name": "kieran", "password": "correct horse", "admin": true, "full_name": "Kieran" }]
 }
 ```
 

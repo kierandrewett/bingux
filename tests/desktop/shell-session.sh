@@ -45,7 +45,7 @@ mkdir -p "$BINGUX_TEST_ARTIFACTS"
 
 cd "$repo/tests/desktop"
 status=0
-python3 -m pytest ${BINGUX_SHELL_TESTS:-session/test_host_hello.py session/test_wallpaper.py session/test_osd.py session/test_notifications.py session/test_switcher.py session/test_window_tools.py session/test_appearance.py session/test_teardown.py session/test_top_bar.py session/test_shared_nodes.py session/test_search.py session/test_first_roots.py session/test_control_centre.py} --renderer "$renderer" --require-desktop "$@" || status=$?
+python3 -m pytest ${BINGUX_SHELL_TESTS:-session/test_host_hello.py session/test_wallpaper.py session/test_osd.py session/test_notifications.py session/test_switcher.py session/test_dock.py session/test_sound.py session/test_window_tools.py session/test_window_frames.py session/test_appearance.py session/test_teardown.py session/test_top_bar.py session/test_shared_nodes.py session/test_search.py session/test_first_roots.py session/test_tooltip_edges.py session/test_control_centre.py} --renderer "$renderer" --require-desktop "$@" || status=$?
 # The turn budget (design/shell.md, "Native plugins"). CPU time inflates on a busy machine, so the verdict counts only when
 # BINGUX_BUDGET_GATE=1, which is for an idle one (docs/desktop-testing.md, "The turn budget"); otherwise the counts are a report.
 if [ "${BINGUX_BUDGET_GATE:-0}" = 1 ]; then
