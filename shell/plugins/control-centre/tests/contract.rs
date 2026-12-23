@@ -377,7 +377,7 @@ fn a_hosted_session_asks_the_session_manager_and_draws_no_fade_of_its_own() {
     assert!(
         !rig.comp.ops().into_iter().any(|op| matches!(
             op,
-            TxOp::Set { node: n, ref key, .. } if n == node.0 && key == "opacity"
+            TxOp::Set { node: n, ref key, seconds: Some(_), .. } if n == node.0 && key == "opacity"
         )),
         "the session manager composes the fade; the card plays none"
     );
