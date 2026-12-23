@@ -24,6 +24,7 @@
 //! Once, at the first start of a session whose `bingux.toml` has no `layout_version` of 1 or no `control_layout`, the plugin
 //! writes the layout the session runs with into it ([`import`]); `controls::layout-snapshot` answers that layout as JSON.
 
+pub mod bsm;
 pub mod events;
 pub mod import;
 pub mod layout;
