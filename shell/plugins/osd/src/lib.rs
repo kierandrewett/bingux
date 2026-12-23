@@ -3,13 +3,14 @@
 //! ```kdl
 //! osd {
 //!     path "/path/to/libbingux_shell_osd.so"
-//!     dock-clearance 104   // logical pixels from the bottom edge to the top of the dock, default 104
 //! }
 //! ```
 //!
-//! The card is 360 by 100 logical pixels, centred along the bottom of each output, `dock-clearance` plus 16 pixels up (the
-//! QML put it 16 pixels over the dock: the dock's surface, its padding and the dock's own padding make 104 with the default
-//! 72 pixel icons). It is a tight `overlay` buffer node that takes no input and never the keyboard, so a click goes through
+//! The block takes no other key. The card is 360 by 100 logical pixels, centred along the bottom of each output, 16 pixels over
+//! the dock: it keeps the room the dock's top edge leaves under it plus the dock's padding of 8, which the dock publishes
+//! (`bingux_shell_host::dock_edge`) and the card follows as the dock's icons grow and shrink, so 120 pixels up with the default
+//! dock, and as the QML did (`dockTopFromBottom + dockPadding`) while no dock reports. It is a tight `overlay` buffer node that
+//! takes no input and never the keyboard, so a click goes through
 //! it to the window below. Its look (corners of 24, the two 1 px outlines) is node effects; the picture is [`OsdCard`].
 //!
 //! Environment, read once as the QML shell reads it: `BINGUX_REDUCED_MOTION=1` plays every motion in no time. The
@@ -36,10 +37,14 @@ pub mod service;
 pub mod state;
 pub mod surface;
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
-use bingux_shell_host::{Anchor, Attach, Band, Content, Margin, Shell, Size, SurfaceSpec};
+use bingux_shell_host::dock_edge::{self, Edge};
+use bingux_shell_host::{
+    Anchor, Attach, Band, Content, Handle, Margin, Shell, Size, SurfaceId, SurfaceSpec,
+};
 use bingux_ui::desktop::OsdReading;
 use bingux_ui::style::{Desk, Dim};
 use gnoblin::{Gnoblin, LogLevel};
@@ -48,23 +53,21 @@ use crate::state::{Record, Targets};
 use crate::surface::{Hub, OsdContent};
 
 /// The gap between the card and what is under it, `Theme.gap * 2`.
-const ABOVE_DOCK: u32 = 16;
+const ABOVE_DOCK: f64 = 16.0;
 
-/// The distance from the bottom edge to the top of the dock when the config says nothing: the dock's surface of 88 pixels,
-/// plus its padding of 8 and the 8 pixels the QML adds (`dockTopFromBottom + dockPadding`).
-pub const DOCK_CLEARANCE: u32 = 104;
-
-/// What the config block says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Config {
-    /// Logical pixels from the bottom edge to the top of the dock.
-    pub dock_clearance: u32,
+/// Where the card stands over the dock: the room the dock's edge leaves under it, and the surface once it is on a shell.
+struct Placement {
+    /// What the dock's edge says (`bingux_shell_host::dock_edge`), as a card keeps clear of it.
+    inset: Cell<f64>,
+    surface: RefCell<Option<(Handle, SurfaceId)>>,
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            dock_clearance: DOCK_CLEARANCE,
+impl Placement {
+    /// The card's bottom margin: the dock's room and the gap over it.
+    fn margin(&self) -> Margin {
+        Margin {
+            bottom: (self.inset.get() + ABOVE_DOCK).round().max(0.0) as u32,
+            ..Margin::default()
         }
     }
 }
@@ -73,15 +76,36 @@ impl Default for Config {
 #[derive(Clone)]
 pub struct Osd {
     hub: Rc<Hub>,
-    config: Config,
+    placement: Rc<Placement>,
+}
+
+impl Default for Osd {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Osd {
-    /// An OSD with nothing to show.
-    pub fn new(config: Config) -> Self {
+    /// An OSD with nothing to show, over a dock that has not reported ([`Edge::absent`]).
+    pub fn new() -> Self {
         Self {
             hub: Hub::new(),
-            config,
+            placement: Rc::new(Placement {
+                inset: Cell::new(Edge::absent().card_inset()),
+                surface: RefCell::new(None),
+            }),
+        }
+    }
+
+    /// The card stands over the dock's edge `edge` says (`dockSafeInset: dock.dockTopFromBottom + Theme.dockPadding`): it moves
+    /// with the dock's icons and goes to where the QML put it for a dock that is gone.
+    pub fn follow_dock(&self, edge: &Edge) {
+        let inset = edge.card_inset();
+        if self.placement.inset.replace(inset) == inset {
+            return;
+        }
+        if let Some((handle, surface)) = self.placement.surface.borrow().as_ref() {
+            handle.set_surface(*surface, None, Some(self.placement.margin()));
         }
     }
 
@@ -96,10 +120,7 @@ impl Osd {
                 height: Desk::OSD_HEIGHT.round() as u32,
             },
         );
-        spec.margin = Margin {
-            bottom: self.config.dock_clearance + ABOVE_DOCK,
-            ..Margin::default()
-        };
+        spec.margin = self.placement.margin();
         spec.input = false;
         // Centred in the desktop area a sidebar leaves (`OsdSurface.qml:22-25`).
         spec.inset = true;
@@ -109,12 +130,13 @@ impl Osd {
     /// Puts the card on `shell`.
     pub fn install<S: bingux_shell_host::Stage>(&self, shell: &mut Shell<S>) {
         let hub = Rc::clone(&self.hub);
-        shell.add_surface(
+        let surface = shell.add_surface(
             self.spec(),
             Box::new(move |attach: &Attach| -> Box<dyn Content> {
                 Box::new(OsdContent::new(Rc::clone(&hub), attach))
             }),
         );
+        *self.placement.surface.borrow_mut() = Some((shell.handle(), surface));
     }
 
     /// Shows `reading` on the outputs `targets` names, from `now`.
@@ -163,30 +185,17 @@ fn export_show(g: &Gnoblin, osd: Osd) -> gnoblin::Result<()> {
     Ok(())
 }
 
-/// A config setting that is a whole number.
-fn whole(block: &gnoblin::config::Block, name: &str, default: u32) -> u32 {
-    block
-        .get(name)
-        .ok()
-        .flatten()
-        .and_then(|node| node.int().ok())
-        .and_then(|number| u32::try_from(number).ok())
-        .unwrap_or(default)
-}
-
-/// The plugin: installs the card, follows the audio service and runs the shell until the compositor stops the plugin.
+/// The plugin: installs the card, follows the audio service and the dock's edge, and runs the shell until the compositor stops
+/// the plugin.
 ///
 /// # Errors
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
-    let block = g.config()?;
-    let config = Config {
-        dock_clearance: whole(&block, "dock-clearance", DOCK_CLEARANCE),
-    };
-    let osd = Osd::new(config);
+    let osd = Osd::new();
     let producer = osd.clone();
     let osd_for_export = osd.clone();
+    let placed = osd.clone();
     let host = g.host().clone();
     let followed = g.clone();
     bingux_shell_host::start(g, move |shell| {
@@ -202,6 +211,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         producer.show(0, Targets::All, reading, Instant::now());
     });
     export_show(g, osd_for_export)?;
+    dock_edge::follow(&host, "osd", move |edge| placed.follow_dock(&edge));
     match service::start(g, publish) {
         // The feed lives as long as the plugin: the listeners end with it.
         Ok(feed) => std::mem::forget(feed),

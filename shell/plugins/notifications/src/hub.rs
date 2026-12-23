@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::dock_edge::Edge;
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::{
     Border, Caps, Content, Curve, Handle, Hooks, Look, Motion, PopupId, PopupSpec, Rect, Rgba,
@@ -146,6 +147,8 @@ struct Core {
     clearing_until: Option<Instant>,
     /// What [`Hub::senders`] answered when the senders last heard of a change.
     senders_told: String,
+    /// What the dock keeps clear under the history, from the dock's edge.
+    dock: f64,
     me: std::rc::Weak<Hub>,
 }
 
@@ -232,6 +235,7 @@ impl Hub {
                 clip: None,
                 clearing_until: None,
                 senders_told: crate::senders::answer(&[], &|_| false),
+                dock: Edge::absent().popup_inset(),
                 me: me.clone(),
             }),
         })
@@ -1111,10 +1115,21 @@ impl Hub {
         let Some(out) = core.backend.output() else {
             return 0.0;
         };
-        // The dock reserves `dockHeight + 2 * dockPadding` at the bottom (`Theme.dockExclusiveHeight`).
-        let dock = 104.0;
-        let list = (out.height * 0.8 - 40.0).min(out.height - dock - 8.0 - TOP - 40.0);
+        let list = (out.height * 0.8 - 40.0).min(out.height - core.dock - 8.0 - TOP - 40.0);
         list.max(0.0) as f32
+    }
+
+    /// The tallest the history's list grows now, as the card scrolls past it.
+    pub fn history_limit(&self) -> f32 {
+        Self::history_max_list(&self.core.borrow())
+    }
+
+    /// The dock's edge changed (`bingux_shell_host::dock_edge`): the history keeps clear of what it says, also while it is open.
+    pub fn follow_dock(&self, edge: &Edge) {
+        let inset = edge.popup_inset();
+        if std::mem::replace(&mut self.core.borrow_mut().dock, inset) != inset {
+            self.refresh_history();
+        }
     }
 
     fn history_view(core: &Core) -> HistoryView {

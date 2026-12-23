@@ -202,7 +202,7 @@ def start(request, plugin_stack, artifact_root, library):
             renderer=request.config.getoption("--renderer"),
             plugins=(
                 *((backdrop.plugin(plugin_stack),) if wallpaper else ()),
-                native_plugin("search", library, bar_height=BAR, dock_clearance=DOCK),
+                native_plugin("search", library, bar_height=BAR),
             ),
         )
         label = f"search-{request.node.name}{name}"

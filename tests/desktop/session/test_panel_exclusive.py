@@ -54,7 +54,7 @@ def start(request, plugin_stack, artifact_root, libraries):
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(
-                native_plugin("search", libraries["search"], bar_height=BAR, dock_clearance=DOCK),
+                native_plugin("search", libraries["search"], bar_height=BAR),
                 native_plugin("switcher", libraries["switcher"]),
                 native_plugin("window-tools", libraries["window-tools"]),
                 native_plugin("wallpaper", libraries["wallpaper"]),

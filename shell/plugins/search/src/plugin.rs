@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use bingux_shell_host::dock_edge::{self, Edge};
 use bingux_shell_host::panels;
 use bingux_shell_host::{Content, Handle, LateWaker, Nid, OutputInfo, Shell, Stage};
 use gnoblin::config::Block;
@@ -139,6 +140,13 @@ impl Search {
     pub fn other_opened(&self) {
         self.close();
     }
+
+    /// The dock's edge changed: the card keeps clear of it from its next opening.
+    pub fn dock_changed(&self, edge: &Edge) {
+        if let Ok(mut core) = self.core.try_borrow_mut() {
+            core.follow_dock(edge);
+        }
+    }
 }
 
 fn text(args: &[Val], at: usize) -> Option<&str> {
@@ -159,7 +167,6 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let block = g.config()?;
     let mut config = Config {
         bar_height: f64::from(whole(&block, "bar-height", 32)),
-        dock_clearance: f64::from(whole(&block, "dock-clearance", 104)),
         ..Config::default()
     };
     if let Ok(loaded) = bingux_config::load() {
@@ -221,6 +228,11 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     };
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&search)));
     wire(g)?;
+    dock_edge::follow(g.host(), "search", move |edge| {
+        if let Some(search) = active() {
+            search.dock_changed(&edge);
+        }
+    });
     install_tap(g, early);
     Ok(())
 }

@@ -17,7 +17,8 @@ Differences from the QML shell that remain, each with its reason:
 
 * The card is a buffer node of its own size, not a window of the whole output: the shell does not need a transparent output-sized
   buffer to place a card, so no frame carries one.
-* The dock and sidebar are not plugins yet, so the card sits at the default 120 px from the bottom edge whatever the dock does.
+* With no dock in the session the card sits at the default 120 px from the bottom edge; `test_dock_edge.py` runs it over a dock
+  whose edge moves.
 * The outlines are node effects drawn by the compositor, so their anti-aliasing differs from Qt's by a few levels at the corners.
 * The card has no backdrop blur, as in the QML.
 * The card's chrome (the fill, the outlines) is the shell's one palette in every colour scheme, as the QML's is, and the accent
@@ -466,16 +467,18 @@ def test_reduced_motion_shows_the_card_whole_at_once(start):
     assert changed_box(first, second) is None, "no fade or scale in progress"
 
 
-def test_a_reload_of_the_plugin_leaves_one_working_osd_with_the_new_setting(start):
-    """A native plugin has no process to kill: its restart is a reload. Changing its block in `config.kdl` and reloading the
-    configuration starts a new generation; the old one retires and takes its nodes, so exactly one card shows, and where the new
-    setting puts it."""
+def test_a_reload_of_the_plugin_leaves_one_working_osd_in_the_same_place(start, osd_binary):
+    """A native plugin has no process to kill: its restart is a reload. Pointing its block in `config.kdl` at another copy of the
+    library and reloading the configuration starts a new generation; the old one retires and takes its nodes, so exactly one
+    card shows, where the first one was."""
     session = start()
     blank = session.settled().pixels.copy()
     _, before = card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
     assert before is not None
     config = session.root / "home" / ".config" / "gnoblin" / "config.kdl"
-    config.write_text(config.read_text().replace("osd {", "osd {\n    dock-clearance 304", 1))
+    copy = session.root / "libbingux_shell_osd_copy.so"
+    shutil.copy(osd_binary, copy)
+    config.write_text(config.read_text().replace(str(osd_binary), str(copy), 1))
     session.gnoblinctl("config", "reload")
     # The new generation exports `osd::show` again once its `main` has run.
     session.wait_until(
@@ -494,10 +497,10 @@ def test_a_reload_of_the_plugin_leaves_one_working_osd_with_the_new_setting(star
     blank = session.settled().pixels.copy()
     _, after = card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
     assert after is not None
-    assert before[3] - after[3] in range(190, 210), (
+    assert after[1] == before[1] and after[3] == before[3], (
         before,
         after,
-        "the card sits 200 px higher with the new clearance",
+        "the card is where the first generation put it",
     )
     assert after[3] - after[1] == before[3] - before[1], (
         before,

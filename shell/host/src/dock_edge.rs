@@ -1,0 +1,246 @@
+//! Where the dock's top edge is, for the plugins that keep clear of it.
+//!
+//! The QML shell read one number off the dock, `Dock.qml:446`: `dockTopFromBottom`, the distance from the bottom of the output
+//! to the top of the dock's surface. The OSD and the workspace label sat above it (`dockTopFromBottom + dockPadding`), the control
+//! centre, the notification centre and search kept to `max(Theme.dockExclusiveHeight, dockTopFromBottom)` (search to 0 while the
+//! dock was hidden, `shell.qml:211`). A plugin that guessed the number from a setting did not move when the dock's icons grew, or
+//! when the dock was turned off, so the dock publishes the number it measures and the others follow it, as the QML's bindings did:
+//!
+//! - **Export [`EXPORT`]** takes no arguments and answers the dock's [`Edge`] as one JSON text ([`Edge::encode`]).
+//! - **Event [`CHANGED`]** takes no arguments. The dock emits it after the answer changed, and when it goes (a reload or turning
+//!   the plugin off), so a reader that asks again finds no export and takes the QML's value for a session with no dock report.
+//!
+//! [`Publisher`] is the dock's half and [`follow`] the reader's. Nothing polls: a reader sleeps until the event.
+//!
+//! The value is in logical pixels, so an output's scale does not change it. It names the output the dock is on, and applies to
+//! every output, as the QML's one number did.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gnoblin::{Host, LogLevel, Subscription, Val};
+use serde_json::{Value, json};
+
+/// The export that answers the dock's edge.
+pub const EXPORT: &str = "bingux.dock.edge";
+/// The event the dock emits after the answer changed, and when the dock goes.
+pub const CHANGED: &str = "bingux.dock.edge-changed";
+
+/// `Theme.dockPadding` (`Theme.qml:214`): what the dock's window has above and below its surface, over the QML's `padding - spaceSmall`.
+pub const PADDING: f64 = 8.0;
+/// `Theme.dockExclusiveHeight` (`Theme.qml:215`): the room the default dock reserves, 88 and a padding on each side. The popups that
+/// keep clear of the dock never keep less, and what the QML shows no dock for ([`Edge::absent`]) clears.
+pub const EXCLUSIVE_HEIGHT: f64 = 104.0;
+/// The edge of the default dock (`dockSurface.height` 88 and the 8 under it): what the QML's popups clear before the dock has
+/// reported.
+pub const DEFAULT_TOP: f64 = 96.0;
+
+/// Where the dock's top edge is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edge {
+    /// The output the dock is on (its connector); empty before it has one.
+    pub output: String,
+    /// Logical pixels from the bottom of the output to the top of the dock's surface (`dockTopFromBottom`).
+    pub top: f64,
+    /// Whether the dock is shown (`dock.visible`: its first data is in, and `desktop.dock` is on).
+    pub visible: bool,
+}
+
+impl Edge {
+    /// What a plugin takes when no dock reports: the QML's defaults, which every `dockSafeInset` property of its surfaces had,
+    /// `Theme.dockExclusiveHeight`, in the dock's own terms (a dock of the default size, shown).
+    pub fn absent() -> Self {
+        Self {
+            output: String::new(),
+            top: DEFAULT_TOP,
+            visible: true,
+        }
+    }
+
+    /// The room a card that stands over the dock keeps under it: the OSD and the workspace label
+    /// (`dockTopFromBottom + Theme.dockPadding`, `shell.qml:354-355`), shown or not.
+    pub fn card_inset(&self) -> f64 {
+        self.top + PADDING
+    }
+
+    /// The room a popup keeps under it: the control centre and the notification centre (`shell.qml:565,598`), whose
+    /// `dockSafeInset` is never under `Theme.dockExclusiveHeight`, shown or not.
+    pub fn popup_inset(&self) -> f64 {
+        self.top.max(EXCLUSIVE_HEIGHT)
+    }
+
+    /// The room search keeps under its card (`shell.qml:211`): [`popup_inset`](Self::popup_inset), and none while the dock is
+    /// hidden.
+    pub fn search_inset(&self) -> f64 {
+        if self.visible {
+            self.popup_inset()
+        } else {
+            0.0
+        }
+    }
+
+    /// The answer of [`EXPORT`].
+    pub fn encode(&self) -> String {
+        json!({
+            "version": 1,
+            "output": self.output,
+            "top": self.top,
+            "visible": self.visible,
+        })
+        .to_string()
+    }
+
+    /// The edge a text says, or `None` for a text that is not one.
+    pub fn decode(text: &str) -> Option<Self> {
+        let value: Value = serde_json::from_str(text).ok()?;
+        Some(Self {
+            output: value["output"].as_str()?.to_owned(),
+            top: value["top"].as_f64()?,
+            visible: value["visible"].as_bool()?,
+        })
+    }
+}
+
+/// The dock's half: it answers [`EXPORT`] with the last edge it was given and announces each change. Dropping it gives the export
+/// up and announces that, so a reader falls back to [`Edge::absent`].
+pub struct Publisher {
+    host: Host,
+    latest: Rc<RefCell<Edge>>,
+    export: Option<Subscription>,
+}
+
+impl Publisher {
+    /// Starts answering, with `first`, and announces it.
+    ///
+    /// # Errors
+    ///
+    /// The export was refused (the installed core predates exports).
+    pub fn start(host: &Host, first: Edge) -> gnoblin::Result<Self> {
+        let latest = Rc::new(RefCell::new(first));
+        let answer = Rc::clone(&latest);
+        let export = host.export(EXPORT, move |_| Ok(Val::Text(answer.borrow().encode())))?;
+        let publisher = Self {
+            host: host.clone(),
+            latest,
+            export: Some(export),
+        };
+        publisher.announce();
+        Ok(publisher)
+    }
+
+    /// Tells the readers of `edge`, when it is not what they were last told.
+    pub fn set(&self, edge: Edge) {
+        if *self.latest.borrow() == edge {
+            return;
+        }
+        *self.latest.borrow_mut() = edge;
+        self.announce();
+    }
+
+    /// What the readers were last told.
+    pub fn latest(&self) -> Edge {
+        self.latest.borrow().clone()
+    }
+
+    fn announce(&self) {
+        if let Err(error) = self.host.emit_event(CHANGED, &[]) {
+            self.host.log_at(
+                LogLevel::Warn,
+                &format!("dock: the edge of the dock could not be announced: {error}"),
+            );
+        }
+    }
+}
+
+impl Drop for Publisher {
+    fn drop(&mut self) {
+        if let Some(export) = self.export.take() {
+            let _ = export.unsubscribe();
+        }
+        // After the export is gone, so a reader that asks finds none.
+        let _ = self.host.emit_event(CHANGED, &[]);
+    }
+}
+
+/// The reader's half: calls `answer` with the dock's edge now and after each [`CHANGED`], on the plugin thread. With no dock
+/// reporting (it is not loaded, or has gone) `answer` gets [`Edge::absent`]. `reader` is the plugin's name in the log.
+///
+/// It listens first and asks second. Events are not replayed: a reader that asked first could miss the change the dock announces
+/// in between.
+pub fn follow(host: &Host, reader: &'static str, answer: impl Fn(Edge) + 'static) {
+    let ask = {
+        let host = host.clone();
+        Rc::new(move || {
+            let edge = host
+                .call_export(EXPORT, &[])
+                .ok()
+                .and_then(|text| Edge::decode(&text))
+                .unwrap_or_else(Edge::absent);
+            answer(edge);
+        })
+    };
+    let heard = Rc::clone(&ask);
+    if let Err(error) = host.on_event(CHANGED, move |_| {
+        heard();
+        Ok(())
+    }) {
+        host.log_at(
+            LogLevel::Warn,
+            &format!("{reader}: the dock's edge cannot be followed: {error}"),
+        );
+    }
+    ask();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edge(top: f64, visible: bool) -> Edge {
+        Edge {
+            output: "DP-1".to_owned(),
+            top,
+            visible,
+        }
+    }
+
+    #[test]
+    fn the_answer_round_trips_and_a_stranger_is_refused() {
+        let sent = edge(120.0, true);
+        assert_eq!(Edge::decode(&sent.encode()), Some(sent));
+        assert_eq!(Edge::decode("not json"), None);
+        assert_eq!(Edge::decode(r#"{"top":1}"#), None);
+        assert_eq!(Edge::decode("[]"), None);
+    }
+
+    #[test]
+    fn no_dock_clears_what_the_default_dock_does() {
+        let none = Edge::absent();
+        // `Theme.dockExclusiveHeight` for the popups and search, `dockTopFromBottom + dockPadding` for the cards.
+        assert_eq!(none.popup_inset(), 104.0);
+        assert_eq!(none.search_inset(), 104.0);
+        assert_eq!(none.card_inset(), 104.0);
+    }
+
+    #[test]
+    fn each_consumer_takes_the_number_the_qml_gave_it() {
+        // Icon 80: surface 112 and the gap 8 under it.
+        let big = edge(120.0, true);
+        assert_eq!(big.card_inset(), 128.0);
+        assert_eq!(big.popup_inset(), 120.0);
+        assert_eq!(big.search_inset(), 120.0);
+        // Icon 32: the popups never keep less than the default dock's room, the cards follow the dock down.
+        let small = edge(72.0, true);
+        assert_eq!(small.card_inset(), 80.0);
+        assert_eq!(small.popup_inset(), 104.0);
+        assert_eq!(small.search_inset(), 104.0);
+    }
+
+    #[test]
+    fn a_hidden_dock_frees_search_only() {
+        let hidden = edge(96.0, false);
+        assert_eq!(hidden.search_inset(), 0.0);
+        assert_eq!(hidden.popup_inset(), 104.0);
+        assert_eq!(hidden.card_inset(), 104.0);
+    }
+}

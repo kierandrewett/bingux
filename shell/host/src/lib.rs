@@ -23,6 +23,7 @@ pub mod args;
 pub mod blur;
 pub mod content;
 pub mod curve;
+pub mod dock_edge;
 #[cfg(feature = "embed")]
 pub mod embed;
 #[cfg(feature = "embed")]

@@ -13,8 +13,8 @@ mod support;
 use std::time::Duration;
 
 use bingux_shell_host::Nid;
+use bingux_shell_osd::Osd;
 use bingux_shell_osd::state::Targets;
-use bingux_shell_osd::{Config, Osd};
 use bingux_ui::desktop::OsdReading;
 use bingux_ui::embed::{expect_warm_up, warm_process_caches};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
@@ -44,7 +44,7 @@ fn fading(rig: &Rig, node: Nid) -> Vec<f64> {
 fn a_card_asked_for_before_the_engine_exists_is_shown_for_its_whole_time_once_it_does() {
     expect_warm_up();
     let mut rig = Rig::new(&[(OUTPUT, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
-    let osd = Osd::new(Config::default());
+    let osd = Osd::new();
     osd.install(&mut rig.shell);
     rig.start();
     rig.turn();

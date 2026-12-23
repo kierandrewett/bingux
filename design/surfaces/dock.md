@@ -11,7 +11,8 @@ the Quickshell shell (file and line numbers below are from the last revision tha
 ## What it is, what opens it
 
 - The dock is mapped once, when its first data is in (`startupReady`, `Dock.qml:271-322`: preferences, then 60 ms, or 1.5 s at
-  most). It never hides and has no autohide. `desktop.dock = false` unmaps it (`shell.qml:1372`); the plugin then stays idle.
+  most). It has no autohide. `desktop.dock = false` unmaps it (`shell.qml:1372`) and turning it on maps it again, with no restart: the
+  plugin hides its three surfaces, reserves no room while it is off, and keeps running (the edge below says it is hidden).
 - It is on one output, the one the top bar is on (`shell.qml:1360-1362`): the primary output. Windows of every output are in it.
 - Entry points:
 
@@ -48,6 +49,26 @@ All numbers are logical pixels.
   gap down to the output's edge (the QML's input region reached there: a click on the last pixel row hits a tile). A third
   surface draws nothing and reserves the window's height along the bottom edge.
 - **Enter**: the surface slides up from `(window + tile + 16) / 2` below its place over 360 ms, out cubic, once.
+- **The top edge** (`Dock.qml:446`, `dockTopFromBottom = height - dockSurface.y + margins.bottom`): the distance from the output's bottom
+  to the top of the surface, `surface height + gap under it` (`icon + 40`: 96 for icon 56, 120 for 80, 72 for 32). The dock exports it
+  as `bingux.dock.edge` (no arguments; JSON `{"version":1,"output":CONNECTOR,"top":PX,"visible":BOOL}`) and emits
+  `bingux.dock.edge-changed` whenever the answer changes and when the plugin goes (`bingux_shell_host::dock_edge`; the same pair of
+  an export and an event as `bingux.notifications.apps`, each reader listens first and asks second). `visible` is the QML's
+  `dock.visible`: the first data is in and `desktop.dock` is on. The value is in logical pixels, so the output's scale does not change
+  it, and it applies to every output, as the QML's one number did. It is the settled edge: the QML's value moved with the 360 ms slide-in
+  (`verticalCenterOffset`), which no card placed in the first moments of a session can show. A session with no dock report gives the
+  readers the QML's defaults (`Edge::absent`: 96, shown, which is the 104 every `dockSafeInset` property of the QML started with).
+  What each reader keeps clear of:
+
+    | Reader                                             | Room it keeps under it                          | QML                                  |
+    | -------------------------------------------------- | ----------------------------------------------- | ------------------------------------ |
+    | OSD card (16 over it)                              | `top + 8` (`dockTopFromBottom + dockPadding`)   | `shell.qml:354`, `OsdSurface.qml:60` |
+    | Control centre, notification centre (history list) | `max(104, top)`                                 | `shell.qml:565,598`                  |
+    | Search                                             | `max(104, top)` while the dock is shown, else 0 | `shell.qml:211`                      |
+
+    The workspace label stands over it as the OSD does (`shell.qml:355`). The sidebar does not read it: the QML's sidebar kept a constant
+    `Theme.dockExclusiveHeight` while `desktop.dock` is on (`TerminalSidebar.qml:241`, `SidebarPanelWidget.qml:38`), and so does the
+    plugin (`DOCK_CLEARANCE`, `bingux_shell_host::dock_edge::EXCLUSIVE_HEIGHT`). The plugins' `dock-clearance` settings are gone.
 
 ## Tiles
 

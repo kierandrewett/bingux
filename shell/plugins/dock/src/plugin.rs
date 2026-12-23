@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::popups::{MenuAction, Menus};
+use bingux_shell_host::dock_edge::{Edge as DockEdge, Publisher};
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::panels;
 use bingux_shell_host::ready::Ready;
@@ -121,6 +122,10 @@ struct Surfaces {
     applied: Applied,
     /// Whether the pill's node is shown.
     shown: bool,
+    /// Whether the three surfaces are shown at all: `desktop.dock` is on (the QML's `visible: startupReady && dockEnabled`).
+    enabled: bool,
+    /// Whether the zone reserves its room (as its size says), as last told to the host.
+    reserved: bool,
 }
 
 /// The plugin.
@@ -152,6 +157,8 @@ pub struct Plugin {
     /// When the model last ran: the next frame of a motion is 16 ms after it.
     last_turn: Cell<Instant>,
     ready: Option<Ready>,
+    /// The dock's top edge as the other plugins read it (`bingux_shell_host::dock_edge`), once the plugin runs.
+    edge: RefCell<Option<Publisher>>,
 }
 
 thread_local! {
@@ -234,6 +241,8 @@ impl Plugin {
                 handle: None,
                 node: None,
                 applied: Applied::default(),
+                enabled: true,
+                reserved: true,
                 shown: false,
             }),
             menus: RefCell::new(None),
@@ -248,6 +257,7 @@ impl Plugin {
             started: Cell::new(false),
             last_turn: Cell::new(Instant::now()),
             ready,
+            edge: RefCell::new(None),
         })
     }
 
@@ -768,6 +778,7 @@ impl Plugin {
             state.set(strip);
         }
         self.sync_surfaces(now);
+        self.publish_edge();
         lap("surfaces");
         self.sync_folder(now);
         lap("folder");
@@ -888,13 +899,14 @@ impl Plugin {
     /// Puts the three surfaces where the model says: the dock as wide as its tiles, the gap under it, the zone as high as the
     /// window the QML's layer was.
     fn sync_surfaces(&self, now: Instant) {
-        let (rect, metrics, output, visible) = {
+        let (rect, metrics, output, visible, enabled) = {
             let dock = self.dock.borrow();
             (
                 dock.surface_rect(now),
                 dock.metrics(),
                 dock.output,
                 dock.visible(),
+                dock.prefs().enabled,
             )
         };
         let mut surfaces = self.surfaces.borrow_mut();
@@ -917,6 +929,7 @@ impl Plugin {
             bottom,
             zone: metrics.window_height().round() as u32,
         };
+        let zone_changed = applied.zone != surfaces.applied.zone;
         if applied != surfaces.applied {
             let size = Size {
                 width,
@@ -965,6 +978,54 @@ impl Plugin {
         {
             handle.set_number(node, "opacity", if visible { 1.0 } else { 0.0 });
             surfaces.shown = visible;
+        }
+        // `desktop.dock` off unmaps the QML's layer: nothing of the dock is drawn, hit or reserved. The three surfaces go and come
+        // back together, and the zone's room goes to 0 while they are away.
+        if surfaces.enabled != enabled {
+            for surface in [surfaces.pill, surfaces.gap, surfaces.zone]
+                .into_iter()
+                .flatten()
+            {
+                handle.set_surface_visible(surface, enabled);
+            }
+            surfaces.enabled = enabled;
+        }
+        if let Some(zone) = surfaces.zone
+            && (surfaces.reserved != enabled || (!enabled && zone_changed))
+        {
+            handle.set_reserved(zone, if enabled { None } else { Some(0) });
+            surfaces.reserved = enabled;
+        }
+    }
+
+    /// Tells the plugins that keep clear of the dock where its top edge is (`Dock.qml:446`, `dockTopFromBottom`): the surface's
+    /// height and the room under it, which follow the icon size, and whether the dock is shown. The slide-in is not in it: the
+    /// edge is the settled one, so a card placed while the dock enters does not follow the slide.
+    fn publish_edge(&self) {
+        let edge = {
+            let dock = self.dock.borrow();
+            let metrics = dock.metrics();
+            DockEdge {
+                output: self
+                    .output
+                    .borrow()
+                    .as_ref()
+                    .map(|output| output.connector.clone())
+                    .unwrap_or_default(),
+                top: metrics.bottom_gap() + metrics.surface_height(),
+                visible: dock.prefs().enabled && self.started.get(),
+            }
+        };
+        let mut published = self.edge.borrow_mut();
+        match published.as_ref() {
+            Some(publisher) => publisher.set(edge),
+            None => match Publisher::start(&self.host, edge) {
+                Ok(publisher) => *published = Some(publisher),
+                Err(error) => self.host.log_at(
+                    LogLevel::Warn,
+                    &format!("dock: the edge of the dock cannot be published: {error}"),
+                ),
+            },
         }
     }
 
@@ -1050,7 +1111,9 @@ impl Plugin {
             surfaces.gap = Some(gap_id);
             surfaces.zone = Some(zone_id);
         }
-        if let Some(ready) = &self.ready {
+        if self.dock.borrow().prefs().enabled
+            && let Some(ready) = &self.ready
+        {
             ready.launched(&[ROLE]);
         }
     }
@@ -1737,9 +1800,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     if !prefs.enabled {
         host.log_at(
             LogLevel::Info,
-            "dock: desktop.dock is off; the dock is not shown",
+            "dock: desktop.dock is off; the dock is hidden until it is turned on",
         );
-        return Ok(());
     }
     steps.lap("prefs");
     let live = Rc::new(Live::new(g));
@@ -1747,6 +1809,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let plugin = Plugin::new(&host, live.clone(), prefs, Ready::from_env(ROLE));
     steps.lap("plugin");
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));
+    // The edge is answered from the start (hidden until the first data is in), so a reader never takes the dock for absent.
+    plugin.publish_edge();
     plugin.dock().set_windows(live.windows(), Instant::now());
     steps.lap("windows");
     watch_windows(&host, &live);
@@ -1765,6 +1829,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let (workers, sound) = start_workers(&host);
     steps.lap("workers");
     bingux_shell_host::on_shutdown(move || {
+        // The edge goes first: the readers are told the dock is gone while its plugin still stands.
+        if let Some(plugin) = active() {
+            plugin.edge.borrow_mut().take();
+        }
         ACTIVE.with(|active| *active.borrow_mut() = None);
         // The meter ends first, if this plugin owns it, and the plugin that reads from it is told.
         drop(sound);

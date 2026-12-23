@@ -9,7 +9,7 @@ below are from `shell/bingux` before the removal; `git log --diff-filter=D -- sh
 
 | Surface      | Band    | Anchors | Size    | Margin from the bottom | Takes input | Draws        |
 | ------------ | ------- | ------- | ------- | ---------------------- | ----------- | ------------ |
-| `bingux-osd` | overlay | bottom  | 360x100 | `dock-clearance` + 16  | no          | one OSD card |
+| `bingux-osd` | overlay | bottom  | 360x100 | dock's edge + 24       | no          | one OSD card |
 
 - The QML had one full-output transparent window per screen (`OsdSurface.qml:15-66`), unmapped while idle. The plugin has a
   buffer node tight to the card on every output, fully transparent while idle, so hit tests and blur never see an output-sized
@@ -19,8 +19,10 @@ below are from `shell/bingux` before the removal; `git log --diff-filter=D -- sh
 - The card is on every output, as `Variants { model: Quickshell.screens }` made it. A record names the outputs it is for by connector
   name, never by index (`:26`).
 - Placement: centred horizontally, bottom edge 120 px up on the default dock. The QML computed it as `dockTopFromBottom +
-dockPadding + gap * 2` (`shell.qml:359`, `Dock.qml:446`, `Theme.qml:214`) = 88 + 8 + 8 + 16. The dock is not a plugin yet, so the
-  plugin takes the first three terms from the `dock-clearance` setting (104). The same value applies to every output, as the QML's did.
+dockPadding + gap * 2` (`shell.qml:354`, `Dock.qml:446`, `Theme.qml:214`) = 88 + 8 + 8 + 16. The dock plugin publishes the first term
+  (`bingux.dock.edge`, `design/surfaces/dock.md`, "Geometry"), the card follows it as the dock's icons grow and shrink (a dock of 80
+  puts it at 144, one of 32 at 96), and takes the QML's value while no dock reports (120). The edge is the same on every output, as the
+  QML's number was.
 - The sidebar inset (`leftInset`, `rightInset`, `:22-25,57-58`) moves the card on the sidebar's output while the sidebar slides. The
   sidebar is not a plugin yet, so there is no inset: see "Not ported yet".
 
@@ -108,7 +110,6 @@ Configuration (`config.kdl`):
 ```kdl
 osd {
     path "/path/to/libbingux_shell_osd.so"
-    dock-clearance 104   // logical pixels from the bottom edge to the top of the dock
 }
 ```
 
@@ -121,8 +122,7 @@ osd {
 - Volume and microphone cards need nothing from the daemon: the plugin follows the default output and input of Gnoblin's audio
   service (`service.rs`, `audio.rs`). The daemon's `osd-v2.sock` now serves only the lock screen's copy of the card.
 - Brightness has no producer, as in the QML (`docs/desktop-shell.md`, "OSD socket protocol v2"). The card supports it and `osd::show` accepts it.
-- The sidebar's inset waits for the sidebar plugin, and a dock that changes height waits for the dock plugin: both are one number the
-  OSD takes (`dock-clearance` now). Until then the card does not follow them.
+- The sidebar's inset waits for the sidebar plugin.
 - `SessionOsd` (the lock screen's copy: centred in the lock surface, white palette, volume keys that change the sink) belongs to the
   lock plugin. The card has the palette (`OsdPalette::session`); the keys need Gnoblin's key sessions, which are not in the SDK.
 - An output narrower than 392 logical pixels gets the full 360 px card (the QML shrank it).

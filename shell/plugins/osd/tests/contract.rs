@@ -10,8 +10,9 @@ mod support;
 use std::time::Duration;
 
 use bingux_shell_host::Nid;
+use bingux_shell_host::dock_edge::Edge;
+use bingux_shell_osd::Osd;
 use bingux_shell_osd::state::Targets;
-use bingux_shell_osd::{Config, Osd};
 use bingux_ui::desktop::OsdReading;
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{Rig, SOFTWARE_KINDS};
@@ -33,7 +34,7 @@ fn two_outputs() -> [Output; 2] {
 }
 
 fn setup(rig: &mut Rig) -> Osd {
-    let osd = Osd::new(Config::default());
+    let osd = Osd::new();
     osd.install(&mut rig.shell);
     rig.start();
     rig.turn();
@@ -146,15 +147,67 @@ fn each_output_has_a_tight_overlay_node_that_takes_no_input() {
     assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
+fn dock_at(top: f64) -> Edge {
+    Edge {
+        output: "DP-1".to_owned(),
+        top,
+        visible: true,
+    }
+}
+
 #[test]
-fn the_dock_clearance_moves_the_card() {
+fn the_card_stands_16_over_the_default_dock_while_none_reports() {
     let mut rig = Rig::new(&two_outputs());
-    let osd = Osd::new(Config { dock_clearance: 80 });
+    setup(&mut rig);
+    // The QML's `dockTopFromBottom + dockPadding + gap * 2` with the default dock: 88 + 8 + 8 + 16.
+    for name in ["bingux-osd DP-1", "bingux-osd HDMI-A-1"] {
+        let node = rig.node(name);
+        let height = rig.comp.number(node.0, "height");
+        let bottom = if name.ends_with("DP-1") {
+            1080.0
+        } else {
+            720.0
+        };
+        assert_eq!(
+            rig.comp.number(node.0, "y"),
+            bottom - height - 120.0,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_dock_edge_moves_the_card_with_the_dock_and_back_when_the_dock_goes() {
+    let mut rig = Rig::new(&two_outputs());
+    let osd = setup(&mut rig);
+    let node = rig.node("bingux-osd DP-1");
+    let height = rig.comp.number(node.0, "height");
+    // An icon of 80: the dock's surface is 112 high and 8 off the edge, so the card is 120 + 8 + 16 up.
+    osd.follow_dock(&dock_at(120.0));
+    rig.turn();
+    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 144.0);
+    // An icon of 32: the card keeps 72 + 8 + 16 over the output's edge, under the room of the default dock.
+    osd.follow_dock(&dock_at(72.0));
+    rig.turn();
+    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 96.0);
+    // No dock reports: the QML's default.
+    osd.follow_dock(&Edge::absent());
+    rig.turn();
+    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 120.0);
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_dock_edge_known_before_the_card_is_installed_places_it_there() {
+    let mut rig = Rig::new(&two_outputs());
+    let osd = Osd::new();
+    osd.follow_dock(&dock_at(120.0));
     osd.install(&mut rig.shell);
     rig.start();
     rig.turn();
     let node = rig.node("bingux-osd DP-1");
-    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - 100.0 - 96.0);
+    let height = rig.comp.number(node.0, "height");
+    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 144.0);
 }
 
 #[test]
