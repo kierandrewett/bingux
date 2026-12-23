@@ -435,21 +435,23 @@ def notification_command(session, args, cli):
 
 
 def window_records(session):
-    """The windows: from the dock when it runs (it knows which are minimised, which `gnoblinctl window` does not say), else
-    from the compositor's window objects, with `minimized` null."""
-    if session.has("dock::windows"):
-        return session.call_json("dock::windows")["windows"]
+    """The windows, by the compositor's id (what `gnoblinctl window` takes). The dock, when it runs, knows which are minimised,
+    which `gnoblinctl window` does not say: its windows are matched by app id and title, and a window that has no single
+    match has `minimized` null."""
     listing = json.loads(session.execute(["--json", "window", "list"]))
+    known = session.call_json("dock::windows")["windows"] if session.has("dock::windows") else []
     records = []
     for item in listing.get("objects", []):
         properties = item.get("properties", item)
+        app_id, title = properties.get("app_id", ""), properties.get("title", "")
+        matches = [window for window in known if (window["appId"], window["title"]) == (app_id, title)]
         records.append(
             {
                 "id": str(item.get("id")),
-                "appId": properties.get("app_id", ""),
-                "title": properties.get("title", ""),
+                "appId": app_id,
+                "title": title,
                 "active": bool(properties.get("focused", False)),
-                "minimized": None,
+                "minimized": matches[0]["minimized"] if len(matches) == 1 else None,
             }
         )
     return records
@@ -462,12 +464,12 @@ def window_command(session, args):
     if not any(record["id"] == args.id for record in records):
         return refuse("Window no longer exists; refresh the window list")
     if args.action == "activate":
-        session.execute(["window", "call", args.id, "set_minimized", "minimized=false"])
+        session.execute(["window", "call", args.id, "set_minimized", "value=false"])
         session.execute(["window", "call", args.id, "focus"])
     elif args.action == "minimize":
-        session.execute(["window", "call", args.id, "set_minimized", "minimized=true"])
+        session.execute(["window", "call", args.id, "set_minimized", "value=true"])
     elif args.action == "restore":
-        session.execute(["window", "call", args.id, "set_minimized", "minimized=false"])
+        session.execute(["window", "call", args.id, "set_minimized", "value=false"])
     else:
         session.execute(["window", "call", args.id, "close"])
     return {"ok": True}
@@ -670,8 +672,9 @@ CAPABILITIES = {
 
 
 def bus(session, *argv):
-    """A call on the session bus: the JSON `busctl` prints."""
-    return json.loads(tool(session, "busctl", "--user", "--json=short", *argv))
+    """A call on the session bus: the JSON `busctl` prints, or None for a method that returns nothing."""
+    text = tool(session, "busctl", "--user", "--json=short", *argv)
+    return json.loads(text) if text.strip() else None
 
 
 def player_properties(session, name, interface):
