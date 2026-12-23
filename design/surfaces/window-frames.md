@@ -21,21 +21,21 @@ packaging entries and the `frame-renderers` and `frame` settings of `gnoblin/bin
 What the plugin does, from Gnoblin's `plugins/window-frames/src` (`lib.rs` unless a file is named), and where it is here
 (`shell/plugins/window-frames/src`).
 
-| Behaviour                                                                                                                                                  | Gnoblin                                  | Here                                                                                                  |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| A frame for every window whose `decoration` is `server`, none for one whose node has the tag `frameless`; a window that stops matching loses its frame     | `sync` 446-464, 134-140                  | `frame.rs` `sync`, `frameless`                                                                        |
-| The seat is told a plugin draws decorations while a generation runs; a reload starts the new generation before the old retires (marker node)             | `main` 291-353, `retire` 410-430         | `lib.rs` `install`, `retire`                                                                          |
-| The bar's room is what the layout leaves above the content (`ClientState.inset`): where the root's `Screen` put its content; fullscreen has none          | `write_inset` 561-583                    | `frame.rs` `write_inset`, `bar.rs` `Bar::chrome`, `model.rs` `update`                                 |
-| A press of any button takes the window: focus, and raise unless `raise_on_click` is off                                                                    | `take_press` 833-846                     | `input.rs` `take_press`, for every press the root is sent                                             |
-| A left press on the bar held and moved 4 px is the std move drag from where it went down; a maximised or snapped window floats first; the release ends it | `bar_motion` 848-881, `bar_release` 883-897 | the root asks `DragMove`; `gesture.rs` `Bar`; `input.rs` `bar_motion`, `bar_release`               |
-| Two left presses within 400 ms and 4 px are a double click; a press that became a move is not the first of one                                             | `on_bar` 782-824, `DOUBLE_CLICK` 61      | `HeaderBar` (`TITLEBAR_DOUBLE_CLICK`): the root asks `Titlebar { Double }`; an application window maximises on it too |
-| A double, middle or right click does what `WindowState.titlebar_double_click`, `titlebar_middle_click` and `titlebar_right_click` say                      | `on_bar`, `run_action` 899-925           | `input.rs` `on_request`, `run_action`                                                                 |
-| Minimise, maximise (restore on a maximised window), close                                                                                                  | `Button` 143-172, `on_button` 927-959    | `WindowControls`' own buttons ask `Minimize`, `ToggleMaximize`, `Close`; the glyph is Restore while `Bar::set_maximised` says so |
-| Close fades the window out over 180 ms to 0.92 of its size, then asks it to close, and fades it back in over 120 ms if it is still there 1.5 s later       | `close` 1006-1049, 55-59                 | `input.rs` `close`, `gesture.rs` `Closing`                                                            |
-| Eight handles, reaching `resize-reach` (20 px) outside the window, giving way to windows (`yield_to_windows`), each showing its resize cursor             | `ResizeHandle` 175-228, `build` 466-539  | `model.rs` `Handle`, `frame.rs` `build`, `input.rs` `on_handle`                                       |
-| No handles on a maximised, tiled or fullscreen window                                                                                                      | `write_places` 668-693                   | `model.rs`                                                                                            |
-| `resize-reach` (1 to 64) in the plugin's block, read at start and on a saved change; a mistake is reported with its line and keeps the default             | `config.rs`, `reconfigure` 355-374       | `config.rs`, `lib.rs` `reconfigure`                                                                   |
-| The `appearance` accent is the hover fill of a button, and its corner radius the button's                                                                  | `Look::of` 80-105                        | Not carried over: see "Look"                                                                          |
+| Behaviour                                                                                                                                                 | Gnoblin                                     | Here                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| A frame for every window whose `decoration` is `server`, none for one whose node has the tag `frameless`; a window that stops matching loses its frame    | `sync` 446-464, 134-140                     | `frame.rs` `sync`, `frameless`                                                                                                   |
+| The seat is told a plugin draws decorations while a generation runs; a reload starts the new generation before the old retires (marker node)              | `main` 291-353, `retire` 410-430            | `lib.rs` `install`, `retire`                                                                                                     |
+| The bar's room is what the layout leaves above the content (`ClientState.inset`): where the root's `Screen` put its content; fullscreen has none          | `write_inset` 561-583                       | `frame.rs` `write_inset`, `bar.rs` `Bar::chrome`, `model.rs` `update`                                                            |
+| A press of any button takes the window: focus, and raise unless `raise_on_click` is off                                                                   | `take_press` 833-846                        | `input.rs` `take_press`, for every press the root is sent                                                                        |
+| A left press on the bar held and moved 4 px is the std move drag from where it went down; a maximised or snapped window floats first; the release ends it | `bar_motion` 848-881, `bar_release` 883-897 | the root asks `DragMove`; `gesture.rs` `Bar`; `input.rs` `bar_motion`, `bar_release`                                             |
+| Two left presses within 400 ms and 4 px are a double click; a press that became a move is not the first of one                                            | `on_bar` 782-824, `DOUBLE_CLICK` 61         | `HeaderBar` (`TITLEBAR_DOUBLE_CLICK`): the root asks `Titlebar { Double }`; an application window maximises on it too            |
+| A double, middle or right click does what `WindowState.titlebar_double_click`, `titlebar_middle_click` and `titlebar_right_click` say                     | `on_bar`, `run_action` 899-925              | `input.rs` `on_request`, `run_action`                                                                                            |
+| Minimise, maximise (restore on a maximised window), close                                                                                                 | `Button` 143-172, `on_button` 927-959       | `WindowControls`' own buttons ask `Minimize`, `ToggleMaximize`, `Close`; the glyph is Restore while `Bar::set_maximised` says so |
+| Close fades the window out over 180 ms to 0.92 of its size, then asks it to close, and fades it back in over 120 ms if it is still there 1.5 s later      | `close` 1006-1049, 55-59                    | `input.rs` `close`, `gesture.rs` `Closing`                                                                                       |
+| Eight handles, reaching `resize-reach` (20 px) outside the window, giving way to windows (`yield_to_windows`), each showing its resize cursor             | `ResizeHandle` 175-228, `build` 466-539     | `model.rs` `Handle`, `frame.rs` `build`, `input.rs` `on_handle`                                                                  |
+| No handles on a maximised, tiled or fullscreen window                                                                                                     | `write_places` 668-693                      | `model.rs`                                                                                                                       |
+| `resize-reach` (1 to 64) in the plugin's block, read at start and on a saved change; a mistake is reported with its line and keeps the default            | `config.rs`, `reconfigure` 355-374          | `config.rs`, `lib.rs` `reconfigure`                                                                                              |
+| The `appearance` accent is the hover fill of a button, and its corner radius the button's                                                                 | `Look::of` 80-105                           | Not carried over: see "Look"                                                                                                     |
 
 Differences from Gnoblin's plugin, each with its reason:
 
@@ -54,12 +54,12 @@ The frame is the header bar of a bingux-ui window: the plugin mounts `Screen::ne
 (`bar.rs`), the same components and builder calls an application uses, in a bingux-ui embed root as wide as the window. It restates
 none of the numbers below; each is the component's own.
 
-| Part                  | Where it comes from                                                                                                                                       |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bar height            | `Dim::TitleBar` (32 px at regular density, 44 px at compact; `HeaderBar::slim`); an app header that holds other controls stays `Dim::Header` (48 px)      |
+| Part                  | Where it comes from                                                                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bar height            | `Dim::TitleBar` (32 px at regular density, 44 px at compact; `HeaderBar::slim`); an app header that holds other controls stays `Dim::Header` (48 px)       |
 | Fill                  | `Paint::Sidebar`, the chrome tone (`screen.rs`): dark `#2e2e32`, light `#ebebed`                                                                           |
 | Hairline              | `Dim::Hairline` 1 px, `Paint::Separator` over `Paint::Bg`, where the screen's content column meets the header; it is in the frame                          |
-| Room above the window | the bar and its hairline: 33 px, read from the laid-out root (`Bar::chrome`) and written to `ClientState.inset`                                           |
+| Room above the window | the bar and its hairline: 33 px, read from the laid-out root (`Bar::chrome`) and written to `ClientState.inset`                                            |
 | Title                 | `EMPHASIS`, centred on the bar, clear of the buttons, from the start when it cannot be centred, one line with an ellipsis (`HeaderBar` lays it out itself) |
 | Window buttons        | `WindowControls`: three 24 px circles (`Dim::WindowControl`), 4 px apart, the last 8 px from the edge, 16 px glyphs, 32 px targets, centred on the bar     |
 | Hover, press, focus   | `WindowControl`'s own: the hover and press layers, danger red for close                                                                                    |
@@ -87,13 +87,13 @@ are and what each is labelled.
 
 ### What the root asks of the window
 
-| The root asks (`WindowRequest`)            | The plugin does                                                                                |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| The root asks (`WindowRequest`)            | The plugin does                                                                                    |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | `DragMove` (a press on the bar's own area) | arms the gesture: the left press held and moved 4 px is `begin_frame_move`, the release `end_drag` |
-| `Titlebar { Double }`                      | the std `titlebar_double_click` action                                                         |
-| `Titlebar { Middle }`, `{ Right }`         | `titlebar_middle_click`, `titlebar_right_click`                                                |
-| `Minimize`, `ToggleMaximize`               | std `minimise`, `maximise` or `unmaximise`                                                     |
-| `Close`                                    | the close fade, then the close, and the fade back if the window is still there 1.5 s later     |
+| `Titlebar { Double }`                      | the std `titlebar_double_click` action                                                             |
+| `Titlebar { Middle }`, `{ Right }`         | `titlebar_middle_click`, `titlebar_right_click`                                                    |
+| `Minimize`, `ToggleMaximize`               | std `minimise`, `maximise` or `unmaximise`                                                         |
+| `Close`                                    | the close fade, then the close, and the fade back if the window is still there 1.5 s later         |
 
 The compositor's pointer events reach a `Sink` before the root hears them (`take_press`: focus and raise on every press; where the
 press was; the motion and release of the gesture).
@@ -103,8 +103,9 @@ press was; the motion and release of the gesture).
 The frames are drawn on the compositor's one plugin thread, shared with every other plugin, whose budget is 5 ms of CPU a turn
 (`design/shell.md`, "Native plugins"). Each window has a bingux-ui root of its own, so the cost is the root's:
 
-- The host warms the process's font caches and text engine on its second turn (`bingux_shell_host::start`); a root made after that
-  finds them.
+- The host prepares the process's font caches and text engine in turns of its own while the plugin is idle (`bingux_shell_host::start`;
+  an idle plugin is woken every 50 ms until it is done), so the first root made finds them. Before that retry a frame plugin had no turn
+  before its first window, and the first root built the text engine inside the `sync` callback: 34 ms of CPU, seven times the budget.
 - The plugin builds a window's root in the callback that sees the window (`sync`), lays it out once to read the chrome's height, and
   mounts it. The host paints the root's first frame in a turn of its own and leaves a pane that used the turn's 3 ms slice to the next
   turn, so a first root costs two turns and not one of the sum.
@@ -118,20 +119,64 @@ The frames are drawn on the compositor's one plugin thread, shared with every ot
 
 `tests/desktop/perf-window-frames.py OUT.md` writes the table for 1, 5 and 20 windows at output scale 1 and 2: root build, first frame,
 one resize step and a refocus (CPU time of the plugin thread in microseconds, median and largest), and the compositor's memory for each
-root. It has not been run yet, so there are no figures here: the box the change was built on had a queue of builds ahead of every job.
+root. Release build, software renderer (the plugin thread's work is the same on both), a headless session on a shared build machine
+with a load average of 17 to 25 while it ran, so every figure is an upper bound and `BINGUX_BUDGET_GATE=1` was not used:
+
+| Scale | Windows | Root build   | First frame | Resize step | Refocus     | Memory for each root | Slow turns |
+| ----- | ------- | ------------ | ----------- | ----------- | ----------- | -------------------- | ---------- |
+| 1x    | 1       | 3605 / 3605  | 1153 / 1153 | 585 / 955   | 25 / 25     | 5.4 MB               | 0          |
+| 1x    | 5       | 2127 / 3733  | 1505 / 1672 | 567 / 1981  | 1098 / 1128 | 2.4 MB               | 0          |
+| 1x    | 20      | 2373 / 13346 | 1806 / 2429 | 575 / 1636  | 1323 / 3251 | 1.8 MB               | 4          |
+| 2x    | 1       | 3612 / 3612  | 922 / 922   | 630 / 1591  | 25 / 25     | 10.0 MB              | 0          |
+| 2x    | 5       | 1936 / 3269  | 1945 / 2109 | 633 / 1008  | 1314 / 1879 | 5.9 MB               | 0          |
+| 2x    | 20      | 2014 / 3546  | 2000 / 3399 | 631 / 887   | 1312 / 2138 | 5.0 MB               | 0          |
+
+Every median is under the 5 ms budget, and so is every largest figure except the root build of one of the twenty windows at 1x (13.3 ms,
+four slow turns in that run). The run of twenty windows at 2x has no slow turn. The machine was loaded and the run was not repeated,
+so that figure may be the machine's and not the plugin's. The memory column divides the growth of the compositor's resident set by the
+number of windows: the first root carries the text engine and the font caches the others share, so the figure falls with the count. A
+refocus repaints two bars (one dims, one lights); with one window the click changes nothing, which is why it costs 25 µs.
+
+An earlier run, before the host prepared the text engine while idle, measured the first root of every session at 34 ms of CPU in the
+`sync` callback (a `shell: slow turn`). The script's table missed it: the script read the `window-frames-turn` lines, and the plugin
+logs a slow turn as a warning instead. The script reads both now.
+
+### Parity
+
+`tests/desktop/parity-window-frames.py OUT_DIR` puts the bar of the `title_only` example (a bingux-ui window whose header is
+`HeaderBar::new(title).slim(true)` with `WindowControls`, 760 px wide: below `NARROW_BELOW`, 740 px, a window is a phone's and draws the
+44 px compact bar, where a frame is always the desktop's 32 px one) over the frame of a terminal at the same width, in both schemes at
+1x and 2x, on both renderers (the numbers are the same on both), and measures the largest difference of any channel, 0 to 255, over
+the bar's fill, the title, the three buttons and the whole bar:
+
+| State                                  | Fill max | Title max         | Buttons max              | Whole bar max            |
+| -------------------------------------- | -------- | ----------------- | ------------------------ | ------------------------ |
+| At rest (both schemes, 1x and 2x)      | 1        | 1                 | 1                        | 1                        |
+| The pointer over maximise              | 1        | 1                 | 2                        | 2                        |
+| The pointer over close, and held on it | 1        | 1                 | 26 at 1x, 36 to 37 at 2x | 26 at 1x, 36 to 37 at 2x |
+| The terminal without the keyboard      | 1        | 17 dark, 41 light | 16 dark, 41 light        | 17 dark, 41 light        |
+
+What differs, and why:
+
+- Over close the interior of the red circle matches. The 70 pixels at 1x and 170 at 2x that differ lie on the circle's anti-aliased
+  edge, by up to 26 levels (36 at 2x). A glyph's edge matches to 1 level at rest, and nothing here shows why the circle's edge differs.
+  [INFERENCE] The program draws through its own window surface and the frame through a raster surface of the embed host, and the two
+  may anti-alias a filled rounded rectangle differently.
+- The last row compares the program's bar, which has the keyboard, with the frame of the terminal, which does not: the title and the
+  glyphs are dimmer in the frame, as `HeaderBar` draws a window that is not the active one. The size of the difference is the dim.
 
 ## Tests
 
-| Test                                                          | What it holds                                                                                                                                                                                      |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/ui/src/shell/window_chrome_tests.rs`                  | In an embed root: the title and glyphs dim when the host says the window is not active, in both schemes at 1x and 2x, and nothing else does; Restore while maximised; the slim bar is `Dim::TitleBar` tall, a full header 48 px; the requests each press asks for |
-| `crates/ui/src/style/tokens.rs`                               | The title bar token holds a window button's target at every density and is 32 px at regular density                                                                                                |
-| `shell/host/tests/contract.rs` (mounted contents)             | The shell host mounts a content under a node it does not own, paints it, follows its scale, resizes it, and lets it go with its parent                                                             |
-| `shell/plugins/window-frames/tests/contract.rs`               | The model's writes and the handles' rectangles; the bar against an application's title-only header to the pixel in both schemes at 1x and 2x, active and not; the requests a click asks the sink for; nothing painted at rest |
-| `shell/plugins/window-frames/src/{gesture,turns}.rs`          | Gestures and turn budget logging                                                                                                                                                                   |
-| `tests/desktop/session/test_window_frames.py`                 | Session with real pointer input on both renderers: drag, double, middle and right click, each button, each handle, `frameless`, title, focus, accent, scheme (also a config and gsettings that disagree), refused close, reach, scale 2, titles that fit are not cut, 20 windows |
-| `tests/desktop/parity-window-frames.py`                       | The `title_only` example's bar over a terminal's frame in both schemes at 1x and 2x, with numbers                                                                                                  |
-| `tests/desktop/perf-window-frames.py`                         | The performance table                                                                                                                                                                              |
+| Test                                                 | What it holds                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/ui/src/shell/window_chrome_tests.rs`         | In an embed root: the title and glyphs dim when the host says the window is not active, in both schemes at 1x and 2x, and nothing else does; Restore while maximised; the slim bar is `Dim::TitleBar` tall, a full header 48 px; the requests each press asks for                |
+| `crates/ui/src/style/tokens.rs`                      | The title bar token holds a window button's target at every density and is 32 px at regular density                                                                                                                                                                              |
+| `shell/host/tests/contract.rs` (mounted contents)    | The shell host mounts a content under a node it does not own, paints it, follows its scale, resizes it, and lets it go with its parent                                                                                                                                           |
+| `shell/plugins/window-frames/tests/contract.rs`      | The model's writes and the handles' rectangles; the bar against an application's title-only header to the pixel in both schemes at 1x and 2x, active and not; the requests a click asks the sink for; nothing painted at rest                                                    |
+| `shell/plugins/window-frames/src/{gesture,turns}.rs` | Gestures and turn budget logging                                                                                                                                                                                                                                                 |
+| `tests/desktop/session/test_window_frames.py`        | Session with real pointer input on both renderers: drag, double, middle and right click, each button, each handle, `frameless`, title, focus, accent, scheme (also a config and gsettings that disagree), refused close, reach, scale 2, titles that fit are not cut, 20 windows |
+| `tests/desktop/parity-window-frames.py`              | The `title_only` example's bar over a terminal's frame in both schemes at 1x and 2x, with numbers                                                                                                                                                                                |
+| `tests/desktop/perf-window-frames.py`                | The performance table                                                                                                                                                                                                                                                            |
 
 ## Gaps in Gnoblin
 
