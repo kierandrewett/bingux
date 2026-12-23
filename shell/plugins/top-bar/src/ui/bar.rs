@@ -17,11 +17,12 @@ use bingux_ui::style::{
     Align, DeskPaint, Dim, IconSize, Paint, S0, S2, Space, Tw, bg, center, flex_col, flex_row, gap,
     h, items, p,
 };
-use bingux_ui::surface::tokens_now;
+use bingux_ui::surface::{provide_enabled, tokens_now};
 use bingux_ui::typography::TextStyle;
 
 use super::widths;
 use super::{Actions, Ctx, Slot, TrayClick};
+use crate::config::{Config, Context, Widget};
 use crate::layout::{self, Control};
 use crate::model::{Capture, Clock, Indicators, Keyboard, Model, Panel, Privacy, TrayItem};
 use bingux_shell_panes::model::{Metrics, Point};
@@ -70,15 +71,46 @@ fn icon(name: &str) -> bingux_ui::embed::view::Element {
     symbolic_icon(name).size(IconSize::Control).into_element()
 }
 
+/// A control of the bar as the context has it: live where the context allows `widget`, otherwise drawn dimmed to 0.4 and taking
+/// no pointer and no key (`StatusBar.qml`: `enabled: root.allowed(...)`, `opacity: enabled ? 1 : 0.4`).
+fn live(
+    ctx: &Ctx,
+    widget: Widget,
+    control: bingux_ui::embed::view::Element,
+) -> bingux_ui::embed::view::Element {
+    if ctx.config().context.allows(widget) {
+        control
+    } else {
+        Inert { control }.into_element()
+    }
+}
+
+/// A control that is shown and cannot be used.
+#[derive(PartialEq)]
+struct Inert {
+    control: bingux_ui::embed::view::Element,
+}
+
+impl Component for Inert {
+    fn render(&self) -> impl IntoElement {
+        provide_enabled(false);
+        rect().opacity(0.4).child(self.control.clone())
+    }
+}
+
 /// The search button: a 16 px glyph in a 48 px control (`BarSearchButton.qml`).
 fn search(ctx: &Ctx) -> bingux_ui::embed::view::Element {
     let actions = Rc::clone(ctx.actions());
     let press = Rc::clone(&actions);
-    pill([icon("system-search-symbolic")])
-        .horizontal_padding(primary())
-        .on_area(area(&actions, Slot::Search))
-        .on_press("Search", move |()| press.toggle_search())
-        .into_element()
+    live(
+        ctx,
+        Widget::Search,
+        pill([icon("system-search-symbolic")])
+            .horizontal_padding(primary())
+            .on_area(area(&actions, Slot::Search))
+            .on_press("Search", move |()| press.toggle_search())
+            .into_element(),
+    )
 }
 
 /// The clock: the date and the time, each with digits that roll (`shell.qml:1150-1190`).
@@ -351,13 +383,17 @@ fn bell(ctx: &Ctx, count: i64, pulse: u64, selected: bool) -> bingux_ui::embed::
     } else {
         icon("preferences-system-notifications-symbolic")
     };
-    pill([face])
-        .horizontal_padding(primary())
-        .selected(selected)
-        .on_area(area(&actions, Slot::Bell))
-        .on_hover(hover(&actions, Slot::Bell))
-        .on_press("Notifications", move |()| press.press(Slot::Bell))
-        .into_element()
+    live(
+        ctx,
+        Widget::Notifications,
+        pill([face])
+            .horizontal_padding(primary())
+            .selected(selected)
+            .on_area(area(&actions, Slot::Bell))
+            .on_hover(hover(&actions, Slot::Bell))
+            .on_press("Notifications", move |()| press.press(Slot::Bell))
+            .into_element(),
+    )
 }
 
 /// The More button, shown while something overflowed (`BarOverflowButton.qml`).
@@ -511,23 +547,62 @@ fn capture_label(capture: &Capture) -> String {
     }
 }
 
+/// The room the right zone has: nothing moves into the More popup in a context that has no More button.
+fn budget(context: Context, bar_width: f64, clock_width: f64) -> f64 {
+    if context.allows(Widget::Overflow) {
+        layout::controls_budget(bar_width, clock_width)
+    } else {
+        f64::INFINITY
+    }
+}
+
 impl Parts {
-    /// Reads every state the right zone shows (subscribes the calling root to them).
-    pub(crate) fn read(model: &Model) -> Self {
-        let (count, pulse) = *model.notifications.read();
-        let capture = model.capture.read().clone();
+    /// Reads every state the right zone shows (subscribes the calling root to them). What `context` leaves out is read as absent.
+    pub(crate) fn read(model: &Model, context: Context) -> Self {
+        Self::gather(model, context, true)
+    }
+
+    /// The same without subscribing: for a caller that is not a component (the plugin deciding what overflowed, a test).
+    pub(crate) fn peek(model: &Model, context: Context) -> Self {
+        Self::gather(model, context, false)
+    }
+
+    fn gather(model: &Model, context: Context, subscribe: bool) -> Self {
+        macro_rules! take {
+            ($state:expr) => {
+                if subscribe {
+                    $state.read().clone()
+                } else {
+                    $state.peek().clone()
+                }
+            };
+        }
+        let (count, pulse) = take!(model.notifications);
+        let capture = if context.allows(Widget::Capture) {
+            take!(model.capture)
+        } else {
+            Capture::default()
+        };
         Parts {
             capture_label: capture_label(&capture),
             capture,
-            tray: model.tray.read().clone(),
-            privacy: model.privacy.read().clone(),
-            metrics: model.metrics.read().clone(),
-            monitors: model.monitors.read().clone(),
-            keyboard: model.keyboard.read().clone(),
-            indicators: model.indicators.read().clone(),
+            tray: if context.allows(Widget::Tray) {
+                take!(model.tray)
+            } else {
+                Vec::new()
+            },
+            privacy: if context.allows(Widget::Privacy) {
+                take!(model.privacy)
+            } else {
+                Privacy::default()
+            },
+            metrics: take!(model.metrics),
+            monitors: take!(model.monitors),
+            keyboard: take!(model.keyboard),
+            indicators: take!(model.indicators),
             count,
             pulse,
-            open: model.open.read().clone(),
+            open: take!(model.open),
         }
     }
 
@@ -546,16 +621,20 @@ impl Parts {
     }
 }
 
+/// What the right zone shows for a bar `width` px wide with the clock `clock`.
+fn plan_of(parts: &Parts, config: &Config, width: f32, clock: &Clock) -> layout::Plan {
+    let clock_w = widths::clock(&clock.date, &clock.time);
+    layout::plan(
+        &parts.widths(config.metrics),
+        budget(config.context, f64::from(width), f64::from(clock_w)),
+    )
+}
+
 /// The controls that moved into the More popup for a bar `width` px wide, with each one's width.
-pub fn overflowed(model: &Model, show_metrics: bool, width: f32) -> Vec<(Control, f32)> {
-    let parts = Parts::read(model);
-    let w = parts.widths(show_metrics);
-    let clock_state = model.clock.peek().clone();
-    let clock_w = widths::clock(&clock_state.date, &clock_state.time);
-    let plan = layout::plan(
-        &w,
-        layout::controls_budget(f64::from(width), f64::from(clock_w)),
-    );
+pub fn overflowed(model: &Model, config: &Config, width: f32) -> Vec<(Control, f32)> {
+    let parts = Parts::peek(model, config.context);
+    let w = parts.widths(config.metrics);
+    let plan = plan_of(&parts, config, width, &model.clock.peek());
     plan.overflow
         .into_iter()
         .map(|control| {
@@ -580,8 +659,8 @@ impl Component for OverflowList {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let model = self.ctx.model();
-        let parts = Parts::read(&model);
-        let items = overflowed(&model, self.ctx.config().metrics, self.width);
+        let parts = Parts::read(&model, self.ctx.config().context);
+        let items = overflowed(&model, self.ctx.config(), self.width);
         rect()
             .tw(&tokens, &[flex_col(), gap(space::BAR_GAP), p(S2)])
             .children(
@@ -597,23 +676,8 @@ impl Component for Bar {
         let tokens = use_tokens();
         let model = self.ctx.model();
         let clock_state = model.clock.read().clone();
-        let parts = Parts::read(&model);
-        let show_metrics = self.ctx.config().metrics;
-        let w = widths::right(
-            &parts.indicators,
-            &parts.keyboard,
-            &parts.tray,
-            &parts.privacy,
-            &parts.capture,
-            &parts.capture_label,
-            parts.count,
-            show_metrics.then_some(parts.monitors.as_slice()),
-        );
-        let clock_w = widths::clock(&clock_state.date, &clock_state.time);
-        let plan = layout::plan(
-            &w,
-            layout::controls_budget(f64::from(self.width), f64::from(clock_w)),
-        );
+        let parts = Parts::read(&model, self.ctx.config().context);
+        let plan = plan_of(&parts, self.ctx.config(), self.width, &clock_state);
         let right: Vec<bingux_ui::embed::view::Element> = plan
             .shown
             .iter()

@@ -59,8 +59,16 @@ top-bar {
     path "/path/to/bingux-shell-top-bar"
     clock-seconds false     // desktop.clockSeconds
     metrics true            // desktop.metrics
+    context "desktop"       // SessionContext.mode: desktop, locked, greeter or kiosk
 }
 ```
+
+`context` says where the bar runs, as `SessionContext.mode` did, and `DesktopLayout.js` decided from it what the bar holds. The
+desktop shows everything. In `locked` the bell and the privacy marks stay and the tray, the More button and the recording
+indicator are left out; in `greeter` and `kiosk` (a host that comes before a login, such as the installer) those are left out
+too. The search button and the bell are never left out of their places: where the context does not allow them they are drawn at
+0.4 opacity and take no pointer and no key, as `StatusBar.qml` shows them disabled. The clock, the controls pill, the metrics pill
+and the keyboard selector are in every context. A word that is not one of the four is reported and the setting stays `desktop`.
 
 The environment variables `BINGUX_REDUCED_MOTION`, `BINGUX_SOFTWARE_RENDERING` and `BINGUX_CONTINUING` are read as the QML
 reads them. Custom layouts (`desktop.layout`), widget options, spacers, panel widgets and extension widgets are not ported:

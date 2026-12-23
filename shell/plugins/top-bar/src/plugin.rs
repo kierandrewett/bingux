@@ -321,7 +321,7 @@ impl Plugin {
         let width = self.bar_width.get();
         let card = match panel {
             "overflow" => {
-                let items = crate::ui::bar::overflowed(&ctx.model(), ctx.config().metrics, width);
+                let items = crate::ui::bar::overflowed(&ctx.model(), ctx.config(), width);
                 if items.is_empty() {
                     return true;
                 }

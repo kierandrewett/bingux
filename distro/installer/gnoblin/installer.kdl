@@ -15,10 +15,13 @@ wallpaper {
     colour "#161616"
 }
 
-// The shell's top bar: the clock, the keyboard layout and the controls pill.
+// The shell's top bar: the clock, the keyboard layout and the controls pill. `context "kiosk"` is a host that comes before a login:
+// the search button and the bell are drawn dimmed and do nothing, and the tray, the privacy marks and the recording indicator are
+// left out.
 top-bar {
     path "/usr/lib/bingux/plugins/libbingux_shell_top_bar.so"
     prefix "/usr"
+    context "kiosk"
 }
 
 // The wizard. `socket` is the daemon's socket; `bar-height` the room the bar takes, which the card sits that much lower than the

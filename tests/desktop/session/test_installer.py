@@ -548,6 +548,28 @@ def test_escape_goes_back_and_the_back_button_too(start):
     session.log_report().assert_clean()
 
 
+def glyph_peak(session: Session, box) -> int:
+    """The brightest neutral pixel of `box`: a white glyph reads about 255 at full strength and about 40 per cent of that dimmed."""
+    pixels = session.capture().region(box)
+    return int(pixels.min(axis=2).max())
+
+
+def test_the_bar_shows_the_search_button_and_the_bell_dimmed_in_the_installer(start):
+    """`context "kiosk"` of the top-bar block: the two controls the installer does not use stay in their places, drawn at 0.4, and
+    the clock beside them is at full strength. That they take no press is checked by the bar's own tests."""
+    session, _ = start()
+    on_page(session, "Welcome to Bingux")
+    clock = (SIZE[0] // 2 - 100, 0, SIZE[0] // 2 + 100, BAR)
+    search = (0, 0, 48, BAR)
+    bell = (SIZE[0] - 48, 0, SIZE[0], BAR)
+    session.wait_until(lambda: glyph_peak(session, clock) > 150, 10, "the clock to be drawn")
+    full = glyph_peak(session, clock)
+    for name, box in (("search", search), ("bell", bell)):
+        peak = glyph_peak(session, box)
+        assert 40 < peak < full * 0.75, f"the {name} is drawn dimmed: its brightest pixel is {peak}, the clock's {full}"
+    session.log_report().assert_clean()
+
+
 def test_without_a_daemon_the_disk_page_says_the_service_is_not_reachable(start):
     session, _ = start(daemon=False)
     on_page(session, "Welcome to Bingux")
