@@ -307,14 +307,18 @@ def test_a_window_that_is_not_fullscreen_gets_its_first_click_after_search_close
         pytest.param(
             True,
             id="safe-areas",
+            # A Gnoblin race (gnoblin#898, fixed by gnoblin#900): a window that asks for fullscreen before its first commit is
+            # answered with the output's rectangle, then the layout places it in the work area unless the fullscreen answer
+            # comes last. The order differs from run to run, so the test passes in some runs: not strict. Drop the mark when
+            # the Gnoblin this repository builds against has #900.
             marks=pytest.mark.xfail(
-                strict=True,
+                strict=False,
                 reason=(
-                    "Gnoblin's `safe-areas` (on in gnoblin/bingux.kdl) places a fullscreen window at y=60 instead of 0: the window"
-                    " is 1280x720 and starts 28 px below the bar's 32, so the wallpaper shows under the bar and 60 px of the window"
-                    " are off the output. Screenshot: shell-test_a_fullscreen_window_covers_the_whole_output[safe-areas]/"
-                    "screenshots/001-fullscreen-cover.png in the run's artifacts; the window as `gnoblinctl window list` has it"
-                    " is in the assertion message"
+                    "gnoblin#898: with `safe-areas` on (gnoblin/bingux.kdl), a window that opens fullscreen can be placed in the"
+                    " work area (y=60 under the bar) instead of covering its output; the wallpaper then shows under the bar."
+                    " Screenshot: shell-test_a_fullscreen_window_covers_the_whole_output[safe-areas]/screenshots/"
+                    "001-fullscreen-cover.png in the run's artifacts; the window as `gnoblinctl window list` has it is in the"
+                    " assertion message"
                 ),
             ),
         ),
