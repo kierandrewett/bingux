@@ -8,7 +8,7 @@ use bingux_shell_host::panels;
 use bingux_shell_host::{Content, Handle, LateWaker, OutputInfo, Shell, Stage};
 use gnoblin::config::Block;
 use gnoblin::hooks::InputKind;
-use gnoblin::{Gnoblin, Host, LogLevel, Val};
+use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::browser::{self, Focus};
 use crate::content::CardContent;
