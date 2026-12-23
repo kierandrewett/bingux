@@ -1,0 +1,637 @@
+"""The installer plugin in a real Gnoblin session (design/surfaces/installer.md).
+
+Each test starts its own headless Gnoblin with the installer plugin and a stand-in for `bingux-installer-daemon` that speaks the
+real protocol on the socket the plugin's block names. The stand-in answers a probe with one disk and an install with progress, a log
+line and then a result, an error (`fails`) or nothing until it is cancelled (`hold`), by the computer name the plan carries. `nmcli`,
+`bingux-live-switch` and `reboot` are stand-ins too, so what the wizard asks of them is read from files. Input is real: the virtual
+keyboard (`wtype`) and the virtual pointer. What is checked is read from screenshots (the page's title) and from what the stand-ins
+heard. Set `BINGUX_INSTALLER_SHOTS` to a directory and each page's card is saved there as a PNG (the pictures of docs/installer.md).
+
+`distro/installer/gnoblin/installer.kdl`, the session file the live image starts, is checked with `gnoblinctl config validate`.
+
+Differences from the QML installer that remain are listed in `design/surfaces/installer.md`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import stat
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from bxdesktop import Session, backdrop
+from bxdesktop.imaging import Image, centre
+from bxdesktop.kdl import SessionConfig, native_plugin
+
+pytestmark = pytest.mark.needs_gnoblin
+
+ROOT = Path(__file__).resolve().parents[3]
+SESSION_FILE = ROOT / "distro/installer/gnoblin/installer.kdl"
+
+BAR = 32
+# The daemon's socket: the session's runtime directory is the one place of the sandbox the test can reach from outside (`/run` is a
+# tmpfs of its own), and the plugin's `socket` setting names it.
+SOCKET = f"/run/user/{os.getuid()}/bingux-installer.sock"
+SIZE = (1920, 1080)
+# The card at 1920 by 1080 with a 32 px bar (design/surfaces/installer.md, "Geometry"): 1710 by 962, centred and 16 px lower.
+CARD = (105, 75, 1815, 1037)
+TITLE_AREA = (CARD[0] + 40, CARD[1] + 30, CARD[0] + 900, CARD[1] + 280)
+GIB = 1024**3
+
+NMCLI = r"""#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if "wifi" in args and "list" in args:
+    print("*:82:WPA2:HomeNet")
+    print(" :64:WPA2:Cafe Guest")
+    print(" :41:WPA2:Neighbour")
+    print(" :23::Open Lobby")
+elif "device" in args:
+    print("eth0:ethernet:connected")
+"""
+# `bingux-live-switch live` and `systemctl reboot` stand-ins: each writes its name to a file, which is what the test reads.
+RECORDER = '#!/bin/sh\necho "$0 $*" >> /tmp/{name}.log\n'
+
+CAPABILITIES = {
+    "storage_modes": ["erase", "free_space", "alongside", "manual"],
+    "filesystems": ["ext4", "btrfs", "xfs"],
+    "swap": ["none", "zram", "file", "partition"],
+    "encryption": {"uefi": True, "bios": True},
+    "dual_boot": False,
+}
+PHASES = ["validate", "preflight", "partition", "mount", "copy", "strip", "configure", "bootloader", "finish"]
+
+
+def disk(path, model, size, free, table="gpt", other_os=(), removable=False, live=False, partitions=()):
+    return {
+        "path": path,
+        "model": model,
+        "size_bytes": size * GIB,
+        "removable": removable,
+        "is_live_medium": live,
+        "other_os": list(other_os),
+        "partition_table": table,
+        "free_bytes": None if free is None else free * GIB,
+        "partitions": list(partitions),
+    }
+
+
+def partition(path, fstype, size_bytes, os=None, shrinkable=False, min_gib=None, mountpoint=None):
+    return {
+        "path": path,
+        "fstype": fstype,
+        "size_bytes": size_bytes,
+        "mountpoint": mountpoint,
+        "os": os,
+        "shrinkable": shrinkable,
+        "min_bytes": None if min_gib is None else min_gib * GIB,
+    }
+
+
+# What a computer with a blank virtual disk, a dual-boot laptop disk, a USB stick with an old partition table, a disk that is too
+# small and the installer's own medium would answer a probe with.
+DISKS = [
+    disk("/dev/vda", "QEMU HARDDISK", 64, 64),
+    disk(
+        "/dev/sda",
+        "Samsung SSD 980",
+        500,
+        150,
+        other_os=("Windows 11", "Ubuntu 24.04"),
+        partitions=(
+            partition("/dev/sda1", "vfat", GIB // 2),
+            partition("/dev/sda2", "ntfs", 200 * GIB, "Windows 11", True, 95),
+            partition("/dev/sda3", "ext4", 149 * GIB, "Ubuntu 24.04", True, 35),
+        ),
+    ),
+    disk(
+        "/dev/sdb",
+        "USB DISK 3.0",
+        128,
+        None,
+        table="msdos",
+        removable=True,
+        partitions=(partition("/dev/sdb1", "ext4", 128 * GIB - 1048576),),
+    ),
+    disk("/dev/vdb", "virtio", 4, 4),
+    disk(
+        "/dev/sdc",
+        "Bingux Live",
+        14,
+        0,
+        removable=True,
+        live=True,
+        partitions=(partition("/dev/sdc1", "iso9660", 4 * GIB, mountpoint="/run/archiso/bootmnt"),),
+    ),
+]
+
+
+class Daemon:
+    """A stand-in for `bingux-installer-daemon`, one request to a connection as the real one has it.
+
+    An install ends by the computer name the plan carries: `fails` is a `storage_failed` error after the partition phase, `hold`
+    waits in the first phase until a cancel (and then ends `cancelled`), `paused` stops in the copy phase at 42 % until `release`,
+    and anything else runs through the phases to a result.
+    """
+
+    def __init__(self, path: Path, pace: float = 0.05) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(str(path))
+        self.server.listen(8)
+        self.pace = pace
+        self.heard: list[dict] = []
+        self.cancelled = threading.Event()
+        self.release = threading.Event()
+        self.stopping = False
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        while not self.stopping:
+            try:
+                connection, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(connection,), daemon=True).start()
+
+    def _serve(self, connection: socket.socket) -> None:
+        with connection, connection.makefile("r") as reader:
+            line = reader.readline()
+            if not line:
+                return
+            request = json.loads(line)
+            self.heard.append(request)
+
+            def say(value: dict) -> None:
+                connection.sendall((json.dumps(value) + "\n").encode())
+
+            match request.get("op"):
+                case "probe":
+                    say(
+                        {
+                            "event": "result",
+                            "ok": True,
+                            "data": {
+                                "firmware": "uefi",
+                                "live_disk": "/dev/sdc",
+                                "disks": DISKS,
+                                "capabilities": CAPABILITIES,
+                                "tools_missing": [],
+                                "installer_version": "test",
+                            },
+                        }
+                    )
+                case "cancel":
+                    self.cancelled.set()
+                    say({"event": "result", "ok": True, "data": {"cancel_requested": True}})
+                case "install":
+                    self._install(request, say)
+
+    def _wait(self, flag: threading.Event, seconds: float = 60.0) -> bool:
+        """Waits for `flag` or a cancel; true when it was the flag."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not self.cancelled.is_set():
+            if flag.is_set():
+                return True
+            time.sleep(0.025)
+        return False
+
+    def _install(self, request: dict, say) -> None:
+        plan = request["plan"]
+        hostname = plan["hostname"]
+        for phase in PHASES:
+            if self.cancelled.is_set() and phase in ("validate", "preflight"):
+                say(
+                    {"event": "error", "code": "cancelled", "message": "install cancelled before the disk was modified"}
+                )
+                return
+            if phase == "copy":
+                for percent in (0, 10, 25, 42, 60, 80, 100):
+                    say(
+                        {
+                            "event": "progress",
+                            "phase": "copy",
+                            "percent": percent,
+                            "message": f"copying the live system ({percent}%)",
+                        }
+                    )
+                    if hostname == "paused" and percent == 42 and not self._wait(self.release):
+                        return
+                    time.sleep(self.pace)
+                say({"event": "log", "message": "rsync: 148213 files, 4.1 GiB transferred"})
+            else:
+                say({"event": "progress", "phase": phase, "percent": None, "message": f"{phase}: working"})
+                say({"event": "log", "message": f"[{phase}] ok"})
+                if hostname == "hold" and phase == "validate":
+                    self._wait(threading.Event())
+                    say(
+                        {
+                            "event": "error",
+                            "code": "cancelled",
+                            "message": "install cancelled before the disk was modified",
+                        }
+                    )
+                    return
+                time.sleep(self.pace)
+            if hostname == "fails" and phase == "partition":
+                say({"event": "error", "code": "storage_failed", "message": "mkfs.ext4 /dev/vda2 exited 1"})
+                return
+        say(
+            {
+                "event": "result",
+                "ok": True,
+                "data": {"disk": plan["disk"], "firmware": "uefi", "filesystem": plan["filesystem"]},
+            }
+        )
+
+    def of(self, op: str) -> list[dict]:
+        return [message for message in self.heard if message.get("op") == op]
+
+    def stop(self) -> None:
+        self.stopping = True
+        self.server.close()
+
+
+@pytest.fixture
+def library(plugin_stack):
+    found = plugin_stack.shell_plugin("bingux-shell-installer")
+    if found is None:
+        pytest.skip(
+            "the installer is not built: `cargo build --manifest-path shell/Cargo.toml -p bingux-shell-installer`, then BINGUX_SHELL_TARGET"
+        )
+    return found
+
+
+@pytest.fixture
+def start(request, plugin_stack, artifact_root, library):
+    sessions: list[tuple[Session, Daemon | None]] = []
+
+    def start(name: str = "", daemon: bool = True) -> tuple[Session, Daemon | None]:
+        config = session_config(request, plugin_stack, library)
+        label = f"installer-{request.node.name}{name}"
+        session = Session(
+            plugin_stack,
+            artifact_root / label,
+            name=label,
+            gpu=request.config.getoption("--gpu"),
+            desktop="plugins",
+            config=config,
+            services=(),
+            home_files=backdrop.HOME_FILES,
+        )
+        session.start()
+        for program, script in (
+            ("nmcli", NMCLI),
+            ("live-switch", RECORDER.format(name="live")),
+            ("reboot", RECORDER.format(name="reboot")),
+        ):
+            path = session.root / "tmp" / "bin" / program
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(script)
+            path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        stand_in = Daemon(session.root / "run" / "bingux-installer.sock") if daemon else None
+        sessions.append((session, stand_in))
+        session.wait_until(lambda: plugin_state(session, "installer") == "running", 30, "the installer plugin to run")
+        output = session._objects("output")[0]["id"]
+        session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
+        session.relayout()
+        show_the_wallpaper(session)
+        return session, stand_in
+
+    yield start
+    for session, stand_in in sessions:
+        if stand_in is not None:
+            stand_in.stop()
+        session.stop()
+        assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+def session_config(request, plugin_stack, library) -> SessionConfig:
+    return SessionConfig(
+        renderer=request.config.getoption("--renderer"),
+        plugins=(
+            backdrop.plugin(plugin_stack),
+            native_plugin(
+                "installer",
+                library,
+                socket=SOCKET,
+                bar_height=BAR,
+                nmcli="/tmp/bin/nmcli",
+                live_switch="/tmp/bin/live-switch",
+                reboot="/tmp/bin/reboot",
+            ),
+        ),
+    )
+
+
+def plugin_state(session: Session, name: str) -> str | None:
+    rows = session._gnoblin_json("plugin", "list")
+    return next((row for row in rows if row["name"] == name), {}).get("state")
+
+
+def show_the_wallpaper(session: Session, timeout: float = 30.0) -> None:
+    """Points the wallpaper at the solid picture and waits until the left edge of the output shows it. `backdrop.show` looks at the
+    middle, which the card covers; here the picture is darkened by the scrim (black at 0.18), so the red channel is what is read."""
+    target = session.root / "home" / ".config" / "bingux" / "bingux.toml"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(f'[desktop]\nwallpaper = "{session.home}/{backdrop.PICTURE}"\n')
+
+    def shown():
+        shot = session.capture()
+        return int(shot.pixels[540, 40, 0]) > 140
+
+    session.wait_until(shown, timeout, "the solid wallpaper", interval=0.4)
+
+
+def shoot(session: Session, name: str) -> None:
+    """Keeps the screen as `name` once the card has stopped moving, and the card's own pixels in `BINGUX_INSTALLER_SHOTS`."""
+    shot = session.settled(CARD, quiet=0.5)
+    session.screenshot(name)
+    target = os.environ.get("BINGUX_INSTALLER_SHOTS")
+    if target:
+        Path(target).mkdir(parents=True, exist_ok=True)
+        Image.fromarray(shot.pixels[CARD[1] : CARD[3], CARD[0] : CARD[2]]).save(Path(target) / f"{name}.png")
+
+
+def on_page(session: Session, title: str, timeout: float = 20.0, name: str | None = None) -> None:
+    """Waits until the card's title reads `title`; with `name`, the page is kept as a picture."""
+
+    def found():
+        return session.capture().find_text(title, box=TITLE_AREA) is not None
+
+    session.wait_until(found, timeout, f"the page titled {title!r}", interval=0.4)
+    if name:
+        shoot(session, name)
+
+
+def press_text(session: Session, phrase: str, box=CARD, timeout: float = 10.0) -> None:
+    """Clicks on the words `phrase`, found on the screen."""
+    spot = []
+
+    def found():
+        box_of = session.capture().find_text(phrase, box=box)
+        if box_of is not None:
+            spot.append(box_of)
+            return True
+        return False
+
+    session.wait_until(found, timeout, f"{phrase!r} on the screen", interval=0.4)
+    session.click(*centre(spot[-1]))
+
+
+LEFT_HALF = (CARD[0], CARD[1], (CARD[0] + CARD[2]) // 2, CARD[3])
+
+
+def field(session: Session, caption: str, text: str, below: int = 36, box=CARD) -> None:
+    """Types `text` in the field under `caption` (looked for in `box`): a click on the field, then the keys."""
+    spot = []
+
+    def found():
+        box_of = session.capture().find_text(caption, box=box)
+        if box_of is not None:
+            spot.append(box_of)
+            return True
+        return False
+
+    session.wait_until(found, 10, f"the caption {caption!r}", interval=0.4)
+    x0, _, x1, y1 = spot[-1]
+    session.click(x0 + 60, y1 + below)
+    session.type(text)
+
+
+def go_on(session: Session) -> None:
+    """Presses the card's main button, bottom right (design/surfaces/installer.md, "Geometry": 225 by 66 at the card's padding of 58).
+    After typing in a field Return stays with the field, so a person clicks the button. Its label is too small to read by OCR."""
+    session.click(CARD[2] - 58 - 112, CARD[3] - 58 - 33)
+
+
+def to_summary(session: Session, hostname: str) -> None:
+    """Through the pages to the Summary, the way a person goes: Return where a page only asks to go on."""
+    on_page(session, "Welcome to Bingux", name="welcome")
+    session.key("Return")
+    on_page(session, "Keyboard", name="keyboard")
+    session.key("Return")
+    on_page(session, "Network", name="network")
+    session.key("Return")
+    on_page(session, "Time zone", name="timezone")
+    session.key("Return")
+    on_page(session, "Computer name", name="hostname")
+    field(session, "Computer name", hostname, below=44)
+    session.key("Return")
+    on_page(session, "Disk", name="disk")
+    press_text(session, "QEMU")
+    session.key("Return")
+    on_page(session, "Storage", name="storage")
+    session.key("Return")
+    on_page(session, "Your account")
+    field(session, "Full name", "Alex Morgan")
+    field(session, "Password", "correct horse battery", below=44, box=LEFT_HALF)
+    field(session, "Confirm password", "correct horse battery", below=44)
+    shoot(session, "account")
+    go_on(session)
+    on_page(session, "Ready to install", name="summary")
+
+
+def test_the_session_file_the_live_image_starts_is_valid(start):
+    session, _ = start()
+    report = session.gnoblinctl("config", "validate", str(SESSION_FILE))
+    assert report.startswith("valid"), report
+    for name in ("wallpaper", "top-bar", "installer"):
+        assert f"plugin {name}: on" in report, report
+    session.log_report().assert_clean()
+
+
+def test_the_wizard_walks_to_the_finished_page_and_restart_reboots(start):
+    session, daemon = start()
+    to_summary(session, "inst-box")
+    session.screenshot("summary")
+    press_text(session, "I understand")
+    session.wait_until(
+        lambda: session.capture().find_text("Erase and install", box=CARD) is not None,
+        10,
+        "the button to say what it does",
+    )
+    session.key("Return")
+    session.wait_until(lambda: daemon.of("install"), 10, "the plan to reach the daemon")
+    plan = daemon.of("install")[0]["plan"]
+    assert plan["disk"] == "/dev/vda", plan
+    assert plan["hostname"] == "inst-box", plan
+    assert plan["confirm_erase"] == "/dev/vda", plan
+    assert plan["users"][0]["full_name"] == "Alex Morgan", plan
+    on_page(session, "Bingux is installed", timeout=30)
+    session.screenshot("finished")
+    press_text(session, "Restart")
+    reboot = session.root / "tmp" / "reboot.log"
+    session.wait_until(reboot.exists, 10, "the reboot program to run")
+    assert "reboot" in reboot.read_text()
+    session.log_report().assert_clean()
+
+
+def test_a_failed_install_ends_on_the_error_page_with_the_log(start):
+    session, daemon = start()
+    to_summary(session, "fails")
+    press_text(session, "I understand")
+    session.key("Return")
+    on_page(session, "Preparing the disk failed", timeout=30)
+    session.screenshot("error")
+    press_text(session, "View log")
+    session.wait_until(lambda: session.capture().find_text("Hide log", box=CARD) is not None, 10, "the log to open")
+    session.screenshot("error-log")
+    session.log_report().assert_clean()
+
+
+def test_cancel_during_the_install_reaches_the_daemon_and_ends_cancelled(start):
+    session, daemon = start()
+    to_summary(session, "hold")
+    press_text(session, "I understand")
+    session.key("Return")
+    on_page(session, "Installing Bingux", timeout=20)
+    session.screenshot("progress")
+    press_text(session, "Cancel")
+    session.wait_until(lambda: daemon.of("cancel"), 10, "the cancel to reach the daemon")
+    on_page(session, "Installation cancelled", timeout=20)
+    session.screenshot("cancelled")
+
+
+def test_partition_by_hand_adds_the_partitions_page_after_the_disk(start):
+    session, _ = start()
+    for page in ("Keyboard", "Network", "Time zone", "Computer name"):
+        session.key("Return")
+        on_page(session, page)
+    field(session, "Computer name", "inst-box", below=44)
+    session.key("Return")
+    on_page(session, "Disk")
+    press_text(session, "QEMU")
+    press_text(session, "Partition by hand")
+    session.key("Return")
+    on_page(session, "Partitions", name="partitions")
+    session.key("Escape")
+    on_page(session, "Disk")
+    session.log_report().assert_clean()
+
+
+def test_try_bingux_asks_for_the_live_desktop(start):
+    session, _ = start()
+    on_page(session, "Welcome to Bingux")
+    session.screenshot("welcome")
+    press_text(session, "Try Bingux")
+    live = session.root / "tmp" / "live.log"
+    session.wait_until(live.exists, 10, "the live switch to run")
+
+
+def test_escape_goes_back_and_the_back_button_too(start):
+    session, _ = start()
+    on_page(session, "Welcome to Bingux")
+    session.key("Return")
+    on_page(session, "Keyboard")
+    session.key("Return")
+    on_page(session, "Network")
+    session.key("Escape")
+    on_page(session, "Keyboard")
+    session.log_report().assert_clean()
+
+
+def test_without_a_daemon_the_disk_page_says_the_service_is_not_reachable(start):
+    session, _ = start(daemon=False)
+    on_page(session, "Welcome to Bingux")
+    for page in ("Keyboard", "Network", "Time zone", "Computer name"):
+        session.key("Return")
+        on_page(session, page)
+    field(session, "Computer name", "inst-box", below=44)
+    session.key("Return")
+    on_page(session, "Disk")
+    session.wait_until(
+        lambda: session.capture().find_text("not reachable", box=CARD) is not None, 10, "the probe's failure to show"
+    )
+    session.screenshot("no-daemon")
+
+
+def select_all_and_type(session: Session, text: str) -> None:
+    session.key("Control_L", "a")
+    session.type(text)
+
+
+needs_shots = pytest.mark.skipif(
+    not os.environ.get("BINGUX_INSTALLER_SHOTS"),
+    reason="the page pictures go to BINGUX_INSTALLER_SHOTS, which is not set",
+)
+
+
+@needs_shots
+def test_every_page_and_state_is_kept_as_a_picture(start):
+    """The states a side-by-side comparison with the Quickshell installer needs, reached the way a person reaches them. The
+    picture names carry the numbers of the reference set they are compared with."""
+    session, daemon = start()
+    on_page(session, "Welcome to Bingux", name="01-welcome")
+    press_text(session, "English (United States)")
+    shoot(session, "02-welcome-other-language")
+    session.key("Return")
+    on_page(session, "Keyboard", name="03-keyboard")
+    field(session, "Try the layout", "hello keys", below=44)
+    shoot(session, "04-keyboard-typed")
+    go_on(session)
+    on_page(session, "Network")
+    session.wait_until(lambda: session.capture().find_text("HomeNet", box=CARD) is not None, 20, "the networks to list")
+    shoot(session, "06-network-fixture-list")
+    session.key("Return")
+    on_page(session, "Time zone", name="07-timezone")
+    session.key("Return")
+    on_page(session, "Computer name", name="09-hostname")
+    field(session, "Computer name", "", below=44)
+    select_all_and_type(session, "-bad_name")
+    shoot(session, "10-hostname-invalid")
+    select_all_and_type(session, "paused")
+    session.key("Return")
+    on_page(session, "Disk")
+    session.wait_until(lambda: session.capture().find_text("QEMU", box=CARD) is not None, 20, "the disks to list")
+    shoot(session, "11-disk-nothing-chosen")
+    press_text(session, "Samsung")
+    shoot(session, "12-disk-other-os-warning")
+    press_text(session, "Install alongside")
+    press_text(session, "Shrink /dev/sda2")
+    shoot(session, "13-disk-alongside")
+    press_text(session, "QEMU")
+    shoot(session, "14-disk-erase-selected")
+    press_text(session, "Partition by hand")
+    shoot(session, "15-disk-manual")
+    session.key("Return")
+    on_page(session, "Partitions", name="16-partitions-default")
+    session.key("Escape")
+    on_page(session, "Disk")
+    press_text(session, "Erase the whole disk")
+    session.key("Return")
+    on_page(session, "Storage", name="19-storage")
+    session.key("Return")
+    on_page(session, "Your account", name="20-account-empty")
+    field(session, "Full name", "Alex Morgan")
+    field(session, "Password", "correct horse battery", below=44, box=LEFT_HALF)
+    field(session, "Confirm password", "correct horse battery", below=44)
+    shoot(session, "21-account-filled")
+    go_on(session)
+    on_page(session, "Ready to install", name="22-summary-consent-off")
+    press_text(session, "I understand")
+    shoot(session, "23-summary-consent-on")
+    session.key("Return")
+    session.wait_until(
+        lambda: session.capture().find_text("being changed", box=CARD) is not None, 30, "the copy phase to be held"
+    )
+    shoot(session, "24-progress-copy-42")
+    daemon.release.set()
+    on_page(session, "Bingux is installed", timeout=30, name="25-finished")
+
+
+@needs_shots
+def test_the_error_page_and_its_log_are_kept_as_pictures(start):
+    session, daemon = start()
+    to_summary(session, "fails")
+    press_text(session, "I understand")
+    session.key("Return")
+    on_page(session, "Preparing the disk failed", timeout=30, name="26-error-storage-failed")
+    press_text(session, "View log")
+    session.wait_until(lambda: session.capture().find_text("Hide log", box=CARD) is not None, 10, "the log to open")
+    shoot(session, "27-error-view-log")

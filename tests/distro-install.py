@@ -61,7 +61,7 @@ CITY_ZONE = "Europe/Berlin"
 CITY_LON_LAT = (13.4, 52.5)
 # Offsets (px) tried in turn when a click on the map picks another zone.
 MAP_NUDGES = [(0, 0), (4, 0), (-4, 0), (0, 4), (0, -4)]
-ZONE_NAMES = [entry["zone"] for entry in json.loads((ROOT / "distro/installer/shell/assets/timezones.json").read_text())]
+ZONE_NAMES = [entry["zone"] for entry in json.loads((ROOT / "shell/plugins/installer/assets/timezones.json").read_text())]
 VARIANTS = {
     "uefi": {"uefi": True, "luks": False},
     "uefi-luks": {"uefi": True, "luks": True},
@@ -116,8 +116,8 @@ DIAGNOSTICS = {
     "processes": "ps -eo pid,user,args | grep -E 'gnoblin|bingux|greetd|qml' | grep -v grep",
     "journal": "journalctl -b --no-pager 2>&1 | grep -iE 'installer|gnoblin|qml|greetd|live-session|mutter' | tail -n 150",
     "live-state": "for f in /run/user/*/bingux-live/*; do echo $f; cat $f; done 2>/dev/null",
-    "ui-files": "ls -l /usr/bin/bingux-installer-ui /usr/bin/bingux-shell /usr/lib/bingux/bingux-installer.sxa 2>&1",
-    "ui-shell-dir": "/usr/bin/bingux-shell --shell-dir --archive /usr/lib/bingux/bingux-installer.sxa 2>&1 | tail -n 20",
+    "ui-files": "ls -l /usr/lib/bingux/plugins/libbingux_shell_installer.so /usr/share/bingux/installer/gnoblin.kdl 2>&1",
+    "ui-plugins": "gnoblinctl plugin list 2>&1 | tail -n 20",
     "socket": "systemctl status bingux-installer.socket --no-pager 2>&1 | head -n 12",
     "live-user-journal": "journalctl --user -b --no-pager 2>&1 | tail -n 80",
 }
