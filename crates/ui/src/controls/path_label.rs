@@ -214,7 +214,7 @@ pub fn text_width_at(text: &str, style: TextStyle, size: f32) -> Option<f32> {
         return Some(0.0);
     }
     let key = StyleKey::of(style, size);
-    if let Some(width) = remembered(key, text) {
+    if let Some(width) = known_width(key, text) {
         return Some(width);
     }
     let fonts = CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>())
@@ -224,7 +224,7 @@ pub fn text_width_at(text: &str, style: TextStyle, size: f32) -> Option<f32> {
 }
 
 /// What an earlier measure of `text` in the style of `key` found, when it was made with the fonts the pixels are drawn with.
-fn remembered(key: StyleKey, text: &str) -> Option<f32> {
+fn known_width(key: StyleKey, text: &str) -> Option<f32> {
     MEASURED.with_borrow(|all| {
         all.get(&key)
             .and_then(|measured| measured.widths.get(text).copied())
@@ -237,7 +237,7 @@ fn measure_text_at(text: &str, style: TextStyle, size: f32) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
-    if let Some(width) = remembered(StyleKey::of(style, size), text) {
+    if let Some(width) = known_width(StyleKey::of(style, size), text) {
         return width;
     }
     // The fonts the pixels are drawn with: the app's, or the embedded roots' of this thread (the interface font is registered in
