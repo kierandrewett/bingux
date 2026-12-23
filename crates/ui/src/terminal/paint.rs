@@ -103,6 +103,13 @@ pub(crate) fn measure(
     })
 }
 
+/// Asks `fonts` for what the first measure and the first paint of a terminal ask it for: the regular, bold, italic and bold italic
+/// face of `families` at `size`, and the cell metrics of the regular one at scale 1. Nothing is drawn; what is made stays in `fonts`.
+pub(crate) fn warm(fonts: &mut FontCollection, families: &[String], size: f32) {
+    let _ = Faces::load(fonts, families, size);
+    let _ = measure(fonts, families, size, 1.0);
+}
+
 /// What a paint needs besides the grid.
 #[derive(Clone)]
 pub(crate) struct Painter {

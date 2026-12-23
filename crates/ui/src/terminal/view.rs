@@ -147,17 +147,30 @@ impl TerminalView {
     }
 
     fn families(&self) -> Vec<String> {
-        self.family
-            .clone()
-            .into_iter()
-            .chain([terminal_family().to_owned(), mono_family().to_owned()])
-            .chain(
-                freya_core::style::default_fonts::default_monospace_fonts()
-                    .into_iter()
-                    .map(|family| family.to_string()),
-            )
-            .collect()
+        families_of(self.family.as_deref())
     }
+}
+
+/// The families a terminal draws with: `first` when it has one, then the terminal's face ([`terminal_family`]), the shell's
+/// monospace face and the system's monospace fonts.
+fn families_of(first: Option<&str>) -> Vec<String> {
+    first
+        .map(str::to_owned)
+        .into_iter()
+        .chain([terminal_family().to_owned(), mono_family().to_owned()])
+        .chain(
+            freya_core::style::default_fonts::default_monospace_fonts()
+                .into_iter()
+                .map(|family| family.to_string()),
+        )
+        .collect()
+}
+
+/// Makes in `fonts` what the first measure and the first paint of a terminal in its default font ask the text engine for: the four
+/// faces and the cell's metrics. Resolving a face is a search of the system's fonts that takes tens of milliseconds the first time
+/// in a process, so a host that knows a terminal is coming does it on its warm-up thread, in the engine its roots will take.
+pub(crate) fn warm_fonts(fonts: &mut FontCollection) {
+    super::paint::warm(fonts, &families_of(None), DEFAULT_SIZE);
 }
 
 /// How a press continues the one before it.

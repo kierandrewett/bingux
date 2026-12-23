@@ -172,6 +172,11 @@ The table is the starting map; each surface's agent reads its QML in full and co
   popups that grow from it; a plugin adds no scope for it (`desktop_scope` and `flat_desktop_scope` are for the palette).
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
+- A picture's damage is what changed since the last picture the compositor _answered_, not since the last one written. The
+  compositor keeps one write of a property per transaction, the last, so two pictures of a node that leave together arrive as the
+  second alone, whole in rows and partial in damage, and the software renderer repaints only damage. The host therefore asks to be
+  told when each turn's pictures are answered (`Stage::when_answered`) and each picture names the damage of every earlier one that
+  is still waiting.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
 - The lock is a client, `shell/lock`, built on `bingux_ui::session_lock`, the general path that draws a bingux-ui root into
   the `ext-session-lock-v1` surface of each output. Gnoblin's own lock model has the plugin that draws the screen hand a typed
@@ -238,6 +243,13 @@ the numbers do not show. The rules instead:
       0.85 s of it in the first root, built inside the entry before the warm-up thread had finished the process's fonts). Its pill
       is now a `LazyDock` that makes the root on the first turn after `prepare_thread` says the fonts are ready, and shows nothing
       until then; the model, the renderer's caps and the output are known at once.
+    - The sidebar's terminal (`bingux_ui::terminal`, the only plugin that links it) resolved its four faces and measured its cell in
+      the first two turns of the panel: the view's first build took 37 to 60 ms of CPU (93 to 130 ms of wall time) and its first
+      picture 66 to 105 ms, on a busy machine, software and GLES. The warm-up thread now makes the faces and the cell metrics in the
+      engine the plugin thread takes (`terminal::warm_fonts`, called from `warm_latin` in a build that has the `terminal` feature):
+      the build is 3 ms and the first picture 4 ms of CPU on software; on GLES the two share one turn of 34 ms (60 and 66 ms in two
+      turns before). What is left in the turn that opens the sidebar is about 33 ms of CPU that no part of the host's split names
+      (`other_us`), and the first picture of a panel on a cold process.
     - The plugin thread never waits for the warm-up thread, and never does its work. Everything the warm-up makes (the font files and
       family names, the typefaces, fontconfig, the localiser) takes a child process (`fc-list`, `fc-match`) and disk reads, which on a
       loaded machine with a cold page cache are seconds of waiting (measured: the warm-up thread takes 6 to 9 s of wall time and 0.16 s

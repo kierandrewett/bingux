@@ -2246,6 +2246,47 @@ fn input_paints_only_what_the_content_says_changed() {
 }
 
 #[test]
+fn a_picture_the_compositor_has_not_answered_leaves_its_damage_to_the_next_one() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    rig.turn();
+    let node = rig.node("bar DP-1");
+    let before = rig.stage().picture_writes(node);
+
+    // Two turns before the compositor takes a transaction: it keeps the last write of a property, so the first picture is
+    // never seen, and the second's rows are whole but its damage is only what changed since the first.
+    seen.borrow_mut().damage = Some(vec![[0, 0, 64, 8]]);
+    rig.shell.handle().repaint(node);
+    rig.shell.pump(rig.now);
+    seen.borrow_mut().damage = Some(vec![[128, 16, 64, 8]]);
+    rig.shell.handle().repaint(node);
+    rig.shell.pump(rig.now);
+    rig.stage().sync();
+    assert_eq!(
+        rig.stage().picture_writes(node),
+        before + 1,
+        "the two pictures went as one write"
+    );
+    let mut damage = picture(&mut rig, node).damage;
+    damage.sort_unstable();
+    assert_eq!(
+        damage,
+        [[0, 0, 64, 8], [128, 16, 64, 8]],
+        "the picture the compositor has names what the dropped one changed as well"
+    );
+
+    // Once the compositor has answered, a picture names only what it changed.
+    rig.turn();
+    seen.borrow_mut().damage = Some(vec![[300, 0, 10, 10]]);
+    rig.shell.handle().repaint(node);
+    rig.turn();
+    assert_eq!(picture(&mut rig, node).damage, [[300, 0, 10, 10]]);
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
 fn a_content_with_an_animation_is_painted_at_its_due_times_and_not_between() {
     let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
     let seen = Rc::new(RefCell::new(Seen::default()));

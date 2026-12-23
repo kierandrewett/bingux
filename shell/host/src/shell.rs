@@ -49,6 +49,8 @@ const DUE_SLACK: Duration = Duration::from_millis(2);
 
 /// The most damage rectangles one write carries (`BUFFER_MAX_DAMAGE`).
 const MOST_DAMAGE: usize = 64;
+/// The tokens of [`Stage::when_answered`] that ask for the answer to a turn's pictures have this bit set; the keyboard's do not.
+const PICTURE_TOKEN: u64 = 1 << 63;
 
 /// How many times one pump lets requests and paints feed each other before it gives up and leaves the rest for the next.
 const MOST_ROUNDS: usize = 4;
@@ -866,6 +868,8 @@ struct Pane {
     /// Whether this pane's frame was left to the next turn because the turn had used its slice before drawing it: a pane waits
     /// once, so a content whose every tick is dear still gets its frames.
     rested: bool,
+    /// The newest picture written that the compositor has not answered yet: see [`Unanswered`].
+    unanswered: Option<Unanswered>,
 }
 
 impl Pane {
@@ -875,6 +879,21 @@ impl Pane {
             self.owed = Owed::Frame;
         }
     }
+}
+
+/// A picture the compositor has not answered, and what it and every picture before it that is still unanswered changed.
+///
+/// The compositor keeps one write of a property for each transaction, the last (a plugin may write `x` twice in a tick and only the
+/// final value is its intent). A picture is not like that: the rows of the last one are whole, but its damage names only what changed
+/// since the one before it, and the compositor repaints only the damage. When two pictures of a node leave in one transaction (the
+/// turns of a busy compositor, a write that went again after a refusal) the first is dropped with its damage, and what it changed
+/// stays as the screen had it until something else damages it. So a picture names the damage of every picture before it that is not
+/// answered yet, and the answer to the write ends the debt.
+struct Unanswered {
+    /// The request ([`Stage::when_answered`]) that ends it; `u64::MAX` until the turn has made one.
+    token: u64,
+    /// What it changed, as [`Picture::damage`] says it: no rectangle is the whole picture.
+    damage: Vec<[u32; 4]>,
 }
 
 /// One buffer node of a cover surface: a piece of the output's picture.
@@ -1047,6 +1066,8 @@ pub struct Shell<S: Stage> {
     timing: Timing,
     /// A pane was left owed a picture because its turn was used up: the next turn is due at once.
     deferred: bool,
+    /// The number of the next request for the answer to the pictures a turn wrote ([`PICTURE_TOKEN`]).
+    picture_tokens: u64,
     /// The pixels of pictures written so far in this turn (all its rounds).
     turn_pixels: u64,
     on_wake: Option<Box<dyn FnMut()>>,
@@ -1087,6 +1108,7 @@ impl<S: Stage> Shell<S> {
             notify: Arc::new(|| {}),
             timing: Timing::default(),
             deferred: false,
+            picture_tokens: 0,
             turn_pixels: 0,
             on_wake: None,
         }
@@ -1361,6 +1383,7 @@ impl<S: Stage> Shell<S> {
                 }
             }
             Event::NodeGone(node) => self.node_gone(node, now),
+            Event::Answered(token) if token & PICTURE_TOKEN != 0 => self.pictures_answered(token),
             Event::Answered(token) => self.keyboard_answered(token),
             Event::TrackEnded {
                 node,
@@ -1891,6 +1914,7 @@ impl<S: Stage> Shell<S> {
             draws: self.surfaces[index].spec.draws,
             logical: (rect.width, rect.height),
             rested: false,
+            unanswered: None,
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
@@ -2120,6 +2144,7 @@ impl<S: Stage> Shell<S> {
                 label: String::new(),
                 draws,
                 rested: false,
+                unanswered: None,
             };
             configure(&mut pane, (piece.width, piece.height), scale, &self.caps);
             self.panes.insert(node, pane);
@@ -2615,6 +2640,7 @@ impl<S: Stage> Shell<S> {
             draws: true,
             logical: spec.size,
             rested: false,
+            unanswered: None,
         };
         configure(&mut pane, spec.size, scale, &self.caps);
         self.panes.insert(node, pane);
@@ -2799,6 +2825,7 @@ impl<S: Stage> Shell<S> {
             draws: true,
             logical: (rect.width, rect.height),
             rested: false,
+            unanswered: None,
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
@@ -3466,6 +3493,48 @@ impl<S: Stage> Shell<S> {
 
     // ---- painting ---------------------------------------------------------------------------------------------------
 
+    /// Asks to be told when the compositor has answered the pictures `sent` this turn, and marks them unanswered until it does.
+    fn await_pictures(&mut self, sent: &[Nid]) {
+        if sent.is_empty() {
+            return;
+        }
+        let token = PICTURE_TOKEN | self.picture_tokens;
+        self.picture_tokens += 1;
+        match self.stage.when_answered(token) {
+            Ok(()) => {
+                for node in sent {
+                    if let Some(unanswered) = self
+                        .panes
+                        .get_mut(node)
+                        .and_then(|pane| pane.unanswered.as_mut())
+                    {
+                        unanswered.token = token;
+                    }
+                }
+            }
+            // The pictures stay unanswered for good, so each next one names the whole picture: nothing is lost, and the cost is
+            // the compositor repainting the picture.
+            Err(error) => self.log(
+                Level::Warn,
+                &format!("shell: the answer to a picture cannot be waited for: {error}"),
+            ),
+        }
+    }
+
+    /// The compositor answered everything written up to the request `token` of [`Shell::await_pictures`]: the pictures it names
+    /// are applied, and a picture written after them owes the compositor nothing of theirs.
+    fn pictures_answered(&mut self, token: u64) {
+        for pane in self.panes.values_mut() {
+            if pane
+                .unanswered
+                .as_ref()
+                .is_some_and(|unanswered| unanswered.token <= token)
+            {
+                pane.unanswered = None;
+            }
+        }
+    }
+
     /// Paints every pane that owes a frame, and, with `scheduled`, every pane whose content says its next frame is due.
     /// Returns whether the turn has more to do: a picture was written, or a node was found to be gone and was settled.
     fn paint(&mut self, now: Instant, scheduled: bool) -> bool {
@@ -3485,6 +3554,7 @@ impl<S: Stage> Shell<S> {
         let mut wrote = false;
         let mut opened: Vec<(Nid, Opening)> = Vec::new();
         let mut lost = Vec::new();
+        let mut sent = Vec::new();
         self.deferred = false;
         for node in nodes {
             // A turn paints what fits its slice and leaves the rest owed: other plugins share the thread. The first pane of a turn
@@ -3533,6 +3603,10 @@ impl<S: Stage> Shell<S> {
             } else {
                 clean_damage(&damage, &pane.frame)
             };
+            let rects = match &pane.unanswered {
+                Some(earlier) => with_earlier(rects, &earlier.damage, &pane.frame),
+                None => rects,
+            };
             let picture = Picture {
                 width: pane.frame.width(),
                 height: pane.frame.height(),
@@ -3569,6 +3643,11 @@ impl<S: Stage> Shell<S> {
                     if let Some(opening) = waiting.and_then(|popup| popup.opening.take()) {
                         opened.push((node, opening));
                     }
+                    pane.unanswered = Some(Unanswered {
+                        token: u64::MAX,
+                        damage: rects,
+                    });
+                    sent.push(node);
                 }
                 // The node is gone for good: writing again can only fail again, so the picture is not owed any more.
                 Err(error) if error.is_gone() => lost.push(node),
@@ -3584,6 +3663,7 @@ impl<S: Stage> Shell<S> {
         for (node, opening) in opened {
             self.play_opening(node, &opening);
         }
+        self.await_pictures(&sent);
         let settled = !lost.is_empty();
         for node in lost {
             self.node_gone(node, now);
@@ -3694,11 +3774,26 @@ fn configure(pane: &mut Pane, size: (f64, f64), scale: f64, caps: &Caps) {
 /// The damage to send: inside the picture, no empty rectangle, at most [`MOST_DAMAGE`] of them (more become the one rectangle
 /// that holds them all), and nothing at all when it covers the whole picture, which is what an empty list says.
 fn clean_damage(damage: &Damage, frame: &Frame) -> Vec<[u32; 4]> {
-    let (width, height) = (frame.width(), frame.height());
-    let mut rects: Vec<[u32; 4]> = damage
-        .0
-        .iter()
-        .filter_map(|&[x, y, w, h]| {
+    clean_rects(damage.0.iter().copied(), frame.width(), frame.height())
+}
+
+/// What a picture names as damage when pictures before it are not answered yet: what it changed and what they did. Either side
+/// being the whole picture (no rectangle) makes the whole picture.
+fn with_earlier(rects: Vec<[u32; 4]>, earlier: &[[u32; 4]], frame: &Frame) -> Vec<[u32; 4]> {
+    if rects.is_empty() || earlier.is_empty() {
+        return Vec::new();
+    }
+    clean_rects(
+        rects.into_iter().chain(earlier.iter().copied()),
+        frame.width(),
+        frame.height(),
+    )
+}
+
+/// [`clean_damage`] for rectangles that are not a content's [`Damage`].
+fn clean_rects(rects: impl Iterator<Item = [u32; 4]>, width: u32, height: u32) -> Vec<[u32; 4]> {
+    let mut rects: Vec<[u32; 4]> = rects
+        .filter_map(|[x, y, w, h]| {
             let right = x.saturating_add(w).min(width);
             let bottom = y.saturating_add(h).min(height);
             (x < right && y < bottom).then(|| [x, y, right - x, bottom - y])
