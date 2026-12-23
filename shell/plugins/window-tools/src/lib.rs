@@ -32,6 +32,7 @@ pub mod identify;
 pub mod intro;
 pub mod live;
 pub mod rows;
+pub mod shortcuts;
 pub mod style;
 pub mod tools;
 pub mod unresponsive;
@@ -63,10 +64,7 @@ pub const PANEL: &str = "window-menu";
 const CARRIER: u32 = 8;
 
 fn arg_text(args: &[Val], at: usize) -> String {
-    match args.get(at) {
-        Some(Val::Text(text)) => text.clone(),
-        _ => String::new(),
-    }
+    bingux_shell_host::args::text_or_empty(args, at)
 }
 
 /// The plugin: installs the carriers, listens to the compositor and runs the shell until the compositor stops the plugin.
@@ -244,6 +242,22 @@ fn listen(g: &Gnoblin, tools: &Rc<Tools>, desktop: &dyn Desktop) -> gnoblin::Res
         let tools = Rc::clone(tools);
         host.export("window-tools::identify-hide", move |_| {
             Ok(Val::Text(tools.identify_hide()))
+        })?;
+    }
+    {
+        let tools = Rc::clone(tools);
+        host.export("window-tools::shortcuts", move |args| {
+            let (id, rest) = (arg_text(args, 1), arg_text(args, 2));
+            Ok(Val::Text(match arg_text(args, 0).as_str() {
+                "request" => tools.shortcuts_request(&id, &rest),
+                "result" => tools.shortcuts_result(&id),
+                "cancel" => tools.shortcuts_cancel(&id),
+                other => serde_json::json!({
+                    "ok": false,
+                    "error": format!("Unknown shortcuts action {other}: use request, result or cancel"),
+                })
+                .to_string(),
+            }))
         })?;
     }
     {
