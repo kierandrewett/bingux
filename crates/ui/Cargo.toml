@@ -18,6 +18,10 @@ required-features = ["embed"]
 name = "warm_up"
 required-features = ["embed"]
 
+[[test]]
+name = "host_measure"
+required-features = ["embed"]
+
 [features]
 default = ["winit"]
 # Windows: Freya's winit driver (GPU and software renderers, AccessKit), borderless window

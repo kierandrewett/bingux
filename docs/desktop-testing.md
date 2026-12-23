@@ -154,10 +154,15 @@ every entry logs `shell-entry plugin=<plugin> cpu_us=<n>`. The dock does.
 A turn's CPU time cannot show a callback that sleeps, and a sleeping callback holds every plugin: Gnoblin strikes a callback at 2 s of
 wall time. The host logs `shell: slow callback` for any callback that held the thread for 100 ms of wall time and splits it into
 `cpu_us`, `runnable_wait_us` (waiting for a CPU: the machine's load) and `asleep_us` (waiting for anything else: a lock, a join, a
-child process, the bus, the disk). With `BINGUX_SHELL_TIMING=1` a watchdog thread of the host looks at the plugin thread while such a
-callback is still running: after 250 ms (`BINGUX_SHELL_STALL_MS`) it logs `shell: stalled callback` with the thread's state, the kernel
-function it sleeps in, the system call it is inside and the return addresses on its stack, and
-`tests/desktop/stall-stacks.py <log or directory>` turns those into function names and source lines with `addr2line`.
+child process, the bus, the disk). The line also carries the kernel's counts for the thread over the callback: `voluntary_switches`
+(how often it gave up its CPU of its own accord, which every lock, read and sleep does), `forced_switches` and `major_faults` (page
+faults that went to disk). An `asleep_us` of tens of milliseconds with `voluntary_switches=0` and `major_faults=0` is time the machine
+took from a thread that never blocked (a virtual machine whose host is busy takes it from a running thread, and it shows in neither
+`cpu_us` nor `runnable_wait_us`): it is not a wait in the code. With `BINGUX_SHELL_TIMING=1` a watchdog thread of the host looks at the
+plugin thread while such a callback is still running: after 250 ms (`BINGUX_SHELL_STALL_MS`, which reaches every session of a test run)
+it logs `shell: stalled callback` with the thread's state, the kernel function it sleeps in, the system call it is inside and the return
+addresses on its stack, and `tests/desktop/stall-stacks.py <log or directory>` turns those into function names and source lines with
+`addr2line`.
 
 The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through `log_report().assert_clean()`, when a callback's
 `asleep_us` passes 100 ms, however loaded the machine is. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names

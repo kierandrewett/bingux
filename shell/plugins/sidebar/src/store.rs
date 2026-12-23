@@ -3,7 +3,8 @@
 //! A write is a small file made whole beside its place and moved over it ([`crate::ini::Ini::save`]), but it still waits for the
 //! disk, and the compositor's plugin thread never does that (`design/shell.md`, "Native plugins"). A [`Store`] holds one worker;
 //! a write is a message to it. The worker keeps only the newest text for a file it has not written yet, and writes what is left
-//! before it ends with the plugin's generation, so a note typed a moment before the sidebar was reloaded is not lost.
+//! after it is told to stop with the plugin's generation (dropping the [`Store`] does not wait for it), so a note typed a moment
+//! before the sidebar was reloaded is written by the old generation's thread while the new one runs.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -99,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_write_is_made_by_the_time_the_store_ends() {
+    fn what_is_waiting_is_written_after_the_store_is_dropped() {
         let directory = tempfile::tempdir().expect("a directory");
         let path = directory.path().join("note.ini");
         {
@@ -110,6 +111,14 @@ mod tests {
                 store.write(path.clone(), ini);
             }
         }
-        assert_eq!(Ini::load(&path).get("note"), Some("three"));
+        // The drop does not wait for the thread; it finishes the queue by itself.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while Ini::load(&path).get("note") != Some("three") {
+            assert!(
+                std::time::Instant::now() < until,
+                "the last note was never written"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 }

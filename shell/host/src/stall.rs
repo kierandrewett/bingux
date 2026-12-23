@@ -150,7 +150,7 @@ pub fn arm() -> Armed {
 }
 
 /// Starts the watchdog for the calling thread, the plugin thread, when `BINGUX_SHELL_TIMING` asks for it. The gauge is what the
-/// plugin thread arms; the worker is dropped, and joined, with the generation.
+/// plugin thread arms; the worker is told to stop with the generation.
 pub fn start(host: &Host) -> Option<(Arc<Gauge>, Worker)> {
     let limit = limit_from_env()?;
     let task = std::fs::read_link("/proc/thread-self")

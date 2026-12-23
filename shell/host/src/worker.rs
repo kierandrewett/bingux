@@ -2,34 +2,21 @@
 //!
 //! A native plugin's library stays mapped after its generation retires (Gnoblin never unmaps one), so a thread left running would
 //! not crash; but it would run for the life of the compositor, holding its data, and a reload would start another beside it. So
-//! every thread a plugin starts is a [`Worker`]: dropping it sets its [`Stop`], runs its wake-up, and waits for the thread, at
-//! most [`JOIN_WAIT`]. The plugin owns its workers in state the shell drops when the generation retires
-//! ([`on_shutdown`](crate::on_shutdown)), so a retire stops and joins them all.
+//! every thread a plugin starts is a [`Worker`]: dropping it sets its [`Stop`] and runs its wake-up, and the thread ends by itself.
+//! The plugin owns its workers in state the shell drops when the generation retires ([`on_shutdown`](crate::on_shutdown)), so a
+//! retire tells them all to stop.
 //!
-//! A worker that blocks in something that cannot be interrupted (a decode of a large picture, a read from a child process) hands
-//! `wake` what ends the wait: close the child, drop the sender. A thread that is still busy when the wait is over is left to
-//! finish alone: its data is its own and its [`gnoblin::Poster`] refuses work once the generation has retired.
+//! **A drop never waits for the thread.** It runs on the plugin thread, the one thread every plugin's callbacks share, and a
+//! callback that waits for a thread (a decode of a large picture, a write to a slow disk, a child process that does not die at
+//! once) holds every plugin for as long as that takes. The wake-up must not block either: it ends what the thread is blocked in
+//! (kills the child it reads from, drops the sender it receives from, shuts the socket down), and the thread notices. What a thread
+//! still has to do when it is told to stop (a queue of writes to finish) it does after the drop has returned: the thread owns its
+//! data, and its [`gnoblin::Poster`] refuses work once the generation has retired.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
-
-/// How long a retiring generation waits for one thread to finish what it is doing.
-pub const JOIN_WAIT: Duration = Duration::from_millis(1500);
-
-/// Waits for `thread` to end, at most `limit`, and answers whether it did. The thread must already have been told to stop: this
-/// only waits.
-pub fn join_within(thread: JoinHandle<()>, limit: Duration) -> bool {
-    let until = Instant::now() + limit;
-    while !thread.is_finished() {
-        if Instant::now() >= until {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    thread.join().is_ok()
-}
+use std::time::Duration;
 
 /// The flag a worker's loop looks at, and a sleep that ends when it is set.
 #[derive(Debug, Default)]
@@ -66,7 +53,7 @@ impl Stop {
     }
 }
 
-/// A thread that is stopped and joined when dropped.
+/// A thread that is told to stop when dropped. The drop does not wait for it (see the module's note).
 pub struct Worker {
     stop: Arc<Stop>,
     wake: Option<Box<dyn FnOnce() + Send>>,
@@ -75,7 +62,7 @@ pub struct Worker {
 
 impl Worker {
     /// Starts `body` on a thread named `name`. `wake` runs when the worker is dropped, after the stop is set, to end whatever
-    /// the body is blocked in.
+    /// the body is blocked in; it runs on the dropping thread, so it must not block (kill a child, close a channel or a socket).
     ///
     /// # Errors
     ///
@@ -102,7 +89,7 @@ impl Worker {
         &self.stop
     }
 
-    /// Whether the thread has ended: dropping the worker then joins it at once.
+    /// Whether the thread has ended.
     pub fn is_finished(&self) -> bool {
         self.thread.as_ref().is_none_or(JoinHandle::is_finished)
     }
@@ -114,9 +101,9 @@ impl Drop for Worker {
         if let Some(wake) = self.wake.take() {
             wake();
         }
-        if let Some(thread) = self.thread.take() {
-            let _ = join_within(thread, JOIN_WAIT);
-        }
+        // The thread is left to end alone: dropping its handle detaches it. Waiting here, for a thread that is mid-decode or mid-write,
+        // would hold the plugin thread for as long as that takes.
+        drop(self.thread.take());
     }
 }
 
@@ -124,9 +111,14 @@ impl Drop for Worker {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+    use std::time::Instant;
+
+    /// How long a test waits for a thread that was told to stop and has nothing in its way: far more than it needs, so that a
+    /// loaded machine does not fail it.
+    const ENDS_WITHIN: Duration = Duration::from_secs(30);
 
     #[test]
-    fn a_dropped_worker_is_stopped_and_joined() {
+    fn a_dropped_worker_is_told_to_stop_and_ends_by_itself() {
         let (done, finished) = mpsc::channel();
         let worker = Worker::spawn(
             "test-sleeper",
@@ -137,18 +129,16 @@ mod tests {
             },
         )
         .unwrap();
-        let started = Instant::now();
         drop(worker);
-        assert!(
-            finished.try_recv().is_ok(),
-            "the thread ended before drop returned"
-        );
-        assert!(started.elapsed() < Duration::from_secs(1));
+        finished
+            .recv_timeout(ENDS_WITHIN)
+            .expect("the thread saw the stop and ended");
     }
 
     #[test]
     fn a_wake_up_ends_a_blocking_wait() {
         let (send, receive) = mpsc::channel::<u8>();
+        let (done, finished) = mpsc::channel();
         let held = Arc::new(Mutex::new(Some(send)));
         let kept = Arc::clone(&held);
         let worker = Worker::spawn(
@@ -156,31 +146,55 @@ mod tests {
             move || {
                 kept.lock().unwrap().take();
             },
-            move |_| while receive.recv().is_ok() {},
-        )
-        .unwrap();
-        drop(worker);
-    }
-
-    #[test]
-    fn a_thread_that_cannot_stop_in_time_is_left_behind() {
-        let (release, wait) = mpsc::channel::<()>();
-        let (started, running) = mpsc::channel();
-        let worker = Worker::spawn(
-            "test-stubborn",
-            || {},
             move |_| {
-                let _ = started.send(());
-                let _ = wait.recv();
+                while receive.recv().is_ok() {}
+                let _ = done.send(());
             },
         )
         .unwrap();
-        running.recv().unwrap();
+        drop(worker);
+        finished
+            .recv_timeout(ENDS_WITHIN)
+            .expect("closing the channel ended the wait");
+    }
+
+    /// A thread in the middle of a decode or a write notices the stop when that is over. Dropping its worker, on the plugin thread,
+    /// must not wait for that: it used to wait for up to 1.5 s.
+    #[test]
+    fn dropping_a_worker_does_not_wait_for_a_thread_that_is_slow_to_stop() {
+        let (started, running) = mpsc::channel();
+        let (finish, work) = mpsc::channel::<()>();
+        let (done, ended) = mpsc::channel();
+        let worker = Worker::spawn(
+            "test-slow",
+            || {},
+            move |_| {
+                let _ = started.send(());
+                let _ = work.recv();
+                let _ = done.send(());
+            },
+        )
+        .unwrap();
+        running.recv_timeout(ENDS_WITHIN).expect("the thread runs");
+        let stop = Arc::clone(worker.stop());
+
         let begun = Instant::now();
-        let mut worker = worker;
-        let handle = worker.thread.take().unwrap();
-        assert!(!join_within(handle, Duration::from_millis(30)));
-        assert!(begun.elapsed() < Duration::from_secs(1));
-        drop(release);
+        drop(worker);
+        let waited = begun.elapsed();
+
+        assert!(stop.is_set(), "the thread was told to stop");
+        assert!(
+            ended.try_recv().is_err(),
+            "the thread is still busy when the drop returns"
+        );
+        assert!(
+            waited < Duration::from_millis(500),
+            "the drop waited {waited:?} for a thread that was busy"
+        );
+        // Its work is over: it ends by itself.
+        finish.send(()).unwrap();
+        ended
+            .recv_timeout(ENDS_WITHIN)
+            .expect("the thread ends once its work is over");
     }
 }

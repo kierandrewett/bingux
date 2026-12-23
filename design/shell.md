@@ -298,10 +298,10 @@ callback` (warn) for any plugin callback that held the thread that long, split i
       `RetirePolicy.allow_unload` is false and no plugin exports `gnoplugin_unload_safe`). A generation's nodes, listeners and timers go
       with it. The library stays mapped and Gnoblin refuses the 33rd retired library with a message to restart the session, so each
       reload costs about 40 MB of address space until then (`docs/desktop-shell.md` tells a plugin developer how to restart). Threads that a
-      plugin starts are `bingux_shell_host::Worker`s: stopped and joined by `on_shutdown`, which runs on the plugin thread when the
-      generation retires and before its registrations go. A thread that cannot be interrupted (a decode) is given 1.5 s and then left
-      to finish alone; that cannot run unmapped code because the library is never unmapped, and its `Poster` refuses work once the
-      generation has retired.
+      plugin starts are `bingux_shell_host::Worker`s: told to stop by `on_shutdown`, which runs on the plugin thread when the
+      generation retires and before its registrations go. A drop sets the thread's stop flag and runs its wake-up (kill the child,
+      close the channel) and never waits for the thread: a thread that is mid-decode or mid-write ends alone when that is done, which
+      cannot run unmapped code because the library is never unmapped, and its `Poster` refuses work once the generation has retired.
 
 **Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
 `panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin
