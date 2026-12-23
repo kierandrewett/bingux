@@ -225,3 +225,103 @@ pub fn scoped(face: &Shared<Face>, ctx: &Ctx) -> Element {
         desktop_scope(tree).into_element()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use bingux_ui::embed::{Appearance, EmbedRoot};
+
+    use super::*;
+    use crate::face::Actions;
+
+    /// A panel on a 1080p output: 576 px wide, the output's height.
+    const SIZE: (f32, f32) = (576.0, 1080.0);
+
+    struct Idle;
+
+    impl Actions for Idle {
+        fn toggle_menu(&self, _anchor: AnchorRect) {}
+        fn select(&self, _panel: Panel) {}
+        fn set_edge(&self, _edge: Edge) {}
+        fn close_menu(&self) {}
+        fn add_task(&self, _text: String) {}
+        fn toggle_task(&self, _index: usize) {}
+        fn remove_task(&self, _index: usize) {}
+    }
+
+    /// Bodies of words that wrap into a column of one letter when they are given no room. The Media body is short and in the
+    /// middle, so with it on show only a leak reaches the strip along the viewport's left edge; the others start at it.
+    struct Words;
+
+    impl Bodies for Words {
+        fn body(&self, panel: Panel, _actions: &SharedActions, _face: &Face) -> Option<Element> {
+            let text = match panel {
+                Panel::Media => "No player",
+                _ => "Words that run on across the whole width of the panel and wrap",
+            };
+            let words = label().text(text).font_size(14.0).color(Color::WHITE);
+            let body = rect().width(Size::fill()).height(Size::fill());
+            Some(
+                if panel == Panel::Media {
+                    body.main_align(Alignment::Center)
+                        .cross_align(Alignment::Center)
+                } else {
+                    body
+                }
+                .child(words)
+                .into_element(),
+            )
+        }
+    }
+
+    /// How many pixels of the strip along the viewport's left edge, from the header to the far end, differ from its background,
+    /// with `shown` on show and the Tasks, System and Media panels kept.
+    fn ink_in_the_strip(shown: Panel) -> usize {
+        let face = Shared::new(Face {
+            content: Some(shown),
+            loaded: vec![Panel::Tasks, Panel::Monitor, Panel::Media],
+            ..Face::default()
+        });
+        let ctx = Ctx::new(face.clone(), Rc::new(Idle), Rc::new(Words));
+        let mut root = EmbedRoot::new(
+            move || scoped(&face, &ctx),
+            SIZE,
+            1.0,
+            Appearance::default(),
+        );
+        root.settle(Duration::from_millis(600));
+        let (width, _) = root.pixel_size();
+        let mut pixels = vec![0u8; root.pixel_buffer_len()];
+        root.render(&mut pixels);
+        let (left, right) = (VIEW_SIDE as usize, VIEW_SIDE as usize + 14);
+        let (top, bottom) = (
+            BAR_HEIGHT as usize + VIEW_EDGE as usize,
+            SIZE.1 as usize - VIEW_EDGE as usize,
+        );
+        let at = |x: usize, y: usize| &pixels[(y * width as usize + x) * 4..][..4];
+        let background = at(left, bottom - 1).to_vec();
+        (top..bottom)
+            .flat_map(|y| (left..right).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                at(x, y)
+                    .iter()
+                    .zip(&background)
+                    .any(|(a, b)| a.abs_diff(*b) > 6)
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_panel_that_is_kept_but_not_shown_draws_nothing() {
+        assert!(
+            ink_in_the_strip(Panel::Tasks) > 0,
+            "the strip shows the words of a panel that is on show, so a blank one means something"
+        );
+        assert_eq!(
+            ink_in_the_strip(Panel::Media),
+            0,
+            "a kept panel, laid out in no room and clipped to none, leaks into the viewport"
+        );
+    }
+}
