@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::panels;
 use bingux_shell_host::{
     Content, Curve, Handle, Hooks, Motion, OutputInfo, PopupId, PopupMotion, PopupSpec, Rect, Waker,
 };
@@ -302,7 +303,7 @@ impl Core {
         let rect = self.target(0.0);
         self.shown = Some(rect);
         self.follow = None;
-        (self.emit)(events::OPENED, vec![Val::Text(events::PANEL.to_owned())]);
+        (self.emit)(panels::OPENED, vec![Val::Text(events::PANEL.to_owned())]);
         Some((output, rect))
     }
 
@@ -563,7 +564,7 @@ impl Core {
                 self.pane_popup = None;
                 self.pane_shown = None;
                 self.preview.show(None);
-                (self.emit)(events::CLOSED, vec![Val::Text(events::PANEL.to_owned())]);
+                (self.emit)(panels::CLOSED, vec![Val::Text(events::PANEL.to_owned())]);
                 if let Some(launched) = &launched
                     && matches!(
                         launched.result.provider_id.as_str(),

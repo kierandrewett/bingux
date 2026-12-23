@@ -12,6 +12,9 @@
 //! - **Space is reserved** with `desks.reserve`, summed over this plugin's surfaces per output.
 //! - **A frame is painted only when something asked for one**: input arrived, the content's `next_frame_due` passed, it was
 //!   woken from another thread, or its size or scale changed. The picture is written only with damage.
+//! - **A content can be mounted on a node under any node of the tree** ([`Handle::mount`]): the titlebar of a window the
+//!   compositor frames is a buffer node under the window. The shell makes the node, paints the content into it, follows its scale,
+//!   and gives it the pointer; the plugin places it and says how big it is.
 //! - **A popup is a buffer node over an outside-click catcher** at the overlay band. It takes the keyboard (and, if it asks,
 //!   the keyboard grab) when it opens and gives both back when the last popup closes, only if they are still its own.
 
@@ -156,6 +159,39 @@ pub struct SurfaceId(pub u32);
 /// A popup's identity, chosen when it is opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PopupId(pub u32);
+
+/// A mounted content's identity, chosen when it is mounted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MountId(pub u32);
+
+/// Where a content is mounted: a `buffer` node under a node the compositor or another plugin owns, which the shell makes, sizes
+/// and paints. A window's titlebar is one.
+pub struct MountSpec {
+    /// The node's name, which the shell scopes to the plugin.
+    pub name: String,
+    /// The node it goes under: any node of the tree.
+    pub parent: Nid,
+    /// The content's size in logical pixels. [`Handle::resize_mount`] changes it.
+    pub size: (f64, f64),
+    /// Properties written before the node is inserted: what places it in its parent (`placement`, `x`, `y`).
+    pub set: Vec<(&'static str, Val)>,
+    /// Called once, in the host's turn, with the node when it is in the tree: what a plugin needs to write other properties
+    /// of it later (`visible`).
+    pub on_node: Option<Rc<dyn Fn(Nid)>>,
+}
+
+impl MountSpec {
+    /// A mount of `size` under `parent`.
+    pub fn new(name: &str, parent: Nid, size: (f64, f64)) -> Self {
+        Self {
+            name: name.to_owned(),
+            parent,
+            size,
+            set: Vec::new(),
+            on_node: None,
+        }
+    }
+}
 
 /// A motion of a popup's node when it opens or closes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -359,6 +395,16 @@ enum Request {
     },
     ClosePopup(PopupId),
     CloseAllPopups,
+    Mount {
+        id: MountId,
+        spec: Box<MountSpec>,
+        content: Box<dyn Content>,
+    },
+    ResizeMount {
+        id: MountId,
+        size: (f64, f64),
+    },
+    Unmount(MountId),
     /// A popup whose surface and content `build` makes, in the host's turn: for an opener (a toolkit's popup backend)
     /// that must not build the popup's root inside the call that asked for it.
     OpenPopupWith {
@@ -461,6 +507,7 @@ type QueueWake = (Arc<AtomicBool>, Arc<dyn Fn() + Send + Sync>);
 struct Queue {
     requests: Vec<Request>,
     next_popup: u32,
+    next_mount: u32,
     /// Asks the plugin thread for a turn when a request is queued outside one (from a timer or an event callback): the flag
     /// coalesces asks and the shell clears it when it has served the queue.
     wake: Option<QueueWake>,
@@ -489,6 +536,7 @@ impl Handle {
             queue: Rc::new(RefCell::new(Queue {
                 requests: Vec::new(),
                 next_popup: 1,
+                next_mount: 1,
                 wake: None,
                 outputs: Vec::new(),
                 insets: BTreeMap::new(),
@@ -549,6 +597,33 @@ impl Handle {
             build: Box::new(build),
         });
         id
+    }
+
+    /// Mounts `content` on a node under `spec.parent`; it appears in the host's next turn. The id is for
+    /// [`resize_mount`](Self::resize_mount) and [`unmount`](Self::unmount). The node goes with its parent when the parent goes.
+    pub fn mount(&self, spec: MountSpec, content: Box<dyn Content>) -> MountId {
+        let id = {
+            let mut queue = self.queue.borrow_mut();
+            let id = MountId(queue.next_mount);
+            queue.next_mount += 1;
+            id
+        };
+        self.push(Request::Mount {
+            id,
+            spec: Box::new(spec),
+            content,
+        });
+        id
+    }
+
+    /// Gives a mounted content a new size, in logical pixels: its node and its picture follow.
+    pub fn resize_mount(&self, id: MountId, size: (f64, f64)) {
+        self.push(Request::ResizeMount { id, size });
+    }
+
+    /// Takes a mounted content and its node away.
+    pub fn unmount(&self, id: MountId) {
+        self.push(Request::Unmount(id));
     }
 
     /// The output named `connector` as it is now: its size and scale change with a mode or scale change, which a content made
@@ -915,6 +990,8 @@ pub struct Shell<S: Stage> {
     surfaces: Vec<SurfaceState>,
     next_surface: u32,
     panes: BTreeMap<Nid, Pane>,
+    /// The node of each mounted content.
+    mounts: BTreeMap<MountId, Nid>,
     popups: Vec<PopupState>,
     layers: BTreeMap<Nid, Layer>,
     cards: BTreeMap<Nid, Cards>,
@@ -951,6 +1028,7 @@ impl<S: Stage> Shell<S> {
             surfaces: Vec::new(),
             next_surface: 1,
             panes: BTreeMap::new(),
+            mounts: BTreeMap::new(),
             popups: Vec::new(),
             layers: BTreeMap::new(),
             cards: BTreeMap::new(),
@@ -1234,7 +1312,16 @@ impl<S: Stage> Shell<S> {
                 self.settle.get_or_insert(now + SETTLE);
             }
             Event::BufferScale(node) => {
-                if self.panes.contains_key(&node) {
+                if self.mounts.values().any(|mounted| *mounted == node) {
+                    // A mounted content has no output to wait out a burst of changes for: it follows its node's scale.
+                    let scale = self.scale_of(node, 1.0);
+                    if let Some(pane) = self.panes.get_mut(&node)
+                        && (pane.requested - scale).abs() > 1e-9
+                    {
+                        let size = pane.logical;
+                        configure(pane, size, scale, &self.caps);
+                    }
+                } else if self.panes.contains_key(&node) {
                     self.settle.get_or_insert(now + SETTLE);
                 }
             }
@@ -1392,6 +1479,7 @@ impl<S: Stage> Shell<S> {
             return;
         }
         if self.panes.contains_key(&node) {
+            self.mounts.retain(|_, mounted| *mounted != node);
             self.drop_pane(node);
         }
     }
@@ -2068,6 +2156,13 @@ impl<S: Stage> Shell<S> {
                 Request::OpenPopup { id, spec, content } => self.open_popup(id, spec, content),
                 Request::ClosePopup(id) => self.close_popup(id, now),
                 Request::CloseAllPopups => self.close_all_popups(now),
+                Request::Mount { id, spec, content } => self.mount(id, *spec, content),
+                Request::ResizeMount { id, size } => self.resize_mount(id, size),
+                Request::Unmount(id) => {
+                    if let Some(node) = self.mounts.remove(&id) {
+                        self.drop_pane(node);
+                    }
+                }
                 Request::OpenPopupWith { id, build } => {
                     if let Some((spec, content)) = build() {
                         self.open_popup(id, Box::new(spec), content);
@@ -2417,6 +2512,81 @@ impl<S: Stage> Shell<S> {
                 Level::Warn,
                 &format!("shell: a scale could not be animated: {error}"),
             );
+        }
+    }
+
+    // ---- mounted contents -------------------------------------------------------------------------------------------
+
+    /// Makes the node of a mounted content under its parent and paints the content into it.
+    fn mount(&mut self, id: MountId, spec: MountSpec, mut content: Box<dyn Content>) {
+        let name = format!("{}#{}", spec.name, id.0);
+        let node = match self.stage.create_buffer(&name) {
+            Ok(node) => node,
+            Err(error) => {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: {name} could not be made: {error}"),
+                );
+                return;
+            }
+        };
+        let mut made = Ok(());
+        for (property, value) in spec.set {
+            made = made.and_then(|()| self.stage.set(node, property, value));
+        }
+        let made = made
+            .and_then(|()| self.stage.set(node, "width", Val::Num(spec.size.0)))
+            .and_then(|()| self.stage.set(node, "height", Val::Num(spec.size.1)))
+            .and_then(|()| self.stage.insert_into(node, spec.parent));
+        if let Err(error) = made {
+            self.log(
+                Level::Warn,
+                &format!("shell: {name} could not be set up: {error}"),
+            );
+            let _ = self.stage.destroy(node);
+            return;
+        }
+        content.set_waker(self.waker());
+        let scale = self.scale_of(node, 1.0);
+        let mut pane = Pane {
+            content,
+            requested: scale,
+            scale,
+            frame: Frame::new(1, 1),
+            owed: Owed::Whole,
+            label: String::new(),
+            draws: true,
+            logical: spec.size,
+            rested: false,
+        };
+        configure(&mut pane, spec.size, scale, &self.caps);
+        self.panes.insert(node, pane);
+        self.mounts.insert(id, node);
+        if let Some(on_node) = spec.on_node {
+            on_node(node);
+        }
+    }
+
+    /// Gives a mounted content's node and picture a new size.
+    fn resize_mount(&mut self, id: MountId, size: (f64, f64)) {
+        let Some(&node) = self.mounts.get(&id) else {
+            return;
+        };
+        let Some(pane) = self.panes.get_mut(&node) else {
+            return;
+        };
+        if pane.logical == size {
+            return;
+        }
+        let scale = pane.requested;
+        configure(pane, size, scale, &self.caps);
+        for (property, value) in [("width", size.0), ("height", size.1)] {
+            if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: a mounted node could not be resized: {error}"),
+                );
+            }
         }
     }
 

@@ -47,6 +47,12 @@ One popup of the host at the overlay band, centred on the focused window's outpu
 - Picture frame: radius 5 on `DeskPaint::Background`, with a `view` node of the window over it, cropped to the window's size and clipped to the frame's corners (`:629-654`). The application's icon at 36 px and 30 % opacity stands in only when the window reports no size.
 - Fade: the strip is whole at once and fades out over 100 ms out cubic; instant under reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's `reduced-motion`, or a renderer with no program effects) (`:102-117`).
 
+## Panels
+
+When the strip is shown the plugin emits `bingux.panel.opened` with `switcher`, and `bingux.panel.closed` when the session ends
+(`shell.qml:256-257` closed every other panel and the dock's menus when the strip showed). It closes the strip, as Escape does,
+when another plugin's panel opens (`bingux_shell_host::panels::listen`; `design/shell.md`, "Decisions").
+
 ## Differences from the QML that remain
 
 - The pictures are live `view` nodes of the windows, not PNG captures requested one at a time: they are current, sharp at the output's scale, and need no cache, so `previewPump`, `warmPreview` and the 30 s cache have no counterpart.

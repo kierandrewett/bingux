@@ -597,3 +597,13 @@ mod tests {
         assert_eq!(FAMILIES[1][1..], fallback[..]);
     }
 }
+
+/// Whether the width of `text` in `style` at scale 1 is in memory.
+#[cfg(test)]
+pub(crate) fn remembered(text: &str, style: TextStyle) -> bool {
+    let key = StyleKey::of(style, scaled_size(style, 1.0));
+    MEASURED.with_borrow(|all| {
+        all.get(&key)
+            .is_some_and(|measured| measured.widths.contains_key(text))
+    })
+}

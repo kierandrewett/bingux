@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use bingux_shell_host::panels::Dismissals;
 use bingux_shell_host::{Caps, Handle, PopupId, Waker};
 use bingux_ui::desktop::{desk_dialog, display_label};
 use bingux_ui::embed::view::IntoElement;
@@ -48,6 +49,9 @@ pub struct Tools {
     waker: Waker,
     desktop: Rc<dyn Desktop>,
     carriers: Carriers,
+    dismissals: Dismissals,
+    /// Tells the other plugins the window menu opened: they put their popups away.
+    menu_opened: Rc<dyn Fn()>,
     caps: Rc<dyn Fn() -> Caps>,
     after: After,
     queue: RefCell<Queue>,
@@ -68,6 +72,8 @@ impl Tools {
         waker: Waker,
         desktop: Rc<dyn Desktop>,
         carriers: Carriers,
+        dismissals: Dismissals,
+        menu_opened: Rc<dyn Fn()>,
         caps: Rc<dyn Fn() -> Caps>,
         after: After,
     ) -> Rc<Self> {
@@ -77,6 +83,8 @@ impl Tools {
             waker,
             desktop,
             carriers,
+            dismissals,
+            menu_opened,
             caps,
             after,
             queue: RefCell::new(Queue::new()),
@@ -160,11 +168,17 @@ impl Tools {
         let rows = rows::rows(&info.facts, &info.outputs);
         let tools = self.me();
         let output = carrier.output().clone();
+        (self.menu_opened)();
         carrier.open(MenuRequest {
             at: ((x - output.x) as f32, (y - output.y) as f32),
             rows,
             choose: Rc::new(move |action| tools.chosen(window, action)),
         });
+    }
+
+    /// Another plugin's panel opened: the window menu goes.
+    pub fn close_menu(&self) {
+        self.dismissals.ask();
     }
 
     fn chosen(&self, window: u64, action: Action) {

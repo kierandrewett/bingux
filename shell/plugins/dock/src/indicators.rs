@@ -494,6 +494,42 @@ impl Dot {
     }
 }
 
+impl From<View> for bingux_ui::desktop::Indicators {
+    fn from(view: View) -> Self {
+        Self {
+            width: view.width as f32,
+            pill: view.pill.map(|pill| bingux_ui::desktop::LoadingPill {
+                opacity: pill.opacity as f32,
+                track: pill.track as f32,
+                bar: (
+                    pill.bar.0 as f32,
+                    pill.bar.1 as f32,
+                    pill.bar.2 as f32,
+                    pill.bar.3 as f32,
+                ),
+            }),
+            dots_opacity: view.dots_opacity as f32,
+            dots: view
+                .dots
+                .into_iter()
+                .map(|dot| bingux_ui::desktop::Dot {
+                    x: dot.x as f32,
+                    slot: dot.slot as f32,
+                    width: dot.width as f32,
+                    mix: dot.mix as f32,
+                    opacity: dot.opacity as f32,
+                    scale: dot.scale as f32,
+                })
+                .collect(),
+            viewport: (view.viewport.0 as f32, view.viewport.1 as f32),
+            scroll: view.scroll as f32,
+            more_before: view.more_before as f32,
+            more_after: view.more_after as f32,
+            label: view.label,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -668,41 +704,5 @@ mod tests {
         assert_eq!(done.dots[0].width, 16.0);
         assert_eq!(done.dots[1].width, 6.0);
         assert_eq!(done.dots[0].mix, 1.0);
-    }
-}
-
-impl From<View> for bingux_ui::desktop::Indicators {
-    fn from(view: View) -> Self {
-        Self {
-            width: view.width as f32,
-            pill: view.pill.map(|pill| bingux_ui::desktop::LoadingPill {
-                opacity: pill.opacity as f32,
-                track: pill.track as f32,
-                bar: (
-                    pill.bar.0 as f32,
-                    pill.bar.1 as f32,
-                    pill.bar.2 as f32,
-                    pill.bar.3 as f32,
-                ),
-            }),
-            dots_opacity: view.dots_opacity as f32,
-            dots: view
-                .dots
-                .into_iter()
-                .map(|dot| bingux_ui::desktop::Dot {
-                    x: dot.x as f32,
-                    slot: dot.slot as f32,
-                    width: dot.width as f32,
-                    mix: dot.mix as f32,
-                    opacity: dot.opacity as f32,
-                    scale: dot.scale as f32,
-                })
-                .collect(),
-            viewport: (view.viewport.0 as f32, view.viewport.1 as f32),
-            scroll: view.scroll as f32,
-            more_before: view.more_before as f32,
-            more_after: view.more_after as f32,
-            label: view.label,
-        }
     }
 }

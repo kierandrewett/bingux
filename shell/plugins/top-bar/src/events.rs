@@ -15,9 +15,6 @@
 use bingux_ui::desktop::AnchorRect;
 use gnoblin::services::Val;
 
-pub const REQUEST: &str = "bingux.panel.request";
-pub const OPENED: &str = "bingux.panel.opened";
-pub const CLOSED: &str = "bingux.panel.closed";
 pub const COUNT: &str = "bingux.notifications.count";
 pub const ARCHIVED: &str = "bingux.notifications.archived";
 
@@ -50,14 +47,6 @@ pub fn request(panel: &str, action: Action, anchor: AnchorRect, output: &str) ->
         Val::Double(f64::from(anchor.height)),
         Val::Text(output.to_owned()),
     ]
-}
-
-/// The panel name of a `bingux.panel.opened` or `closed`.
-pub fn panel_of(args: &[Val]) -> Option<&str> {
-    match args.first() {
-        Some(Val::Text(name)) => Some(name),
-        _ => None,
-    }
 }
 
 /// The count of a `bingux.notifications.count`.
@@ -100,11 +89,5 @@ mod tests {
         assert_eq!(count_of(&[Val::Uint(4)]), Some(4));
         assert_eq!(count_of(&[Val::Text("4".into())]), None);
         assert_eq!(count_of(&[]), None);
-    }
-
-    #[test]
-    fn a_panel_name_is_the_first_text() {
-        assert_eq!(panel_of(&[Val::Text("calendar".into())]), Some("calendar"));
-        assert_eq!(panel_of(&[Val::Int(1)]), None);
     }
 }

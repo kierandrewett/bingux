@@ -347,17 +347,10 @@ fn the_bars_request_toggles_and_another_panel_closes_it() {
     fixture.search.requested("toggle", Some("DP-1"));
     fixture.card();
     assert_eq!(fixture.rig.shell.open_popups().len(), 1);
-    fixture.search.other_opened("notifications");
+    fixture.search.other_opened();
     fixture.until("the card closed", |rig| rig.shell.open_popups().is_empty());
     fixture.search.requested("open", None);
     fixture.card();
-    fixture.search.other_opened("search");
-    fixture.rig.turn();
-    assert_eq!(
-        fixture.rig.shell.open_popups().len(),
-        1,
-        "its own panel opening is no reason to close"
-    );
     fixture.search.requested("toggle", None);
     fixture.until("the card closed", |rig| rig.shell.open_popups().is_empty());
 }

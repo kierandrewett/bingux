@@ -167,7 +167,9 @@ impl Backend for Live {
     }
 
     fn out(&self, out: Out) {
-        let _ = self.poster.post(move |g| crate::emit(g, &out));
+        let _ = self
+            .poster
+            .post(move |g| bingux_shell_host::watch(g, "emit", || crate::emit(g, &out)));
     }
 
     fn output(&self) -> Option<Rect> {
@@ -470,10 +472,12 @@ pub mod dnd {
             },
             move |stop| {
                 let tell = |banners: bool| {
-                    let _ = poster.post(move |_| {
-                        if let Some(hub) = crate::active() {
-                            hub.set_do_not_disturb(!banners, Instant::now());
-                        }
+                    let _ = poster.post(move |g| {
+                        bingux_shell_host::watch(g, "do-not-disturb", || {
+                            if let Some(hub) = crate::active() {
+                                hub.set_do_not_disturb(!banners, Instant::now());
+                            }
+                        });
                     });
                 };
                 if let Ok(out) = Command::new("gsettings")

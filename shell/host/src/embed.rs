@@ -382,6 +382,11 @@ impl EmbedContent {
         self.root.id()
     }
 
+    /// The root, to read what its layout came out to be ([`EmbedRoot::components`]).
+    pub fn root(&self) -> &EmbedRoot {
+        &self.root
+    }
+
     /// The root, to install a popup backend on it.
     pub fn root_mut(&mut self) -> &mut EmbedRoot {
         &mut self.root
@@ -558,6 +563,8 @@ struct PopupInfo {
     /// What the card was placed against: its parent's origin and the output it is kept on, to place it again when its size
     /// changes.
     place: Option<((f32, f32), UiRect)>,
+    /// Tells its opener what happens to it.
+    notify: Rc<dyn Fn(PopupEvent)>,
 }
 
 /// Decorates the content of a popup before the host takes it.
@@ -677,6 +684,23 @@ impl EmbedPopups {
             .values()
             .filter(|info| info.root == root_id)
             .count()
+    }
+
+    /// Puts away every popup of this backend as an outside click does: each opener is told it was dismissed, then the card goes
+    /// (it fades as it does for any close). For a panel that opens elsewhere in the shell.
+    pub fn dismiss_all(&self) {
+        let mine: Vec<(Token, PopupId, Rc<dyn Fn(PopupEvent)>)> = self
+            .inner
+            .popups
+            .borrow()
+            .iter()
+            .map(|(token, info)| (*token, info.id, Rc::clone(&info.notify)))
+            .collect();
+        for (token, id, notify) in mine {
+            notify(PopupEvent::Dismissed);
+            self.inner.popups.borrow_mut().remove(&token);
+            self.inner.handle.close_popup(id);
+        }
     }
 }
 
@@ -852,6 +876,7 @@ impl PopupBackend for EmbedPopups {
                 .get(&parent)
                 .map_or(0, |info| info.root),
         };
+        let notify = request.notifier();
         let request = Rc::new(RefCell::new(Some(request)));
         let building = Rc::clone(&inner);
         let id = inner.handle.open_popup_with(move || {
@@ -871,6 +896,7 @@ impl PopupBackend for EmbedPopups {
                 root,
                 rect: Rect::default(),
                 place: None,
+                notify,
             },
         );
         token

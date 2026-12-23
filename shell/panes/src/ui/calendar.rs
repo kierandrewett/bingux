@@ -333,7 +333,7 @@ impl DayGrid {
 }
 
 /// A day of the grid: a 40 px cell holding a 36 px face.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct DayCell {
     date: Date,
     in_month: bool,
@@ -342,6 +342,19 @@ struct DayCell {
     focused: bool,
     dot: bool,
     on_press: EventHandler<Date>,
+}
+
+/// What a cell shows. The handler is left out: the grid makes a new one for each cell each time it renders, and it always does the same
+/// (choose `date`), so comparing it made every cell render again whenever the grid did, three times when the popup opened.
+impl PartialEq for DayCell {
+    fn eq(&self, other: &Self) -> bool {
+        self.date == other.date
+            && self.in_month == other.in_month
+            && self.today == other.today
+            && self.selected == other.selected
+            && self.focused == other.focused
+            && self.dot == other.dot
+    }
 }
 
 impl Component for DayCell {

@@ -302,23 +302,25 @@ mod tests {
 
     #[test]
     fn the_saved_layout_and_the_choices_are_read() {
-        let mut desktop = Desktop::default();
-        desktop.dock_size = 40;
-        desktop.dock_alignment = "right".into();
-        desktop.dock_click = "focus".into();
-        desktop.dock_middle_click = "close".into();
-        desktop.dock_scroll = "none".into();
-        desktop.dock_scroll_direction = "reverse".into();
-        desktop.dock_apps = Some(DockApps {
-            pinned_apps: vec!["a".into(), "b".into()],
-            order: vec!["b".into(), "a".into()],
-        });
-        desktop.dock_folders = vec![DockFolder {
-            id: "folder:1".into(),
-            name: "Work".into(),
-            color: "red".into(),
-            apps: vec!["a".into(), "b".into()],
-        }];
+        let desktop = Desktop {
+            dock_size: 40,
+            dock_alignment: "right".into(),
+            dock_click: "focus".into(),
+            dock_middle_click: "close".into(),
+            dock_scroll: "none".into(),
+            dock_scroll_direction: "reverse".into(),
+            dock_apps: Some(DockApps {
+                pinned_apps: vec!["a".into(), "b".into()],
+                order: vec!["b".into(), "a".into()],
+            }),
+            dock_folders: vec![DockFolder {
+                id: "folder:1".into(),
+                name: "Work".into(),
+                color: "red".into(),
+                apps: vec!["a".into(), "b".into()],
+            }],
+            ..Desktop::default()
+        };
         let prefs = Prefs::from_desktop(&desktop);
         assert_eq!(prefs.size, 40);
         assert_eq!(prefs.alignment, Alignment::Right);
@@ -356,11 +358,15 @@ mod tests {
 
     #[test]
     fn a_saved_layout_patches_the_pins_and_the_folders_only_when_they_changed() {
-        let mut prefs = Prefs::default();
-        prefs.saved = true;
+        let prefs = Prefs {
+            saved: true,
+            ..Prefs::default()
+        };
         let before = Layout::default();
-        let mut layout = Layout::default();
-        layout.pinned = vec!["a".into()];
+        let mut layout = Layout {
+            pinned: vec!["a".into()],
+            ..Layout::default()
+        };
         let patch = prefs.patch(&before, &layout).expect("a patch");
         assert_eq!(patch["desktop"]["dock_apps"]["pinned_apps"][0], "a");
         assert!(patch["desktop"].get("dock_folders").is_none());
@@ -380,9 +386,11 @@ mod tests {
         let prefs = Prefs::default();
         assert!(!prefs.saved);
         let before = Layout::default();
-        let mut layout = Layout::default();
-        layout.pinned = vec!["a".into()];
-        layout.order = vec!["a".into()];
+        let layout = Layout {
+            pinned: vec!["a".into()],
+            order: vec!["a".into()],
+            ..Layout::default()
+        };
         assert!(prefs.patch(&before, &layout).is_none());
         let state = prefs.state_after(&before, &layout, &|id| id.to_owned());
         assert_eq!(

@@ -799,7 +799,7 @@ window-tools {
 
 The Bingux desktop turns Gnoblin's bundled `window-frames` off and loads the `bingux-window-frames` plugin
 (`shell/plugins/window-frames`) in its place. It draws the titlebar and resize handles of windows the compositor frames with
-bingux-ui's frame bar. Use and settings are in [Window frames](window-frames.md), the facts in `design/surfaces/window-frames.md`.
+bingux-ui's own header bar, one live root for each window. Use and settings are in [Window frames](window-frames.md), the facts in `design/surfaces/window-frames.md`.
 
 ```kdl
 window-frames false
