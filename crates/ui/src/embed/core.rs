@@ -177,27 +177,29 @@ unsafe impl Sync for SharedFace {}
 static INTERFACE_FACES: crate::computed::Computed<Vec<SharedFace>> =
     crate::computed::Computed::new();
 
-/// Set when [`warm_process_caches`] has finished: from then on nothing it held can make a thread wait.
-static WARMED: AtomicBool = AtomicBool::new(false);
+/// Set when the process's text engine is ready to hand to the roots ([`warm_process_caches`] has made the interface font's typefaces
+/// and a text engine with them), or when the warm-up ends some other way: from then on a root does not wait for the warm-up.
+static ENGINE_READY: AtomicBool = AtomicBool::new(false);
 
 /// Set by [`expect_warm_up`]: a host has started, or is about to start, [`warm_process_caches`] on a thread of its own.
 static EXPECTED: AtomicBool = AtomicBool::new(false);
 
-/// The wake-ups of the roots that are waiting for the warm-up to end ([`Core::pending`]).
+/// The wake-ups of the roots that are waiting for the text engine ([`Core::pending`]).
 static WAITING: Mutex<Vec<std::sync::Weak<WakeHook>>> = Mutex::new(Vec::new());
 
-/// Whether the interface fonts are still being made by the warm-up thread: a root mounted now leaves its text engine, and so its
-/// first frame, until the warm-up has ended rather than make the fonts itself.
+/// Whether the text engine is still being made by the warm-up thread: a root mounted now leaves its text engine, and so its first
+/// frame, until the engine is there rather than make the fonts itself.
 fn warm_up_in_flight() -> bool {
-    EXPECTED.load(Ordering::Acquire) && !WARMED.load(Ordering::Acquire)
+    EXPECTED.load(Ordering::Acquire) && !ENGINE_READY.load(Ordering::Acquire)
 }
 
-/// Says that the calling host starts [`warm_process_caches`] on another thread, before it starts it. Until that thread has finished
-/// (or [`abandon_warm_up`] says it will not), a root mounted in this process waits for the fonts instead of making them itself: the
-/// plugin thread serves every plugin of the compositor, and finding the interface font (`fc-list`, reading its files, starting
-/// fontconfig) takes seconds on a loaded machine with a cold cache, all of it a wait for a child process or the disk. The root
-/// mounts at once and draws its first frame in the turn the warm-up ends, which wakes it. A host that never calls this (an
-/// application, a test) has roots that make the fonts themselves, as they always did.
+/// Says that the calling host starts [`warm_process_caches`] on another thread, before it starts it. Until that thread has made the
+/// text engine (or [`abandon_warm_up`] says it will not), a root mounted in this process waits for it instead of making the fonts
+/// itself: the plugin thread serves every plugin of the compositor, and finding the interface font (`fc-list`, reading its file,
+/// starting fontconfig) takes seconds on a loaded machine with a cold cache, all of it a wait for a child process or the disk. The
+/// root mounts at once and draws its first frame in the turn the engine is made, which wakes it. The warm-up's later stages
+/// (the monospace family, the fonts of other scripts) take longer still and nothing waits for them. A host that never calls this
+/// (an application, a test) has roots that make the fonts themselves, as they always did.
 pub fn expect_warm_up() {
     EXPECTED.store(true, Ordering::Release);
 }
@@ -328,17 +330,14 @@ struct Fonts {
 /// The first root a thread makes builds them, and the interface font's typefaces are most of it: decoding four font files takes
 /// tens of milliseconds. A plugin whose first root comes late (a menu, a toast, an OSD card) would spend that inside the input
 /// or timer turn that opens it, with the thread unable to serve anything else. Calling this when the thread is idle moves what
-/// is left of the cost out of the turn. The typefaces themselves are made on the thread [`warm_process_caches`] runs on: when it
-/// has not finished them this does nothing and answers `false`, and a later call finds them (it would otherwise hold the
-/// thread for as long as the decoding takes). Needs no root, and does nothing when the fonts exist.
+/// is left of the cost out of the turn. The typefaces and the engine are made on the thread [`warm_process_caches`] runs on: when
+/// it has not finished them this does nothing and answers `false`, and a later call finds them (it would otherwise hold the
+/// thread for as long as making them takes). Needs no root, and does nothing when the fonts exist.
 pub fn prepare_thread() -> bool {
     if SHARED_FONTS.with_borrow(Option::is_some) {
         return true;
     }
-    // While the warm-up thread runs it may hold what building the fonts needs (Skia's font manager starts fontconfig, the first
-    // layout holds the FreeType lock): this turn leaves the work to a later one rather than wait for it, and the typefaces being
-    // ready is not enough.
-    if !WARMED.load(Ordering::Acquire) || !interface_faces_ready() {
+    if warm_up_in_flight() || !interface_faces_ready() {
         return false;
     }
     complete_shared_fonts()
@@ -354,9 +353,9 @@ unsafe impl Send for Made {}
 
 static MADE: Mutex<Option<Made>> = Mutex::new(None);
 
-/// Gives this thread its shared fonts once the process's warm-up is over: the engine the warm-up thread made (with its caches
-/// already holding the styles of the desktop) when nobody has taken it, else one made here. False while the warm-up runs: the
-/// caller leaves what it was going to do with the fonts to a later turn. Taking the engine costs a pointer, so no turn pays for fonts.
+/// Gives this thread its shared fonts once the process's text engine is made: the engine the warm-up thread made (with the styles of
+/// the desktop laid out in it) when nobody has taken it, else one made here. False while the warm-up has not made it: the caller
+/// leaves what it was going to do with the fonts to a later turn. Taking the engine costs a pointer, so no turn pays for fonts.
 fn complete_shared_fonts() -> bool {
     if SHARED_FONTS.with_borrow(Option::is_some) {
         return true;
@@ -393,21 +392,33 @@ pub(crate) fn shared_collection(make: bool) -> Option<FontCollection> {
     })
 }
 
-/// Builds, once for the process, what the first root would otherwise build inside its turn and what any thread may build:
+/// Builds, once for the process, what the first root would otherwise build inside its turn and what any thread may build, in two
+/// stages.
 ///
-/// - the interface font's files and the names of the interface and monospace families, which each run `fc-list` or `fc-match`
-///   and wait for it;
-/// - the system font manager: fontconfig reads its configuration and the cache of every installed font the first time it is asked
-///   for a family, a style or a fallback for a character, which takes tens of milliseconds;
-/// - the localiser's bundles, which parse the catalogue of the interface language.
+/// The first is what a root cannot draw without, and it is the only one a root waits for: the localiser's bundles (parsing the
+/// catalogue of the interface language), the interface font's file and typefaces (which run `fc-list` and read the file), and a
+/// text engine with them in which the styles of the desktop's Latin text are laid out. The engine is handed to the first thread that
+/// asks ([`complete_shared_fonts`]) and the roots that waited for it are woken.
 ///
-/// The shell calls it from a thread of its own as soon as a plugin starts; a root made before it ends waits for what it needs.
+/// The second is what only some text needs, and takes as long as the disk takes: the monospace family (`fc-list` again), the system
+/// font manager (fontconfig reads its configuration and the cache of every installed font the first time it is asked for a family,
+/// a style or a fallback for a character) and the fonts of other scripts, which a layout of Japanese and Arabic text opens: a
+/// large file read cold. It runs in an engine of its own that no root holds, so that what it makes (the text libraries' tables for
+/// those scripts, the system's fallback typefaces) is in memory before a title in one of them is laid out by a turn.
+///
+/// The shell calls it from a thread of its own as soon as a plugin starts; a root made before the first stage ends waits for it.
 pub fn warm_process_caches() {
-    /// Ends the warm-up for the roots that wait for it, even when it unwinds: they then make what is missing themselves.
+    warm_process_caches_with(|_| {});
+}
+
+/// [`warm_process_caches`], calling `done` with the name of each part of it as that part ends, for a host that logs where the time of
+/// a slow warm-up went.
+pub fn warm_process_caches_with(mut done: impl FnMut(&'static str)) {
+    /// Ends the wait of the roots, even when the warm-up unwinds: they then make what is missing themselves.
     struct Finish;
     impl Drop for Finish {
         fn drop(&mut self) {
-            WARMED.store(true, Ordering::Release);
+            ENGINE_READY.store(true, Ordering::Release);
             wake_waiting();
         }
     }
@@ -416,10 +427,25 @@ pub fn warm_process_caches() {
     // The messages of the interface language first: it is the shortest of these and any text a plugin's thread asks for before the
     // warm-up ends is built there, a catalogue read the thread has to wait for. Parsing the catalogue takes tens of milliseconds.
     crate::i18n::warm();
-    // The interface and the monospace families and the interface font's files: each asks fontconfig by running `fc-list` or
-    // `fc-match` and waiting for it, the first time in the process, which is whichever thread builds the first root.
+    done("messages");
+    // The interface font's files: each asks fontconfig by running `fc-list` and waiting for it, the first time in the process,
+    // which is whichever thread builds the first root.
     let _ = interface_faces();
+    done("interface font");
+    let engine = SharedFonts::new();
+    done("text engine");
+    warm_latin(&engine);
+    done("latin layout");
+    *MADE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Made(engine));
+    ENGINE_READY.store(true, Ordering::Release);
+    wake_waiting();
+    done("hand-over");
+
+    crate::computed::diagnostic_pause_late();
     let _ = crate::typography::mono_family();
+    done("monospace family");
     let system = FontMgr::default();
     let _ = system.count_families();
     let _ = system.match_family("sans-serif").count();
@@ -429,57 +455,59 @@ pub fn warm_process_caches() {
         &[] as &[&str],
         i32::from(b'a'),
     );
-    let made = warm_text_layout();
-    *MADE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Made(made));
+    done("system fonts");
+    warm_other_scripts(&SharedFonts::new());
+    done("other scripts");
 }
 
-/// Lays text out in the styles of the desktop with a new text engine and returns it: the first layout of the process loads the text
-/// libraries' tables (script and line-break data, shaping, the glyph caches), and the first use of each weight and size resolves its
-/// typeface and fills a glyph cache, which is tens of milliseconds for a style a label of a root draws first. The engine is the one
-/// the plugin thread then takes ([`complete_shared_fonts`]), so what a style has made stays made: a root that laid its first label out
-/// itself would spend it in its turn. The digits of a calendar are laid out too, in the two weights the calendar draws them in.
-fn warm_text_layout() -> SharedFonts {
+/// Lays `text` out in `size` and `weight` with `engine` and drops the paragraph: what the engine and the text libraries keep of it
+/// (the typeface of the style, its glyph caches, the libraries' tables) is what a later layout of the style does not make again.
+fn lay_out(engine: &SharedFonts, size: f32, weight: i32, text: &str) {
     use freya::engine::prelude::{
         FontStyle, ParagraphBuilder, ParagraphStyle, TextStyle as SkTextStyle,
     };
-    let shared = SharedFonts::new();
-    let lay_out = |size: f32, weight: i32, text: &str| {
-        let mut style_of = SkTextStyle::new();
-        style_of.set_font_size(size);
-        style_of.set_font_families(&shared.default);
-        style_of.set_font_style(FontStyle::new(
-            weight.into(),
-            freya::engine::prelude::Width::NORMAL,
-            freya::engine::prelude::Slant::Upright,
-        ));
-        let mut style = ParagraphStyle::new();
-        style.set_text_style(&style_of);
-        let mut builder = ParagraphBuilder::new(&style, shared.collection.clone());
-        builder.push_style(&style_of);
-        builder.add_text(text);
-        let mut paragraph = builder.build();
-        paragraph.layout(240.0);
-    };
-    lay_out(
-        12.0,
-        400,
-        "Aa Bb 0123456789% \u{2026} \u{2192} \u{65e5}\u{672c}\u{8a9e} \u{627}\u{644}",
-    );
+    let mut style_of = SkTextStyle::new();
+    style_of.set_font_size(size);
+    style_of.set_font_families(&engine.default);
+    style_of.set_font_style(FontStyle::new(
+        weight.into(),
+        freya::engine::prelude::Width::NORMAL,
+        freya::engine::prelude::Slant::Upright,
+    ));
+    let mut style = ParagraphStyle::new();
+    style.set_text_style(&style_of);
+    let mut builder = ParagraphBuilder::new(&style, engine.collection.clone());
+    builder.push_style(&style_of);
+    builder.add_text(text);
+    let mut paragraph = builder.build();
+    paragraph.layout(240.0);
+}
+
+/// Lays the Latin text of the desktop out in `engine`, the engine the plugin thread then takes ([`complete_shared_fonts`]): the first
+/// layout of the process loads the text libraries' tables (line-break data, shaping), and the first use of each weight and size
+/// resolves its typeface and fills a glyph cache, which is tens of milliseconds for a style that a label of a root draws first. What
+/// a style has made stays made, where a root that laid its first label out itself would spend it in its turn. The digits of a
+/// calendar are laid out too, in the two weights the calendar draws them in.
+fn warm_latin(engine: &SharedFonts) {
+    lay_out(engine, 12.0, 400, "Aa Bb 0123456789% \u{2026} \u{2192}");
     // Every size and weight the desktop's styles use (`style::desktop`), once each.
     let letters: String = ('A'..='Z').chain('a'..='z').chain('0'..='9').collect();
     for size in WARMED_SIZES {
         for weight in WARMED_WEIGHTS {
-            lay_out(size, weight, &letters);
+            lay_out(engine, size, weight, &letters);
         }
     }
     for weight in [400, 600] {
         for day in 1..=31 {
-            lay_out(14.0, weight, &day.to_string());
+            lay_out(engine, 14.0, weight, &day.to_string());
         }
     }
-    shared
+}
+
+/// Lays Japanese and Arabic text out in `engine`: the first text of a script the interface font has no glyphs for asks the system
+/// for a font that has them, which opens a large file and loads the tables of the script's line breaking and shaping.
+fn warm_other_scripts(engine: &SharedFonts) {
+    lay_out(engine, 12.0, 400, "\u{65e5}\u{672c}\u{8a9e} \u{627}\u{644}");
 }
 
 /// The sizes of the desktop's text styles in px (`TextSize`), and the weights they are drawn in.

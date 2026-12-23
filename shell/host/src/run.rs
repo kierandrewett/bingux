@@ -198,16 +198,34 @@ fn warm_fonts(host: &Host) -> Option<crate::worker::Worker> {
             || {},
             move |_| {
                 let meter = Meter::start();
-                bingux_ui::embed::warm_process_caches();
+                let mut lap = Meter::start();
+                let mut parts = Vec::new();
+                let mut roots_waited = std::time::Duration::ZERO;
+                bingux_ui::embed::warm_process_caches_with(|part| {
+                    let spent = lap.spent();
+                    parts.push(format!(
+                        "{part}: wall_us={} cpu_us={}",
+                        spent.wall.as_micros(),
+                        spent.cpu.as_micros()
+                    ));
+                    if part == "hand-over" {
+                        roots_waited = meter.wall();
+                    }
+                    lap = Meter::start();
+                });
                 let spent = meter.spent();
-                // What the plugin thread would have waited for, had a root not waited instead: worth a line when it was long.
-                if spent.wall >= SLOW_CALLBACK {
+                // With `BINGUX_SHELL_TIMING=1`, a line with where the warm-up's time went. Roots wait for the first stage only, up to the
+                // hand-over of the text engine; the rest is time nothing waits for. A start is not a warning, so with no timing asked
+                // for the host says nothing: the session tests fail on a `shell:` line.
+                if timing::mode_from_env() == timing::Mode::Every {
                     let _ = poster.post(move |host| {
                         host.log_at(
                             LogLevel::Info,
                             &format!(
-                                "shell: the font warm-up took {} (roots waited for it)",
-                                spent.line()
+                                "shell-warm-up {} roots_waited_us={} parts=[{}]",
+                                spent.line(),
+                                roots_waited.as_micros(),
+                                parts.join(", ")
                             ),
                         );
                     });

@@ -88,7 +88,9 @@ pub use crate::popup_windows::place::{
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
 pub(crate) use core::shared_collection;
-pub use core::{abandon_warm_up, expect_warm_up, prepare_thread, warm_process_caches};
+pub use core::{
+    abandon_warm_up, expect_warm_up, prepare_thread, warm_process_caches, warm_process_caches_with,
+};
 pub use shared::Shared;
 
 /// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per

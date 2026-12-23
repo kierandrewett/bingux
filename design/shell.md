@@ -250,7 +250,7 @@ the numbers do not show. The rules instead:
       typefaces) is a `Computed` (`crates/ui/src/computed.rs`), not a `OnceLock`: a thread that finds it unmade makes it itself and the
       first to finish publishes it, where a `OnceLock` made the second thread wait for the first for as long as `fc-list` took. Only a host
       that never announces a warm-up (an application, a test) has roots that make the fonts themselves; `prepare_thread` does nothing
-      until the warm-up has ended (Skia's font manager and the FreeType lock are held in it). The host logs `shell: the font warm-up took ...` (info) when it took 100 ms of wall time or more, and `shell: slow
+      until the warm-up has ended (Skia's font manager and the FreeType lock are held in it). With `BINGUX_SHELL_TIMING=1` the host logs `shell-warm-up ...` (info): the warm-up's wall and CPU time, how long roots waited (its first stage) and each part's time. It logs `shell: slow
 callback` (warn) for any plugin callback that held the thread that long, split into CPU time, time runnable in the run queue
       (`runnable_wait_us`, the machine's load) and time asleep (`asleep_us`, a wait): only the last is a defect of the code.
     - Pictures that change are made on a worker. A metric graph is a new SVG at every reading, and rasterising one on the plugin thread

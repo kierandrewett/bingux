@@ -1,18 +1,23 @@
-//! A root mounted while the host's font warm-up is still running waits for it: it makes no fonts itself, and draws when it ends.
+//! A root mounted while the host's font warm-up is still running waits for its first stage: it makes no fonts itself, and draws when
+//! the text engine is handed over, without waiting for the rest of the warm-up.
 //!
-//! The plugin thread of a compositor serves every plugin, and finding the interface font (`fc-list`, its files, fontconfig) takes
+//! The plugin thread of a compositor serves every plugin, and finding the interface font (`fc-list`, its file, fontconfig) takes
 //! seconds with a cold cache on a busy machine, all of it waiting for a child process or the disk. The host announces its warm-up
-//! thread ([`expect_warm_up`]) and a root mounted before it ends has built nothing, draws nothing and asks for no frame; the end of
-//! the warm-up wakes it, and its first frame is drawn then.
+//! thread ([`expect_warm_up`]) and a root mounted before the engine is made has built nothing, draws nothing and asks for no frame;
+//! the hand-over of the engine wakes it, and its first frame is drawn then. What the warm-up does after that (the monospace family,
+//! the fonts of other scripts) takes as long as the disk takes and nothing waits for it.
 //!
 //! This is a test binary of its own because the warm-up is a flag of the whole process: a root of another test, mounted in a thread
 //! beside it, would wait too. Keep it the only test in this file.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use bingux_ui::embed::{Appearance, EmbedRoot, PointerButton, expect_warm_up, warm_process_caches};
+use bingux_ui::embed::{
+    Appearance, EmbedRoot, PointerButton, expect_warm_up, warm_process_caches_with,
+};
 use bingux_ui::group::Group;
 use bingux_ui::rows::row;
 use freya::prelude::*;
@@ -48,7 +53,7 @@ impl Component for Rows {
 }
 
 #[test]
-fn a_root_mounted_during_the_warm_up_draws_when_it_ends() {
+fn a_root_mounted_during_the_warm_up_draws_when_the_engine_is_handed_over() {
     expect_warm_up();
     let pressed = Pressed(Arc::new(AtomicUsize::new(0)));
     let mut root = EmbedRoot::new(
@@ -73,7 +78,7 @@ fn a_root_mounted_during_the_warm_up_draws_when_it_ends() {
     root.tick(Instant::now());
     assert!(
         root.render(&mut pixels).is_empty(),
-        "the root draws nothing until the fonts exist"
+        "the root draws nothing until the text engine exists"
     );
     assert!(
         pixels.iter().all(|byte| *byte == 0),
@@ -82,7 +87,7 @@ fn a_root_mounted_during_the_warm_up_draws_when_it_ends() {
     assert_eq!(
         root.next_frame_due(),
         None,
-        "it asks for no frame: the end of the warm-up wakes it"
+        "it asks for no frame: the hand-over of the engine wakes it"
     );
     assert_eq!(woken.load(Ordering::SeqCst), 0, "nothing woke it yet");
     // A press while there is no tree to take it is kept, and reaches the row once the tree exists.
@@ -90,12 +95,24 @@ fn a_root_mounted_during_the_warm_up_draws_when_it_ends() {
     root.pointer_down(60.0, 20.0, PointerButton::Left);
     root.pointer_up(60.0, 20.0, PointerButton::Left);
 
-    std::thread::spawn(warm_process_caches)
-        .join()
-        .expect("the warm-up thread ends");
+    // The warm-up runs, and is held after the hand-over of the text engine for as long as the test takes to look at the root: what it
+    // does after that is not what the root waits for.
+    let (handed_over, handed) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let warm = std::thread::spawn(move || {
+        warm_process_caches_with(|part| {
+            if part == "hand-over" {
+                handed_over.send(()).expect("the test is listening");
+                released.recv().expect("the test releases the warm-up");
+            }
+        });
+    });
+    handed
+        .recv_timeout(Duration::from_secs(120))
+        .expect("the warm-up hands the engine over");
     assert!(
         woken.load(Ordering::SeqCst) >= 1,
-        "the end of the warm-up woke the root's host"
+        "the hand-over of the engine woke the root's host"
     );
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut drawn = false;
@@ -104,11 +121,20 @@ fn a_root_mounted_during_the_warm_up_draws_when_it_ends() {
         drawn = !root.render(&mut pixels).is_empty();
         std::thread::sleep(Duration::from_millis(16));
     }
-    assert!(drawn, "the first frame is drawn once the warm-up has ended");
+    assert!(
+        !warm.is_finished(),
+        "the warm-up thread is still in its second stage"
+    );
+    assert!(
+        drawn,
+        "the first frame is drawn once the engine is there, before the warm-up has ended"
+    );
     assert!(
         pixels.iter().any(|byte| *byte != 0),
         "and it has the rows in it"
     );
+    release.send(()).expect("the warm-up is waiting");
+    warm.join().expect("the warm-up thread ends");
     for _ in 0..10 {
         root.tick(Instant::now());
         std::thread::sleep(Duration::from_millis(16));
