@@ -1,0 +1,31 @@
+[package]
+name = "bingux-shell-installer"
+description = "The OS installer's wizard as a native Gnoblin plugin: a kiosk card over the installer session's wallpaper, talking to bingux-installer-daemon."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_installer"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-ui.workspace = true
+gnoblin.workspace = true
+jiff = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+bingux-ui.workspace = true
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

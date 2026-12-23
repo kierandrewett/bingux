@@ -38,6 +38,8 @@ mod folder;
 mod graph;
 mod greeter;
 mod icon_burst;
+mod kiosk;
+mod kiosk_form;
 mod label;
 mod marquee;
 pub(crate) mod menu;
@@ -136,6 +138,15 @@ pub use session::{
     session_background, session_bar, session_card, session_clock, session_field,
     session_layout_pill, session_link, session_look, session_osd, session_screen, session_scrim,
     session_spinner, shake_offset,
+};
+pub use kiosk::{
+    CARD_RADIUS, KioskCard, KioskChrome, KioskEvent, KioskMetrics, KioskPageStack, KioskScreen,
+    PAGE_SLIDE, kiosk_backdrop, kiosk_card, kiosk_page_stack, kiosk_screen, kiosk_sweep,
+};
+pub use kiosk_form::{
+    KioskField, KioskLog, KioskNotice, KioskOption, KioskScroll, KioskSwitchRow, KioskText,
+    KioskTone, kiosk_field, kiosk_gutter, kiosk_log, kiosk_notice, kiosk_option, kiosk_scroll,
+    kiosk_switch_row, kiosk_text,
 };
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use spinner::{DeskSpinner, desk_spinner};

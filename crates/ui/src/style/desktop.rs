@@ -1070,6 +1070,54 @@ pub(crate) fn clipped(rect: Rect) -> Rect {
     rect.overflow(Overflow::Clip)
 }
 
+/// `rect` with a ring of `width` px just inside its edge, rounded by `radius`: a focus ring that keeps to the box
+/// (`SessionRow.qml`'s `border.width: 2` while the row has the keyboard).
+pub(crate) fn inner_ring(rect: Rect, radius: f32, width: f32, colour: Color) -> Rect {
+    rect.corner_radius(radius).border(
+        Border::new()
+            .width(BorderWidth {
+                top: width,
+                right: width,
+                bottom: width,
+                left: width,
+            })
+            .alignment(BorderAlignment::Inner)
+            .fill(colour),
+    )
+}
+
+/// A line of text in `style` at `px` logical pixels, in `colour`: a size a surface measures at run time from its own scale (the
+/// installer card's type is `round(17 * uiScale)`), which no [`TextSize`] names.
+pub(crate) fn px_label(
+    style: crate::typography::TextStyle,
+    tokens: &Tokens,
+    text: impl Into<String>,
+    px: f32,
+    colour: Color,
+) -> Label {
+    style.label_filled(tokens, text, colour).font_size(px)
+}
+
+/// [`px_label`] that wraps, at line height `leading`.
+pub(crate) fn px_paragraph(
+    style: crate::typography::TextStyle,
+    tokens: &Tokens,
+    text: impl Into<String>,
+    px: f32,
+    leading: f32,
+    colour: Color,
+) -> Paragraph {
+    style
+        .paragraph_filled(tokens, text, colour)
+        .font_size(px)
+        .line_height(leading)
+}
+
+/// `rect` whose text, inherited by what it holds (a text input), is `px` logical pixels.
+pub(crate) fn px_inherit(rect: Rect, px: f32) -> Rect {
+    rect.font_size(px)
+}
+
 /// The colours of an OSD card (`OsdCard.qml`'s `color`, `ink`, `inkMuted`, `accent`, `tileColor`
 /// and `trackColor`, and the outline). The desktop's are the shell's tokens; the lock screen's
 /// (`SessionOsd.qml:85-92`) are a translucent black with white ink, because its wallpaper is
