@@ -199,7 +199,9 @@ impl NativePopup {
             contexts: snapshot_contexts(),
             origin,
             on_event,
+            #[cfg(feature = "embed")]
             gutter: backend.gutter(),
+            #[cfg(feature = "embed")]
             window: None,
         });
         // A backend that answered at once (the fake one) has already said what became of it.

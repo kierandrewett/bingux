@@ -51,12 +51,15 @@ pub struct OpenRequest {
     pub(crate) origin: (f32, f32),
     pub(crate) on_event: Rc<dyn Fn(PopupEvent)>,
     /// The backend's [`gutter`](PopupBackend::gutter) when the popup was asked for.
+    #[cfg(feature = "embed")]
     pub(crate) gutter: f32,
     /// The embed root the popup grew from, through any popups between: the root whose contexts the popup's tree reads. `None`
     /// for a popup that is not an embed root's.
+    #[cfg(feature = "embed")]
     pub(crate) window: Option<u64>,
 }
 
+#[cfg(feature = "embed")]
 impl OpenRequest {
     /// Where the popup goes. `placement().anchor` is in the coordinates of [`parent`](Self::parent)
     /// (logical pixels); `size` is the card, without the gutter of [`PopupBackend::gutter`].
